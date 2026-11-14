@@ -80,43 +80,39 @@
 .cardChip { padding: 2px 10px; border: 1px solid var(--rule); border-radius: 999px; color: var(--muted); font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; }
 .cardOwner, .cardCount { color: var(--muted); font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 13.5px; }
 
-/* Analysis: two chart tiles between the leaderboard and the tasks, side by side above 1100px and stacked at or below it.
-   The picked domain sets both: its slice and button in the left tile, its capabilities' scores in the right. */
+/* Analysis: one tile between the leaderboard and the tasks: every pair's chip, then the domain ring beside the picked
+   pair's bars, stacked as chips, ring, bars on a row too narrow for both. */
 .analysisSection[hidden] { display: none; }
-.analysisTiles { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 16px; align-items: start; margin-top: 12px; }
-.analysisTile { min-width: 0; padding: 18px 20px 20px; border: 1px solid var(--rule); border-radius: 10px; background: var(--raised); }
-.analysisTile h3 { margin: 0; font-size: 16px; font-weight: 650; }
-.pieLayout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 20px; align-items: start; margin-top: 14px; }
-.pieSide { display: grid; gap: 12px; }
-.pieFrame { position: relative; width: 200px; aspect-ratio: 1; }
+.analysisTile { min-width: 0; margin-top: 12px; padding: 18px 20px 20px; border: 1px solid var(--rule); border-radius: 10px; background: var(--raised); }
+/* `analysisLayout` sets the columns: the bars frame against the right edge as wide as its bars need, the ring centred in
+   the space left of it, its top offset so it is centred against a taller bars column; stacked, it sits above the bars. */
+.analysisRow { display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 20px; align-items: start; margin-top: 20px; }
+.pieFrame { position: relative; max-width: 100%; aspect-ratio: 1; justify-self: center; }
 .pieChart { position: absolute; inset: 0; }
 .pieTotal { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; }
-.pieTotal strong { font-size: 26px; font-weight: 650; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
-.pieTotal span { color: var(--muted); font-size: 12px; }
-/* The hovered, focused or picked domain's meaning, in a fixed spot so it never covers the slice being read. */
-.domainCard { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--rule); border-radius: 8px; background: var(--bg); }
-.domainTitle { font-size: 13.5px; font-weight: 650; }
-.domainText { color: var(--muted); font-size: 12.5px; line-height: 1.4; }
-.domainFigures { margin-top: 4px; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pieTotal strong { font-size: 34px; font-weight: 650; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.pieTotal span { color: var(--muted); font-size: 13px; }
+.barColumn { min-width: 0; }
 .domainTable, .scoreTable table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
 .domainTable th, .domainTable td, .scoreTable th, .scoreTable td { padding: 3px 0 3px 10px; border-bottom: 1px solid var(--rule); text-align: left; font-weight: 400; }
 .domainTable thead th, .scoreTable thead th { padding-bottom: 6px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .domainTable th:first-child, .scoreTable th:first-child { padding-left: 0; }
 .domainTable tbody tr:last-child > *, .scoreTable tbody tr:last-child > * { border-bottom: 0; }
 .domainTable .num { text-align: right; white-space: nowrap; }
-.domainButton { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; padding: 2px 8px; border: 1px solid var(--rule); border-radius: 6px;
-  background: var(--bg); color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
-.domainButton:hover, .pairChip:hover { border-color: var(--frame); }
-.domainButton[aria-pressed="true"], .pairChip[aria-pressed="true"] { border-color: var(--lime); background: color-mix(in srgb, var(--lime) 12%, var(--raised)); font-weight: 600; }
-.swatch { flex: none; width: 10px; height: 10px; border-radius: 2px; background: var(--swatch); }
-.swatch.striped { background-image: repeating-linear-gradient(45deg, transparent 0 2px, var(--raised) 2px 3.5px); }
-.pairChips { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 10px; }
-.pairChip { padding: 4px 11px; border: 1px solid var(--rule); border-radius: 999px; background: var(--bg);
-  color: var(--fg); font: inherit; font-size: 12.5px; line-height: 1.35; font-variant-numeric: tabular-nums; cursor: pointer; }
-.domainButton:focus-visible, .pairChip:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
-.noPairs { margin: 14px 0 0; padding: 8px 12px; border-left: 3px solid var(--frame); background: var(--bg); color: var(--muted); font-size: 13px; }
-.barChart { width: 100%; min-height: 60px; }
-.barChart[hidden], .pieFrame[hidden] { display: none; }
+/* The domains' table, shown in place of the ring when the charts cannot load or start. */
+.domainTableWrap { margin-top: 10px; }
+.pairChip:hover { border-color: var(--frame); }
+.pairChip[aria-pressed="true"] { border-color: var(--lime); box-shadow: inset 0 0 0 1px var(--lime); background: color-mix(in srgb, var(--lime) 14%, var(--raised)); font-weight: 600; }
+.pairChips { display: flex; flex-wrap: wrap; gap: 6px; }
+.pairChip { padding: 5px 12px; border: 1px solid var(--rule); border-radius: 999px; background: var(--bg);
+  color: var(--fg); font: inherit; font-size: 12.5px; line-height: 1.35; text-align: left; font-variant-numeric: tabular-nums; cursor: pointer; }
+.pairCount { color: var(--muted); }
+.pairChip:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
+.noPairs { margin: 0; padding: 8px 12px; border: 1px solid var(--rule); border-radius: 8px; background: var(--bg); color: var(--muted); font-size: 13px; }
+/* Upright bars, a slot each and as tall as the ring; the frame scrolls them sideways when the row is narrower. */
+.barFrame { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; scrollbar-color: var(--frame) transparent; }
+.barFrame:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
+.barChart[hidden], .barFrame[hidden], .pieFrame[hidden] { display: none; }
 /* The scores' table, shown in place of the bars when the charts cannot load or start. */
 .scoreTable { margin-top: 10px; }
 .scoreTable tbody th span { display: block; color: var(--muted); font-size: 12px; }
@@ -124,10 +120,4 @@
 .analysisSection .tipTitle { font-weight: 650; }
 .analysisSection .tipText { margin: 2px 0 6px; color: var(--muted); font-size: 12.5px; line-height: 1.4; }
 .analysisSection .tipFigures { font-variant-numeric: tabular-nums; font-weight: 600; }
-@media (max-width: 1100px) { .analysisTiles { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 600px) {
-  .analysisTile { padding: 14px 12px 16px; }
-  .pieLayout { grid-template-columns: minmax(0, 1fr); }
-  .pieSide { grid-template-columns: 160px minmax(0, 1fr); align-items: center; }
-  .pieFrame { width: 160px; }
-}
+@media (max-width: 600px) { .analysisTile { padding: 14px 12px 16px; } }
