@@ -252,6 +252,20 @@ async def test_import_rejects_one_page_consuming_two_seed_slugs(client, users):
     assert pages.json()["total"] == 1
 
 
+async def test_import_creates_no_registry_guide_or_binding(client, users):
+    """Import no guide for the removed Registry page and bind none to its key."""
+    result = await client.post("/docs/seed", headers=ADMIN)
+    assert result.status_code == 200, result.text
+    created = result.json()["created"]
+    assert "registry" not in {page["slug"] for page in created}
+    assert not [
+        page["slug"]
+        for page in created
+        for target in page["targets"]
+        if target["key"] == "registry"
+    ]
+
+
 async def test_import_migrates_legacy_combined_tasks_and_harnesses_guide(client, users):
     """Retire split route targets from a legacy combined guide while keeping edits."""
     published_blocks = [block("Published legacy body")]

@@ -399,8 +399,7 @@ it("retains a selected passage during same-path navigation with follow enabled",
 });
 
 it("preserves a legacy fragment passage when revealing a fallback route", /** Canonicalize the selected legacy fragment into docsBlock on navigation. */ () => {
-  // Started on /registry until #1791 removed it; that was a registered route that does not host
-  // run setup, the same as /campaigns, and the push to /tasks below only follows a fallback.
+  // /campaigns is a registered route that does not host run setup, so the push to /tasks is the fallback.
   navigation.pathname = "/campaigns"; window.history.replaceState(null, "", "/campaigns?docs=starting-runs#agent");
   render(<DocsProvider><Workspace /></DocsProvider>);
   fireEvent.click(screen.getByText("Show setup"));
