@@ -263,6 +263,36 @@ export function studioLoadNoticeText(notice: StudioLoadNotice): string {
     : `Launching will load ${notice.modelLabel} on ${notice.endpointLabel}.`;
 }
 
+/** The first model the agent's native list offers, or undefined while a live list is not fresh. */
+export function firstSelectableNativeModel(
+  agent: AgentRosterEntry,
+): string | undefined {
+  const live = agent.modelCatalog.models;
+  if (live) {
+    if (agent.modelCatalog.freshness !== "fresh") return undefined;
+    return live.find((model) => model.available)?.providerModelId;
+  }
+  return agent.modelCatalog.choices[0];
+}
+
+/** True when the agent's native list offers `providerModelId` as available. */
+export function agentOffersNativeModel(
+  agent: AgentRosterEntry,
+  providerModelId: string | undefined,
+): boolean {
+  if (!providerModelId) return false;
+  const live = agent.modelCatalog.models;
+  if (live) {
+    return (
+      agent.modelCatalog.freshness === "fresh" &&
+      live.some(
+        (model) => model.providerModelId === providerModelId && model.available,
+      )
+    );
+  }
+  return agent.modelCatalog.choices.includes(providerModelId);
+}
+
 export function agentOffersModel(
   agent: AgentRosterEntry,
   providerModelId: string,

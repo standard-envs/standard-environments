@@ -602,7 +602,9 @@ sign-in completes an API-key round and the reverse, and the refusal names both k
 `agent_credential_id` picks one of them; another user's or another provider's is refused with
 409. The response's `agent_credentials` lists them, and the pre-filled cap follows the pick.
 The confirm shows an "agent credential" select when there are two or more and re-plans on a
-change. Convert to Campaign starts on the same plan, so it runs on the pick too.
+change. Convert to Campaign starts on the same plan, so it runs on the pick too. Since
+2026-11-13 (#1784) the confirm's roster read names the planned credential (`credential=`),
+because the roster loads only the preferred choice's model list and the ones a read names.
 A round recorded at the CLI's default (`reasoning_effort` `provider_default`, from a launch
 before every launch had to name a level) is planned with `keeps_default_effort`, so the
 replay sends no level, as the round's runs did, and its trials land in that round

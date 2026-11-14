@@ -35740,6 +35740,28 @@
               "title": "Plugin Picks",
               "type": "boolean"
             }
+          },
+          {
+            "description": "Choices whose model lists a full read also loads",
+            "in": "query",
+            "name": "credential",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Choices whose model lists a full read also loads",
+              "title": "Credential"
+            }
           }
         ],
         "responses": {

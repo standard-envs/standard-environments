@@ -582,7 +582,12 @@ chosen, so it applies to every lane.
 judge picker already fetches; the agent's route select lists every usable one
 matching the roster's provider and kinds, and the pick's `credential_id` and
 source ride the launch request unchanged. Without a list the select shows the
-server-preferred credential alone, as before.
+server-preferred credential alone, as before. Since 2026-11-13 (#1784) the roster loads a
+choice's model list only for the preferred credential and the credentials a read names, so
+each card's `GET /agents?agent=` read names its own sign-in. When the user picks another
+credential, the selector first reads every card's row naming it. The select is disabled until
+those reads arrive, and a failed read is shown as the pick refusal. Every page using
+`usePickerRoster` behaves this way.
 
 A credential edited in place keeps its id. A launch's `credential_id` stays
 valid after its secret is replaced, and a queued job resolves the replaced secret

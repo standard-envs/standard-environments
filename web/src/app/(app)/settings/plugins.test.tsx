@@ -545,9 +545,11 @@ it("picks a graph harness on an API key the gateway can call", async () => {
       reviewer: { ...triage, model: "anthropic/claude-sonnet-5-5", pickedModel: "anthropic/claude-sonnet-5-5" },
     },
   });
-  // Both reads ask for the roster a plugin's pick is judged by, not a trial's.
+  // Both reads ask for the roster a plugin's pick is judged by, not a trial's, and the
+  // card's read names its own key, whose models a read lists only when named (#1784).
   expect(roster.verdicts).toHaveBeenCalledWith(expect.anything(), true);
-  expect(roster.models).toHaveBeenCalledWith("langgraph", expect.anything(), undefined, true);
+  expect(roster.models).toHaveBeenCalledWith(
+    "langgraph", expect.anything(), undefined, true, [ANTHROPIC_KEY_ID]);
 });
 
 /** An admin opens a run under recent runs and saves one of its kept files. */

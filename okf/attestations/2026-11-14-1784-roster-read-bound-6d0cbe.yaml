@@ -1,0 +1,126 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T04:07:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs_seed/run-setup.json changed (one sentence in run-setup-agent-p and a source_refs entry). Read the whole note; its Initial guides claims (guides distill their cited notes, maintained manually, imported or updated from repo) still hold. Did not re-verify the editor, autosave or discussion claims against code."
+  details: "run-setup.json gains one sentence on picking another key and cites okf/schemas/agent-roster.md."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T04:07:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/data/client.ts changed. Searched the body for /agents, roster, credential_choices, credential= and fetchAgentModels; it names /agents only for routing.self_hosted_smoke_proven, which this change leaves untouched. Not re-read otherwise."
+  details: "client.ts: fetchAgentModels gains credentialIds and appends credential= per id."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T04:09:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched this note for credential select, route select, usePickerRoster, agent-selector, model list, another key/credential and switch; lines 59 (locks) and 111 (Convert to Campaign) read in full, and neither describes how a card's model list loads. Not re-read otherwise."
+  details: "run-submission.md's Native credential choice at launch gains one paragraph: each card's roster read names its sign-in, and switching credential reads first."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T05:55:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read the own-key paragraph and the web client paragraph against services/agents.py (the listed set: named keys plus preferred_credential(keys) or keys[0] per provider, list_credentials newest first) and agent-selector.tsx (pickByokRoute's refusal, both remove buttons' disabled flag)."
+  details: "PR 1851 review: with no default own key the newest key is listed so a first pick gets a model; an own-key pick whose read lists no model keeps the card and shows no model available; card removal is off while that read runs."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T05:55:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read the card-row read paragraph (Lazy picker reads, line 729) against agent-selector.tsx pickByokRoute and switchCredential and harness-versions.ts rowCredentials; did not re-read the Harbor pin sections."
+  details: "The card read names the own API key as well as the native sign-in; picking another own key reads the row first and a key offering no model leaves the card unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T06:18:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for usePickerRoster, loadAgentModels, readCardRow, agentModels, preferred sign-in, roster read and hooks.ts. Only dataset-taxonomy-publication.md line 604 (the confirm's roster read names the planned credential) touches the roster read, and it still holds; run-outcome-classification.md names hooks.ts only for withRecordedVersion. Not re-read otherwise."
+  details: "Named because web/src/data/hooks.ts changed: readCardRow fills the preferred sign-in's cached row unless one landed during the read, and loadAgentModels drops an async wrapper. Nothing these notes describe changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T06:18:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for usePickerRoster, loadAgentModels, readCardRow, agentModels, preferred sign-in, roster read and hooks.ts. Only dataset-taxonomy-publication.md line 604 (the confirm's roster read names the planned credential) touches the roster read, and it still holds; run-outcome-classification.md names hooks.ts only for withRecordedVersion. Not re-read otherwise."
+  details: "Named because web/src/data/hooks.ts changed: readCardRow fills the preferred sign-in's cached row unless one landed during the read, and loadAgentModels drops an async wrapper. Nothing these notes describe changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T06:18:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for usePickerRoster, loadAgentModels, readCardRow, agentModels, preferred sign-in, roster read and hooks.ts. Only dataset-taxonomy-publication.md line 604 (the confirm's roster read names the planned credential) touches the roster read, and it still holds; run-outcome-classification.md names hooks.ts only for withRecordedVersion. Not re-read otherwise."
+  details: "Named because web/src/data/hooks.ts changed: readCardRow fills the preferred sign-in's cached row unless one landed during the read, and loadAgentModels drops an async wrapper. Nothing these notes describe changed."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T06:18:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read the own-key paragraph, the agent= / version= bullet and the web client paragraph against agents.py (own_key_lists, bare providers, _lists_models, the listing_key check), agent-selector.tsx (switchCredential's credentialRouteRefusal recheck, targetsOnListedModels) and hooks.ts readCardRow. Did not re-read the rest of the note."
+  details: "Round 2 of PR 1851 review: own-key fallback round, 422 for an uncataloged release with several sign-ins and no default, switch refusal for a card added mid-switch, a model filled once a stored list lands, and the preferred-key fill rule."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T16:19:08Z"
+  kind: reread
+  status: pass
+  method: "Read the Contract Overview own-key paragraph against own_key_catalogs and list_agent_roster's call, and the Lazy Picker Reads web paragraphs against switchCredential, pickByokRoute, pickHarness (joinOf, the re-read loop), applyToLatest and the refusalAlert render in agent-selector.tsx. Other sections were not re-read."
+  details: "Round 3 (#1784): the own-key choice and listing moved from list_agent_roster into own_key_catalogs (services/own_key_catalogs.py), behaviour unchanged; a pending harness pick re-reads naming the key a switch moved the cards to, unless it is the row's preferred one; a switch keeps a release picked during its reads; a locked join shows a switch's refusal in the harness picker's place."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T16:19:10Z"
+  kind: reread
+  status: pass
+  method: "Read the Campaigns (targetLocked) sentence and the harness-version paragraph's carryHarnessVersions sentence against agent-selector.tsx (refusalAlert, applyToLatest via emitCarried) and harness-versions.ts carryHarnessVersions. The rest of the note was not re-read."
+  details: "Round 3 (#1784): the Campaigns sentence says a route switch's refusal shows where the harness select would be on a join; the harness-version paragraph says a switch carries the picks of the cards as they are when its reads land."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T16:57:41Z"
+  kind: reread
+  status: pass
+  method: "Read the Lazy Picker Reads own-key pick sentences against pickByokRoute in agent-selector.tsx (the readFor loop and the cardRowKey(readFor) apply). Other sections were not re-read."
+  details: "Round 3b (#1784): an own-key route pick whose card gets another release during its read reads the row again at that release, naming the key, and then applies."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T17:08:32Z"
+  kind: reread
+  status: pass
+  method: "Read the harness-version paragraph's switch sentence against useCredentialSwitch and the selector's call; checked the sources list. The rest of the note was not re-read."
+  details: "Round 4 (#1784): the sign-in and own-key switch moved from agent-selector.tsx to useCredentialSwitch in credential-switch.ts (now a source), with firstSelectableNativeModel and agentOffersNativeModel moved to harness-routing.ts; behaviour unchanged."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T17:08:33Z"
+  kind: reread
+  status: pass
+  method: "Read the Lazy Picker Reads switch and own-key sentences against credential-switch.ts, and the Contract Overview own-key paragraph against own_key_catalogs.py. Other sections were not re-read."
+  details: "Round 4 (#1784): the Lazy Picker Reads switch sentence names useCredentialSwitch in credential-switch.ts; own_key_catalogs gains a review note on unlisted keys and list_agent_roster one on its keyword arguments, both comments only."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T18:12:04Z"
+  kind: reread
+  status: pass
+  method: "Re-read the round-completion confirm paragraph (lines 592-606, the agent-credential pick and the #1784 sentence this PR added) against round-completion.tsx (the plan's credentialId passed into usePickerRoster and queryKeys.agentModels), hooks.ts usePickerRoster/rowCredentials and client.ts appending each credential as credential=. The rest of the note was not re-read; this PR changes only that sentence."
+  details: "PR 1851 review: replaces the dependency-only stamp, since this PR edits the note directly. The confirm's roster read names the planned credential, as the note says."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T18:21:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Contract Overview own-key paragraph against own_key_catalogs (the one-query recheck of unlisted keys after the listings) and the Lazy Picker Reads pending-pick sentences against pickHarness in agent-selector.tsx (cancelled on a join change, onReread fired by the targetsJoin effect, a listing read not accepted). Other sections were not re-read."
+  details: "Round 5 of PR 1851 review: unlisted own keys are rechecked in one query after the listings, so a key revoked during the read is dropped; a pick waiting on the run's sign-in or key's listing stops waiting when a switch moves the cards and reads the new one."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T18:27:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Lazy Picker Reads switch-refusal sentences against credentialRouteRefusal in credential-switch.ts: the credential-support check matches any row of the harness, the ordered-route check uses cardRow (the row at the card's own release). Other sections were not re-read beyond the earlier record today."
+  details: "Round 6 of PR 1851 review: in a run of several cards the switch's ordered-route refusal judges each gateway card by the row read at its own release."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/1784-roster-read-bound"
+  at: "2026-11-14T18:51:39Z"
+  kind: reread
+  status: pass
+  method: "reread against code"
+  details: "Round 8: reread the lazy-picker paragraph against pickHarness and listingFor in web/src/components/agent-selector.tsx; the pick now waits on and adds the card by the run's key's credential_choices entry, not the row's own (preferred sign-in's) catalog."
