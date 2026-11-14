@@ -23,3 +23,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check only through a dependency on changed landing files or on custom-benchmarks.md. Searched each for barOption, analysis.ts, the public Analysis section, vertical and horizontal bars; none describes the public scores chart's layout. Not read in full."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T17:17:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read the public Analysis paragraph after the rebase onto main, against barOption, barFill, fill, rowSlots, drawBar and the section markup in landing/src/lib/public-benchmark/analysis.ts and the bar tests in landing/tests/public-analysis.test.mjs. The rest of the note was not re-read."
+  details: "Public Analysis section: upright bars best first from the left, mean above each and model, harness and reasoning slanted beneath; each row keeps its own colour, slotted by its sorted model, harness and reasoning; a narrow tile scrolls the bars sideways. Main's removal of the unlabelled-tasks line is kept."
