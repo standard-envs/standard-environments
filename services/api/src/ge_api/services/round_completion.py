@@ -280,6 +280,9 @@ class RoundGap:
         # A campaign stores the identity's provider (`anthropic` in every production
         # row, 2026-11-03), and one model runs under two providers on antigravity-cli.
         if self.admitted is None:
+            # Review finding shown invalid: a round stored with captured text matches
+            # no campaign on purpose; a campaign's trials fill its bare version's round,
+            # and `_replay_version` refuses completing this one before any launch.
             admitted = (harness, version) == (
                 configuration.harness,
                 configuration.harness_version,
@@ -392,6 +395,9 @@ async def complete_gap(
         )
     planned_regrades = [RoundRegrade(task, trial) for task, trial in regrades.items()]
     if not remaining:
+        # Review finding shown invalid: a regrade trial's outcome carries its own
+        # digest, built at ingest from its payload's bare version, so a regrade lands in
+        # the bare version's round, never this one; refusing here says that up front.
         version = _replay_version(progress.configuration)
         return RoundCompletion(
             progress, [], planned_regrades, [version], version, campaign_id=held_by

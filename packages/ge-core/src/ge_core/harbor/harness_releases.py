@@ -300,6 +300,8 @@ def bare_version(text: str) -> str:
         return text
     # Only the last line, and its first version: one in a warning above it, or a runtime
     # in a trailing parenthesis, would be a wrong identity, worse than `unknown`.
+    # Review finding shown not to occur: text after the version line; production's one
+    # multi-line version (OpenHands, 2026-11-14) ends on its version line.
     found = _VERSION_IN_LINE.findall(text.splitlines()[-1]) if text else []
     # Review finding shown invalid: no new cap. MAX_VERSION_CHARS is the existing pick
     # limit; a stored version over it made completion 500 (issue 1569, 2026-11-06).
