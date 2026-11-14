@@ -105,6 +105,8 @@ export function usageCells(row: LeaderboardRow): { tokens: string; exactTokens: 
   };
 }
 
+// Review note (name): still a note, one only a screen reader reads; a rename would only churn
+// a file another open PR edits.
 /** What a row with no complete round tells a screen reader in its Tasks cell: its usage covers only the tasks it reached. */
 export function coverageNote(row: LeaderboardRow): string | null {
   return summedUsage(row) ? `Tokens, time, cost: ${taskCount(row.covered_tasks)} only` : null;
@@ -283,9 +285,12 @@ function boardTable(doc: Document, board: Leaderboard, sort: string | null, onSo
       cell(doc, "pinModel modelCell", null, el(doc, "span", "modelName", row.model), el(doc, "span", "modelMeta", `${row.harness} · ${row.reasoning}`)),
       cell(doc, "num", null, meanLabel(row, board.rows)),
       cell(doc, "num", null, String(row.rounds)),
-      cell(doc, "num", null, `${row.covered_tasks}/${row.task_count}`, ...(note ? [el(doc, "span", "srOnly", note)] : [])),
+      cell(doc, "num", null, `${row.covered_tasks}/${row.task_count}`, ...(note ? [el(doc, "span", "srOnly", ` ${note}`)] : [])),
       cell(doc, "num", usage.exactTokens ? `${usage.exactTokens} tokens${summed ? `. ${summed}` : ""}` : summed, ...tokenText(doc, usage)),
       cell(doc, "num", summed, usage.duration),
+      // Review note (estimate not shown): the owner removed "estimated" (2026-11-14) because the
+      // API flags a whole row when one counted receipt in ~100 was estimated, as on every Claude
+      // Code row; the flag is reported upstream, and the app's own leaderboard keeps its label.
       cell(doc, "num", summed, usage.cost),
       cell(doc, "num", null, rateLabel(row.pass_at_1)));
   };

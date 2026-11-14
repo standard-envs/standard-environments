@@ -179,7 +179,8 @@ test("an unfinished row shows no coverage note; screen readers and the usage tit
   const tasks = partial.querySelectorAll("td")[4];
   const spoken = tasks.querySelectorAll(".srOnly");
   assert.equal(spoken.length, 1);
-  assert.equal(spoken[0].textContent, "Tokens, time, cost: 1 task only", "a screen reader still tells this row apart");
+  assert.equal(spoken[0].textContent.trim(), "Tokens, time, cost: 1 task only", "a screen reader still tells this row apart");
+  assert.match(tasks.textContent, /^1\/\d+ Tokens, time, cost: 1 task only$/, "review: the sentence must not run into the count");
   assert.equal(done.querySelectorAll("td")[4].querySelectorAll(".srOnly").length, 0);
   for (const usage of [...partial.querySelectorAll("td")].slice(5, 8)) {
     assert.match(usage.title, /Summed over 1 of \d+ tasks, with no complete round/);
@@ -380,8 +381,10 @@ test("a cost shows no estimated note, whatever the part's flag says", () => {
   const costs = [...table(root, "Leaderboard").querySelectorAll("tbody tr")].map(tr => tr.querySelectorAll("td")[7]);
   // The owner, 2026-11-14: one Claude Code run in a hundred without its own figure flagged the whole row.
   for (const cost of costs) {
-    assert.ok(cost.querySelector(".cellNote") === null, "no note under the cost");
+    // Review: any class of note, spoken or shown, would add an element; the value is plain text.
+    assert.equal(cost.children.length, 0, "nothing but the value in the cost cell");
     assert.doesNotMatch(cost.textContent, /estimated/);
+    assert.doesNotMatch(cost.title, /estimated/);
   }
   assert.ok(costs[0].title === costs[1].title, "the flag changes nothing a visitor can read");
 });
