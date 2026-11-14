@@ -1,0 +1,107 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1569-harness-version-warning-text"
+  at: "2026-11-13T18:24:19Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph on agent_info.version against bare_version in harness_releases.py, _agent_version and _intern_agent in results.py, evaluation_config in evaluation_config.py and the trial upsert conflict branch in results.py; test_harness_version_pins red before, green after. The rest of the note was not re-read."
+  details: "Ingest cuts the CLI's captured version output to the bare version for the agent row, trial, pin check and evaluation configuration; the retained payload is unchanged; re-ingesting a stored trial rewrites its version and digest."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1569-harness-version-warning-text"
+  at: "2026-11-13T18:24:21Z"
+  kind: reread
+  status: pass
+  method: "Read the added Complete-this-round sentence against _replay_version, _replayed_launch, _launch_configuration and the regrade-only branch of complete_gap in round_completion.py; test_harness_version_pins and test_round_completion_api cover refusal and replay, red before, green after. The rest of the note was not re-read."
+  details: "A replay pins the round's stored CLI version only when it is a bare version; captured text or no version is refused with a reason quoting it and naming the repair, for every harness and lane."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/1569-harness-version-warning-text"
+  at: "2026-11-13T18:24:22Z"
+  kind: reread
+  status: pass
+  method: "Read the edited public-completion sentence against _replay_version in round_completion.py; the rest of the note was not re-read."
+  details: "The public completion pins a stored bare version and refuses a stored non-bare one with a reason quoting it and naming the repair, for every harness and lane."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "claude/1569-harness-version-warning-text"
+  at: "2026-11-13T18:24:24Z"
+  kind: reread
+  status: pass
+  method: "Read the new Admission paragraph against bare_version in harness_releases.py, its callers in results.py and evaluation_config.py and the bare check in round_completion.py; test_harness_releases bare_version cases green. The rest of the note was not re-read."
+  details: "bare_version is the one place captured --version output becomes a version; round replay pins a stored version only when it is already bare."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/1569-harness-version-warning-text"
+  at: "2026-11-13T18:24:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-outcome-classification.md and custom-benchmarks.md changed. Searched none of them for harness version or bare_version; not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/1569-harness-version-warning-text"
+  at: "2026-11-13T18:24:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-outcome-classification.md and custom-benchmarks.md changed. Searched none of them for harness version or bare_version; not read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/1569-harness-version-warning-text"
+  at: "2026-11-13T18:24:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-outcome-classification.md and custom-benchmarks.md changed. Searched none of them for harness version or bare_version; not read."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "claude/1569-harness-version-warning-text"
+  at: "2026-11-14T00:23:48Z"
+  kind: reread
+  status: pass
+  method: "Read the edited bare_version sentences against bare_version and _VERSION_IN_LINE in harness_releases.py (the v is inside the captured group; a match longer than MAX_VERSION_CHARS returns unknown); test_harness_releases bare_version cases including v0.156.1, red before, green after. The rest of each note was not re-read."
+  details: "A version cut from a decorated last line keeps the v the CLI printed, as a bare value does, so both give one release; a version longer than MAX_VERSION_CHARS is unknown."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1569-harness-version-warning-text"
+  at: "2026-11-14T00:23:48Z"
+  kind: reread
+  status: pass
+  method: "Read the edited bare_version sentences against bare_version and _VERSION_IN_LINE in harness_releases.py (the v is inside the captured group; a match longer than MAX_VERSION_CHARS returns unknown); test_harness_releases bare_version cases including v0.156.1, red before, green after. The rest of each note was not re-read."
+  details: "A version cut from a decorated last line keeps the v the CLI printed, as a bare value does, so both give one release; a version longer than MAX_VERSION_CHARS is unknown."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1569-harness-version-warning-text"
+  at: "2026-11-14T00:23:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the replay sentence (quotes the stored text's last line) against _replay_version in round_completion.py after removing the 60-character slice; the test_harness_version_pins refusal case now expects the whole line, red before, green after. The rest of the note was not re-read."
+  details: "The refusal quotes the stored text's whole last line."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1569-harness-version-warning-text"
+  at: "2026-11-14T00:23:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/docs_seed/benchmarks.json changed (the Open a benchmark paragraph on leaderboard rows gained two sentences on the CLI release and the completion refusal). Searched the note for open a benchmark, leaderboard row, CLI release and benchmarks: its three mentions of benchmarks are the Start a campaign section's media and the two legacy-guide lists for split target bindings, none of which this paragraph touches; no block id or target changed. Not re-read otherwise."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "claude/1569-harness-version-warning-text"
+  at: "2026-11-14T02:18:13Z"
+  kind: reread
+  status: pass
+  method: "Read the edited bare_version sentences against bare_version, _VERSION_IN_LINE (the v now sits outside the captured group) and _PRINTED_V in harness_releases.py, and against the release rows (all admit only ^\\d+\\.\\d+\\.\\d+$) and both equality pin checks (results.py, evaluation_config.py); test_harness_releases v0.156.1 cases and the new all-rows admission test, 8 red with the source change stashed, all green after. The rest of each note was not re-read."
+  details: "A v printed before a version is now dropped in the bare and the decorated path, so v1.2.3, cli v1.2.3 and a 1.2.3 pin name one release that every row admits."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1569-harness-version-warning-text"
+  at: "2026-11-14T02:18:13Z"
+  kind: reread
+  status: pass
+  method: "Read the edited bare_version sentences against bare_version, _VERSION_IN_LINE (the v now sits outside the captured group) and _PRINTED_V in harness_releases.py, and against the release rows (all admit only ^\\d+\\.\\d+\\.\\d+$) and both equality pin checks (results.py, evaluation_config.py); test_harness_releases v0.156.1 cases and the new all-rows admission test, 8 red with the source change stashed, all green after. The rest of each note was not re-read."
+  details: "A v printed before a version is now dropped in the bare and the decorated path, so v1.2.3, cli v1.2.3 and a 1.2.3 pin name one release that every row admits."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1569-harness-version-warning-text"
+  at: "2026-11-14T02:18:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/docs_seed/benchmarks.json changed again (the Open a benchmark paragraph on leaderboard rows now also says a leading v is dropped). Searched the note for open a benchmark, leaderboard row, CLI release and benchmarks, as for the earlier edit; none of its mentions covers this paragraph, and no block id or target changed. Not re-read otherwise."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "claude/1569-harness-version-warning-text"
+  at: "2026-11-14T02:23:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited bare_version sentences after the printed-v rule moved to one place: _VERSION_IN_LINE keeps the v inside its match again and _PRINTED_V drops it at both return points of bare_version in harness_releases.py; test_harness_releases (124 passed) including the v0.156.1 cases and the all-rows admission test. The rest of each note was not re-read."
+  details: "A v printed before a version is dropped in the bare and the decorated path, so v1.2.3, cli v1.2.3 and a 1.2.3 pin name one release."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1569-harness-version-warning-text"
+  at: "2026-11-14T02:23:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited bare_version sentences after the printed-v rule moved to one place: _VERSION_IN_LINE keeps the v inside its match again and _PRINTED_V drops it at both return points of bare_version in harness_releases.py; test_harness_releases (124 passed) including the v0.156.1 cases and the all-rows admission test. The rest of each note was not re-read."
+  details: "A v printed before a version is dropped in the bare and the decorated path, so v1.2.3, cli v1.2.3 and a 1.2.3 pin name one release."

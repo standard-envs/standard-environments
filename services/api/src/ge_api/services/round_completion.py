@@ -110,7 +110,11 @@ from ge_core.config import LIVE_LANES
 from ge_core.harbor.continuation import (
     split_continuation_kwargs,
 )
-from ge_core.harbor.harness_releases import harness_release
+from ge_core.harbor.harness_releases import (
+    UNKNOWN_VERSION,
+    bare_version,
+    harness_release,
+)
 from ge_core.harbor.launch_options import MODEL_PROVIDERS, provider_row_for_harness
 from ge_core.harbor.regrade_policy import agent_outputs_recorded
 from ge_core.models.credential import (
@@ -276,6 +280,9 @@ class RoundGap:
         # A campaign stores the identity's provider (`anthropic` in every production
         # row, 2026-11-03), and one model runs under two providers on antigravity-cli.
         if self.admitted is None:
+            # Review finding shown invalid: a round stored with captured text matches
+            # no campaign on purpose; a campaign's trials fill its bare version's round,
+            # and `_replay_version` refuses completing this one before any launch.
             admitted = (harness, version) == (
                 configuration.harness,
                 configuration.harness_version,
@@ -388,7 +395,10 @@ async def complete_gap(
         )
     planned_regrades = [RoundRegrade(task, trial) for task, trial in regrades.items()]
     if not remaining:
-        version = progress.configuration.harness_version
+        # Review finding shown invalid: a regrade trial's outcome carries its own
+        # digest, built at ingest from its payload's bare version, so a regrade lands in
+        # the bare version's round, never this one; refusing here says that up front.
+        version = _replay_version(progress.configuration)
         return RoundCompletion(
             progress, [], planned_regrades, [version], version, campaign_id=held_by
         )
@@ -427,7 +437,7 @@ async def complete_gap(
         )
     except RoundCompletionRefused as exc:
         raise RoundCompletionRefused(
-            f"{configuration.harness} {configuration.harness_version}"
+            f"{configuration.harness} {_replay_version(configuration)}"
             f" can no longer be launched: {exc}"
         ) from exc
     requests = []
@@ -451,7 +461,7 @@ async def complete_gap(
         requests,
         planned_regrades,
         choices,
-        configuration.harness_version,
+        _replay_version(configuration),
         campaign_id=held_by,
         agent_credentials=[
             AgentCredentialChoice(
@@ -476,12 +486,12 @@ async def _launch_configuration(
     round's own for an exact round, else the source run's under an admitted version."""
     if gap.admitted is None:
         configuration = gap.progress.configuration
-        if harness_version not in (None, configuration.harness_version):
+        version = _replay_version(configuration)
+        if harness_version not in (None, version):
             raise RoundCompletionRefused(
-                f"this round keeps its CLI version, {configuration.harness}"
-                f" {configuration.harness_version}"
+                f"this round keeps its CLI version, {configuration.harness} {version}"
             )
-        return configuration, [configuration.harness_version]
+        return configuration, [version]
     harness = document["harness"]
     model = (document["model_provider"], document["model_name"])
     choices = await _newest_first(
@@ -1358,6 +1368,23 @@ async def _source_job(
     )
 
 
+def _replay_version(configuration: DatasetLeaderboardProgressConfigurationRead) -> str:
+    """The CLI version a replay pins: the round's stored one when it is a bare version;
+    else the round is refused, not launched (issue 1569)."""
+    # Ingest keys a replay on the bare version, so a round stored with captured text
+    # stays unfilled; repairing stored rows changes digests (a data migration).
+    stored = configuration.harness_version
+    version = bare_version(stored)
+    if version != stored or version == UNKNOWN_VERSION:
+        shown = (stored.splitlines() or [""])[-1]
+        raise RoundCompletionRefused(
+            f"this round's recorded {configuration.harness} version ({shown!r}) is"
+            " not a bare version number, so its run cannot be replayed until it is"
+            " repaired"
+        )
+    return version
+
+
 async def _replayed_launch(
     session: AsyncSession,
     principal: Principal,
@@ -1369,7 +1396,7 @@ async def _replayed_launch(
 ) -> RunGroupLaunchRequest:
     """The source job's launch narrowed to the round's target and planned CLI version,
     under `judge` and the agent credential `complete_gap` resolved when given."""
-    harness, harness_version = configuration.harness, configuration.harness_version
+    harness, harness_version = configuration.harness, _replay_version(configuration)
     snapshot = execution_snapshot(job)
     entries = job.harbor_job_config.get("agents") or []
     # Each task decides its own continuation, so the source job's kwargs for it are
