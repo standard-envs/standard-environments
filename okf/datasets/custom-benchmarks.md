@@ -456,7 +456,9 @@ no slice to draw and reports nothing. The part is read as the writer stored it, 
 first, and a part the section cannot draw hides only the section and reports with `console.error`. A pie counts each domain's
 tasks, and its centre counts only the labelled tasks. Tasks with no domain stay out of the pie with no line printed about
 them (`unlabelled` stays in the part). The domain with the most tasks is picked on load, and a click on its button or slice picks another. A bar
-chart shows each model's mean on one listed capability of the picked domain, `means[i]` belonging to `models[i]`. A model
+chart shows each model's mean on one listed capability of the picked domain, `means[i]` belonging to `models[i]`: one
+upright bar per model, best first from the left, its mean above it and its model, harness and reasoning slanted beneath,
+and a tile narrower than the bars need scrolls them sideways inside it. A model
 with no entry has no bar, and a partial one's bar carries no note: its hover card gives "3 of 10 tasks scored", never "ran". A domain with no listed capability
 says so instead of bars, and so does a listed capability that no model has a score on. The section has no caption and its
 tiles no notes under their titles. While a run on a member's family is going, the writer keeps the part's figures from

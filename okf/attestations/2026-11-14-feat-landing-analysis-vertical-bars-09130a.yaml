@@ -1,0 +1,25 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T14:49:43Z"
+  kind: reread
+  status: pass
+  method: "Read the public Analysis paragraph against barOption, drawBar and the section markup in landing/src/lib/public-benchmark/analysis.ts and the bar tests in landing/tests/public-analysis.test.mjs. The rest of the note was not re-read."
+  details: "Public Analysis section: the scores chart's bars are upright, best first from the left, mean above each bar and model, harness and reasoning slanted beneath, scrolling sideways inside a narrow tile."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T14:49:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only through a dependency on changed landing files or on custom-benchmarks.md. Searched each for barOption, analysis.ts, the public Analysis section, vertical and horizontal bars; none describes the public scores chart's layout. Not read in full."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T14:49:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only through a dependency on changed landing files or on custom-benchmarks.md. Searched each for barOption, analysis.ts, the public Analysis section, vertical and horizontal bars; none describes the public scores chart's layout. Not read in full."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T14:49:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only through a dependency on changed landing files or on custom-benchmarks.md. Searched each for barOption, analysis.ts, the public Analysis section, vertical and horizontal bars; none describes the public scores chart's layout. Not read in full."

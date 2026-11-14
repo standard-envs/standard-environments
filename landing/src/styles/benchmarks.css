@@ -115,8 +115,11 @@
   color: var(--fg); font: inherit; font-size: 12.5px; line-height: 1.35; font-variant-numeric: tabular-nums; cursor: pointer; }
 .domainButton:focus-visible, .pairChip:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
 .noPairs { margin: 14px 0 0; padding: 8px 12px; border-left: 3px solid var(--frame); background: var(--bg); color: var(--muted); font-size: 13px; }
-.barChart { width: 100%; min-height: 60px; }
-.barChart[hidden], .pieFrame[hidden] { display: none; }
+/* Upright bars at a fixed height; the frame scrolls them sideways when the tile is narrower than a slot per bar. */
+.barFrame { overflow-x: auto; overscroll-behavior-x: contain; margin-top: 4px; }
+.barFrame:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
+.barChart { width: 100%; height: 400px; }
+.barChart[hidden], .barFrame[hidden], .pieFrame[hidden] { display: none; }
 /* The scores' table, shown in place of the bars when the charts cannot load or start. */
 .scoreTable { margin-top: 10px; }
 .scoreTable tbody th span { display: block; color: var(--muted); font-size: 12px; }

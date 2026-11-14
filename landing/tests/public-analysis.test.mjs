@@ -218,7 +218,8 @@ test("bars run best first, one per model with an entry, named by the part's own 
   assert.deepEqual(means, [0.6, 0.55, 0.53, 0.51, 0.49, 0.47, 0.38, 0.36, 0.34]);
   assert.equal(bar.series[0].data[0].model, "model-2");
   assert.equal(bar.series[0].data.some(point => point.model === "model-6"), false);
-  assert.equal(bar.yAxis.data.length, 9);
+  assert.deepEqual([bar.xAxis.type, bar.yAxis.type], ["category", "value"]);
+  assert.equal(bar.xAxis.data.length, 9);
   assert.deepEqual(rows(root, "Mean score by model on General & Cross-domain · Knowledge & Question Answering")[0], ["model-2codex / 1.0.0 · high", "0.60", "10 of 10"]);
 });
 
@@ -229,7 +230,7 @@ test("a model scored on fewer tasks than the pair holds gets no caveat on its ba
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
   const bar = chartOf(charts, "bar").last;
-  const label = bar.yAxis.axisLabel.formatter(bar.yAxis.data[0], 0);
+  const label = bar.xAxis.axisLabel.formatter(bar.xAxis.data[0], 0);
   assert.equal(label, "{name|model-4}\n{meta|codex / 1.0.0 · high}", "a model line and its harness line, nothing more");
   assert.match(bar.tooltip.formatter({ data: bar.series[0].data[0] }), /3 of 10 tasks scored/);
   assert.doesNotMatch(JSON.stringify(bar), /\bran\b/);
@@ -396,7 +397,7 @@ test("a closing brace in a model name stays inside its label's rich-text span", 
   await settle();
   const bar = chartOf(charts, "bar").last;
   const at = bar.series[0].data.findIndex(point => point.model === "foo}bar");
-  assert.match(bar.yAxis.axisLabel.formatter(String(at), at).split("\n")[0], /^\{name\|[^}]*\}$/);
+  assert.match(bar.xAxis.axisLabel.formatter(String(at), at).split("\n")[0], /^\{name\|[^}]*\}$/);
 });
 
 test("the card keeps the hovered domain when an update reorders the domains", async () => {
@@ -417,15 +418,15 @@ test("no copy restates the writer's five-task threshold", async () => {
   assert.doesNotMatch(section(root).textContent, /five/i);
 });
 
-test("every model's label shows, each row two lines tall even for a model scored on fewer tasks", /** The chart's height grows by one row height per bar. */ async () => {
+test("every model's label shows under its bar at a slant, even for a model scored on fewer tasks", /** Each bar keeps its slanted label. */ async () => {
   const content = fixture("public-analysis-part.json");
   content.pairs[pairAt(content, "general_cross_domain", "knowledge_question_answering")].means[2] = { mean: 0.64, scored: 3 };
-  const { root, view, charts } = page();
+  const { view, charts } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
   const bar = chartOf(charts, "bar").last;
-  assert.equal(bar.yAxis.axisLabel.interval, 0);
-  assert.equal(section(root).querySelector(".barChart").style.height, `${bar.series[0].data.length * 46 + 12}px`);
+  assert.equal(bar.xAxis.axisLabel.interval, 0);
+  assert.equal(bar.xAxis.axisLabel.rotate, 60);
 });
 
 test("a chart that fails after its module loaded is not built again on a later change", async t => {
@@ -455,7 +456,7 @@ test("a line break in a model name stays on the label's first line", async () =>
   await settle();
   const bar = chartOf(charts, "bar").last;
   const at = bar.series[0].data.findIndex(point => point.model === "foo\nbar");
-  assert.equal(bar.yAxis.axisLabel.formatter(String(at), at).split("\n").length, 2);
+  assert.equal(bar.xAxis.axisLabel.formatter(String(at), at).split("\n").length, 2);
 });
 
 /** The app's sector hues for *mode* in `board-theme.ts`. */
@@ -503,7 +504,7 @@ test("the domain and pair on screen stay through an update that makes another do
   assert.equal(pressedChip(root), first);
 });
 
-test("a resize redraws the bars with a label width and tick step for the new width", async () => {
+test("a resize fits the bars to their frame, and a frame narrower than the bars need scrolls them inside it", async () => {
   const observers = [];
   const kept = globalThis.ResizeObserver;
   globalThis.ResizeObserver = class {
@@ -516,11 +517,13 @@ test("a resize redraws the bars with a label width and tick step for the new wid
     const { root, view, charts } = page();
     view.setParts([...parts(), analysisPart()], true);
     await settle();
-    Object.defineProperty(section(root).querySelector(".barChart"), "clientWidth", { value: 600, configurable: true });
+    const frame = section(root).querySelector(".barFrame");
+    Object.defineProperty(frame, "clientWidth", { value: 600, configurable: true });
     for (const callback of observers) callback([]);
-    const bar = chartOf(charts, "bar").last;
-    assert.equal(bar.yAxis.axisLabel.width, 210);
-    assert.equal(bar.xAxis.interval, 0.25);
+    assert.equal(section(root).querySelector(".barChart").style.width, "600px");
+    Object.defineProperty(frame, "clientWidth", { value: 300, configurable: true });
+    for (const callback of observers) callback([]);
+    assert.equal(section(root).querySelector(".barChart").style.width, `${chartOf(charts, "bar").last.series[0].data.length * 48}px`);
   } finally {
     globalThis.ResizeObserver = kept;
   }
@@ -567,7 +570,7 @@ test("an opening brace in a model name stays inside its label's rich-text span",
   await settle();
   const bar = chartOf(charts, "bar").last;
   const at = bar.series[0].data.findIndex(point => point.model === "foo{meta|x}bar");
-  assert.match(bar.yAxis.axisLabel.formatter(String(at), at).split("\n")[0], /^\{name\|[^{}]*\}$/);
+  assert.match(bar.xAxis.axisLabel.formatter(String(at), at).split("\n")[0], /^\{name\|[^{}]*\}$/);
 });
 
 test("a pair no model has a score on says so in place of empty bars", async () => {
@@ -600,7 +603,8 @@ test("a negative mean keeps its bar on the plot: the axis floor is left to the c
   await settle();
   const bar = chartOf(charts, "bar").last;
   assert.ok(bar.series[0].data.some(point => point.value === -0.4));
-  assert.equal(bar.xAxis.min, undefined);
+  assert.equal(bar.yAxis.min, undefined);
+  assert.equal(bar.series[0].data.find(point => point.value === -0.4).label.position, "bottom");
 });
 
 test("a 0 to 1 score keeps its axis from 0 to 1", async () => {
@@ -608,7 +612,7 @@ test("a 0 to 1 score keeps its axis from 0 to 1", async () => {
   view.setParts([...parts(), analysisPart()], true);
   await settle();
   const bar = chartOf(charts, "bar").last;
-  assert.deepEqual([bar.xAxis.min, bar.xAxis.max], [0, 1]);
+  assert.deepEqual([bar.yAxis.min, bar.yAxis.max, bar.yAxis.interval], [0, 1, 0.25]);
 });
 
 test("a domain button that keeps keyboard focus keeps its card and slice after the pointer leaves it", async () => {
@@ -716,3 +720,29 @@ for (const [name, domains] of [["missing", undefined], ["null", null]]) {
     assert.ok(root.querySelector("table"));
   });
 }
+
+test("two rows of one model on different harnesses are told apart by the harness line under each bar", async () => {
+  const content = fixture("public-analysis-part.json");
+  content.models[1] = { ...content.models[1], model: content.models[2].model, harness: "antigravity-cli / 1.4.12" };
+  const { view, charts } = page();
+  view.setParts([...parts(), analysisPart(content)], true);
+  await settle();
+  const bar = chartOf(charts, "bar").last;
+  const same = bar.series[0].data.flatMap((point, index) => (point.model === content.models[2].model ? [index] : []));
+  assert.equal(same.length, 2);
+  const labels = same.map(index => bar.xAxis.axisLabel.formatter(String(index), index));
+  assert.notEqual(labels[0], labels[1]);
+  assert.ok(labels.some(label => label.split("\n")[1].includes("antigravity-cli / 1.4.12")));
+});
+
+test("each bar prints its mean above it, over dotted gridlines with no value-axis labels", async () => {
+  const { view, charts } = page();
+  view.setParts([...parts(), analysisPart()], true);
+  await settle();
+  const bar = chartOf(charts, "bar").last;
+  const label = bar.series[0].label;
+  assert.deepEqual([label.show, label.position], [true, "top"]);
+  assert.equal(label.formatter({ value: 0.6 }), "0.60");
+  assert.equal(bar.yAxis.splitLine.lineStyle.type, "dotted");
+  assert.equal(bar.yAxis.axisLabel.show, false);
+});

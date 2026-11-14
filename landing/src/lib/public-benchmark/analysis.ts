@@ -48,8 +48,9 @@ const SECTOR_HUES = {
   light: ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"],
   dark: ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300", "#9085e9", "#e66767"],
 };
-/** A bar row's height in px: a model line and its harness line. */
-const BAR_ROW = 46;
+/** The px each bar's slot needs so its two slanted label lines clear the next; a layout size that limits no data, so a
+ *  tile narrower than the slots scrolls the plot sideways inside its frame. */
+const BAR_SLOT = 48;
 
 /** A pair's key in the chips and the pick. */
 const pairKey = (pair: { domain: string; capability: string }) => `${pair.domain}|${pair.capability}`;
@@ -64,7 +65,10 @@ const esc = (text: string) => text.replace(/[&<>"']/g, ch => ESCAPES[ch]);
 const span = (style: string, text: string) =>
   `{${style}|${text.replaceAll("{", "\uFF5B").replaceAll("}", "\uFF5D").replaceAll("\n", " ")}}`;
 /** One bar's point: the model's mean on the pair, with its name, harness, reasoning and scored tasks. */
-interface Bar { value: number; model: string; harness: string; reasoning: string; scored: number; }
+interface Bar {
+  value: number; model: string; harness: string; reasoning: string; scored: number;
+  label?: { position: string }; itemStyle?: { borderRadius: number[] };
+}
 
 /** The page's colours and type, read from its tokens so the charts follow the theme. */
 function tokens(section: HTMLElement) {
@@ -136,35 +140,33 @@ function pieOption(analysis: PublicAnalysis, t: Tokens, pick: string, animate: b
   };
 }
 
-/** The bars in a chart *width* px wide: one per model with an entry on *pair*, best first, each named with its harness. */
-function barOption(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens, width: number, animate: boolean) {
+/** The bars, upright and best first from the left: one per model with an entry on *pair*, its mean above it (below a
+ *  negative one) and its model, harness and reasoning slanted beneath. */
+function barOption(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens, animate: boolean) {
   const rows = scores(analysis, pair);
-  // 120-210px, the 16px bar and the card width are layout sizes that limit no data, so no incident date sits by them;
-  // a cut label keeps its full name in the hover card and the score table.
-  const labelWidth = Math.min(210, Math.max(120, width * 0.4));
   const bounded = rows.every(row => row.mean >= 0 && row.mean <= 1);
   return {
     animation: animate,
-    grid: { left: 0, right: 44, top: 4, bottom: 4, containLabel: true },
+    grid: { left: 8, right: 8, top: 26, bottom: 0, containLabel: true },
     xAxis: {
-      // A 0 to 1 score gets a tick every 0.25, or every 0.5 where the plot is narrower than 480px.
-      // Any other score leaves both ends to the chart, whose axis still holds 0, so a negative bar stays on the plot.
-      type: "value", min: bounded ? 0 : undefined, max: bounded ? 1 : undefined, interval: bounded ? (width < 480 ? 0.5 : 0.25) : undefined,
-      axisLabel: { color: t.muted, fontFamily: t.font, fontSize: 11 }, splitLine: { lineStyle: { color: t.grid } },
-    },
-    yAxis: {
-      type: "category", inverse: true, data: rows.map((_, index) => String(index)), axisTick: { show: false }, axisLine: { lineStyle: { color: t.rule } },
+      type: "category", data: rows.map((_, index) => String(index)), axisTick: { show: false }, axisLine: { lineStyle: { color: t.rule } },
+      // 190px is a layout size that limits no data: a cut label keeps its full name in the hover card and the score table.
       axisLabel: {
-        width: labelWidth, overflow: "truncate", align: "right", lineHeight: 15, interval: 0,
-        formatter: (_value: string, index: number) => {
-          const row = rows[index];
-          return [span("name", row.model), span("meta", `${row.harness} · ${row.reasoning}`)].join("\n");
-        },
+        interval: 0, rotate: 60, width: 190, overflow: "truncate", lineHeight: 13, margin: 10,
+        formatter: (_value: string, index: number) =>
+          [span("name", rows[index].model), span("meta", `${rows[index].harness} · ${rows[index].reasoning}`)].join("\n"),
         rich: {
-          name: { color: t.fg, fontFamily: t.font, fontSize: 12.5, fontWeight: 600 },
-          meta: { color: t.muted, fontFamily: t.font, fontSize: 11 },
+          name: { color: t.fg, fontFamily: t.font, fontSize: 12, fontWeight: 600, align: "right" },
+          meta: { color: t.muted, fontFamily: t.font, fontSize: 10.5, align: "right" },
         },
       },
+    },
+    yAxis: {
+      // A 0 to 1 score keeps its axis from 0 to 1 with a gridline every 0.25. Any other score leaves both ends to the
+      // chart, whose axis still holds 0, so a negative bar stays on the plot.
+      type: "value", min: bounded ? 0 : undefined, max: bounded ? 1 : undefined, interval: bounded ? 0.25 : undefined,
+      axisLabel: { show: false }, axisLine: { show: false }, axisTick: { show: false },
+      splitLine: { lineStyle: { color: t.grid, type: "dotted" } },
     },
     tooltip: {
       ...tipFrame(t), trigger: "item",
@@ -172,9 +174,12 @@ function barOption(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens, widt
         `Mean score ${point.data.value.toFixed(2)} · ${point.data.scored} of ${tasksText(pair.tasks)} scored`),
     },
     series: [{
-      type: "bar", id: "means", barMaxWidth: 16, itemStyle: { color: t.bar, borderRadius: [0, 3, 3, 0] },
-      label: { show: true, position: "right", color: t.fg, fontFamily: t.font, fontSize: 12, formatter: (point: { value: number }) => point.value.toFixed(2) },
-      data: rows.map((row): Bar => ({ value: row.mean, model: row.model, harness: row.harness, reasoning: row.reasoning, scored: row.scored })),
+      type: "bar", id: "means", barMaxWidth: 34, barCategoryGap: "30%", itemStyle: { color: t.bar, borderRadius: [3, 3, 0, 0] },
+      label: { show: true, position: "top", distance: 4, color: t.fg, fontFamily: t.font, fontSize: 12, fontWeight: 600, formatter: (point: { value: number }) => point.value.toFixed(2) },
+      data: rows.map((row): Bar => ({
+        value: row.mean, model: row.model, harness: row.harness, reasoning: row.reasoning, scored: row.scored,
+        ...(row.mean < 0 ? { label: { position: "bottom" }, itemStyle: { borderRadius: [0, 0, 3, 3] } } : {}),
+      })),
     }],
   };
 }
@@ -210,6 +215,8 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
   const noPairs = el(doc, "div", "");
   const barBox = el(doc, "div", "barChart");
   barBox.setAttribute("aria-hidden", "true");
+  // The frame scrolls the bars sideways when the tile is narrower than their slots, so the page never does.
+  const barFrame = el(doc, "div", "barFrame", barBox);
   // The block, not the table, carries `srOnly`: a table ignores the 1px clip and would widen a phone's page.
   const scoreTable = el(doc, "div", "srOnly");
   const section = el(doc, "section", "analysisSection",
@@ -217,7 +224,7 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
     el(doc, "div", "analysisTiles",
       el(doc, "div", "analysisTile pieTile", el(doc, "h3", "", "Tasks by domain"),
         el(doc, "div", "pieLayout", el(doc, "div", "pieSide", pieFrame, domainCard), domainTable)),
-      el(doc, "div", "analysisTile barTile", barTitle, chips, noPairs, barBox, scoreTable)));
+      el(doc, "div", "analysisTile barTile", barTitle, chips, noPairs, barFrame, scoreTable)));
   section.hidden = true;
 
   /** The picked domain: the reader's, else the one with the most tasks; a rebuild that drops the reader's falls back to that. */
@@ -321,6 +328,7 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
     // Charts that cannot load or start leave the scores as a visible table and the pie's empty ring hidden.
     pieFrame.hidden = failed;
     barBox.hidden = !scored || failed;
+    barFrame.hidden = barBox.hidden;
     scoreTable.className = failed ? "scoreTable" : "srOnly";
     scoreTable.replaceChildren(...(pair && scored ? [scoreRows(doc, analysis, pair)] : []));
     if (!charts) return;
@@ -330,16 +338,23 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
     if (pair && scored) drawBar(analysis, pair, t);
   }
 
-  /** Size the bar chart for *pair*'s rows and draw them at the chart's current width. */
+  /** Size the bar chart to its frame's width, or to a slot per bar when that is wider, and draw *pair*'s bars in it. */
   function drawBar(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens): void {
-    const rows = scores(analysis, pair);
-    // ECharts gives every category the same slot, so each row is sized for the tallest label.
-    barBox.style.height = `${rows.length * BAR_ROW + 12}px`;
+    const needed = scores(analysis, pair).length * BAR_SLOT;
+    barBox.style.width = `${Math.max(barFrame.clientWidth, needed)}px`;
+    // A frame that scrolls takes keyboard focus so its arrows scroll it, named as the scores table is.
+    if (needed > barFrame.clientWidth) {
+      barFrame.tabIndex = 0;
+      barFrame.setAttribute("role", "group");
+      barFrame.setAttribute("aria-label", `Mean score by model on ${pairName(analysis, pair)}`);
+    } else {
+      for (const name of ["tabindex", "role", "aria-label"]) barFrame.removeAttribute(name);
+    }
     charts!.bar.resize();
-    charts!.bar.setOption(barOption(analysis, pair, t, barBox.clientWidth, !stillMotion(doc)), true);
+    charts!.bar.setOption(barOption(analysis, pair, t, !stillMotion(doc)), true);
   }
 
-  /** Fit both charts to their boxes; the bars are drawn again, since their label width and tick step follow the width. */
+  /** Fit both charts to their boxes; the bars are drawn again, since their width and the frame's scrolling follow the frame's width. */
   function fit(): void {
     if (!charts || !data) return;
     charts.pie.resize();
@@ -363,7 +378,7 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
     charts.pie.on("click", point => { if (data) choose(data.domains[sliceOf(point)].key); });
     charts.pie.on("mouseover", point => hover(sliceOf(point)));
     charts.pie.on("mouseout", () => hover(null));
-    watchFrame(fit, pieBox, barBox);
+    watchFrame(fit, pieBox, barFrame);
     failed = false;
     render();
   }
