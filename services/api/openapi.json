@@ -33132,6 +33132,47 @@
         "title": "TrialOutputMemberContent",
         "type": "object"
       },
+      "TrialPagePartRead": {
+        "description": "One on-load route's answer in the trial page read: its status and JSON body.",
+        "properties": {
+          "body": {
+            "title": "Body"
+          },
+          "status": {
+            "title": "Status",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "body"
+        ],
+        "title": "TrialPagePartRead",
+        "type": "object"
+      },
+      "TrialPageRead": {
+        "description": "Every on-load route answer the trial page shows, keyed by part name.",
+        "properties": {
+          "parts": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TrialPagePartRead"
+            },
+            "title": "Parts",
+            "type": "object"
+          },
+          "trial_id": {
+            "format": "uuid",
+            "title": "Trial Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trial_id",
+          "parts"
+        ],
+        "title": "TrialPageRead",
+        "type": "object"
+      },
       "TrialRead": {
         "description": "Promoted columns only.\n\nField names are Harbor's, verbatim. `n_input_tokens` in particular carries\nHarbor's semantics -- total input *including* cache -- and renaming it to\nsomething clearer would make every number a user compares against a Harbor\nreport silently disagree.",
         "properties": {
@@ -60668,6 +60709,50 @@
           }
         },
         "summary": "One retained output, scrubbed, as a file",
+        "tags": [
+          "trials"
+        ]
+      }
+    },
+    "/trials/{trial_id}/page": {
+      "get": {
+        "description": "Answer the page's on-load reads in one request through their own routes, so each\npart keeps that route's authorization, fields and refusals, authenticated once.",
+        "operationId": "getTrialPage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trial Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrialPageRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Everything the trial page shows on load",
         "tags": [
           "trials"
         ]
