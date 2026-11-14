@@ -1,0 +1,624 @@
+"""Stored benchmark facets: parity with the live statement, per-publication rebuilds
+and the plans that keep the read off the member tables."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable, Iterator
+from dataclasses import replace
+from functools import partial
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+from test_dataset_reads_api import (
+    CURATOR,
+    READER,
+    STRANGER,
+    _classify,
+    _digest,
+    _member,
+    _publication,
+)
+
+from ge_api.db.tables import BenchmarkFacetPair as Pair
+from ge_api.db.tables import BenchmarkFacetStale as Stale
+from ge_api.db.tables import (
+    CanonicalDatasetPublication,
+    CanonicalDatasetTask,
+    Dataset,
+    SiteCounts,
+    Task,
+    TaskTaxonomyAssignment,
+    TaskTaxonomyRegistryTerm,
+)
+from ge_api.schemas import DatasetFacets, DatasetFacetValue
+from ge_api.services.dataset_facets import (
+    benchmark_facets,
+    rebuild_benchmark_facets,
+)
+from ge_api.services.dataset_filters import (
+    PublicationFilters,
+    controlled_filter_keys,
+    matching_members,
+    publication_conditions,
+    with_text_task_ids,
+)
+from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskProvenance, TaskVisibility
+from ge_core.ports.identity import Principal, Role
+from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
+
+PRINCIPALS = {
+    "signed-out": None,
+    "stranger": Principal(user_id=STRANGER, role=Role.CONTRIBUTOR),
+    "author": Principal(user_id=READER, role=Role.CONTRIBUTOR),
+    "admin": Principal(user_id=CURATOR, role=Role.ADMIN),
+}
+FILTERS = (
+    PublicationFilters(),
+    PublicationFilters(domains=("finance_accounting",)),
+    PublicationFilters(domains=("Finance & Accounting",)),
+    PublicationFilters(domains=("office",)),
+    PublicationFilters(capabilities=("research_information_retrieval",)),
+    PublicationFilters(capabilities=("coding_software_maintenance",)),
+    PublicationFilters(
+        domains=("health_medicine",), capabilities=("research_information_retrieval",)
+    ),
+    PublicationFilters(domains=("mathematics",)),
+    PublicationFilters(q="alpha"),
+    PublicationFilters(q="beta corpus", domains=("health_medicine",)),
+)
+
+
+async def _live_statement(
+    principal: Principal | None,
+    session: AsyncSession,
+    filters: PublicationFilters,
+) -> DatasetFacets:
+    """The facets route's statement before stored pairs, kept as the parity oracle."""
+    filters = await with_text_task_ids(filters)
+    queries = []
+    members_by_filter: dict[PublicationFilters, sa.CTE] = {}
+    for axis in (TaxonomyAxis.DOMAIN, TaxonomyAxis.CAPABILITY):
+        scoped = replace(
+            filters,
+            domains=() if axis is TaxonomyAxis.DOMAIN else filters.domains,
+            capabilities=()
+            if axis is TaxonomyAxis.CAPABILITY
+            else filters.capabilities,
+        )
+        if scoped not in members_by_filter:
+            members_by_filter[scoped] = (
+                matching_members(principal, scoped)
+                .add_columns(Task.domain, Task.category)
+                .join(
+                    CanonicalDatasetPublication,
+                    CanonicalDatasetPublication.dataset_id
+                    == CanonicalDatasetTask.dataset_id,
+                )
+                .join(
+                    Dataset,
+                    Dataset.dataset_id == CanonicalDatasetPublication.dataset_id,
+                )
+                .where(
+                    *publication_conditions(principal, scoped, membership_joined=True)
+                )
+                .cte(f"visible_{axis.value}_benchmark_members")
+            )
+        members = members_by_filter[scoped]
+        controlled_rows = (
+            sa.select(
+                sa.literal(axis.value).label("axis"),
+                TaskTaxonomyRegistryTerm.term_key,
+                TaskTaxonomyRegistryTerm.label,
+                members.c.dataset_id,
+            )
+            .select_from(members)
+            .join(
+                TaskTaxonomyAssignment,
+                TaskTaxonomyAssignment.task_id == members.c.task_id,
+            )
+            .join(
+                TaskTaxonomyRegistryTerm,
+                sa.and_(
+                    TaskTaxonomyRegistryTerm.taxonomy_version
+                    == TaskTaxonomyAssignment.taxonomy_version,
+                    TaskTaxonomyRegistryTerm.axis == TaskTaxonomyAssignment.axis,
+                    TaskTaxonomyRegistryTerm.term_key
+                    == TaskTaxonomyAssignment.term_key,
+                ),
+            )
+            .where(
+                TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
+                TaskTaxonomyAssignment.axis == axis.value,
+            )
+        )
+        terms = TAXONOMY_REGISTRY.terms_for(axis)
+        legacy_value = (
+            members.c.domain if axis is TaxonomyAxis.DOMAIN else members.c.category
+        )
+        legacy_key = sa.case(
+            *(
+                (sa.or_(legacy_value == term.key, legacy_value == term.label), term.key)
+                for term in terms
+            ),
+            else_=sa.cast(legacy_value, sa.String),
+        )
+        legacy_label = sa.case(
+            *(
+                (
+                    sa.or_(legacy_value == term.key, legacy_value == term.label),
+                    term.label,
+                )
+                for term in terms
+            ),
+            else_=sa.cast(legacy_value, sa.String),
+        )
+        legacy_rows = (
+            sa.select(
+                sa.literal(axis.value).label("axis"),
+                legacy_key.label("term_key"),
+                legacy_label.label("label"),
+                members.c.dataset_id,
+            )
+            .select_from(members)
+            .where(
+                legacy_value.is_not(None),
+                sa.func.btrim(legacy_value) != "",
+                ~sa.exists().where(
+                    TaskTaxonomyAssignment.task_id == members.c.task_id,
+                    TaskTaxonomyAssignment.taxonomy_version
+                    == TAXONOMY_REGISTRY.version,
+                    TaskTaxonomyAssignment.axis == axis.value,
+                ),
+            )
+        )
+        facet_rows = sa.union_all(
+            controlled_rows.distinct(), legacy_rows.distinct()
+        ).subquery(f"{axis.value}_facet_rows")
+        queries.append(
+            sa.select(
+                facet_rows.c.axis,
+                facet_rows.c.term_key,
+                facet_rows.c.label,
+                sa.func.count(sa.distinct(facet_rows.c.dataset_id)).label(
+                    "benchmark_count"
+                ),
+            ).group_by(facet_rows.c.axis, facet_rows.c.term_key, facet_rows.c.label)
+        )
+    rows = await session.execute(
+        sa.union_all(*queries).order_by("axis", sa.desc("benchmark_count"), "label")
+    )
+    values: dict[str, list[DatasetFacetValue]] = {"domain": [], "capability": []}
+    for axis_value, key, label, total in rows:
+        values[axis_value].append(
+            DatasetFacetValue(key=key, label=label, value=label, benchmark_count=total)
+        )
+    for axis, selected in (
+        (TaxonomyAxis.DOMAIN, filters.domains),
+        (TaxonomyAxis.CAPABILITY, filters.capabilities),
+    ):
+        present = {item.key for item in values[axis.value]}
+        for key in controlled_filter_keys(axis, selected):
+            term = TAXONOMY_REGISTRY.term(axis, key)
+            if term is not None and key not in present:
+                values[axis.value].append(
+                    DatasetFacetValue(
+                        key=key, label=term.label, value=term.label, benchmark_count=0
+                    )
+                )
+                present.add(key)
+    return DatasetFacets(
+        domains=values["domain"],
+        capabilities=values["capability"],
+        categories=values["capability"],
+    )
+
+
+async def _labelled(
+    session: AsyncSession,
+    dataset_id: UUID,
+    *,
+    ordinal: int,
+    seed: str,
+    domain: str | None,
+    category: str | None,
+    contributor_id: str = CURATOR,
+) -> Task:
+    """A member carrying only legacy labels, as tasks did before classification."""
+    task = await _member(
+        session, dataset_id, ordinal=ordinal, seed=seed, contributor_id=contributor_id
+    )
+    task.domain = domain
+    task.category = category
+    await session.flush()
+    return task
+
+
+async def _drop_axis(session: AsyncSession, task: Task, axis: TaxonomyAxis) -> None:
+    """Remove *task*'s assignment on *axis*, as a rollout that has not reached it."""
+    await session.execute(
+        sa.delete(TaskTaxonomyAssignment).where(
+            TaskTaxonomyAssignment.task_id == task.task_id,
+            TaskTaxonomyAssignment.axis == axis.value,
+        )
+    )
+
+
+async def _catalog(session: AsyncSession) -> dict[str, Any]:
+    """Current and superseded publications with classified, legacy, mixed and
+    author-owned members, plus one task in no publication."""
+    old = await _publication(session, name="alpha", seed="facet-old", task_count=1)
+    stale = await _member(session, old, ordinal=0, seed="facet-old")
+    await _classify(
+        session, stale, domain="mathematics", capability="data_analysis_modeling"
+    )
+    await session.execute(
+        sa.update(CanonicalDatasetPublication)
+        .where(CanonicalDatasetPublication.dataset_id == old)
+        .values(created_at=sa.func.now() - sa.text("interval '30 days'"))
+    )
+    alpha = await _publication(
+        session, name="alpha", version="2.0.0", seed="facet-alpha", task_count=5
+    )
+    classified = await _member(session, alpha, ordinal=0, seed="facet-alpha")
+    await _classify(
+        session,
+        classified,
+        domain="finance_accounting",
+        capability="research_information_retrieval",
+    )
+    await _labelled(
+        session,
+        alpha,
+        ordinal=1,
+        seed="facet-alpha",
+        domain="Finance & Accounting",
+        category="Research & Information Retrieval",
+    )
+    await _labelled(
+        session, alpha, ordinal=2, seed="facet-alpha", domain="office", category="  "
+    )
+    authored = await _member(
+        session, alpha, ordinal=3, seed="facet-alpha", contributor_id=READER
+    )
+    await _classify(
+        session,
+        authored,
+        domain="health_medicine",
+        capability="coding_software_maintenance",
+    )
+    beta = await _publication(session, name="beta", seed="facet-beta", task_count=2)
+    mixed = await _member(session, beta, ordinal=0, seed="facet-beta")
+    mixed.category = "Coding & Software Maintenance"
+    await _classify(
+        session,
+        mixed,
+        domain="health_medicine",
+        capability="research_information_retrieval",
+    )
+    await _drop_axis(session, mixed, TaxonomyAxis.CAPABILITY)
+    await _labelled(
+        session, beta, ordinal=1, seed="facet-beta", domain=None, category="office"
+    )
+    await session.flush()
+    return {"alpha": alpha, "beta": beta, "old": old, "authored": authored}
+
+
+async def _assert_parity(session: AsyncSession) -> None:
+    """Every viewer and filter reads the same facets as the live statement."""
+    for name, principal in PRINCIPALS.items():
+        for filters in FILTERS:
+            expected = await _live_statement(principal, session, filters)
+            actual = await benchmark_facets(principal, session, filters)
+            assert actual == expected, (name, filters)
+
+
+async def test_stored_facets_equal_the_live_statement_for_every_viewer(
+    session, users
+) -> None:
+    """Before the first build, after it, and after a member turns private."""
+    catalog = await _catalog(session)
+    await _assert_parity(session)
+    await rebuild_benchmark_facets(session)
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Pair))
+    await _assert_parity(session)
+    catalog["authored"].visibility = TaskVisibility.PRIVATE
+    await session.flush()
+    await rebuild_benchmark_facets(session)
+    await _assert_parity(session)
+    author = await benchmark_facets(PRINCIPALS["author"], session, PublicationFilters())
+    stranger = await benchmark_facets(
+        PRINCIPALS["stranger"], session, PublicationFilters()
+    )
+    assert "health_medicine" in {item.key for item in author.domains}
+    assert [item.benchmark_count for item in author.domains] != [
+        item.benchmark_count for item in stranger.domains
+    ]
+
+
+async def _pair_ids(session: AsyncSession) -> dict[UUID, set[int]]:
+    """Each publication's stored pair ids."""
+    rows = await session.execute(sa.select(Pair.dataset_id, Pair.pair_id))
+    found: dict[UUID, set[int]] = {}
+    for dataset_id, pair_id in rows:
+        found.setdefault(dataset_id, set()).add(pair_id)
+    return found
+
+
+async def _rewritten(session: AsyncSession) -> set[UUID]:
+    """Rebuild, and name the publications whose stored rows were replaced."""
+    await session.flush()
+    before = await _pair_ids(session)
+    await rebuild_benchmark_facets(session)
+    after = await _pair_ids(session)
+    assert not await session.scalar(sa.select(sa.func.count()).select_from(Stale))
+    return {
+        dataset_id
+        for dataset_id in before.keys() | after.keys()
+        if before.get(dataset_id) != after.get(dataset_id)
+    }
+
+
+async def _stored(session: AsyncSession) -> set[tuple[Any, ...]]:
+    """The stored pairs, without their ids."""
+    rows = await session.execute(
+        sa.select(
+            Pair.dataset_id,
+            Pair.domain_key,
+            Pair.domain_label,
+            Pair.capability_key,
+            Pair.capability_label,
+        )
+    )
+    return {tuple(row) for row in rows}
+
+
+async def _orphan(session: AsyncSession, seed: str) -> Task:
+    """A benchmark task no publication pins."""
+    task = Task(
+        org="harbor",
+        name=f"orphan-{seed}",
+        version=1,
+        digest=_digest(f"orphan-{seed}"),
+        archive_digest=_digest(f"orphan-a-{seed}"),
+        contributor_id=CURATOR,
+        title="Orphan",
+        domain="office",
+        state=ReviewState.DRAFT,
+        provenance=TaskProvenance.BENCHMARK_REFERENCE,
+    )
+    task.visibility = TaskVisibility.BENCHMARK
+    session.add(task)
+    await session.flush()
+    return task
+
+
+async def test_each_write_rebuilds_only_its_publication(session, users) -> None:
+    """Members, assignments, labels and visibility each rewrite one publication."""
+    ids = {}
+    tasks = {}
+    for name in ("one", "two", "three"):
+        ids[name] = await _publication(
+            session, name=f"inc-{name}", seed=f"inc-{name}", task_count=2
+        )
+        for ordinal in range(2):
+            task = await _member(
+                session, ids[name], ordinal=ordinal, seed=f"inc-{name}"
+            )
+            await _classify(
+                session,
+                task,
+                domain="finance_accounting",
+                capability="research_information_retrieval",
+            )
+            tasks[name, ordinal] = task
+    orphan = await _orphan(session, "inc")
+    await rebuild_benchmark_facets(session)
+    assert await _rewritten(session) == set()
+
+    added = await _member(session, ids["one"], ordinal=2, seed="inc-one")
+    await _classify(
+        session, added, domain="health_medicine", capability="data_analysis_modeling"
+    )
+    assert await _rewritten(session) == {ids["one"]}
+
+    await _drop_axis(session, tasks["two", 0], TaxonomyAxis.CAPABILITY)
+    assert await _rewritten(session) == {ids["two"]}
+
+    tasks["three", 1].domain = "Health & Medicine"
+    assert await _rewritten(session) == {ids["three"]}
+
+    tasks["one", 0].visibility = TaskVisibility.PRIVATE
+    assert await _rewritten(session) == {ids["one"]}
+
+    tasks["two", 1].title = "Renamed"
+    await _classify(
+        session, orphan, domain="health_medicine", capability="data_analysis_modeling"
+    )
+    orphan.domain = "Finance & Accounting"
+    orphan.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+    assert not await session.scalar(sa.select(sa.func.count()).select_from(Stale))
+    assert await _rewritten(session) == set()
+
+    incremental = await _stored(session)
+    await session.execute(sa.update(SiteCounts).values(facets_taxonomy_version=None))
+    await rebuild_benchmark_facets(session)
+    assert await _stored(session) == incremental
+
+
+#: Tables the size where Postgres prefers an index lookup for one small publication.
+FILLER_TASKS = 3000
+_FILLER = (
+    """INSERT INTO tasks (task_id, org, name, version, digest, state, contributor_id,
+         title, domain, category, provenance, visibility)
+       SELECT gen_random_uuid(), 'harbor', 'filler-' || g, 1,
+         'sha256:' || encode(sha256(('filler-' || g)::bytea), 'hex'), 'draft',
+         :contributor, 'Filler', 'office', 'office', 'benchmark_reference', 'benchmark'
+       FROM generate_series(1, :count) g""",
+    """INSERT INTO canonical_dataset_tasks (dataset_id, ordinal, source_task_id,
+         harbor_name, bundle_path, task_id, task_digest, bundle_manifest_digest,
+         step_count, verifier_environment_mode, environment_type, criterion_count,
+         dimensions, app_identities)
+       SELECT :dataset_id, row_number() OVER (ORDER BY name) - 1, 'up-' || name,
+         'harbor/' || name, 'tasks/' || name, task_id, digest, digest, 3, 'separate',
+         'docker', 2, ARRAY['correctness'], '{}'
+       FROM tasks WHERE name LIKE 'filler-%'""",
+    """INSERT INTO task_taxonomy_classification_runs (task_id, evidence_digest,
+         taxonomy_version, classifier_version, provider, requested_model, status,
+         decision, report_digest)
+       SELECT task_id, digest, :version, 'test-v1', 'test', 'test/model', 'accepted',
+         '{}', digest
+       FROM tasks WHERE name LIKE 'filler-%'""",
+    """INSERT INTO task_taxonomy_assignments (task_id, taxonomy_version, axis,
+         term_key, classification_id, confidence, is_primary)
+       SELECT r.task_id, r.taxonomy_version, t.axis, t.term_key, r.classification_id,
+         0.9, true
+       FROM task_taxonomy_classification_runs r
+       JOIN tasks k ON k.task_id = r.task_id AND k.name LIKE 'filler-%'
+       CROSS JOIN LATERAL (
+         SELECT axis, term_key FROM task_taxonomy_registry_terms
+         WHERE taxonomy_version = r.taxonomy_version
+           AND axis IN ('domain', 'capability')
+         ORDER BY md5(r.task_id::text || axis || term_key) LIMIT 2
+       ) t
+       ON CONFLICT DO NOTHING""",
+)
+
+
+async def _sized_catalog(session: AsyncSession) -> UUID:
+    """A large classified publication, then a small one with a private member; the
+    small one's id."""
+    filler = await _publication(
+        session, name="filler", seed="filler", task_count=FILLER_TASKS
+    )
+    for statement in _FILLER:
+        await session.execute(
+            sa.text(statement),
+            {
+                "contributor": CURATOR,
+                "count": FILLER_TASKS,
+                "dataset_id": filler,
+                "version": TAXONOMY_REGISTRY.version,
+            },
+        )
+    small = await _publication(session, name="small", seed="small", task_count=3)
+    for ordinal in range(2):
+        task = await _member(session, small, ordinal=ordinal, seed="small")
+        await _classify(
+            session,
+            task,
+            domain="finance_accounting",
+            capability="research_information_retrieval",
+        )
+    hidden = await _member(
+        session,
+        small,
+        ordinal=2,
+        seed="small",
+        contributor_id=READER,
+        visibility=TaskVisibility.PRIVATE,
+        provenance=TaskProvenance.CONTRIBUTED,
+    )
+    await _classify(
+        session, hidden, domain="health_medicine", capability="data_analysis_modeling"
+    )
+    await session.execute(
+        sa.text(
+            "ANALYZE tasks, canonical_dataset_tasks, task_taxonomy_assignments,"
+            " canonical_dataset_publications, benchmark_facet_pairs"
+        )
+    )
+    return small
+
+
+def _plan_nodes(plan: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """Walk a plan's nodes, subplans included."""
+    yield plan
+    for child in plan.get("Plans", []):
+        yield from _plan_nodes(child)
+
+
+#: The tables the stored read must not scan.
+MEMBER_TABLES = {"tasks", "task_taxonomy_assignments", "canonical_dataset_tasks"}
+
+
+async def _plans(
+    session: AsyncSession, run: Callable[[], Awaitable[object]], marker: str
+) -> list[dict[str, Any]]:
+    """The planned shape of each statement *run* sends that holds *marker*."""
+    connection = await session.connection()
+    sent: list[tuple[str, Any]] = []
+
+    def capture(_conn, _cursor, statement, parameters, _context, _many) -> None:
+        """Keep each statement with its parameters."""
+        sent.append((statement, parameters))
+
+    sa.event.listen(connection.sync_connection, "before_cursor_execute", capture)
+    try:
+        await run()
+    finally:
+        sa.event.remove(connection.sync_connection, "before_cursor_execute", capture)
+    plans = []
+    for statement, parameters in sent:
+        if marker in statement:
+            explained = await connection.exec_driver_sql(
+                "EXPLAIN (FORMAT JSON) " + statement, parameters
+            )
+            plans.append(explained.scalar_one()[0]["Plan"])
+    assert plans, marker
+    return plans
+
+
+def _member_scans(plan: dict[str, Any]) -> list[dict[str, Any]]:
+    """The plan's scans of tasks, assignments and memberships."""
+    return [
+        node for node in _plan_nodes(plan) if node.get("Relation Name") in MEMBER_TABLES
+    ]
+
+
+async def test_a_publication_rebuild_reads_only_its_members_by_index(
+    session, users
+) -> None:
+    """One small publication's rebuild looks up its members; no table is scanned."""
+    small = await _sized_catalog(session)
+    await rebuild_benchmark_facets(session)
+    pinned = sa.select(CanonicalDatasetTask.task_id).where(
+        CanonicalDatasetTask.dataset_id == small
+    )
+    await session.execute(
+        sa.update(Task).where(Task.task_id.in_(pinned)).values(category="Mathematics")
+    )
+    (plan,) = await _plans(
+        session,
+        lambda: rebuild_benchmark_facets(session),
+        "INSERT INTO benchmark_facet_pairs",
+    )
+    scans = _member_scans(plan)
+    assert {node["Relation Name"] for node in scans} == MEMBER_TABLES, plan
+    assert all("Index" in node["Node Type"] for node in scans), plan
+    members = [n for n in scans if n["Relation Name"] == "canonical_dataset_tasks"]
+    assert all("dataset_id" in n.get("Index Cond", "") for n in members), members
+
+
+async def test_the_stored_read_reaches_members_only_for_viewer_only_tasks(
+    session, users
+) -> None:
+    """Stored pairs answer the read; the viewer's own private members come by index."""
+    await _sized_catalog(session)
+    await rebuild_benchmark_facets(session)
+    for name, principal in PRINCIPALS.items():
+        (plan,) = await _plans(
+            session,
+            partial(benchmark_facets, principal, session, PublicationFilters()),
+            "benchmark_facet_pairs",
+        )
+        scans = _member_scans(plan)
+        assert all(
+            node["Node Type"] in ("Index Scan", "Index Only Scan", "Bitmap Heap Scan")
+            for node in scans
+        ), (name, plan)
+        indexed = [node for node in _plan_nodes(plan) if "Index Name" in node]
+        assert any("visibility" in node["Index Name"] for node in indexed), (name, plan)

@@ -1,0 +1,54 @@
+"""Stored benchmark facet pairs and the marks that send a publication to rebuild."""
+
+from __future__ import annotations
+
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.orm import Mapped, mapped_column
+
+from ge_api.db.base import Base
+
+
+class BenchmarkFacetPair(Base):
+    """One domain and capability a benchmark-visible member task of a publication
+    carries; a missing axis is NULL (migration `20261114_benchmark_facet_pairs`)."""
+
+    __tablename__ = "benchmark_facet_pairs"
+    __table_args__ = (
+        sa.Index(
+            "uq_benchmark_facet_pairs",
+            "dataset_id",
+            "domain_key",
+            "domain_label",
+            "capability_key",
+            "capability_label",
+            unique=True,
+            postgresql_nulls_not_distinct=True,
+        ),
+    )
+
+    pair_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.Identity(always=True), primary_key=True
+    )
+    dataset_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("canonical_dataset_publications.dataset_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    domain_key: Mapped[str | None] = mapped_column(sa.Text)
+    domain_label: Mapped[str | None] = mapped_column(sa.Text)
+    capability_key: Mapped[str | None] = mapped_column(sa.Text)
+    capability_label: Mapped[str | None] = mapped_column(sa.Text)
+
+
+class BenchmarkFacetStale(Base):
+    """A publication a catalog write changed, written by the write's own trigger; the
+    next rebuild deletes the marks it read and rebuilds those publications."""
+
+    __tablename__ = "benchmark_facet_stale"
+
+    mark_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.Identity(always=True), primary_key=True
+    )
+    dataset_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)

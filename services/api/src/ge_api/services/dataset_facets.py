@@ -1,0 +1,251 @@
+"""Benchmark facet counts, read from stored per-publication pairs.
+
+A pair is one domain and one capability a member task carries. Catalog writes mark the
+publications they change, and the site counts pass rebuilds only those."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
+
+from ge_api.db.tables import BenchmarkFacetPair as Pair
+from ge_api.db.tables import BenchmarkFacetStale as Stale
+from ge_api.db.tables import CanonicalDatasetPublication as Publication
+from ge_api.db.tables import CanonicalDatasetTask as Membership
+from ge_api.db.tables import (
+    Dataset,
+    SiteCounts,
+    Task,
+    TaskTaxonomyAssignment,
+    TaskTaxonomyRegistryTerm,
+)
+from ge_api.schemas import DatasetFacets, DatasetFacetValue
+from ge_api.services.dataset_filters import (
+    LEGACY_COLUMNS,
+    PublicationFilters,
+    controlled_filter_keys,
+    matching_members,
+    publication_conditions,
+    with_text_task_ids,
+)
+from ge_api.services.visibility import visible_to
+from ge_core.models.task import TaskVisibility
+from ge_core.ports.identity import Principal
+from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
+
+AXES = (TaxonomyAxis.DOMAIN, TaxonomyAxis.CAPABILITY)
+#: Every visibility but the one the stored pairs hold, as an index-friendly list.
+NOT_STORED = tuple(
+    value for value in TaskVisibility if value is not TaskVisibility.BENCHMARK
+)
+#: Serializes rebuilds across API processes; two overlap during a release.
+REBUILD_LOCK = "ge.benchmark_facets"
+
+
+def _members(*conditions: sa.ColumnElement[bool]) -> sa.Subquery:
+    """Member tasks with their legacy labels, one row per membership."""
+    return (
+        sa.select(Membership.dataset_id, Task.task_id, Task.domain, Task.category)
+        .join(
+            Task,
+            sa.and_(
+                Task.task_id == Membership.task_id,
+                Task.digest == Membership.task_digest,
+            ),
+        )
+        .where(*conditions)
+        .subquery("members")
+    )
+
+
+def facet_pairs(members: sa.Subquery) -> sa.Select[tuple[UUID, str, str, str, str]]:
+    """Each member's distinct (domain, capability) pairs: an axis's assignments win;
+    a task with none falls back to its non-blank legacy label, or the term it names."""
+    joined: sa.FromClause = members
+    columns: list[sa.ColumnElement[str | None]] = []
+    for axis in AXES:
+        assignment = aliased(TaskTaxonomyAssignment)
+        term = aliased(TaskTaxonomyRegistryTerm)
+        joined = joined.outerjoin(
+            assignment,
+            sa.and_(
+                assignment.task_id == members.c.task_id,
+                assignment.taxonomy_version == TAXONOMY_REGISTRY.version,
+                assignment.axis == axis.value,
+            ),
+        ).outerjoin(
+            term,
+            sa.and_(
+                term.taxonomy_version == assignment.taxonomy_version,
+                term.axis == assignment.axis,
+                term.term_key == assignment.term_key,
+            ),
+        )
+        legacy = members.c[LEGACY_COLUMNS[axis].key]
+        known = [
+            (sa.or_(legacy == item.key, legacy == item.label), item)
+            for item in TAXONOMY_REGISTRY.terms_for(axis)
+        ]
+        raw = sa.cast(legacy, sa.String)
+        legacy_key = sa.case(*((match, item.key) for match, item in known), else_=raw)
+        legacy_label = sa.case(
+            *((match, item.label) for match, item in known), else_=raw
+        )
+        assigned = assignment.task_id.is_not(None)
+        labelled = sa.func.btrim(legacy) != ""
+        columns += [
+            sa.case((assigned, term.term_key), (labelled, legacy_key)).label(
+                f"{axis.value}_key"
+            ),
+            sa.case((assigned, term.label), (labelled, legacy_label)).label(
+                f"{axis.value}_label"
+            ),
+        ]
+    return sa.select(members.c.dataset_id, *columns).select_from(joined).distinct()
+
+
+_STORED = (
+    Pair.dataset_id,
+    Pair.domain_key,
+    Pair.domain_label,
+    Pair.capability_key,
+    Pair.capability_label,
+)
+
+
+async def rebuild_benchmark_facets(session: AsyncSession) -> None:
+    """Rebuild the marked publications' pairs, or all of them when none are built for
+    this taxonomy version; the caller commits, so marks and pairs move together."""
+    await session.execute(
+        sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtext(REBUILD_LOCK)))
+    )
+    built = await session.scalar(sa.select(SiteCounts.facets_taxonomy_version))
+    # Only committed marks: a writer still open keeps its mark for the next pass.
+    marked = set(
+        (await session.scalars(sa.delete(Stale).returning(Stale.dataset_id))).all()
+    )
+    benchmark = Task.visibility == TaskVisibility.BENCHMARK
+    if built == TAXONOMY_REGISTRY.version:
+        if not marked:
+            return
+        ids = sa.bindparam("marked", list(marked), type_=ARRAY(sa.Uuid))
+        await session.execute(sa.delete(Pair).where(Pair.dataset_id == sa.any_(ids)))
+        members = _members(benchmark, Membership.dataset_id == sa.any_(ids))
+        await session.execute(
+            sa.insert(Pair).from_select(_STORED, facet_pairs(members))
+        )
+        return
+    await session.execute(sa.delete(Pair))
+    await session.execute(
+        sa.insert(Pair).from_select(_STORED, facet_pairs(_members(benchmark)))
+    )
+    await session.execute(
+        sa.update(SiteCounts).values(
+            facets_built_at=sa.func.now(),
+            facets_taxonomy_version=TAXONOMY_REGISTRY.version,
+        )
+    )
+
+
+def _stored_pairs(principal: Principal | None) -> sa.CompoundSelect:
+    """The stored pairs plus the pairs of members only this viewer may see."""
+    viewer_only = _members(Task.visibility.in_(NOT_STORED), visible_to(principal))
+    return sa.union_all(sa.select(*_STORED), facet_pairs(viewer_only))
+
+
+def _live_pairs(
+    principal: Principal | None, filters: PublicationFilters
+) -> sa.Select[tuple[UUID, str, str, str, str]]:
+    """Pairs from every member the viewer sees, narrowed to the text match's tasks."""
+    text_only = replace(filters, domains=(), capabilities=())
+    members = (
+        matching_members(principal, text_only)
+        .add_columns(Task.domain, Task.category)
+        .subquery("members")
+    )
+    return facet_pairs(members)
+
+
+async def benchmark_facets(
+    principal: Principal | None,
+    session: AsyncSession,
+    filters: PublicationFilters,
+) -> DatasetFacets:
+    """Distinct current publications per term; each axis applies the other's selection.
+    A task-text search, or pairs not yet built for this taxonomy, reads members live."""
+    source: sa.Select[tuple[UUID, str, str, str, str]] | sa.CompoundSelect
+    if filters.q and filters.search_tasks:
+        filters = await with_text_task_ids(filters)
+        source = _live_pairs(principal, filters)
+    elif (
+        await session.scalar(sa.select(SiteCounts.facets_taxonomy_version))
+        == TAXONOMY_REGISTRY.version
+    ):
+        source = _stored_pairs(principal)
+    else:
+        source = _live_pairs(principal, filters)
+    pairs = source.cte("facet_pairs")
+    selected = {
+        TaxonomyAxis.DOMAIN: filters.domains,
+        TaxonomyAxis.CAPABILITY: filters.capabilities,
+    }
+    # The pairs already carry the text match; current names and metadata remain.
+    conditions = publication_conditions(principal, filters, membership_joined=True)
+    queries = []
+    for axis, other in zip(AXES, reversed(AXES), strict=True):
+        key = pairs.c[f"{axis.value}_key"]
+        label = pairs.c[f"{axis.value}_label"]
+        query = (
+            sa.select(
+                sa.literal(axis.value).label("axis"),
+                key.label("term_key"),
+                label.label("label"),
+                sa.func.count(sa.distinct(pairs.c.dataset_id)).label("benchmark_count"),
+            )
+            .select_from(pairs)
+            .join(Publication, Publication.dataset_id == pairs.c.dataset_id)
+            .join(Dataset, Dataset.dataset_id == Publication.dataset_id)
+            .where(key.is_not(None), *conditions)
+            .group_by(key, label)
+        )
+        if selected[other]:
+            wanted = controlled_filter_keys(other, selected[other])
+            query = query.where(pairs.c[f"{other.value}_key"].in_(wanted))
+        queries.append(query)
+    rows = await session.execute(
+        sa.union_all(*queries).order_by("axis", sa.desc("benchmark_count"), "label")
+    )
+    values: dict[str, list[DatasetFacetValue]] = {axis.value: [] for axis in AXES}
+    for axis_value, key_value, label_value, total in rows:
+        values[axis_value].append(
+            DatasetFacetValue(
+                key=key_value,
+                label=label_value,
+                value=label_value,
+                benchmark_count=total,
+            )
+        )
+    for axis in AXES:
+        present = {item.key for item in values[axis.value]}
+        for wanted_key in controlled_filter_keys(axis, selected[axis]):
+            known = TAXONOMY_REGISTRY.term(axis, wanted_key)
+            if known is not None and wanted_key not in present:
+                values[axis.value].append(
+                    DatasetFacetValue(
+                        key=wanted_key,
+                        label=known.label,
+                        value=known.label,
+                        benchmark_count=0,
+                    )
+                )
+                present.add(wanted_key)
+    return DatasetFacets(
+        domains=values["domain"],
+        capabilities=values["capability"],
+        categories=values["capability"],
+    )

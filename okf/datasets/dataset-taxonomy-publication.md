@@ -17,6 +17,8 @@ sources:
   - "services/api/src/ge_api/services/application_taxonomy_budget.py"
   - "services/api/src/ge_api/services/application_taxonomy_rollout.py"
   - "services/api/src/ge_api/services/dataset_filters.py"
+  - "services/api/src/ge_api/services/dataset_facets.py"
+  - "services/api/src/ge_api/db/tables/benchmark_facets.py"
   - "services/api/src/ge_api/services/dataset_reads.py"
   - "services/api/src/ge_api/services/leaderboard_model_groups.py"
   - "services/api/src/ge_api/routers/leaderboard_model_groups.py"
@@ -444,6 +446,20 @@ shows, stored at each API start by `harness_library_count`: the roster and the m
 catalog only change with a deploy, so no notification feeds it, and the same test checks
 it against that route.
 
+The same pass rebuilds the stored facet pairs (2026-11-14). `benchmark_facet_pairs` holds,
+for every publication with members, each distinct domain and capability pair its
+`benchmark`-visible member tasks carry (`services/dataset_facets.py`). Statement triggers
+on `canonical_dataset_tasks` and `task_taxonomy_assignments`, and a row trigger when a
+task's `domain` or `category` changes or its `visibility` moves into or out of
+`benchmark`, add the affected publication ids to `benchmark_facet_stale` in the writer's
+transaction and send `site_counts` when they added one. A task in no publication marks
+nothing. After its recount, each pass takes an advisory lock, deletes the committed marks
+and rebuilds only those publications' pairs in the same transaction. The first pass after
+migration `20261114_benchmark_facet_pairs` builds every publication and then sets
+`site_counts.facets_built_at` and `facets_taxonomy_version`; a pass that finds another
+taxonomy version rebuilds all again. As with the counts (PR 1415), a lost notification
+leaves its marks in place until the next catalog change or API start.
+
 The benchmark detail task view labels its second facet and table column
 Capability. It still sends `category` to the task-facet and task-list endpoints;
 that compatibility scalar receives the primary controlled capability label when
@@ -483,15 +499,17 @@ backfill, members without a v1 assignment contribute their legacy scalar as a
 temporary key, label, and value so existing filters remain discoverable.
 
 Current-publication selection uses PostgreSQL `DISTINCT ON (name)`, ordered by
-creation time and dataset ID descending. Facets reuse the visible membership
-query when both axes have the same effective filters and carry legacy labels
-from that query instead of joining tasks again. Counts and visibility rules are
-unchanged; differently filtered axes retain separate membership queries.
-Each controlled and legacy facet branch deduplicates its benchmark/key/label
-rows before the final distinct-benchmark count. Repeated member tasks therefore
-do not enlarge that final aggregation; controlled assignments still override
-legacy values per axis, and current-publication and visibility filters remain
-inside the shared membership query.
+creation time and dataset ID descending. Facets count distinct current publications
+per term over pairs. Once the stored pairs are built for the current taxonomy
+version, the pairs are the stored rows plus those of members this viewer may see
+whose visibility is not `benchmark`, found through the `tasks` visibility index. A
+`q` with `search_tasks=true`, and any request before that build, reads the pairs
+live from the members the viewer sees. One rule in `facet_pairs` makes the stored
+rows, the viewer's addition and the live pairs: an axis's assignments override the
+task's legacy label, and a non-blank legacy label maps to its registry key. Each
+axis applies the other axis's selection to the pair's other key, so domain and
+capability still match on the same task. Counts and visibility rules are unchanged.
+`tests/test_benchmark_facets.py` checks every viewer against the previous statement.
 
 Pending keywords survive changes to domain, category, or task-search scope.
 Clear filters and browser navigation discard pending keyword edits.

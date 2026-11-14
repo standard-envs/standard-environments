@@ -1,0 +1,28 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/perf-dataset-facets"
+  at: "2026-11-14T20:43:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py now exports BenchmarkFacetPair and BenchmarkFacetStale. Searched each note for facet, site_counts, benchmark_facet and db/tables/__init__; the only hits are their source lists and older attestation text. The notes' bodies were not re-read."
+  details: "db/tables/__init__.py exports the two new facet tables; nothing these notes describe changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/perf-dataset-facets"
+  at: "2026-11-14T20:43:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py now exports BenchmarkFacetPair and BenchmarkFacetStale. Searched each note for facet, site_counts, benchmark_facet and db/tables/__init__; the only hits are their source lists and older attestation text. The notes' bodies were not re-read."
+  details: "db/tables/__init__.py exports the two new facet tables; nothing these notes describe changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/perf-dataset-facets"
+  at: "2026-11-14T20:43:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py now exports BenchmarkFacetPair and BenchmarkFacetStale. Searched each note for facet, site_counts, benchmark_facet and db/tables/__init__; the only hits are their source lists and older attestation text. The notes' bodies were not re-read."
+  details: "db/tables/__init__.py exports the two new facet tables; nothing these notes describe changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/perf-dataset-facets"
+  at: "2026-11-14T20:43:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py now exports BenchmarkFacetPair and BenchmarkFacetStale. Searched each note for facet, site_counts, benchmark_facet and db/tables/__init__; the only hits are their source lists and older attestation text. The notes' bodies were not re-read."
+  details: "db/tables/__init__.py exports the two new facet tables; nothing these notes describe changed."

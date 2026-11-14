@@ -518,6 +518,8 @@ __all__ = [
     "RepoImportTask",
     "RepoSource",
     "SiteCounts",
+    "BenchmarkFacetPair",
+    "BenchmarkFacetStale",
     "CatalogSearchIndexVersion",
     "Skill2EnvGeneration",
     "Skill2EnvShareRequest",
@@ -557,6 +559,7 @@ __all__ = [
     "ZeroPublicationRevision",
 ]
 
+from ge_api.db.tables.benchmark_facets import BenchmarkFacetPair, BenchmarkFacetStale
 from ge_api.db.tables.catalog_search import CatalogSearchIndexVersion
 from ge_api.db.tables.leaderboard_model_groups import (
     LeaderboardModelGroup,

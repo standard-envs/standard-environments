@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import SiteCounts
 from ge_api.services.agent_catalog import harness_library_count
+from ge_api.services.dataset_facets import rebuild_benchmark_facets
 from ge_api.settings import ApiSettings
 
 logger = logging.getLogger(__name__)
@@ -155,7 +156,8 @@ class SiteCountsPublisher:
                 return
 
     async def _pass(self, start: bool) -> None:
-        """One recount; pushes when a count moved, and always on API start."""
+        """One recount, pushed when a count moved and always on API start; then the
+        marked publications' facet pairs, or all of them on a first build."""
         try:
             async with self._sessionmaker() as session:
                 if start:
@@ -171,6 +173,13 @@ class SiteCountsPublisher:
             # Review (PR 1415): no timer retries this (Code rule 10). The landing
             # keeps its last values; the next change or API start retries the push.
             logger.warning("could not refresh the site counts", exc_info=True)
+        try:
+            async with self._sessionmaker() as session:
+                await rebuild_benchmark_facets(session)
+                await session.commit()
+        except Exception:
+            # The marks roll back with it; the next change or API start rebuilds them.
+            logger.warning("could not rebuild the benchmark facets", exc_info=True)
 
     async def close(self) -> None:
         """Shutdown: cancel and await a running pass so its session closes first."""
