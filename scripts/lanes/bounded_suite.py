@@ -48,6 +48,7 @@ class Budget:
 
 #: 2026-11-14: test_worker_queue_idle.py's tree (pytest, worker, Temporal) peaked at
 #: 1159 MB alone, so a lane gets 1.5 GB and one core; ten slots share the machine.
+#: The date stays: CLAUDE.md Code rule 12 requires a cap's dated incident beside it.
 BUDGETS = {"gate": Budget("gate", lanes=1, memory_mb=1536, cpus=1)}
 #: A process's memory grows with every test it runs, so none runs more than this.
 CHUNK_FILES = 5
