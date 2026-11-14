@@ -49,12 +49,14 @@ class Wired:
     def __init__(self, tmp_path) -> None:
         """One installation on one repository, and one signed-in account."""
         self.log = Log(tmp_path / "sidecar" / "calls.jsonl")
+        self.now = time.time()
         self.fake = FakeGithub(
             self.log,
             app_id="42",
             public_key=PUBLIC,
             installations={169715718: [REPO]},
             users={OAUTH: {"login": "octo", "id": 42, "name": "Octo Cat"}},
+            clock=lambda: self.now,
         )
 
         def handler(request: httpx.Request) -> httpx.Response:
@@ -127,6 +129,7 @@ def test_an_assertion_github_would_refuse_mints_nothing(wired):
     ]
     assert [wired.fake.answer(_mint_call(wired, each)).status for each in refused] == [401] * 5
     assert {line["status"] for line in wired.logged()} == {401}
+    assert not any(each in wired.log.path.read_text() for each in refused)
 
 
 def test_a_token_is_minted_only_for_a_repository_the_installation_holds(wired):
@@ -210,3 +213,43 @@ def test_the_fake_answers_only_for_the_host_its_contract_names_and_logs_what_it_
     assert wired.fake.answer(Call("GET", "evil.example", "/user", {}, b"")).status == 404
     assert wired.fake.answer(Call("DELETE", "api.github.com", f"/repos/{REPO}", {}, b"")).status == 404
     assert [line["call"] for line in wired.logged()] == ["unknown_host", "unknown_route"]
+
+
+def test_dates_are_judged_on_the_fakes_own_clock(wired):
+    """Two hours on, an assertion dated now is expired and one dated then is taken."""
+    wired.now += 7200
+    later = int(wired.now)
+    assert wired.fake.answer(_mint_call(wired, _assertion())).status == 401
+    assert wired.fake.answer(_mint_call(wired, _assertion(iat=later - 30, exp=later + 540))).status == 201
+    assert wired.fake.answer(_mint_call(wired, _assertion(iat=later - 30, exp=later + 601))).status == 401
+
+
+def test_a_minted_token_stops_working_when_it_expires(wired):
+    """The token lasts an hour; past it the pull read is 401, which the plugin reads as unknown."""
+    wired.fake.open_pull(REPO, 7, head="bot/x", title="t")
+    states = PullStates(Secrets(), wired.transport)
+    assert states(PULL) == "open"
+    wired.now += 3601
+    assert states(PULL) == "unknown" and wired.logged()[-1]["status"] == 401
+
+
+def test_a_token_without_the_pull_request_permission_is_refused_as_forbidden(wired):
+    """A permission bug reads as 403, so it cannot pass for a pull request that does not exist."""
+    wired.fake.open_pull(REPO, 7, head="bot/x", title="t")
+    token = wired.app().token(REPO, {"contents": "read"})
+    headers = {"authorization": f"Bearer {token}"}
+    answer = wired.fake.answer(Call("GET", "api.github.com", f"/repos/{REPO}/pulls/7", headers, b""))
+    assert answer.status == 403 and answer.body["message"] == "Resource not accessible by integration"
+
+
+def test_the_world_cannot_set_up_a_state_github_could_not_be_in(wired, tmp_path):
+    """Two repositories of one name on an installation, a pull request opened twice, one closed unopened."""
+    with pytest.raises(ValueError, match="two repositories named app"):
+        FakeGithub(
+            Log(tmp_path / "x.jsonl"), app_id="1", public_key=PUBLIC, installations={1: ["a/app", "b/app"]}, users={}
+        )
+    wired.fake.open_pull(REPO, 7, head="bot/x", title="t")
+    with pytest.raises(ValueError, match="already has pull request 7"):
+        wired.fake.open_pull(REPO, 7, head="bot/y", title="t")
+    with pytest.raises(ValueError, match="has no pull request 9"):
+        wired.fake.close_pull(REPO, 9, merged=True)

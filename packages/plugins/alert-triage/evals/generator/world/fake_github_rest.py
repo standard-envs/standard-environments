@@ -13,13 +13,16 @@ from typing import Any
 import jwt
 from exchange import Answer, Call, Log
 
-#: GitHub refuses an App assertion that lasts over ten minutes.
+# Review (headless, 2026-11-14), not changed: this is no cap of ours. It is GitHub's rule for an
+# assertion ("The time must be no more than 10 minutes into the future", its JWT page), the one
+# `src/intake/github_app.py:14` is written to, and the fake holds the plugin to it.
 ASSERTION_LIMIT = 600
 TOKEN_SECONDS = 3600
 MINT = re.compile(r"/app/installations/(\d+)/access_tokens")
 PULL = re.compile(r"/repos/([^/]+/[^/]+)/pulls/(\d+)")
 NOT_FOUND = {"message": "Not Found", "documentation_url": "https://docs.github.com/rest", "status": "404"}
 BAD_CREDENTIALS = {"message": "Bad credentials", "documentation_url": "https://docs.github.com/rest", "status": "401"}
+FORBIDDEN = {"message": "Resource not accessible by integration", "status": "403"}
 PULL_DOCS = "https://docs.github.com/rest/pulls/pulls#get-a-pull-request"
 
 
@@ -44,6 +47,11 @@ class GithubRest:
         self._app_id = app_id
         self._public_key = public_key
         self._installations = {number: list(repos) for number, repos in installations.items()}
+        for repos in self._installations.values():
+            names = [repo.split("/")[1] for repo in repos]
+            twice = sorted({name for name in names if names.count(name) > 1})
+            if twice:
+                raise ValueError(f"an installation holds two repositories named {twice[0]}; a mint names one")
         self._users = {token: dict(user) for token, user in users.items()}
         self._clock = clock
         self._tokens: dict[str, dict[str, Any]] = {}
@@ -53,11 +61,15 @@ class GithubRest:
     def open_pull(self, repo: str, number: int, *, head: str, title: str) -> None:
         """Record an open pull request, as the world does when one is created."""
         with self._lock:
+            if (repo, number) in self._pulls:
+                raise ValueError(f"{repo} already has pull request {number}")
             self._pulls[(repo, number)] = {"state": "open", "merged": False, "head": head, "title": title}
 
     def close_pull(self, repo: str, number: int, *, merged: bool) -> None:
         """Close a pull request, merged or not, as the world does when its owner acts."""
         with self._lock:
+            if (repo, number) not in self._pulls:
+                raise ValueError(f"{repo} has no pull request {number}")
             self._pulls[(repo, number)].update(state="closed", merged=merged)
 
     def answer(self, call: Call) -> Answer:
@@ -83,12 +95,19 @@ class GithubRest:
         return {"call": "unknown_route"}, Answer(404, NOT_FOUND)
 
     def _signed_by_the_app(self, assertion: str) -> bool:
-        """Whether GitHub would take the assertion: the App's key and id, in date, ten minutes at most."""
+        """Whether GitHub would take the assertion: the App's key and id, and dates good on this fake's clock."""
         try:
-            claims = jwt.decode(assertion, self._public_key, algorithms=["RS256"], options={"require": ["exp", "iat"]})
+            claims = jwt.decode(
+                assertion,
+                self._public_key,
+                algorithms=["RS256"],
+                options={"require": ["exp", "iat"], "verify_exp": False, "verify_iat": False},
+            )
         except jwt.PyJWTError:
             return False
-        return claims.get("iss") == self._app_id and claims["exp"] - claims["iat"] <= ASSERTION_LIMIT
+        now = self._clock()
+        in_date = claims["iat"] <= now < claims["exp"] <= now + ASSERTION_LIMIT
+        return claims.get("iss") == self._app_id and in_date
 
     def _mint(self, installation: int, assertion: str, body: Any) -> tuple[dict[str, Any], Answer]:
         """Issue a token for the asked repositories and permissions, when the installation holds them."""
@@ -109,9 +128,10 @@ class GithubRest:
             return entry, Answer(422, {"message": "Validation Failed", "status": "422"})
         token = f"ghs_eval{len(self._tokens) + 1:028d}"
         granted = {"metadata": "read", **permissions}
-        self._tokens[token] = {"repositories": [held[name] for name in asked], "permissions": granted}
+        expiry = self._clock() + TOKEN_SECONDS
+        self._tokens[token] = {"repositories": [held[name] for name in asked], "permissions": granted, "expiry": expiry}
         rows = [{"id": index, "name": name, "full_name": held[name]} for index, name in enumerate(asked, start=1)]
-        expires = datetime.fromtimestamp(self._clock() + TOKEN_SECONDS, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        expires = datetime.fromtimestamp(expiry, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         return entry, Answer(
             201,
             {
@@ -124,13 +144,15 @@ class GithubRest:
         )
 
     def _read_pull(self, repo: str, number: int, bearer: str) -> Answer:
-        """One pull request, to a token minted for its repository; GitHub hides the rest as a 404."""
+        """One pull request, to a live token minted for its repository; GitHub hides another's as a 404."""
         token = self._tokens.get(bearer)
-        if token is None:
+        if token is None or self._clock() >= token["expiry"]:
             return Answer(401, BAD_CREDENTIALS)
         found = self._pulls.get((repo, number))
-        if found is None or repo not in token["repositories"] or "pull_requests" not in token["permissions"]:
+        if found is None or repo not in token["repositories"]:
             return Answer(404, {**NOT_FOUND, "documentation_url": PULL_DOCS})
+        if "pull_requests" not in token["permissions"]:
+            return Answer(403, FORBIDDEN)
         return Answer(
             200,
             {
