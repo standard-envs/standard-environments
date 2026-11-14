@@ -372,8 +372,13 @@ class JobSubmission(Base):
 
     #: Ours, generated at submit time -- before Harbor has produced anything to
     #: have an id of. This is the id that indexes every other table.
+    #: A client default lets one flush insert many jobs in one statement.
     job_id: Mapped[UUID] = mapped_column(
-        sa.Uuid, primary_key=True, server_default=sa.func.gen_random_uuid()
+        sa.Uuid,
+        primary_key=True,
+        default=uuid4,
+        server_default=sa.func.gen_random_uuid(),
+        insert_sentinel=True,
     )
     #: Routing key, so adding a job kind touches the worker and nothing else.
     kind: Mapped[str] = mapped_column(

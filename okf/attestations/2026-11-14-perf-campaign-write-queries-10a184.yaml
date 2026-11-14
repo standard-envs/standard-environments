@@ -1,0 +1,35 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/perf-campaign-write-queries"
+  at: "2026-11-14T23:34:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'A launch's fan-out does per-launch work once' paragraph against _fan_out_group, submit_task_job's flush handling and JobSubmission.job_id, with test_launch_query_scaling.py and test_campaign_launch_statements.py; the rest of the note was not re-read."
+  details: "Fan-out writes a launch's job rows in one flush; job_id gets a client uuid4 default and is the insert sentinel; the loop holds the launch's credential row."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/perf-campaign-write-queries"
+  at: "2026-11-14T23:34:09Z"
+  kind: reread
+  status: pass
+  method: "Re-read the _claim_launch_bind paragraph against services/campaigns.py _claim_launch_bind and routers/campaigns.py launch; the rest of the note was not re-read."
+  details: "The start/join paragraph now says the launch writes all claimed tasks' job rows in one flush."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/perf-campaign-write-queries"
+  at: "2026-11-14T23:34:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for job_id, flush, submit_task_job, _fan_out_group, insert sentinel and session.get; the hits are a retry route's credential_id, an earlier attestation and task file tools taking job_id, none about how jobs are inserted. Not otherwise re-read."
+  details: "Named for db/tables/jobs.py, routers/run_groups.py or services/jobs.py; nothing these notes state changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/perf-campaign-write-queries"
+  at: "2026-11-14T23:34:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for job_id, flush, submit_task_job, _fan_out_group, insert sentinel and session.get; the hits are a retry route's credential_id, an earlier attestation and task file tools taking job_id, none about how jobs are inserted. Not otherwise re-read."
+  details: "Named for db/tables/jobs.py, routers/run_groups.py or services/jobs.py; nothing these notes state changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/perf-campaign-write-queries"
+  at: "2026-11-14T23:34:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for job_id, flush, submit_task_job, _fan_out_group, insert sentinel and session.get; the hits are a retry route's credential_id, an earlier attestation and task file tools taking job_id, none about how jobs are inserted. Not otherwise re-read."
+  details: "Named for db/tables/jobs.py, routers/run_groups.py or services/jobs.py; nothing these notes state changed."

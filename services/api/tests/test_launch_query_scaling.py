@@ -1,4 +1,4 @@
-"""A run group launch's database work grows by its job rows only, never by reads."""
+"""A run group launch runs the same statements however many tasks it holds."""
 
 import pytest
 import sqlalchemy as sa
@@ -27,7 +27,7 @@ def drain_starter():
     set_score_drain_starter(None)
 
 
-async def test_each_added_task_adds_only_its_job_and_credential_rows(
+async def test_each_added_task_adds_no_statement(
     client, session, users, monkeypatch, fake_catalogs, drain_starter
 ):
     """2026-11-01: a 254-task codex launch ran 2,846 statements, about 11 per task,
@@ -79,4 +79,4 @@ async def test_each_added_task_adds_only_its_job_and_credential_rows(
 
     two, eight = await launch(2), await launch(8)
 
-    assert eight - two <= 2 * 6
+    assert eight - two <= 2

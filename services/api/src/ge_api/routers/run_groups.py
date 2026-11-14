@@ -16,6 +16,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.tables.credentials import UserCredential
 from ge_api.db.tables.jobs import JobSubmission
 from ge_api.db.tables.run_groups import RunGroup
 from ge_api.deps import (
@@ -388,6 +389,13 @@ async def _fan_out_group(
     skill_overlay = await launch_overlay_record(
         session, principal, launch.skill_overlay_id
     )
+    # A session holds loaded rows weakly; holding the launch's key here lets each
+    # child's `session.get` find it rather than read it again after collection.
+    held_key = (
+        await session.get(UserCredential, launch.credential_id)
+        if launch.credential_id is not None
+        else None
+    )
     jobs = []
     for selected, resolved in zip(prepared.tasks, resolved_sandboxes, strict=True):
         pending: ImagePublishPending | None = None
@@ -455,8 +463,12 @@ async def _fan_out_group(
             task_continuation=continuations[selected.ran.archive_digest],
             compaction=launch.compaction,
             skill_overlay=skill_overlay,
+            flush=False,
         )
         jobs.append(job)
+    # One flush writes every child's rows, a statement per table rather than per task.
+    await session.flush()
+    del held_key
     group = await finalize_run_group(
         session,
         principal,

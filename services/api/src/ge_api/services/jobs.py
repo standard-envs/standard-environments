@@ -3758,6 +3758,7 @@ async def submit_task_job(
     task_continuation: TaskContinuation | None = None,
     compaction: Mapping[str, bool] | None = None,
     skill_overlay: Mapping[str, Any] | None = None,
+    flush: bool = True,
 ) -> JobSubmission:
     """Queue one Harbor run against one stored task version.
 
@@ -4408,8 +4409,12 @@ async def submit_task_job(
         ),
     )
     session.add(job)
+    # A fan-out writes its jobs in one flush, but a priced route rolls back here before
+    # it is abandoned, and no relationship orders a draft run's row after its job.
+    flush = flush or prepared_route is not None or draft_revision_id is not None
     try:
-        await session.flush()
+        if flush:
+            await session.flush()
     except BaseException:
         # A failed flush leaves PostgreSQL's transaction aborted and its
         # advisory lock held. Roll back before gateway cleanup so no external
@@ -4427,7 +4432,8 @@ async def submit_task_job(
                     digest=task.digest,
                 )
             )
-            await session.flush()
+            if flush:
+                await session.flush()
         except BaseException:
             await session.rollback()
             await _abandon_prepared_route(model_gateway, prepared_route)

@@ -2346,10 +2346,17 @@ the preflight for the longest run any task declares. No credential is then refre
 the launch wrote a job row naming it (ADR-0008 says why that deadlocked). A per-request
 `ModelAdmission` checks the models against the bound credential's lists once per distinct
 input, not once per task, and the slots go in as one INSERT (`RunGroupAttemptSlot.slot_id`
-is an insert sentinel). Each added task now costs only its own rows: its job and credential
-inserts, plus a `job_env` insert when the launch sets env. The test's codex launch went
-from 7 statements per task to 2 (`test_each_added_task_adds_only_its_job_and_credential_rows`),
-and a measured launch with a judge and a RewardKit env went from 8 to 3. Comparisons share
+is an insert sentinel). Each added task then still cost its own job, credential and
+`job_env` inserts, because `submit_task_job` flushed once per job. Since 2026-11-14
+`_fan_out_group` passes `flush=False` and flushes once after its loop, so each table gets
+one INSERT for the whole launch (`JobSubmission.job_id` takes a client `uuid4` default and
+is the insert sentinel). A job on a priced gateway route still flushes on its own, so a
+failed insert rolls back before its route is abandoned, and so does a job running a draft
+revision, since no relationship orders its `DraftRevisionRun` insert after the job. The loop also holds the launch's
+credential row, since a session holds rows weakly and each child's `session.get` would
+otherwise read a collected row again. An added task now adds no statement
+(`test_each_added_task_adds_no_statement`): a local 500-task campaign start with a judge
+went from 1,591 statements to 94, and production starts ran about 2,400 (2026-11-14). Comparisons share
 the same cover and admission across their versions.
 
 The `docker` row is ready when a worker serves the lane and `docker info`, run by
