@@ -43,6 +43,7 @@ import sqlalchemy as sa
 from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
+from test_dataset_reads_api import _member, _publication
 
 from ge_api.db.tables import (
     CanonicalDatasetPublication,
@@ -64,6 +65,7 @@ from ge_api.routers import runs as runs_router
 from ge_api.schemas import TaskRunBatchRequest
 from ge_api.services import runs as runs_service
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
+from ge_api.services.fork_run_returns import return_runs
 from ge_api.services.gate import GATE_KIND
 from ge_api.services.reward_policy import pick_reward
 from ge_api.services.run_visibility import task_graded_counts
@@ -1504,6 +1506,146 @@ async def test_dataset_filter_uses_canonical_membership(
     assert _row(page, corpus["bench_failed"])["dataset_id"] == str(dataset.dataset_id)
 
     assert (await _page(client, RUNNER, f"?dataset={uuid4()}"))["total"] == 0
+
+
+async def _task_version(session: AsyncSession, task: Task, version: int) -> Task:
+    """*task*'s family at another *version*, as an import writes it."""
+    row = Task(
+        org=task.org,
+        name=task.name,
+        version=version,
+        digest=_digest(f"{task.name}@{version}"),
+        contributor_id=task.contributor_id,
+        title=task.title,
+        domain=task.domain,
+        state=task.state,
+        provenance=task.provenance,
+    )
+    row.visibility = task.visibility
+    session.add(row)
+    await session.flush()
+    return row
+
+
+async def test_a_run_names_the_benchmark_pinning_its_version_or_a_newer_one(
+    client, session, users
+) -> None:
+    """A run names the benchmark pinning its task's version or a newer one."""
+    dataset = await _publication(session, name="lineage", seed="lineage", task_count=1)
+    first = await _member(
+        session, dataset, ordinal=0, seed="lineage", contributor_id=RUNNER
+    )
+    pinned = await _task_version(session, first, 2)
+    newer = await _task_version(session, first, 3)
+    pin = await session.get(CanonicalDatasetTask, (dataset, 0))
+    pin.task_id, pin.task_digest = pinned.task_id, pinned.digest
+    fork = Task(
+        org=RUNNER,
+        name=f"{first.name}-fork",
+        version=1,
+        digest=_digest("lineage-fork"),
+        contributor_id=RUNNER,
+        title=first.title,
+        domain=first.domain,
+        state=ReviewState.DRAFT,
+        provenance=first.provenance,
+        forked_from_digest=pinned.digest,
+    )
+    fork.visibility = TaskVisibility.PRIVATE
+    session.add(fork)
+    await session.flush()
+    await return_runs(session, Principal(user_id=ADMIN, role=Role.ADMIN), fork.task_id)
+    unpinned = await _task(session, name="unpinned", visibility=TaskVisibility.PRIVATE)
+    tasks = {
+        "older version": first,
+        "pinned version": pinned,
+        "newer version": newer,
+        "returned fork": fork,
+        "unpinned": unpinned,
+    }
+    jobs = {
+        label: await _run(
+            session, task=task, submitted_by=RUNNER, status=RunStatus.RUNNING
+        )
+        for label, task in tasks.items()
+    }
+
+    page = await _page(client, RUNNER)
+
+    assert {label: _row(page, job)["dataset_name"] for label, job in jobs.items()} == {
+        "older version": "lineage",
+        "pinned version": "lineage",
+        "newer version": None,
+        "returned fork": "lineage",
+        "unpinned": None,
+    }
+
+
+async def test_the_runs_list_reads_tasks_by_index_for_its_page(session, users) -> None:
+    """With a large catalog, naming each run's benchmark never reads `tasks` through."""
+    dataset = await _publication(session, name="scale", seed="scale", task_count=1)
+    # The bulk rows skip the per-row triggers that queue projections for each task.
+    for table in ("tasks", "canonical_dataset_tasks"):
+        await session.execute(sa.text(f"ALTER TABLE {table} DISABLE TRIGGER USER"))
+    await session.execute(
+        sa.text(
+            "INSERT INTO tasks (org, name, version, digest, state, contributor_id,"
+            " title, visibility) SELECT 'bulk' || (f % 50), 'family' || f, v,"
+            " 'sha256:' || md5(f || '-' || v) || md5(v || '-' || f), 'draft', :owner,"
+            " 'Bulk', 'benchmark' FROM generate_series(1, :families) f,"
+            " LATERAL generate_series(1, 1 + f % 3) v"
+        ),
+        {"owner": RUNNER, "families": 25000},
+    )
+    await session.execute(
+        sa.text(
+            "INSERT INTO canonical_dataset_tasks (dataset_id, ordinal, source_task_id,"
+            " harbor_name, bundle_path, task_id, task_digest, bundle_manifest_digest,"
+            " step_count, verifier_environment_mode, environment_type, criterion_count,"
+            " dimensions, app_identities) SELECT :dataset, row_number() OVER (),"
+            " task_id::text, task_id::text, task_id::text, task_id, digest,"
+            " 'sha256:' || md5(task_id::text) || md5(digest), 1, 'separate', 'docker',"
+            " 1, '{}', '{}' FROM (SELECT DISTINCT ON (org, name) task_id, digest"
+            " FROM tasks WHERE org LIKE 'bulk%' ORDER BY org, name, version DESC) t"
+        ),
+        {"dataset": dataset},
+    )
+    await session.execute(sa.text("ANALYZE tasks"))
+    await session.execute(sa.text("ANALYZE canonical_dataset_tasks"))
+    page_tasks = (
+        await session.scalars(
+            sa.select(Task).where(Task.org.like("bulk%"), Task.version == 1).limit(50)
+        )
+    ).all()
+    for task in page_tasks:
+        await _run(session, task=task, submitted_by=RUNNER, status=RunStatus.RUNNING)
+    await session.execute(sa.text("ANALYZE job_submissions"))
+    reads: list[tuple[str, object]] = []
+
+    def record(conn, cursor, statement, parameters, *_) -> None:  # noqa: ANN001, ANN002
+        """Keep each read that names a benchmark, with its values."""
+        if "canonical_dataset_tasks" in statement and statement.startswith("WITH"):
+            reads.append((statement, parameters))
+
+    connection = await session.connection()
+    sa.event.listen(connection.sync_engine, "before_cursor_execute", record)
+    try:
+        await runs_service.list_runs(
+            session,
+            Principal(user_id=RUNNER, role=Role.CONTRIBUTOR),
+            statuses=[RunStatus.PENDING, RunStatus.RUNNING],
+            limit=50,
+            offset=0,
+        )
+    finally:
+        sa.event.remove(connection.sync_engine, "before_cursor_execute", record)
+    plans = [
+        "\n".join(row[0] for row in await connection.exec_driver_sql(f"EXPLAIN {s}", p))
+        for s, p in reads
+    ]
+
+    assert plans
+    assert not [plan for plan in plans if "Seq Scan on tasks" in plan]
 
 
 async def _custom_benchmark(
