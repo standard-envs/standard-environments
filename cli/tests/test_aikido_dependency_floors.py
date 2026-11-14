@@ -534,4 +534,24 @@ def test_local_temporal_is_the_cli_the_vm_pins() -> None:
     linux = locked["aqua:temporalio/cli"][0]["platforms.linux-x64"]
     assert linux["checksum"] == "sha256:" + release["temporal_cli"]["sha256"]
     assert linux["url"] == release["temporal_cli"]["url"]
+    mac = locked["aqua:temporalio/cli"][0]["platforms.macos-arm64"]
+    assert mac["url"] == release["temporal_cli"]["url"].replace(
+        "linux_amd64", "darwin_arm64"
+    )
+    assert re.fullmatch(r"sha256:[0-9a-f]{64}", mac["checksum"])
+    assert mac["checksum"] != linux["checksum"]
     assert "temporal" not in locked
+
+
+def test_hosted_image_temporal_is_the_cli_the_vm_pins() -> None:
+    """The control-plane image bakes in `temporal-dev.sh`'s CLI, so it is the VM's."""
+    script = (ROOT / "scripts/temporal-dev.sh").read_text()
+    release = tomllib.loads((ROOT / "infra/temporal/release.toml").read_text())
+    assert (
+        re.search(r'^readonly VERSION="([^"]+)"$', script, re.M)[1]
+        == (release["temporal_cli"]["version"])
+    )
+    amd64 = re.search(
+        r'amd64\)\n\s+readonly ARCH="amd64"\n\s+readonly EXPECTED="(\w+)"', script
+    )
+    assert amd64 and amd64[1] == release["temporal_cli"]["sha256"]
