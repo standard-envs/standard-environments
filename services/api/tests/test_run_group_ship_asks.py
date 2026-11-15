@@ -103,6 +103,40 @@ async def test_a_ship_row_delete_and_a_kept_output_ref_ask_for_the_group(
     assert await _asked(session, group_id) == 1
 
 
+async def test_a_run_tree_dir_recorded_after_its_ship_row_asks_for_the_group(
+    client, session, users
+) -> None:
+    """A shipped `grader` row with no `output_dir` leaves a void trial a rerun; setting
+    `output_dir` asks and lists it for regrade; a column the ask skips asks nothing."""
+    group_id, job, _task, trials = await _group_with_voids(
+        client, session, key="late-dir", shipped=False
+    )
+    ran = next(trial for trial in trials if trial.exception_type)
+    ran.harbor_payload = {
+        **ran.harbor_payload,
+        "agent_result": {"n_input_tokens": 9},
+        "step_results": None,
+    }
+    session.add(
+        JobProviderPhase(
+            job_id=job.job_id,
+            phase=LOCAL_SHIP_PHASE,
+            provider=job.environment,
+            external_job_name=str(job.job_id),
+            output_digest=_digest("run-tree"),
+        )
+    )
+    await drain_group_asks(session)
+    assert _regrade(await _row(session, group_id), ran) is False
+
+    job.failure_reason = "not read by the stored row"
+    assert await _asked(session, group_id) == 0
+    job.output_dir = f"/srv/ge/runs/{job.job_id}/jobs/{job.job_id}"
+    assert await _asked(session, group_id) == 1
+    await drain_group_asks(session)
+    assert _regrade(await _row(session, group_id), ran) is True
+
+
 def test_the_ship_ask_names_the_phase_the_regrade_check_reads() -> None:
     """The newest `job_provider_phases` ask watches `LOCAL_SHIP_PHASE`; renaming the
     phase fails here until a revision moves the ask with it."""
