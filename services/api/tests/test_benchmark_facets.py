@@ -497,6 +497,141 @@ async def test_a_truncate_marks_every_stored_publication(session, users) -> None
     assert await _stored(session) == set()
 
 
+async def _built(session: AsyncSession, seed: str) -> tuple[UUID, list[Task], Task]:
+    """A built publication of two classified members, the second with no capability
+    yet, and a classified task no publication pins."""
+    dataset_id = await _publication(session, name=seed, seed=seed, task_count=2)
+    members = [await _member(session, dataset_id, ordinal=n, seed=seed) for n in (0, 1)]
+    await _classify(
+        session,
+        members[0],
+        domain="finance_accounting",
+        capability="research_information_retrieval",
+    )
+    await _classify(
+        session,
+        members[1],
+        domain="health_medicine",
+        capability="data_analysis_modeling",
+    )
+    await _drop_axis(session, members[1], TaxonomyAxis.CAPABILITY)
+    orphan = await _orphan(session, seed)
+    await _classify(
+        session, orphan, domain="mathematics", capability="coding_software_maintenance"
+    )
+    await rebuild_benchmark_facets(session)
+    assert await _marked(session) == set()
+    return dataset_id, members, orphan
+
+
+async def _keys(session: AsyncSession) -> set[str]:
+    """The domain and capability keys a signed-out visitor's facets count."""
+    facets = await benchmark_facets(None, session, PublicationFilters())
+    return {item.key for item in [*facets.domains, *facets.capabilities]}
+
+
+async def _marks_and_rebuilds(session: AsyncSession, dataset_id: UUID) -> set[str]:
+    """After a write: it marked only *dataset_id*, every viewer reads the live counts
+    before and after the rebuild, and the keys read once rebuilt."""
+    assert await _marked(session) == {dataset_id}
+    await _assert_parity(session)
+    assert await _rewritten(session) == {dataset_id}
+    await _assert_parity(session)
+    return await _keys(session)
+
+
+async def test_a_new_member_marks_its_publication(session, users) -> None:
+    """A membership row alone, for a task already classified, as publish writes it."""
+    dataset_id, _members, orphan = await _built(session, "facet-pin")
+    session.add(
+        CanonicalDatasetTask(
+            dataset_id=dataset_id,
+            ordinal=2,
+            source_task_id=f"upstream-{orphan.name}",
+            harbor_name=f"harbor/{orphan.name}",
+            bundle_path=f"tasks/{orphan.name}",
+            task_id=orphan.task_id,
+            task_digest=orphan.digest,
+            bundle_manifest_digest=_digest(f"{orphan.name}-manifest"),
+            step_count=3,
+            verifier_environment_mode="separate",
+            environment_type="docker",
+            criterion_count=2,
+            dimensions=["correctness"],
+            app_identities=[],
+        )
+    )
+    await session.flush()
+    assert "mathematics" in await _marks_and_rebuilds(session, dataset_id)
+
+
+async def test_a_removed_member_marks_its_publication(session, users) -> None:
+    """Deleting a membership row drops its task's labels from the counts."""
+    dataset_id, members, _orphan = await _built(session, "facet-drop")
+    await session.execute(
+        sa.delete(CanonicalDatasetTask).where(
+            CanonicalDatasetTask.task_id == members[1].task_id
+        )
+    )
+    assert "health_medicine" not in await _marks_and_rebuilds(session, dataset_id)
+
+
+async def test_a_repointed_member_marks_its_publication(session, users) -> None:
+    """A membership row moved to another task counts that task's labels instead."""
+    dataset_id, members, orphan = await _built(session, "facet-move")
+    await session.execute(
+        sa.update(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.task_id == members[1].task_id)
+        .values(task_id=orphan.task_id, task_digest=orphan.digest)
+    )
+    keys = await _marks_and_rebuilds(session, dataset_id)
+    assert "mathematics" in keys and "health_medicine" not in keys
+
+
+def _capability_of(task: Task) -> sa.Update:
+    """An UPDATE of *task*'s capability assignment."""
+    return sa.update(TaskTaxonomyAssignment).where(
+        TaskTaxonomyAssignment.task_id == task.task_id,
+        TaskTaxonomyAssignment.axis == TaxonomyAxis.CAPABILITY.value,
+    )
+
+
+async def test_an_added_assignment_marks_its_publications(session, users) -> None:
+    """A rollout reaching a member's missing axis adds one row under the member's
+    existing classification run, as `_write_labels` adds it."""
+    dataset_id, members, _orphan = await _built(session, "facet-add")
+    run_id = await session.scalar(
+        sa.select(TaskTaxonomyAssignment.classification_id).where(
+            TaskTaxonomyAssignment.task_id == members[1].task_id
+        )
+    )
+    session.add(
+        TaskTaxonomyAssignment(
+            task_id=members[1].task_id,
+            taxonomy_version=TAXONOMY_REGISTRY.version,
+            axis=TaxonomyAxis.CAPABILITY.value,
+            term_key="data_analysis_modeling",
+            classification_id=run_id,
+            confidence=0.99,
+            is_primary=True,
+        )
+    )
+    await session.flush()
+    assert "data_analysis_modeling" in await _marks_and_rebuilds(session, dataset_id)
+
+
+async def test_an_updated_assignment_marks_its_publications(session, users) -> None:
+    """An assignment moved to another term; no writer updates one today, so the
+    trigger is held for the day one does."""
+    dataset_id, members, _orphan = await _built(session, "facet-relabel")
+    await session.execute(
+        _capability_of(members[0]).values(term_key="coding_software_maintenance")
+    )
+    keys = await _marks_and_rebuilds(session, dataset_id)
+    assert "coding_software_maintenance" in keys
+    assert "research_information_retrieval" not in keys
+
+
 async def test_marked_publications_read_live_until_a_rebuild_drains_them(
     session, users
 ) -> None:
