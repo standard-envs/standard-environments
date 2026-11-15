@@ -307,12 +307,44 @@ def keyed_runs_visible(
     )
     if principal is None or principal.is_admin:
         return keyed
-    live = sa.and_(
-        JobSubmission.job_id.in_(run_live_checks(lineage)),
+    return sa.or_(keyed, live_shared_runs(principal, lineage))
+
+
+def stored_live_checks() -> sa.Select:
+    """The jobs whose stored row says `live_check`: the rebuild decides who is a
+    candidate (`run_live_checks`), and a read takes it from the row."""
+    # The flag only picks candidates: the evidence audience and `shared_job` read live,
+    # so a stale flag changes which shared runs a pass lists, never who may read a run.
+    return sa.select(RunListRow.job_id).where(RunListRow.live_check.is_(True))
+
+
+def live_shared_runs(
+    principal: Principal, lineage: sa.CTE | None = None, *, stored: bool = False
+) -> sa.ColumnElement[bool]:
+    """Live-checked jobs (`run_live_checks`, or the *stored* flag) that allow evidence
+    and that `shared_job` lends *principal*: the reader-dependent clause, no key."""
+    candidates = stored_live_checks() if stored else run_live_checks(lineage)
+    return sa.and_(
+        JobSubmission.job_id.in_(candidates),
         AUDIENCES["evidence"](),
         shared_job(principal, JobSubmission.job_id),
     )
-    return sa.or_(keyed, live)
+
+
+async def viewer_run_extras(
+    session: AsyncSession, principal: Principal | None
+) -> list[UUID]:
+    """The listed jobs *principal* reads beyond its keys (`live_shared_runs`, stored);
+    a visitor and an operator have none, since their keys decide every run."""
+    if principal is None or principal.is_admin:
+        return []
+    return sorted(
+        await session.scalars(
+            sa.select(JobSubmission.job_id).where(
+                live_shared_runs(principal, stored=True)
+            )
+        )
+    )
 
 
 def counted_trials(builder: Principal | None) -> sa.ColumnElement[bool]:

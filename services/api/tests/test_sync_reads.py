@@ -13,6 +13,9 @@ import sqlalchemy as sa
 from pydantic import SecretStr
 from run_groups_api_support import USER, _benchmark, _request
 from test_campaign_cells import _campaign
+from test_custom_benchmark_rounds_api import OWNER as CB_OWNER
+from test_custom_benchmark_rounds_api import STRANGER as CB_STRANGER
+from test_custom_benchmark_rounds_api import _benchmark as _custom_benchmark
 
 from ge_api.db.tables import AnalyzeDatasetStats, Campaign, RunGroup, Task, User
 from ge_api.services import analyze_stats
@@ -451,6 +454,49 @@ async def test_a_direct_call_naming_more_sources_than_zero_can_is_refused(
         json={"group_lists": [{"datasetId": str(uuid4())} for _ in range(101)]},
     )
     assert answer.status_code == 422, answer.text
+
+
+async def test_a_runs_selection_is_answered_with_the_viewers_keys(
+    client, session, users, sync_enabled
+) -> None:
+    """A runs selection returns the viewer's keys and the benchmark filter only to a
+    viewer who reads that benchmark, and an ask naming no runs query reads none."""
+    benchmark, _tasks = await _custom_benchmark(session, 1)
+    await session.commit()
+    named = {"run_lists": [{"customBenchmarkId": str(benchmark.benchmark_id)}]}
+    answers = {}
+    for viewer in (CB_OWNER, CB_STRANGER):
+        token = await _token(client, viewer)
+        answers[viewer] = await client.post(
+            "/sync/authorize",
+            headers={"authorization": f"Bearer {token}"},
+            json=named,
+        )
+        assert answers[viewer].status_code == 200, answers[viewer].text
+    owner, stranger = (answers[v].json() for v in (CB_OWNER, CB_STRANGER))
+    assert {"audience:public", f"user:{CB_OWNER}"} <= set(owner["run_keys"])
+    assert f"bench_owner:{benchmark.benchmark_id}" in owner["run_keys"]
+    assert f"bench:{benchmark.benchmark_id}" not in stranger["run_keys"]
+    filtered = {"kind": "run_benchmark_filter", "id": str(benchmark.benchmark_id)}
+    assert filtered in owner["allowed"]
+    assert filtered not in stranger["allowed"]
+    token = await _token(client, CB_OWNER)
+    bare = await client.post(
+        "/sync/authorize", headers={"authorization": f"Bearer {token}"}, json={}
+    )
+    assert "run_keys" not in bare.json()
+
+
+async def test_a_runs_ask_sets_no_count_of_its_own(client, users, sync_enabled) -> None:
+    """Runs selections carry no bound here, so 101 are answered like one."""
+    token = await _token(client)
+    answer = await client.post(
+        "/sync/authorize",
+        headers={"authorization": f"Bearer {token}"},
+        json={"run_lists": [{} for _ in range(101)]},
+    )
+    assert answer.status_code == 200, answer.text
+    assert "run_keys" in answer.json()
 
 
 async def test_a_group_list_names_exactly_one_source(

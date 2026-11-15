@@ -1,6 +1,6 @@
-import {defineQueries, defineQuery} from '@rocicorp/zero';
+import {defineQueries, defineQuery, type Query} from '@rocicorp/zero';
 import {z} from 'zod';
-import {zql} from './schema.ts';
+import {zql, type Schema, type SyncContext} from './schema.ts';
 
 const taskId = z.object({taskId: z.uuid()});
 const trialId = z.object({trialId: z.uuid()});
@@ -39,14 +39,83 @@ export const groupListArgs = z.union([z.object({datasetId: z.uuid()}).strict(), 
 /** A list selection the handler forwards: its source, and `own` when only the viewer's own groups may be granted. */
 export const groupListSelection = z.union([z.object({datasetId: z.uuid(), own: z.literal(true).optional()}).strict(),
   z.object({customBenchmarkId: z.uuid(), own: z.literal(true).optional()}).strict()]);
-/** Each list query, answered per source by the permission endpoint rather than by named ids; true asks for the viewer's own groups only. */
-export const LIST_QUERIES: Record<string, boolean> = {'runGroups.forSource': false, 'runGroups.ownForSource': true};
 /** A source's stored group rows filtered to *listed*, in the REST list's order; a client evaluates without the server's list. */
 const sourceRows = (args: z.output<typeof groupListArgs>, listed: string[] | undefined) => {
   const rows = zql.runGroupSummaries.where(({cmp}) => 'datasetId' in args ? cmp('datasetId', args.datasetId)
     : cmp('customBenchmarkId', args.customBenchmarkId)).orderBy('createdAt', 'desc').orderBy('groupId', 'desc');
   return listed ? rows.where('groupId', 'IN', listed) : rows;
 };
+const runStatus = z.enum(['pending', 'running', 'succeeded', 'failed', 'cancelled']);
+/** A UUID in the lower case the replica stores, whatever case its caller wrote it in, as REST parses one in any case. */
+const lowerUuid = z.uuid().transform(id => id.toLowerCase());
+/** What a runs query narrows to as `GET /runs` does, bar `q` and `all_versions` (which REST resolves from a task id): none widens the viewer's keys. */
+const runScope = z.object({datasetId: lowerUuid.optional(), customBenchmarkId: lowerUuid.optional(), taskId: lowerUuid.optional(),
+  grouped: z.boolean().optional()}).strict()
+  .refine(scope => !(scope.datasetId && scope.customBenchmarkId), {message: 'filter by dataset or custom_benchmark, not both'});
+// Review finding (null bestReward cursor) does not hold: Zero 1.11.3 reads a null cursor field as null (zqlite gatherStartConstraints),
+// and run-paging.test.ts pages across the with-reward/without-reward boundary on an in-memory replica.
+/** The last row of the page before, whose id and sort values the next page starts after. */
+const runCursor = z.object({jobId: lowerUuid, submittedAt: z.number(), statusRank: z.number(), hasReward: z.boolean(),
+  bestReward: z.number().nullable()}).strict();
+/** One page of the runs list: `GET /runs`' filters and sorts on stored columns, and the cursor row that replaces its offset. */
+export const runListArgs = z.object({scope: runScope.default({}), statuses: z.array(runStatus).min(1).optional(), since: z.number().optional(),
+  submittedBy: z.string().min(1).optional(), agent: z.string().min(1).optional(), gradedOnly: z.boolean().default(false),
+  includePurged: z.boolean().default(false), sort: z.enum(['submittedAt', 'status', 'reward']).default('submittedAt'),
+  order: z.enum(['asc', 'desc']).default('desc'), start: runCursor.optional()}).strict();
+/** The runs in flight, which `GET /runs/active` narrows by the same scope and submitter. */
+export const runActiveArgs = z.object({scope: runScope.default({}), submittedBy: z.string().min(1).optional()}).strict();
+/** The listed runs a search result names, so their rows stay live. */
+export const runByIdsArgs = z.object({jobIds: z.array(lowerUuid).min(1)}).strict();
+/** What a runs query asks the permission endpoint: the custom benchmark it filters to, when it names one. */
+export const runListSelection = z.object({customBenchmarkId: z.uuid().optional()}).strict();
+/** The selection a validated runs query asks for: its custom benchmark, when it names one. */
+const runSelection = (args: unknown): object => {
+  const id = (args as {scope?: {customBenchmarkId?: string}}).scope?.customBenchmarkId;
+  return id ? {customBenchmarkId: id} : {};
+};
+/** Each query answered by a list the permission endpoint builds from a selection, not by named ids: its arguments, the request field that carries the selection and the selection itself. */
+export const SELECTION_QUERIES: Record<string, {args: z.ZodType; field: 'group_lists' | 'run_lists'; select: (args: unknown) => object}> = {
+  'runGroups.forSource': {args: groupListArgs, field: 'group_lists', select: args => args as object},
+  'runGroups.ownForSource': {args: groupListArgs, field: 'group_lists', select: args => ({...(args as object), own: true})},
+  'runs.list': {args: runListArgs, field: 'run_lists', select: runSelection},
+  'runs.active': {args: runActiveArgs, field: 'run_lists', select: runSelection},
+  'runs.byIds': {args: runByIdsArgs, field: 'run_lists', select: runSelection},
+};
+// Review finding (RUN_WINDOW is a cap with no incident) does not hold: a page size refuses nothing, and every later page starts after its cursor row.
+// `GET /runs` pages with `limit` the same way: default 50 and no server maximum (routers/runs.py); the Runs table asks for 50 (PAGE_SIZE in
+// runs-table.tsx) and its client clamps at 200 (MAX_RUN_PAGE in runs-client.ts), so 51 is that page and the one row that says a next page exists.
+/** Rows a page holds: the 50 the table shows and one that tells it a next page exists. */
+export const RUN_WINDOW = 51;
+type RunRows = Query<'runList', Schema>;
+/** The rows holding one key, which is how a run is filtered by a value a column cannot hold. */
+const keyed = (rows: RunRows, key: string): RunRows => rows.whereExists('keys', held => held.where('key', key));
+/** The rows this viewer's keys open or whose id is a live share, less those withheld; a client has no keys and keeps what the server synced. */
+function visibleRuns(rows: RunRows, ctx: SyncContext): RunRows {
+  // The server always sets the keys (the endpoint answer defaults them to [], pinned in handler.test.ts), so only a client lacks them.
+  const keys = ctx.runKeys;
+  return keys ? rows.where(({and, or, exists, cmp}) => and(
+    or(exists('keys', held => held.where('key', 'IN', keys)), cmp('jobId', 'IN', ctx.runExtras ?? [])),
+    cmp('jobId', 'NOT IN', ctx.runWithheld ?? []))) : rows;
+}
+/** The rows within a scope; a custom benchmark the endpoint did not grant selects nothing, as REST answers it not found. */
+function scopedRuns(rows: RunRows, scope: z.output<typeof runScope>, ctx: SyncContext): RunRows {
+  let scoped = rows;
+  if (scope.datasetId) scoped = keyed(scoped, `dataset:${scope.datasetId}`);
+  if (scope.customBenchmarkId) {
+    const id = scope.customBenchmarkId;
+    scoped = ctx.runBenchmarkFilters && !ctx.runBenchmarkFilters.includes(id) ? scoped.where('jobId', 'IN', []) : keyed(scoped, `cb:${id}`);
+  }
+  if (scope.taskId) scoped = scoped.where('taskId', scope.taskId);
+  return scope.grouped === undefined ? scoped : scoped.where('grouped', scope.grouped);
+}
+/** A page in REST's order on stored columns, each order ending in the job id, and after the cursor row when one is given. */
+function pagedRuns(rows: RunRows, {sort, order, start}: z.output<typeof runListArgs>): RunRows {
+  // A run with a reward sorts before one without in either order, so null never ranks.
+  const sorted = sort === 'reward' ? rows.orderBy('hasReward', 'desc').orderBy('bestReward', order)
+    : rows.orderBy(sort === 'status' ? 'statusRank' : 'submittedAt', order);
+  const page = sorted.orderBy('jobId', 'desc').limit(RUN_WINDOW);
+  return start ? page.start(start) : page;
+}
 const analysisPage = z.object({analysisId: z.uuid(), after: z.string().min(1).max(4096).optional()});
 /** Files a page holds, as `GET /analyses/{id}/files` returns at most. */
 export const ANALYSIS_FILE_PAGE = 1000;
@@ -135,5 +204,25 @@ export const queries = defineQueries({
     // `useStoredNewerVersions`, keeps only the campaign's `viewerGroupIds`; the campaign board test that
     // syncs another person's row of the benchmark holds it.
     ownForSource: defineQuery(groupListArgs, ({args, ctx}) => sourceRows(args, ctx.ownGroups)),
+  },
+  runs: {
+    // A window of the runs list in REST's order; a client with no keys keeps what the server synced.
+    list: defineQuery(runListArgs, ({args, ctx}) => {
+      let rows = scopedRuns(zql.runList, args.scope, ctx);
+      if (args.statuses) rows = rows.where('status', 'IN', args.statuses);
+      if (args.since !== undefined) rows = rows.where('submittedAt', '>=', args.since);
+      if (args.submittedBy) rows = rows.where('submittedBy', args.submittedBy);
+      if (args.agent) rows = keyed(rows, `agent:${args.agent}`);
+      if (args.gradedOnly) rows = rows.where('graded', true);
+      if (!args.includePurged) rows = rows.where('purged', false);
+      return pagedRuns(visibleRuns(rows, ctx), args);
+    }),
+    // Every run in flight, newest first: the in-progress strip's whole content and its count.
+    active: defineQuery(runActiveArgs, ({args, ctx}) => {
+      const rows = scopedRuns(zql.runList.where('status', 'IN', ['pending', 'running']).where('purged', false), args.scope, ctx);
+      return visibleRuns(args.submittedBy ? rows.where('submittedBy', args.submittedBy) : rows, ctx).orderBy('submittedAt', 'desc').orderBy('jobId', 'desc');
+    }),
+    // The rows a REST search named, kept live: REST already applied its filters, so only visibility narrows them.
+    byIds: defineQuery(runByIdsArgs, ({args, ctx}) => visibleRuns(zql.runList.where('jobId', 'IN', args.jobIds), ctx)),
   },
 });

@@ -2,7 +2,7 @@ import {mustGetQuery} from '@rocicorp/zero';
 import {handleQueryRequest} from '@rocicorp/zero/server';
 import {z} from 'zod';
 import {publicQueries, publicSchema} from './public-schema.ts';
-import {LIST_QUERIES, PAGE_QUERIES, groupListArgs, type groupListSelection, pageKey, pageSelection, queries} from './queries.ts';
+import {PAGE_QUERIES, SELECTION_QUERIES, pageKey, pageSelection, queries} from './queries.ts';
 import {schema, type SyncContext} from './schema.ts';
 import {readRequestBody} from './body.ts';
 import {READ_KINDS, type ReadKind} from './kinds.ts';
@@ -37,7 +37,9 @@ const allowedPage = z.union([
 ]);
 const authorization = z.object({user_id: z.string().min(1),
   // Unbounded: a list grant is server-built per source, and the request cap bounds the rest.
-  allowed: z.array(z.object({kind: z.string(), id: z.uuid()})), pages: z.array(allowedPage).max(8).default([])});
+  allowed: z.array(z.object({kind: z.string(), id: z.uuid()})), pages: z.array(allowedPage).max(8).default([]),
+  // The viewer's run keys: strings, so they cannot ride in `allowed`; empty when no runs query asked.
+  run_keys: z.array(z.string()).default([])});
 
 /** The ids a resource query names in its kind's id fields; undefined when one is not a UUID or a bounded list of them. */
 function namedIds(fields: string[], args: unknown): string[] | undefined {
@@ -88,13 +90,14 @@ export async function handleRequest(request: Request, authorizationURL: string, 
   if (!body.success) return Response.json({error: 'Invalid query request'}, {status: 400});
   const pages = new Map<string, z.output<typeof pageSelection>>();
   const resources = new Map<string, {kind: string; id: string}>();
-  const lists = new Map<string, z.output<typeof groupListSelection>>();
+  const selections: Record<string, Map<string, object>> = {group_lists: new Map(), run_lists: new Map()};
   for (const query of body.data[1]) {
-    if (query.name in LIST_QUERIES) {
-      const selection = groupListArgs.safeParse(query.args[0]);
-      if (!selection.success) return Response.json({error: 'Invalid group list arguments'}, {status: 400});
-      const forwarded = LIST_QUERIES[query.name] ? {...selection.data, own: true as const} : selection.data;
-      lists.set(JSON.stringify(Object.values(forwarded).map(value => typeof value === 'string' ? value.toLowerCase() : value)), forwarded);
+    if (query.name in SELECTION_QUERIES) {
+      const row = SELECTION_QUERIES[query.name];
+      const parsed = row.args.safeParse(query.args[0]);
+      if (!parsed.success) return Response.json({error: 'Invalid list arguments'}, {status: 400});
+      const selection = row.select(parsed.data);
+      selections[row.field].set(JSON.stringify(selection).toLowerCase(), selection);
       continue;
     }
     if (query.name in PAGE_QUERIES) {
@@ -114,13 +117,13 @@ export async function handleRequest(request: Request, authorizationURL: string, 
   const auth = await fetcher(new URL(authorizationURL), {method: 'POST',
     headers: {'Content-Type': 'application/json', Authorization: bearer},
     body: JSON.stringify({resources: [...resources.values()], ...(pages.size ? {pages: [...pages.values()]} : {}),
-      ...(lists.size ? {group_lists: [...lists.values()]} : {})}), signal: AbortSignal.timeout(10000)}).catch(() => null);
+      ...Object.fromEntries(Object.entries(selections).filter(([, held]) => held.size).map(([field, held]) => [field, [...held.values()]]))}), signal: AbortSignal.timeout(10000)}).catch(() => null);
   if (!auth) return Response.json({error: 'Authorization unavailable'}, {status: 503});
   if (!auth.ok) return Response.json({error: auth.status === 401 || auth.status === 403 ? 'Unauthorized' : 'Authorization unavailable'},
     {status: auth.status === 401 || auth.status === 403 ? auth.status : 503});
   const result = authorization.parse(await auth.json());
   const asked = new Set(pages.keys());
-  const context: Record<string, unknown> = {userId: result.user_id,
+  const context: Record<string, unknown> = {userId: result.user_id, runKeys: result.run_keys,
     allowedLeaderboardPages: result.pages.filter(page => asked.has(pageKey(page))).map(page => page.page_id)};
   // Review finding (PR 1260, unchecked context cast) does not hold: a registry key that names no
   // query list fails 'each kind takes its list from the endpoint' in handler.test.ts.
