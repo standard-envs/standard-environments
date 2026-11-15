@@ -104,6 +104,8 @@ async def test_each_added_task_adds_no_statement(
         assert response.status_code == 202, response.text
         return len([s for s in statements if "SAVEPOINT" not in s])
 
+    # The first launch pays one-time reads a running API already holds.
+    await launch(1)
     two, eight = await launch(2), await launch(8)
 
     assert eight == two

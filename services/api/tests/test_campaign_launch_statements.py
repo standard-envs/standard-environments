@@ -69,10 +69,12 @@ async def test_a_start_runs_no_statement_per_pledged_task(
         assert ended.status_code == 204, ended.text
         return count
 
+    # The first start pays one-time reads a running API already holds.
+    await start(0, "warm")
     two, eight = await start(1, "two"), await start(7, "eight")
 
     assert eight == two
-    assert await session.scalar(sa.select(sa.func.count()).select_from(JobEnv)) >= 10
+    assert await session.scalar(sa.select(sa.func.count()).select_from(JobEnv)) >= 11
 
 
 async def test_a_join_runs_no_statement_per_pledged_task(
@@ -80,15 +82,17 @@ async def test_a_join_runs_no_statement_per_pledged_task(
 ) -> None:
     """2026-11-13 to 14: production joins ran 343 to 991 statements, up to 47 s each,
     one job's rows at a time."""
-    dataset_id, run = await _bench(client, session, fake_catalogs, count=11)
+    dataset_id, run = await _bench(client, session, fake_catalogs, count=12)
     run = {**run, "env": OWN_JUDGE}
     started, _ = await _counted(
         client, session, "/campaigns", _range(run, 0, 0, "start", dataset_id=dataset_id)
     )
     url = f"/campaigns/{started['campaign_id']}/joins"
 
-    _, two = await _counted(client, session, url, _range(run, 1, 2, "two"))
-    joined, eight = await _counted(client, session, url, _range(run, 3, 10, "eight"))
+    # The first join pays one-time reads a running API already holds.
+    await _counted(client, session, url, _range(run, 1, 1, "warm"))
+    _, two = await _counted(client, session, url, _range(run, 2, 3, "two"))
+    joined, eight = await _counted(client, session, url, _range(run, 4, 11, "eight"))
 
     assert joined["claimed"] == 8
     assert eight == two
@@ -100,4 +104,4 @@ async def test_a_join_runs_no_statement_per_pledged_task(
             CampaignTask.job_id.is_not(None),
         )
     )
-    assert bound == 11
+    assert bound == 12
