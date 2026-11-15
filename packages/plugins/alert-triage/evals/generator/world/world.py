@@ -83,6 +83,8 @@ def _toml(path: Path) -> dict[str, Any]:
 
 def _project(alerts: list[dict[str, Any]], case: Path) -> str:
     """The one project the seeded alerts were recorded in (`projects/<id>/alerts/<id>`)."""
+    # Review finding shown invalid: one project is no cap. The step is handed one project and each Google
+    # fake answers for one, so alerts naming two could not be served under the names they carry.
     named = {alert["name"].split("/")[1] for alert in alerts}
     if len(named) != 1:
         raise ValueError(f"{case.name}'s alerts name {len(named)} projects; a world serves one")

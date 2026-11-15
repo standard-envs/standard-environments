@@ -250,13 +250,17 @@ def test_the_executors_github_sign_in_is_the_targets_owner(served, tmp_path):
 
 
 def test_the_proxy_git_uses_waits_for_a_connection_and_never_on_a_timer(tmp_path, monkeypatch):
-    """`serve_forever` wakes twice a second to look for a shutdown; the proxy sleeps until `git` connects."""
+    """`serve_forever` wakes twice a second to look for a shutdown; the proxy answers from a loop that sleeps
+    until someone connects, and its calls are counted once its thread has ended."""
     polled = []
     monkeypatch.setattr(socketserver.BaseServer, "serve_forever", lambda self, *args: polled.append(self))
     made = Served(tmp_path, monkeypatch)
-
-    assert polled == []
+    with socket.create_connection(made.proxy.server_address, timeout=5) as caller:
+        caller.sendall(b"CONNECT elsewhere.example:443 HTTP/1.1\r\n\r\n")
+        answered = caller.recv(64)
     made.stop()
+
+    assert answered.startswith(b"HTTP/1.1 403") and polled == []
 
 
 def test_a_case_without_the_worlds_data_names_what_it_lacks(tmp_path):
