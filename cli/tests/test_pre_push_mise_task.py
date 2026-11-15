@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import select
 import shutil
 import signal
 import subprocess
@@ -45,9 +46,11 @@ def _task_script() -> str:
     return tomllib.loads((ROOT / "mise.toml").read_text())["tasks"]["pre-push"]["run"]
 
 
-def _real_task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The command that runs the task through the real mise and uv, with a `python3`
-    that fails first on PATH; skips the test where either tool is missing."""
+def _real_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, checkout: Path = ROOT
+) -> list[str]:
+    """The command that runs *checkout*'s task through the real mise and uv as the hook
+    does, with a failing `python3` first on PATH; skips where either tool is missing."""
     if shutil.which("mise") is None or shutil.which("uv") is None:
         pytest.skip("mise or uv is not installed")
     _command(
@@ -56,8 +59,9 @@ def _real_task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     monkeypatch.delenv("GE_PRE_PUSH_PYTHON")
     monkeypatch.setenv("PATH", f"{tmp_path / 'shell'}:{os.environ['PATH']}")
     monkeypatch.setenv("GE_PRE_PUSH_ROOT", str(tmp_path))
-    monkeypatch.setenv("MISE_TRUSTED_CONFIG_PATHS", str(ROOT))
-    return ["mise", "--cd", str(ROOT), "run", "--quiet", "pre-push", "--"]
+    monkeypatch.setenv("MISE_TRUSTED_CONFIG_PATHS", str(checkout))
+    monkeypatch.setenv("MISE_TASK_RUN_AUTO_INSTALL", "false")
+    return ["mise", "--cd", str(checkout), "run", "--quiet", "pre-push", "--"]
 
 
 def test_the_hook_hands_the_push_to_the_mise_task(tmp_path, monkeypatch) -> None:
@@ -211,8 +215,35 @@ def test_mise_runs_the_task_on_the_pinned_python(tmp_path, monkeypatch) -> None:
     assert updates + "\n" == UPDATES
 
 
+def test_the_real_task_installs_no_missing_tool(tmp_path, monkeypatch) -> None:
+    """The helper runs mise as the hook does: a pinned tool no release provides is left
+    alone and the task's command still runs."""
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    task_file = (ROOT / "mise.toml").read_text()
+    assert task_file.count("[tools]\n") == 1
+    (checkout / "mise.toml").write_text(task_file.replace("[tools]\n", MISSING_TOOL))
+    for name in ("mise.lock", ".python-version"):
+        shutil.copy2(ROOT / name, checkout / name)
+    task = _real_task(tmp_path, monkeypatch, checkout)
+
+    done = subprocess.run(
+        [*task, "sh", "-c", "echo the command ran"],
+        cwd=tmp_path,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+    )
+
+    assert (done.returncode, done.stdout) == (0, "the command ran\n"), done.stderr
+
+
 def _signalled_task(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, own_group: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    own_group: bool,
+    start_seconds: float = 120,
 ) -> subprocess.Popen[str]:
     """Start the real task on a command that names the stop signal it is sent and exits
     7, and return mise's process once that command has said it is ready."""
@@ -235,9 +266,40 @@ def _signalled_task(
         text=True,
         start_new_session=own_group,
     )
-    assert process.stdout is not None
-    assert process.stdout.readline() == "started\n"
+    try:
+        assert process.stdout is not None
+        # The start has one deadline, so a stalled mise or uv fails the test.
+        ready, _, _ = select.select([process.stdout], [], [], start_seconds)
+        started = process.stdout.readline() if ready else ""
+        assert started == "started\n", f"{started!r} in {start_seconds} s"
+    except BaseException:
+        process.kill()
+        process.wait()
+        raise
     return process
+
+
+def test_a_task_that_never_starts_fails_the_test_and_is_stopped(
+    tmp_path, monkeypatch
+) -> None:
+    """A task that stalls before its command is ready fails the test at the deadline
+    and is not left running."""
+    stalled = ["sh", "-c", "exec sleep 600", "stalled"]
+    monkeypatch.setattr(sys.modules[__name__], "_real_task", lambda *_args: [*stalled])
+    spawned: list[subprocess.Popen[str]] = []
+    popen = subprocess.Popen
+
+    def recorded(*args, **kwargs) -> subprocess.Popen[str]:
+        """Start the process as `subprocess.Popen` does and keep it for the check."""
+        spawned.append(popen(*args, **kwargs))
+        return spawned[-1]
+
+    monkeypatch.setattr(subprocess, "Popen", recorded)
+
+    with pytest.raises(AssertionError, match="'' in 1 s"):
+        _signalled_task(tmp_path, monkeypatch, own_group=False, start_seconds=1)
+
+    assert spawned[0].returncode == -signal.SIGKILL
 
 
 @pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP"])
