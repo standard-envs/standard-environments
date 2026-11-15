@@ -453,7 +453,10 @@ on `canonical_dataset_tasks` and `task_taxonomy_assignments`, and a row trigger 
 task's `domain` or `category` changes or its `visibility` moves into or out of
 `benchmark`, add the affected publication ids to `benchmark_facet_stale` in the writer's
 transaction and send `site_counts` when they name one. A task in no publication marks
-nothing; a TRUNCATE of either table marks every publication with stored pairs. A writer
+nothing; a TRUNCATE of either table marks every publication with stored pairs. Since
+2026-11-15 `tests/test_benchmark_facets.py` holds one post-build case per trigger, each
+checking the write marks its publication and the counts move; the index plans of the
+rebuild and the read are checked in `tests/test_benchmark_facet_plans.py`. A writer
 adds no mark for a publication that already has an unlocked one: it takes a key-share
 lock on that mark instead, so marks stay at about one per publication even when no pass
 drains them. After its recount, each pass takes an advisory lock, deletes the committed
