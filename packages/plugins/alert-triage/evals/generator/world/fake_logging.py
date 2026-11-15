@@ -12,8 +12,6 @@ from exchange import Answer, Call, Log, google_refusal
 from logging_filter import Unparseable, compiled, instant
 
 ORDERS = {"timestamp asc": False, "timestamp desc": True}
-#: The longest filter Logging takes, in characters, from its query-language page (read 2026-11-15).
-LONGEST = 20_000
 
 
 def _stamped(entry: dict[str, Any]) -> tuple[datetime, int]:
@@ -83,13 +81,14 @@ class Logging:
             not isinstance(names, list)
             or not names
             or not isinstance(text, str)
-            or len(text) > LONGEST
             or not isinstance(order, str)
             or order not in ORDERS
         ):
             return entry, invalid
         if names != [f"projects/{self._project}"]:
             return entry, google_refusal(403, "PERMISSION_DENIED", "The caller does not have permission")
+        # Review (bot, 2026-11-15), not changed: no limit on a filter's length. Logging stops at 20,000
+        # characters, but Code rule 12 takes a cap only with a dated incident, and the contract says so.
         try:
             passes = compiled(text)
         except Unparseable as refusal:

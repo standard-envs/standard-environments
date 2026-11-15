@@ -249,6 +249,12 @@ def test_the_recorded_unparseable_filter_gets_the_recorded_refusal(wired):
         "NOT",
         "jsonPayload.message=~ERROR",
         "textPayload!~boom",
+        "insertId=abc:def",
+        "jsonPayload.foo/bar=1",
+        "jsonPayload.w=a,b",
+        "jsonPayload.w=a=b",
+        "jsonPayload.w:x~y",
+        "jsonPayload.n=5<6",
     ],
 )
 def test_a_filter_the_reader_cannot_take_is_a_400_the_plugin_raises(wired, text):
@@ -467,7 +473,6 @@ SMALL = [
         ('timestamp>"bogus"', []),
         ("severity!=LOUD", []),
         ("severity>=LOUD", []),
-        ("jsonPayload.foo/bar=1", []),
         ('jsonPayload."foo/bar"=1', ["a"]),
         ('timestamp<="2026-11-05T19:00:00.123456789Z"', ["c"]),
         ('timestamp>="2026-11-05T19:00:00.123456789Z"', ["c"]),
@@ -489,7 +494,7 @@ SMALL = [
         ('timestamp<"2026-11-05T20:00:00"', []),
         ("jsonPayload.w=be\u00adta", ["a"]),
         ("be\u200bta", ["a"]),
-        ('timestamp=~"2026-11-05"', ["c"]),
+        ('timestamp=~"2026-11-05"', []),
         ('timestamp!~"2026-11-05"', []),
         ("-- a note on boom\nseverity=ERROR", ["a"]),
         ("severity=ERROR -- calm is elsewhere", ["a"]),
@@ -516,6 +521,10 @@ SMALL = [
         ('jsonPayload.tags=("db" OR ("prod" AND "web"))', ["b"]),
         ('jsonPayload.tags=("db" OR ("prod" AND "api"))', []),
         ("textPayload:((calm sea) OR boom)", ["a", "b", "c"]),
+        ('receiveTimestamp=~"2026"', []),
+        ('severity=~"ERR"', []),
+        ('severity!~"ERR"', []),
+        ('textPayload=~"bo+m"', ["a", "b"]),
     ],
 )
 def test_the_reader_follows_loggings_own_rules_where_the_recordings_are_silent(text, expected):
@@ -588,12 +597,11 @@ def test_a_whole_number_an_entry_holds_is_compared_as_the_double_logging_keeps(t
     assert filters.compiled("jsonPayload.n>9007199254740992")({"jsonPayload": {"n": 9007199254740993}}) is False
 
 
-def test_a_filter_longer_than_logging_takes_is_a_400(wired):
-    """Logging's page limits a filter to 20,000 characters; one at the limit is still read."""
-    at, over = '"' + "a" * 19998 + '"', '"' + "a" * 19999 + '"'
-    answers = [wired.post({"resourceNames": [f"projects/{PROJECT}"], "filter": text}) for text in (at, over)]
+def test_a_filter_longer_than_logging_takes_is_still_read(wired):
+    """Logging stops at 20,000 characters; the fake sets no limit of its own, and the contract says so."""
+    answer = wired.post({"resourceNames": [f"projects/{PROJECT}"], "filter": '"' + "a" * 19999 + '"'})
 
-    assert [answer.status for answer in answers] == [200, 400]
+    assert answer.status == 200
 
 
 def test_entries_of_one_moment_come_back_in_the_order_of_their_ids(tmp_path):

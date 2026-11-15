@@ -20,6 +20,8 @@ PATH = re.compile(r'[A-Za-z_]\w*(?:\.(?:[A-Za-z_][\w-]*|"(?:[^"\\]|\\.)*"))*')
 SEGMENT = re.compile(r'"((?:[^"\\]|\\.)*)"|[^."]+')
 OPERATOR = re.compile(r">=|<=|!=|=~|!~|=|:|>|<")
 BARE = re.compile(r'[^\s()"]+')
+#: Characters Logging's page calls special in an unquoted value and no number carries.
+SPECIAL = re.compile(r"[~=:<>,]")
 WORD = re.compile(r"(AND|OR|NOT)\b")
 #: The fraction of a second in a time; Logging keeps nine digits and `datetime` only six.
 FRACTION = re.compile(r"(?<=:\d\d)\.(\d+)")
@@ -105,6 +107,7 @@ def _compare(path: list[str], operator: str, value: str, bare: bool = False) -> 
     """One comparison of a field with one value; a field the entry lacks matches nothing, `!=` and `!~` included.
     `bare` says the value stood outside quotes, where `*` asks for presence and `NULL_VALUE` for a null."""
     exists, null = bare and operator == ":" and value == "*", bare and value == "NULL_VALUE"
+    text = path not in TIMES and path != ["severity"]  # a time and a severity are JSON strings, not text fields
     if path in TIMES and operator in ("=", "!=", "<", "<=", ">", ">=") and DAY.fullmatch(value):
         value += "T00:00:00Z"  # Logging reads a day alone as its midnight in UTC
     with warnings.catch_warnings():
@@ -137,8 +140,8 @@ def _compare(path: list[str], operator: str, value: str, bare: bool = False) -> 
         """Whether one string, number, boolean or null stands in this relation to the value."""
         if held is None or null:  # `=NULL_VALUE` finds a null and nothing else; `!=NULL_VALUE` finds the rest
             return null and operator in ("=", "!=") and (held is None) == (operator == "=")
-        if pattern is not None:  # Logging matches an expression against text and nothing else
-            return isinstance(held, str) and (pattern.search(held) is not None) == (operator == "=~")
+        if pattern is not None:  # Logging matches an expression against a text field and nothing else
+            return text and isinstance(held, str) and (pattern.search(held) is not None) == (operator == "=~")
         if not _converts(path, held, value):
             return False
         if operator in ("=", "!="):
@@ -281,7 +284,7 @@ class _Reader:
         if quoted is not None:
             return _unescaped(quoted[1])
         bare = self.take(BARE)
-        if bare is None or OPERATOR.match(bare[0]):
+        if bare is None or SPECIAL.search(bare[0]):
             if bare is not None:
                 self.at = bare.start()
             raise self.fail()
