@@ -1,5 +1,5 @@
 """Zero's read grants and grantees, the subjects writes queue, and account checks.
-Revision ID: 5e2a7c9d1b40. Revises: 7c4e1a9d2f60."""
+Revision ID: 5e2a7c9d1b40. Revises: f0d2dd002eee."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from ge_api.db import zero_grant_inputs
 
 revision: str = "5e2a7c9d1b40"
-down_revision: str | None = "7c4e1a9d2f60"
+down_revision: str | None = "f0d2dd002eee"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
