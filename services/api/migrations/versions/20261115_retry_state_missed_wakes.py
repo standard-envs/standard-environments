@@ -10,8 +10,10 @@ down_revision = "f0d2dd002eee"
 branch_labels = None
 depends_on = None
 
-# Review note: a migration is a frozen snapshot, so this one copies its helpers and
-# `f0d2dd002eee`'s registry (`PREVIOUS_TABLES`) rather than import them.
+# Review note shown invalid: importing `f0d2dd002eee`'s registry would let a later edit
+# change what this downgrade rebuilds, so `PREVIOUS_TABLES` and the helpers are copied;
+# `test_the_head_leaves_exactly_its_registrys_retry_triggers` holds the copy equal to
+# the released registry and the downgrade's triggers equal to what it created.
 
 #: The groups a job runs for (first attempt or retried slot), and those of the job
 #: whose trial it regrades: a trial-page regrade joins no group.
@@ -34,6 +36,16 @@ def _groups_of_job(job: str) -> str:
 #: pinned tile retries for a cancelled or compared group as well.
 _GROUPS_ON = (
     "SELECT 'run_group_retry:' || g.group_id FROM run_groups g WHERE g.{on} = r.{key}"
+)
+#: The campaign's groups with a slot for the tile's task or an older version: the read
+#: asks a tile of no other, and a tile moves only to a newer one (follow_new_versions).
+_GROUPS_HOLDING_TILE = (
+    _GROUPS_ON.format(on="campaign_id", key="campaign_id")
+    + " AND EXISTS (SELECT 1 FROM run_group_attempt_slots s"
+    " JOIN tasks held ON held.task_id = s.task_id"
+    " JOIN tasks tile ON tile.task_id = r.task_id"
+    " WHERE s.group_id = g.group_id AND held.org = tile.org"
+    " AND held.name = tile.name AND held.version <= tile.version)"
 )
 _OF_TRIAL = "(SELECT t.job_id FROM trials t WHERE t.trial_id = r.trial_id)"
 _REGRADED = "(SELECT t.job_id FROM trials t WHERE t.trial_id = r.retry_of_trial_id)"
@@ -84,8 +96,8 @@ PREVIOUS_TABLES: Registry = (
     ),
 )
 
-#: Per table, the subjects a change names and the columns (or an expression led by its
-#: column) the read uses that change after insert; with none, only inserts and deletes.
+#: Per table, the subjects a change names and the columns (or expressions led by one)
+#: the read uses that a later write can change; with none, only inserts and deletes.
 RETRY_TABLES: Registry = (
     (
         "job_submissions",
@@ -123,15 +135,20 @@ RETRY_TABLES: Registry = (
         " (r.launch_request ->> 'rerun_of')) AS v(id) WHERE v.id IS NOT NULL",
         ("cancel_requested_at", "reopened_at", "launch_request"),
     ),
+    # Review note shown invalid: row triggers stay. On 2026-11-15, a 330-member reorder
+    # on a 127-group benchmark (production's largest) took 61 ms with them and 22 ms
+    # without, one run each at load average 154; its 41,910 notify calls fold to 127.
     (
         "custom_benchmark_tasks",
         _GROUPS_ON.format(on="custom_benchmark_id", key="benchmark_id"),
         ("ordinal", "task_id", "task_digest"),
     ),
-    # The read asks only whether a tile is open, so a claim's later steps wake nothing.
+    # Review note shown invalid: an insert or delete in any state pins or unpins the
+    # tile's task for a joiner's retry (`_runnable_retry_task`), so each one wakes; only
+    # an update asks whether the tile is open, and a claim's later steps wake nothing.
     (
         "campaign_tasks",
-        _GROUPS_ON.format(on="campaign_id", key="campaign_id"),
+        _GROUPS_HOLDING_TILE,
         ("state = 'open'", "task_id"),
     ),
     ("campaigns", _GROUPS_ON.format(on="campaign_id", key="campaign_id"), ("status",)),

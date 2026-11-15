@@ -191,6 +191,7 @@ async def test_a_retry_state_hears_the_groups_of_each_written_row(session) -> No
     for, as do a trial-page regrade of its trial and that regrade's trials, rewards."""
     group, job, trial, slot = uuid4(), uuid4(), uuid4(), uuid4()
     regrade, regraded, benchmark, campaign = uuid4(), uuid4(), uuid4(), uuid4()
+    task = uuid4()
     await _shadow(session, "run_group_jobs", "group_id uuid, job_id uuid")
     await _shadow(
         session,
@@ -208,8 +209,14 @@ async def test_a_retry_state_hears_the_groups_of_each_written_row(session) -> No
     await _shadow(
         session,
         "run_group_attempt_slots",
-        "slot_id uuid, group_id uuid",
-        ((slot, "uuid"), (group, "uuid")),
+        "slot_id uuid, group_id uuid, task_id uuid",
+        ((slot, "uuid"), (group, "uuid"), (task, "uuid")),
+    )
+    await _shadow(
+        session,
+        "tasks",
+        "task_id uuid, org text, name text, version integer",
+        ((task, "uuid"), ("o", "text"), ("t", "text"), (1, "integer")),
     )
     await _shadow(
         session,
@@ -248,7 +255,9 @@ async def test_a_retry_state_hears_the_groups_of_each_written_row(session) -> No
             f"SELECT {uid(group)} AS group_id, CAST(NULL AS jsonb) AS launch_request"
         ],
         "custom_benchmark_tasks": [f"SELECT {uid(benchmark)} AS benchmark_id"],
-        "campaign_tasks": [f"SELECT {uid(campaign)} AS campaign_id"],
+        "campaign_tasks": [
+            f"SELECT {uid(campaign)} AS campaign_id, {uid(task)} AS task_id"
+        ],
         "campaigns": [f"SELECT {uid(campaign)} AS campaign_id"],
         "run_group_attempt_executions": [f"SELECT {uid(group)} AS group_id"],
         "run_group_attempt_current_executions": [f"SELECT {uid(slot)} AS slot_id"],
@@ -617,12 +626,15 @@ def _tile(campaign: Campaign, task: Task, ordinal: int) -> CampaignTask:
 
 async def _retry_group(factory) -> SimpleNamespace:
     """A campaign group: slot A ran `j1` (current) then `j2`, slot B `j3`; `j1` kept
-    `tr`; `j4`, `j5` run for no slot; `t3`, `t4` are a groupless benchmark's members."""
+    `tr`; `j4`, `j5` run for no slot; `t3`, `t4` (`t2`'s next version) are a groupless
+    benchmark's members."""
     async with factory() as seed:
         seed.add(User(user_id=OWNER, role=Role.CONTRIBUTOR, display_name="Owner"))
         await seed.flush()
         benchmark, (t1, t2) = await _benchmark(seed, count=2)
         groupless, (t3, t4) = await _benchmark(seed, count=2)
+        # A tile moves only to its task's newer version (`follow_new_versions`).
+        t4.name, t4.version = t2.name, t2.version + 1
         campaign = Campaign(**_campaign_row(benchmark))
         seed.add(campaign)
         await seed.flush()
@@ -1150,12 +1162,14 @@ async def test_a_member_write_wakes_compared_and_cancelled_groups_too(
     assert await can_run_again() == [False, False]
 
 
-@pytest.mark.parametrize("write", ["tile delete", "campaign complete"])
+@pytest.mark.parametrize(
+    "write", ["tile delete", "claimed tile delete", "campaign complete"]
+)
 async def test_a_campaign_write_wakes_a_cancelled_joiners_group_it_retries(
     isolated_engine, tmp_path: Path, write: str
 ) -> None:
-    """A cancelled joiner's group retries a pinned tile it may not otherwise run, so a
-    write that unpins the tile wakes that group with the campaign's others."""
+    """A cancelled joiner's group retries a pinned tile, open or not, that it may not
+    otherwise run: unpinning the tile wakes it; a campaign write wakes every group."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     s = await _retry_group(factory)
     joiner = "joiner"
@@ -1168,7 +1182,10 @@ async def test_a_campaign_write_wakes_a_cancelled_joiners_group_it_retries(
         pinned = await seed.get(Task, s.t3.task_id)
         assert pinned is not None
         pinned.visibility = TaskVisibility.PRIVATE
-        seed.add(_tile(s.campaign, s.t3, 1))
+        tile = _tile(s.campaign, s.t3, 1)
+        if write == "claimed tile delete":
+            tile.state, tile.contributor_user_id = "claimed", OWNER
+        seed.add(tile)
         joined = await _group(seed, benchmark, [s.t3], submitted_by=joiner)
         joined.campaign_id = s.campaign.campaign_id
         joined.cancel_requested_at = sa.func.now()
@@ -1225,23 +1242,23 @@ async def test_a_campaign_write_wakes_a_cancelled_joiners_group_it_retries(
         sa.delete(CampaignTask).where(
             CampaignTask.campaign_id == c, CampaignTask.task_id == s.t3.task_id
         )
-        if write == "tile delete"
+        if write != "campaign complete"
         else sa.update(Campaign)
         .where(Campaign.campaign_id == c)
         .values(status="complete")
     )
     woken = await _woken(isolated_engine, factory, statement)
-    assert woken == {
-        f"run_group_retry:{g}" for g in (s.group.group_id, joined.group_id)
-    }
+    # `s.group` holds no slot for `t3`, so only the campaign's own write wakes it.
+    groups = [joined] if write != "campaign complete" else [s.group, joined]
+    assert woken == {f"run_group_retry:{g.group_id}" for g in groups}
     assert await counts() == (0, 1)
 
 
-async def test_only_a_tile_leaving_or_entering_open_wakes_the_campaigns_groups(
+async def test_only_a_tile_leaving_or_entering_open_wakes_the_groups_holding_it(
     isolated_engine,
 ) -> None:
-    """The read asks only whether a tile is open: a claim and a return wake every group
-    on the campaign once, and running or finishing a claimed tile wakes none."""
+    """The read asks only whether a tile is open: a claim and a return wake the groups
+    with a slot for its task once, and none else; running or finishing wakes none."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     s = await _retry_group(factory)
     async with factory() as seed:
@@ -1256,11 +1273,12 @@ async def test_only_a_tile_leaving_or_entering_open_wakes_the_campaigns_groups(
     )
     claim = tile.values(state="claimed", contributor_user_id=OWNER)
     back = tile.values(state="open", contributor_user_id=None)
-    every = sorted(f"run_group_retry:{g}" for g in (s.group.group_id, other.group_id))
+    # `other` is on the campaign with `t1` as a task but holds no slot for it.
+    holding = [f"run_group_retry:{s.group.group_id}"]
     for statement, expected in (
-        (claim, every),
-        (back, every),
-        (claim, every),
+        (claim, holding),
+        (back, holding),
+        (claim, holding),
         (tile.values(state="running"), []),
         (tile.values(state="finished", reward=1.0), []),
     ):
