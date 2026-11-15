@@ -49,6 +49,22 @@ export function startPublicBenchmark(root: HTMLElement, server: string, listing:
       else if (result === "complete") page.setByTask(measure, null);
     });
   };
+  // The page result decides where By task reads from, so no release order is needed: an old Zero's page query returns
+  // the `bytask` parts, a new one leaves them out and knows the `bytask` query, and an old API writes no `measures`.
+  let pageRows: StoredPart[] = [];
+  let pageComplete = false;
+  let wanted: string | null = null;
+  /** Hand By task *measure*'s part from the page's own rows, else ask the `bytask` query once a complete page shows the
+   *  server knows it; a partial page or one with no `measures` part decides nothing. */
+  const askByTask = (measure: string) => {
+    wanted = measure;
+    if (pageRows.some(row => row.part.startsWith("bytask:"))) {
+      const part = pageRows.find(row => row.part === `bytask:${measure}`);
+      if (part || pageComplete) page.setByTask(measure, (part?.content ?? null) as PublicByTaskPart | null);
+    } else if (pageComplete && pageRows.some(row => row.part === "measures")) {
+      showByTask(measure);
+    }
+  };
   const page = mountPage(root, chunks => {
     for (const [chunk, view] of runViews) {
       if (chunks.has(chunk)) continue;
@@ -65,8 +81,13 @@ export function startPublicBenchmark(root: HTMLElement, server: string, listing:
         else if (result === "complete") page.setRuns(chunk, []);
       });
     }
-  }, loadCharts, loadMore, showByTask);
+  }, loadCharts, loadMore, askByTask);
   followConnection(page.setConnection);
   const documents = zero.materialize(publicQueries.publicBenchmark.page({ listing })) as View;
-  documents.addListener((rows, result) => page.setParts(rows as StoredPart[], result === "complete"));
+  documents.addListener((rows, result) => {
+    pageRows = rows as StoredPart[];
+    pageComplete = result === "complete";
+    page.setParts(pageRows, pageComplete);
+    if (wanted) askByTask(wanted);
+  });
 }

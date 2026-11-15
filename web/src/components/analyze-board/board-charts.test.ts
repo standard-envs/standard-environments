@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel, fmt, gapN, graderName, labelFor, meta, pIs, rawP, say, whatWhy } from "./board-model";
 import { CARDS, SECTORS } from "./board-cards";
-import { curveLine, curves, frontierScatter, outliers, overallScores, spread, taskDifficulty, stacked, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, metricRows, outcomes, rankChart, ranked, taskCorr, taskGrid, taskQuality, tick, type Option, type View, pairScores, rowFit, sectorPie, type SectorAxis } from "./board-charts";
+import { curveLine, curves, frontierScatter, outliers, overallScores, spread, taskDifficulty, stacked, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, metricRows, outcomes, rankChart, ranked, taskCorr, taskGrid, taskQuality, tick, type Option, type View, termScores, rowFit, sectorPie, type SectorAxis } from "./board-charts";
 import { contrast, PALETTE, SECTOR_HUES, SECTOR_SECOND_STEPS } from "./board-theme";
 import stored from "./fixtures/stored-board.json";
 
@@ -1260,7 +1260,7 @@ it("draws every sector of an axis as a solid slice of a ring in the board's orde
   const v = view();
   const [series] = sectorPie(v, tenSectors(), 320).opt.series as Ring[];
   expect(series.data.map((d) => d.name)).toEqual([...Array.from({ length: 10 }, (_, i) => `s${i}`), "No label"]);
-  expect(series.data.map((d) => d.itemStyle.color)).toEqual([...SECTOR_HUES.light, SECTOR_SECOND_STEPS.light[0], SECTOR_SECOND_STEPS.light[1], T.grey]);
+  expect(series.data.map((d) => d.itemStyle.color)).toEqual([...SECTOR_HUES.light, SECTOR_SECOND_STEPS.light[1], SECTOR_SECOND_STEPS.light[3], T.grey]);
   expect(series.data.every((d) => d.itemStyle.decal === undefined)).toBe(true);
   // Sixteen sectors, the most the taxonomy has on a ring axis (capability), get sixteen different colours in each theme.
   const sixteen = { ...tenSectors(), unlabelled: 0, terms: Array.from({ length: 16 }, (_, i) => ({ key: `s${i}`, label: `s${i}`, tasks: 16 - i, thin: false, task_keys: [] })) };
@@ -1333,22 +1333,26 @@ it("names the hovered slice's sector in a card with its definition, tasks and sh
   expect(card).toMatch(/Share.*20%/);
 });
 
-/** The stored board with one domain and capability pair of six tasks holding *cells*, parsed as the page parses it. */
-const withPair = (cells: Record<string, unknown>[]) => patched({ sectors: {
-  gate: { ok: true, tasks: 30, labelled: 30, sectors: 3, min_tasks: 30, min_sectors: 3, thin: 5 }, axes: [],
-  cross: [{ domain: "s1", capability: "s1", tasks: 6, cells }] } });
-/** A pair's bars: each bar's label as drawn and its hover card, by run group. */
-function pairBars(v: View) {
-  const built = pairScores(v, v.m.d.sectors!.cross[0], "all", (n, chars) => rowFit(n, 1440, true, chars));
+/** The stored board with one domain of six tasks whose run groups score *cells* as reward, parsed as the page parses it. */
+const withTerm = (cells: { config: string; mean: number; n_tasks: number }[]) => patched({ sectors: {
+  gate: { ok: true, tasks: 30, labelled: 30, sectors: 3, min_tasks: 30, min_sectors: 3, thin: 5 }, cross: [],
+  axes: [{ axis: "domain", primaries: true, unlabelled: 0, overall_order: [], marks: [], ranks: [], balanced: [],
+    terms: [{ key: "s1", label: "s1", tasks: 6, thin: false, task_keys: [] }],
+    cells: cells.map((c) => ({ ...c, term: "s1", key: "reward", sd: null })) }] } });
+/** *v*'s one term drawn as upright bars on a 1440 px row. */
+const termBars = (v: View) => termScores(v, v.m.d.sectors!.axes[0], v.m.d.sectors!.axes[0].terms[0], "all", (n, chars) => rowFit(n, 1440, true, chars));
+/** A term's bars: each bar's label as drawn and its hover card, by run group. */
+function barsOf(v: View) {
+  const built = termBars(v);
   const series =(built.opt.series as { data: { cfg: string; value: number }[]; label: { formatter: (p: unknown) => string } }[])[0];
   const tooltip = built.opt.tooltip as { formatter: (p: unknown) => string };
   return Object.fromEntries(series.data.map((d, dataIndex) =>
     [d.cfg, { label: series.label.formatter({ dataIndex, value: d.value }), tip: tooltip.formatter({ dataIndex, data: d }) }]));
 }
 
-it("labels a pair's bar with its value alone, and gives every bar its scored-task count on hover", /** A bar over fewer tasks prints its value with no note. */ () => {
+it("labels a term's bar with its value alone, and gives every bar its scored-task count on hover", /** A bar over fewer tasks prints its value with no note. */ () => {
   const [a, b] = stored.configurations.map((c) => c.key);
-  const bars = pairBars(withPair([{ config: a, mean: 0.5, n_tasks: 6 }, { config: b, mean: 0.9, n_tasks: 1 }]));
+  const bars = barsOf(withTerm([{ config: a, mean: 0.5, n_tasks: 6 }, { config: b, mean: 0.9, n_tasks: 1 }]));
   // A task the run group only failed has no reward, so the count is of scored tasks, not of tasks it ran.
   expect(bars[b].label).toBe("0.90");
   expect(bars[a].label).toBe("0.50");
@@ -1356,8 +1360,8 @@ it("labels a pair's bar with its value alone, and gives every bar its scored-tas
   expect(bars[a].tip).toMatch(/Scored tasks[\s\S]*6 of 6/);
 });
 
-it("draws the All chip's bars as a pair's, from each run group's overall mean reward: value alone, scored tasks of the board's on hover", () => {
-  const v = withPair([]);
+it("draws the All chip's bars as a term's, from each run group's overall mean reward: value alone, scored tasks of the board's on hover", () => {
+  const v = withTerm([]);
   const built = overallScores(v, "all", (n, chars) => rowFit(n, 1440, true, chars));
   const series = (built.opt.series as { type: string; data: { cfg: string; value: number }[]; label: { formatter: (p: unknown) => string } }[])[0];
   const tooltip = built.opt.tooltip as { formatter: (p: unknown) => string };
@@ -1370,11 +1374,11 @@ it("draws the All chip's bars as a pair's, from each run group's overall mean re
   });
 });
 
-it("draws a pair's bars upright as the public page does: best first from the left, in each run group's colour, value above", () => {
+it("draws a term's bars upright as the public page does: best first from the left, in each run group's colour, value above", () => {
   const [a, b] = stored.configurations.map((c) => c.key);
-  const v = withPair([{ config: a, mean: 0.5, n_tasks: 6 }, { config: b, mean: 0.9, n_tasks: 6 }]);
+  const v = withTerm([{ config: a, mean: 0.5, n_tasks: 6 }, { config: b, mean: 0.9, n_tasks: 6 }]);
   const colours: Record<string, string> = { [a]: PALETTE[3], [b]: PALETTE[5] };
-  const built = pairScores({ ...v, colorOf: (id) => colours[id] ?? null }, v.m.d.sectors!.cross[0], "all", (n, chars) => rowFit(n, 1440, true, chars));
+  const built = termBars({ ...v, colorOf: (id) => colours[id] ?? null });
   const x = built.opt.xAxis as { type: string; data: string[]; axisLabel: { rotate: number; interval: number; overflow: string; width?: number; formatter: (name: string) => string } };
   const y = built.opt.yAxis as { type: string; min: number; max: number; interval: number; axisLabel: { show: boolean } };
   // Names stand whole under the axis, leaning 20 degrees off upright to one row of swatches under it: no width to cut them to.
@@ -1398,9 +1402,9 @@ it("draws a pair's bars upright as the public page does: best first from the lef
 
 it("grows the upright chart for a name too long for the row, so the plot keeps its least height under the means", () => {
   const [a, b] = stored.configurations.map((c) => c.key);
-  const v = withPair([{ config: a, mean: 0.5, n_tasks: 6 }, { config: b, mean: 0.9, n_tasks: 6 }]);
-  /** The pair's upright chart with run group *a* named *name*. */
-  const named = (name: string) => pairScores({ ...v, m: { ...v.m, label: { ...v.m.label, [a]: name } } }, v.m.d.sectors!.cross[0], "all", (n, chars) => rowFit(n, 1440, true, chars));
+  const v = withTerm([{ config: a, mean: 0.5, n_tasks: 6 }, { config: b, mean: 0.9, n_tasks: 6 }]);
+  /** The term's upright chart with run group *a* named *name*. */
+  const named = (name: string) => termBars({ ...v, m: { ...v.m, label: { ...v.m.label, [a]: name } } });
   // A 31 character name fits the 472 px row.
   expect(named("Opus 5.5 high · antigravity-cli").h).toBe(472);
   // An 80 character name takes 7 px a character plus its gap and swatch, leaning 20 degrees, and half its 14 px line;
@@ -1505,9 +1509,19 @@ it("hangs a negative upright bar below the line with its value under it, and lea
   expect([y.min, y.max]).toEqual([undefined, undefined]);
 });
 
-it("draws a pair's bars with no count on a board stored before its cells carried one", () => {
+it("prints a thin term's bar values in the muted ink, as its row is greyed in the grid, and any other term's as before", () => {
+  const [a] = stored.configurations.map((c) => c.key);
+  const v = withTerm([{ config: a, mean: 0.5, n_tasks: 3 }]);
+  const label = () => (termBars(v).opt.series as { label: { color?: string } }[])[0].label.color;
+  expect(label()).not.toBe(v.T.muted);
+  v.m.d.sectors!.axes[0].terms[0].thin = true;
+  expect(label()).toBe(v.T.muted);
+});
+
+it("draws a term's bars from its own reward cells alone, never another term's or another measure's", () => {
   const [a, b] = stored.configurations.map((c) => c.key);
-  const bars = pairBars(withPair([{ config: a, mean: 0.5 }, { config: b, mean: 0.9 }]));
-  expect([bars[a].label, bars[b].label]).toEqual(["0.50", "0.90"]);
-  expect(bars[b].tip).not.toContain(" of 6");
+  const v = withTerm([{ config: a, mean: 0.5, n_tasks: 6 }]);
+  v.m.d.sectors!.axes[0].cells.push({ config: b, term: "s2", key: "reward", mean: 0.9, n_tasks: 6, sd: null },
+    { config: b, term: "s1", key: "input_tokens", mean: 1200, n_tasks: 6, sd: null });
+  expect((termBars(v).opt.series as { data: { cfg: string; value: number }[] }[])[0].data.map((d) => [d.cfg, d.value])).toEqual([[a, 0.5]]);
 });

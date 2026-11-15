@@ -105,7 +105,7 @@ const section = root => root.querySelector(".analysisSection");
 /** The "See more" button. */
 const moreButton = root => section(root).querySelector(".moreButton");
 /** The opened tile titled *title*. */
-const tile = (root, title) => [...section(root).querySelectorAll(".moreTile")].find(node => node.querySelector("h3")?.textContent === title);
+const tile = (root, title) => [...section(root).querySelectorAll(".moreTile")].find(node => node.querySelector("h3")?.firstChild?.textContent === title);
 /** The bar chart drawn into *box*. */
 const chartIn = (charts, box) => charts.made.find(made => made.box === box);
 /** The See more tiles' titles, in page order. */
@@ -159,7 +159,7 @@ test("See more opens Per round, Ranked, Wall time per trial and Score per $100 u
   assert.equal(button.textContent, "See less");
   const host = section(root).querySelector(".analysisMore");
   assert.equal(button.getAttribute("aria-controls"), host.id);
-  assert.deepEqual([...host.querySelectorAll(".moreTile h3")].map(/** *node*'s title. */ node => node.textContent), [...TITLES, BY_TASK]);
+  assert.deepEqual([...host.querySelectorAll(".moreTile h3")].map(/** *node*'s title. */ node => node.firstChild.textContent), [...TITLES, BY_TASK]);
   button.click();
   assert.equal(host.hidden, true);
   assert.equal(button.getAttribute("aria-expanded"), "false");
@@ -174,7 +174,7 @@ test("the opened tiles carry no caption or note: only each title, the switch and
   view.setByTask("input_tokens", byTaskPart(TASKS));
   const host = section(root).querySelector(".analysisMore");
   const words = [...host.querySelectorAll(".moreTile")].map(
-    /** The titles and buttons *node* shows. */ node => [...node.querySelectorAll("h3, button")].map(/** *each*'s text. */ each => each.textContent));
+    /** The titles and buttons *node* shows. */ node => [...node.querySelectorAll("h3, button:not(.aboutButton)")].map(/** *each*'s text. */ each => (each.matches("h3") ? each.firstChild : each).textContent));
   assert.deepEqual(words, [
     ["Per round", "Cost", "Total tokens", "Input tokens", "Cached tokens", "Output tokens", "Reasoning tokens"],
     ["Ranked", "Input tokens", "Output tokens", "Cached tokens", "Reasoning tokens", "Cache write tokens", "Uncached input tokens", "Thinking share", "Cache hit rate", "Cost"],
@@ -393,8 +393,8 @@ test("each model group keeps its tile colour when the leaderboard lists other gr
   const { root, charts } = await opened(parts);
   /** Each bar's or point's colour by its model, harness and reasoning. */
   const colours = data => new Map(data.map(/** *item*'s group and colour. */ item => [`${item.model}|${item.harness}|${item.reasoning}`, item.itemStyle.color]));
-  // The tile's own groups are a pair's: All draws the leaderboard's rows, the board-only group among them.
-  section(root).querySelectorAll(".analysisTile .pairChip")[1].click();
+  // The tile's own groups are its biggest domain's: All draws the leaderboard's rows, the board-only group among them.
+  section(root).querySelectorAll(".analysisTile .pairChips:not(.axisSwitch) .pairChip")[1].click();
   const own = colours(tileBars(root, charts).last.series[0].data);
   const seen = [...colours(perRound(root, charts).last.series[0].data), ...colours(scoreBars(root, charts).last.series[0].data)];
   for (const [group, colour] of seen) if (own.has(group)) assert.equal(colour, own.get(group), group);
@@ -583,11 +583,11 @@ test("charts with nothing to draw are neither resized nor drawn while hidden, an
 test("two groups sharing model, harness and reasoning take the tile colour in leaderboard order, until the API publishes a group key", /** Fails if today's identity match changes without the group key that replaces it. */ async () => {
   const parts = listing();
   const board = parts.find(/** Whether *part* is the leaderboard. */ part => part.part === "leaderboard").content;
-  const original = board.rows.find(/** Whether *row* is model-3's. */ row => row.model === "model-3");
+  const original = board.rows.find(/** Whether *row* is gemini-4-hydrogen's. */ row => row.model === "gemini-4-hydrogen");
   board.rows.push({ ...original, cost_per_round: 999 });
   const { root, charts } = await opened(parts);
-  const tileColour = tileBars(root, charts).last.series[0].data.find(/** Whether *bar* is model-3's. */ bar => bar.model === "model-3").itemStyle.color;
-  const twins = perRound(root, charts).last.series[0].data.filter(/** Whether *bar* is a model-3 group. */ bar => bar.model === "model-3");
+  const tileColour = tileBars(root, charts).last.series[0].data.find(/** Whether *bar* is gemini-4-hydrogen's. */ bar => bar.model === "gemini-4-hydrogen").itemStyle.color;
+  const twins = perRound(root, charts).last.series[0].data.filter(/** Whether *bar* is a gemini-4-hydrogen group. */ bar => bar.model === "gemini-4-hydrogen");
   assert.equal(twins.find(/** The first row's bar. */ bar => bar.value === original.cost_per_round).itemStyle.color, tileColour);
   assert.notEqual(twins.find(/** The copy's bar. */ bar => bar.value === 999).itemStyle.color, tileColour);
 });
@@ -596,10 +596,11 @@ test("groups the tile lacks never share a colour with a group on the chart while
   const content = analysisContent();
   const extra = ["model-x0", "model-x1"].map(/** A twelfth-group copy named *model*. */ model => ({ ...content.models[0], model }));
   content.models.push(...extra);
-  for (const pair of content.pairs) pair.means.push(...extra.map(/** A mean for the added group. */ () => ({ mean: 0.3, scored: pair.tasks })));
+  for (const sector of [...content.domains, ...content.capabilities]) sector.means.push(...extra.map(/** A mean for the added group. */ () => ({ mean: 0.3, scored: sector.tasks })));
   const parts = listing(undefined, content);
   const board = parts.find(/** Whether *part* is the leaderboard. */ part => part.part === "leaderboard").content;
-  board.rows = board.rows.filter(/** Keep model-0 and five others. */ row => ["model-0", "model-1", "model-2", "model-3", "model-4", "model-5"].includes(row.model));
+  const kept = content.models.slice(0, 6).map(/** *group*'s model. */ group => group.model);
+  board.rows = board.rows.filter(/** Keep the first six groups. */ row => kept.includes(row.model));
   board.rows.push(...[0, 1, 2, 3, 4].map(/** Board-only group *n*. */ n => ({ ...board.rows[0], model: `zz-new-${n}`, cost_per_round: 50 + n })));
   const { root, charts } = await opened(parts);
   const colours = perRound(root, charts).last.series[0].data.map(/** *bar*'s colour. */ bar => bar.itemStyle.color);
@@ -611,7 +612,7 @@ test("once the tile's sixteen groups wear every colour, a group the tile lacks s
   const content = analysisContent();
   const extra = [0, 1, 2, 3, 4, 5].map(/** A further tile group *n*. */ n => ({ ...content.models[0], model: `model-x${n}` }));
   content.models.push(...extra);
-  for (const pair of content.pairs) pair.means.push(...extra.map(/** A mean for the added group. */ () => ({ mean: 0.3, scored: pair.tasks })));
+  for (const sector of [...content.domains, ...content.capabilities]) sector.means.push(...extra.map(/** A mean for the added group. */ () => ({ mean: 0.3, scored: sector.tasks })));
   const parts = listing(undefined, content);
   const board = parts.find(/** Whether *part* is the leaderboard. */ part => part.part === "leaderboard").content;
   board.rows.push({ ...board.rows[0], model: "zz-new", cost_per_round: 500 });
@@ -619,7 +620,9 @@ test("once the tile's sixteen groups wear every colour, a group the tile lacks s
   /** The colour of *model*'s bar. */
   const colour = model => perRound(root, charts).last.series[0].data.find(/** Whether *bar* is *model*'s. */ bar => bar.model === model).itemStyle.color;
   assert.equal(new Set(content.models.map(/** *group*'s colour. */ group => colour(group.model))).size, 16, "sixteen tile groups, sixteen colours");
-  assert.equal(colour("zz-new"), colour("model-0"), "the seventeenth group takes the first fill");
+  // Slot 0, the first fill, is the group whose model sorts first.
+  const first = content.models.map(/** *group*'s model. */ group => group.model).sort()[0];
+  assert.equal(colour("zz-new"), colour(first), "the seventeenth group takes the first fill");
 });
 
 test("an analysis part that goes while See more's charts load leaves the page whole, and See more draws when it returns", /** Fails if See more's load, finishing after the part went, throws instead of handing over no tile groups. */ async () => {
@@ -964,4 +967,66 @@ test("closing See more from the bottom scrolls the page with the control, so it 
   button.getBoundingClientRect = /** The control 900px down with the charts open, 200px once they close. */ () => ({ top: host.hidden ? 200 : 900 });
   button.click();
   assert.deepEqual(more.scrolls, [{ top: -700, behavior: "instant" }]);
+});
+
+test("at two to a row every tile takes half a row, By task too, so it sits in the left half of the third row", /** Fails if a tile spans the row. */ () => {
+  const css = readFileSync(new URL("../src/styles/benchmarks.css", import.meta.url), "utf8");
+  const wide = css.slice(css.indexOf("@container analysis (min-width: 960px)"));
+  assert.match(wide, /\.analysisMore \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); \}/);
+  assert.doesNotMatch(css, /moreTile[^{]*\{[^}]*grid-column/);
+});
+
+/** The app's files the (i) text comes from: the metric registry's methods and the board's INFO rows. */
+const appSource = path => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+/** The app's (i) text for *key* on a model board: the registry's method, else INFO's what, then INFO's why, each worded by `say`. */
+function appAbout(key) {
+  const py = appSource("services/api/src/ge_api/services/metric_registry.py");
+  const row = py.match(new RegExp(`_row\\(\\s*"${key}",\\s*"[^"]*",\\s*"[^"]*",\\s*"[^"]*",\\s*\\w+,\\s*((?:"(?:[^"\\\\]|\\\\.)*"\\s*)+)`));
+  const method = row ? [...row[1].matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(part => part[1]).join("") : null;
+  const info = JSON.parse(appSource("web/src/components/analyze-board/board-model.ts").match(new RegExp(`^  ${key}: (\\[.*\\]),$`, "m"))?.[1] ?? "[null, null, null]");
+  /** *text* as the app's `say` words it on a model board. */
+  const say = text => text?.replace(/\b([Rr])un group/g, (_, r) => `${r === "R" ? "M" : "m"}odel group`) || undefined;
+  return { what: say(method || info[1]), why: say(info[2]) };
+}
+
+test("each (i)'s text is the app card's for its key, word for word as a model board words it", async () => {
+  const { ABOUT } = await import("../src/lib/public-benchmark/about.ts");
+  const keys = ["reward", "round_total", "wall_seconds", "input_tokens", "output_tokens", "cached_tokens", "reasoning_tokens",
+    "cache_write_tokens", "uncached_input_tokens", "thinking_share", "cache_hit_rate", "cost_usd"];
+  assert.deepEqual(Object.keys(ABOUT).sort(), [...keys, "score_per_100"].sort());
+  for (const key of keys) assert.deepEqual(ABOUT[key], appAbout(key), key);
+  assert.match(ABOUT.round_total.what, /summed over the tasks a model group covered/);
+});
+
+/** The text of the (i) card after *heading*: each bold heading and its text, in order. */
+const aboutText = heading => [...heading.querySelectorAll(".aboutCard > *")].map(node => node.textContent);
+
+test("each tile's title carries an (i) that opens on focus or hover and closes on Escape or blur, for the key the app's card uses", async () => {
+  const { ABOUT } = await import("../src/lib/public-benchmark/about.ts");
+  const { root } = await opened();
+  /** The (i) text of the tile titled *title*. */
+  const of = title => aboutText(tile(root, title).querySelector("h3"));
+  assert.deepEqual(aboutText(section(root).querySelector("h2")), ["What it is", ABOUT.reward.what, "Why it matters", ABOUT.reward.why]);
+  assert.deepEqual(of("Per round"), ["What it is", ABOUT.round_total.what, "Why it matters", ABOUT.round_total.why]);
+  assert.deepEqual(of("Ranked"), ["What it is", ABOUT.input_tokens.what, "Why it matters", ABOUT.input_tokens.why]);
+  measure(root, "Cache hit rate", "Ranked").click();
+  assert.deepEqual(of("Ranked"), ["What it is", ABOUT.cache_hit_rate.what, "Why it matters", ABOUT.cache_hit_rate.why]);
+  assert.deepEqual(of("Wall time per trial")[1], ABOUT.wall_seconds.what);
+  assert.deepEqual(of("Score per $100"), ["What it is", ABOUT.score_per_100.what]);
+  const info = tile(root, "Per round").querySelector(".aboutButton");
+  const card = tile(root, "Per round").querySelector(".aboutCard");
+  assert.equal([info.tagName, info.type, info.textContent, info.getAttribute("aria-label")].join("|"), "BUTTON|button|i|About Per round");
+  assert.equal(info.getAttribute("aria-describedby"), card.id);
+  assert.equal(card.getAttribute("role"), "tooltip");
+  assert.equal(card.hidden, true);
+  info.dispatchEvent(new root.ownerDocument.defaultView.Event("focus"));
+  assert.equal(card.hidden, false);
+  info.dispatchEvent(Object.assign(new root.ownerDocument.defaultView.Event("keydown"), { key: "Escape" }));
+  assert.equal(card.hidden, true);
+  info.parentElement.dispatchEvent(new root.ownerDocument.defaultView.Event("pointerenter"));
+  assert.equal(card.hidden, false);
+  info.dispatchEvent(new root.ownerDocument.defaultView.Event("blur"));
+  assert.equal(card.hidden, true);
+  info.click();
+  assert.equal(card.hidden, false, "a tap opens it");
 });

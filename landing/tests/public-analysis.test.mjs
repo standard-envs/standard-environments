@@ -1,4 +1,4 @@
-// The public Benchmarks page's Analysis tile: pair chips, the domain ring and the picked pair's scores, from the `analysis` part.
+// The public Benchmarks page's Analysis tile: the Domain / Capability switch, its chips and ring, and the picked term's scores, from the `analysis` part.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -19,8 +19,14 @@ const fixture = name => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, im
 const parts = () => fixture("public-benchmark-parts.json");
 /** The `analysis` part a real build wrote, as Zero gives it. */
 const analysisPart = (content = fixture("public-analysis-part.json")) => ({ listingId: "l", part: "analysis", digest: "d", content });
-/** The index of the fixture's pair of *domain* and *capability*. */
-const pairAt = (content, domain, capability) => content.pairs.findIndex(pair => pair.domain === domain && pair.capability === capability);
+/** The fixture's term *key* on *axis*, "domains" or "capabilities". */
+const sectorAt = (content, axis, key) => content[axis].find(sector => sector.key === key);
+/** Every term of *content*, domains then capabilities. */
+const sectorsIn = content => [...content.domains, ...content.capabilities];
+/** Give each term of *content* *count* more means, *mean*(n, term) for the nth; a term no model has a mean on stays unscored. */
+const addMeans = (content, count, mean) => {
+  for (const sector of sectorsIn(content)) sector.means.push(...Array.from({ length: count }, (_, n) => (sector.means.some(Boolean) ? mean(n, sector) : null)));
+};
 
 /** A stand-in for the ECharts module whose first *fails* loads reject; it keeps every chart made with its options and handlers. */
 function fakeCharts(fails = 0) {
@@ -67,10 +73,14 @@ function page(charts = fakeCharts()) {
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 /** The Analysis section. */
 const section = root => root.querySelector(".analysisSection");
-/** Each chip's text, in order. */
-const chips = root => [...section(root).querySelectorAll(".pairChip")].map(chip => chip.textContent);
+/** The chips of the shown axis, All first. */
+const termChips = root => [...section(root).querySelectorAll(".pairChips:not(.axisSwitch) .pairChip")];
+/** Each term chip's text, in order. */
+const chips = root => termChips(root).map(chip => chip.textContent);
 /** The chip whose text starts with *text*. */
-const chip = (root, text) => [...section(root).querySelectorAll(".pairChip")].find(node => node.textContent.startsWith(text));
+const chip = (root, text) => termChips(root).find(node => node.textContent.startsWith(text));
+/** The switch button reading *name*, Domain or Capability. */
+const axisButton = (root, name) => [...section(root).querySelectorAll(".axisSwitch .pairChip")].find(node => node.textContent === name);
 /** The cell text of each body row of the table labelled *label*. */
 const rows = (root, label) => [...root.querySelector(`table[aria-label="${label}"]`).querySelectorAll("tbody tr")]
   .map(row => [...row.querySelectorAll("th, td")].map(cell => cell.textContent));
@@ -78,12 +88,12 @@ const rows = (root, label) => [...root.querySelector(`table[aria-label="${label}
 const chartOf = (charts, type) => charts.made.find(made => made.last?.series[0].type === type);
 /** Whether a pie slice carries the picked outline, drawn as its own style so no chart toggle can clear it. */
 const outlined = slice => slice.itemStyle.borderColor === "var(--fg)" && slice.selected === undefined;
-/** The keys of the ring's outlined slices: the picked pair's domain. */
-const outlinedDomains = charts => chartOf(charts, "pie").last.series[0].data.filter(outlined).map(slice => slice.key);
-/** The pressed chip's text. */
-const pressedChip = root => section(root).querySelector(".pairChip[aria-pressed='true']")?.textContent;
-/** Pick the biggest pair, the chip after All, as a test of the pair's bars does; a part with no pair has none to pick. */
-const biggest = root => section(root).querySelectorAll(".pairChip")[1]?.click();
+/** The keys of the ring's outlined slices: the picked term. */
+const outlinedSlices = charts => chartOf(charts, "pie").last.series[0].data.filter(outlined).map(slice => slice.key);
+/** The pressed term chip's text. */
+const pressedChip = root => termChips(root).find(node => node.getAttribute("aria-pressed") === "true")?.textContent;
+/** Pick the biggest term, the chip after All, as a test of a term's bars does; an axis with no scored term has none to pick. */
+const biggest = root => termChips(root)[1]?.click();
 
 test("with no analysis part the section is not on the page", async () => {
   const { root, view, charts } = page();
@@ -94,11 +104,11 @@ test("with no analysis part the section is not on the page", async () => {
   assert.ok(root.querySelector("table[aria-label='Leaderboard']"));
 });
 
-test("the section sits between the leaderboard and the tasks as one tile, chips above a row of the ring then the bars, with no caption or note", async () => {
+test("the section sits between the leaderboard and the tasks as one tile, the axis switch and chips above a row of the ring then the bars, with no caption or note", async () => {
   const { root, view } = page();
   view.setParts([...parts(), analysisPart()], true);
   await settle();
-  const headings = [...root.querySelectorAll(".benchmarkResults h2")].map(node => node.textContent);
+  const headings = [...root.querySelectorAll(".benchmarkResults h2")].map(node => node.firstChild.textContent);
   assert.deepEqual(headings, ["Leaderboard", "Analysis", "Tasks"]);
   assert.equal(section(root).hidden, false);
   assert.equal(section(root).querySelector(".analysisCaption, .tileNote"), null);
@@ -107,7 +117,7 @@ test("the section sits between the leaderboard and the tasks as one tile, chips 
   assert.equal(section(root).querySelectorAll(".analysisTile").length, 1);
   assert.equal(section(root).querySelectorAll("h3").length, 0);
   const tile = section(root).querySelector(".analysisTile");
-  assert.equal(tile.firstElementChild.className, "pairChips");
+  assert.deepEqual([...tile.children].slice(0, 2).map(node => node.className), ["pairChips axisSwitch", "pairChips"]);
   const row = tile.querySelector(".analysisRow");
   assert.deepEqual([...row.children].map(node => node.className), ["pieFrame", "barColumn"]);
   assert.equal(section(root).querySelector(".domainCard, .domainButton, .swatch"), null);
@@ -118,7 +128,7 @@ test("a screen-reader table lists each domain's tasks and share with its definit
   view.setParts([...parts(), analysisPart()], true);
   const domains = rows(root, "Tasks by domain");
   assert.equal(domains.length, 12);
-  assert.deepEqual(domains[0], ["General & Cross-domainBroad, interdisciplinary, or everyday knowledge without one dominant field.", "28", "8.5%"]);
+  assert.deepEqual(domains[0], ["Software & ComputingComputer science, programming, software systems, and information technology.", "57", "17%"]);
   assert.equal(domainTable(root).parentElement.classList.contains("srOnly"), true);
   assert.equal(domainTable(root).querySelectorAll("button").length, 0);
   assert.equal(section(root).querySelector(".unlabelledNote"), null);
@@ -136,17 +146,17 @@ test("the pie's centre counts the labelled tasks it draws, with no note about th
   assert.equal(chartOf(charts, "pie").last.series[0].data.length, 12);
 });
 
-test("picking the biggest pair draws what the tile drew on load before All: its chip pressed and its domain's slice outlined", async () => {
+test("picking the biggest domain draws its chip pressed, its slice outlined and its best mean first", async () => {
   const content = fixture("public-analysis-part.json");
-  content.pairs[pairAt(content, "mathematics", "analysis_reasoning")].tasks = 40;
+  sectorAt(content, "domains", "mathematics").tasks = 60;
   const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
-  chip(root, "Mathematics · Analysis").click();
-  assert.equal(pressedChip(root), "Mathematics · Analysis & Reasoning 40");
-  assert.equal(section(root).querySelectorAll(".pairChip[aria-pressed='false']").length, content.pairs.length);
-  assert.deepEqual(outlinedDomains(charts), ["mathematics"]);
-  assert.equal(chartOf(charts, "bar").last.series[0].data[0].value, 0.6778);
+  biggest(root);
+  assert.equal(pressedChip(root), "Mathematics 60");
+  assert.equal(termChips(root).filter(node => node.getAttribute("aria-pressed") === "false").length, content.domains.length);
+  assert.deepEqual(outlinedSlices(charts), ["mathematics"]);
+  assert.equal(chartOf(charts, "bar").last.series[0].data[0].value, 0.8719);
 });
 
 /** The page's parts with a leaderboard of 330 tasks holding a row per analysis model, the stored row with *figures*(index)
@@ -169,8 +179,8 @@ test("All is the first chip and picked on load: it counts the benchmark's tasks 
   await settle();
   assert.equal(chips(root)[0], "All 330");
   assert.equal(pressedChip(root), "All 330");
-  assert.equal(section(root).querySelector(".pairChip").getAttribute("aria-label"), "All, 330 tasks");
-  assert.deepEqual(outlinedDomains(charts), []);
+  assert.equal(termChips(root)[0].getAttribute("aria-label"), "All, 330 tasks");
+  assert.deepEqual(outlinedSlices(charts), []);
 });
 
 test("All reads no count while the leaderboard has not arrived, and its count once it does", /** Fails if All counts 0 tasks before the rows land. */ async () => {
@@ -178,7 +188,7 @@ test("All reads no count while the leaderboard has not arrived, and its count on
   view.setParts([analysisPart()], false);
   await settle();
   assert.equal(chips(root)[0], "All");
-  assert.equal(section(root).querySelector(".pairChip").getAttribute("aria-label"), "All");
+  assert.equal(termChips(root)[0].getAttribute("aria-label"), "All");
   view.setParts(withBoard(), true);
   await settle();
   assert.equal(chips(root)[0], "All 330");
@@ -211,13 +221,13 @@ test("All draws a bar per leaderboard group from the mean score the leaderboard 
     .filter(/** Whether the row has a mean score. */ (_, index) => index !== 3).reverse();
   assert.deepEqual(bar.series[0].data.map(/** A bar's model and value. */ point => [point.model, point.value]), expected);
   assert.match(bar.tooltip.formatter({ data: bar.series[0].data[0] }), /Mean score 0\.59 · 321 of 330 tasks scored/);
-  assert.deepEqual(rows(root, "Mean score by model")[0], ["model-8codex / 1.0.0 · high", "0.59", "321 of 330"]);
+  assert.deepEqual(rows(root, "Mean score by model")[0], ["claude-sonnet-5-5claude-code / 2.1.323 · high", "0.59", "321 of 330"]);
   const fills = new Map(bar.series[0].data.map(/** A bar's model and fill. */ point => [point.model, point.itemStyle.color]));
-  chip(root, "Mathematics · Analysis").click();
-  // model-5, row 3, has no bar under All.
-  const onPair = chartOf(charts, "bar").last.series[0].data.filter(/** Whether *point* has a bar under All. */ point => point.model !== "model-5");
-  assert.equal(onPair.length, 9);
-  for (const point of onPair) assert.equal(fills.get(point.model), point.itemStyle.color, point.model);
+  chip(root, "Mathematics").click();
+  // gemini-4-hydrogen, row 3, has no bar under All.
+  const onTerm = chartOf(charts, "bar").last.series[0].data.filter(/** Whether *point* has a bar under All. */ point => point.model !== "gemini-4-hydrogen");
+  assert.equal(onTerm.length, 9);
+  for (const point of onTerm) assert.equal(fills.get(point.model), point.itemStyle.color, point.model);
 });
 
 test("a leaderboard update alone redraws All's bars", async () => {
@@ -244,39 +254,140 @@ test("hovering or tapping a slice shows its domain's name, definition, tasks and
   const pie = chartOf(charts, "pie").last;
   assert.equal(pie.tooltip.show, true);
   assert.equal(pie.tooltip.triggerOn, "mousemove|click");
-  const slice = pie.series[0].data[2];
+  const slice = pie.series[0].data[1];
   assert.equal(pie.tooltip.formatter({ data: slice }),
-    '<strong class="tipTitle">Mathematics</strong><span class="tipText">Pure and applied mathematics, statistics, logic, and quantitative methods.</span><span class="tipFigures">28 tasks · 8.5%</span>');
+    '<strong class="tipTitle">Mathematics</strong><span class="tipText">Pure and applied mathematics, statistics, logic, and quantitative methods.</span><span class="tipFigures">26 tasks · 7.9%</span>');
   const label = pie.series[0].label;
   assert.deepEqual([label.show, label.position], [true, "inside"]);
-  assert.equal(label.formatter({ data: slice }), "8.5%");
+  assert.equal(label.formatter({ data: slice }), "7.9%");
   assert.equal(pie.series[0].labelLayout.hideOverlap, true);
   assert.ok(pie.series[0].minShowLabelAngle > 0, "a slice too narrow for its share prints none");
 });
 
-test("after All, every pair in the part is a chip, biggest first, naming its domain, capability and tasks, none picked", async () => {
+test("after All, every domain is a chip, biggest first, naming it and its tasks, none picked, one no model has a mean on too", async () => {
   const content = fixture("public-analysis-part.json");
-  content.pairs[pairAt(content, "social_sciences", "analysis_reasoning")].tasks = 12;
+  sectorAt(content, "domains", "social_sciences").tasks = 60;
+  const unscored = sectorAt(content, "domains", "humanities_creative_arts");
+  unscored.means = unscored.means.map(() => null);
   const { root, view } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   const names = chips(root).slice(1);
-  assert.equal(names.length, content.pairs.length);
-  assert.deepEqual(names.slice(0, 3), ["Social Sciences · Analysis & Reasoning 12", "Engineering · Knowledge & Question Answering 10", "General & Cross-domain · Knowledge & Question Answering 10"]);
-  const pairChips = [...section(root).querySelectorAll(".pairChip")].slice(1);
-  assert.deepEqual(pairChips.slice(0, 2).map(node => node.getAttribute("aria-pressed")), ["false", "false"]);
-  assert.ok(pairChips.every(node => node.type === "button"));
-  assert.equal(pairChips[0].getAttribute("aria-label"), "Social Sciences · Analysis & Reasoning, 12 tasks");
-  assert.equal(section(root).querySelector(".pairChips").getAttribute("aria-label"), "Domain and capability");
+  assert.equal(names.length, content.domains.length);
+  assert.deepEqual(names.slice(0, 3), ["Social Sciences 60", "Software & Computing 57", "Mathematics 26"]);
+  assert.ok(names.includes("Humanities & Creative Arts 23"), "a domain no model has a mean on keeps its chip");
+  const termButtons = termChips(root).slice(1);
+  assert.deepEqual(termButtons.slice(0, 2).map(node => node.getAttribute("aria-pressed")), ["false", "false"]);
+  assert.ok(termButtons.every(node => node.type === "button"));
+  assert.equal(termButtons[0].getAttribute("aria-label"), "Social Sciences, 60 tasks");
+  assert.equal(section(root).querySelector(".pairChips:not(.axisSwitch)").getAttribute("aria-label"), "Domain");
+});
+
+/** Whether each switch button is pressed, by its name. */
+const switchState = root => [...section(root).querySelectorAll(".axisSwitch .pairChip")].map(node => [node.textContent, node.getAttribute("aria-pressed")]);
+
+test("the switch reads Domain then Capability and opens on Domain; Capability draws every term's chip, its ring and its table at All", async () => {
+  const { root, view, charts } = page();
+  view.setParts(withBoard(), true);
+  await settle();
+  assert.deepEqual(switchState(root), [["Domain", "true"], ["Capability", "false"]]);
+  assert.ok([...section(root).querySelectorAll(".axisSwitch .pairChip")].every(node => node.type === "button"));
+  assert.equal(section(root).querySelector(".axisSwitch").getAttribute("role"), "group");
+  axisButton(root, "Capability").click();
+  assert.deepEqual(switchState(root), [["Domain", "false"], ["Capability", "true"]]);
+  const names = chips(root);
+  assert.equal(names.length, 17, "All and the sixteen capabilities");
+  assert.deepEqual(names.slice(0, 3), ["All 330", "Coding & Software Maintenance 85", "Analysis & Reasoning 67"]);
+  assert.ok(names.includes("Memory & Context Management 4"), "a capability under five tasks keeps its chip");
+  assert.equal(pressedChip(root), "All 330");
+  assert.equal(section(root).querySelector(".pairChips:not(.axisSwitch)").getAttribute("aria-label"), "Capability");
+  const ring = chartOf(charts, "pie").last.series[0].data;
+  assert.deepEqual(ring.map(slice => slice.key), fixture("public-analysis-part.json").capabilities.map(sector => sector.key));
+  assert.deepEqual(outlinedSlices(charts), []);
+  const table = rows(root, "Tasks by capability");
+  assert.equal(table.length, 16);
+  assert.deepEqual(table[1], ["Analysis & ReasoningInfer, compare, diagnose, or solve through multi-step reasoning.", "67", "20%"]);
+  assert.equal(section(root).querySelector("table[aria-label='Tasks by capability'] thead th").textContent, "Capability");
+  assert.equal(section(root).querySelector(".pieTotal").textContent, "330labelled tasks");
+});
+
+test("picking a capability draws each group's mean on it, best first, and outlines its slice, whose card gives its definition", async () => {
+  const { root, view, charts } = page();
+  view.setParts([...parts(), analysisPart()], true);
+  await settle();
+  axisButton(root, "Capability").click();
+  chip(root, "Analysis & Reasoning").click();
+  assert.equal(pressedChip(root), "Analysis & Reasoning 67");
+  const bar = chartOf(charts, "bar").last;
+  assert.deepEqual(bar.series[0].data.slice(0, 2).map(point => [point.model, point.value]), [["gemini-4-argon", 0.7709], ["claude-opus-5-5", 0.7378]]);
+  assert.match(bar.tooltip.formatter({ data: bar.series[0].data[0] }), /67 of 67 tasks scored/);
+  assert.deepEqual(rows(root, "Mean score by model on Analysis & Reasoning")[0], ["gemini-4-argonantigravity-cli / 1.4.10 · high", "0.77", "67 of 67"]);
+  assert.deepEqual(outlinedSlices(charts), ["analysis_reasoning"]);
+  const pie = chartOf(charts, "pie").last;
+  assert.equal(pie.tooltip.formatter({ data: pie.series[0].data[1] }),
+    '<strong class="tipTitle">Analysis &amp; Reasoning</strong><span class="tipText">Infer, compare, diagnose, or solve through multi-step reasoning.</span><span class="tipFigures">67 tasks · 20%</span>');
+  assert.equal(charts.made.length, 2);
+});
+
+test("switching axis returns the chips to All, and switching back does not bring the old pick", async () => {
+  const { root, view, charts } = page();
+  view.setParts([...parts(), analysisPart()], true);
+  await settle();
+  chip(root, "Mathematics").click();
+  axisButton(root, "Capability").click();
+  assert.equal(pressedChip(root), "All 2");
+  assert.deepEqual(outlinedSlices(charts), []);
+  chip(root, "Tool & API Use").click();
+  axisButton(root, "Domain").click();
+  assert.equal(pressedChip(root), "All 2");
+  assert.deepEqual(outlinedSlices(charts), []);
+  assert.equal(chartOf(charts, "pie").last.series[0].data.length, 12);
+});
+
+test("switching axis drops the pick even when the other axis has a term of the same key", async () => {
+  const content = fixture("public-analysis-part.json");
+  sectorAt(content, "capabilities", "analysis_reasoning").key = "mathematics";
+  content.terms.capability.mathematics = content.terms.capability.analysis_reasoning;
+  const { root, view } = page();
+  view.setParts([...parts(), analysisPart(content)], true);
+  await settle();
+  chip(root, "Mathematics").click();
+  axisButton(root, "Capability").click();
+  assert.equal(pressedChip(root), "All 2");
+});
+
+test("a part written before capabilities shows no switch and its domains alone", async () => {
+  const content = fixture("public-analysis-part.json");
+  delete content.capabilities;
+  const { root, view, charts } = page();
+  view.setParts([...parts(), analysisPart(content)], true);
+  await settle();
+  assert.equal(section(root).querySelector(".axisSwitch").hidden, true);
+  assert.equal(section(root).querySelectorAll(".axisSwitch button").length, 0);
+  assert.equal(chips(root).length, 13);
+  assert.equal(chartOf(charts, "pie").last.series[0].data.length, 12);
+});
+
+test("a reader on Capability whose part loses its capabilities is moved back to Domain", async () => {
+  const { root, view, charts } = page();
+  view.setParts([...parts(), analysisPart()], true);
+  await settle();
+  axisButton(root, "Capability").click();
+  const content = fixture("public-analysis-part.json");
+  delete content.capabilities;
+  view.setParts([...parts(), analysisPart(content)], true);
+  assert.equal(chips(root)[1], "Software & Computing 57");
+  assert.ok(rows(root, "Tasks by domain"));
+  assert.equal(chartOf(charts, "pie").last.series[0].data.length, 12);
 });
 
 test("picking a chip of another domain draws its bars and outlines that domain's slice, on the same charts", async () => {
   const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart()], true);
   await settle();
-  chip(root, "Mathematics · Knowledge").click();
-  assert.equal(pressedChip(root), "Mathematics · Knowledge & Question Answering 10");
-  assert.equal(chartOf(charts, "bar").last.series[0].data[0].value, 0.65);
-  assert.deepEqual(outlinedDomains(charts), ["mathematics"]);
+  chip(root, "Mathematics").click();
+  assert.equal(pressedChip(root), "Mathematics 26");
+  assert.equal(chartOf(charts, "bar").last.series[0].data[0].value, 0.8719);
+  assert.deepEqual(outlinedSlices(charts), ["mathematics"]);
   assert.equal(charts.made.length, 2);
 });
 
@@ -292,85 +403,88 @@ test("the ring is no control: it takes no click, keeps the default cursor, and t
   assert.ok(buttons.every(node => node.classList.contains("pairChip")));
 });
 
-test("a part with no pair draws the ring alone, with no chip, bar or line about it", async () => {
+test("an axis with no term scored keeps every term's chip, and a picked one outlines its slice over the tile's empty state", async () => {
   const content = fixture("public-analysis-part.json");
-  content.pairs = [];
+  for (const sector of content.domains) sector.means = sector.means.map(() => null);
   const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
-  assert.equal(chips(root).length, 0);
-  assert.equal(section(root).querySelector(".noPairs"), null);
-  assert.equal(section(root).querySelector(".barChart").hidden, true);
-  assert.equal(scoreTable(root), null);
+  assert.equal(chips(root).length, 13);
+  chip(root, "Mathematics").click();
+  assert.match(section(root).textContent, /No model has a score yet./);
   assert.equal(chartOf(charts, "pie").last.series[0].data.length, 12);
-  assert.deepEqual(outlinedDomains(charts), []);
+  assert.deepEqual(outlinedSlices(charts), ["mathematics"]);
 });
 
 test("bars run best first, one per model with an entry, named by the part's own models", async () => {
   const content = fixture("public-analysis-part.json");
-  content.pairs[pairAt(content, "general_cross_domain", "knowledge_question_answering")].means[0] = null;
+  sectorAt(content, "domains", "mathematics").means[0] = null;
   const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
-  chip(root, "General & Cross-domain · Knowledge").click();
+  chip(root, "Mathematics").click();
   const bar = chartOf(charts, "bar").last;
   const means = bar.series[0].data.map(point => point.value);
-  assert.deepEqual(means, [0.6, 0.55, 0.53, 0.51, 0.49, 0.47, 0.38, 0.36, 0.34]);
-  assert.equal(bar.series[0].data[0].model, "model-2");
-  assert.equal(bar.series[0].data.some(point => point.model === "model-6"), false);
+  assert.deepEqual(means, [0.8719, 0.8511, 0.8274, 0.78, 0.7739, 0.7578, 0.7542, 0.7456, 0.7229]);
+  assert.equal(bar.series[0].data[0].model, "claude-opus-5-5");
+  assert.equal(bar.series[0].data.some(point => point.model === "gemini-4-argon"), false);
   assert.deepEqual([bar.xAxis.type, bar.yAxis.type], ["category", "value"]);
   assert.equal(bar.xAxis.data.length, 9);
-  assert.deepEqual(rows(root, "Mean score by model on General & Cross-domain · Knowledge & Question Answering")[0], ["model-2codex / 1.0.0 · high", "0.60", "10 of 10"]);
+  assert.deepEqual(rows(root, "Mean score by model on Mathematics")[0], ["claude-opus-5-5claude-code / 2.1.323 · high", "0.87", "26 of 26"]);
 });
 
-test("a model scored on fewer tasks than the pair holds gets no caveat on its bar, only its count on hover", /** Its label is the model and harness lines alone. */ async () => {
+test("a model scored on fewer tasks than the term holds gets no caveat on its bar, only its count on hover", /** Its label is the model and harness lines alone. */ async () => {
   const content = fixture("public-analysis-part.json");
-  content.pairs[pairAt(content, "general_cross_domain", "knowledge_question_answering")].means[2] = { mean: 0.7, scored: 3 };
+  sectorAt(content, "domains", "mathematics").means[2] = { mean: 0.9, scored: 3 };
   const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
-  chip(root, "General & Cross-domain · Knowledge").click();
+  chip(root, "Mathematics").click();
   const bar = chartOf(charts, "bar").last;
   const label = bar.xAxis.axisLabel.formatter(bar.xAxis.data[0], 0);
-  assert.equal(label, "{name|model-4}\n{meta|codex / 1.0.0 · high}", "a model line and its harness line, nothing more");
-  assert.match(bar.tooltip.formatter({ data: bar.series[0].data[0] }), /3 of 10 tasks scored/);
+  assert.equal(label, "{name|gemini-4-carbon}\n{meta|antigravity-cli / 1.5.5 · high}", "a model line and its harness line, nothing more");
+  assert.match(bar.tooltip.formatter({ data: bar.series[0].data[0] }), /3 of 26 tasks scored/);
   assert.doesNotMatch(JSON.stringify(bar), /\bran\b/);
 });
 
-test("picking a chip redraws the bars for that pair on the same chart", async () => {
+test("picking a chip redraws the bars for that term on the same chart", async () => {
   const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart()], true);
   await settle();
-  chip(root, "Mathematics · Analysis").click();
-  assert.equal(chip(root, "Mathematics · Analysis").getAttribute("aria-pressed"), "true");
-  assert.equal(chartOf(charts, "bar").last.series[0].data[0].value, 0.6778);
+  chip(root, "Mathematics").click();
+  assert.equal(chip(root, "Mathematics").getAttribute("aria-pressed"), "true");
+  assert.equal(chartOf(charts, "bar").last.series[0].data[0].value, 0.8719);
   assert.equal(charts.made.length, 2);
 });
 
-test("a second update moves the live charts through setOption, never a new chart, and keeps the picked pair", async () => {
+test("a second update moves the live charts through setOption, never a new chart, and keeps the picked term", async () => {
   const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart()], true);
   await settle();
-  chip(root, "Mathematics · Analysis").click();
+  chip(root, "Mathematics").click();
   const content = fixture("public-analysis-part.json");
   content.domains[0].tasks = 40;
-  content.pairs[pairAt(content, "mathematics", "analysis_reasoning")].means[4] = { mean: 0.9, scored: 9 };
+  sectorAt(content, "domains", "mathematics").means[4] = { mean: 0.9, scored: 9 };
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
   assert.equal(charts.made.length, 2);
   assert.equal(charts.loads, 1);
   assert.equal(chartOf(charts, "pie").last.series[0].data[0].value, 40);
-  assert.deepEqual(outlinedDomains(charts), ["mathematics"]);
-  assert.equal(chip(root, "Mathematics · Analysis").getAttribute("aria-pressed"), "true");
+  assert.deepEqual(outlinedSlices(charts), ["mathematics"]);
+  assert.equal(chip(root, "Mathematics").getAttribute("aria-pressed"), "true");
   assert.equal(chartOf(charts, "bar").last.series[0].data[0].value, 0.9);
 });
 
-test("a rebuild that drops the picked pair falls back to All", async () => {
+test("a rebuild that leaves the picked term with no mean keeps the pick, and one that drops the term falls back to All", async () => {
   const { root, view } = page();
   view.setParts([...parts(), analysisPart()], true);
-  chip(root, "Mathematics · Analysis").click();
+  chip(root, "Mathematics").click();
   const content = fixture("public-analysis-part.json");
-  content.pairs.splice(pairAt(content, "mathematics", "analysis_reasoning"), 1);
+  const picked = sectorAt(content, "domains", "mathematics");
+  picked.means = picked.means.map(() => null);
+  view.setParts([...parts(), analysisPart(content)], true);
+  assert.equal(pressedChip(root), "Mathematics 26");
+  content.domains = content.domains.filter(sector => sector !== picked);
   view.setParts([...parts(), analysisPart(content)], true);
   assert.equal(pressedChip(root), "All 2");
 });
@@ -425,7 +539,7 @@ test("a malformed analysis part hides the section, reports the error, and the le
 
 test("a domain or model name holding markup stays text", async () => {
   const content = fixture("public-analysis-part.json");
-  content.terms.domain.general_cross_domain.label = "<img src=x onerror=alert(1)>";
+  content.terms.domain[content.domains[0].key].label = "<img src=x onerror=alert(1)>";
   content.models[2].model = "<b>model</b>";
   const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart(content)], true);
@@ -476,11 +590,11 @@ test("an update that leaves the analysis part as it was redraws nothing", async 
   assert.deepEqual(charts.made.map(made => made.options.length), drawn);
 });
 
-test("the bars replace their option whole, so an axis bound set for one pair never carries to the next", async () => {
+test("the bars replace their option whole, so an axis bound set for one term never carries to the next", async () => {
   const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart()], true);
   await settle();
-  chip(root, "General & Cross-domain · Analysis").click();
+  chip(root, "General & Cross-domain").click();
   assert.equal(chartOf(charts, "bar").merges.at(-1), true);
 });
 
@@ -504,10 +618,11 @@ test("no copy restates the writer's five-task threshold", async () => {
 
 test("every model's name leans 20 degrees off upright under its bar, both lines whole, even for a model scored on fewer tasks", async () => {
   const content = fixture("public-analysis-part.json");
-  content.pairs[0].means[2] = { mean: 0.64, scored: 3 };
-  const { view, charts } = page();
+  content.domains[0].means[2] = { mean: 0.64, scored: 3 };
+  const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
+  biggest(root);
   const label = chartOf(charts, "bar").last.xAxis.axisLabel;
   assert.deepEqual([label.interval, label.rotate, label.lineHeight, label.margin], [0, 70, 13, 10]);
   assert.equal(label.overflow, undefined, "no name is cut");
@@ -562,18 +677,18 @@ test("the pie's hues are the app's sector hues in web/src/components/analyze-boa
   assert.deepEqual(pie, appHues("light"));
 });
 
-test("the pair on screen stays through an update that makes another pair biggest or reorders the pairs", async () => {
+test("the term on screen stays through an update that makes another term biggest or reorders the terms", async () => {
   const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart()], true);
   await settle();
   biggest(root);
-  const pair = pressedChip(root);
+  const term = pressedChip(root);
   const content = fixture("public-analysis-part.json");
-  content.pairs[pairAt(content, "mathematics", "analysis_reasoning")].tasks = 1000;
-  content.pairs.reverse();
+  sectorAt(content, "domains", "mathematics").tasks = 1000;
+  content.domains.reverse();
   view.setParts([...parts(), analysisPart(content)], true);
-  assert.equal(pressedChip(root), pair);
-  assert.deepEqual(outlinedDomains(charts), ["engineering"]);
+  assert.equal(pressedChip(root), term);
+  assert.deepEqual(outlinedSlices(charts), ["software_computing"]);
 });
 
 /** The Analysis row's width at a 390, 1024 and 1440px wide page, as Chrome lays the page out. */
@@ -630,19 +745,15 @@ test("the row's sizing with no bars: a notice takes the room the bars would have
   assert.deepEqual(seen(ROW[390], true), { stacked: true, ring: 316, frameWidth: 316 });
 });
 
-test("the tile gives an unscored pair's notice the bars' room and a part with no pair a lone ring", async () => {
-  const unscored = fixture("public-analysis-part.json");
-  unscored.pairs[0].means = unscored.pairs[0].means.map(() => null);
-  const none = fixture("public-analysis-part.json");
-  none.pairs = [];
-  for (const [content, columns, ring] of [[unscored, "minmax(0, 1fr) 914px", "300px"], [none, "minmax(0, 1fr)", "460px"]]) {
+test("the tile gives All's no-score notice the bars' room", async () => {
+  const unscored = withBoard(/** No row has a mean score. */ () => ({ mean_score: null }));
+  for (const [stored, columns, ring] of [[unscored, "minmax(0, 1fr) 914px", "300px"]]) {
     const { root, view } = page();
     const row = () => section(root).querySelector(".analysisRow");
-    view.setParts([...parts(), analysisPart(content)], true);
+    view.setParts(stored, true);
     await settle();
-    biggest(root);
     Object.defineProperty(row(), "clientWidth", { value: ROW[1440], configurable: true });
-    view.setParts([...parts(), analysisPart(structuredClone(content))], true);
+    view.setParts(structuredClone(stored), true);
     await settle();
     assert.equal(row().style.gridTemplateColumns, columns);
     assert.equal(section(root).querySelector(".pieFrame").style.width, ring);
@@ -814,25 +925,21 @@ test("charts that fail leave the tables the row's whole width, and the bars' col
   assert.match(row.style.gridTemplateColumns, /^minmax\(0, 1fr\) \d+px$/);
 });
 
-test("a chip taking keyboard focus opens its domain's card on the ring, and leaving it closes the card", async () => {
+test("a chip taking keyboard focus opens its term's card on the ring, and leaving it closes the card", async () => {
   const content = fixture("public-analysis-part.json");
   const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
   const pie = chartOf(charts, "pie");
-  const domainAt = pair => content.domains.findIndex(domain => domain.key === pair.domain);
-  const sorted = [...content.pairs].sort((a, b) => b.tasks - a.tasks);
-  const index = sorted.findIndex((pair, at) => at > 0 && domainAt(pair) > 0);
-  // All comes before the pairs.
-  const node = section(root).querySelectorAll(".pairChip")[index + 1];
+  const node = chip(root, "Mathematics");
   node.matches = selector => selector === ":focus-visible";
   node.dispatchEvent(new root.ownerDocument.defaultView.Event("focus"));
-  const at = domainAt(sorted[index]);
+  const at = content.domains.findIndex(domain => domain.key === "mathematics");
   assert.ok(at > 0);
   assert.deepEqual(pie.actions.at(-1), { type: "showTip", seriesIndex: 0, dataIndex: at });
   node.dispatchEvent(new root.ownerDocument.defaultView.Event("blur"));
   assert.deepEqual(pie.actions.at(-1), { type: "hideTip" });
-  const clicked = section(root).querySelector(".pairChip");
+  const clicked = chip(root, "Software");
   clicked.matches = () => false;
   const before = pie.actions.length;
   clicked.dispatchEvent(new root.ownerDocument.defaultView.Event("focus"));
@@ -867,19 +974,6 @@ test("an opening brace in a model name stays inside its label's rich-text span",
   assert.match(bar.xAxis.axisLabel.formatter(String(at), at).split("\n")[0], /^\{name\|[^{}]*\}$/);
 });
 
-test("a pair no model has a score on says so in place of empty bars", async () => {
-  const content = fixture("public-analysis-part.json");
-  content.pairs[0].means = content.pairs[0].means.map(() => null);
-  const { root, view } = page();
-  view.setParts([...parts(), analysisPart(content)], true);
-  await settle();
-  biggest(root);
-  assert.ok(pressedChip(root));
-  assert.equal(section(root).querySelector(".barChart").hidden, true);
-  assert.match(section(root).querySelector(".noPairs").textContent, /^No model has a score on /);
-  assert.equal(scoreTable(root), null);
-});
-
 test("switching the page to dark redraws the pie in the app's dark sector hues", async () => {
   const { document, view, charts } = page();
   view.setParts([...parts(), analysisPart()], true);
@@ -892,7 +986,7 @@ test("switching the page to dark redraws the pie in the app's dark sector hues",
 
 test("a negative mean keeps its bar on the plot: the axis floor is left to the chart once a score falls outside 0 to 1", async () => {
   const content = fixture("public-analysis-part.json");
-  content.pairs[0].means[2] = { mean: -0.4, scored: 10 };
+  content.domains[0].means[2] = { mean: -0.4, scored: 10 };
   const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
@@ -917,7 +1011,7 @@ test("a part with no labelled domain leaves the section absent without reporting
   const content = fixture("public-analysis-part.json");
   content.unlabelled += content.domains.reduce((count, domain) => count + domain.tasks, 0);
   content.domains = [];
-  content.pairs = [];
+  content.capabilities = [];
   const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
@@ -1009,13 +1103,13 @@ test("a row keeps its bar's fill when its rank, its place in the part's models o
   assert.equal(new Set(before.values()).size, before.size, "every row has its own fill");
   const moved = fixture("public-analysis-part.json");
   moved.models.reverse();
-  for (const pair of moved.pairs) pair.means = pair.means.reverse().map(mean => mean && { ...mean, mean: Math.round((1 - mean.mean) * 100) / 100 });
+  for (const sector of sectorsIn(moved)) sector.means = sector.means.reverse().map(mean => mean && { ...mean, mean: Math.round((1 - mean.mean) * 100) / 100 });
   view.setParts([...parts(), analysisPart(moved)], true);
   await settle();
   const after = chartOf(charts, "bar").last;
   assert.notEqual(after.series[0].data[0].model, leader, "the ranks moved");
   for (const [row, fill] of fills(after)) assert.equal(fill, before.get(row), row);
-  chip(root, "General & Cross-domain · Analysis").click();
+  chip(root, "General & Cross-domain").click();
   for (const [row, fill] of fills(chartOf(charts, "bar").last)) assert.equal(fill, before.get(row), row);
 });
 
@@ -1035,22 +1129,22 @@ test("rows one to eight take the sector hues, nine to sixteen a solid second ste
   const content = fixture("public-analysis-part.json");
   const extra = Array.from({ length: 7 }, (_, n) => ({ ...content.models[0], model: `model-x${n}` }));
   content.models.push(...extra);
-  for (const pair of content.pairs) pair.means.push(...extra.map((_, n) => ({ mean: 0.2 + n / 100, scored: pair.tasks })));
+  addMeans(content, extra.length, (n, sector) => ({ mean: 0.2 + n / 100, scored: sector.tasks }));
   const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
   biggest(root);
   const bar = chartOf(charts, "bar").last;
   const of = model => bar.series[0].data.find(point => point.model === model).itemStyle;
-  assert.equal(of("model-0").color, appHues("light")[0]);
-  assert.equal(of("model-7").color, appHues("light")[7]);
-  assert.equal(of("model-0").decal, undefined);
-  assert.equal(of("model-8").color, "#184276");
+  assert.equal(of("claude-fable-5-2").color, appHues("light")[0]);
+  assert.equal(of("gpt-6-astra").color, appHues("light")[7]);
+  assert.equal(of("claude-fable-5-2").decal, undefined);
+  assert.equal(of("gpt-6.1-terra").color, "#812c04");
   assert.equal(of("model-x5").color, "#ac011a");
-  assert.equal(of("model-x0").color, "#956a25", "the steps take slots nine to sixteen in STEP_ORDER");
-  for (const model of ["model-8", "model-9", "model-x0", "model-x5"]) assert.equal(of(model).decal, undefined, model);
-  assert.equal(new Set(["model-0", "model-7", "model-8", "model-9", "model-x0", "model-x5"].map(model => of(model).color)).size, 6);
-  assert.deepEqual(of("model-x6"), of("model-0"), "the seventeenth row takes the first row's solid fill, with no stripe");
+  assert.equal(of("model-x0").color, "#b10463", "the steps take slots nine to sixteen in STEP_ORDER");
+  for (const model of ["gpt-6.1-terra", "grok-4.7", "model-x0", "model-x5"]) assert.equal(of(model).decal, undefined, model);
+  assert.equal(new Set(["claude-fable-5-2", "gpt-6-astra", "gpt-6.1-terra", "grok-4.7", "model-x0", "model-x5"].map(model => of(model).color)).size, 6);
+  assert.deepEqual(of("model-x6"), of("claude-fable-5-2"), "the seventeenth row takes the first row's solid fill, with no stripe");
   assert.equal(bar.series[0].label.color, bar.xAxis.axisLabel.rich.name.color);
   assert.ok(!appHues("light").includes(bar.series[0].label.color));
 });
@@ -1071,7 +1165,7 @@ test("every bar's edge, its outline or else its fill, holds 3:1 against the tile
   const content = fixture("public-analysis-part.json");
   const extra = Array.from({ length: 14 }, (_, n) => ({ ...content.models[0], model: `model-x${String(n).padStart(2, "0")}` }));
   content.models.push(...extra);
-  for (const pair of content.pairs) pair.means.push(...extra.map((_, n) => ({ mean: 0.2 + n / 100, scored: pair.tasks })));
+  addMeans(content, extra.length, (n, sector) => ({ mean: 0.2 + n / 100, scored: sector.tasks }));
   const { document, root, view, charts } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
@@ -1097,13 +1191,13 @@ test("the ring gives each slice its own solid colour, the sector hues and then t
   for (const style of slices) assert.equal(style.decal, undefined);
   assert.equal(new Set(slices.map(style => style.color)).size, slices.length, "no slice repeats a fill");
   assert.deepEqual(slices.slice(0, 8).map(style => style.color), appHues("light"));
-  assert.deepEqual(slices.slice(8, 12).map(style => style.color), ["#184276", "#812c04", "#956a25", "#b10463"]);
+  assert.deepEqual(slices.slice(8, 12).map(style => style.color), ["#812c04", "#956a25", "#b10463", "#005200"]);
 });
 
 test("two rows that share a model, harness and reasoning, as two providers of one model would, still get different bar fills", async () => {
   const content = fixture("public-analysis-part.json");
   content.models.push({ ...content.models[0] });
-  for (const pair of content.pairs) pair.means.push(pair.means[0] && { ...pair.means[0], mean: pair.means[0].mean / 2 });
+  for (const sector of sectorsIn(content)) sector.means.push(sector.means[0] && { ...sector.means[0], mean: sector.means[0].mean / 2 });
   const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
@@ -1119,7 +1213,7 @@ test("two rows that differ only in reasoning keep their own fills when the part 
   const last = content.models.length;
   content.models[0] = { ...content.models[0], reasoning: "high" };
   content.models.push({ ...content.models[0], reasoning: "low" });
-  for (const pair of content.pairs) pair.means.push(pair.means[0] && { ...pair.means[0], mean: pair.means[0].mean / 2 });
+  for (const sector of sectorsIn(content)) sector.means.push(sector.means[0] && { ...sector.means[0], mean: sector.means[0].mean / 2 });
   /** Each of the two rows' bar fill, by reasoning, in *part* drawn on a fresh page. */
   const fills = async part => {
     const { root, view, charts } = page();
@@ -1135,7 +1229,7 @@ test("two rows that differ only in reasoning keep their own fills when the part 
   assert.notEqual(before.high, before.low);
   const swapped = structuredClone(content);
   [swapped.models[0], swapped.models[last]] = [swapped.models[last], swapped.models[0]];
-  for (const pair of swapped.pairs) [pair.means[0], pair.means[last]] = [pair.means[last], pair.means[0]];
+  for (const sector of sectorsIn(swapped)) [sector.means[0], sector.means[last]] = [sector.means[last], sector.means[0]];
   assert.deepEqual(await fills(swapped), before);
 });
 
@@ -1150,7 +1244,7 @@ test("a chip reached by keyboard brings an off-screen ring into view before its 
   ring.scrollIntoView = options => order.push(["scroll", options]);
   const record = pie.dispatchAction.bind(pie);
   pie.dispatchAction = action => { order.push([action.type]); record(action); };
-  const [, keyed, pointed] = section(root).querySelectorAll(".pairChip");
+  const [, keyed, pointed] = termChips(root);
   keyed.matches = selector => selector === ":focus-visible";
   pointed.matches = () => false;
   ring.getBoundingClientRect = () => ({ top: 904, bottom: 1364 });
@@ -1190,4 +1284,89 @@ test("the row's column gap comes from the layout, not a second copy in the style
   assert.equal(section(root).querySelector(".analysisRow").style.columnGap, "40px");
   const css = readFileSync(new URL("../src/styles/benchmarks.css", import.meta.url), "utf8");
   assert.doesNotMatch(css.match(/\.analysisRow \{[^}]*\}/)[0], /column-gap/);
+});
+
+/** The app's `board-theme.ts`, which holds the sector colours and the order of their second steps. */
+const theme = () => readFileSync(new URL("../../web/src/components/analyze-board/board-theme.ts", import.meta.url), "utf8");
+/** The app's second steps for *mode*. */
+const appSteps = mode => theme().slice(theme().indexOf("SECTOR_SECOND_STEPS")).match(new RegExp(`${mode}: \\[([^\\]]+)\\]`))[1].match(/#[0-9a-f]{6}/gi);
+/** The app's order for the second steps on slots nine to sixteen. */
+const appOrder = () => JSON.parse(theme().match(/SECTOR_STEP_ORDER = (\[[^\]]+\])/)[1]);
+/** *hex* in OKLab as seen with full colour vision, or under the Machado (2009) *kind* simulation at severity 1. */
+const oklabOf = (hex, kind) => {
+  const lin = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(c => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  const M = { protan: [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]],
+    deutan: [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.01182, 0.04294, 0.968881]] }[kind];
+  const [r, g, b] = M ? M.map(row => Math.min(1, Math.max(0, row[0] * lin[0] + row[1] * lin[1] + row[2] * lin[2]))) : lin;
+  const [l, m, s] = [[0.4122214708, 0.5363325363, 0.0514459929], [0.2119034982, 0.6806995451, 0.1073969566], [0.0883024619, 0.2817188376, 0.6299787005]]
+    .map(row => Math.cbrt(row[0] * r + row[1] * g + row[2] * b));
+  return [[0.2104542553, 0.793617785, -0.0040720468], [1.9779984951, -2.428592205, 0.4505937099], [0.0259040371, 0.7827717662, -0.808675766]]
+    .map(row => row[0] * l + row[1] * m + row[2] * s);
+};
+/** The OKLab distance ×100 between *a* and *b*, with full colour vision or under *kind*. */
+const deltaE = (a, b, kind) => 100 * Math.hypot(...oklabOf(a, kind).map((value, i) => value - oklabOf(b, kind)[i]));
+
+test("a sixteen-slice ring takes the app's step order, and every pair of neighbours stays ΔE 15 apart, 8 under colour blindness, in both themes", async () => {
+  const { root, document, view, charts } = page();
+  view.setParts([...parts(), analysisPart()], true);
+  await settle();
+  axisButton(root, "Capability").click();
+  for (const mode of ["light", "dark"]) {
+    document.documentElement.dataset.theme = mode;
+    await settle();
+    const ring = chartOf(charts, "pie").last.series[0].data.map(slice => slice.itemStyle.color);
+    assert.deepEqual(ring, [...appHues(mode), ...appOrder().map(step => appSteps(mode)[step])], mode);
+    ring.forEach((hex, i) => {
+      const next = ring[(i + 1) % ring.length];
+      assert.ok(deltaE(hex, next) >= 15, `${mode} ${hex}/${next} normal ${deltaE(hex, next).toFixed(1)}`);
+      const cvd = Math.min(deltaE(hex, next, "protan"), deltaE(hex, next, "deutan"));
+      assert.ok(cvd >= 8, `${mode} ${hex}/${next} cvd ${cvd.toFixed(1)}`);
+    });
+  }
+});
+
+/** The fixture with its five capabilities under five tasks thin, as the writer marks them, each model scoring 0.5 on them. */
+const withThin = () => {
+  const content = fixture("public-analysis-part.json");
+  for (const sector of content.capabilities.filter(each => each.tasks < 5)) {
+    sector.thin = true;
+    sector.means = content.models.map(() => ({ mean: 0.5, scored: sector.tasks }));
+  }
+  return content;
+};
+
+test("every term of the axis is a chip, biggest first, all sixteen capabilities with the five thin ones muted", async () => {
+  const { root, view } = page();
+  view.setParts([...parts(), analysisPart(withThin())], true);
+  await settle();
+  axisButton(root, "Capability").click();
+  const names = chips(root);
+  assert.equal(names.length, 17);
+  assert.deepEqual(names.slice(-5).map(name => name.replace(/ \d+$/, "")),
+    ["Memory & Context Management", "Games & Simulation", "Safety & Robustness", "Scientific Experimentation", "Computer & GUI Use"]);
+  assert.deepEqual(termChips(root).filter(node => node.classList.contains("thin")).map(node => node.textContent), names.slice(-5));
+});
+
+test("picking a thin term draws its means like any other term's, the printed values in the muted ink", async () => {
+  const { root, view, charts } = page();
+  view.setParts([...parts(), analysisPart(withThin())], true);
+  await settle();
+  axisButton(root, "Capability").click();
+  chip(root, "Games & Simulation").click();
+  const bar = chartOf(charts, "bar").last;
+  assert.equal(bar.series[0].data.length, fixture("public-analysis-part.json").models.length);
+  assert.equal(bar.series[0].label.color, "var(--muted)");
+  chip(root, "Analysis & Reasoning").click();
+  assert.notEqual(chartOf(charts, "bar").last.series[0].label.color, "var(--muted)");
+});
+
+test("a term no model has a mean on still gets a chip, and picking it shows the tile's empty state", async () => {
+  const { root, view, charts } = page();
+  view.setParts([...parts(), analysisPart()], true);
+  await settle();
+  axisButton(root, "Capability").click();
+  assert.equal(chips(root).length, 17);
+  chip(root, "Games & Simulation").click();
+  assert.equal(pressedChip(root), "Games & Simulation 4");
+  assert.match(section(root).textContent, /No model has a score yet\./);
 });

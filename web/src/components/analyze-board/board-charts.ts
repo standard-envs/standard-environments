@@ -1,7 +1,7 @@
 import type { CustomSeriesRenderItemAPI, CustomSeriesRenderItemParams } from "echarts";
 import type { BoardJudge } from "@/data/analyze-board";
 import { allEqual, bad, failedBy, fmt, fp, gapN, meta, pIs, rawP, say, setName, signed, whatWhy, type Model } from "./board-model";
-import { alpha, darkest, inkOn, isDark, PALETTE, SECTOR_HUES, SECTOR_SECOND_STEPS, type Theme } from "./board-theme";
+import { alpha, darkest, inkOn, isDark, PALETTE, SECTOR_HUES, SECTOR_SECOND_STEPS, SECTOR_STEP_ORDER, type Theme } from "./board-theme";
 
 /** A chart option; the library's own type is too narrow for custom series callbacks. */
 export type Option = Record<string, unknown>;
@@ -938,7 +938,7 @@ export function sectorSlices(v: View, axis: SectorAxis, definitions?: ReadonlyMa
   const theme = isDark(v.T) ? "dark" : "light";
   // Colour by place, not by sector: the hues pass only as neighbours in this order (palette checker, 2026-11-06), and the
   // second steps cover the 16 capabilities, the taxonomy's largest ring axis; a longer axis would repeat them by place.
-  const colours = [...SECTOR_HUES[theme], ...SECTOR_SECOND_STEPS[theme]];
+  const colours = [...SECTOR_HUES[theme], ...SECTOR_STEP_ORDER.map((step) => SECTOR_SECOND_STEPS[theme][step])];
   return [
     ...axis.terms.map((t, i) => ({ key: t.key, name: t.label, tasks: t.tasks,
       color: colours[i % colours.length], definition: definitions?.get(`${axis.axis}|${t.key}`) })),
@@ -974,30 +974,30 @@ export function sectorPie(v: View, axis: SectorAxis, size: number, definitions?:
       labelLine: { show: false }, itemStyle: { borderColor: v.T.panel, borderWidth: 2 }, emphasis: { scale: true, scaleSize: 6 }, data }] } };
 }
 
-/** One domain and capability pair of five or more tasks, with each run group's mean reward over its tasks. */
-export type SectorPair = NonNullable<View["m"]["d"]["sectors"]>["cross"][number];
+/** One term of a sector axis: its key, label, tasks and whether it is thin. */
+export type SectorTerm = SectorAxis["terms"][number];
 
-/** A pair's mean reward per run group in *scope* (the lineup or all) as upright bars sized by *fit*, leaving out a run group
-    with no cell; a cell averages the pair's tasks its run group was scored on, and hover gives that count. */
-export function pairScores(v: View, pair: SectorPair, scope: string, fit: (n: number, chars: number[]) => RowFit): Built {
+/** *term*'s mean reward per run group in *scope* (the lineup or all) as upright bars sized by *fit*, from *axis*'s reward
+    cells, leaving out a run group with no cell; a cell averages the term's tasks its group was scored on, given on hover. */
+export function termScores(v: View, axis: SectorAxis, term: SectorTerm, scope: string, fit: (n: number, chars: number[]) => RowFit): Built {
   const rows = scopeIds(v, scope).flatMap((id) => {
-    const cell = pair.cells.find((c) => c.config === id);
-    if (!cell) return [];
-    // A board built before cells carried `n_tasks` draws the bar without a count. Review findings do not hold: `shortOf`
-    // counts the board's tasks, not the pair's; and like every `scopeIds` card, All names a run group with no value only
-    // when it is in the lineup (`ranked`'s `missing`).
-    const n = cell.n_tasks;
-    return [{ config: id, value: cell.mean, extra: n === undefined ? undefined : [["Scored tasks", `${n} of ${pair.tasks}`]] as [string, string][] }];
+    const cell = axis.cells.find((c) => c.config === id && c.term === term.key && c.key === "reward");
+    // Like every `scopeIds` card, All names a run group with no value only when it is in the lineup (`ranked`'s `missing`).
+    return cell ? [{ config: id, value: cell.mean, extra: [["Scored tasks", `${cell.n_tasks} of ${term.tasks}`]] as [string, string][] }] : [];
   });
-  return ranked(v, rows, "reward", { upright: fit });
+  const built = ranked(v, rows, "reward", { upright: fit });
+  // A thin term's values print muted, as its row is greyed in the run group grid.
+  const [bars] = (built.opt.series ?? []) as { label?: { color?: string } }[];
+  if (term.thin && bars?.label) bars.label.color = v.T.muted;
+  return built;
 }
 
-/** The All chip's bars: each run group's mean reward over the board in *scope*, the Outcome card's figure, drawn as a pair's
+/** The All chip's bars: each run group's mean reward over the board in *scope*, the Outcome card's figure, drawn as a term's
     bars are, with its scored tasks of the board's on hover. */
 export function overallScores(v: View, scope: string, fit: (n: number, chars: number[]) => RowFit): Built {
-  // Review note ("N of undefined", no notice with no scored group): SectorMix draws All only beside a `cross` pair, and
+  // Review note ("N of undefined", no notice with no scored group): SectorMix draws All only beside a scored term, and
   // `gate` is required wherever `sectors` is, so `of` is a number; with no rows, `ranked` gives the same "No values
-  // recorded" notice a pair with no scores shows.
+  // recorded" notice a term with no scores shows.
   const of = v.m.d.sectors?.gate.tasks;
   const rows = scopeIds(v, scope).flatMap((id) => {
     const r = v.m.row("reward", id);
