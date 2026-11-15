@@ -159,7 +159,8 @@ def _bare(schema: Any) -> Any:
 
 #: The `source_digests` key holding the shape of the `SOURCED` parts a pass built.
 SHAPE = "shape"
-#: The `SOURCED` parts' current shape; a listing stored under another is rebuilt once.
+#: The `SOURCED` parts' current shape; a listing under another is asked at each control
+#: worker start until a pass stores this one, which a run's held analysis delays.
 _SHAPE_DIGEST = _digest(
     [
         _bare(model.model_json_schema(mode="serialization"))
