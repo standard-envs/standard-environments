@@ -999,7 +999,11 @@ changed is `origin`, one only the fork changed is `fork`, and one both changed d
 that is a file on one side and a folder on the other, where both sides changed something at or
 under it (`_clashes`), is one `conflict` at its outermost path. The paths under it are left out of
 the preview and take that conflict's side whole (`PathMerge.under`), since a manifest cannot hold a
-file with entries below it. A conflict takes the origin's copy unless `keep_fork` names it. Each
+file with entries below it. A conflict takes the origin's copy unless `keep_fork` names it. The
+merge builds one iterative component tree, propagating folder and edit flags once per node and
+inheriting each subtree's outermost conflict. Saving fills each missing parent directory once.
+This keeps deeply nested manifests from repeatedly rebuilding the same ancestors during preview
+or parent completion (2026-11-15). Each
 `keep_fork` path is checked, in the order sent, against the preview's conflicts, which the manifest
 bounds; the first that is no conflict is refused with 422, naming that path alone. No count cap
 applies (Code rule 12). There is no text merge. The save locks both identities (sorted), then the
