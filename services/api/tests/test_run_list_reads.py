@@ -335,6 +335,7 @@ async def test_a_page_is_read_live_and_logged_until_a_build_finishes(
     assert "reason=building" in (await read_logged())[2]
 
     await stored.store_runs(session, [UUID(row["job_id"]) for row in live])
+    await _asked(session)  # as the pass deletes the asks it answers
     await stored.record_built_shape(session)
     page, total, log = await read_logged()
     assert (page, total) == (live, live_total)
