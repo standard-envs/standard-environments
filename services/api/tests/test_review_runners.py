@@ -80,10 +80,18 @@ def sign(body: bytes, secret: str = SECRET) -> str:
 class FakeRunners:
     """GitHub's side: a job that waits or not, and a registry of runner names."""
 
-    def __init__(self, *, queued: bool = True, busy: bool = False) -> None:
-        """*queued* is the job's state; *busy* makes GitHub refuse a removal."""
+    def __init__(
+        self,
+        *,
+        queued: bool = True,
+        busy: bool = False,
+        remove_error: Exception | None = None,
+    ) -> None:
+        """*queued* is the job's state; *busy* makes GitHub refuse a removal and
+        *remove_error* is what taking a runner back by id raises."""
         self.queued = queued
         self.busy = busy
+        self.remove_error = remove_error
         self.registered: list[str] = []
         self.labels: list[tuple[str, ...]] = []
         self.removed: list[int | str] = []
@@ -101,7 +109,9 @@ class FakeRunners:
         return 900 + len(self.registered), f"jit-{job.job_id}"
 
     async def remove(self, job: ReviewJob, runner_id: int) -> None:
-        """Record the runner taken back by id."""
+        """Record the runner taken back by id, or fail as told."""
+        if self.remove_error is not None:
+            raise self.remove_error
         self.removed.append(runner_id)
 
     async def remove_unused(self, job: ReviewJob) -> bool:
@@ -383,6 +393,30 @@ async def test_a_batch_failure_takes_the_runner_back_and_is_raised() -> None:
     assert runners.removed == [901]
 
 
+async def test_a_failed_take_back_does_not_hide_why_the_vm_never_started(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Batch's error is the one raised, and the runner left behind is logged."""
+    runners = FakeRunners(remove_error=RuntimeError("github is down"))
+
+    with pytest.raises(RuntimeError, match="quota"):
+        await launch(JOB, runners, FakeBatch(RuntimeError("quota")), SHAPE)
+
+    assert "review-runner-4242" in caplog.text
+
+
+async def test_a_failed_take_back_of_a_held_job_id_still_starts_nothing(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The delivery is answered as a redelivery; the runner left behind is logged."""
+    runners = FakeRunners(remove_error=RuntimeError("github is down"))
+
+    launched = await launch(JOB, runners, FakeBatch(BatchJobExists("taken")), SHAPE)
+
+    assert launched is False
+    assert "review-runner-4242" in caplog.text
+
+
 @pytest.fixture(scope="module")
 def app_key() -> tuple[str, Any]:
     """A throwaway RSA key as PEM, and its public half to check the App's token."""
@@ -484,17 +518,21 @@ async def test_a_runner_name_github_already_holds_is_a_redelivery(app_key) -> No
 @pytest.mark.parametrize(
     ("listed", "delete_status", "removed", "deletes"),
     [
-        ([{"id": 31, "name": "review-runner-4242"}], 204, True, ["31"]),
-        ([{"id": 31, "name": "review-runner-4242"}], 422, False, ["31"]),
+        ([{"id": 31, "name": "review-runner-4242", "busy": False}], 204, True, ["31"]),
+        ([{"id": 31, "name": "review-runner-4242", "busy": True}], 204, False, []),
+        ([{"id": 31, "name": "review-runner-4242", "busy": False}], 422, False, ["31"]),
         (
-            [{"id": 8, "name": "beast-1"}, {"id": 9, "name": "review-runner-42"}],
+            [
+                {"id": 8, "name": "beast-1", "busy": True},
+                {"id": 9, "name": "review-runner-42", "busy": False},
+            ],
             204,
             True,
             [],
         ),
         ([], 204, True, []),
     ],
-    ids=["idle", "busy", "only-other-runners", "none-listed"],
+    ids=["idle", "busy", "refused", "only-other-runners", "none-listed"],
 )
 async def test_an_unused_runner_is_removed_by_its_own_name(
     app_key, listed: list[dict], delete_status: int, removed: bool, deletes: list[str]
@@ -511,3 +549,5 @@ async def test_an_unused_runner_is_removed_by_its_own_name(
     assert [
         r.url.path.rsplit("/", 1)[1] for r in github.seen if r.method == "DELETE"
     ] == deletes
+    listing = next(r for r in github.seen if r.url.path.endswith("/actions/runners"))
+    assert dict(listing.url.params) == {"name": "review-runner-4242"}

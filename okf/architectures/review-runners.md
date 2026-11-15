@@ -44,7 +44,7 @@ No workflow asks for these labels yet (2026-11-15). `code-review.yml` and `open-
 3. The API route checks the signature (HMAC-SHA256 of the raw body under the App's webhook secret) and reads the job: its id, repository, installation, labels and the runner GitHub gave it.
 4. For `queued`, `launch` asks GitHub whether the job still waits, asks for a just-in-time runner configuration named `review-runner-<job id>` carrying the job's own labels, and creates a Batch job of the same name with the configuration in `RUNNER_JIT_CONFIG`.
 5. Batch starts a VM, the container's entrypoint starts the runner with that configuration, the runner takes its job, runs it and exits, and Batch deletes the VM.
-6. For `completed`, `retire` deletes the Batch job of the runner that ran the job. A job that left the queue without a runner (a newer push cancelled it) has its unused runner removed from GitHub first, then its Batch job deleted.
+6. For `completed`, `retire` deletes the Batch job of the runner that ran the job. A job that left the queue without a runner (a newer push cancelled it) has its unused runner removed from GitHub first, then its Batch job deleted. A runner GitHub lists as `busy`, or refuses to delete with 422, keeps its VM.
 
 The route keeps no state and reads nothing on a timer. Each delivery gets one installation token, scoped to the delivery's repository with `administration: write` and `actions: read`.
 
@@ -69,7 +69,11 @@ Without the third label the runners form a pool. A runner left over from a cance
 | `completed` with both labels | 200 | The runner's Batch job is deleted |
 | Another event, another action, or other labels | 200 | None |
 
-If Batch refuses the job, the runner is removed from GitHub and the delivery fails with 500. GitHub does not send a failed delivery again, so that job waits until someone re-runs it or redelivers the event from the App's Advanced page.
+If Batch refuses the job, the runner is removed from GitHub and the delivery fails with 500. If that removal fails too, the API logs `review runner <name> has no VM and stays registered` and the delivery still reports Batch's error. GitHub does not send a failed delivery again, so that job waits until someone re-runs it or redelivers the event from the App's Advanced page.
+
+The route does its work before it answers, so GitHub's delivery log shows whether a runner started. The web relay and GitHub both stop waiting after 10 seconds; a start slower than that is logged by GitHub as failed even when the VM does start.
+
+The route serves every repository the App is installed on, and the App is installed on this repository alone. The one-job configuration is in the Batch job's plain environment until the job is deleted, readable by project members who can read Batch jobs: Batch's secret variables name Secret Manager versions, and the VM's account reads no secret.
 
 ## The runner image
 

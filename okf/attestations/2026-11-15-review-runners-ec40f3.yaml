@@ -51,3 +51,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because gcp-control-plane.md, which it depends on, gained a section about the review runner account. Searched it for review runner, ge-review-runner and review_runners and found none. Not read otherwise."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runners"
+  at: "2026-11-15T17:11:47Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Flow and answers sections against launch, _take_back and remove_unused in services/review_runners.py and the route in routers/review_runners.py after the pre-push review's fixes; test_review_runners.py (40 passing) covers the busy runner, the failed take-back and the listing query. The image, VM and settings sections were not re-read."
+  details: "Adds the busy check, the logged failed take-back, why the work runs before the answer, and the two accepted exposures (install list as allowlist, the configuration in plain environment)."

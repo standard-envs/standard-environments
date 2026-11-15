@@ -1,6 +1,5 @@
-"""GitHub's `workflow_job` webhook: a queued review job starts its own runner VM,
-and the job's end deletes it.
-No replay window: a replay finds its runner's name taken and starts nothing."""
+"""GitHub's `workflow_job` webhook: a queued review job starts its own runner VM, and
+the job's end deletes it; a replay finds its runner's name taken and starts nothing."""
 
 from __future__ import annotations
 
@@ -24,6 +23,7 @@ from ge_api.services.review_runners import (
 )
 from ge_core.adapters.factory import gcp_worker_credentials
 from ge_core.config import GcpBatchSettings
+from ge_core.gcp_batch.client import GoogleBatchClient
 
 router = APIRouter(prefix="/github", tags=["github"], include_in_schema=False)
 
@@ -88,6 +88,9 @@ async def review_runner_webhook(
     if job is None:
         return Response(status_code=status.HTTP_200_OK)
     # Tests put fakes on the app's state; production builds both per delivery.
+    # Review 2026-11-15 asked for a FastAPI dependency and for answering before the
+    # work. This stands: the WorkOS route takes its stand-ins from app state too, and
+    # GitHub's delivery log is the only record of a failed start, so it gets the result.
     runners = cast(
         Runners | None, getattr(request.app.state, "review_runners_github", None)
     )
@@ -95,8 +98,6 @@ async def review_runner_webhook(
     if runners is not None and jobs is not None:
         launched = await _handle(job, runners, jobs, shape)
     else:
-        from ge_core.gcp_batch.client import GoogleBatchClient  # noqa: PLC0415
-
         batch = GoogleBatchClient(
             project=shape.project,
             region=shape.region,
