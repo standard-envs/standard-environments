@@ -273,6 +273,7 @@ async def test_facet_count_aggregation_scales_with_benchmarks_not_member_tasks(
     from test_dataset_reads_api import _classify
 
     from ge_api.routers.datasets import dataset_facets
+    from ge_api.services.dataset_facets import rebuild_benchmark_facets
     from ge_api.services.dataset_filters import PublicationFilters
     from ge_core.ports.identity import Principal, Role
 
@@ -310,6 +311,7 @@ async def test_facet_count_aggregation_scales_with_benchmarks_not_member_tasks(
         statements.append((statement, parameters))
 
     await drain_score_queue(session)
+    await rebuild_benchmark_facets(session)
     sa.event.listen(connection.sync_connection, "before_cursor_execute", capture)
     try:
         for principal in (
@@ -327,7 +329,11 @@ async def test_facet_count_aggregation_scales_with_benchmarks_not_member_tasks(
             assert result.categories == result.capabilities
     finally:
         sa.event.remove(connection.sync_connection, "before_cursor_execute", capture)
-    sql, parameters = statements[0]
+    sql, parameters = next(
+        (sql, parameters)
+        for sql, parameters in statements
+        if "benchmark_facet_pairs" in sql
+    )
     plan = (
         await connection.exec_driver_sql(
             "EXPLAIN (ANALYZE, FORMAT JSON) " + sql, parameters
@@ -338,7 +344,7 @@ async def test_facet_count_aggregation_scales_with_benchmarks_not_member_tasks(
         for node in _plan_nodes(plan)
         if node["Node Type"] == "Aggregate"
         and any(
-            "'domain'" in key or "'capability'" in key
+            "domain_key" in key or "capability_key" in key
             for key in node.get("Group Key", [])
         )
         and not any("dataset_id" in key for key in node.get("Group Key", []))

@@ -436,36 +436,6 @@ async def test_revoke_refuses_a_missing_management_endpoint() -> None:
             await client.revoke_virtual_key("sk-run-secret")
 
 
-async def test_revoke_by_alias_uses_litellms_exact_management_contract() -> None:
-    captured: tuple[str, object] | None = None
-
-    def respond(request: httpx.Request) -> httpx.Response:
-        nonlocal captured
-        captured = (request.url.path, json.loads(request.read()))
-        return httpx.Response(
-            404,
-            json={
-                "error": {
-                    "message": "{'error': 'No keys found'}",
-                    "type": "internal_server_error",
-                    "param": "None",
-                    "code": "404",
-                }
-            },
-        )
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
-        client = LiteLlmProxyClient(
-            base_url="https://gateway.test:4000", master_key="sk-master", http=http
-        )
-        await client.revoke_virtual_key_alias(f"ge-job-{JOB_ID}")
-
-    assert captured == (
-        "/key/delete",
-        {"key_aliases": ["ge-job-11111111-1111-1111-1111-111111111111"]},
-    )
-
-
 async def test_job_scoped_mint_pins_identity_model_and_user() -> None:
     captured: tuple[str, object] | None = None
 

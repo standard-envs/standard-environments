@@ -60,6 +60,24 @@ SE analyze report opens; Read a trial's section table lists what the trial page 
 and SE analyze headings are bound. Custom benchmarks' Tabs heading is bound to the tab strip (issue #1658, first
 slice). `test_docs_seed.py` checks the Round row, that the roles table has one row for each `Role`, the readers table's
 first and last rows, that the Run on row names every lane in `EXECUTION_LANES`, and the report location.
+The admin row of that roles table says only the owner runs on the owner's keys (the gateway's provider keys). No
+checked-in guide may call them "platform keys" or "platform funding", or a variant such as "platform-funded";
+`test_owner_keys_copy.py` fails on any of these in a guide's title or block text, styled runs read as one sentence (#1581).
+Run setup's Who pays section (issue #1658, second slice) is a cost table (model calls on the user's own
+credential, on the owner's keys and on a self-hosted server, GCP Batch and Local Docker compute, plugin runs and
+Task QA chats), a table of who pays for an attempt, and The owner's keys with the words each surface shows for
+them. The attempt table follows `OUTCOME_PAYERS`, `PAYER_ROWS` and `PLATFORM_FAILURE_REASONS`
+(`ge_core/metering/payer.py`). The section also says nothing is charged for compute yet and only the owner reads amounts. The
+Admin guide's Compute usage section lists the page's parts, each line of the month's books, what a closed month
+shows (Invoice, Difference, Credits difference), the three amounts and the five states a missing amount names
+(`compute-usage-metering.md`). The Plugins guide's Skill refinement section says Refine skills
+launches only inside a Task QA chat, so Task QA's switch (Admins only until saved) comes before Skill refinement's
+own (Everyone until saved). The Credentials guide's lead links Who pays instead of saying compute is metered,
+and the CLI guide's Set up says `se` is not published and runs from a checkout with the Python `cli/pyproject.toml`
+declares. `test_docs_seed.py` checks these against code: the cost rows against `LANES`' `meters_compute`, each
+payer row of the attempt table, the quoted refusals (`OWNER_KEYS_SPEND_REFUSAL`, `OWNERS_JUDGE_REASON`, the roster
+reason and `NO_OWN_CREDENTIAL`), the labels `compute-usage.tsx` and `compute-usage-client.ts` draw, the Python
+floor and both switch defaults against `plugin_launch`.
 `validate-and-push` states what stops `se push` (a structure failure or a flagged credential stops
 it; a missing `[ge]` profile or canary only prints a note), how `--allow` globs clear a checked file,
 and that `--repo` says after the upload whether that GitHub repository is connected (`repo-sources.md`);

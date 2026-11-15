@@ -245,7 +245,49 @@ for the `grader` phase a shipped run tree writes) appends to `run_group_summary_
 that insert sends `queue:run-group-summaries` to the worker's consumer. A page still
 re-reads on the job's commit, which comes before the pass, so the row's own write sends
 `run_group:<id>` and `user_runs:<submitter>` when its digest moves. A pass that changes
-nothing sends nothing.
+nothing sends nothing. Migration `e9cb8dc66a24` (2026-11-14) adds the asks for a campaign
+group's stored `newer_version_task_ids`, each asking the Community campaign groups the written
+row names, picked by their own columns (`campaign_id` and `custom_benchmark_id` set, no
+`comparison_id`, the gate `_newer_versions` uses) and not by what their row holds, so a row
+not yet recalculated under version 4 is asked too (2026-11-15, review of #1938): a `campaign_tasks` row inserted or deleted while open, or updated so it enters or
+leaves `open` or changes `task_id`, asks its campaign's groups; a `custom_benchmark_tasks`
+row inserted, deleted or updated in `task_id`, `task_digest` or `ordinal` (a pushed fix,
+or a reorder, since the stored list is in member order) asks the benchmark's campaign
+groups. Those two tables ask once per group per statement: the update ask pairs each
+statement's old and new rows on `(campaign_id, task_id)` or `(benchmark_id, task_id)`
+with a full join, so a pushed fix, which moves `task_id` and pairs with no row, asks. One UPDATE claiming 500 tiles over 14 groups wrote 7,000 ask rows as a row
+trigger and writes 14 (7.6 to 23.6 ms against 63.5 to 175 ms, 2026-11-15, one test
+database). A `run_groups` row naming `launch_request.rerun_of` asks
+that source when inserted with it (`run_group_ask_rerun_source`), row triggers beside the
+table's existing asks, since one row names one source. An update of `launch_request` that changes `rerun_of` asks both the
+source it names now and the one it named before (`run_group_ask_rerun_source_named`), so a
+moved or cleared `rerun_of` gives the rerun's tasks back to the old source's list. The routes
+take the update path: `finalize_run_group` inserts and flushes the rerun, then the single and
+comparison launches in `routers/run_groups.py` set `rerun_of`. Only a `rerun_of` in the
+lowercase uuid text `launch_record` writes and `newer_version_task_ids` compares names a
+source, so a plain launch or `task_qa_proposals` adding its proposal id runs no function and
+a `rerun_of` in any other form never fails the write on its cast; each matches
+`rerun_of` cast to uuid against the uncast `group_id`, an index lookup
+(`uq_run_groups_group_id_n_attempts`) rather than a scan. A `run_group_attempt_executions`
+update that changes `automatic_retry_decision` asks its group
+(`run_group_ask_retry_decision`): a decision that starts no replacement (exhausted or
+refused) writes nothing else, and it ends the slot's wait on an automatic retry, during
+which the list leaves the slot out, so the slot's newer version joins the list. No `campaigns` ask exists:
+ending a campaign cancels each of its groups (`_end`), which asks through the existing
+`run_groups` update ask, completing it closes every open tile, and unpublish, archive and
+delete end its live campaigns, so no launch check moves the list without one of these asks
+(`ROW_ASKS` note in the migration; `test_ending_the_campaign_empties_the_stored_list`).
+Every column that `RETRY_TABLES` (`f0d2dd002eee`, the `run_group_retry:` subject) triggers on
+and the list reads also gets a summary rebuild. Most ask directly: `status`, `terminal_status`,
+`purged_at`, trials, trial rewards, `jobs`, attempt and current-execution `job_id`,
+`cancel_requested_at` on the group, and `automatic_retry_decision` here. The rest are always
+written in the same commit as a column that asks. These are a job's failure stage, reason and
+retryable flag, written with its `terminal_status` or `status`
+(`_checkpoint_runner_classification` and the worker's `fail_*`), a job's own cancel stamp on a
+failed job only with the group's cancel (`cancel_run_group`), the group's `reopened_at` with
+its `cancel_requested_at`, and a current execution's `attempt_number` with its `job_id`. The
+list does not read `retained_output_ref`, `job_gateway_routes`, or a job's `finished_at` (that
+column decides only a cancelled run, never a failed one).
 
 | Kind | Key | Who may hear it |
 |---|---|---|
@@ -796,7 +838,8 @@ authorization and durable evidence rules.
   open but stops delivering is caught by the listener itself: every 30 s
   `TaskShareAuthorizationListener._supervise` sends `SELECT 1`, and a connection that does not
   answer within 5 s is terminated, so the disconnect hooks run and the reconnect resyncs every
-  consumer. That probe is a marked lease-expiry keepalive and reads no application state.
+  consumer. Since 2026-11-14 that includes `SiteCountsPublisher.resync`, which runs one site
+  counts and benchmark facet pass because a `site_counts` notice sent meanwhile is lost. That probe is a marked lease-expiry keepalive and reads no application state.
   `LiveWakes._wake_on_timer` stays as a lease-expiry keepalive that sets heartbeat intent and
   reads no application state, and `stream_changes`' identity retry (failure-only backoff) and
   both streams' one-second batch hold are marked allowed waits.

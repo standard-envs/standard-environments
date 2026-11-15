@@ -1,0 +1,77 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/perf-dataset-facets"
+  at: "2026-11-14T20:43:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py now exports BenchmarkFacetPair and BenchmarkFacetStale. Searched each note for facet, site_counts, benchmark_facet and db/tables/__init__; the only hits are their source lists and older attestation text. The notes' bodies were not re-read."
+  details: "db/tables/__init__.py exports the two new facet tables; nothing these notes describe changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/perf-dataset-facets"
+  at: "2026-11-14T20:43:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py now exports BenchmarkFacetPair and BenchmarkFacetStale. Searched each note for facet, site_counts, benchmark_facet and db/tables/__init__; the only hits are their source lists and older attestation text. The notes' bodies were not re-read."
+  details: "db/tables/__init__.py exports the two new facet tables; nothing these notes describe changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/perf-dataset-facets"
+  at: "2026-11-14T20:43:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py now exports BenchmarkFacetPair and BenchmarkFacetStale. Searched each note for facet, site_counts, benchmark_facet and db/tables/__init__; the only hits are their source lists and older attestation text. The notes' bodies were not re-read."
+  details: "db/tables/__init__.py exports the two new facet tables; nothing these notes describe changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/perf-dataset-facets"
+  at: "2026-11-14T20:43:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py now exports BenchmarkFacetPair and BenchmarkFacetStale. Searched each note for facet, site_counts, benchmark_facet and db/tables/__init__; the only hits are their source lists and older attestation text. The notes' bodies were not re-read."
+  details: "db/tables/__init__.py exports the two new facet tables; nothing these notes describe changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/perf-dataset-facets"
+  at: "2026-11-14T23:06:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stored facet pairs paragraph (site counts pass) and the facet read paragraph (current-publication selection) against migration 20261114_benchmark_facet_pairs (mark function, triggers, stale index), services/dataset_facets.py (rebuild_benchmark_facets, _registered, _stored_pairs, benchmark_facets) and services/site_counts.py (resync, _pass), and checked them with test_benchmark_facets.py red then green. The rest of the note was not re-read."
+  details: "Marks dedupe against an unlocked existing mark under a key-share lock; the rebuild skips held marks; an older taxonomy's process leaves newer pairs alone; reads take marked publications live; facets_built_at removed; LISTEN reconnect runs a pass."
+- note: "okf/architectures/live-events.md"
+  by: "claude/perf-dataset-facets"
+  at: "2026-11-14T23:06:36Z"
+  kind: reread
+  status: pass
+  method: "Re-read the task_qa_wakes.py bullet (listener supervision and reconnect resync) against main.py's on_reconnect tuple and SiteCountsPublisher.resync, checked with test_startup.py::test_lifespan_listens_for_task_qa_events and test_site_counts.py::test_a_listener_reconnect_runs_a_pass red then green. The rest of the note was not re-read."
+  details: "The reconnect hooks now include SiteCountsPublisher.resync."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/perf-dataset-facets"
+  at: "2026-11-14T23:07:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because live-events.md, which it lists as a resource, gained one sentence on SiteCountsPublisher.resync. Searched the note for live-events, reconnect, site_counts and resync; the only hit is its resource list. The note's body was not re-read."
+  details: "live-events.md says the LISTEN reconnect hooks now include the site counts pass; nothing this note describes changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/perf-dataset-facets"
+  at: "2026-11-15T01:17:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stored-facet paragraphs (the site counts pass, marks and the facet read) against services/dataset_facets.py benchmark_facets, _counts and _stored_pairs after the snapshot fix; the rest of the note was not re-read."
+  details: "The facet count now returns the marks its own snapshot holds and runs again with any committed after the first read, so a replacement publication committed between the two reads is counted."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/perf-dataset-facets"
+  at: "2026-11-15T02:45:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stored-facet paragraph on the snapshot rerun against services/dataset_facets.py benchmark_facets and _counts (MARKED and STAMPED arms, the loop that switches to _live_pairs); the rest of the note was not re-read."
+  details: "The facet count also returns the taxonomy stamp its own snapshot holds and runs live when a newer release's rebuild moved it after the first read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/perf-dataset-facets"
+  at: "2026-11-15T05:52:26Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against test_benchmark_facets.py (the five new trigger cases and the existing delete, truncate and label cases) and test_benchmark_facet_plans.py; the rest of the note was not re-read."
+  details: "Review round (2026-11-15): the stored facet pairs paragraph names one post-build test per trigger and the plan tests' new file."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/perf-dataset-facets"
+  at: "2026-11-15T15:26:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sentence on marks per publication against the migration's mark function (the NOT EXISTS ... FOR KEY SHARE SKIP LOCKED insert, no unique index on dataset_id), dataset_facets.rebuild_benchmark_facets (deletes unheld marks by mark_id) and the reader's distinct aggregation of marked ids, and checked it with test_two_first_writers_to_a_publication_each_add_a_mark_and_neither_waits; the rest of the note was not re-read."
+  details: "Two writers whose first writes to a publication are both uncommitted each add a mark, and a pass deletes both; 'about one per publication' no longer reads as an invariant."

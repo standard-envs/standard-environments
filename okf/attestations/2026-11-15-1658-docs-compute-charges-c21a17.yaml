@@ -1,0 +1,21 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1658-docs-compute-charges"
+  at: "2026-11-15T15:58:30Z"
+  kind: reread
+  status: pass
+  method: "Read the new Who pays paragraph of Initial guides against run-setup.json (blocks run-setup-who-pays-table, run-setup-attempt-payer-table, run-setup-owner-keys-table), settings-admin.json (settings-admin-compute-usage-table, -states), settings-plugins.json (settings-plugins-skill-refinement-table), settings-credentials.json (settings-credentials-p) and cli.json (cli-set-up-p, cli-set-up-p-2), and against test_docs_seed.py's seven new tests (all pass; each failed before the guide edits for the missing block or text). The rest of the note was not re-read."
+  details: "Initial guides: Who pays, the attempt payer table, the owner's keys, Compute usage's parts, amounts and states, Skill refinement's two switches, the Credentials lead and the CLI install text (issue #1658, second slice)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1658-docs-compute-charges"
+  at: "2026-11-15T16:12:41Z"
+  kind: reread
+  status: pass
+  method: "Read the Who pays paragraph of Initial guides against run-setup.json (run-setup-who-pays-table, run-setup-attempt-payer-table, run-setup-owner-keys-table), settings-admin.json (settings-admin-compute-usage-table, -close, -lines, -states), settings-plugins.json (settings-plugins-skill-refinement-table), settings-credentials.json (settings-credentials-p) and cli.json (cli-set-up-p, cli-set-up-p-2), and against test_docs_seed.py's seven new tests after the review fixes (162 docs tests pass). The rest of the note was not re-read."
+  details: "Initial guides: Who pays, the attempt payer table, the owner's keys, Compute usage's parts, lines, close and states, Skill refinement's two switches, the Credentials lead and the CLI install text (issue #1658, second slice)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1658-docs-compute-charges"
+  at: "2026-11-15T16:25:23Z"
+  kind: reread
+  status: pass
+  method: "Merged origin/main (21142e07f, #1950) into the branch; the only conflict was the Initial guides section of this note. Re-read that section after the merge: main's three lines on the roles table's owner's-keys row and test_owner_keys_copy.py (#1581) come first and this slice's Who pays paragraph follows, each unchanged. Checked both against the merged tree: test_owner_keys_copy.py, test_docs_seed.py, test_docs_content.py and test_docs_pages.py pass (172). The rest of the note was not re-read."
+  details: "Merge of main into the branch: kept both sides' text in Initial guides (#1581 owner's-keys copy rule, then #1658 second slice)."

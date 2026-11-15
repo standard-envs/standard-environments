@@ -3224,6 +3224,24 @@ production's worst zone reaches 154 groups, and 3 have open work. `run_group_tas
 asks too: a draft runs in its base task's slot, so deleting the draft removes that row while
 the group stays, and the stored child drops its draft revision label.
 
+A campaign group on a custom benchmark also stores, in `summary`, the newer task versions
+its submitter's retry state would name (`newer_version_task_ids`, 2026-11-14,
+`CALCULATION_VERSION` 4), as an empty list until a slot settles failed or void. Both writers
+(`store_run_group`) compute it through `_newer_versions`, which reads nothing for any other
+group. It finds the slots a newer version would replace with `settled_failed_or_void_tasks`,
+the same selection `newer_version_task_ids` uses, and not from the summary's counts, because
+a task's status can read queued over a failed slot. A pass over a quiet campaign group costs
+2 added statements (14 to 16), and a pass over a failed group costs 7 (14 to 21,
+`test_campaign_newer_versions_stored.py`). An ask row holds only its group, not what
+moved, so every pass over a campaign group recomputes the list, at most once per
+`SPACING_SECONDS`. The REST reads drop the key. Raising `CALCULATION_VERSION` to 4
+makes worker start ask once for every stored row, so each run summary is recalculated once
+after the deploy.
+Migration `e9cb8dc66a24` asks for such a group when an open tile, a benchmark member or a
+rerun of it moves (a member also when it is reordered), or when the retry scheduler settles a failed slot of it with no
+replacement ([live events](live-events.md)); the campaign page reads it from Zero
+([campaigns](campaigns.md)).
+
 One consumer under the worker's control queue reads asks, recalculates each group in its own
 commit, writes only when the digest moved, and deletes only the asks it read. It leaves one
 5-second gap after a pass that did work, so a group recalculates at most that often and the

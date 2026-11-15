@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { launchCampaignRange, type Campaign, type CampaignTask } from "@/data/campaigns-client";
 import { campaignKeys } from "@/data/campaigns-hooks";
 import { cancelRunGroup, latestVersionKey, rerunRunGroup, type LatestVersionKey } from "@/data/run-groups-client";
-import { runGroupRetryStateKey, runGroupRetryStateQuery, useRunGroupRetryStates } from "@/data/run-groups-hooks";
+import { runGroupRetryStateKey, runGroupRetryStateQuery, useStoredNewerVersions } from "@/data/run-groups-hooks";
 import { openInRange, type CampaignRange } from "@/lib/campaign-range";
 import { campaignSource } from "@/lib/campaign-target";
 
@@ -62,25 +62,12 @@ export function CampaignJoin({
   // tasks it named, only so a lost response replays the run it made; a refused rerun stored
   // nothing, so resending its key launches afresh, and other tasks get a fresh key (`latestVersionKey`).
   const latestKeys = useRef(new Map<string, LatestVersionKey>());
-  // Use latest version needs an open tile, so with none open no retry state is read.
+  // Use latest version needs an open tile, so with none open no row is read.
   const anyOpen = tiles.some((tile) => tile.state === "open");
-  // Each group re-reads alone, and only on a write that can change its retry state.
-  const retryStates = useRunGroupRetryStates(devUserId, viewerGroupIds, anyOpen);
-  const newer = new Map(viewerGroupIds.map((groupId, i) => [groupId, retryStates[i]?.data?.newerVersionTaskIds ?? []]));
-  // A read that failed says so, as the Runs row does; the groups read still offer theirs.
-  const retryStateError = retryStates.find((state) => state.error)?.error?.message ?? null;
+  // Each viewer group's stored row names its newer versions; the press reads them fresh.
+  const newer = useStoredNewerVersions(campaign.customBenchmarkId, viewerGroupIds, anyOpen);
   // Two of the viewer's runs can have failed one task, which still has one open tile.
   const newerTotal = new Set([...newer.values()].flat()).size;
-  // A task fix moves open tiles and a claim takes one; both change what a retry state says.
-  const openTaskIds = tiles.filter((tile) => tile.state === "open").map((tile) => tile.taskId).sort().join(" ");
-  const seenOpenTaskIds = useRef(openTaskIds);
-  useEffect(() => {
-    if (seenOpenTaskIds.current === openTaskIds) return;
-    seenOpenTaskIds.current = openTaskIds;
-    for (const groupId of viewerGroupIds) {
-      void queryClient.invalidateQueries({ queryKey: runGroupRetryStateKey(devUserId, groupId) });
-    }
-  }, [openTaskIds, viewerGroupIds, devUserId, queryClient]);
 
   /** Bring this viewer's own fields and the stored tiles up to date. */
   function refresh() {
@@ -169,7 +156,6 @@ export function CampaignJoin({
         </p>
       ) : null}
       {latestError ? <p role="alert" className="mt-2 font-mono text-[11px] text-err">{latestError}</p> : null}
-      {retryStateError ? <p role="alert" className="mt-2 font-mono text-[11px] text-err">{retryStateError}</p> : null}
       {setup === null ? null : launching ? (
         <div className="mt-4">
           <BenchmarkRunLauncher
