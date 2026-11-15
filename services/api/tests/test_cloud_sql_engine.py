@@ -136,7 +136,10 @@ async def test_without_an_instance_the_url_is_used_as_is() -> None:
     await session.dispose_engine()
     try:
         session.get_engine(
-            ApiSettings(database_url="postgresql+asyncpg://ge:ge@localhost:5432/ge_x")
+            ApiSettings(
+                database_url="postgresql+asyncpg://ge:ge@localhost:5432/ge_x",
+                cloud_sql_instance="",
+            )
         )
         assert session._cloud_sql is None
     finally:

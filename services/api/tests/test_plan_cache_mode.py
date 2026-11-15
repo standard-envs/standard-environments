@@ -54,7 +54,7 @@ async def engine(
     url = make_url(database_url)
     await session.dispose_engine()
     if request.param == "local":
-        settings = ApiSettings(database_url=database_url)
+        settings = ApiSettings(database_url=database_url, cloud_sql_instance="")
     else:
 
         async def create(**kwargs: Any) -> _LocalConnector:
