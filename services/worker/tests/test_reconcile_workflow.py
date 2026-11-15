@@ -247,6 +247,12 @@ async def test_a_failed_child_is_read_so_no_error_is_logged(temporal, caplog) ->
     assert STARTED.count("deadline") > 1
     assert STARTED.count("fast") >= 3
     assert [r for r in caplog.records if r.levelno >= logging.ERROR] == []
+    assert [
+        r
+        for r in caplog.records
+        if r.levelno == logging.WARNING
+        and "housekeeping child failed" in r.getMessage()
+    ]
 
 
 async def _events(count: int) -> list[str]:
