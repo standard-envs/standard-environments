@@ -15,6 +15,7 @@ export const wholeTokens = (tokens: number): string => Math.round(tokens).toLoca
 export interface LeaderboardRow {
   rank: number | null; model: string; harness: string; reasoning: string; mean_score: number | null;
   rounds: number; covered_tasks: number; task_count: number; tokens_per_round: number | null;
+  input_tokens_per_round: number | null; cached_tokens_per_round: number | null; output_tokens_per_round: number | null;
   completion_seconds_per_round: number | null; cost_per_round: number | null; cost_estimated: boolean;
   pass_at_1: number | null; unfinished: boolean;
 }

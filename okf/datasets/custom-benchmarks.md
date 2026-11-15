@@ -521,8 +521,10 @@ three, two and one figures, then "<1¢" for a cost under a cent, no wider than t
 measured at the value's 600 12px font or estimated at `NAME_CHAR` a character, so no value outruns its slot. Groups
 are matched to tile slots by model, harness and reasoning, in leaderboard order when two share all three, until the API
 publishes a stable group key. `costText` (`leaderboard.ts`, shared by the page renderer and See more) prints a cost in
-cents, four places under a cent, and two significant figures under a hundredth of a cent. A Cost and
-Total tokens switch, Cost picked first, moves the same chart to `tokens_per_round`. Score against cost puts one named dot per
+cents, four places under a cent, and two significant figures under a hundredth of a cent. A switch of
+Cost, Total tokens, Input tokens, Cached tokens and Output tokens (2026-11-15: the last three added), Cost picked first,
+moves the same chart to `tokens_per_round`, `input_tokens_per_round`, `cached_tokens_per_round` or
+`output_tokens_per_round`, one `MEASURES` row each; a 0 draws a zero-height bar printing "0", and a null leaves the group out. Score against cost puts one named dot per
 group at its `cost_per_round` and `mean_score`, with no whiskers, its cost axis from 0 and its score axis from a tenth below
 the lowest score to a tenth above the highest, rounded out to tenths within 0 to 1, as the app's card fits it. A
 `labelLayout` callback (`namePlacer`) puts each one-line name (`shortName`: the model, plus the harness when another group

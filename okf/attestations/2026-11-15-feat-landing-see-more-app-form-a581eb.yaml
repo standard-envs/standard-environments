@@ -1,0 +1,31 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat/landing-see-more-app-form"
+  at: "2026-11-15T16:33:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because it watches landing/**. Searched it for See more, Per round, analysis-more and DESIGN.md: it covers only the se-landing Worker deploy (deploy-landing.yml), which this change leaves alone. Body not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/landing-see-more-app-form"
+  at: "2026-11-15T16:33:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because it depends on custom-benchmarks.md. Searched it for See more, Per round and the token fields: its references to custom-benchmarks.md are about the leaderboard read, exclusions and listings, none about See more's switch. Body not re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat/landing-see-more-app-form"
+  at: "2026-11-15T16:33:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because it depends on custom-benchmarks.md. Searched it for See more, Per round and tokens_per_round: no mention. Body not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/feat/landing-see-more-app-form"
+  at: "2026-11-15T16:33:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because it watches docs_seed/*.json. Only the text of one controls-table row in custom-benchmarks.json changed; no block type, id or seeding rule it describes. Body not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/landing-see-more-app-form"
+  at: "2026-11-15T16:33:56Z"
+  kind: reread
+  status: pass
+  method: "Read the switch sentence against analysis-more.ts MEASURES and the bar rows (value === null drops a row); the new tests in public-analysis-more.test.mjs failed before and pass after (landing 196/196). The rest of the note was not re-read."
+  details: "See more's Per round switch: Input tokens, Cached tokens and Output tokens added beside Cost and Total tokens, one MEASURES row each; a 0 draws a zero-height bar, a null leaves the group out."

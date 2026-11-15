@@ -164,7 +164,7 @@ test("the opened tiles carry no caption or note: only each title, the switch and
   const host = section(root).querySelector(".analysisMore");
   const words = [...host.querySelectorAll(".moreTile")].map(
     /** The titles and buttons *node* shows. */ node => [...node.querySelectorAll("h3, button")].map(/** *each*'s text. */ each => each.textContent));
-  assert.deepEqual(words, [["Per round", "Cost", "Total tokens"], ["Score against cost"]]);
+  assert.deepEqual(words, [["Per round", "Cost", "Total tokens", "Input tokens", "Cached tokens", "Output tokens"], ["Score against cost"]]);
   for (const node of host.querySelectorAll(".moreTile p, .moreTile figcaption")) assert.ok(node.closest(".srOnly"), node.textContent);
 });
 
@@ -187,7 +187,32 @@ test("Per round opens on Cost: the tile's upright bars, cheapest first, each pri
   assert.deepEqual(Object.keys(option.xAxis.axisLabel.rich), Object.keys(tileOption.xAxis.axisLabel.rich));
 });
 
-test("each bar prints as many of three figures as fit its slot, so at a phone's width no cost outruns it, from under a cent to millions", /** Fails if a bar's printed value can be wider than its slot at any magnitude. */ async () => {
+test("Input, Cached and Output tokens each draw their own leaderboard field as bars, fewest first, named in the table", /** Fails if a token measure is missing from the switch or reads another field. */ async () => {
+  const fields = { "Input tokens": "input_tokens_per_round", "Cached tokens": "cached_tokens_per_round", "Output tokens": "output_tokens_per_round" };
+  const { root, charts } = await opened(listing(/** Each field its own figures, so a bar shows which it read. */ index => ({
+    input_tokens_per_round: 5000 + 100 * index, cached_tokens_per_round: 3000 - 100 * index, output_tokens_per_round: 700 + index,
+  })));
+  for (const [button, field] of Object.entries(fields)) {
+    measure(root, button).click();
+    assert.equal(measure(root, button).getAttribute("aria-pressed"), "true", button);
+    const series = perRound(root, charts).last.series[0];
+    const expected = { input_tokens_per_round: [5000, 5100, 5200], cached_tokens_per_round: [2100, 2200, 2300], output_tokens_per_round: [700, 701, 702] }[field];
+    assert.deepEqual(values(series.data).slice(0, 3), expected, button);
+    assert.ok(tile(root, "Per round").querySelector(`table[aria-label='${button} per round by model']`), `${button}'s table`);
+  }
+});
+
+test("a zero is a value: a group with 0 cached tokens keeps a zero-height bar that prints 0", /** Fails if a zero drops out like a missing value. */ async () => {
+  const { root, charts } = await opened(listing(/** The first group caches nothing; the second has no count. */ index =>
+    ({ cached_tokens_per_round: index === 0 ? 0 : index === 1 ? null : 400 + index })));
+  measure(root, "Cached tokens").click();
+  const series = perRound(root, charts).last.series[0];
+  assert.equal(series.data[0].value, 0);
+  assert.equal(series.label.formatter({ value: 0 }), "0");
+  assert.equal(series.data.length, analysisContent().models.length - 1, "only the group with no count is left out");
+});
+
+test("each bar prints as many of three figures as fit its slot, so at a phone's width no cost outruns it, from under a cent to millions",/** Fails if a bar's printed value can be wider than its slot at any magnitude. */ async () => {
   // Measured at 390px on 2026-11-15: "$229.25" (47px) outran the 40px least slot; "$0.0000123" would take 69px.
   const mine = watches.length;
   const costs = [0.0000123, 0.4271, 1_234_567];

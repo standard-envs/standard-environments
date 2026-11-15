@@ -1,4 +1,4 @@
-// The charts See more opens under the Analysis tile, loaded on its first opening: each model group's cost or total tokens per
+// The charts See more opens under the Analysis tile, loaded on its first opening: each model group's cost or tokens per
 // round as the tile's bars, and its mean score against its cost per round. Every value goes in as text or escaped markup.
 import { ScatterChart } from "echarts/charts";
 import { use } from "echarts/core";
@@ -36,11 +36,14 @@ const MEASURES = [
       [...FIGURES.map(/** *value* in *each*'s figures. */ each => each.cost.format(value)), ...(value > 0 && value < 0.01 ? ["<1¢"] : [])],
     exact: costText,
   },
-  {
-    field: "tokens_per_round", button: "Total tokens", words: "Total tokens per round",
+  ...([
+    ["tokens_per_round", "Total tokens"], ["input_tokens_per_round", "Input tokens"],
+    ["cached_tokens_per_round", "Cached tokens"], ["output_tokens_per_round", "Output tokens"],
+  ] as const).map(/** The token measure read from *field*, its button reading *name*. */ ([field, name]) => ({
+    field, button: name, words: `${name} per round`,
     labels: /** *value* in three, two and one figures. */ (value: number) => FIGURES.map(/** *value* in *each*'s figures. */ each => each.count.format(value)),
     exact: /** *value* as the leaderboard's exact token count. */ (value: number) => `${wholeTokens(value)} tokens`,
-  },
+  })),
 ] as const;
 type Measure = (typeof MEASURES)[number];
 
@@ -185,7 +188,7 @@ function scatterOption(points: Point[], t: Tokens, { width, height, dots, animat
   };
 }
 
-/** Draw See more's two tiles into *host* with charts from *charts*: Per round with its Cost and Total tokens switch, then
+/** Draw See more's two tiles into *host* with charts from *charts*: Per round with its cost and token switch, then
  *  Score against cost, each redrawn in place by `set` and `redraw`. */
 export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule): MoreView {
   let rows: LeaderboardRow[] = [];
