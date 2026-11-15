@@ -237,7 +237,8 @@ worker's `users` function and update trigger described below.
 A stored run group row (`okf/architectures/run-submission.md`) has its own asks, since what
 a group's numbers are built from is wider than what a page waits on: a cost, a reward or a
 regrade outside the group moves the row with no page notice. Each table in `ASK_TABLES`
-(migration `e7a2c4b8d15f`) appends to `run_group_summary_asks` in the writer's commit, and
+(migration `e7a2c4b8d15f`, plus `job_provider_phases` from `fcc1fa9bc54b`, which asks only
+for the `grader` phase a shipped run tree writes) appends to `run_group_summary_asks` in the writer's commit, and
 that insert sends `queue:run-group-summaries` to the worker's consumer. A page still
 re-reads on the job's commit, which comes before the pass, so the row's own write sends
 `run_group:<id>` and `user_runs:<submitter>` when its digest moves. A pass that changes

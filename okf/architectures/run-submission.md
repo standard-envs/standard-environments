@@ -3169,6 +3169,22 @@ update per row whose read columns moved. Since migration `7c4e1a9d2f60` (2026-11
 update also asks when `evaluation_config_digest` or `evaluation_config_unrecorded` moves, because
 a row counts its scored trials with no leaderboard record by reason (`RunGroupRead.leaderboard_unrecorded`,
 shown in the expanded group under its outcome counts; see [Run outcome classification](run-outcome-classification.md)).
+Since migration `fcc1fa9bc54b` (2026-11-14) a job's shipped run tree asks too. The row lists a
+void or failed trial for regrade only when its run kept the tree (`trial_policy._run_tree_kept`):
+a worker-local job's `output_dir` and its `job_provider_phases` row for the `grader` phase with
+an `output_digest`, or a remote job's `retained_output_ref`. The worker writes that phase row
+in the terminal commit, but an upload that fails or passes `_SHIP_DEADLINE_SECONDS` leaves it
+unwritten, and `docker_output_backfill` writes it later in a commit of its own. So that table
+asks on insert, delete and an `output_digest` update of the `grader` phase only (other phases,
+such as a remote lane's `agent` report, ask nothing), and a `job_submissions` update also asks
+when `output_dir` or `retained_output_ref` moves. A tree shipped before the revision asked
+nothing, so its upgrade asks once for every group a `grader` row with an `output_digest`
+already feeds: 256 of 412 groups on the 2026-11-14 production copy. The consumer refreshes
+asked groups one at a time, each in its own transaction, and rests `SPACING_SECONDS` (5 s)
+after a pass, the same path that answers every group when `SHAPE` changes. `output_dir` and
+`retained_output_ref` need no such ask: the worker-local check reads `output_dir` only beside a
+shipped `grader` row, and `retained_output_ref` is written with `terminal_status`
+(`_commit_terminal_proof`) or when the job is inserted.
 `results._ingest_rewards` replaces a trial's map as
 one delete and one multi-row insert per 4,000 rows (asyncpg's executemany would send one
 statement per row), so a verifier's map costs two asks, not one per dimension. A regrade runs in a job outside the group, so a job's groups also follow
