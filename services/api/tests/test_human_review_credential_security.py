@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import re
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -471,3 +472,15 @@ async def test_regrade_preparation_scrubs_original_agent_and_current_grader_mate
         prepared.files["after.htm"].raw_sha256
         == hashlib.sha256((output / "after.htm").read_bytes()).hexdigest()
     )
+    # A source run whose credential was revoked cannot be masked by value, so the
+    # regrade gets no scrubber and its file routes refuse.
+    source_credential.revoked_at = datetime.now(UTC)
+    await session.commit()
+    async with review_session_factory(session.bind)() as request_session:
+        assert (
+            await job_logs.run_scrubber(request_session, vault, graded.job_id) is None
+        )
+    listing = await client.get(
+        f"/trials/{graded.trial_id}/files", headers=as_user(caller)
+    )
+    assert listing.status_code == 503, listing.text
