@@ -21,7 +21,8 @@ STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
 PATH = re.compile(r'[A-Za-z_]\w*(?:\.(?:[A-Za-z_][\w-]*|"(?:[^"\\]|\\.)*"))*')
 SEGMENT = re.compile(r'"((?:[^"\\]|\\.)*)"|[^."]+')
 OPERATOR = re.compile(r">=|<=|!=|=~|!~|=|:|>|<")
-BARE = re.compile(r'[^\s()"]+')
+#: An unquoted value, which ends at white space, a bracket, a quote or the two dashes of a comment.
+BARE = re.compile(r'(?:(?!--)[^\s()"])+')
 #: Characters Logging's page calls special in an unquoted value and no number carries.
 SPECIAL = re.compile(r"[~=:<>,]")
 WORD = re.compile(r"(AND|OR|NOT)\b")
