@@ -4,7 +4,7 @@ import { ScatterChart } from "echarts/charts";
 import { use } from "echarts/core";
 import { watchFrame } from "../data-table.ts";
 import {
-  analysisLayout, barFill, barOption, card, longestName, modelTable, namePen, nameRich, ROW_UNMEASURED, shortName, slotsBeside,
+  analysisLayout, barFill, barOption, card, longestName, modelTable, NAME_CHAR, namePen, nameRich, ROW_UNMEASURED, shortName, slotsBeside,
   stillMotion, tipFrame, tokens, type BarRow, type ChartModule, type MoreView, type PublicAnalysis, type Tokens,
 } from "./analysis.ts";
 import { button, el, redraw } from "./dom.ts";
@@ -13,22 +13,32 @@ import { costText, type LeaderboardRow } from "./leaderboard.ts";
 // The tile's chart chunk registers bars and pies only; the scatter joins the same ECharts core here, so it loads with See more.
 use([ScatterChart]);
 
-// Three figures: measured at 390px on 2026-11-15, "$229.25" outran the tile's 40px least slot into its neighbour's value.
-/** A cost in three figures, short enough to sit over a bar in the tile's least slot or under a scatter tick. */
-const shortCost = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumSignificantDigits: 3 });
-/** A token count in three figures, for the same 40px slot; the exact count stays in the hover card and table. */
-const shortCount = new Intl.NumberFormat("en-US", { notation: "compact", maximumSignificantDigits: 3 });
+// Measured at 390px on 2026-11-15: "$229.25" (47px at 600 12px) outran the tile's 40px least slot into its neighbour's value.
+/** Compact costs and counts in three, two and one figures, most first; a bar prints the first that fits its slot. */
+const FIGURES = [3, 2, 1].map(/** The formats with *figures* significant figures. */ figures => ({
+  cost: new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumSignificantDigits: figures }),
+  count: new Intl.NumberFormat("en-US", { notation: "compact", maximumSignificantDigits: figures }),
+}));
 
-/** The Per round switch's measures, Cost first: each a leaderboard field, its button, its words, how a bar prints it and how
- *  its hover card and table give the exact value. */
+/** The first of *labels* no wider than *room* px in the bars' value text (600 12px *font*), measured by *pen* or estimated
+ *  at `NAME_CHAR` a character; the last when none fits. */
+function fitted(labels: string[], room: number, pen: CanvasRenderingContext2D | null, font: string): string {
+  if (pen) pen.font = `600 12px ${font}`;
+  return labels.find(/** Whether *label* fits. */ label => (pen ? pen.measureText(label).width : label.length * NAME_CHAR) <= room) ?? labels.at(-1)!;
+}
+
+/** The Per round switch's measures, Cost first: each a leaderboard field, its button, its words, the labels a bar may print,
+ *  most figures first, and how its hover card and table give the exact value. */
 const MEASURES = [
   {
     field: "cost_per_round", button: "Cost", words: "Cost per round",
-    print: /** *value* as a short cost. */ (value: number) => shortCost.format(value), exact: costText,
+    labels: /** *value* in three, two and one figures, then "<1¢" under a cent, which one figure still prints too wide. */ (value: number) =>
+      [...FIGURES.map(/** *value* in *each*'s figures. */ each => each.cost.format(value)), ...(value > 0 && value < 0.01 ? ["<1¢"] : [])],
+    exact: costText,
   },
   {
     field: "tokens_per_round", button: "Total tokens", words: "Total tokens per round",
-    print: /** *value* as a short count. */ (value: number) => shortCount.format(value),
+    labels: /** *value* in three, two and one figures. */ (value: number) => FIGURES.map(/** *value* in *each*'s figures. */ each => each.count.format(value)),
     exact: /** *value* as a whole number of tokens. */ (value: number) => `${Math.round(value).toLocaleString("en-US")} tokens`,
   },
 ] as const;
@@ -53,7 +63,7 @@ const clears = (a: Box, b: Box) => a.x + a.width <= b.x || b.x + b.width <= a.x
 /** A line from one point to another on the canvas, in px. */
 interface Line { x1: number; y1: number; x2: number; y2: number }
 
-/** Whether line *line* passes through box *box*, by clipping the line to the box's edges. */
+/** Whether line *line* passes through or touches box *box*, by clipping the line to the box's edges. */
 function crosses(line: Line, box: Box): boolean {
   const [dx, dy] = [line.x2 - line.x1, line.y2 - line.y1];
   let [enter, leave] = [0, 1];
@@ -61,14 +71,19 @@ function crosses(line: Line, box: Box): boolean {
     if (p === 0 && q < 0) return false;
     if (p !== 0) [enter, leave] = p < 0 ? [Math.max(enter, q / p), leave] : [enter, Math.min(leave, q / p)];
   }
-  return enter < leave;
+  return enter <= leave;
 }
 
-/** Whether lines *a* and *b* cross each other. */
+/** Whether lines *a* and *b* cross or touch, an end on the other line or a stretch along it included. */
 function meets(a: Line, b: Line): boolean {
   /** Which side of line *l* point (*x*, *y*) lies on. */
   const side = (l: Line, x: number, y: number) => Math.sign((l.x2 - l.x1) * (y - l.y1) - (l.y2 - l.y1) * (x - l.x1));
-  return side(a, b.x1, b.y1) * side(a, b.x2, b.y2) < 0 && side(b, a.x1, a.y1) * side(b, a.x2, a.y2) < 0;
+  const [b1, b2, a1, a2] = [side(a, b.x1, b.y1), side(a, b.x2, b.y2), side(b, a.x1, a.y1), side(b, a.x2, a.y2)];
+  if (b1 * b2 > 0 || a1 * a2 > 0) return false;
+  if (b1 || b2 || a1 || a2) return true;
+  // All four ends on one line: they meet where their spans overlap on both axes.
+  return Math.max(a.x1, a.x2) >= Math.min(b.x1, b.x2) && Math.max(b.x1, b.x2) >= Math.min(a.x1, a.x2)
+    && Math.max(a.y1, a.y2) >= Math.min(b.y1, b.y2) && Math.max(b.y1, b.y2) >= Math.min(a.y1, a.y2);
 }
 
 /** A `labelLayout` callback putting each name right or left of its own dot, at most its own height up or down, on a *width*
@@ -85,6 +100,13 @@ function namePlacer(width: number, height: number, dots: () => Box[], missed: ()
     // is a `notMerge` one, so the first label starts a new layout.
     if (dataIndex === 0) [names, marks, lines] = [[], dots(), []];
     const own = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    /** Whether *mark* is drawn at this point's own centre. */
+    const here = (mark: Box) => mark.x + mark.width / 2 === own.x && mark.y + mark.height / 2 === own.y;
+    // Two groups at one cost and score share one dot, so neither name can sit beside a dot of its own.
+    if (marks.filter(here).length > 1) {
+      missed();
+      return {};
+    }
     const left = rect.x - NAME_GAP - labelRect.width;
     const xs = [...(labelRect.x + labelRect.width <= width ? [labelRect.x] : []), ...(left >= 0 ? [left] : [])];
     const h = labelRect.height;
@@ -92,7 +114,7 @@ function namePlacer(width: number, height: number, dots: () => Box[], missed: ()
     const lineTo = (spot: Box): Line => ({
       x1: own.x, y1: own.y, x2: spot.x > own.x ? spot.x : spot.x + spot.width, y2: Math.min(Math.max(own.y, spot.y), spot.y + h),
     });
-    const others = marks.filter(/** Whether *mark* is another point's dot. */ mark => mark.x + mark.width / 2 !== own.x || mark.y + mark.height / 2 !== own.y);
+    const others = marks.filter(/** Whether *mark* is another point's dot. */ mark => !here(mark));
     /** The name's spots *shift* px down, right of the dot then left. */
     const spotsAt = (shift: number) => xs.map(/** The name at *x*, *shift* px down. */ x => ({ ...labelRect, x, y: labelRect.y + shift }));
     /** Whether a name at *spot* stays on the canvas, off every name and dot, with a line crossing nothing. */
@@ -130,7 +152,7 @@ function scatterOption(points: Point[], t: Tokens, width: number, height: number
   return {
     animation: animate,
     grid: { left: 8, right: 16, top: 20, bottom: 8, containLabel: true },
-    xAxis: { type: "value", min: 0, ...axis(/** Cost tick *value* as a short cost. */ value => shortCost.format(value)) },
+    xAxis: { type: "value", min: 0, ...axis(/** Cost tick *value* as a short cost. */ value => FIGURES[0].cost.format(value)) },
     // A tenth past the lowest and highest score, as the app's Score against cost card fits its axis, so close scores spread out.
     yAxis: {
       type: "value", ...axis(/** Score tick *value* to two places. */ value => value.toFixed(2)),
@@ -149,7 +171,10 @@ function scatterOption(points: Point[], t: Tokens, width: number, height: number
         show: !!names, position: "right", distance: 6, lineHeight: 14, rich: nameRich(t, "left"),
         formatter: /** The name beside dot *point*. */ (point: { data: Point }) => shortName(point.data, points),
       },
-      ...(names ? { labelLayout: namePlacer(width, height - TICK_BAND, dots, names.missed) } : {}), labelLine: { show: !!names, lineStyle: { color: t.rule } },
+      ...(names ? { labelLayout: namePlacer(width, height - TICK_BAND, dots, names.missed) } : {}),
+      // Review note: ECharts 6.1.0 does draw `labelLine` on this scatter. Probed on the running page at 1440 on 2026-11-15:
+      // one polyline per named dot, none with `show: false`, and still one per dot with every name moved 40px off.
+      labelLine: { show: !!names, lineStyle: { color: t.rule } },
       data: points,
     }],
   };
@@ -258,7 +283,9 @@ export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule)
       for (const name of ["tabindex", "role", "aria-label"]) barFrame.removeAttribute(name);
     }
     barChart.resize();
-    barChart.setOption(barOption(bars, t, layout, { animate, print: measure.print, axis: { min: 0 } }), true);
+    /** Bar *value* in as many figures as fit its slot. */
+    const print = (value: number) => fitted([...measure.labels(value)], layout.slot, pen, t.font);
+    barChart.setOption(barOption(bars, t, layout, { animate, print, axis: { min: 0 } }), true);
 
     const height = Math.max(SCATTER.min, dots.length * SCATTER.perName + SCATTER.frame);
     pointBox.style.height = `${height}px`;

@@ -500,7 +500,9 @@ loads only on that first opening. Per round draws each model group's `cost_per_r
 the same `barOption` and `analysisLayout`, cheapest first, each in the group's tile colour (`slotsBeside`: the slot
 `rowSlots` gives the same identity among the tile's `analysis.models`, and a group the tile lacks takes the next slot past
 them whose fill no group on the chart wears, wrapping only once all sixteen fills are worn) with
-its value printed above it in three figures on a linear axis from 0, the exact value in its hover card and table. Groups
+its value printed above it on a linear axis from 0, the exact value in its hover card and table. `fitted` prints the first of
+three, two and one figures, then "<1¢" for a cost under a cent, no wider than the bar's slot (`analysisLayout`'s `slot`),
+measured at the value's 600 12px font or estimated at `NAME_CHAR` a character, so no value outruns its slot. Groups
 are matched to tile slots by model, harness and reasoning, in leaderboard order when two share all three, until the API
 publishes a stable group key. `costText` (`leaderboard.ts`, shared by the page renderer and See more) prints a cost in
 cents, four places under a cent, and two significant figures under a hundredth of a cent. A Cost and
@@ -509,7 +511,9 @@ group at its `cost_per_round` and `mean_score`, with no whiskers, its cost axis 
 the lowest score to a tenth above the highest, rounded out to tenths within 0 to 1, as the app's card fits it. A
 `labelLayout` callback (`namePlacer`) puts each one-line name (`shortName`: the model, plus the harness when another group
 shares the model, plus the reasoning when another shares both) right or left of its own dot, at most its own height off, clear of every
-name, dot and leader line; if any name has no such spot, `draw` redraws the dots unnamed and shows a list under the chart,
+name, dot and leader line, a line touching another or a box counting as crossing it (`meets`, `crosses`). Two groups at one
+cost and score share a dot, so `namePlacer` reports both as missed. The leader lines are ECharts' scatter `labelLine`,
+which 6.1.0 draws (probed on the running page, 2026-11-15). If any name has no such spot, `draw` redraws the dots unnamed and shows a list under the chart,
 one row per group, cheapest first, with its colour, name, harness line, mean score and cost. Every group with the value is drawn, with no lineup control. A group whose value is null has no bar or dot, as a model with no mean has no bar on the
 tile, and a measure no group has says so in one line. Neither chart carries a caption or note beyond its title and switch.
 These rules hold for every lane's rows alike. See more hides with the Analysis section, so a listing with no drawable

@@ -186,6 +186,39 @@ test("Per round opens on Cost: the tile's upright bars, cheapest first, each pri
   assert.deepEqual(Object.keys(option.xAxis.axisLabel.rich), Object.keys(tileOption.xAxis.axisLabel.rich));
 });
 
+test("each bar prints as many of three figures as fit its slot, so at a phone's width no cost outruns it, from under a cent to millions", /** Fails if a bar's printed value can be wider than its slot at any magnitude. */ async () => {
+  // Measured at 390px on 2026-11-15: "$229.25" (47px) outran the 40px least slot; "$0.0000123" would take 69px.
+  const mine = watches.length;
+  const costs = [0.0000123, 0.4271, 1_234_567];
+  const { root, charts } = await opened(listing(/** The three costs first, then plain ones. */ index => ({ cost_per_round: costs[index] ?? 2 + index })));
+  const host = section(root).querySelector(".analysisMore");
+  /** Set See more's and the bars column's width to *px*, then report the resize. */
+  const widen = px => {
+    for (const box of [host, tile(root, "Per round").querySelector(".barColumn")]) Object.defineProperty(box, "clientWidth", { value: px, configurable: true });
+    resizeAll(mine);
+  };
+  /** How each bar prints *values* now. */
+  const printed = values => values.map(/** *value* as a bar prints it. */ value => perRound(root, charts).last.series[0].label.formatter({ value }));
+  widen(316);
+  assert.deepEqual(printed(costs), ["<1¢", "$0.43", "$1.2M"]);
+  // 7.2px a character is the module's estimate for 12px semibold text where no canvas measures it (`NAME_CHAR`).
+  for (const text of printed(values(perRound(root, charts).last.series[0].data))) assert.ok(text.length * 7.2 <= 40, `${text} fits the 40px least slot`);
+  widen(0);
+  assert.deepEqual(printed(costs), ["$0.0000123", "$0.427", "$1.23M"], "with the tile's full width, each keeps three figures");
+});
+
+test("Per round's exact cost reaches each bar's hover card and the table, whatever the bar prints", /** Fails if the short printer replaces the exact cost in the hover card or table, or either drops it. */ async () => {
+  const costs = [0.0000123, 13.6149];
+  const { root, charts } = await opened(listing(/** The two costs first, then plain ones. */ index => ({ cost_per_round: costs[index] ?? 20 + index })));
+  const option = perRound(root, charts).last;
+  /** The hover card of the bar for *value*. */
+  const hover = value => option.tooltip.formatter({ data: option.series[0].data.find(/** Whether *bar* is *value*'s. */ bar => bar.value === value) });
+  assert.match(hover(0.0000123), /\$0\.000012 per round/);
+  assert.match(hover(13.6149), /\$13\.61 per round/);
+  const cells = [...tile(root, "Per round").querySelectorAll("table[aria-label='Cost per round by model'] tbody td")].map(/** *cell*'s text. */ cell => cell.textContent);
+  assert.ok(cells.includes("$0.000012") && cells.includes("$13.61"), "the table gives both exact costs");
+});
+
 test("the switch moves Per round to total tokens on the same chart, each bar printing its compact count", /** Fails if the switch makes a new chart or the hover card drops the exact count. */ async () => {
   const { root, charts } = await opened();
   const chart = perRound(root, charts);
@@ -647,6 +680,23 @@ test("See more under a hidden section draws nothing, and draws the latest figure
   view.setParts(listing(/** Costs from 300. */ index => ({ cost_per_round: 300 + index })), true);
   await settle();
   assert.deepEqual(values(chart.last.series[0].data).slice(0, 2), [300, 301]);
+});
+
+test("two model groups with the same cost and score make Score against cost list the groups, since no name can sit by a dot of its own", /** Fails if both names are placed around one overdrawn dot. */ async () => {
+  const { root, charts } = await opened(listing(/** The second group at the first one's cost and score. */ index => (index === 1 ? { cost_per_round: 10, mean_score: 0.5 } : {})));
+  assert.equal(scatter(root, charts).last.series[0].label.show, false, "the dots drop their names");
+  assert.equal(tile(root, "Score against cost").querySelector(".pointLegend").hidden, false, "the list names every group");
+});
+
+test("a connector that would touch another one, end to end along one line, counts as crossing it, so the name goes to the dot's other side", /** Fails if touching or collinear connectors pass the line check. */ async () => {
+  const { root, charts } = await opened();
+  const [series] = scatter(root, charts).last.series;
+  // Clear of every dot: the first name sits right of its dot, its connector along y = 300 from x 506 to 518.
+  const first = series.labelLayout({ dataIndex: 0, rect: { x: 500, y: 294, width: 12, height: 12 }, labelRect: { x: 518, y: 286, width: 50, height: 28 } });
+  assert.equal(first.x, 518);
+  // Right of its own dot, the second name's connector would run along y = 300 from x 494 to 506 and touch the first one's start.
+  const second = series.labelLayout({ dataIndex: 1, rect: { x: 488, y: 294, width: 12, height: 12 }, labelRect: { x: 506, y: 286, width: 10, height: 28 } });
+  assert.ok(second.x + 10 <= 488, `the second name goes left of its dot, not right (${second.x})`);
 });
 
 test("each name's connector line misses every other dot, every name and every other line", /** Fails if the placer's line checks regress, so a connector crosses a dot, a name or another connector. */ async () => {

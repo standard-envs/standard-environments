@@ -96,3 +96,31 @@
   status: unknown
   method: "Dependency-only: f60e14bbcd changes only draw() ordering in landing/src/lib/public-benchmark/analysis-more.ts and its test. Searched main-vm.md for analysis-more, See more, draw and public-benchmark: no match; its landing lines cover the deploy workflow, the landing/** map and the se-landing Worker. Rest not read."
   details: "Named only because landing files map to it."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/landing-analysis-see-more"
+  at: "2026-11-15T07:18:35Z"
+  kind: reread
+  status: pass
+  method: "Reread the See more paragraph against analysis-more.ts (FIGURES, fitted, MEASURES.labels, meets, crosses, namePlacer coincident-dot branch, labelLine) and analysis.ts NAME_CHAR; the rest of the note was not re-read this round."
+  details: "Bar labels now print the first of three, two or one figures, then <1c under a cent, that fits the slot; touching lines count as crossing; two groups at one cost and score fall to the list; labelLine stays, probed as drawn by ECharts 6.1.0."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat/landing-analysis-see-more"
+  at: "2026-11-15T07:19:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: this round changes the See more bar-label printer, the name placer's line checks and coincident-dot rule in landing/src/lib/public-benchmark/analysis-more.ts, exports NAME_CHAR from analysis.ts, and edits landing/DESIGN.md and the custom-benchmarks.md See more paragraph. Searched the three notes for analysis-more, See more, labelLine, shortCost and three figures: no match. Rest not read."
+  details: "Named only through the landing file map or the dependency on custom-benchmarks.md; none describes the See more charts."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/landing-analysis-see-more"
+  at: "2026-11-15T07:19:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: this round changes the See more bar-label printer, the name placer's line checks and coincident-dot rule in landing/src/lib/public-benchmark/analysis-more.ts, exports NAME_CHAR from analysis.ts, and edits landing/DESIGN.md and the custom-benchmarks.md See more paragraph. Searched the three notes for analysis-more, See more, labelLine, shortCost and three figures: no match. Rest not read."
+  details: "Named only through the landing file map or the dependency on custom-benchmarks.md; none describes the See more charts."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat/landing-analysis-see-more"
+  at: "2026-11-15T07:19:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: this round changes the See more bar-label printer, the name placer's line checks and coincident-dot rule in landing/src/lib/public-benchmark/analysis-more.ts, exports NAME_CHAR from analysis.ts, and edits landing/DESIGN.md and the custom-benchmarks.md See more paragraph. Searched the three notes for analysis-more, See more, labelLine, shortCost and three figures: no match. Rest not read."
+  details: "Named only through the landing file map or the dependency on custom-benchmarks.md; none describes the See more charts."

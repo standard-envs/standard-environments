@@ -93,7 +93,7 @@ const NAME_LINE = 13;
 /** The px between the axis and the names. */
 const NAME_GAP = 10;
 /** About how many px one character of a name line (12px) and of its harness line (10.5px) runs, where no canvas measures it. */
-const NAME_CHAR = 7.2;
+export const NAME_CHAR = 7.2;
 /** See `NAME_CHAR`. */
 const META_CHAR = 6.2;
 /** The ring's inner and outer radius, as percentages of its box, as the app's ring has them. */
