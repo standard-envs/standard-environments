@@ -1,0 +1,278 @@
+"""A queued review job becomes one Batch VM carrying a GitHub runner good for that job.
+The route (`routers/review_runners.py`) verifies the delivery; no state is kept."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+import httpx
+
+from ge_core.gcp_batch.client import BatchJobExists, BatchJobRequest
+from ge_core.github_app import API, HEADERS, GithubAppConfig, app_jwt
+
+#: The `runs-on` labels that ask for one of these runners.
+LABELS = frozenset({"self-hosted", "review"})
+#: A runner's name and its Batch job's id, followed by the workflow job's id.
+RUNNER_PREFIX = "review-runner-"
+#: The workflows stop a job at 60 minutes; the VM is deleted five minutes after that.
+MAX_RUN_SECONDS = 65 * 60
+#: Docker's default seccomp, AppArmor and masked paths refuse the user namespaces
+#: Codex's sandbox makes and the `/proc` it mounts; unconfining them adds no capability.
+CONTAINER_OPTIONS = (
+    "--security-opt seccomp=unconfined "
+    "--security-opt apparmor=unconfined "
+    "--security-opt systempaths=unconfined"
+)
+
+
+def signature_matches(secret: str, header: str, body: bytes) -> bool:
+    """Whether `header` (`sha256=<hex>`) is the HMAC-SHA256 of `body` under `secret`."""
+    scheme, _, claimed = header.partition("=")
+    if scheme != "sha256" or not claimed.isascii():
+        return False
+    expected = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, claimed)
+
+
+@dataclass(frozen=True, slots=True)
+class ReviewJob:
+    """One workflow job that asks for a review runner, as a delivery reports it."""
+
+    action: str
+    job_id: int
+    repository: str
+    installation_id: int
+    #: Every `runs-on` label; a per-run one keeps the runner for this job alone.
+    labels: tuple[str, ...]
+    #: The runner GitHub gave the job to; None when it never left the queue.
+    ran_on: str | None = None
+
+    @property
+    def runner(self) -> str:
+        """The runner's name and Batch job id, so a redelivery finds both taken."""
+        return f"{RUNNER_PREFIX}{self.job_id}"
+
+
+def review_job(event: str, body: bytes) -> ReviewJob | None:
+    """The job a `workflow_job` delivery queued or ended on these runners, or None
+    for any other delivery: another event, another action, or other labels."""
+    if event != "workflow_job":
+        return None
+    try:
+        delivery = json.loads(body)
+        job = delivery["workflow_job"]
+        labels = tuple(str(label) for label in job["labels"])
+        if delivery["action"] not in {"queued", "completed"}:
+            return None
+        if not set(labels) >= LABELS:
+            return None
+        return ReviewJob(
+            action=delivery["action"],
+            job_id=int(job["id"]),
+            repository=str(delivery["repository"]["full_name"]),
+            installation_id=int(delivery["installation"]["id"]),
+            labels=labels,
+            ran_on=job.get("runner_name") or None,
+        )
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+class RunnerExists(Exception):
+    """GitHub already holds a runner of this name: the job was launched before."""
+
+
+class Runners(Protocol):
+    """GitHub's side: whether a job still waits, and its one-job runner."""
+
+    async def still_queued(self, job: ReviewJob) -> bool: ...
+
+    async def register(self, job: ReviewJob) -> tuple[int, str]: ...
+
+    async def remove(self, job: ReviewJob, runner_id: int) -> None: ...
+
+    async def remove_unused(self, job: ReviewJob) -> bool: ...
+
+
+class Jobs(Protocol):
+    """Batch's side: a runner's VM, created and deleted by its job's name."""
+
+    async def create_job(self, request: BatchJobRequest) -> Any: ...
+
+    async def delete_job(self, name: str) -> None: ...
+
+
+class GithubRunners:
+    """The runners' own GitHub App, which may administer the repository it is on."""
+
+    def __init__(self, app_id: int, private_key: str, client: httpx.AsyncClient):
+        """One instance serves one delivery; `client` is the caller's to close."""
+        # This App signs in only as itself, so its OAuth client fields stay empty.
+        self._config = GithubAppConfig(
+            app_id=app_id,
+            slug="",
+            private_key=private_key,
+            client_id="",
+            client_secret="",
+        )
+        self._client = client
+        self._token: str | None = None
+
+    async def _headers(self, job: ReviewJob) -> dict[str, str]:
+        """Headers carrying an hour's token for the job's repository alone."""
+        if self._token is None:
+            response = await self._client.post(
+                f"{API}/app/installations/{job.installation_id}/access_tokens",
+                headers={**HEADERS, "Authorization": f"Bearer {app_jwt(self._config)}"},
+                json={
+                    "repositories": [job.repository.partition("/")[2]],
+                    "permissions": {"administration": "write", "actions": "read"},
+                },
+            )
+            response.raise_for_status()
+            self._token = str(response.json()["token"])
+        return {**HEADERS, "Authorization": f"Bearer {self._token}"}
+
+    async def still_queued(self, job: ReviewJob) -> bool:
+        """Whether GitHub still has the job waiting, so a late delivery starts none."""
+        response = await self._client.get(
+            f"{API}/repos/{job.repository}/actions/jobs/{job.job_id}",
+            headers=await self._headers(job),
+        )
+        response.raise_for_status()
+        return bool(response.json()["status"] == "queued")
+
+    async def register(self, job: ReviewJob) -> tuple[int, str]:
+        """The new runner's id and its just-in-time configuration, good for one job."""
+        response = await self._client.post(
+            f"{API}/repos/{job.repository}/actions/runners/generate-jitconfig",
+            headers=await self._headers(job),
+            json={
+                "name": job.runner,
+                # A repository's runners all sit in its one default group.
+                "runner_group_id": 1,
+                "labels": list(job.labels),
+            },
+        )
+        if response.status_code == httpx.codes.CONFLICT:
+            raise RunnerExists(job.runner)
+        response.raise_for_status()
+        registered = response.json()
+        return int(registered["runner"]["id"]), str(registered["encoded_jit_config"])
+
+    async def remove(self, job: ReviewJob, runner_id: int) -> None:
+        """Remove a runner whose VM never started."""
+        response = await self._client.delete(
+            f"{API}/repos/{job.repository}/actions/runners/{runner_id}",
+            headers=await self._headers(job),
+        )
+        response.raise_for_status()
+
+    async def remove_unused(self, job: ReviewJob) -> bool:
+        """Remove the job's runner if GitHub still lists it; False when GitHub
+        refuses because the runner is busy with a job."""
+        listed = await self._client.get(
+            f"{API}/repos/{job.repository}/actions/runners",
+            headers=await self._headers(job),
+            params={"name": job.runner, "per_page": 100},
+        )
+        listed.raise_for_status()
+        for runner in listed.json()["runners"]:
+            if runner["name"] != job.runner:
+                continue
+            response = await self._client.delete(
+                f"{API}/repos/{job.repository}/actions/runners/{runner['id']}",
+                headers=await self._headers(job),
+            )
+            if response.status_code == httpx.codes.UNPROCESSABLE_ENTITY:
+                return False
+            response.raise_for_status()
+        return True
+
+
+@dataclass(frozen=True, slots=True)
+class RunnerShape:
+    """Where a runner's VM starts and what it runs, from settings."""
+
+    image: str
+    service_account: str
+    machine_type: str
+    project: str
+    region: str
+    boot_image: str
+    boot_disk_gb: int
+    network: str | None
+    subnetwork: str | None
+    external_ip: bool
+
+    def job_name(self, runner: str) -> str:
+        """The Batch job that runs the runner named `runner`."""
+        return f"projects/{self.project}/locations/{self.region}/jobs/{runner}"
+
+    def request(self, job: ReviewJob, jit_config: str) -> BatchJobRequest:
+        """The Batch job that runs `job`'s runner: bridged, with no host path bound."""
+        return BatchJobRequest(
+            job_id=job.runner,
+            image=self.image,
+            args=[],
+            secret_env={},
+            # Registers this one runner; the image's entrypoint unsets it for the job.
+            plain_env={"RUNNER_JIT_CONFIG": jit_config},
+            boot_image=self.boot_image,
+            boot_disk_gb=self.boot_disk_gb,
+            # A preemption would cut a review short.
+            provisioning_model="STANDARD",
+            service_account=self.service_account,
+            machine_type=self.machine_type,
+            max_run_seconds=MAX_RUN_SECONDS,
+            labels={"ge-purpose": "review-runner"},
+            region=self.region,
+            network=self.network,
+            subnetwork=self.subnetwork,
+            external_ip=self.external_ip,
+            container_options=CONTAINER_OPTIONS,
+            container_volumes=(),
+        )
+
+
+async def launch(
+    job: ReviewJob, runners: Runners, jobs: Jobs, shape: RunnerShape
+) -> bool:
+    """Register `job`'s runner and start its VM; False when the job no longer waits
+    or an earlier delivery already started it."""
+    if not await runners.still_queued(job):
+        return False
+    try:
+        runner_id, jit_config = await runners.register(job)
+    except RunnerExists:
+        return False
+    try:
+        await jobs.create_job(shape.request(job, jit_config))
+    except BatchJobExists:
+        # A VM of this name is still being deleted; this runner would never start.
+        await runners.remove(job, runner_id)
+        return False
+    except Exception:
+        await runners.remove(job, runner_id)
+        raise
+    return True
+
+
+async def retire(
+    job: ReviewJob, runners: Runners, jobs: Jobs, shape: RunnerShape
+) -> None:
+    """After `job` ends, delete the VM of the runner that ran it; for a job cancelled
+    in the queue, remove its unused runner first and delete that VM."""
+    if job.ran_on is None:
+        if not await runners.remove_unused(job):
+            return
+        runner = job.runner
+    elif job.ran_on.startswith(RUNNER_PREFIX):
+        runner = job.ran_on
+    else:
+        return
+    await jobs.delete_job(shape.job_name(runner))

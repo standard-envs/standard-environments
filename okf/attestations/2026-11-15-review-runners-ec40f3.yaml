@@ -1,0 +1,53 @@
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runners"
+  at: "2026-11-15T16:54:17Z"
+  kind: reread
+  status: pass
+  method: "New note. Read every section against services/review_runners.py, routers/review_runners.py, the web relay route, images/review-runner/Dockerfile and entrypoint.sh, review_runners.tf and BatchJobRequest in gcp_batch/client.py; the answers table against test_review_runners.py (37 passing). The image section against a local amd64 build and its smoke run. The four GitHub behaviors under 'Not yet proven' were not checked against GitHub."
+  details: "New: how a queued review job gets its own one-job runner on a Batch VM, the per-run label that binds them, the route's answers, the image, the VM's account, the settings and the steps to turn it on."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/review-runners"
+  at: "2026-11-15T16:54:24Z"
+  kind: reread
+  status: pass
+  method: "Read the new Review runner account section against infra/control-plane/dev/review_runners.tf, outputs.tf, tests/review_runners.tftest.hcl (2 runs pass on Terraform 1.16.4), test_review_runner_access.py and the include_router line in main.py. The rest of the note was not re-read."
+  details: "Adds the ge-review-runner account, its three grants, the worker's serviceAccountUser grant, the output that names it and the route main.py mounts."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/review-runners"
+  at: "2026-11-15T16:54:26Z"
+  kind: reread
+  status: pass
+  method: "Read the new TM-37 row and the Review runners webhook bullet against services/review_runners.py (CONTAINER_OPTIONS, RunnerShape.request, launch), the METADATA_GUARD runnable and the two new BatchJobRequest fields in gcp_batch/client.py, review_runners.tf, web/src/proxy.ts and the relay route; the empty capability set and refused-by-default user namespaces against a local run of the image. The rest of the note was not re-read."
+  details: "Adds TM-37 (pull-request code on a VM in our project, the runners' App key in the API's environment, forged deliveries) and the third signed, sessionless route to the hosting surfaces."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/review-runners"
+  at: "2026-11-15T16:54:27Z"
+  kind: reread
+  status: pass
+  method: "Read the new sentence about the GE_API_REVIEW_RUNNERS_ rows against infra/main-vm/env.example and the route's 404 branch in routers/review_runners.py. The rest of the note was not re-read."
+  details: "Names the five review-runner settings in the control-plane env and what an unset one does."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/review-runners"
+  at: "2026-11-15T16:54:29Z"
+  kind: reread
+  status: pass
+  method: "Read the new Review runners relay section against web/src/app/api/github/review-runners/route.ts, its test, the matcher and its test in web/src/proxy.ts and proxy.test.ts (59 passing), and the validator change in services/api/src/ge_api/settings.py. The rest of the note was not re-read."
+  details: "Adds the third matcher exemption and what the relay forwards."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/review-runners"
+  at: "2026-11-15T16:54:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because packages/ge-core/tests/test_gcp_batch_runner.py, which it lists, gained one test and because security-threat-model.md changed. Searched it for container_options, container_volumes, docker.sock, network host, BatchJobRequest and review runner and found only the test file's path in a list. Not read otherwise."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/review-runners"
+  at: "2026-11-15T16:54:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/proxy.test.ts, which it covers, gained one matcher case for /api/github/review-runners. Searched it for matcher, proxy.test and review-runners and found only the covers row. Not read otherwise."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/review-runners"
+  at: "2026-11-15T16:54:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because gcp-control-plane.md, which it depends on, gained a section about the review runner account. Searched it for review runner, ge-review-runner and review_runners and found none. Not read otherwise."

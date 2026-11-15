@@ -1047,6 +1047,36 @@ def test_google_batch_job_mounts_socket_and_work_at_identical_paths() -> None:
     assert list(policy_rule.action_condition.exit_codes) == [PREEMPTION_EXIT_CODE]
 
 
+def test_a_request_can_run_its_container_bridged_and_without_the_docker_socket() -> (
+    None
+):
+    """A job that runs code nobody reviewed names its own options and binds nothing,
+    so the metadata guard covers it and the host's Docker daemon stays out of reach."""
+    from ge_core.gcp_batch.client import GoogleBatchClient
+
+    client = GoogleBatchClient.__new__(GoogleBatchClient)
+    request = BatchJobRequest(
+        job_id="review-runner-1",
+        image="host/ge/review-runner@sha256:" + "a" * 64,
+        args=[],
+        secret_env={},
+        plain_env={},
+        boot_image="projects/proj/global/images/family/f",
+        boot_disk_gb=50,
+        provisioning_model="STANDARD",
+        service_account="sa@p.iam.gserviceaccount.com",
+        machine_type="e2-medium",
+        max_run_seconds=60,
+        labels={},
+        region=REGION,
+        container_options="--security-opt seccomp=unconfined",
+        container_volumes=(),
+    )
+    *_, runner = client._build(request).task_groups[0].task_spec.runnables
+    assert runner.container.options == "--security-opt seccomp=unconfined"
+    assert list(runner.container.volumes) == []
+
+
 def _bound_request(**overrides: object) -> BatchJobRequest:
     request = BatchJobRequest(
         job_id="ge-x-agent",

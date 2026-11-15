@@ -172,6 +172,10 @@ class BatchJobRequest:
     entrypoint: str | None = None
     #: Pub/Sub topic that receives this job's state changes; None sends none.
     notification_topic: str | None = None
+    #: `docker run` options; the default host network keeps the VM's token (454).
+    container_options: str = "--network host"
+    #: Host paths bound into the container; None binds the Docker socket and `/work`.
+    container_volumes: Sequence[str] | None = None
 
 
 #: Batch's task exit code when the Spot VM was preempted.
@@ -328,9 +332,11 @@ class GoogleBatchClient:
             volumes=[
                 "/var/run/docker.sock:/var/run/docker.sock",
                 f"{WORK_DIR}:{WORK_DIR}",
-            ],
+            ]
+            if request.container_volumes is None
+            else list(request.container_volumes),
             # 454: the host network is outside DOCKER-USER; the runner keeps the token.
-            options="--network host",
+            options=request.container_options,
         )
         refresh = batch_v1.Runnable(
             script=batch_v1.Runnable.Script(text=HOST_CA_REFRESH)
