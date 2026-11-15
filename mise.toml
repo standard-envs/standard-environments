@@ -18,16 +18,19 @@ locked = true
 terraform = "1.16.4"
 "aqua:GoogleCloudPlatform/cloud-sql-proxy" = "2.25.0"
 
+# Review (pre-push), shown invalid: `exec "$@"` holds whether mise passes the arguments
+# as positional parameters or appends them to the last line, and the tests that run the
+# real mise fail if a release does neither.
 [tasks."pre-push"]
 description = "The pre-push gate; .githooks/pre-push hands every push to it, never run by hand"
-# uv's Python for `.python-version` leads PATH, so the gate's `python3` is never the shell's.
-# The hook passes its own path and git's arguments; git's ref list stays on stdin for it.
+# Hands the hook, which the arguments name, the interpreter uv gives `.python-version`;
+# PATH is untouched and git's ref list stays on stdin for the hook.
 run = """
 set -eu
-python_bin=$(uv run --quiet --no-project python -c \
-  'import os, sys; print(os.path.dirname(os.path.realpath(sys.executable)))' </dev/null)
+python=$(uv run --quiet --no-project python -c \
+  'import os, sys; print(os.path.realpath(sys.executable))' </dev/null)
 cd "$GE_PRE_PUSH_ROOT"
-GE_PRE_PUSH_TASK=1 PATH="$python_bin:$PATH" exec "$@"
+GE_PRE_PUSH_PYTHON="$python" exec "$@"
 """
 
 [tasks.dev]

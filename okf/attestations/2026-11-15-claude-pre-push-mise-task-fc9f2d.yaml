@@ -4,7 +4,7 @@
   kind: reread
   status: pass
   method: "Read the receipt and hook paragraphs (from 'The Codex runner refuses' to 'retain their existing review exemptions') and the '--no-verify' paragraph against .githooks/pre-push as changed here; the polling check and Codex watcher sections were not read."
-  details: "Added one paragraph: the hook hands each push to the pre-push mise task, which puts uv's Python first on PATH, trusts its own checkout's mise.toml for that command and refuses a push without mise."
+  details: "Added one paragraph: the hook hands each push to the pre-push mise task, which finds uv's Python and runs the hook's checks with it, trusts its own checkout's mise.toml for that command and refuses a push without mise."
 - note: "okf/runbooks/pants-pilot.md"
   by: "claude/pre-push-mise-task"
   at: "2026-11-15T16:05:58Z"

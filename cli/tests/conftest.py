@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sys
+
 import pytest
 
 
@@ -15,6 +17,8 @@ def _private_login_folder(tmp_path, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _gate_without_mise(monkeypatch):
-    """Run a copied pre-push hook's gate directly, as the `pre-push` mise task does: a
+    """Give a copied pre-push hook its interpreter, as the `pre-push` mise task does: a
     synthetic repository has no mise.toml to hand the push to."""
-    monkeypatch.setenv("GE_PRE_PUSH_TASK", "1")
+    # Review (pre-push), shown invalid: the hook suites skip the hand-off on purpose, as
+    # they fake `uv`; `test_pre_push_mise_task.py` runs it with the real hook and mise.
+    monkeypatch.setenv("GE_PRE_PUSH_PYTHON", sys.executable)
