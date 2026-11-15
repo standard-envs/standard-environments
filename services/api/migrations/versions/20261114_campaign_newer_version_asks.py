@@ -4,7 +4,7 @@ moves. Revision ID: e9cb8dc66a24."""
 from alembic import op
 
 revision = "e9cb8dc66a24"
-down_revision = "fcc1fa9bc54b"
+down_revision = "98f3beea7e7a"
 branch_labels = None
 depends_on = None
 
