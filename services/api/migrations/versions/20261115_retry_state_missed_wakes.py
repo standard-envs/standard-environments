@@ -1,12 +1,12 @@
 """Retry state's triggers, rebuilt from this registry in place of `f0d2dd002eee`'s.
 
-Revises: f0d2dd002eee
+Revises: fcc1fa9bc54b
 """
 
 from alembic import op
 
 revision = "98f3beea7e7a"
-down_revision = "f0d2dd002eee"
+down_revision = "fcc1fa9bc54b"
 branch_labels = None
 depends_on = None
 
