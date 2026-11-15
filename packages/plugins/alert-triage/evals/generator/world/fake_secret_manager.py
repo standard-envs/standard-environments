@@ -7,9 +7,9 @@ import binascii
 import re
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 from exchange import Answer, Call, Log, google_refusal, stamp
 
@@ -17,9 +17,27 @@ ACCESS = re.compile(r"/v1/projects/([^/]+)/secrets/([^/:]+)/versions/latest:acce
 ADD = re.compile(r"/v1/projects/([^/]+)/secrets/([^/:]+):addVersion")
 
 
+#: The scope a Google access token needs to reach Secret Manager.
+SCOPE = "https://www.googleapis.com/auth/cloud-platform"
+
+
+class Held(Protocol):
+    """Who holds an access token and with which scopes, as the sign-in fake's `holder` answers."""
+
+    @property
+    def account(self) -> str:
+        """The account the token was issued to."""
+        ...
+
+    @property
+    def scopes(self) -> tuple[str, ...]:
+        """The scopes the token carries."""
+        ...
+
+
 @dataclass(frozen=True)
 class Account:
-    """Who a Google access token is, and the secret names it may read and add versions to."""
+    """A Google account, and the secret names it may read and add versions to."""
 
     name: str
     reads: frozenset[str] = frozenset()
@@ -38,13 +56,19 @@ class SecretManager:
         *,
         project: str,
         secrets: Mapping[str, str],
-        accounts: Mapping[str, Account],
+        holder: Callable[[str], Held | None],
+        accounts: Iterable[Account],
         clock: Callable[[], float] = time.time,
     ) -> None:
-        """Hold the project's secrets at one version each and the accounts by their token."""
+        """Hold the project's secrets at one version each, the accounts by name and who holds a token."""
         self._log = log
         self._project = project
-        self._accounts = dict(accounts)
+        self._holder = holder
+        self._accounts: dict[str, Account] = {}
+        for account in accounts:
+            if account.name in self._accounts:
+                raise ValueError(f"two rows for the account {account.name}")
+            self._accounts[account.name] = account
         self._clock = clock
         self._versions: dict[str, list[str]] = {name: [value] for name, value in secrets.items()}
         self._lock = threading.Lock()
@@ -57,7 +81,11 @@ class SecretManager:
     def answer(self, call: Call) -> Answer:
         """Answer one request, one at a time; the log names the secret and the account, never a value."""
         scheme, _, bearer = call.headers.get("authorization", "").partition(" ")
-        account = self._accounts.get(bearer) if scheme == "Bearer" else None
+        held = self._holder(bearer) if scheme == "Bearer" else None
+        # Review (headless, 2026-11-15), not changed: an account the scenario does not list is 403, as Google
+        # answers a signed-in caller with no grant. The log names the account, so a misspelt one shows there.
+        account = self._accounts.get(held.account, Account(held.account)) if held is not None else None
+        scoped = held is not None and SCOPE in held.scopes
         adding = call.method == "POST"
         found = (ADD if adding else ACCESS).fullmatch(call.path) if call.method in ("GET", "POST") else None
         with self._lock:
@@ -71,7 +99,10 @@ class SecretManager:
                 entry = {"method": "unknown", "verb": call.method, "path": call.path}
             else:
                 project, name = found[1], found[2]
-                answer = self._carry_out(call, account, project=project, name=name, adding=adding)
+                if account is not None and not scoped:
+                    answer = google_refusal(403, "PERMISSION_DENIED", "Request had insufficient authentication scopes.")
+                else:
+                    answer = self._carry_out(call, account, project=project, name=name, adding=adding)
                 entry = {"method": "addVersion" if adding else "access", "secret": name}
                 if answer.status == 200:
                     entry["version"] = len(self._versions[name])
