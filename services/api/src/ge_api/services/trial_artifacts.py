@@ -599,6 +599,9 @@ async def resolve_trial_artifacts(
         return resolved
     try:
         scrubber = await run_scrubber(session, secrets, job_id)
+        # Review (PR 1899), shown invalid: a local tree keeps the session, as on `main`,
+        # where `open_job_trial` releases it only before object I/O. No production lane
+        # keeps a trial on this host (`okf/architectures/lane-contract.md`).
         if scrubber is not None and resolved.tree is not None:
             # The locate released the connection before object I/O; the scrubber's
             # queries took one again, and the stored tree's reads come next.
