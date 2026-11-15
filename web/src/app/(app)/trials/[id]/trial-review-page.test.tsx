@@ -54,11 +54,12 @@ function renderPage(trialId: string, transcript?: Transcript, detail: Record<str
   // The page's other reads (verifier, traces, grading retry) are not this test's subject.
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 404 })));
   const queries = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-  return render(
+  const page = render(
     <QueryClientProvider client={queries}>
       <TrialReview trialId={trialId} />
     </QueryClientProvider>,
   );
+  return { ...page, queries };
 }
 
 it("mounts SE analyze on an API trial's page, beside Harbor's controls", async () => {
@@ -169,7 +170,7 @@ it("anchors the transcript pane, the grades pane and the SE analyze control for 
 });
 
 it("leaves the SE analyze anchor empty, so the docs treat it as hidden, while the reader has no control", /** An empty anchor hides itself, so a reveal shows its notice instead of focusing nothing. */ async () => {
-  renderPage(TRIAL, undefined, {}, "off");
+  const { queries } = renderPage(TRIAL, undefined, {}, "off");
 
   const anchor = await waitFor(() => {
     const node = document.querySelector('[data-docs-target="trial-analyze"]');
@@ -177,6 +178,8 @@ it("leaves the SE analyze anchor empty, so the docs treat it as hidden, while th
     return node as HTMLElement;
   });
   await waitFor(() => expect(analysesApi.fetchAnalysisLaunchOptions).toHaveBeenCalled());
+  // The anchor is empty while the launch options load too, so wait until they have settled.
+  await waitFor(() => expect(queries.isFetching()).toBe(0));
 
   expect(anchor).toBeEmptyDOMElement();
   expect(anchor).toHaveClass("empty:hidden");

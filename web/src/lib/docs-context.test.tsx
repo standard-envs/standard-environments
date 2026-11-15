@@ -842,13 +842,7 @@ it("prefers the task section matching ?view= or intersecting the scroll viewport
 });
 
 it("connects seeded guide targets to registered DOCS_TARGETS and reveals real TaskPageSection anchors", /** Verify seed bindings match DOCS_TARGETS and focus rendered TaskPageSection targets. */ async () => {
-  const seedRoot = resolve(process.cwd(), "../services/api/src/ge_api");
-  const paths = JSON.parse(readFileSync(resolve(seedRoot, "docs_seed.json"), "utf8")) as string[];
-  const seed = paths.map(/** Load each per-guide seed file from the manifest. */ (entry) => JSON.parse(readFileSync(resolve(seedRoot, entry), "utf8")) as {
-    slug: string;
-    blocks: Array<{ id: string; type: string }>;
-    targets?: Array<{ key: string; block_id: string | null }>;
-  });
+  const seed = seededGuides();
   const registeredKeys = new Set<string>(DOCS_TARGETS.map(/** Extract each registered target key. */ (target) => target.key));
   const seededSlugs = new Set<string>(seed.map(/** Extract each seeded guide slug. */ (guide) => guide.slug));
   for (const target of DOCS_TARGETS) {
