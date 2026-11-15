@@ -11,6 +11,8 @@ from typing import Any
 
 Entry = dict[str, Any]
 Test = Callable[[Entry], bool]
+#: A field path and the operator before a list of values.
+Field = tuple[list[str], str]
 
 #: White space and comments, which run from two dashes to the end of their line.
 SPACE = re.compile(r"(?:\s+|--[^\n]*)*")
@@ -133,7 +135,7 @@ def _compare(path: list[str], operator: str, value: str, bare: bool = False) -> 
         if operator == ":":
             return _has(held, value)
         if isinstance(held, list):  # Logging compares each member and takes any that passes
-            return any(one(member) for member in held if not isinstance(member, dict | list))
+            return any(found(member) for member in held if not isinstance(member, dict))
         return False if isinstance(held, dict) else one(held)
 
     def one(held: Any) -> bool:
@@ -234,31 +236,35 @@ class _Reader:
         self.at = found.end()
         return found[1]
 
-    def every(self) -> Test:
-        """Groups joined by `AND`, or by nothing at all; `AND` binds last, as Logging ranks it."""
-        tests = [self.either()]
+    def every(self, field: Field | None = None) -> Test:
+        """Groups joined by `AND`, or by nothing at all; `AND` binds last, as Logging ranks it.
+        With a `field`, what is read is a list of values for that field and operator."""
+        tests = [self.either(field)]
         while True:
             if self.word("AND"):
-                tests.append(self.either())
+                tests.append(self.either(field))
                 continue
             self.skip()
             if self.at == len(self.text) or self.text[self.at] == ")":
                 break
-            tests.append(self.either())
+            tests.append(self.either(field))
         return lambda entry: all(test(entry) for test in tests)
 
-    def either(self) -> Test:
+    def either(self, field: Field | None = None) -> Test:
         """Terms joined by `OR`, which binds before `AND` and after `NOT`."""
-        tests = [self.term()]
+        tests = [self.term(field)]
         while self.word("OR"):
-            tests.append(self.term())
+            tests.append(self.term(field))
         return lambda entry: any(test(entry) for test in tests)
 
-    def term(self) -> Test:
-        """A negation, a group in brackets, a comparison, or text searched for in the whole entry."""
-        if self.word("NOT") or self.literal("-"):
-            inner = self.term()
+    def term(self, field: Field | None = None) -> Test:
+        """A negation, a group in brackets, a comparison, or text searched for in the whole entry.
+        With a `field` it is one value or bracketed list for it, where a `-` belongs to a number."""
+        if self.word("NOT") or (field is None and self.literal("-")):
+            inner = self.term(field)
             return lambda entry: not inner(entry)
+        if field is not None:
+            return self.right_side(*field)
         if self.literal("("):
             inner = self.every()
             if not self.literal(")"):
@@ -291,22 +297,20 @@ class _Reader:
         return bare[0]
 
     def right_side(self, path: list[str], operator: str) -> Test:
-        """One value, or values and bracketed lists of them joined by `OR`, `AND` or nothing, each on the same field.
+        """One value, or a bracketed list read by the filter's own grammar with each value on the same field.
         Values side by side are joined by `AND`, as in Logging's own `textPayload:(unicorn phoenix)`."""
         if not self.literal("("):
             return self.comparison(path, operator, self.value())
-        tests, joins = [self.right_side(path, operator)], set()
-        while not self.literal(")"):
-            joins.add(self.word("OR", "AND") or "AND")
-            tests.append(self.right_side(path, operator))
-        if len(joins) > 1:
+        inner = self.every((path, operator))
+        if not self.literal(")"):
             raise self.fail()
-        gather = all if joins == {"AND"} else any
-        return lambda entry: gather(test(entry) for test in tests)
+        return inner
 
     def comparison(self, path: list[str], operator: str, value: str) -> Test:
-        """A comparison of the value just read, refused when its regular expression is unquoted or does not compile."""
-        if operator in ("=~", "!~") and not self.quoted:  # Logging wants the pattern in double quotes
+        """A comparison of the value just read, refused when a regular expression or an asterisk stands unquoted
+        or the expression does not compile."""
+        starred = "*" in value and (operator, value) != (":", "*")  # `:*` alone asks for presence
+        if not self.quoted and (operator in ("=~", "!~") or starred):  # Logging wants these in double quotes
             raise Unparseable(f"Unparseable filter: syntax error at line 1, token '{value}'")
         try:
             return _compare(path, operator, value, bare=not self.quoted)
