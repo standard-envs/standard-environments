@@ -790,6 +790,38 @@ async def test_a_listing_on_an_older_shape_is_asked_once_and_gains_the_new_field
     assert await _refresh(session, listing) == 0
 
 
+async def test_a_listing_on_an_older_shape_mid_run_keeps_its_held_analysis(
+    session, users, monkeypatch
+):
+    """Mid-run, an older-shape listing's pass holds its analysis and records no shape,
+    so each start-up asks it again until the run's end rebuilds the part."""
+    listing, benchmark, tasks = await _labelled(session)
+    await _pass(session, listing, benchmark)
+    built, kept = await _parts(session, listing), listing.source_digests[ANALYSIS]
+    await _going_run(session, benchmark, tasks[0])
+    await session.execute(
+        sa.update(TaskTaxonomyAssignment)
+        .where(
+            TaskTaxonomyAssignment.task_id == tasks[0].task_id,
+            TaskTaxonomyAssignment.axis == "domain",
+        )
+        .values(term_key=DOMAINS[3])
+    )
+    listing.source_digests = {
+        part: source
+        for part, source in listing.source_digests.items()
+        if part != public_benchmarks.SHAPE
+    }
+    await session.flush()
+    await _pass(session, listing, benchmark)
+    held = await _parts(session, listing)
+    assert (held[ANALYSIS], listing.source_digests[ANALYSIS]) == (built[ANALYSIS], kept)
+    assert public_benchmarks.SHAPE not in listing.source_digests
+    assert await _startup(session, monkeypatch) == {
+        ("benchmark", benchmark.benchmark_id)
+    }
+
+
 async def test_a_listing_on_the_current_shape_is_never_asked(
     session, users, monkeypatch
 ):

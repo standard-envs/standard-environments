@@ -40,3 +40,31 @@
   status: unknown
   method: "Dependency-only: Named only as a dependency of analyze-board.md. Searched for source_digests, public_benchmark, ask_unsourced, public listing, start-up step and backfill_board_sections: the one hit is a public_benchmark mention in the campaign read rule, unrelated to the listing's start-up ask. Body not otherwise read."
   details: "No change: the note does not describe the public listing's start-up ask."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/public-round-token-split"
+  at: "2026-11-15T03:43:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start-up ask passage after the review fix against refresh_listing (moved, held, the shape recorded only when not moved-and-held) and ask_unsourced_listings; other sections not re-read."
+  details: "A moved shape no longer lifts the analysis hold: a held part waits for the run's end, and its listing is asked again at each start-up until then."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/public-round-token-split"
+  at: "2026-11-15T03:45:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start-up step passage against the updated backfill_board_sections docstring and ask_unsourced_listings after the review fix; the rest of the note was not re-read."
+  details: "No further change: the passage already names the older-shape ask; the hold rule lives in custom-benchmarks.md."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat/public-round-token-split"
+  at: "2026-11-15T03:45:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named as dependencies of analyze_stats.py (a docstring line) and custom-benchmarks.md. zero-display-sync.md: searched for backfill_board_sections, ask_unsourced, start-up, source_digests and public listing; its one hit (line 197) says the leaderboard part follows a default-effort rebuild, still true. benchmark-builder.md: searched for the same terms plus shape and listing; no hit about the public listing. Bodies were not otherwise read."
+  details: "No change needed in either note."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat/public-round-token-split"
+  at: "2026-11-15T03:45:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named as dependencies of analyze_stats.py (a docstring line) and custom-benchmarks.md. zero-display-sync.md: searched for backfill_board_sections, ask_unsourced, start-up, source_digests and public listing; its one hit (line 197) says the leaderboard part follows a default-effort rebuild, still true. benchmark-builder.md: searched for the same terms plus shape and listing; no hit about the public listing. Bodies were not otherwise read."
+  details: "No change needed in either note."

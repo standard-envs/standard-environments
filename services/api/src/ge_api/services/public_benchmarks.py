@@ -141,19 +141,20 @@ def _digest(value: Any) -> str:
 def _bare(schema: Any) -> Any:
     """A JSON schema without the titles and descriptions pydantic copies from names
     and docstrings, so only a field or type change moves the shape."""
-    if isinstance(schema, list):
-        return [_bare(item) for item in schema]
     if not isinstance(schema, dict):
         return schema
-    return {
-        key: (
-            {name: _bare(value) for name, value in schema[key].items()}
-            if key in ("properties", "$defs")
-            else _bare(schema[key])
-        )
-        for key in schema
-        if key not in ("title", "description")
-    }
+    bare: dict[str, Any] = {}
+    for key, value in schema.items():
+        if key in ("title", "description"):
+            continue
+        if key in ("properties", "$defs"):
+            value = {name: _bare(item) for name, item in value.items()}
+        elif key in ("anyOf", "allOf", "oneOf", "prefixItems"):
+            value = [_bare(item) for item in value]
+        elif key in ("items", "additionalProperties"):
+            value = _bare(value)
+        bare[key] = value
+    return bare
 
 
 #: The `source_digests` key holding the shape of the `SOURCED` parts a pass built.
@@ -770,17 +771,15 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
     # it once; a listing with no part yet builds from the scores so far, then holds.
     # A held part keeps its own `models`, which can differ from the live leaderboard's
     # rows; `means` index those `models`, never leaderboard rows.
-    # A part stored under an older shape lacks the new fields, so it is rebuilt as one
-    # with no part yet would be: from the scores so far, whatever runs.
+    # A part stored under an older shape lacks the new fields, so it is rebuilt; a held
+    # analysis still waits for the run's end, and the shape is recorded only after it.
     moved = listing.source_digests.get(SHAPE) != _SHAPE_DIGEST
-    held = (
-        not moved
-        and kept not in (None, wanted, absent)
-        and await run_going_on(session, families, counted_trials(STRANGER))
+    held = kept not in (None, wanted, absent) and await run_going_on(
+        session, families, counted_trials(STRANGER)
     )
     stale = {
         LEADERBOARD: moved or sources.get(LEADERBOARD) != source,
-        ANALYSIS: moved or (kept not in (wanted, absent) and not held),
+        ANALYSIS: (moved or kept not in (wanted, absent)) and not held,
     }
     items = await _stranger_items(session, listing) if any(stale.values()) else []
     if stale[LEADERBOARD]:
@@ -810,7 +809,13 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
     written = await _store(
         session, listing.listing_id, documents, set(stored) - named, stored
     )
-    listing.source_digests = {**_remembered(sources, named), SHAPE: _SHAPE_DIGEST}
+    digests = _remembered(sources, named)
+    # Review finding (`_remembered` drops the shape) does not hold: the shape is read
+    # off the listing above and set here. An older instance mid-deploy runs code this
+    # cannot change; its pass drops the key, costing one more pass that records it.
+    if not (moved and held):
+        digests[SHAPE] = _SHAPE_DIGEST
+    listing.source_digests = digests
     listing.refreshed_at = datetime.now(UTC)
     await session.flush()
     return written

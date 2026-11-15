@@ -115,11 +115,20 @@ async def _refresh(session, listing) -> int:
 
 
 def test_the_public_shape_digest_is_pinned():
-    """A change asks every listing one pass at the next deployment, so update this hash
-    only with a deliberate change to the leaderboard or analysis models."""
+    """Moves with the leaderboard or analysis models or pydantic's schema output, and
+    each move asks every listing one pass at deployment: update it only on purpose."""
     assert public_benchmarks._SHAPE_DIGEST == (
         "d3599dba1ce96e2172c7f802069355c7a71b9351a7cb7157a29c0ae3ad216308"
     )
+
+
+def test_the_shape_strips_metadata_but_keeps_value_data():
+    """Titles and descriptions go, a field named `title` stays, and so does a default
+    whose own keys happen to be named like them."""
+    field = {"title": "Title", "type": "string", "default": {"title": "x"}}
+    assert public_benchmarks._bare(
+        {"title": "Row", "properties": {"title": field}}
+    ) == {"properties": {"title": {"type": "string", "default": {"title": "x"}}}}
 
 
 async def test_a_listing_stores_every_column_the_page_shows(session, users):

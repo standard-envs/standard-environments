@@ -419,9 +419,9 @@ marking no board, of each listing missing the digest of a part `SOURCED` names (
 pass that commits keeps each one's digest or `none:` marker (`ask_unsourced_listings`). The same step asks a pass of
 each listing whose `shape` digest is missing or differs from `_SHAPE_DIGEST`, the hash of the `PublicLeaderboard` and
 `PublicAnalysis` JSON schemas with their titles and descriptions removed, so a field or type change moves it and a
-docstring edit does not. That pass rebuilds both parts whatever their source digests say, the `analysis` part from the
-scores so far even while a run is going, as a listing's first build is, and every pass that commits records the
-current shape. The `tasks` and `runs` parts are not covered: a field added to `PublicTaskChunk` asks no pass at
+docstring edit does not. That pass rebuilds both parts whatever their source digests say, except that a held
+`analysis` part keeps its hold while a run is going. A pass records the current shape only when no part was held under
+an older one, so such a listing is asked again at each start-up until the run's end rebuilds its `analysis` part. The `tasks` and `runs` parts are not covered: a field added to `PublicTaskChunk` asks no pass at
 start-up and lands on a listing's next pass for any reason, since every pass rebuilds the `tasks` parts, and one added
 to `PublicRunChunk` lands only when that chunk's fingerprint moves. With no run going, the pass that rewrites the `leaderboard` part rewrites this one too. This
 delays a result a signed-out visitor expects, on every lane alike: while any such run on a member's family is going, the
