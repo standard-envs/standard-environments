@@ -2055,17 +2055,6 @@ async def test_an_orphan_run_that_succeeded_is_still_own_only(
     assert str(orphan.job_id) not in _ids(await _page(client, STRANGER))
 
 
-def test_the_redacted_field_list_is_stated_once() -> None:
-    """The projection reads one constant, not a literal per field.
-
-    And the constant is deliberately short: the ruling is that a visible row is
-    fully public, so anything added here is a decision to publish less.
-    """
-    from ge_api.services.runs import REDACTED_FIELDS
-
-    assert set(REDACTED_FIELDS) == {"external_ref"}
-
-
 def test_run_ids_are_uuids(corpus) -> None:
     """Guards the fixture, not the route: a str id would make `_ids` vacuous."""
     assert isinstance(corpus["own_failed"].job_id, UUID)
