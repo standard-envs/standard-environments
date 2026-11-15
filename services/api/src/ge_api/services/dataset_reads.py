@@ -27,6 +27,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -371,20 +372,26 @@ async def list_publication_tasks(
     )
 
 
-def dataset_run_filter(dataset_id: UUID) -> sa.ColumnElement[bool]:
-    """`dataset_id=` for runs, as a predicate over the run's `tasks` row: any version
-    of a member task, or its returned forks, up to the version the publication pins."""
+def run_datasets(task_id: Any) -> sa.Select[tuple[UUID]]:
+    """The publications a run of *task_id* counts toward: any version of a member task,
+    or its returned forks, up to the version the publication pins."""
     ran = run_family("ran")
     pinned = sa.orm.aliased(Task)
+    return sa.select(CanonicalDatasetTask.dataset_id).where(
+        CanonicalDatasetTask.task_id == pinned.task_id,
+        ran.c.task_id == task_id,
+        pinned_version_of(ran.c, pinned),
+    )
+
+
+def dataset_run_filter(dataset_id: UUID) -> sa.ColumnElement[bool]:
+    """`dataset_id=` for runs, as a predicate over the run's `tasks` row: *dataset_id*
+    is one of `run_datasets`."""
     return (
-        sa.exists()
-        .where(
-            CanonicalDatasetTask.dataset_id == dataset_id,
-            CanonicalDatasetTask.task_id == pinned.task_id,
-            ran.c.task_id == Task.task_id,
-            pinned_version_of(ran.c, pinned),
-        )
+        run_datasets(Task.task_id)
+        .where(CanonicalDatasetTask.dataset_id == dataset_id)
         .correlate(Task)
+        .exists()
     )
 
 

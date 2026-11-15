@@ -256,6 +256,12 @@ from ge_api.db.tables.run_groups import (
     RunGroupTask,
     RunGroupTaskRevision,
 )
+from ge_api.db.tables.run_list_rows import (
+    RunListAsk,
+    RunListKey,
+    RunListPart,
+    RunListRow,
+)
 from ge_api.db.tables.run_purges import (
     RunPurge,
     RunPurgeJobOutcome,
@@ -497,6 +503,10 @@ __all__ = [
     "RunGroupTarget",
     "RunGroupTask",
     "RunGroupTaskRevision",
+    "RunListAsk",
+    "RunListKey",
+    "RunListPart",
+    "RunListRow",
     "RunPurge",
     "RunPurgeJobOutcome",
     "RunPurgePreviewToken",

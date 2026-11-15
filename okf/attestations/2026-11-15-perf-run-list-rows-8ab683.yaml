@@ -1,0 +1,125 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/perf-run-list-rows"
+  at: "2026-11-15T06:17:10Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against services/run_list_rows.py (ASK_TABLES, PARTS, calculate_runs, store_runs, drain_run_asks, ask_for_stale_rows, run_list_rows), the migration 20261114_run_list_rows.py, ge_worker/main.py's consumers map, human_review_results.py (regrade_sources, launch_preferences) and routers/jobs.py retry-agent; cost figures from timed runs on a local production copy. Did not re-read the rest of each note."
+  details: "Stored run rows section with its parts registry, asks, consumer and measured cost; queue:run-list in live events; the consumer in the worker loop; regrade_sources and launch_preferences apply no visibility rule."
+- note: "okf/architectures/live-events.md"
+  by: "claude/perf-run-list-rows"
+  at: "2026-11-15T06:17:10Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against services/run_list_rows.py (ASK_TABLES, PARTS, calculate_runs, store_runs, drain_run_asks, ask_for_stale_rows, run_list_rows), the migration 20261114_run_list_rows.py, ge_worker/main.py's consumers map, human_review_results.py (regrade_sources, launch_preferences) and routers/jobs.py retry-agent; cost figures from timed runs on a local production copy. Did not re-read the rest of each note."
+  details: "Stored run rows section with its parts registry, asks, consumer and measured cost; queue:run-list in live events; the consumer in the worker loop; regrade_sources and launch_preferences apply no visibility rule."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/perf-run-list-rows"
+  at: "2026-11-15T06:17:10Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against services/run_list_rows.py (ASK_TABLES, PARTS, calculate_runs, store_runs, drain_run_asks, ask_for_stale_rows, run_list_rows), the migration 20261114_run_list_rows.py, ge_worker/main.py's consumers map, human_review_results.py (regrade_sources, launch_preferences) and routers/jobs.py retry-agent; cost figures from timed runs on a local production copy. Did not re-read the rest of each note."
+  details: "Stored run rows section with its parts registry, asks, consumer and measured cost; queue:run-list in live events; the consumer in the worker loop; regrade_sources and launch_preferences apply no visibility rule."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/perf-run-list-rows"
+  at: "2026-11-15T06:17:10Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against services/run_list_rows.py (ASK_TABLES, PARTS, calculate_runs, store_runs, drain_run_asks, ask_for_stale_rows, run_list_rows), the migration 20261114_run_list_rows.py, ge_worker/main.py's consumers map, human_review_results.py (regrade_sources, launch_preferences) and routers/jobs.py retry-agent; cost figures from timed runs on a local production copy. Did not re-read the rest of each note."
+  details: "Stored run rows section with its parts registry, asks, consumer and measured cost; queue:run-list in live events; the consumer in the worker loop; regrade_sources and launch_preferences apply no visibility rule."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/perf-run-list-rows"
+  at: "2026-11-15T07:46:52Z"
+  kind: reread
+  status: pass
+  method: "Read the changed paragraphs of 'Stored run rows' and the worker-loop consumer paragraph against run_list_rows.py (_facts, stored_text_search, _keys, calculate_runs OWNER_KEY, drain_run_asks), ask_consumer.py serve_asks, run_group_summaries.run_group_summaries, run_visibility.run_audience_keys and the migration's run_list_rows columns. Did not re-read the rest of either note."
+  details: "Review round: nullable submitter with no user key, owner part under one key, search fields stored as text[] with stored_text_search, unchunked pass with its measured cost, the shared serve_asks loop, and the two lineage walks per pass."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/perf-run-list-rows"
+  at: "2026-11-15T07:46:52Z"
+  kind: reread
+  status: pass
+  method: "Read the changed paragraphs of 'Stored run rows' and the worker-loop consumer paragraph against run_list_rows.py (_facts, stored_text_search, _keys, calculate_runs OWNER_KEY, drain_run_asks), ask_consumer.py serve_asks, run_group_summaries.run_group_summaries, run_visibility.run_audience_keys and the migration's run_list_rows columns. Did not re-read the rest of either note."
+  details: "Review round: nullable submitter with no user key, owner part under one key, search fields stored as text[] with stored_text_search, unchunked pass with its measured cost, the shared serve_asks loop, and the two lineage walks per pass."
+- note: "okf/architectures/live-events.md"
+  by: "claude/perf-run-list-rows"
+  at: "2026-11-15T08:54:15Z"
+  kind: reread
+  status: pass
+  method: "Read the stored run row paragraph against run_list_rows.ASK_TABLES (job_submissions columns, status among them) and a printed probe of what a committed status change sends on LIVE_CHANNEL: activity, job:<id>, user:<owner>, studio-in-use:jobs, queue:run-list. Did not re-read the rest of the note."
+  details: "A run write the calculator reads, such as a status change, also sends queue:run-list on the live channel."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/perf-run-list-rows"
+  at: "2026-11-15T11:44:54Z"
+  kind: reread
+  status: pass
+  method: "Read the dataset_run_filter sentence (runs of every version up to the pinned one) and the two list_runs passages (no additional grading listed; purged left out unless include_purged) against dataset_reads.run_datasets and dataset_run_filter, and runs.list_runs, text_search, search_fields, _seed_statement and _seeds after the rebase on main. Did not re-read the rest of the note."
+  details: "dataset_run_filter now asks run_datasets and text_search matches search_fields; list_runs fetches its page through _seed_statement and _seeds. What each read returns is unchanged, and visitor_run_rows is not described here."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/perf-run-list-rows"
+  at: "2026-11-15T11:45:06Z"
+  kind: reread
+  status: pass
+  method: "Searched the body for run filter, dataset_run_filter, run_datasets, runs of and forks; the hits are publication, fork labels and the task-run batch read of every version under a benchmark's tasks, and no passage describes which runs a dataset filter takes. Did not re-read the rest of the note."
+  details: "dataset_reads.py: dataset_run_filter now asks the new run_datasets for the same runs; nothing this note states changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/perf-run-list-rows"
+  at: "2026-11-15T11:45:07Z"
+  kind: reread
+  status: pass
+  method: "Searched the body for run_visibility, visible, submitter, audience, dataset_run_filter and run_datasets; the hits are earlier attestations and history-read revalidation, and no passage describes run keys or which runs a dataset filter takes. Did not re-read the rest of the note."
+  details: "run_visibility.run_audience_keys gives a run whose submitter was deleted no user key; dataset_reads gains run_datasets behind dataset_run_filter. Nothing this note states changed."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/perf-run-list-rows"
+  at: "2026-11-15T11:45:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because its dependency live-events.md gained the stored run row paragraph (queue:run-list on the live channel). Searched in-app-docs.md for live, queue and run-list: the hits are the docs subjects on ge_live_changes and the docs feedback queue, and none names queue:run-list or the stored run rows. Did not re-read the note otherwise."
+  details: "No change; dependency stamp."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/perf/run-list-rows"
+  at: "2026-11-15T12:21:12Z"
+  kind: reread
+  status: pass
+  method: "Reread the run keys paragraph against run_visibility.py (run_audience_keys, viewer_run_keys, keyed_runs_visible) and run_list_rows.py (_keys, store_runs); rg shows RunListKey used only by store_runs' write, so 'Nothing reads the keys yet' stands; changed the first sentence to name store_runs and run_list_keys."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/perf-run-list-rows"
+  at: "2026-11-15T13:31:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because custom-benchmarks.md's run keys paragraph now says store_runs keeps each listed run's keys in run_list_keys. Searched both notes for run key, audience key, run_list, stored run, AUDIENCES, run_audience_keys and viewer_run_keys: no hit about run keys; analyze-board.md cites custom-benchmarks.md only for the Model not allowed exclusion, the stored leaderboard page, the public listing and sharing, and benchmark-builder.md only declares the dependency. Neither note was reread beyond those search hits."
+  details: "No change; dependency stamp."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/perf-run-list-rows"
+  at: "2026-11-15T13:31:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because custom-benchmarks.md's run keys paragraph now says store_runs keeps each listed run's keys in run_list_keys. Searched both notes for run key, audience key, run_list, stored run, AUDIENCES, run_audience_keys and viewer_run_keys: no hit about run keys; analyze-board.md cites custom-benchmarks.md only for the Model not allowed exclusion, the stored leaderboard page, the public listing and sharing, and benchmark-builder.md only declares the dependency. Neither note was reread beyond those search hits."
+  details: "No change; dependency stamp."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/perf-run-list-rows"
+  at: "2026-11-15T14:18:32Z"
+  kind: reread
+  status: pass
+  method: "Read each paragraph changed in this review round (search fields, update asks, lineage walks, the two cases that differ from REST) against run_list_rows.py (_facts, calculate_runs, _readers, redirect block, drain_run_asks), the migration's ask_sql and the two pinning tests; checked the signed-in refusal against visibility.trial_visible_to, where only the non-admin branch adds _unpurged. Did not re-read the rest of the note."
+  details: "Review round: update asks from rows with no twin, search_text joined from search_fields, the two walks stay two statements, and the two differences from REST each named with its test."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/perf-run-list-rows"
+  at: "2026-11-15T16:34:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Rebased the branch onto origin/main d734c69a41. Read both sides' hunks of each note (main's retry-state, trace-mask, label and Round edits against this branch's stored-run-rows paragraphs); they fall in different paragraphs and merged with no conflict. Did not re-read either note against code, and did not read the retry-state paragraphs main changed in live-events.md."
+  details: "Rebase onto main: stored run rows paragraphs unchanged by the rebase; main's own edits to these notes kept as they are."
+- note: "okf/architectures/live-events.md"
+  by: "claude/perf-run-list-rows"
+  at: "2026-11-15T16:34:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Rebased the branch onto origin/main d734c69a41. Read both sides' hunks of each note (main's retry-state, trace-mask, label and Round edits against this branch's stored-run-rows paragraphs); they fall in different paragraphs and merged with no conflict. Did not re-read either note against code, and did not read the retry-state paragraphs main changed in live-events.md."
+  details: "Rebase onto main: stored run rows paragraphs unchanged by the rebase; main's own edits to these notes kept as they are."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/perf-run-list-rows"
+  at: "2026-11-15T16:34:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Rebased the branch onto origin/main d734c69a41. Read both sides' hunks of each note (main's retry-state, trace-mask, label and Round edits against this branch's stored-run-rows paragraphs); they fall in different paragraphs and merged with no conflict. Did not re-read either note against code, and did not read the retry-state paragraphs main changed in live-events.md."
+  details: "Rebase onto main: stored run rows paragraphs unchanged by the rebase; main's own edits to these notes kept as they are."
