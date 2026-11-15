@@ -829,9 +829,11 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
     documents.append(_Document(CARD, card.model_dump(mode="json")))
     page = (
         await session.execute(
-            sa.select(AnalyzeModelStats.page, AnalyzeModelStats.page_orders).where(
-                AnalyzeModelStats.settings_id == listing.settings_id
-            )
+            sa.select(
+                AnalyzeModelStats.page,
+                AnalyzeModelStats.page_orders,
+                AnalyzeModelStats.computed_at,
+            ).where(AnalyzeModelStats.settings_id == listing.settings_id)
         )
     ).one_or_none()
     # Review (PR 1529, a version going public reaches strangers) does not hold: a run in
@@ -853,7 +855,11 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
     # A part stored under an older shape lacks the new fields, so it is rebuilt; a held
     # part still waits for the run's end, and the shape is recorded only after it.
     moved = listing.source_digests.get(SHAPE) != _SHAPE_DIGEST
-    wants = {ANALYSIS: wanted, MEASURES: source}
+    # The board's rebuild moves `computed_at`, so a correction the page never shows
+    # (a backfilled usage value) still rebuilds the measures part.
+    built = page.computed_at.isoformat() if page is not None else None
+    measured = _digest([source, built])
+    wants = {ANALYSIS: wanted, MEASURES: measured}
     waits = {
         part: sources.get(part) not in (None, _ABSENT + want)
         and (moved or sources.get(part) != want)
@@ -894,9 +900,9 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
             )
             measures = _measures(configs, rounds, keys, published, items)
             documents.append(_Document(MEASURES, measures.model_dump(mode="json")))
-            sources[MEASURES] = source
+            sources[MEASURES] = measured
         else:
-            sources[MEASURES] = _ABSENT + source
+            sources[MEASURES] = _ABSENT + measured
     await _store_status(session, listing)
     named = {CARD, LEADERBOARD, STATUS} | {
         _part(kind, number) for kind in (TASKS, RUNS) for number in chunks

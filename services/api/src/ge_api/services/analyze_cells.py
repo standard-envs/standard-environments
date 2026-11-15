@@ -49,8 +49,8 @@ def config_keys(ids: Sequence[str]) -> dict[str, str]:
 
 
 def public_keys(ids: Sequence[str]) -> dict[str, str]:
-    """`config_keys` over a sha256 of the same input, so a public part's key stays with
-    its row and is no prefix of a group id or configuration digest."""
+    """`config_keys` over a sha256 of the same input, so a public key is no prefix of a
+    group id or configuration digest; a prefix two ids share widens every key."""
     return _shortest(
         {i: hashlib.sha256(i.rpartition(":")[2].encode()).hexdigest() for i in set(ids)}
     )

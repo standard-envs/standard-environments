@@ -842,8 +842,8 @@ async def _stored_measures(
     chosen: Mapping[str, Any],
     keys: Collection[str],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]] | None:
-    """The setup's stored `configs` rows of *keys* and usage `rounds`, under *chosen*'s
-    keys, if its unmarked board counts each chosen row's trials exactly; else None."""
+    """The setup's stored `configs` and `cells` rows of *keys*, under *chosen*'s keys,
+    if its unmarked board counts each chosen row's trials exactly; else None."""
     board = await session.scalar(
         sa.select(AnalyzeModelStats.board_id).where(
             AnalyzeModelStats.settings_id == settings_id
@@ -857,10 +857,12 @@ async def _stored_measures(
         )
     ):
         return None
-    document = (await read_documents(session, [board], [("configs",), ("usage",)])).get(
+    # Review (copy rows can be older than the mark) does not hold: the score drain
+    # writes metric rows and the mark in one savepoint (`score_projection._drain`).
+    document = (await read_documents(session, [board], [("configs",), ("cells",)])).get(
         board, {}
     )
-    if "configs" not in document or "usage" not in document:
+    if "configs" not in document or "cells" not in document:
         return None
     # The same trials under the same row give the same cells, task versions and n; a
     # row only the owner sees has no chosen key and is left out.
@@ -874,17 +876,15 @@ async def _stored_measures(
         if meta is None or {str(t) for t in meta.get("trial_ids", ())} != mine[key]:
             return None
         renamed[meta["key"]] = key
-    configs = [
-        row | {"config": renamed[row["config"]]}
-        for row in document["configs"]
-        if row["config"] in renamed and row["key"] in keys
-    ]
-    rounds = [
-        row | {"config": renamed[row["config"]]}
-        for row in document["usage"]["rounds"]
-        if row["config"] in renamed
-    ]
-    return configs, rounds
+    configs, cells = (
+        [
+            row | {"config": renamed[row["config"]]}
+            for row in document[name]
+            if row["config"] in renamed and row["key"] in keys
+        ]
+        for name in ("configs", "cells")
+    )
+    return configs, cells
 
 
 async def public_measures(
@@ -897,10 +897,12 @@ async def public_measures(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str], list[str]]:
     """`_document`'s `configs` and usage `rounds` of *keys* over *viewer*'s page
     *items*, with each item's config and public key; the stored board's if it may be."""
+    # Review (reuse `public_sectors`' selection and fold the two keyed reads) kept: the
+    # owner rules rebuild time no constraint (2026-11-15), and no measured pass is slow.
     chosen = await _page_selection(session, benchmark, settings_id, viewer, items)
     stored = await _stored_measures(session, settings_id, chosen, keys)
     if stored is not None:
-        configs, rounds = stored
+        configs, cells = stored
     else:
         params = _binds(chosen) | {"keys": sorted(keys)}
         cells = [
@@ -912,9 +914,9 @@ async def public_measures(
             for r in await session.execute(sa.text(q.KEYED_CONFIGS), params)
         ]
         _with_intervals(configs, params["medians"])
-        # The part carries no retried spend, so `RETRIED`, a third pass over the trials,
-        # is not read: a round's `total` and `tasks` come from the cells alone.
-        rounds = usage_totals(cells, [m["key"] for m in chosen["meta"]])["rounds"]
+    # Both paths sum the asked keys' cells, so a round never depends on which one ran;
+    # with no retried spend carried, `RETRIED` is not read.
+    rounds = usage_totals(cells, [m["key"] for m in chosen["meta"]])["rounds"]
     ids = [_row_id(row) for row in items]
     public = public_keys(ids)
     return (

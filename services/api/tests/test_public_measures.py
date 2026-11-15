@@ -564,6 +564,73 @@ async def test_a_row_whose_trials_are_all_owner_only_takes_the_keyed_read(
     assert {r["config"] for r in rounds} <= set(keys) - hidden
 
 
+async def test_a_correction_the_leaderboard_page_never_shows_rebuilds_the_part(
+    session, users
+):
+    """Reasoning tokens backfilled onto counted trials move no leaderboard figure; the
+    board's rebuild still rebuilds the part, so it never keeps the old value."""
+    listing, benchmark, tasks = await _labelled(session)
+    await _pass(session, listing, benchmark)
+    for row in await _metric_rows(session, "model-a", "output_tokens"):
+        session.add(_copied(row, "reasoning_tokens", 150))
+    await session.flush()
+    await analyze_stats.mark_family_boards(session, {(t.org, t.name) for t in tasks})
+    await _pass(session, listing, benchmark)
+    rows = {r["model"]: r for r in (await _parts(session, listing))[MEASURES]["rows"]}
+    found = {m["key"]: m for m in rows["model-a"]["measures"]}
+    assert found["reasoning_tokens"]["value"] == 150
+
+
+async def test_a_copy_and_a_keyed_read_of_fewer_keys_give_the_same_rounds(
+    session, users, monkeypatch
+):
+    """Both paths sum rounds of the asked keys only, so a usage key the part does not
+    carry is on neither path and the part never depends on which one ran."""
+    listing, benchmark, _ = await _labelled(session)
+    await _pass(session, listing, benchmark)
+    keys = [k for k in public_benchmarks.MEASURED if k != "cached_tokens"]
+    items = await public_benchmarks._stranger_items(session, listing)
+    found = []
+    for read in (False, True):
+        if read:
+            _unstored(monkeypatch)
+        with _executed(session) as seen:
+            found.append(
+                await analyze_stats.public_measures(
+                    session, benchmark, listing.settings_id, PUBLIC_VIEWER, items, keys
+                )
+            )
+        assert _keyed(seen) is read
+    assert found[0][1] == found[1][1]
+    assert "cached_tokens" not in {r["key"] for r in found[0][1]}
+
+
+async def test_a_marked_board_counting_the_same_trials_takes_the_keyed_read(
+    session, users
+):
+    """A rescore the board has not rebuilt for keeps every trial id and moves a value:
+    its mark sends a pass that rebuilds the part to the keyed read, which counts it."""
+    listing, benchmark, tasks = await _labelled(session)
+    with _executed(session) as seen:
+        await _pass(session, listing, benchmark)
+    assert not _keyed(seen)
+    for row in await _metric_rows(session, "model-a", "output_tokens"):
+        session.add(_copied(row, "reasoning_tokens", 150))
+    await session.flush()
+    await analyze_stats.mark_family_boards(session, {(t.org, t.name) for t in tasks})
+    # A pass that must rebuild the part while the mark stands, before any rebuild.
+    listing.source_digests = {
+        k: v for k, v in listing.source_digests.items() if k != MEASURES
+    }
+    await session.flush()
+    with _executed(session) as seen:
+        await _refresh(session, listing)
+    assert _keyed(seen)
+    rows = {r["model"]: r for r in (await _parts(session, listing))[MEASURES]["rows"]}
+    found = {m["key"]: m for m in rows["model-a"]["measures"]}
+    assert found["reasoning_tokens"]["value"] == 150
+
+
 async def test_a_board_that_lags_the_pass_takes_the_keyed_read(session, users):
     """A score that marks the board before its rebuild sends the pass to the keyed
     read, which counts the new trials the board does not have yet."""
