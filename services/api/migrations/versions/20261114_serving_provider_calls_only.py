@@ -1,5 +1,5 @@
 """Let a serving-provider row hold calls with no token counts (issue 1610).
-Revision ID: 5d2e8b7c1f43. Revises: 7c4e1a9d2f60."""
+Revision ID: 5d2e8b7c1f43. Revises: f0d2dd002eee."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "5d2e8b7c1f43"
-down_revision: str | None = "7c4e1a9d2f60"
+down_revision: str | None = "f0d2dd002eee"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
