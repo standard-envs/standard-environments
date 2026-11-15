@@ -134,7 +134,9 @@ def test_a_series_is_found_by_its_metric_and_labels_and_cut_to_the_window(wired)
     text = f'metric.type = "{WAL}" AND metric.labels.data_type = "Wal" resource.label.region="us-east1"'
     with wired.client() as client:
         found = client.time_series(text, start=start, end=end)
-        other = client.time_series(f'metric.type = "{WAL}" AND metric.labels.data_type != "Wal"', start=start, end=end)
+        other = client.time_series(
+            f'  metric.type = "{WAL}" AND metric.labels.data_type = "Xlog" ', start=start, end=end
+        )
         early = client.time_series(f'metric.type = "{WAL}"', start=datetime(2020, 1, 1, tzinfo=UTC), end=ends[0])
 
     assert [moment for moment, _ in found[0].points] == ends[11:21]
@@ -163,6 +165,9 @@ def test_each_recorded_value_type_reaches_the_plugin_typed(wired):
         {"filter": f'metric.type : "{WAL}"'},
         {"filter": f'metric.type = "{WAL}" OR resource.type = "x"'},
         {"filter": f'metric.type = "{WAL}" AND'},
+        {"filter": f'metric.type = "{WAL}" AND metric.labels.data_type != "Wal"'},
+        {"filter": f'metric.type = "{WAL}" AND resource.type != "cloudsql_database"'},
+        {"filter": f'metric.type = "{WAL}" and resource.type = "cloudsql_database"'},
         {"filter": f'metric.type = "{WAL}"resource.type = "cloudsql_database"'},
         {"filter": f'metric.type = "{WAL}"AND resource.type = "cloudsql_database"'},
         {"filter": f'metric.type = "{WAL}" AND project = "p"'},

@@ -15,10 +15,11 @@ from exchange import Answer, Call, Log, google_refusal
 PATH = re.compile(r"/v3/projects/([^/]+)/(alerts|timeSeries)")
 #: The one alerts filter the plugin sends; a fraction of a second is what the real API refused on 2026-11-05.
 OPENED = re.compile(r'open_time >= "(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)"', re.ASCII)
-#: One term of a time series filter: a selector, `=` or `!=`, and a quoted value.
-TERM = re.compile(r'\s*((?:metric|resource)\.(?:type|labels?\.[A-Za-z_][A-Za-z0-9_]*))\s*(!?=)\s*"([^"]*)"', re.ASCII)
-#: What stands between two terms: white space, with `AND` inside it or not.
-SEPARATOR = re.compile(r"\s+(?:AND\s+)?", re.IGNORECASE)
+#: One term of a time series filter: a selector, `=` and a quoted value, the one comparison of a
+#: string that Monitoring's filter grammar gives a metric or resource selector besides `:` and functions.
+TERM = re.compile(r'\s*((?:metric|resource)\.(?:type|labels?\.[A-Za-z_][A-Za-z0-9_]*))\s*=\s*"([^"]*)"', re.ASCII)
+#: What stands between two terms: white space, with `AND` inside it or not; the grammar wants it in capitals.
+SEPARATOR = re.compile(r"\s+(?:AND\s+)?")
 #: The shape of an RFC 3339 time: a `T`, an optional fraction, and a zone.
 RFC3339 = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)", re.ASCII)
 
@@ -36,9 +37,11 @@ def _moment(text: str | None) -> datetime | None:
         return None
 
 
-def _terms(text: str) -> list[tuple[str, str, str]] | None:
-    """A filter's terms, joined by `AND` or a space; None when any part of it is something else."""
-    terms: list[tuple[str, str, str]] = []
+def _terms(text: str) -> list[tuple[str, str]] | None:
+    """A filter's terms as selector and value, joined by `AND` or a space; None when any part is something else.
+
+    White space around the whole filter is dropped first, so a filter may end in a space but not in `AND`."""
+    terms: list[tuple[str, str]] = []
     rest = text.strip()
     while rest:
         if terms:
@@ -49,7 +52,7 @@ def _terms(text: str) -> list[tuple[str, str, str]] | None:
         term = TERM.match(rest)
         if term is None:
             return None
-        terms.append((term[1], term[2], term[3]))
+        terms.append((term[1], term[2]))
         rest = rest[term.end() :]
     return terms
 
@@ -142,14 +145,14 @@ class Monitoring:
         since = _moment(start) if start is not None else until
         # Review (headless, 2026-11-15), not changed: `_terms` already refuses a filter that ends in `AND`.
         # The join is taken off and no term follows it, so the reader returns None (held by a test).
-        named = [term for term in terms or [] if term[:2] == ("metric.type", "=")]
+        named = [term for term in terms or [] if term[0] == "metric.type"]
         # Review (bot, 2026-11-15), not changed: a start after the end already has its test, the request
         # starting 2026-11-05 against an end of 2026-11-04, which fails when `since > until` is taken out.
         if terms is None or len(named) != 1 or since is None or until is None or since > until:
             return entry, INVALID
         found = []
         for series in self._series:
-            if all((_field(series, selector) == value) == (operator == "=") for selector, operator, value in terms):
+            if all(_field(series, selector) == value for selector, value in terms):
                 held = series.get("points", [])
                 moment = start is None
                 points = [p for p in held if (_ended(p) == until if moment else since < _ended(p) <= until)]
