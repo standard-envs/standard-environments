@@ -180,6 +180,21 @@ def test_a_pull_request_that_does_not_exist_is_githubs_recorded_404(wired):
     assert answer.body == json.loads((DATA / "github" / "pull-missing.json").read_text())
 
 
+def test_a_number_in_a_path_too_long_to_read_names_nothing(wired):
+    """Python refuses to turn thousands of digits into a number; such a path is a 404, not a crash."""
+    headers = {"authorization": f"Bearer {wired.app().token(REPO, READ)}"}
+    long = "9" * 5000
+    paths = [
+        ("GET", f"/repos/{REPO}/pulls/{long}"),
+        ("POST", f"/app/installations/{long}/access_tokens"),
+        ("GET", f"/repos/{REPO}/pulls/{long}/reviews"),
+        ("POST", f"/repos/{REPO}/pulls/7/comments/{long}/replies"),
+    ]
+
+    statuses = [wired.fake.answer(Call(verb, "api.github.com", path, headers, b"{}")).status for verb, path in paths]
+    assert statuses == [404, 401, 404, 403]
+
+
 def test_a_pull_request_is_read_only_with_a_token_minted_for_its_repository(wired):
     """No token and a made-up one are 401; a token for another repository sees a 404."""
     wired.fake.open_pull(REPO, 7, head="bot/x", title="t")

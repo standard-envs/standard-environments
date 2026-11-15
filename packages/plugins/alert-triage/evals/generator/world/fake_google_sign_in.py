@@ -14,13 +14,12 @@ from typing import Any
 from urllib.parse import parse_qs, unquote
 
 import jwt
-from exchange import Answer, Call, Log, google_refusal, stamp
+from exchange import Answer, Call, Log, google_refusal, stamp, whole
 
 TOKEN_HOST, CONSENT_HOST, IAM_HOST = "oauth2.googleapis.com", "accounts.google.com", "iamcredentials.googleapis.com"
 TOKEN_URI = f"https://{TOKEN_HOST}/token"
 JWT_BEARER = "urn:ietf:params:oauth:grant-type:jwt-bearer"
 MINT = re.compile(r"/v1/projects/-/serviceAccounts/([^/:]+):generateAccessToken")
-LIFETIME = re.compile(r"([0-9]+)s")
 #: The scopes a caller's token needs before IAM Credentials mints another account's token.
 MINTING_SCOPES = ("https://www.googleapis.com/auth/cloud-platform", "https://www.googleapis.com/auth/iam")
 #: How long an OAuth access token lives, as Google's `expires_in` says.
@@ -200,7 +199,8 @@ class GoogleSignIn:
         live = held is not None and self._clock() < held.expiry
         body = call.json()
         sent = body if isinstance(body, dict) else {}
-        scopes, lifetime = sent.get("scope"), LIFETIME.fullmatch(str(sent.get("lifetime", "3600s")))
+        scopes, lifetime = sent.get("scope"), str(sent.get("lifetime", "3600s"))
+        seconds = whole(lifetime[:-1]) if lifetime.endswith("s") else None
         entry: dict[str, Any] = {"method": "impersonate", "as": held.account if held else None, "target": target}
         entry["scopes"] = scopes if isinstance(scopes, list) else None
         if held is None or not live:
@@ -211,8 +211,7 @@ class GoogleSignIn:
         names = [scope for scope in listed if isinstance(scope, str) and scope and not re.search(r"\s", scope)]
         # Review (bot, 2026-11-15), not changed: 3600 is Google's own bound on `lifetime`, which the fake
         # repeats; it is not a cap of ours, and the plugin asks for exactly 3600 (`reader_token.py`).
-        if not names or len(names) != len(listed) or lifetime is None or not 0 < int(lifetime[1]) <= 3600:
+        if not names or len(names) != len(listed) or seconds is None or not 0 < seconds <= 3600:
             return entry, google_refusal(400, "INVALID_ARGUMENT", "Request contains an invalid argument.")
-        seconds = int(lifetime[1])
         token = self._issue(target, names, seconds)
         return entry, Answer(200, {"accessToken": token, "expireTime": stamp(self._clock() + seconds)})

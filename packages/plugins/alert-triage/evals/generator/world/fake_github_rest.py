@@ -10,7 +10,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 import jwt
-from exchange import Access, Answer, Call, Log, stamp
+from exchange import Access, Answer, Call, Log, path_number, stamp
 from fake_github_gh import SCOPES, Gh, Git, new_pull
 from fake_github_rounds import INVALID, WRITES, Rounds
 
@@ -184,9 +184,9 @@ class GithubRest:
         bearer = bearer if scheme in ("Bearer", "token") else ""
         mint, pull = MINT.fullmatch(call.path), PULL.fullmatch(call.path)
         if call.method == "POST" and mint:
-            return self._mint(int(mint.group(1)), bearer if scheme == "Bearer" else "", call.json())
+            return self._mint(path_number(mint.group(1)), bearer if scheme == "Bearer" else "", call.json())
         if call.method == "GET" and pull:
-            return {"call": "pull"}, self._read_pull(pull.group(1), int(pull.group(2)), bearer)
+            return {"call": "pull"}, self._read_pull(pull.group(1), path_number(pull.group(2)), bearer)
         round_call = self._rounds.match(call.method, call.path)
         if round_call:
             return self._round(*round_call, bearer, call.json())
