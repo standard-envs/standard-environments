@@ -56,6 +56,7 @@ __all__ = [
     "is_claude_judge_model",
     "is_codex_judge_model",
     "judge_provider_for_selector",
+    "api_judge_model_fill",
     "is_openrouter_judge_route",
     "safe_job_env_selectors",
     "is_approved_job_env_selector",
@@ -111,6 +112,17 @@ def judge_provider_for_selector(selector: str | None) -> ModelProvider | None:
         and admits(selector)
     ]
     return matches[0] if len(matches) == 1 else None
+
+
+def api_judge_model_fill(judge: str | None, model: str | None) -> str | None:
+    """The `REWARDKIT_MODEL` the runner gives a grader when *judge* is an API judge and
+    the run selected no *model*: the judge's selector, which names its model."""
+    if model:
+        return None
+    routed = judge_provider_for_selector(judge)
+    if routed is not None and routed.judge_selector is JudgeSelector.PROVIDER_ROUTE:
+        return judge
+    return None
 
 
 #: Providers whose slugs carry a measured reasoning effort, by selector name.
