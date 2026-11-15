@@ -37,6 +37,7 @@ vi.mock("@/app/(app)/runs/benchmark-run-launcher", () => ({
   /** Like the real launcher: report the start, await the model save, then submit unless the selection moved. */
   BenchmarkRunLauncher: ({ campaign, selectedTaskCount, totalTaskCount, resultKey, onLaunchingChange }: { campaign: { action: string; notice: ReactNode; submit: (run: unknown, key: string) => Promise<void> }; selectedTaskCount: number; totalTaskCount: number; resultKey: string; onLaunchingChange: (launching: boolean) => void }) => {
     const current = useRef(resultKey);
+    /** Track the key this launcher was last rendered with. */
     useEffect(() => {
       current.current = resultKey;
     });
@@ -937,6 +938,44 @@ describe("joining", () => {
 
     expect(screen.getByRole("spinbutton", { name: "From" })).toHaveValue(1);
     expect(screen.getByRole("spinbutton", { name: "To" })).toHaveValue(10);
+  });
+
+  it("keeps a running join's range and form held when a Use latest version rerun finishes under it", async () => {
+    const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: ID, claimed: 9 });
+    vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockResolvedValue(retryState(["t2"]));
+    let finishRerun = () => {};
+    vi.spyOn(runGroupsApi, "rerunRunGroup").mockReturnValue(
+      new Promise((resolve) => {
+        finishRerun = () => resolve({} as never);
+      }),
+    );
+    let finishSave = () => {};
+    zero.saving = new Promise<void>((resolve) => {
+      finishSave = resolve;
+    });
+    const { rerender, client } = renderBoard(campaign({ viewerGroupIds: ["g1"] }), [tile(0), OPEN_TILE]);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Set up my run" }));
+    await user.click(screen.getByRole("button", { name: "Use latest version" }));
+    await screen.findByRole("button", { name: "Starting…" });
+    await user.click(screen.getByRole("button", { name: "Join campaign" }));
+    finishRerun();
+    await screen.findByRole("button", { name: "Use latest version" });
+
+    expect(screen.getByRole("spinbutton", { name: "To" })).toBeDisabled();
+    zero.tiles = Array.from({ length: 10 }, (_unused, ordinal) =>
+      tile(ordinal, { contributorRef: "other-ref", contributorLabel: "Bo" }),
+    );
+    rerender(
+      <QueryClientProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </QueryClientProvider>,
+    );
+    finishSave();
+
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    expect(launch.mock.calls[0]?.[0]).toMatchObject({ fromOrdinal: 1, toOrdinal: 9, maxTasks: 9 });
   });
 
   it("submits the range it was clicked on when other claims land during its model save", async () => {

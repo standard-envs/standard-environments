@@ -1,0 +1,7 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/1871-join-rerun-hold"
+  at: "2026-11-15T01:16:10Z"
+  kind: reread
+  status: pass
+  method: "Read the Joining paragraph of the note against campaign-join.tsx (changeLaunching passed as onLaunchingChange, calling onLaunchRange(rangeNow.current) when a launch starts and onLaunchRange(null) when it ends; runLatest reporting through onMovingChange), campaign-board.tsx (range = picked ?? started ?? next open range; started set and cleared only by onLaunchRange; joining = moving || started !== null) and benchmark-run-launcher.tsx (launch() reports its start through onLaunchingChange before it awaits modelSettings.save and checks stale()). campaign-board.test.tsx covers the held range during a model save and a rerun finishing under a running join. The rest of the note was not re-read."
+  details: "Adds to the Joining paragraph that a join counts as running while started is set and a Use latest version rerun has its own flag, and that started is set when the launcher reports its start, before its model-settings save."

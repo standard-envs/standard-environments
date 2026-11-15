@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { CampaignSetupFields, CampaignStatusChip } from "@/components/campaign-board/campaign-setup";
 import { CampaignLiveFeed } from "@/components/campaign-board/live-feed";
@@ -166,13 +166,9 @@ export function CampaignBoard({
   const rows = comparison.data?.rows;
   const standing = useMemo(() => campaignStanding(tiles, rows ?? []), [tiles, rows]);
   const [picked, setPicked] = useState<CampaignRange | null>(null);
-  const [joining, setJoining] = useState(false);
+  const [moving, setMoving] = useState(false);
   const [started, setStarted] = useState<CampaignRange | null>(null);
-  /** Track a running launch, and let go of the range it started on when it settles. */
-  const changeInFlight = useCallback((running: boolean) => {
-    setJoining(running);
-    if (!running) setStarted(null);
-  }, []);
+  const joining = moving || started !== null;
 
   // A board with no tiles has nothing true to say, so a failed read replaces it whole.
   const failure = stored.error ?? (tilesLoaded ? null : storedTiles.error);
@@ -284,7 +280,7 @@ export function CampaignBoard({
                 onRange={setPicked}
                 devUserId={identity.userId}
                 inFlight={joining}
-                onInFlightChange={changeInFlight}
+                onMovingChange={setMoving}
                 onLaunchRange={setStarted}
               />
             </div>

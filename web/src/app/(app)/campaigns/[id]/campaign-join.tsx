@@ -21,7 +21,7 @@ export function CampaignJoin({
   onRange,
   devUserId,
   inFlight,
-  onInFlightChange,
+  onMovingChange,
   onLaunchRange,
 }: {
   campaign: Campaign;
@@ -29,11 +29,11 @@ export function CampaignJoin({
   range: CampaignRange;
   onRange: (range: CampaignRange) => void;
   devUserId: string;
-  /** A launch is running: the board holds it, because its grid can move the range too. */
+  /** A launch or a latest-version rerun is running: the board holds it, since its grid can move the range too. */
   inFlight: boolean;
-  onInFlightChange: (inFlight: boolean) => void;
-  /** A launch began on this range: other claims move the automatic one, so the board holds it. */
-  onLaunchRange: (range: CampaignRange) => void;
+  onMovingChange: (moving: boolean) => void;
+  /** A launch began on this range, or ended with null: other claims move the automatic range, so the board holds it. */
+  onLaunchRange: (range: CampaignRange | null) => void;
 }) {
   const queryClient = useQueryClient();
   const [launching, setLaunching] = useState(false);
@@ -47,16 +47,14 @@ export function CampaignJoin({
   // A retry replays its claimed pieces under their keys, so it keeps the count first shown.
   const approved = useRef({ key: "", tasks: 0 });
   const rangeNow = useRef(range);
+  /** Keep the range the launcher's start report reads current after every render. */
   useEffect(() => {
     rangeNow.current = range;
   });
   /** Hold the range at the launcher's start report, before its model save can let the claims move it. */
   const changeLaunching = useCallback(
-    (running: boolean) => {
-      if (running) onLaunchRange(rangeNow.current);
-      onInFlightChange(running);
-    },
-    [onLaunchRange, onInFlightChange],
+    (running: boolean) => onLaunchRange(running ? rangeNow.current : null),
+    [onLaunchRange],
   );
   const [movingToLatest, setMovingToLatest] = useState(false);
   const [latestError, setLatestError] = useState<string | null>(null);
@@ -108,7 +106,7 @@ export function CampaignJoin({
    *  its retry state again, since an earlier group's rerun may have taken the shared tile. */
   async function runLatest() {
     setMovingToLatest(true);
-    onInFlightChange(true);
+    onMovingChange(true);
     setLatestError(null);
     const moving = viewerGroupIds.filter((groupId) => (newer.get(groupId) ?? []).length > 0);
     let refused: unknown = null;
@@ -132,7 +130,7 @@ export function CampaignJoin({
       ...moving.map((groupId) => queryClient.invalidateQueries({ queryKey: runGroupRetryStateKey(devUserId, groupId) })),
     ]);
     setMovingToLatest(false);
-    onInFlightChange(false);
+    onMovingChange(false);
   }
 
   return (
