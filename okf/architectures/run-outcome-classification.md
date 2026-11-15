@@ -593,10 +593,7 @@ Rules that keep it honest:
   `JobSubmission.replaces_grade` and `JobSubmission.adds_grade` hybrids
   (`db/tables/jobs.py`), which every read above uses. The run list (`list_runs`,
   `GET /runs`) never lists an additional grading as a run of its own, at any status and
-  on every lane; it shows only in Analyze, on the trial page and in the export.
-  `GET /runs/count` totals the same runs, and `GET /runs/viewer-reads` names none of
-  them: the stored rows hold no row for an additional grading and the live read leaves
-  it out. Deleting
+  on every lane; it shows only in Analyze, on the trial page and in the export. Deleting
   a run (`owned_run_deletion`) takes every additional grading of it, whoever added it,
   so another user's judge never holds the owner's delete back.
 
@@ -967,9 +964,7 @@ already holds levels is not read again; they are copied to its digest. A replay 
 levels under its digest the same way.
 
 The run list (`list_runs`, `GET /runs`) leaves out a run whose files an admin
-purged (`job_submissions.purged_at`, ticket 455) unless `include_purged=true`;
-`GET /runs/count` takes the same flag and counts the same runs, while
-`GET /runs/viewer-reads` answers by run id and does not leave a purged run out.
+purged (`job_submissions.purged_at`, ticket 455) unless `include_purged=true`.
 For this admin bulk purge, the row, trials, rewards and spend are unchanged,
 so classification, reward summaries and benchmark totals do not move.
 Admin bulk purge admits only failed and cancelled jobs with no graded trial;

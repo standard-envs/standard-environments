@@ -5,15 +5,12 @@ that `/jobs` had no list at all -- only `POST`, a one-task-one-user `/active`,
 `/{id}`, and `/cancel` -- so a run became unreachable the moment you left the
 page you launched it from, and an errored run became a gap rather than a row.
 
-Four routes, one predicate, one projection:
+Two routes, one predicate, one projection:
 
 * `GET /runs` -- the searchable, filterable, sortable table. Own runs at any
   status, plus the runs of tasks that are themselves public.
 * `GET /runs/active` -- the same rows narrowed to `pending`/`running`, for the
   "what is happening right now" strip that floats in-progress runs to the top.
-* `GET /runs/count` -- how many rows `GET /runs` lists under the same filters,
-  counted from the stored run rows (`services.run_list_reads`).
-* `GET /runs/viewer-reads` -- what a stored row lacks for the signed-in caller.
 
 Neither replaces anything. `GET /jobs/{id}` stays the one-job detail a
 re-entering owner reads (it is the route that pays for a live-stream scan), and
@@ -31,29 +28,25 @@ order is total and pagination cannot drop or repeat a row.
 from __future__ import annotations
 
 import asyncio
-from dataclasses import replace
 from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 from weakref import WeakValueDictionary
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.deps import ApiConfig, CurrentUser, DbSession, OptionalUser
 from ge_api.schemas import (
     Page,
-    RunCountRead,
     RunRead,
     RunTrialSummaryBatchRequest,
     RunTrialSummaryRead,
     TaskRunBatchRead,
     TaskRunBatchRequest,
     TaskRunPage,
-    ViewerReadsRead,
 )
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
-from ge_api.services.run_list_reads import RunFilters, count_runs, viewer_reads
 from ge_api.services.run_totals import task_run_totals
 from ge_api.services.runs import (
     RunSort,
@@ -101,86 +94,6 @@ async def _require_custom_benchmark_scope(
         await load_owned(session, principal, custom_benchmark, edit=False)
     except CustomBenchmarkNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-
-
-async def _checked_filters(
-    session: AsyncSession, principal: Principal | None, filters: RunFilters
-) -> RunFilters:
-    """*filters* once the custom-benchmark scope is proved, with purged runs listed only
-    to a signed-in caller."""
-    await _require_custom_benchmark_scope(
-        session, principal, filters.dataset_id, filters.custom_benchmark_id
-    )
-    return replace(
-        filters, include_purged=filters.include_purged and principal is not None
-    )
-
-
-def run_filters(
-    status: Annotated[
-        list[RunStatus] | None,
-        Query(
-            description="Repeatable. Any of pending/running/succeeded/failed/cancelled"
-        ),
-    ] = None,
-    task_id: Annotated[UUID | None, Query()] = None,
-    all_versions: Annotated[
-        bool,
-        Query(description="With task_id: runs of every version of that task"),
-    ] = False,
-    dataset: Annotated[
-        UUID | None,
-        Query(description="Canonical dataset (benchmark) the task belongs to"),
-    ] = None,
-    custom_benchmark: Annotated[
-        UUID | None,
-        Query(description="Your custom benchmark; its members' runs only"),
-    ] = None,
-    grouped: Annotated[
-        bool | None, Query(description="Whether a run belongs to a run group")
-    ] = None,
-    graded_only: Annotated[
-        bool,
-        Query(
-            description="Only successful runs holding at least one counted graded trial"
-        ),
-    ] = False,
-    agent: Annotated[
-        str | None, Query(description="Harness name, as the run was configured")
-    ] = None,
-    submitted_by: Annotated[
-        str | None, Query(description="Exact user id; narrows, never widens")
-    ] = None,
-    q: Annotated[
-        str | None,
-        Query(description="Substring of task org/name/title, agent, or model"),
-    ] = None,
-    since: Annotated[
-        datetime | None, Query(description="Submitted at or after this instant")
-    ] = None,
-    include_purged: Annotated[
-        bool, Query(description="Also list runs whose files an admin purged")
-    ] = False,
-) -> RunFilters:
-    """The filters `GET /runs` takes, as run reads take them; `GET /runs/count` reads
-    them here, and `GET /runs` declares the same ones inline."""
-    return RunFilters(
-        statuses=status,
-        task_id=task_id,
-        all_versions=all_versions,
-        dataset_id=dataset,
-        custom_benchmark_id=custom_benchmark,
-        grouped=grouped,
-        graded_only=graded_only,
-        agent=agent,
-        submitted_by=submitted_by,
-        q=q,
-        since=since,
-        include_purged=include_purged,
-    )
-
-
-RunFilterQuery = Annotated[RunFilters, Depends(run_filters)]
 
 
 @router.get("", response_model=Page[RunRead], summary="Search runs")
@@ -299,31 +212,6 @@ async def list_runs_route(
         limit=limit,
         offset=offset,
     )
-
-
-@router.get("/count", response_model=RunCountRead, summary="Count runs")
-async def count_runs_route(
-    principal: OptionalUser, session: DbSession, filters: RunFilterQuery
-) -> RunCountRead:
-    """How many runs `GET /runs` lists under the same filters, counted from the stored
-    rows once a build finished and by the live queries until then."""
-    filters = await _checked_filters(session, principal, filters)
-    return RunCountRead(total=await count_runs(session, principal, filters))
-
-
-@router.get(
-    "/viewer-reads", response_model=ViewerReadsRead, summary="Read what a row lacks"
-)
-async def viewer_reads_route(
-    principal: CurrentUser,
-    session: DbSession,
-    job_id: Annotated[
-        list[UUID] | None, Query(description="Repeatable. A run the page shows")
-    ] = None,
-) -> ViewerReadsRead:
-    """What a stored run row holds for no one in particular, read for the signed-in
-    caller: the runs they may retry the agent of and each preference that differs."""
-    return await viewer_reads(session, principal, list(dict.fromkeys(job_id or [])))
 
 
 @router.post(
