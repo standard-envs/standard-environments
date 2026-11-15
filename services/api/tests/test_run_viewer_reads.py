@@ -48,10 +48,11 @@ STORED_READ = re.compile(r"run_list_rows\.row\b")
 #: and shares, the build record, the stored read, retry access.
 STATEMENTS = {"owner": 6, "operator": 3}
 #: The same calls for asked runs, at 1 run and at 50, measured 2026-11-15: `STATEMENTS`
-#: plus the live visibility check and `live_run_reads`, as many as a `GET /runs` page.
+#: plus the live visibility check and `live_run_reads`.
 ASKED_STATEMENTS = {"owner": (29, 29), "operator": (26, 26)}
-#: The statements a 50-run `GET /runs` page sends after authentication, for comparison.
-RUNS_PAGE_STATEMENTS = 23
+#: The statements a 50-run `GET /runs` page sends after authentication, from its stored
+#: rows, for comparison, measured 2026-11-15.
+RUNS_PAGE_STATEMENTS = {"owner": 6, "operator": 2}
 
 
 async def _build(session) -> dict[UUID, Any]:
@@ -254,7 +255,8 @@ async def test_the_statements_sent_do_not_grow_with_the_runs_asked(
     async with _counted(session) as seen:
         page = await client.get("/runs?limit=50", headers=HEADERS[who])
     assert page.status_code == 200, page.text
-    assert len(_read_by_the_route(seen)) == RUNS_PAGE_STATEMENTS
+    assert len(page.json()["items"]) == 50
+    assert len(_read_by_the_route(seen)) == RUNS_PAGE_STATEMENTS[who]
 
     task = await session.get(Task, made[0][0].task_id)
     task.title = "Renamed"  # a write that asks for every run of the task
