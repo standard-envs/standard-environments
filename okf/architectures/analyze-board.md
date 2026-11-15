@@ -1274,7 +1274,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   need more, and only then (slots at 40 px) its frame scrolls sideways. The ring is the
   space left of the bars, at most the row's 472 px height (`UPRIGHT_HEIGHT`), centred in
   that space; stacked, it is the row's width or 472 px. On RandomBench at a 1440 px page (a 1374 px
-  row, measured 2026-11-14) 11 run groups get 64 px slots and a 472 px ring, 15 a 321 px ring, and 20 fit unscrolled
+  row, measured 2026-11-14) its 12 run groups get 64 px slots and a 472 px ring, 15 a 321 px ring, and 20 fit unscrolled
   at 49 px slots with the ring at 294 px, the names' lean taking it under 320. The Axis switch sits in the ring's hole under the
   task total, so the ring takes the row's whole height (it sat above a 440 px ring until
   then). The

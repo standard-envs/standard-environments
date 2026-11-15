@@ -18,3 +18,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named only because it lists analyze-board.md as a source. Searched it for analyze-board, composition, ring, rowFit and Sector: its one hit is the sources entry. The note's campaign rules were not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-ring-followups"
+  at: "2026-11-15T01:04:01Z"
+  kind: reread
+  status: pass
+  method: "Re-read the composition card bullet's measured sentence against the walk: the 1440-11 shots show 12 bars (pixel count) and the measured chart is 821 = 12 x 64 + 16 + 37; the rest of the note was not re-read."
+  details: "Corrects the live RandomBench count from 11 to 12 run groups at the 472 px ring."
