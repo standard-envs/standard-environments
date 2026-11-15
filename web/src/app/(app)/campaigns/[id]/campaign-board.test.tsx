@@ -1306,6 +1306,17 @@ describe("joining", () => {
     expect(screen.queryByRole("button", { name: "Use latest version" })).not.toBeInTheDocument();
   });
 
+  it("shows no banner and reads no retry state while Zero has not delivered the group rows", async () => {
+    // A task has a newer version, so any REST read standing in for the rows would draw the banner.
+    const read = vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockResolvedValue(retryState(["t2"]));
+    renderBoard(community(["g1"]), [tile(0), OPEN_TILE]);
+
+    await waitFor(() => expect(groupLists).toHaveBeenCalledWith({ kind: "custom", id: BENCHMARK }, true));
+    expect(screen.queryByText(/of your failed tasks/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Use latest version" })).not.toBeInTheDocument();
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it("reads no group rows for Use latest version when no tile is open, or off a custom benchmark", async () => {
     const read = vi.spyOn(runGroupsApi, "fetchRunGroupRetryState");
     synced({ g1: ["t1"], g2: ["t2"] });
