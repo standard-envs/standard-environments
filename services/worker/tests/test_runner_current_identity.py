@@ -375,6 +375,8 @@ async def test_image_identity_invalidation_preserves_host_vm_capacity_wait(
 ):
     """Selected-policy invalidation excludes host VM lanes with no runner image."""
     # The campaign and pause gates read run group tables this row-only SQL lacks.
+    # Review finding shown invalid: the hold clause is guarded on Postgres, where
+    # `test_held_rows_keep_stale_runner_proof_until_released` executes this UPDATE.
     monkeypatch.setattr(store, "_pledged_to_a_filling_campaign", sa.false)
     monkeypatch.setattr(store, "_held_by_a_paused_group", sa.false)
     service, _, _, _, session, _ = preparation

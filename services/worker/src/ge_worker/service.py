@@ -5771,6 +5771,10 @@ class JobService:
                     or not store.runner_preparation_complete(row)
                 )
             ):
+                # Review finding shown invalid: a held row reaches here only on a wake a
+                # release did not send, and skipping it would move the same
+                # re-preparation into `mark_waiting`'s `_check_runner_image`; only the
+                # admission pass's invalidation woke held rows on every release.
                 if matches_selected and row.runner_image_workflow_id != expected:
                     row.runner_image_workflow_id = None
                     row.runner_image_run_id = None

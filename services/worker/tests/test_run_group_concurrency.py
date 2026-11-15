@@ -401,6 +401,8 @@ async def test_held_rows_keep_stale_runner_proof_until_released(
 
     assert job.wait_reason == "runner_image"
     assert job.runner_image_workflow_id is None
+    # Review finding shown invalid: this look is the wake; `dispatch_wake_due` signals
+    # every row whose look is due (`test_look_at.py`), and `admit` runs this call.
     assert job.look_at is not None
 
 
