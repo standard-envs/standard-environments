@@ -362,6 +362,8 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
   const doc = root.ownerDocument;
   let leaderboard: Leaderboard | null = null;
   let tasks: ShownTask[] = [];
+  // Names two orgs use, from the last complete read; a partial read during a reconnect only adds to them.
+  let shared = new Set<string>();
   let listed: boolean | null = null;
   let updating = false;
   let stale = false;
@@ -440,7 +442,6 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
     next.disabled = page >= lastPage;
     toggle.textContent = showing ? "Hide all graded runs" : "Show all graded runs";
     toggle.hidden = runChunks(visible).size === 0;
-    const shared = sharedNames(tasks);
     const rows = visible.flatMap((task, offset) => {
       const row = el(doc, "tr", "", el(doc, "td", "", String(start + offset + 1)), taskCell(doc, task, shared),
         ...[task.benchmark, task.domain, task.capability, task.graded_trials].map(value => el(doc, "td", "", String(value ?? DASH))));
@@ -469,6 +470,7 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
     setParts(parts: StoredPart[], complete: boolean): void {
       const read = readParts(parts);
       ({ leaderboard, updating, stale, tasks } = read);
+      shared = complete ? sharedNames(tasks) : new Set([...shared, ...sharedNames(tasks)]);
       listed = parts.length > 0 ? true : complete ? false : listed;
       renderStatus();
       renderBoard();

@@ -273,6 +273,18 @@ test("a name two orgs share shows each task's org when the two tasks sit on diff
   assert.equal(orgOf("finqa-530"), "acme/", "page 2's task, from another part, shows its org too");
 });
 
+test("a partial snapshot that has not yet brought the other org's task back keeps the shared name's org", /** Fails if names are found shared over a reconnect's partial rows instead of the last complete set. */ () => {
+  const stored = parts();
+  const [mine] = part(stored, "tasks:0").content.tasks;
+  Object.assign(mine, { org: "dev-admin", name: "finqa-530" });
+  stored.push({ ...part(stored, "tasks:0"), part: "tasks:1", content: { tasks: [{ ...mine, ordinal: mine.ordinal + 101, org: "acme" }] } });
+  const { root, view } = page();
+  view.setParts(stored, true);
+  view.setParts(stored.filter(/** Every part but acme's. */ entry => entry.part !== "tasks:1"), false);
+  const [cell] = table(root, "Benchmark tasks").querySelectorAll("tbody td.taskCell");
+  assert.equal(cell.querySelector(".taskOrg")?.textContent, "dev-admin/", "the partial read lacks acme's task, but the last complete set shared the name");
+});
+
 test("versions of one org's task share its name and stay bare, since no other org uses it", /** Fails if a name's owners are counted by task or by version, not by org. */ () => {
   const stored = parts();
   const [first, second] = part(stored, "tasks:0").content.tasks;

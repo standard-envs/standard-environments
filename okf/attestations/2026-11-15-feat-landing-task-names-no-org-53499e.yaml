@@ -54,3 +54,10 @@
   status: unknown
   method: "Dependency-only: Searched for taskOrg, taskCell, org/name, render.ts, public-benchmark, 'task name', 'public task|listing|benchmarks page', /benchmarks/?listing and landing/, and read every match: lines 4, 26, 45, 54-61, 154 and 168."
   details: "'Public' there means the app's task catalog the builder searches, not the public listing page. Rest not read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/landing-task-names-no-org"
+  at: "2026-11-15T06:09:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the task-list naming paragraph against sharedNames, the held shared set and setParts in render.ts, and the new partial-snapshot test in landing/tests/public-benchmark.test.mjs. The rest of the note was not re-read."
+  details: "Shared task names come from the last complete read; a partial read during a reconnect only adds to them."
