@@ -175,6 +175,10 @@ async def run_scrubber(
         try:
             if row is None:
                 raise LookupError(job.source_agent_job_id)
+            # Review (PR 1899), shown invalid: a run since 2026-09-29 keeps no key copy,
+            # so this skips a released gateway key or a missing blob as its log read
+            # does (`run-submission.md`); refusing would withhold every finished run's
+            # files. A revoked or deleted credential still refuses.
             scrubber, _fingerprint = await credential_scrubber(session, secrets, row)
         except Exception:  # noqa: BLE001 -- no exact scrub, nothing served
             logger.warning("no exact scrubber for run %s", job_id)

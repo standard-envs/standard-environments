@@ -151,8 +151,10 @@ def scrubbed_text_chunks(
                 end = len(buffer)
                 cut = _before_registered_secret(buffer, end, scrubber)
                 if cut is None:
-                    # The whole buffer is the start of one registered secret, so it
-                    # waits for the secret's end; its length bounds the wait.
+                    # Review (PR 1899), shown invalid: the whole buffer is the start of
+                    # one registered secret and waits for its end, so it can pass
+                    # `max_buffer_chars` by that secret's length, which the scrubber
+                    # already holds several times over in the secret's encoded forms.
                     continue
             yield scrubber(buffer[:cut])
             buffer = buffer[cut:]

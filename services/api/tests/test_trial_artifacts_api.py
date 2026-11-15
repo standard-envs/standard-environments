@@ -3807,6 +3807,38 @@ async def test_every_file_route_masks_the_runs_opaque_credential(
     assert opaque not in listing.text and "test-stdout.txt" in listing.text
 
 
+async def test_a_downloaded_trajectory_masks_the_runs_opaque_credential(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """TM-03: a saved key with no vendor prefix inside a trajectory's JSON string is
+    masked in the streamed download, which stays valid JSON."""
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    opaque = "Qx7vR2mT9pLw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM"
+    task = await _task(session, name="opaque-json", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    await record_job_log_redaction_context(
+        session, api_app.state.services.secrets, trial.job_id, [opaque]
+    )
+    await session.commit()
+    trajectory = (
+        Path(str(trial.trial_uri).removeprefix("file://")) / "agent" / "trajectory.json"
+    )
+    recorded = json.loads(trajectory.read_text())
+    step = {"step_id": 1, "source": "agent", "message": f"X-Api-Key: {opaque} sent"}
+    trajectory.write_text(json.dumps({**recorded, "steps": [step]}))
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/agent/trajectory.json/download",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 200, response.text
+    assert opaque not in response.text
+    [served] = response.json()["steps"]
+    assert served == {**step, "message": "X-Api-Key: [redacted:credential] sent"}
+
+
 async def test_files_are_withheld_when_the_runs_credentials_cannot_be_masked(
     client, api_app, session, users, tmp_path
 ) -> None:
