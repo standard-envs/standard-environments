@@ -201,3 +201,29 @@ it("keeps an open dialog when a reread turns the update off, so a refusal's reas
   expect(within(dialog).getByText("Update from origin v1 to v2")).toBeTruthy();
   expect(screen.getAllByRole("button", { name: "Update to v2" }).every((b) => dialog.contains(b))).toBe(true);
 });
+
+it("closes the dialog as it opens the new version", async () => {
+  vi.spyOn(forkApi, "fetchForkUpdatePlan").mockResolvedValue(PLAN);
+  vi.spyOn(forkApi, "updateFork").mockResolvedValue({ id: UPDATED, version: 2 });
+
+  const dialog = await openDialog();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Update to v2" }));
+
+  await waitFor(() => expect(push).toHaveBeenCalledWith(taskPageHref(UPDATED)));
+  expect(screen.queryByRole("dialog", { name: "Update fork" })).toBeNull();
+});
+
+it("keeps the refusal shown when the reread plan fails to load", async () => {
+  vi.spyOn(forkApi, "fetchForkUpdatePlan")
+    .mockResolvedValueOnce(PLAN)
+    .mockRejectedValueOnce(new Error("Could not load the update"));
+  vi.spyOn(forkApi, "updateFork").mockRejectedValue(
+    new Error("the origin's newest accepted version is now 3, not 2; review the update again"),
+  );
+
+  const dialog = await openDialog();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Update to v2" }));
+
+  expect(await within(dialog).findByText("Could not load the update")).toBeVisible();
+  expect(within(dialog).getByText(/Update failed: .*now 3, not 2/)).toBeVisible();
+});

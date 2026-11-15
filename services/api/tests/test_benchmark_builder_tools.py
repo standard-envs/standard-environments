@@ -25,7 +25,11 @@ from ge_api.db.tables.task_qa import (
     TaskQaTurn,
 )
 from ge_api.services import benchmark_builder_tools, forks, task_catalog_search
-from ge_api.services.authoring import create_or_resume_draft, write_draft_file
+from ge_api.services.authoring import (
+    create_or_resume_draft,
+    create_or_resume_fork_draft,
+    write_draft_file,
+)
 from ge_api.services.benchmark_builder_tools import UNTRUSTED, BuilderTools
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.custom_benchmarks import (
@@ -1243,6 +1247,57 @@ async def test_a_member_edited_before_its_update_is_forked_again(
     assert await _member_names(session, chat) == ["p-task-0-fork-2"]
 
 
+async def test_an_update_keeping_a_draft_made_forks_edit_is_forked_again(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A fork saved from an edited draft holds its edit from version 1, so an update
+    keeping it is not the picked version, and the pick forks that version again."""
+    parents = await _parents(session, bundle_storage, tmp_path, 1)
+    chat = await _chat(session)
+    await _built(session, bundle_storage, chat, parents)
+    draft = (
+        await create_or_resume_fork_draft(
+            session, bundle_storage, OWNER, parents[0].task_id, name="p-task-0-mine"
+        )
+    ).draft
+    draft = await write_draft_file(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "instruction.md",
+        "Edited on the page.\n",
+        expected_revision=draft.current_revision_id,
+    )
+    mine = await save_private_version(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        expected_revision_id=draft.current_revision_id,
+    )
+    await _added(session, chat, mine)
+    newer = await _republished(session, bundle_storage, tmp_path, parents[0])
+    await apply_update(
+        session,
+        bundle_storage,
+        OWNER,
+        mine.task_id,
+        to_version=2,
+        keep_fork=["instruction.md"],
+    )
+    tools, later = await _replied(session, bundle_storage, chat, [newer])
+    conflict = await tools.call("build_benchmark", {"list_id": later})
+    tools, settled = await _replied(
+        session, bundle_storage, chat, [newer], settles=conflict["member_digest"]
+    )
+
+    built = await tools.call("build_benchmark", {"list_id": settled})
+
+    assert built["status"] == "built"
+    assert await _member_names(session, chat) == ["p-task-0-fork-2"]
+
+
 async def test_a_list_repeating_an_unfinished_lists_fields_writes_them(
     session, users, bundle_storage, tmp_path, monkeypatch
 ) -> None:
@@ -1420,6 +1475,11 @@ async def _owned_member(session, storage, tmp_path, chat, slug="own") -> Task:
             layered=True,
         )
     ).task
+    return await _added(session, chat, task)
+
+
+async def _added(session, chat, task: Task) -> Task:
+    """*task*, appended to the built benchmark as a member added on the page."""
     count = await session.scalar(
         sa.select(sa.func.count()).where(
             CustomBenchmarkTask.benchmark_id == chat.built_benchmark_id

@@ -1,5 +1,5 @@
 """An update copies the newer origin version into an owned runnable copy, so it holds
-the benchmark grant that lets it run that version, as forking does (#1841)."""
+the benchmark grant that lets it run that version, as forking does."""
 
 import asyncio
 from contextlib import suppress

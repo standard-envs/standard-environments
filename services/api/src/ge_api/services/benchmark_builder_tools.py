@@ -504,8 +504,8 @@ class BuilderTools:
         return {row.task_id: row for row in rows}
 
     async def _unedited(self, task_ids: Iterable[UUID]) -> set[UUID]:
-        """Members holding only their origin's files: a first fork and each Update after
-        it moved the line's lineage, while a save or a push copies it."""
+        """Members holding only their origin's files: each version has its own lineage
+        (an Update moves it, a save or push copies it), and none came from a draft."""
         line = aliased(Task)
         rows = await self.db.scalars(
             sa.select(Task.task_id)
@@ -519,7 +519,10 @@ class BuilderTools:
             )
             .where(Task.task_id.in_(list(task_ids)))
             .group_by(Task.task_id, Task.version)
-            .having(sa.func.count(sa.distinct(line.forked_from_digest)) == Task.version)
+            .having(
+                sa.func.count(sa.distinct(line.forked_from_digest)) == Task.version,
+                sa.func.count(line.source_draft_revision_id) == 0,
+            )
         )
         return set(rows)
 

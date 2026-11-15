@@ -1,4 +1,4 @@
-"""Updating a fork to its origin's newer accepted version (#1841): the origin's changes
+"""Updating a fork to its origin's newer accepted version: the origin's changes
 land, owner edits stay, and a file both changed takes the origin's copy unless kept."""
 
 from __future__ import annotations
@@ -385,7 +385,7 @@ async def _require_saved_draft(
     session: AsyncSession, fork: Task, *, lock: bool
 ) -> TaskDraft | None:
     """The fork's draft, refused while it holds edits no version has, since a draft of a
-    superseded version never saves. Provisional (#1841) until the principal confirms."""
+    superseded version never saves. Provisional until the principal confirms."""
     query = sa.select(TaskDraft).where(TaskDraft.base_task_id == fork.task_id)
     draft = await session.scalar(query.with_for_update() if lock else query)
     if draft is None:
@@ -437,9 +437,8 @@ async def _prepare(
             if merge.under is not None
             else merge.source in (None, "fork") or path in keep
         )
-        # Review (2026-11-15): only a file counts as the owner's edit, since the task
-        # digest Harbor records hashes files alone (collect_hashed_files), so a
-        # directory with no file under it changes no task.
+        # Only a file counts as the owner's edit: the task digest hashes files alone
+        # (collect_hashed_files), so a directory with no file under it changes no task.
         owned = owned or (merge.is_file and mine and merge.source is not None)
         rename = rename or (path == TASK_TOML and not mine)
         entry = merge.fork if mine else merge.origin
@@ -450,9 +449,10 @@ async def _prepare(
             chosen.setdefault(
                 parent.as_posix(), LayerEntry(parent.as_posix(), directory=True)
             )
-    # Review (2026-11-15): derive_bundle's ValueError needs task.toml, its one change,
-    # to be a directory, but every version merged here is a stored task whose
-    # task.toml parsed as a file, so the error cannot arise and is not mapped.
+    # Review finding shown invalid: derive_bundle raises ValueError only when the
+    # task.toml override it writes is a directory, and every version merged here is a
+    # stored task whose task.toml parsed as a file, so the error cannot arise and is
+    # not mapped.
     try:
         stored, _ = await derive_bundle(
             storage, chosen.values(), {TASK_TOML: plan.origin_toml} if rename else {}
@@ -529,12 +529,11 @@ async def apply_update(
     held = await session.scalar(
         sa.select(Task.version).where(Task.digest == prepared.digest)
     )
-    # Review (2026-11-15): tasks.digest is unique, so bytes an earlier version of this
-    # fork holds cannot be stored again. The refusal names that version, and the fork
-    # stays behind until the origin moves on; the PR names this edge.
+    # tasks.digest is unique, so content an earlier version of this fork holds cannot be
+    # stored again; the refusal names that version and the fork stays behind.
     if held is not None:
         raise ForkUpdateRefused(
-            f"version {held} of this fork already holds every file this update writes"
+            f"version {held} of this fork already has exactly this content"
         )
     try:
         result = await index_prepared_bundle(
@@ -550,11 +549,8 @@ async def apply_update(
     new = result.task
     # The privatising trigger ran inside the database; read back what it stored.
     await session.refresh(new)
-    # Only a version of all-origin files takes the origin version's state; an owner's
-    # edit makes a draft, as a private save does, so no unreviewed edit lands accepted.
-    # Review (2026-11-15): the insert trigger copied the newer version's Skill2Env
-    # origin row onto `new`, as for a first fork, so fork_state finds it and a
-    # generated origin's update stays a draft until approved.
+    # An owner's edit makes a draft, as a private save does; an all-origin version takes
+    # the origin's state, through the Skill2Env origin row the insert trigger copied.
     new.state = ReviewState.DRAFT if owned else await fork_state(session, new, target)
     await _bind_images(session, fork, target, new)
     # The new version holds the newer origin version's files, so it takes that

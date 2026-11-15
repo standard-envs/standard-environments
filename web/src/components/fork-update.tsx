@@ -114,7 +114,10 @@ function ForkUpdateDialog({ taskId, onClose }: { taskId: string; onClose: () => 
       });
       void queryClient.invalidateQueries({ queryKey: ["tasks", identity.userId] });
       void queryClient.invalidateQueries({ queryKey: ["custom-benchmarks", identity.userId] });
-      if (mounted.current) router.push(taskPageHref(updated.id));
+      if (!mounted.current) return;
+      // The task page may keep this button mounted across the push, so close first.
+      onClose();
+      router.push(taskPageHref(updated.id));
     },
     onError: () => {
       // A refusal may mean the origin or the fork moved on, so reread the update and
@@ -167,6 +170,12 @@ function ForkUpdateDialog({ taskId, onClose }: { taskId: string; onClose: () => 
             {state.message}
           </p>
         ) : null}
+        {/* Outside the plan, so a refusal stays shown when the reread plan fails to load. */}
+        {apply.error ? (
+          <p role="alert" className="mb-3 font-mono text-[11.5px] text-err">
+            Update failed: {apply.error.message}
+          </p>
+        ) : null}
         {plan ? (
           <div className="grid gap-3">
             <ul className="grid gap-1.5">
@@ -198,11 +207,6 @@ function ForkUpdateDialog({ taskId, onClose }: { taskId: string; onClose: () => 
             {keepsEdits ? (
               <p role="status" className="font-mono text-[11.5px] text-muted">
                 Your edits make the new version a draft, as a private save is.
-              </p>
-            ) : null}
-            {apply.error ? (
-              <p role="alert" className="font-mono text-[11.5px] text-err">
-                Update failed: {apply.error.message}
               </p>
             ) : null}
             <div>

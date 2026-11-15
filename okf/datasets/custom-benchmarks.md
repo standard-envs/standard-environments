@@ -1026,14 +1026,15 @@ digest ignores file modes, so a draft that only changed a mode would have been d
 edits ("save or discard your draft first"; provisional, pending the principal's answer).
 The preview refuses it too, so the dialog shows that reason instead of a plan that would 409. Other
 refusals: the target moved past `to_version` since the preview; a version of the fork already holds
-the merged digest, since `tasks.digest` is unique (so the chip stays when the fork already made every
+the merged digest exactly ("already has exactly this content"), since `tasks.digest` is unique (so the chip stays when the fork already made every
 change the origin made, or when the origin returns to bytes an earlier fork version holds); the fork
 is superseded; the fork is current or not a fork. `test_fork_update.py` covers each rule. The Update
 button (`components/fork-update.tsx`) sits beside the chip in the task page header and in every
 `TaskSetTable` row, outside the row link. It fetches the preview when its dialog opens, fetches it
 again after a refused save (keeping only kept conflicts the new preview still offers, and refreshing
-the page's chip and the benchmark rows, as a save does), and opens the new version's task page after
-the save. The dialog renders on
+the page's chip and the benchmark rows, as a save does), and closes and opens the new version's task page
+after the save. A refusal stays shown above the list, even when the reread plan fails to load. The
+dialog renders on
 `document.body`: inside the task page header, whose backdrop blur contains fixed children, its
 overlay took the header's size and covered "Keep my copy".
 
