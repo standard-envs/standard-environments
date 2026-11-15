@@ -101,9 +101,8 @@ def _tile(campaign: Campaign, task: Task, ordinal: int) -> CampaignTask:
 
 
 async def _retry_group(factory) -> SimpleNamespace:
-    """A campaign group: slot A ran `j1` (current) then `j2`, slot B `j3`; `j1` kept
-    `tr`; `j4`, `j5` run for no slot; `t3`, `t4` (`t2`'s next version) are a groupless
-    benchmark's members."""
+    """Campaign group: slot A ran `j1` (current) then `j2`, slot B `j3`; `j1` kept `tr`;
+    `j4`, `j5` serve no slot; a groupless benchmark holds `t3` and `t2`'s next, `t4`."""
     async with factory() as seed:
         seed.add(User(user_id=OWNER, role=Role.CONTRIBUTOR, display_name="Owner"))
         await seed.flush()
