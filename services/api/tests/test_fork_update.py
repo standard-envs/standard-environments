@@ -392,6 +392,52 @@ async def test_a_file_both_changed_takes_the_origins_copy_unless_the_owner_keeps
     assert kept_files["tests/test.sh"] == origin_files["tests/test.sh"]
 
 
+async def test_update_refuses_content_already_held_by_an_earlier_fork_version(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Keeping the fork's side of a conflict cannot append an identical version."""
+    origin = await _origin(session, bundle_storage, tmp_path / "v1")
+    fork_id, benchmark_id = await _fork_into_benchmark(client, origin)
+    edited_id = await _save(
+        client,
+        await _edit(client, fork_id, "instruction.md", "The fork's edit.\n"),
+    )
+    await _origin(
+        session,
+        bundle_storage,
+        tmp_path / "v2",
+        {"instruction.md": "The origin's conflicting edit.\n"},
+    )
+    members_before = list(
+        await session.scalars(
+            sa.select(CustomBenchmarkTask.task_id).where(
+                CustomBenchmarkTask.benchmark_id == UUID(benchmark_id)
+            )
+        )
+    )
+    assert members_before == [UUID(edited_id)]
+
+    refused = await _update(client, edited_id, keep_fork=["instruction.md"])
+
+    assert refused.status_code == 409, refused.text
+    assert (
+        refused.json()["detail"]
+        == "version 2 of this fork already has exactly this content"
+    )
+    assert await _line_versions(session, edited_id) == 2
+    fork = await session.get(Task, UUID(edited_id))
+    assert fork is not None
+    assert fork.superseded_by_task_id is None
+    members_after = list(
+        await session.scalars(
+            sa.select(CustomBenchmarkTask.task_id).where(
+                CustomBenchmarkTask.benchmark_id == UUID(benchmark_id)
+            )
+        )
+    )
+    assert members_after == members_before
+
+
 @pytest.mark.parametrize("keep", [False, True])
 async def test_a_folder_the_origin_made_a_file_is_one_conflict_over_its_subtree(
     session, client, users, bundle_storage, tmp_path: Path, keep: bool
