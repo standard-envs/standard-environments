@@ -402,7 +402,7 @@ def _groups(reads: Sequence[RunRead], totals: TaskRunTotals) -> list[_RunGroup]:
         total = None
         if _one_configuration(first):
             digest = first.evaluation_configurations[0].digest
-            total = by_digest.get((first.task_id, digest))  # type: ignore[arg-type]
+            total = by_digest.get((first.task_id, digest))
         rows.append(_RunGroup(members, total))
     return rows
 
@@ -476,14 +476,15 @@ async def _run_chunk(
     pages = await _graded_runs(
         session, list(dict.fromkeys(member.task.task_id for member in members))
     )
-    totals = await task_run_totals(session, STRANGER, pages)
+    reads = {
+        task_id: [run_read(row, STRANGER) for row in page]
+        for task_id, page in pages.items()
+    }
+    totals = await task_run_totals(session, STRANGER, reads)
     rows = [
         (
             member,
-            _groups(
-                [run_read(row, STRANGER) for row in pages[member.task.task_id]],
-                totals[member.task.task_id],
-            ),
+            _groups(reads[member.task.task_id], totals[member.task.task_id]),
         )
         for member in members
     ]
