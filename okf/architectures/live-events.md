@@ -373,7 +373,8 @@ in one of `RETRY_READ` (with a reason each), `RETRY_FIXED` (no later write can c
 each naming its writers) or `RETRY_ACCESS`, and holds the head's triggers to the registry and
 the downgrade's to `f0d2dd002eee`'s. `test_live_run_group_retry_writes.py` writes each
 watched table and column for real against `RETRY_READ`, so a fact the registry drops fails
-there, and checks that a tile flip wakes the groups holding its task and no other.
+there, checks that a tile flip wakes the groups holding its task and no other, and sets
+each watched column to its own value to hold that the update trigger's `WHEN` sends nothing.
 
 Migration `20261105_live_activity_notify` adds one function, `live_activity()`, which sends the
 bare subject `activity`. Its own registry, `ACTIVITY_TABLES`, triggers it on insert and delete

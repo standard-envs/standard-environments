@@ -33,3 +33,10 @@
   status: pass
   method: "reread"
   details: "Re-read the run_group_retry tests paragraph and covers after splitting the tests: test_live_run_group_retry.py holds RETRY_READ, RETRY_FIXED, RETRY_ACCESS, the head and downgrade trigger tests and the subject read rule; test_live_run_group_retry_writes.py holds _retry_group, _retry_writes, test_each_watched_write_wakes_its_groups_retry_state_alone and the member, tile, campaign and rerun tests. Bodies moved verbatim; no code under test changed."
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix/retry-state-missed-wakes"
+  at: "2026-11-15T06:51:37Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Re-read the retry tests paragraph against test_live_run_group_retry_writes.py at 55e6458336: test_a_watched_column_set_to_its_own_value_wakes_nothing sets each RETRY_READ column of every watched table to its own value and expects no run_group_retry subject, which the update trigger's WHEN (OLD IS DISTINCT FROM NEW) in 20261115_retry_state_missed_wakes provides; red with that WHEN removed on trials."
