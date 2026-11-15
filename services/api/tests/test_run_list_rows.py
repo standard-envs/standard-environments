@@ -18,7 +18,7 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
-from test_custom_benchmark_rounds_api import ADMIN, _benchmark, _group
+from test_custom_benchmark_rounds_api import ADMIN, STRANGER, _benchmark, _group
 from test_custom_benchmark_rounds_api import _trial as _graded_trial
 from test_dataset_reads_api import _digest as _dataset_digest
 from test_dataset_reads_api import _publication
@@ -565,6 +565,38 @@ async def test_an_admins_own_trial_read_only_by_ownership_has_no_key_once_purged
     expected, assembled = await _both_reads(session, admin, job.job_id)
     assert expected["trial_rewards"] == reward
     assert assembled["trial_rewards"] == {}
+
+
+async def test_a_trial_another_user_submitted_is_read_by_that_user(
+    session, users
+) -> None:
+    """A public run submitted by one user holding an owner-only trial another user
+    submitted, as a re-ingest by another operator writes it: its submitter reads it
+    through the stored parts as through REST, and no one else does."""
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _group(session, benchmark, tasks, submitted_by=OWNER)
+    job, trial = await _graded_trial(session, group, tasks[0], submitted_by=OWNER)
+    tasks[0].visibility = TaskVisibility.BENCHMARK
+    trial.owner_only = True
+    trial.submitted_by = STRANGER
+    await session.flush()
+    reward = {str(trial.trial_id): 1.0}
+
+    for name, sees in (
+        ("benchmark grantee", True),
+        ("benchmark owner", False),
+        ("visitor", False),
+        ("operator", False),
+    ):
+        expected, assembled = await _both_reads(session, VIEWERS[name], job.job_id)
+        assert assembled["trial_rewards"] == expected["trial_rewards"], name
+        assert (expected["trial_rewards"] == reward) is sees, name
+    assert f"user:{STRANGER}" in {
+        part.key
+        for part in await session.scalars(
+            sa.select(RunListPart).where(RunListPart.job_id == job.job_id)
+        )
+    }
 
 
 async def test_the_stored_row_has_no_redirect_to_a_purged_source_for_a_visitor(

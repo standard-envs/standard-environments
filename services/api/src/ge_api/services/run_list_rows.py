@@ -628,6 +628,9 @@ def _readers(fact: Any, shares: Collection[str]) -> set[str] | None:
     # invalid: no key tells that admin from another submitter, whom REST refuses a
     # purged run's trial. In the stored-rows note; held by both cases of
     # `test_an_admins_own_trial_read_only_by_ownership_has_no_key_once_purged`.
+    # Review: "a trial another user submitted sits under a key its run lacks" was shown
+    # invalid: a part unlocks by the viewer's own `user:` key, not the run's keys, which
+    # only list the run; `test_a_trial_another_user_submitted_is_read_by_that_user`.
     if fact.submitted_by is not None and own and not fact.purged:
         keys.add(f"user:{fact.submitted_by}")
     return keys
