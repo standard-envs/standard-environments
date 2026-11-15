@@ -357,7 +357,7 @@ async def test_asks_arriving_during_passes_end_the_run_before_the_pass_budget() 
         await env.client.get_workflow_handle(handle.id).terminate()
         passes.gate.set()
     # Review finding (the bound is flaky) does not hold: a run ends at its first pass
-    # after 40 events, and 15 asks add at most 60 (measured: 57 to 60 events a run).
+    # after 40 events, and 15 asks add at most 60 (measured: 57 to 60 when it ended).
     assert len(runs) > 1
     assert max(lengths) < 3 * SUGGEST_AT, lengths
 
