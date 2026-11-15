@@ -368,6 +368,11 @@ it("switches Domain first and pressed on open, and a switch of axis returns the 
   fireEvent.click(chips("Capability")[1]);
   fireEvent.click(screen.getByRole("button", { name: "Domain" }));
   expect(pressed()[0]).toEqual(["All33", "true"]);
+  // A pick left on one axis is gone when the switch comes back to it.
+  fireEvent.click(chips()[2]);
+  fireEvent.click(screen.getByRole("button", { name: "Capability" }));
+  fireEvent.click(screen.getByRole("button", { name: "Domain" }));
+  expect(pressed()).toEqual([["All33", "true"], ["First sector20", "false"], ["Second sector8", "false"]]);
 });
 
 it("offers All first with the board's tasks, then a chip per term with a reward cell, biggest first, and starts on All", () => {
