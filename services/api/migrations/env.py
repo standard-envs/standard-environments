@@ -29,6 +29,7 @@ if str(_SRC) not in sys.path:
 
 from ge_api.db.migration_retry import (  # noqa: E402
     bound_lock_waits,
+    oldest_lock_holder,
     replay_only_if_nothing_committed,
     upgrade_until_applied,
 )
@@ -104,7 +105,12 @@ def run_migrations_online() -> None:
                 watch_publication()
                 context.run_migrations()
 
-    upgrade_until_applied(upgrade)
+    def lock_winner() -> str:
+        """Name the lost wait's likely winner over a fresh connection."""
+        with connectable.connect() as connection:
+            return oldest_lock_holder(connection)
+
+    upgrade_until_applied(upgrade, holder=lock_winner)
 
 
 if context.is_offline_mode():

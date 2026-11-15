@@ -14,6 +14,7 @@ from ge_api.db.migration_retry import (
     RETRY_DELAYS_SECONDS,
     LockLossAfterCommit,
     bound_lock_waits,
+    oldest_lock_holder,
     replay_only_if_nothing_committed,
     upgrade_until_applied,
 )
@@ -176,7 +177,7 @@ def test_a_deadlock_raised_by_the_commit_itself_is_still_retried() -> None:
 
 
 def test_a_read_queued_behind_blocked_migration_ddl_waits_only_its_lock_limit(
-    migrated_database: str,
+    migrated_database: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A long reader blocks the DDL; a later reader queues behind the DDL until it
     gives up (2026-11-15: readers queued behind a 30 s wait for 19 minutes)."""
@@ -210,10 +211,15 @@ def test_a_read_queued_behind_blocked_migration_ddl_waits_only_its_lock_limit(
         lost.set()
         released.wait(60)
 
+    def lock_winner() -> str:
+        """Name the likely winner over a fresh connection, as env.py does."""
+        with engine.connect() as connection:
+            return oldest_lock_holder(connection)
+
     def migrate() -> None:
         """Run the upgrade loop, keeping any error for the test thread."""
         try:
-            upgrade_until_applied(upgrade, sleep=wait_for_holder)
+            upgrade_until_applied(upgrade, sleep=wait_for_holder, holder=lock_winner)
         except BaseException as exc:
             errors.append(exc)
 
@@ -225,6 +231,7 @@ def test_a_read_queued_behind_blocked_migration_ddl_waits_only_its_lock_limit(
     try:
         holder.begin()
         holder.execute(text(f"SELECT * FROM {table}"))
+        holder_pid = holder.scalar(text("SELECT pg_backend_pid()"))
         migration.start()
         assert queued.wait(10)
         time.sleep(0.2)  # One-shot: give the ALTER time to reach its lock wait.
@@ -272,3 +279,4 @@ def test_a_read_queued_behind_blocked_migration_ddl_waits_only_its_lock_limit(
         [RETRY_DELAYS_SECONDS[0]],
         ["c", "id"],
     )
+    assert f"; oldest lock holder pid={holder_pid} " in capsys.readouterr().err

@@ -7,7 +7,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
-from sqlalchemy import Connection, event
+from sqlalchemy import Connection, event, text
 from sqlalchemy.exc import OperationalError
 
 DEADLOCK_DETECTED = "40P01"
@@ -35,6 +35,34 @@ def bound_lock_waits(connection: Connection) -> None:
         connection.exec_driver_sql(
             f"SET LOCAL lock_timeout = '{MIGRATION_LOCK_TIMEOUT_SECONDS}s'"
         )
+
+
+_OLDEST_LOCK_HOLDER = text(
+    """
+SELECT a.pid, a.usename, a.application_name, a.client_addr, a.state,
+       floor(extract(epoch FROM now() - a.xact_start))::int AS age_s,
+       left(a.query, 100) AS query
+FROM pg_stat_activity a
+WHERE a.pid <> pg_backend_pid() AND a.datname = current_database()
+  AND EXISTS (SELECT 1 FROM pg_locks l
+              WHERE l.pid = a.pid AND l.granted AND l.locktype = 'relation')
+ORDER BY a.xact_start
+LIMIT 1
+"""
+)
+
+
+def oldest_lock_holder(connection: Connection) -> str:
+    """The oldest other transaction holding a table lock, the likely winner of a lost
+    wait (a cancelled wait shows no blocker); others' text needs pg_read_all_stats."""
+    row = connection.execute(_OLDEST_LOCK_HOLDER).first()
+    if row is None:
+        return "no other transaction holds a table lock"
+    return (
+        f"oldest lock holder pid={row.pid} user={row.usename} "
+        f"app={row.application_name!r} client={row.client_addr} state={row.state} "
+        f"age={row.age_s}s query={row.query!r}"
+    )
 
 
 def lost_to_live_traffic(exc: OperationalError) -> bool:
@@ -80,11 +108,13 @@ def replay_only_if_nothing_committed(connection: Connection) -> Iterator[None]:
 
 
 def upgrade_until_applied(
-    upgrade: Callable[[], None], sleep: Callable[[float], None] = time.sleep
+    upgrade: Callable[[], None],
+    sleep: Callable[[float], None] = time.sleep,
+    holder: Callable[[], str] | None = None,
 ) -> None:
     """Run `upgrade`, starting it again each time it loses a lock to live traffic.
 
-    A lost attempt has rolled back whole; any other error fails the run as before.
+    A lost attempt rolled back whole and `holder` names its likely winner; others fail.
     """
     attempt = 1
     # No attempt limit: a deadlock needs live traffic to collide at that moment, every
@@ -98,8 +128,9 @@ def upgrade_until_applied(
             if not lost_to_live_traffic(exc):
                 raise
             delay = RETRY_DELAYS_SECONDS[min(attempt, len(RETRY_DELAYS_SECONDS)) - 1]
+            winner = f"; {holder()}" if holder else ""
             print(
-                f"migration attempt {attempt} lost a lock to live traffic; "
+                f"migration attempt {attempt} lost a lock to live traffic{winner}; "
                 f"retrying in {delay:g}s",
                 file=sys.stderr,
             )
