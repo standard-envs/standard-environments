@@ -4399,7 +4399,12 @@ class JobService:
             for trial_id in trial_ids:
                 for label, save in (
                     ("trace metrics", save_trial_metrics),
-                    ("trial records", save_trial_records),
+                    (
+                        "trial records",
+                        functools.partial(
+                            save_trial_records, secrets=self._services.secrets
+                        ),
+                    ),
                 ):
                     try:
                         await save(

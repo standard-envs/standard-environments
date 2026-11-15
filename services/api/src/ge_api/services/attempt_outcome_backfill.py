@@ -107,6 +107,7 @@ async def backfill_attempt_outcomes(
                 session,
                 Principal(user_id="attempt-outcome-backfill", role=Role.ADMIN),
                 trial_id,
+                secrets=None,
             )
 
     query = (

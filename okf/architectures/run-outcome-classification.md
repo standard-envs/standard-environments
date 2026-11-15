@@ -406,7 +406,9 @@ as `criteria_failed` and exits 1. Re-running the outcome command finds nothing l
 so a run that stopped after its repair commits is finished with `verifier-details-backfill`,
 which selects every attested, scored trial still lacking criteria. A dry run restores none: its trials
 are still failed. Other split Batch agent failures still need retained source evidence and
-re-ingestion.
+re-ingestion. Since 2026-11-15 the verifier-details backfill stores criteria masked by the
+run's exact credentials, as live ingest does, and a run whose credentials cannot be masked
+is reported as failed and stores nothing.
 
 Rules that keep it honest:
 
@@ -1056,7 +1058,10 @@ criterion row is a candidate; its retained grader files, read through the
 details registry and re-attested as the criteria backfill reads them, decide.
 A refusal it reclassifies gets the same rewrite live ingest does
 (`fail_stored_attempt`): errored `agent_failed` rewards, the failure on the
-payload, criterion rows cleared, and the message scrubbed as ingest scrubs it. It
+payload, criterion rows cleared, and the message scrubbed as ingest scrubs it. The
+reason is first masked with the run's exact credential scrubber, which the command's
+resolver builds from the secret store; a run whose scrubber cannot be built is
+reported failed like any trial whose files cannot be read. It
 re-reads each trial under a row lock before writing and keeps an outcome another
 writer set meanwhile. Each trial commits on its own, dry run included, so no lock
 is held across the next trial's tree read. An error on a later trial leaves earlier

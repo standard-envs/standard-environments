@@ -487,10 +487,14 @@ def test_registered_composites_are_masked_through_repeated_encoding() -> None:
 def test_registered_composites_are_masked_beyond_four_encoding_layers() -> None:
     """The search bound comes from the artifact, not an arbitrary depth cap."""
     encoded = FAKE_CODEX_AUTH_JSON
-    for _ in range(7):
+    for depth in range(1, 8):
         encoded = json.dumps(encoded)
 
-        assert scrub(encoded, [FAKE_CODEX_AUTH_JSON]) == "[redacted:credential]"
+        masked = scrub(encoded, [FAKE_CODEX_AUTH_JSON])
+        # The mask keeps each layer's quotes, so the text still decodes layer by layer.
+        for _ in range(depth):
+            masked = json.loads(masked)
+        assert masked == "[redacted:credential]"
 
 
 def test_reusable_scrubber_caches_encoded_forms_for_smaller_artifacts(

@@ -128,7 +128,7 @@ def _write_output_archive(
     trial_dir: Path,
     *,
     nested: bool = False,
-    binary: bool = False,
+    binary: bool | bytes = False,
     payload: bytes | None = None,
 ) -> bytes:
     if payload is None:
@@ -146,6 +146,8 @@ def _write_output_archive(
             bundle.addfile(nested_member, io.BytesIO(nested_payload))
         if binary:
             binary_payload = b"\x00\xffsecret=" + LEAKED.encode() + b"\x01"
+            if isinstance(binary, bytes):
+                binary_payload = binary
             binary_member = tarfile.TarInfo("app/result.bin")
             binary_member.size = len(binary_payload)
             bundle.addfile(binary_member, io.BytesIO(binary_payload))
@@ -645,7 +647,10 @@ async def test_traversal_names_never_reach_the_filesystem(
     task = await _task(session, name="traversal", visibility=TaskVisibility.PRIVATE)
     trial = await _run(session, tmp_path, task=task)
     resolved = await resolve_trial_artifacts(
-        session, Principal(user_id=RUNNER, role=Role.CONTRIBUTOR), trial.trial_id
+        session,
+        Principal(user_id=RUNNER, role=Role.CONTRIBUTOR),
+        trial.trial_id,
+        secrets=None,
     )
     assert resolved is not None
 
@@ -3728,3 +3733,643 @@ async def test_selected_native_report_keeps_text_when_companion_is_unreadable(
     assert any(
         "rubric could not be loaded" in error for error in response.json()["errors"]
     )
+
+
+# Review (PR 1899), shown invalid: the masking cases stay in this module. It was 3,730
+# lines before them, CLAUDE.md sets no file length, and they run on this file's own
+# trial, run-folder and shipping helpers, which a split would have to move too.
+async def test_every_file_route_masks_the_runs_opaque_credential(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """TM-03: a saved key with no vendor prefix, echoed into a run's files, is masked
+    by exact value on every route that serves those files, not only by shape."""
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    opaque = "Qx7vR2mT9pLw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM"
+    task = await _task(session, name="opaque", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    await record_job_log_redaction_context(
+        session, api_app.state.services.secrets, trial.job_id, [opaque]
+    )
+    await session.commit()
+    echoed = f"calling the endpoint with X-Api-Key: {opaque}\n"
+    (trial_dir / "agent" / f"{AGENT}.txt").write_text(echoed)
+    (trial_dir / "verifier" / "test-stdout.txt").write_text(echoed)
+    (trial_dir / "agent" / f"notes-{opaque}.txt").write_text("named\n")
+    _private(trial_dir / "agent" / f"notes-{opaque}.txt")
+    grade = {"verifier_id": "city", "score": 1, "status": "ok"}
+    grade["verifier_result_values"] = {"grade_rationale": echoed}
+    (trial_dir / "verifier" / "grade_details.json").write_text(
+        json.dumps({"verifier_results": [grade], "scoring_results": {"final_score": 1}})
+    )
+    _write_output_archive(trial_dir, payload=echoed.encode())
+    manifest = trial_dir / "artifacts" / "manifest.json"
+    (trial_dir / "artifacts" / "final.md").write_text(echoed)
+    _private(trial_dir / "artifacts" / "final.md")
+    rows = json.loads(manifest.read_text())
+    rows.append(
+        {**rows[0], "source": "/logs/final.md", "destination": "artifacts/final.md"}
+    )
+    manifest.write_text(json.dumps(rows))
+    member = {"archive": "artifacts/tmp/apex_final.tar.gz", "member": "app/answer.md"}
+    stdout = {"path": "widget__abc1234/verifier/test-stdout.txt"}
+    requests = [
+        (f"artifacts/agent/{AGENT}.txt", None),
+        (f"artifacts/agent/{AGENT}.txt/download", None),
+        ("artifacts/artifacts/final.md/download", None),
+        ("outputs/content", member),
+        ("outputs/download", member),
+        ("files/content", stdout),
+        ("files/download", stdout),
+        ("grading-details", None),
+    ]
+
+    for route, params in requests:
+        response = await client.get(
+            f"/trials/{trial.trial_id}/{route}", params=params, headers=as_user(RUNNER)
+        )
+        assert response.status_code == 200, (route, response.text)
+        assert opaque not in response.text, route
+        assert "calling the endpoint" in response.text, route
+    archive = await client.get(
+        f"/trials/{trial.trial_id}/files/archive", headers=as_user(RUNNER)
+    )
+    assert archive.status_code == 200, archive.text
+    with tarfile.open(fileobj=io.BytesIO(archive.content), mode="r:gz") as bundle:
+        packed = b"".join(
+            bundle.extractfile(entry).read()  # type: ignore[union-attr]
+            for entry in bundle.getmembers()
+            if entry.isfile()
+        )
+    assert opaque.encode() not in packed and b"calling the endpoint" in packed
+    with tarfile.open(fileobj=io.BytesIO(archive.content), mode="r:gz") as bundle:
+        assert not any(opaque in name for name in bundle.getnames())
+    listing = await client.get(
+        f"/trials/{trial.trial_id}/files", headers=as_user(RUNNER)
+    )
+    assert listing.status_code == 200, listing.text
+    assert opaque not in listing.text and "test-stdout.txt" in listing.text
+
+
+async def test_binary_downloads_mask_the_runs_opaque_credential(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """TM-03: the three downloads that serve a file's bytes as they are mask a saved key
+    with no vendor prefix and keep the bytes around it."""
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    opaque = "Qx7vR2mT9pLw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM"
+    blob = b"\x00\xffkey=" + opaque.encode() + b"\x01\xfe"
+    task = await _task(session, name="opaquebin", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    await record_job_log_redaction_context(
+        session, api_app.state.services.secrets, trial.job_id, [opaque]
+    )
+    await session.commit()
+    _write_output_archive(trial_dir, binary=blob)
+    for path in (
+        trial_dir / "artifacts" / "result.bin",
+        trial_dir / "agent" / "dump.bin",
+    ):
+        path.write_bytes(blob)
+        _private(path)
+    manifest = trial_dir / "artifacts" / "manifest.json"
+    rows = json.loads(manifest.read_text())
+    rows.append(
+        {**rows[0], "source": "/logs/result.bin", "destination": "artifacts/result.bin"}
+    )
+    manifest.write_text(json.dumps(rows))
+    member = {"archive": "artifacts/tmp/apex_final.tar.gz", "member": "app/result.bin"}
+    requests = [
+        ("outputs/download", member),
+        ("artifacts/artifacts/result.bin/download", None),
+        ("files/download", {"path": "widget__abc1234/agent/dump.bin"}),
+    ]
+
+    for route, params in requests:
+        response = await client.get(
+            f"/trials/{trial.trial_id}/{route}", params=params, headers=as_user(RUNNER)
+        )
+        assert response.status_code == 200, (route, response.text)
+        assert opaque.encode() not in response.content, route
+        assert response.content.startswith(b"\x00\xffkey=["), route
+        assert response.content.endswith(b"]\x01\xfe"), route
+
+
+def test_a_tail_cut_inside_an_encoded_saved_key_shows_none_of_the_key() -> None:
+    """A preview whose first byte falls inside a JSON-encoded copy of a saved key, at
+    any depth and any byte, drops what is left of that copy."""
+    from ge_api.services.trial_artifacts import _scrubbed_tail
+    from ge_core.scrubber import Scrubber
+
+    key = 'Qx7v"R2\\mT9p\u00e9Lw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM'
+    run = Scrubber([key])
+    for ensure_ascii in (False, True):
+        form = key
+        for _depth in range(3):
+            form = json.dumps(form, ensure_ascii=ensure_ascii)[1:-1]
+            payload = f"{form}\nlast line\n".encode()
+            for cut in range(1, len(form.encode())):
+                assert _scrubbed_tail(payload[cut:], True, run) == "\nlast line\n"
+
+
+async def test_a_downloaded_trajectory_masks_the_runs_opaque_credential(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """TM-03: a saved key with no vendor prefix inside a trajectory's JSON string is
+    masked in the streamed download, which stays valid JSON."""
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    opaque = "Qx7vR2mT9pLw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM"
+    task = await _task(session, name="opaque-json", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    await record_job_log_redaction_context(
+        session, api_app.state.services.secrets, trial.job_id, [opaque]
+    )
+    await session.commit()
+    trajectory = (
+        Path(str(trial.trial_uri).removeprefix("file://")) / "agent" / "trajectory.json"
+    )
+    recorded = json.loads(trajectory.read_text())
+    step = {"step_id": 1, "source": "agent", "message": f"X-Api-Key: {opaque} sent"}
+    trajectory.write_text(json.dumps({**recorded, "steps": [step]}))
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/agent/trajectory.json/download",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 200, response.text
+    assert opaque not in response.text
+    [served] = response.json()["steps"]
+    assert served == {**step, "message": "X-Api-Key: [redacted:credential] sent"}
+
+
+def test_a_tail_cut_inside_a_character_of_a_saved_key_shows_none_of_the_key() -> None:
+    """TM-03: a preview window cut between the bytes of a key's character still
+    drops the end of that key."""
+    from ge_api.services.trial_artifacts import _scrubbed_tail
+    from ge_core.scrubber import Scrubber
+
+    key = "\u00e9Qx7vR2mT9pLw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM"
+    payload = f"{key}\nlast line\n".encode()[1:]
+
+    assert _scrubbed_tail(payload, True, Scrubber([key])) == "\nlast line\n"
+
+
+async def test_files_are_withheld_when_the_runs_credentials_cannot_be_masked(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """TM-03: with no exact scrubber a file, and the names a listing serves, are
+    refused rather than served shape-only."""
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    task = await _task(session, name="unmaskable", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    _write_run_folder(trial)
+    await record_job_log_redaction_context(
+        session,
+        api_app.state.services.secrets,
+        trial.job_id,
+        [],
+        diagnostics_unavailable=True,
+    )
+    await session.commit()
+    stdout = {"path": "widget__abc1234/verifier/test-stdout.txt"}
+
+    for route, params in [
+        (f"artifacts/agent/{AGENT}.txt/download", None),
+        ("files/content", stdout),
+        ("files/archive", None),
+        ("files", None),
+        ("artifacts", None),
+    ]:
+        response = await client.get(
+            f"/trials/{trial.trial_id}/{route}", params=params, headers=as_user(RUNNER)
+        )
+        assert response.status_code == 503, (route, response.text)
+
+
+async def test_no_route_names_a_file_after_the_runs_opaque_credential(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """TM-03: an output file, an archive member or a run file named after a saved key
+    is left out of every listing and refused when asked for by name."""
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    opaque = "Qx7vR2mT9pLw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM"
+    task = await _task(session, name="opaque-names", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    await record_job_log_redaction_context(
+        session, api_app.state.services.secrets, trial.job_id, [opaque]
+    )
+    await session.commit()
+    (trial_dir / "agent" / f"notes-{opaque}.txt").write_text("named\n")
+    _private(trial_dir / "agent" / f"notes-{opaque}.txt")
+    _write_output_archive(trial_dir, payload=b"kept\n")
+    archive = trial_dir / "artifacts" / "tmp" / "apex_final.tar.gz"
+    with tarfile.open(archive, "w:gz") as bundle:
+        for name in ("app/answer.md", f"app/{opaque}.md"):
+            member = tarfile.TarInfo(name)
+            member.size = 5
+            bundle.addfile(member, io.BytesIO(b"kept\n"))
+    (trial_dir / "artifacts" / f"out-{opaque}.md").write_text("kept\n")
+    _private(trial_dir / "artifacts" / f"out-{opaque}.md")
+    manifest = trial_dir / "artifacts" / "manifest.json"
+    rows = json.loads(manifest.read_text())
+    named = f"artifacts/out-{opaque}.md"
+    rows.append({**rows[0], "source": f"/logs/out-{opaque}.md", "destination": named})
+    manifest.write_text(json.dumps(rows))
+    base = f"/trials/{trial.trial_id}"
+
+    listing = await client.get(f"{base}/artifacts", headers=as_user(RUNNER))
+
+    assert listing.status_code == 200, listing.text
+    assert opaque not in listing.text
+    assert "apex_final.tar.gz" in listing.text and "app/answer.md" in listing.text
+    archive_name = "artifacts/tmp/apex_final.tar.gz"
+    member = {"archive": archive_name, "member": f"app/{opaque}.md"}
+    run_file = {"path": f"widget__abc1234/agent/notes-{opaque}.txt"}
+    for route, params in [
+        (f"artifacts/{named}", None),
+        (f"artifacts/{named}/download", None),
+        ("outputs/content", member),
+        ("outputs/download", member),
+        ("files/content", run_file),
+        ("files/download", run_file),
+    ]:
+        response = await client.get(
+            f"{base}/{route}", params=params, headers=as_user(RUNNER)
+        )
+        assert response.status_code == 404, (route, response.status_code)
+        assert opaque not in response.headers.get("content-disposition", ""), route
+    kept = await client.get(
+        f"{base}/outputs/content",
+        params={"archive": archive_name, "member": "app/answer.md"},
+        headers=as_user(RUNNER),
+    )
+    assert kept.status_code == 200 and "kept" in kept.text
+
+
+async def test_a_shipped_run_lists_no_file_or_folder_named_after_a_saved_key(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """TM-03: a shipped run's manifest listing, by route or by page, leaves out the
+    files and folders named after a saved key, and holds no database connection."""
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+    from ge_api.services.trial_artifacts import (
+        resolve_trial_artifacts,
+        run_file_pages,
+    )
+    from ge_core.ports.identity import Principal, Role
+
+    opaque = "Qx7vR2mT9pLw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM"
+    task = await _task(
+        session, name="opaque-shipped", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    secrets = api_app.state.services.secrets
+    await record_job_log_redaction_context(session, secrets, trial.job_id, [opaque])
+    (trial_dir / "agent" / f"notes-{opaque}.txt").write_text("named\n")
+    (trial_dir / "agent" / f"dir-{opaque}").mkdir()
+    (trial_dir / "agent" / f"dir-{opaque}" / "inner.txt").write_text("inner\n")
+    agent = f"{trial.trial_name}/agent"
+    await _ship_run_folder(session, api_app, tmp_path, trial)
+    await session.commit()
+    try:
+        listings = [
+            await client.get(
+                f"/trials/{trial.trial_id}/files",
+                params=params,
+                headers=as_user(RUNNER),
+            )
+            for params in (None, {"directory": agent})
+        ]
+        resolved = await resolve_trial_artifacts(
+            session,
+            Principal(user_id=RUNNER, role=Role.CONTRIBUTOR),
+            trial.trial_id,
+            lane_output_storage=api_app.state.lane_output_storage,
+            secrets=secrets,
+        )
+        assert resolved is not None and resolved.tree is not None
+        released = not session.in_transaction()
+        paged = run_file_pages(resolved)(agent)
+        await resolved.aclose()
+    finally:
+        del api_app.state.lane_output_storage
+
+    for listing in listings:
+        assert listing.status_code == 200, listing.text
+        assert opaque not in listing.text
+    assert f"{agent}/sessions" in listings[1].json()["directories"]
+    assert opaque not in paged.model_dump_json()
+    assert paged.directories == [f"{agent}/sessions"]
+    assert released
+
+
+async def test_a_shipped_runs_root_log_is_left_out_when_its_name_is_a_saved_key(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """TM-03: the stored tree's root `harbor.log`, listed where the job folder has
+    none, passes the same name check as every other row."""
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    task = await _task(session, name="root-log-key", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    _write_run_folder(trial)
+    await record_job_log_redaction_context(
+        session, api_app.state.services.secrets, trial.job_id, ["harbor.log"]
+    )
+    await _ship_run_folder(session, api_app, tmp_path, trial)
+    await session.commit()
+    try:
+        listing = await client.get(
+            f"/trials/{trial.trial_id}/files", headers=as_user(RUNNER)
+        )
+    finally:
+        del api_app.state.lane_output_storage
+
+    assert listing.status_code == 200, listing.text
+    paths = [row["path"] for row in listing.json()["files"]]
+    assert "config.json" in paths and "harbor.log" not in paths
+
+
+async def test_the_run_folder_archive_never_names_a_file_after_a_saved_key(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """A run file named after a saved key is left out of the archive
+    and its OMITTED.txt note lists it by its masked name, never the key."""
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    opaque = "Qx7vR2mT9pLw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM"
+    task = await _task(
+        session, name="opaque-archive", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    await record_job_log_redaction_context(
+        session, api_app.state.services.secrets, trial.job_id, [opaque]
+    )
+    await session.commit()
+    (trial_dir / "agent" / f"notes-{opaque}.txt").write_text("named\n")
+    _private(trial_dir / "agent" / f"notes-{opaque}.txt")
+
+    archive = await client.get(
+        f"/trials/{trial.trial_id}/files/archive", headers=as_user(RUNNER)
+    )
+
+    assert archive.status_code == 200, archive.text
+    with tarfile.open(fileobj=io.BytesIO(archive.content), mode="r:gz") as bundle:
+        names = bundle.getnames()
+        bodies = {
+            entry.name: bundle.extractfile(entry).read()  # type: ignore[union-attr]
+            for entry in bundle.getmembers()
+            if entry.isfile()
+        }
+    assert not any(opaque in name for name in names)
+    assert not any(opaque.encode() in body for body in bodies.values())
+    note = bodies[f"{trial.job_id}/OMITTED.txt"].decode()
+    assert "notes-" in note and "[redacted:" in note
+
+
+async def test_an_output_archive_named_after_a_saved_key_is_listed_and_served_nowhere(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """An output archive whose own name holds a saved key is left out of the listing
+    and refused by the output routes, while a cleanly named archive is still served."""
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    opaque = "Qx7vR2mT9pLw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM"
+    task = await _task(
+        session, name="opaque-archive-name", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    await record_job_log_redaction_context(
+        session, api_app.state.services.secrets, trial.job_id, [opaque]
+    )
+    await session.commit()
+    _write_output_archive(trial_dir, payload=b"kept\n")
+    named = f"artifacts/tmp/apex-{opaque}.tar.gz"
+    keyed = trial_dir / named
+    with tarfile.open(keyed, "w:gz") as bundle:
+        member = tarfile.TarInfo("app/answer.md")
+        member.size = 5
+        bundle.addfile(member, io.BytesIO(b"kept\n"))
+    _private(keyed)
+    manifest = trial_dir / "artifacts" / "manifest.json"
+    rows = json.loads(manifest.read_text())
+    rows.append(
+        {**rows[0], "source": f"/tmp/apex-{opaque}.tar.gz", "destination": named}
+    )
+    manifest.write_text(json.dumps(rows))
+    base = f"/trials/{trial.trial_id}"
+
+    listing = await client.get(f"{base}/artifacts", headers=as_user(RUNNER))
+
+    assert listing.status_code == 200, listing.text
+    assert opaque not in listing.text
+    assert "apex_final.tar.gz" in listing.text
+    for route in ("outputs/content", "outputs/download"):
+        response = await client.get(
+            f"{base}/{route}",
+            params={"archive": named, "member": "app/answer.md"},
+            headers=as_user(RUNNER),
+        )
+        assert response.status_code == 404, (route, response.status_code)
+        assert opaque not in response.headers.get("content-disposition", ""), route
+    kept = await client.get(
+        f"{base}/outputs/content",
+        params={
+            "archive": "artifacts/tmp/apex_final.tar.gz",
+            "member": "app/answer.md",
+        },
+        headers=as_user(RUNNER),
+    )
+    assert kept.status_code == 200 and "kept" in kept.text
+
+
+async def test_a_grading_report_under_a_path_with_a_saved_key_is_not_served(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """A grading report whose path holds a saved key is neither listed nor served by
+    grading-details, and the key is absent from the whole response."""
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    opaque = "Qx7vR2mT9pLw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM"
+    task = await _task(
+        session, name="opaque-report-path", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    await record_job_log_redaction_context(
+        session, api_app.state.services.secrets, trial.job_id, [opaque]
+    )
+    await session.commit()
+    document = json.dumps(
+        {"reward": {"score": 1, "criteria": [{"id": "city", "value": 1, "weight": 1}]}}
+    )
+    for step in ("step-1", f"step-{opaque}"):
+        report = trial_dir / "steps" / step / "verifier" / "reward-details.json"
+        report.parent.mkdir(parents=True)
+        report.write_text(document)
+        _private(report)
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/grading-details", headers=as_user(RUNNER)
+    )
+
+    assert response.status_code == 200, response.text
+    assert opaque not in response.text
+    assert "[redacted:" not in response.text
+    assert list(response.json()["details"]) == ["step-1/reward"]
+
+
+async def test_a_grading_report_holding_a_saved_json_credential_still_parses(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """A grading report that embeds a saved JSON credential as an object is served as
+    valid JSON with the credential masked, so its criteria are still read."""
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    opaque = "Qx7vR2mT9pLw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM"
+    credential = json.dumps({"refresh_token": opaque, "account": "acct-1"})
+    task = await _task(
+        session, name="json-credential-report", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    await record_job_log_redaction_context(
+        session, api_app.state.services.secrets, trial.job_id, [credential]
+    )
+    await session.commit()
+    report = trial_dir / "steps" / "step-1" / "verifier" / "reward-details.json"
+    report.parent.mkdir(parents=True)
+    report.write_text(
+        json.dumps(
+            {
+                "reward": {
+                    "score": 1,
+                    "criteria": [{"id": "city", "value": 1, "weight": 1}],
+                    "auth": json.loads(credential),
+                }
+            }
+        )
+    )
+    _private(report)
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/grading-details", headers=as_user(RUNNER)
+    )
+
+    assert response.status_code == 200, response.text
+    assert opaque not in response.text
+    body = response.json()
+    assert body["details"]["step-1/reward"]["auth"] == "[redacted:credential]", body
+    # The fixture's empty `grade_details.json` is the one report that cannot be read.
+    assert not [error for error in body["errors"] if "reward-details" in error], body
+
+
+async def test_a_preview_cut_through_the_runs_opaque_credential_drops_its_end(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """TM-03: a preview is the file's last bytes; a saved key the cut falls inside
+    leaves only its end, which the preview drops since no exact match can see it."""
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    opaque = "Qx7vR2mT9pLw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM"
+    task = await _task(session, name="opaque-tail", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    await record_job_log_redaction_context(
+        session, api_app.state.services.secrets, trial.job_id, [opaque]
+    )
+    await session.commit()
+    # The last MAX_ARTIFACT_BYTES start 20 characters before the key's end.
+    body = f"key {opaque} ".encode() + b"x" * (MAX_ARTIFACT_BYTES - 21) + b"\nTAIL\n"
+    (trial_dir / "agent" / f"{AGENT}.txt").write_bytes(body)
+    (trial_dir / "verifier" / "test-stdout.txt").write_bytes(body)
+    stdout = {"path": "widget__abc1234/verifier/test-stdout.txt"}
+
+    for route, params in [
+        (f"artifacts/agent/{AGENT}.txt", None),
+        ("files/content", stdout),
+    ]:
+        response = await client.get(
+            f"/trials/{trial.trial_id}/{route}", params=params, headers=as_user(RUNNER)
+        )
+        assert response.status_code == 200, (route, response.text[:200])
+        text = response.json()["text"]
+        assert response.json()["truncated"] is True, route
+        assert opaque[-8:] not in text, route
+        assert text.startswith(" xxxx") and text.endswith("\nTAIL\n"), route
+
+
+async def test_a_resolve_cancelled_while_its_scrubber_is_built_closes_the_tree(
+    api_app, session, users, tmp_path, monkeypatch
+) -> None:
+    """A request cancelled while the run's scrubber is built still closes the store
+    its located tree opened."""
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_api.services import trial_artifacts
+    from ge_core.ports.identity import Principal, Role
+
+    task = await _task(session, name="cancelled", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    located = SimpleNamespace(aclose=AsyncMock())
+    monkeypatch.setattr(
+        trial_artifacts, "locate_trial_artifacts", AsyncMock(return_value=located)
+    )
+    monkeypatch.setattr(
+        trial_artifacts,
+        "run_scrubber",
+        AsyncMock(side_effect=asyncio.CancelledError()),
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await trial_artifacts.resolve_trial_artifacts(
+            session,
+            Principal(user_id="admin", role=Role.ADMIN),
+            trial.trial_id,
+            secrets=api_app.state.services.secrets,
+        )
+
+    located.aclose.assert_awaited_once()
+
+
+async def test_a_resolve_refused_for_unmaskable_credentials_closes_the_tree(
+    api_app, session, users, tmp_path, monkeypatch
+) -> None:
+    """A run whose exact scrubber cannot be built is refused only after the store its
+    located tree opened is closed."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_api.services import trial_artifacts
+    from ge_core.ports.identity import Principal, Role
+
+    task = await _task(session, name="unmaskable", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    located = SimpleNamespace(aclose=AsyncMock())
+    monkeypatch.setattr(
+        trial_artifacts, "locate_trial_artifacts", AsyncMock(return_value=located)
+    )
+    monkeypatch.setattr(trial_artifacts, "run_scrubber", AsyncMock(return_value=None))
+
+    with pytest.raises(trial_artifacts.RunCredentialsUnmaskable):
+        await trial_artifacts.resolve_trial_artifacts(
+            session,
+            Principal(user_id="admin", role=Role.ADMIN),
+            trial.trial_id,
+            secrets=api_app.state.services.secrets,
+        )
+
+    located.aclose.assert_awaited_once()

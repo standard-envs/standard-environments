@@ -2953,6 +2953,29 @@ material, the submitter's live secrets and token patterns: a released gateway ke
 or a missing blob is skipped rather than refused, and an OAuth run is not withheld.
 A run whose bound credential has since been revoked is withheld: revoking deletes
 the blob, so a key with no recognised shape could not be masked by value.
+Since 2026-11-15 a trial's files are served under the same exact scrubber, on every lane
+(`resolve_trial_artifacts(secrets=...)`): file and trace listings, trace previews and
+downloads, outputs, grading details, the run folder's files and archive, and Task QA's
+file reads; a name the scrubber would change is left out of every listing (files, traces,
+outputs, archive members, grading reports) and the archive, and is refused (404) when asked for by name.
+Before, they were masked by token patterns only, so a key with no known prefix was served
+as written. When that scrubber cannot be built (the cases above that withhold a log) those
+routes answer 503 rather than serve pattern-only text. Trial records are copied under it
+too, and `file_scrub.SCRUB_VERSION` 2 marks the older pattern-only copies stale; a copy whose
+scrubber cannot be built keeps its incomplete record, so the next refresh retries it. A
+streamed window is never cut inside a registered key, the cut forced at the 16 MiB buffer
+limit included (`Scrubber.straddle`); a preview whose first byte falls inside one drops the
+key's end (`Scrubber.cut_head`); and a key that is a whole JSON string is masked inside its
+quotes, at every encoding depth, so the document still parses. A key with a non-ASCII
+character is also matched as JSON spells it in ASCII (`\uXXXX`, hex in either case) and as
+its UTF-8 bytes read in a binary file. A buffer that is all the start of one registered key
+waits for the key's end instead of being cut at the 16 MiB limit. A saved key that is itself a
+JSON object or array, standing as a value inside a JSON file, is replaced by a JSON string
+(`_mask_json_text`), so a grading report or trajectory that embeds it still parses. A streamed trajectory download holds a container no larger than the longest saved JSON login (`Scrubber.composite_span`), so an object or array equal to that login, in any key order or spacing, is masked whole as the parsed routes mask it (`_composite_events`), on every lane. For a grading-only regrade, on every lane, `run_scrubber` joins the
+scrubber of its source agent run (`source_agent_job_id`), whose files it serves, and
+withholds as above when either run's cannot be built. `run_scrubber` lives in
+`job_logs.py`, beside `credential_scrubber`. The
+projected transcript masks itself; a plugin's staged run files stay pattern-masked (PR 827).
 The rest of this section describes runs launched before then, whose copies stay
 readable until purged; the weekly `secret-gc` Schedule reclaims unreferenced ones.
 No production path writes a new context; tests still seed legacy captures through

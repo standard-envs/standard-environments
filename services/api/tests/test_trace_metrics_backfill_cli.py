@@ -98,6 +98,96 @@ async def test_the_records_backfill_dry_run_copies_nothing(monkeypatch, capsys):
     assert "missing              1" in capsys.readouterr().out
 
 
+async def test_the_records_backfill_hands_every_save_the_store_it_built(monkeypatch):
+    """Each trial's save receives, as `secrets`, the one store the command built."""
+    store = object()
+    save = AsyncMock(return_value={"state": "available"})
+
+    @asynccontextmanager
+    async def scope():
+        """A mocked session per trial."""
+        yield AsyncMock()
+
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(
+        cli, "trials_missing_records", AsyncMock(return_value=[uuid4(), uuid4()])
+    )
+    monkeypatch.setattr(cli, "save_trial_records", save)
+    monkeypatch.setattr(cli, "build_secret_store", lambda settings: store)
+    monkeypatch.setattr(cli, "build_object_storage", lambda settings: object())
+    monkeypatch.setattr(cli, "lane_output_storage_for", lambda settings, storage: None)
+    args = argparse.Namespace(
+        saved_group=None, limit=None, concurrency=1, dry_run=False
+    )
+
+    assert await cli._run_trial_records_backfill(args) == 0
+
+    assert save.await_count == 2
+    assert all(call.kwargs["secrets"] is store for call in save.await_args_list)
+
+
+async def test_the_records_backfill_builds_no_secret_store_on_a_dry_run(monkeypatch):
+    """A dry run reads no secret, so it must not need the secret store's credentials."""
+
+    @asynccontextmanager
+    async def scope():
+        """A mocked session."""
+        yield AsyncMock()
+
+    def refuse(settings):
+        """Fail the test if the store is built."""
+        raise AssertionError("the secret store was built")
+
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(
+        cli, "trials_missing_records", AsyncMock(return_value=[uuid4()])
+    )
+    monkeypatch.setattr(cli, "build_secret_store", refuse)
+    args = argparse.Namespace(saved_group=None, limit=5, concurrency=2, dry_run=True)
+
+    assert await cli._run_trial_records_backfill(args) == 0
+
+
+async def test_the_records_backfill_builds_no_secret_store_with_nothing_to_copy(
+    monkeypatch,
+):
+    """A backfill that finds no trial saves nothing, so it must not need the secret
+    store's credentials."""
+
+    @asynccontextmanager
+    async def scope():
+        """A mocked session."""
+        yield AsyncMock()
+
+    def refuse(settings):
+        """Fail the test if the store is built."""
+        raise AssertionError("the secret store was built")
+
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "trials_missing_records", AsyncMock(return_value=[]))
+    monkeypatch.setattr(cli, "build_secret_store", refuse)
+    monkeypatch.setattr(cli, "build_object_storage", lambda settings: object())
+    monkeypatch.setattr(cli, "lane_output_storage_for", lambda settings, storage: None)
+    args = argparse.Namespace(saved_group=None, limit=5, concurrency=2, dry_run=False)
+
+    assert await cli._run_trial_records_backfill(args) == 0
+
+
+async def test_the_records_backfill_builds_no_secret_store_for_a_bad_limit(
+    monkeypatch,
+):
+    """A rejected --limit exits 2 before any secret store is built."""
+
+    def refuse(settings):
+        """Fail the test if the store is built."""
+        raise AssertionError("the secret store was built")
+
+    monkeypatch.setattr(cli, "build_secret_store", refuse)
+    args = argparse.Namespace(saved_group=None, limit=0, concurrency=2, dry_run=False)
+
+    assert await cli._run_trial_records_backfill(args) == 2
+
+
 async def test_the_worker_refresh_re_reads_every_stale_trace_and_logs_failures(
     monkeypatch, caplog
 ):
@@ -158,7 +248,7 @@ async def test_the_records_refresh_finishes_what_a_copy_left(
     monkeypatch.setattr(trial_records, "save_trial_records", save)
 
     outcomes = await trial_records.refresh_stale_records(
-        _sessions(session), storage=None, lane_output_storage=None
+        _sessions(session), storage=None, lane_output_storage=None, secrets=None
     )
 
     assert missing.await_args.kwargs == {"stored_only": True}
@@ -174,7 +264,7 @@ async def test_a_version_bump_copies_two_trials_at_a_time(monkeypatch):
     monkeypatch.setattr(trial_records, "refresh_stale", refresh)
 
     await trial_records.refresh_stale_records(
-        None, storage=None, lane_output_storage=None
+        None, storage=None, lane_output_storage=None, secrets=None
     )
 
     assert refresh.await_args.kwargs["concurrency"] == 2

@@ -1,10 +1,12 @@
 """Public scrubber composition preserves the canonical union's credential policy."""
 
 import json
+import tracemalloc
 
 import pytest
-from secret_scan_support import BLOB_TOKENS
+from secret_scan_support import BLOB_TOKENS, grows_linearly
 
+from ge_core import scrubber
 from ge_core.scrubber import Scrubber, scrub, scrub_structure
 
 
@@ -67,3 +69,207 @@ def test_a_key_right_after_a_dash_is_still_masked(token):
     """Only the upload scan skips a token glued to a `-`; masking keeps the policy's
     `\\b`, so a key in a hyphenated label never shows where run files are read."""
     assert token not in scrub(f"label-{token} rest")
+
+
+def test_a_key_that_is_a_whole_json_string_leaves_the_json_valid() -> None:
+    """The quotes around a masked JSON string stay, at every encoding depth, so a
+    document served as text still parses."""
+    import json
+
+    key = "opaque-provider-key-0123456789abcdef"
+    scrubber = Scrubber([key])
+    document = json.dumps({"message": key, "nested": json.dumps({"inner": key})})
+
+    served = json.loads(scrubber(document))
+
+    assert served["message"] == "[redacted:credential]"
+    assert json.loads(served["nested"]) == {"inner": "[redacted:credential]"}
+
+
+def test_a_tail_window_that_opens_on_the_end_of_a_key_says_where_it_ends() -> None:
+    """A preview cut through a key holds only its end, which no exact match sees;
+    `cut_head` returns how much of the window's start is that end."""
+    key = "opaque-provider-key-0123456789abcdef"
+    scrubber = Scrubber([key])
+
+    assert scrubber.cut_head(key[20:] + " then text") == len(key) - 20
+    assert scrubber.cut_head("ordinary text " + key) == 0
+    assert scrubber.cut_head(key + " whole keys are the scrub's job") == 0
+
+
+NON_ASCII_KEY = "opaque-é-provider-0123456789"
+
+
+def test_a_non_ascii_key_in_binary_bytes_is_masked() -> None:
+    """A binary file is scrubbed as its bytes read in latin-1, where
+    a key's UTF-8 bytes are other characters; that reading of the key is masked too."""
+    scrubber = Scrubber([NON_ASCII_KEY])
+    body = b"\x00\xff" + NON_ASCII_KEY.encode() + b"\x01"
+
+    served = scrubber(body.decode("latin-1")).encode("latin-1")
+
+    assert NON_ASCII_KEY.encode() not in served
+    assert served.startswith(b"\x00\xff") and served.endswith(b"\x01")
+
+
+def test_a_non_ascii_key_json_escaped_to_ascii_is_masked() -> None:
+    """`json.dumps` writes `é` as `\\u00e9` unless told otherwise; that spelling of the
+    key, encoded once and twice, is still the key."""
+    scrubber = Scrubber([NON_ASCII_KEY])
+    once = json.dumps({"token": NON_ASCII_KEY})
+    twice = json.dumps({"log": once})
+
+    for document in (once, twice):
+        masked = scrubber(document)
+        assert "provider-0123456789" not in masked
+        json.loads(masked)
+
+
+def test_a_non_ascii_key_escaped_with_uppercase_hex_is_masked() -> None:
+    """JSON allows `\\u00E9` as well as `\\u00e9`; a key is masked in both spellings,
+    at one encoding depth and at two."""
+    scrubber = Scrubber([NON_ASCII_KEY])
+    for depth in (1, 2):
+        encoded = NON_ASCII_KEY
+        for _ in range(depth):
+            encoded = json.dumps(encoded)
+        upper = encoded.replace("u00e9", "u00E9")
+        assert upper != encoded
+        assert "provider-0123456789" not in scrubber(f"said {upper} then")
+
+
+def test_a_json_credential_embedded_as_an_object_leaves_the_document_valid() -> None:
+    """A document holding a registered JSON credential as an object still parses once
+    masked, with the marker as a string where the object stood."""
+    secret = json.dumps(
+        {"refresh_token": "rt-opaque-0123456789abcdef", "account": "acct-1"}
+    )
+    document = json.dumps({"auth": json.loads(secret), "n": 1})
+    for masked in (Scrubber([secret])(document), scrub(document, [secret])):
+        assert json.loads(masked) == {"auth": "[redacted:credential]", "n": 1}
+    # Inside a JSON string the marker stays bare, so that string still closes.
+    quoted = json.dumps({"auth": secret})
+    assert json.loads(Scrubber([secret])(quoted)) == {"auth": "[redacted:credential]"}
+
+
+def test_a_long_key_with_a_repeated_prefix_is_located_in_linear_time() -> None:
+    """A window that repeats the opening of a long saved key costs one pass to check
+    for a split, and the split it finds is the earliest one."""
+
+    def locate(size: int) -> int | None:
+        """Where a key of about *size* characters is cut short in a window of *size*."""
+        form = "ab" * (size // 4) + "Z" + "q9" * (size // 4)
+        text = "ab" * (size // 2)
+        return scrubber._split_start(text, len(text), form)
+
+    assert locate(4096) == 2048
+    assert grows_linearly(locate, 32 * 1024)
+
+
+def test_the_split_table_takes_four_bytes_a_character() -> None:
+    """Locating a split in a window that repeats a key's opening holds no more than a
+    packed table: under five bytes for each character compared."""
+    size = 200_000
+    form = "ab" * (size // 2) + "Z" + "q9" * (size // 2)
+    text = "ab" * (size // 2)
+
+    tracemalloc.start()
+    try:
+        assert scrubber._head_overlap(text, 0, form) == size
+        _current, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 5 * size
+
+
+def test_a_repeated_embedded_json_credential_is_masked_in_linear_time() -> None:
+    """A document that repeats a saved JSON credential as a member is masked in one
+    pass, every copy as a JSON string."""
+    secret = json.dumps(
+        {"refresh_token": "rt-opaque-0123456789abcdef", "account": "acct-1"}
+    )
+
+    def mask(count: int) -> str:
+        """A list of *count* objects holding the credential, masked."""
+        document = json.dumps([{"auth": json.loads(secret)}] * count)
+        return scrubber._mask_json_text(document, secret, "[masked]")
+
+    assert json.loads(mask(3)) == [{"auth": "[masked]"}] * 3
+    assert grows_linearly(mask, 2000)
+
+
+def test_a_key_cut_short_where_its_opening_first_appears_needs_no_table(
+    monkeypatch,
+) -> None:
+    """The usual split, at the first place the key's opening appears, is found by
+    one comparison; the table pass is for a window that repeats the opening."""
+    form = "opaque-key-" + "0123456789abcdef" * 8
+    text = "log line\n" + form[:70]
+    monkeypatch.setattr(scrubber, "_head_overlap", None)
+
+    assert scrubber._split_start(text, len(text), form) == len("log line\n")
+
+
+def test_a_value_nested_past_the_stack_is_no_registered_credential() -> None:
+    """A parsed value too deep to canonicalise equals no saved JSON credential: it is
+    answered as no match, so the caller goes on to its contents."""
+    credential = json.dumps({"access_token": BLOB_TOKENS[2]})
+    nested: list = []
+    for _ in range(2000):
+        nested = [nested]
+
+    assert Scrubber([credential]).scrub_composite(nested) is None
+
+
+def test_plain_text_builds_no_encoded_form_it_cannot_hold(monkeypatch) -> None:
+    """A megabyte with no backslash builds no megabyte-long encoding of a JSON key."""
+    limits = []
+    build = scrubber._encoded_secret_forms
+
+    def recorded(secret: str, *, max_length: int) -> tuple[str, ...]:
+        """Note the longest form asked for, then build as usual."""
+        limits.append(max_length)
+        return build(secret, max_length=max_length)
+
+    monkeypatch.setattr(scrubber, "_encoded_secret_forms", recorded)
+    credential = json.dumps({"access_token": BLOB_TOKENS[2]}, indent=2)
+    text = "ordinary tool output 0123456789\n" * 32768
+
+    assert Scrubber([credential])(text) == text
+    assert scrub(text, [credential]) == text
+    assert Scrubber([credential]).straddle(text, len(text)) is None
+    assert limits == [4 * len(credential)] * 3
+
+
+#: Keys whose every character is escaped by some JSON encoding.
+ESCAPED_KEYS = [
+    '{"k": "caf\u00e9 \U0001f600 \x01"}',
+    'opaque\\key"with\nlines',
+    "\U0001f600\U0001f601\U0001f602\U0001f603\U0001f604" * 2,
+    "\x01\x02\x03\x04\x05\x06\x07\x0e",
+    '"a"b"c"d"e"',
+    "\\a\\b\\c\\d\\e\\",
+]
+
+
+@pytest.mark.parametrize("secret", ESCAPED_KEYS)
+def test_a_form_the_window_cuts_short_is_held_back_whatever_its_depth(secret) -> None:
+    """A window that ends inside an encoded form is cut before it, though the window's
+    own backslashes rule out that form's full length."""
+    run = Scrubber([secret])
+    for form in scrubber._encoded_secret_forms(secret, max_length=1 << 12):
+        for kept in {1, 2, 3, 5, 8, 13, len(form) // 2, len(form) - 1}:
+            if 0 < kept < len(form):
+                text = "~" * len(form) + form[:kept]
+                assert run.straddle(text, len(text)) == len(form), (form, kept)
+
+
+@pytest.mark.parametrize("secret", ESCAPED_KEYS)
+def test_every_encoded_form_fits_the_length_its_backslashes_allow(secret) -> None:
+    """The length a scrub builds forms to drops none a text could hold."""
+    forms = scrubber._encoded_secret_forms(secret, max_length=1 << 16)
+    assert len(forms) > 8
+    for form in forms:
+        assert len(form) <= scrubber._holdable_form_length(secret, form)
+        masked = Scrubber([secret])(f"x {form} y")
+        assert masked.startswith("x [redacted:") and masked.endswith("] y")

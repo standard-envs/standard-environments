@@ -36,6 +36,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from array import array
 from collections.abc import Callable, Iterable
 from importlib.resources import files
 from typing import Any
@@ -482,6 +483,15 @@ def _scrub_keyed_json_strings(text: str) -> str:
     return "".join(out)
 
 
+#: A JSON unicode escape as `json.dumps` writes it, in lowercase hex.
+_UNICODE_ESCAPE = re.compile(r"\\u[0-9a-f]{4}")
+
+
+def _upper_hex(escape: re.Match[str]) -> str:
+    """The same `\\uXXXX` escape with its hex digits in uppercase."""
+    return escape[0][:2] + escape[0][2:].upper()
+
+
 def _encoded_secret_forms(secret: str, *, max_length: int) -> tuple[str, ...]:
     """Raw and repeatedly JSON-encoded representations, longest first.
 
@@ -491,23 +501,154 @@ def _encoded_secret_forms(secret: str, *, max_length: int) -> tuple[str, ...]:
     exact-before-shape semantics without attempting to interpret arbitrary
     artifact prose.
     """
-    forms = {secret} if len(secret) <= max_length else set()
-    encoded = secret
-    while True:
-        encoded = json.dumps(encoded, ensure_ascii=False)
-        # Shell-escaped JSON usually carries the encoded contents without the
-        # outer JSON string quotes.
-        shell_encoded = (
-            encoded[1:-1]
-            if encoded.startswith('"') and encoded.endswith('"')
-            else encoded
-        )
-        if len(shell_encoded) > max_length:
-            break
-        forms.add(shell_encoded)
-        if len(encoded) <= max_length:
-            forms.add(encoded)
+    forms: set[str] = set()
+    layer = {secret} if len(secret) <= max_length else set()
+    while layer:
+        forms |= layer
+        # Each layer escapes the contents and leaves the quotes around them in the
+        # text, so a JSON string masked whole is still a JSON string at every depth.
+        layer = {
+            escaped
+            for form in layer
+            # A writer may keep a non-ASCII character or spell it `\uXXXX`.
+            for ascii_only in (False, True)
+            if (escaped := json.dumps(form, ensure_ascii=ascii_only)[1:-1]) != form
+            and len(escaped) <= max_length
+        } - forms
+        # Review (PR 1899), shown invalid: only the all-lowercase and all-uppercase hex
+        # spellings of a `\\uXXXX` escape are forms. An encoder writes every escape in
+        # one case, so a per-digit mix is in no file an encoder wrote, and text
+        # re-spelled on purpose is outside what exact matching can see.
+        layer |= {_UNICODE_ESCAPE.sub(_upper_hex, form) for form in layer} - forms
+    # A binary file is scrubbed as its bytes read in latin-1, where a non-ASCII key's
+    # UTF-8 bytes are other characters; that reading of each form is a form too.
+    forms |= {
+        binary
+        for form in forms
+        if not form.isascii()
+        and len(binary := form.encode("utf-8", "surrogatepass").decode("latin-1"))
+        <= max_length
+    }
     return tuple(sorted(forms, key=len, reverse=True))
+
+
+def _holdable_form_length(secret: str, text: str) -> int:
+    """The longest encoded form of *secret* that *text* can hold, from the text's
+    longest run of backslashes: no form in it is encoded deeper than the text is."""
+    # Review (PR 1899), shown invalid: the run is read from the whole window, not the
+    # text at a cut. The scrub of that window must match a deep form anywhere in it, so
+    # it builds these forms whatever `straddle` reads, and both share one cached set.
+    run = 1
+    while "\\" * run in text:
+        run *= 2
+    # A form has at most two backslash runs per key character, each shorter than `run`,
+    # and six characters per backslash; read as bytes it is under four per character.
+    return min(len(text), len(secret) * (4 + 12 * (run - 1)))
+
+
+#: The leading characters of a form that `_split_start` searches a window for.
+_FORM_SEED_CHARS = 32
+
+
+def _head_overlap(text: str, first: int, form: str) -> int:
+    """How many of *text*'s last characters, from *first* on, are the head of *form*:
+    one pass over both (a Knuth-Morris-Pratt table), however often a prefix repeats."""
+    size = min(len(form), len(text) - first)
+    # Four bytes an entry: a list of numbers is ten times that on a megabyte-long form.
+    table = array("I", [0]) * size
+    matched = 0
+    for index in range(1, size):
+        while matched and form[index] != form[matched]:
+            matched = table[matched - 1]
+        if form[index] == form[matched]:
+            matched += 1
+        table[index] = matched
+    matched = 0
+    for index in range(first, len(text)):
+        while matched and (matched == size or form[matched] != text[index]):
+            matched = table[matched - 1]
+        if form[matched] == text[index]:
+            matched += 1
+    return matched
+
+
+def _split_start(text: str, cut: int, form: str) -> int | None:
+    """Where *form* starts before *cut* and runs past it, whole or cut short by the end
+    of *text*; None when it does neither. One search per form, not one per offset."""
+    first = max(0, cut - len(form) + 1)
+    whole = text.find(form, first, cut - 1 + len(form))
+    if whole >= 0:
+        return whole
+    # Cut short: the text ends inside the form, so its tail is the form's head.
+    first = max(first, len(text) - len(form) + 1)
+    seed = form[:_FORM_SEED_CHARS]
+    start = text.find(seed, first, cut - 1 + len(seed))
+    if start >= 0:
+        # The usual split is where the opening first appears; a miss there means the
+        # window repeats the opening, which one pass over the table settles.
+        if not form.startswith(text[start:]):
+            start = len(text) - _head_overlap(text, first, form)
+        return start if start < cut else None
+    # A tail shorter than the seed is compared whole.
+    for start in range(max(first, len(text) - len(seed) + 1), cut):
+        if form.startswith(text[start:]):
+            return start
+    return None
+
+
+def _json_container_text(secret: str) -> bool:
+    """Whether *secret* is the text of a JSON object or array with a quote in it, which
+    no JSON string holds unescaped."""
+    if secret.lstrip()[:1] not in ("{", "[") or '"' not in secret:
+        return False
+    try:
+        return isinstance(json.loads(secret), (dict, list))
+    except json.JSONDecodeError:
+        return False
+
+
+def _mask_json_text(text: str, secret: str, marker: str) -> str:
+    """Replace each copy of *secret*, a JSON object's or array's own text: by a JSON
+    string where it stands as a member or element, so the document still parses."""
+    parts: list[str] = []
+    end = 0
+    while (start := text.find(secret, end)) >= 0:
+        at = start
+        while at and text[at - 1].isspace():
+            at -= 1
+        previous = text[at - 1 : at]
+        name_end = at - 2
+        while name_end >= 0 and text[name_end].isspace():
+            name_end -= 1
+        member = previous == ":" and name_end >= 0 and text[name_end] == '"'
+        after = start + len(secret)
+        while after < len(text) and text[after].isspace():
+            after += 1
+        # A streamed window can open on the secret, so what follows it is checked too.
+        value = (
+            member
+            or previous in ("[", ",")
+            or text[after : after + 1] in (",", "}", "]")
+        )
+        # Review (PR 1899), shown invalid: text that is only the secret keeps the bare
+        # marker. Nothing there tells a JSON document from a line of text that is the
+        # key, and no other content is left to keep parseable.
+        parts += (text[end:start], f'"{marker}"' if value else marker)
+        end = start + len(secret)
+    return "".join((*parts, text[end:]))
+
+
+def _mask_exact_forms(text: str, forms: list[tuple[str, str, bool]]) -> str:
+    """*text* with each (form, marker, is JSON text) masked, longest form first, for
+    the one-shot `scrub` and a `Scrubber` alike."""
+    for form, marker, json_text in sorted(
+        forms, key=lambda item: len(item[0]), reverse=True
+    ):
+        if json_text:
+            text = _mask_json_text(text, form, marker)
+        else:
+            text = text.replace(form, marker)
+    return text
 
 
 def _canonical_json(value: Any) -> str:
@@ -570,17 +711,18 @@ def scrub(text: str, secrets: Iterable[str] = ()) -> str:
     document rather than being shredded into fragments around it.
     """
     masked = text
-    exact_forms: list[tuple[str, str]] = []
+    exact_forms: list[tuple[str, str, bool]] = []
     for secret in set(secrets):
         if not has_credential_shape(secret):
             continue
+        json_text = _json_container_text(secret)
         exact_forms.extend(
-            (form, f"[redacted:{shape_label(secret)}]")
-            for form in _encoded_secret_forms(secret, max_length=len(text))
+            (form, f"[redacted:{shape_label(secret)}]", json_text and form == secret)
+            for form in _encoded_secret_forms(
+                secret, max_length=_holdable_form_length(secret, text)
+            )
         )
-    ordered_forms = sorted(exact_forms, key=lambda item: len(item[0]), reverse=True)
-    for form, marker in ordered_forms:
-        masked = masked.replace(form, marker)
+    masked = _mask_exact_forms(masked, exact_forms)
     for label, pattern in SHAPES:
         masked = pattern.sub(f"[redacted:{label}]", masked)
     # Keyed values last: they are the fallback for what neither an exact value
@@ -627,11 +769,12 @@ class Scrubber:
     moves to whichever one was missed.
     """
 
-    __slots__ = ("_composites", "_form_limits", "_forms", "_secrets")
+    __slots__ = ("_composites", "_form_limits", "_forms", "_json_texts", "_secrets")
 
     def __init__(self, secrets: Iterable[str] = ()) -> None:
         self._secrets: list[str] = []
         self._composites: list[tuple[str, str]] = []
+        self._json_texts: set[str] = set()
         self._forms: dict[str, tuple[str, ...]] = {}
         self._form_limits: dict[str, int] = {}
         for secret in secrets:
@@ -649,6 +792,8 @@ class Scrubber:
             self._secrets.append(secret)
             self._forms.pop(secret, None)
             self._form_limits.pop(secret, None)
+            if _json_container_text(secret):
+                self._json_texts.add(secret)
             try:
                 parsed = json.loads(secret)
             except json.JSONDecodeError:
@@ -664,26 +809,64 @@ class Scrubber:
                 return
             self._composites.append((canonical, f"[redacted:{shape_label(secret)}]"))
 
+    def _known_forms(self, secret: str, limit: int) -> tuple[str, ...]:
+        """*secret*'s encoded forms, at least those up to *limit* long, built once for
+        the longest text seen and kept."""
+        if self._form_limits.get(secret, -1) < limit:
+            self._forms[secret] = _encoded_secret_forms(secret, max_length=limit)
+            self._form_limits[secret] = limit
+        return self._forms[secret]
+
     def __call__(self, text: str) -> str:
         masked = text
-        exact_forms: list[tuple[str, str]] = []
+        exact_forms: list[tuple[str, str, bool]] = []
         for secret in self._secrets:
-            if self._form_limits.get(secret, -1) < len(text):
-                self._forms[secret] = _encoded_secret_forms(
-                    secret, max_length=len(text)
-                )
-                self._form_limits[secret] = len(text)
             marker = f"[redacted:{shape_label(secret)}]"
+            json_text = secret in self._json_texts
             exact_forms.extend(
-                (form, marker) for form in self._forms[secret] if len(form) <= len(text)
+                (form, marker, json_text and form == secret)
+                for form in self._known_forms(
+                    secret, _holdable_form_length(secret, text)
+                )
+                if len(form) <= len(text)
             )
-        for form, marker in sorted(
-            exact_forms, key=lambda item: len(item[0]), reverse=True
-        ):
-            masked = masked.replace(form, marker)
+        masked = _mask_exact_forms(masked, exact_forms)
         for label, pattern in SHAPES:
             masked = pattern.sub(f"[redacted:{label}]", masked)
         return _scrub_keyed_json_strings(masked)
+
+    def straddle(self, text: str, cut: int) -> int | None:
+        """Where the earliest registered secret that *cut* would split starts, so a
+        windowed scrub can cut before it; None when no secret spans *cut*."""
+        # Review (PR 1899), shown invalid: a form longer than the window and the secret
+        # is not held back. A streamed window is 1 MiB or more (`FLUSH_CHARS`), so that
+        # takes a megabyte-long form: 16 nested JSON encodings of a 4 KiB key file.
+        starts = []
+        for secret in self._secrets:
+            # The forms `__call__` masks, plus those up to the secret's own length (a
+            # short window holds its start); a deeper form cut short starts like one.
+            limit = max(len(secret), _holdable_form_length(secret, text))
+            for form in self._known_forms(secret, limit):
+                start = _split_start(text, cut, form)
+                if start is not None:
+                    starts.append(start)
+        return min(starts, default=None)
+
+    def cut_head(self, text: str) -> int:
+        """How much of *text*'s start is the end of a registered secret whose start
+        was cut off before it; 0 when it opens on none. A tail window drops that end."""
+        backwards = text[::-1]
+        starts = []
+        for secret in self._secrets:
+            # Review (PR 1899), shown invalid: `straddle`'s bound is not used here, as a
+            # window opening on a deep form's end holds none of its backslashes. A form
+            # longer than the 4 MiB preview is not built: that is a 4 KiB key file
+            # JSON-encoded 18 times over.
+            for form in self._known_forms(secret, max(len(text), len(secret))):
+                start = _split_start(backwards, len(text), form[::-1])
+                if start is not None:
+                    starts.append(start)
+        return len(text) - min(starts, default=len(text))
 
     def scrub_composite(self, value: Any) -> str | None:
         """Mask a parsed object/list equal to a registered JSON credential.
@@ -698,12 +881,18 @@ class Scrubber:
             return None
         try:
             canonical = _canonical_json(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, RecursionError):
+            # Nested past the stack is no credential: each was canonicalised when saved.
             return None
         for registered, marker in self._composites:
             if registered == canonical:
                 return marker
         return None
+
+    def composite_span(self) -> int:
+        """The longest registered JSON credential's canonical text in characters, the
+        most a streamed reader holds to match one whole; 0 when none is registered."""
+        return max((len(canonical) for canonical, _ in self._composites), default=0)
 
     def __len__(self) -> int:
         return len(self._secrets)

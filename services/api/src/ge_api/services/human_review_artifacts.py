@@ -15,7 +15,6 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobSubmission
 from ge_api.services.human_review_contract import (
     ReviewArtifactError as ReviewArtifactError,
 )
@@ -23,8 +22,8 @@ from ge_api.services.human_review_contract import review_relative_path as _relat
 from ge_api.services.human_review_renderer import CSP as CSP
 from ge_api.services.human_review_renderer import POLICY_VERSION as POLICY_VERSION
 from ge_api.services.human_review_renderer import _render_documents
+from ge_api.services.job_logs import run_scrubber
 from ge_api.services.run_outputs import LaneOutputStorage, LaneOutputUnavailable
-from ge_api.services.transcript_projection import run_scrubber
 from ge_api.services.trial_artifacts import (
     ResolvedTrialArtifacts,
     _CorruptStoredFile,
@@ -37,7 +36,7 @@ from ge_core.human_review import ReviewDescriptor
 from ge_core.ports.identity import Principal
 from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
-from ge_core.scrubber import Scrubber, scrub, scrub_structure
+from ge_core.scrubber import scrub, scrub_structure
 
 _HASH = re.compile(r"[0-9a-f]{64}\Z")
 
@@ -452,18 +451,13 @@ async def review_scrubber(
     session: AsyncSession, secrets: SecretStore | None, job_id: UUID
 ) -> Callable[[str], str]:
     """The run's exact scrubber joined with its source agent run's for a regrade; the
-    shape scrub the trial download routes use when either cannot be built."""
-    # Not fail-open: `open_output_member_download` serves these files under `scrub`
-    # alone to `trial_readable_to`, and review reads require the narrower
-    # `trial_visible_to`, so this exposes nothing the reader cannot download.
-    # Refusing here would strand a review on a deleted or unreadable credential.
-    job = await session.get(JobSubmission, job_id)
-    if job is None or secrets is None:
+    shape scrub when either cannot be built."""
+    # Unlike the trial file routes, this keeps the shape scrub when the exact one cannot
+    # be built; refusing here too is the open decision in `human-review-artifacts.md`.
+    if secrets is None:
         return scrub
-    job_ids = {job_id, job.source_agent_job_id or job_id}
-    built = [await run_scrubber(session, secrets, item) for item in job_ids]
-    scrubbers = [item for item in built if isinstance(item, Scrubber)]
-    return Scrubber.combine(scrubbers) if len(scrubbers) == len(built) else scrub
+    # `run_scrubber` joins a regrade's source agent run itself.
+    return await run_scrubber(session, secrets, job_id) or scrub
 
 
 async def prepare_trial_review_artifacts(
@@ -487,6 +481,7 @@ async def prepare_trial_review_artifacts(
             storage=storage,
             original_storage=original_storage,
             lane_output_storage=lane_output_storage,
+            secrets=None,
         )
     except LaneOutputUnavailable as exc:
         raise ReviewArtifactError(
