@@ -32,10 +32,10 @@ RUN set -eux; \
     echo "runner ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/runner; \
     chmod 0440 /etc/sudoers.d/runner; \
     mkdir /home/runner/actions-runner; \
-    curl -fsSL --retry 8 -o /tmp/runner.tar.gz "https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/actions-runner-linux-x64-${RUNNER_VERSION}.tar.gz"; \
-    echo "${RUNNER_SHA256}  /tmp/runner.tar.gz" | sha256sum -c -; \
-    tar -xzf /tmp/runner.tar.gz -C /home/runner/actions-runner; \
-    rm -f /tmp/runner.tar.gz; \
+    curl -fsSL --retry 8 -o /home/runner/runner.tar.gz "https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/actions-runner-linux-x64-${RUNNER_VERSION}.tar.gz"; \
+    echo "${RUNNER_SHA256}  /home/runner/runner.tar.gz" | sha256sum -c -; \
+    tar -xzf /home/runner/runner.tar.gz -C /home/runner/actions-runner; \
+    rm -f /home/runner/runner.tar.gz; \
     DEBIAN_FRONTEND=noninteractive /home/runner/actions-runner/bin/installdependencies.sh; \
     rm -rf /var/lib/apt/lists/*; \
     chown -R runner:runner /home/runner/actions-runner
