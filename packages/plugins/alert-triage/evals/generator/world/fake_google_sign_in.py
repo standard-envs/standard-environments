@@ -81,6 +81,8 @@ class GoogleSignIn:
         #: Target account to the accounts that may mint its token (`roles/iam.serviceAccountTokenCreator`).
         self._minters = {target: frozenset(sources) for target, sources in minters.items()}
         self._clock = clock
+        # Review (headless, 2026-11-15), not changed: an expired token is kept, so `state()` shows a verifier
+        # every token a run was issued. A run issues one per Gmail call, which is a few dozen.
         self._tokens: dict[str, Holder] = {}
         self._lock = threading.Lock()
 

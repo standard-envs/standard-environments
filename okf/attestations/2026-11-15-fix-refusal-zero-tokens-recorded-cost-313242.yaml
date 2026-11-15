@@ -1,0 +1,20 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix/refusal-zero-tokens-recorded-cost"
+  at: "2026-11-15T08:44:25Z"
+  kind: reread
+  status: pass
+  method: "Recorded cost (2026-11-15): read the new bullet under 'Rules that keep it honest' against attempt_outcome.classify_agent_phase (the cost check sits after the gateway and trajectory checks and before the token counters); test_a_refusal_billed_with_zero_tokens_keeps_its_grade fails on both lanes before the change, and a dry run of attempt-outcome-backfill on job c2035987 moved from rescored_agent_exits=0 to 1. The rest of the note was not re-read."
+  details: "A positive recorded cost is a model call, so a refusal Claude Code metered as zero tokens keeps its grade."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/fix/refusal-zero-tokens-recorded-cost"
+  at: "2026-11-15T08:44:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Recorded cost (2026-11-15): named because run-outcome-classification.md gained one bullet on cost as proof of a model call. Searched the body for cost_usd, agent_no_model_calls, classify_agent_phase and synthetic. The note was not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix/refusal-zero-tokens-recorded-cost"
+  at: "2026-11-15T08:51:14Z"
+  kind: reread
+  status: pass
+  method: "Review round (2026-11-15): re-read the recorded-cost bullet against attempt_outcome.classify_agent_phase, _amount and _recorded_costs: the cost is the agent's total or one model's in model_usage, must be finite and positive, and outranks a trajectory with no model step; test_a_recorded_cost_is_a_model_call_whatever_the_counters_say and the inf case of test_only_a_positive_finite_cost_is_a_model_call fail before and pass after. The rest of the note was not re-read."
+  details: "The cost may sit under one model, must be finite, and a trajectory with no model step does not outrank it."
