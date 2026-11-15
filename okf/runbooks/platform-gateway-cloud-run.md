@@ -285,10 +285,12 @@ before the agent's first call. LiteLLM keeps one instance, because it takes abou
 start and the worker's control calls allow 10 s.
 
 Idle: LiteLLM's one warm instance plus `db-f1-micro` (the proxy at zero). The
-gateway keeps its CPU between requests (`cpu_idle = false`, 2026-11-14) because
-LiteLLM's scheduled jobs (spend updates, model and credential reloads) timed out
-against its Prisma engine on the warm instance while Cloud Run throttled it. Cloud
-Run then bills every instance for its whole life at us-east1's instance-based rates
+checked-in configuration sets `cpu_idle = false` on the gateway so it keeps its CPU
+between requests, because LiteLLM's scheduled jobs (spend updates, model and
+credential reloads) timed out against its Prisma engine on the warm instance while
+Cloud Run throttled it (2026-11-13/14). The setting takes effect at the next manual
+`terraform apply` (section 1); until then the live gateway still throttles. After
+the apply, Cloud Run bills every instance for its whole life at us-east1's instance-based rates
 ($0.000018 per vCPU-second, $0.000002 per GiB-second): about $0.08 an hour per
 1 vCPU, 2 GiB instance, or about $58 a month for the warm one before the free tier.
 
@@ -297,7 +299,7 @@ instance-seconds), that estimate is about $28 a month more than request-based
 billing, which bills only the min instance's idle time at its idle rate. It is
 computed from those rates and not checked against a bill. The check that the CPU
 setting works is the gateway's log: `textPayload="httpx.ConnectTimeout"` counted
-134 lines in that day with throttled CPU, and should count none after it.
+134 lines in that day with throttled CPU, and should count none in a day after the apply.
 
 Raise `max_instances` for large benchmarks. Each scaled-out instance is billed at
 the hourly rate above until Cloud Run stops it after its traffic ends, so a

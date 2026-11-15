@@ -163,11 +163,12 @@ estate isolated.
 - Switching control planes strands the virtual keys minted on the old one.
   Drain running jobs first or list the old gateway under
   `GE_METER__LITELLM_RETIRED_GATEWAYS` until its routes close.
-- Cost at idle was about $15 a month: one warm Cloud Run instance with CPU
-  billed only during requests, plus the micro Cloud SQL instance. Since
-  2026-11-14 the gateway keeps its CPU between requests so LiteLLM's scheduled
-  jobs run. That bills the instance for its whole life, about $58 a month
-  before the free tier, plus the database (runbook section 5). Scale-out is
+- Cost at idle is about $15 a month: one warm Cloud Run instance with CPU
+  billed only during requests, plus the micro Cloud SQL instance. The
+  checked-in configuration sets `cpu_idle = false` so LiteLLM's scheduled jobs
+  get CPU between requests; it takes effect at the next manual `terraform
+  apply`. From then the instance is billed for its whole life, about $58 a
+  month before the free tier, plus the database (runbook section 5). Scale-out is
   Cloud Run's; the database is the ceiling and can be resized without a
   redeploy.
 - A gcpbatch gateway run against an unroutable address now fails at submit or
