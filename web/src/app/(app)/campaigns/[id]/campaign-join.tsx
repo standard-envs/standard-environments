@@ -66,9 +66,7 @@ export function CampaignJoin({
   const latestKeys = useRef(new Map<string, LatestVersionKey>());
   // Use latest version needs an open tile, so with none open no retry state is read.
   const anyOpen = tiles.some((tile) => tile.state === "open");
-  // Review finding shown invalid: one read per viewer group is not batched. Production
-  // (2026-11-13) has 20 viewer and campaign pairs, at most 9 groups, mean 1.9, read only
-  // while a tile is open; a batch endpoint or a limit has no incident behind it.
+  // Each group re-reads alone, and only on a write that can change its retry state.
   const retryStates = useRunGroupRetryStates(devUserId, viewerGroupIds, anyOpen);
   const newer = new Map(viewerGroupIds.map((groupId, i) => [groupId, retryStates[i]?.data?.newerVersionTaskIds ?? []]));
   // A read that failed says so, as the Runs row does; the groups read still offer theirs.
