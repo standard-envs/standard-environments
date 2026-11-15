@@ -835,3 +835,14 @@ test("a partial page decides nothing: the query waits for the complete result, a
   zero.views[0].fire([...page, MEASURES], "complete");
   assert.deepEqual(asked().map(view => view.query.args.measure), ["input_tokens"]);
 });
+
+test("a partial old-Zero page holding another measure's bytask part waits, then hands the measure's part or none, and never sends the query", /** Fails if partial rows are read as the measure's absence, or the client asks a server that does not know the query. */ async () => {
+  const { zero, held, page, asked } = await byTaskPage([MEASURES, byTaskRow("output_tokens")], "unknown");
+  held.ask("input_tokens");
+  assert.equal(held.sets.some(/** Whether *set* is Input tokens'. */ set => set?.measure === "input_tokens"), false, "a partial page decides nothing");
+  zero.views[0].fire([...page, MEASURES, byTaskRow("output_tokens"), byTaskRow("input_tokens")], "unknown");
+  assert.deepEqual(held.sets.at(-1), { measure: "input_tokens", part: byTaskRow("input_tokens").content }, "the part, once a page holds it");
+  zero.views[0].fire([...page, MEASURES, byTaskRow("output_tokens")], "complete");
+  assert.deepEqual(held.sets.at(-1), { measure: "input_tokens", part: null }, "none, only once the page is complete without it");
+  assert.equal(asked().length, 0);
+});

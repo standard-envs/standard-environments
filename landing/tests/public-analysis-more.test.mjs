@@ -1059,3 +1059,19 @@ test("each tile's title carries an (i) that opens on focus or hover and closes o
   info.click();
   assert.equal(card.hidden, false, "a tap opens it");
 });
+
+test("an (i) opened by hover closes when the pointer leaves, and one whose button holds focus stays open", /** Fails if leaving keeps a hover card open or closes a focused one. */ async () => {
+  const { root } = await opened();
+  const window = root.ownerDocument.defaultView;
+  const info = tile(root, "Per round").querySelector(".aboutButton");
+  const card = tile(root, "Per round").querySelector(".aboutCard");
+  info.parentElement.dispatchEvent(new window.Event("pointerenter"));
+  info.parentElement.dispatchEvent(new window.Event("pointerleave"));
+  assert.equal(card.hidden, true, "leaving closes a hover card");
+  // linkedom moves no focus, so the button is made the document's active element as a browser's focus would.
+  Object.defineProperty(root.ownerDocument, "activeElement", { get: () => info, configurable: true });
+  info.dispatchEvent(new window.Event("focus"));
+  info.parentElement.dispatchEvent(new window.Event("pointerenter"));
+  info.parentElement.dispatchEvent(new window.Event("pointerleave"));
+  assert.equal(card.hidden, false, "a focused button keeps its card");
+});

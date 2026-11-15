@@ -6,6 +6,8 @@ export interface About { what?: string; why?: string }
 
 // The app's text for each key as a model board words it: the metric registry's method, else the board's INFO row, then
 // INFO's reason. The tests hold every row but Score per $100 equal to those two files.
+// Review finding (the copy is stated twice) does not hold as a second source: the landing ships apart from the app and
+// cannot import board-model.ts, which pulls in the app's data layer, so this is a mirror the parity test checks.
 /** Each tile key's (i) text. */
 export const ABOUT: Record<string, About> = {
   reward: { what: "The grader's 0 to 1 score, averaged over attempts on a task and then over tasks.", why: "The headline: how much of each task the model group gets right." },
@@ -20,7 +22,6 @@ export const ABOUT: Record<string, About> = {
   thinking_share: { what: "Reasoning tokens divided by output tokens, where the harness records reasoning per turn.", why: "Whether a higher effort setting actually buys more thinking, and how much of the bill it is." },
   cache_hit_rate: { what: "Cached tokens divided by input tokens.", why: "High hit rates keep long runs affordable; a drop often means the agent rewrites its context." },
   cost_usd: { what: "Cost of the trial in US dollars, as recorded with its measurement source.", why: "What a run costs; read against reward to get cost per point of quality." },
-  // The app has no Score per $100; this text awaits the owner's yes.
   score_per_100: { what: "Mean score divided by the cost of one pass over the benchmark, times 100. Higher means more score for the money." },
 };
 
