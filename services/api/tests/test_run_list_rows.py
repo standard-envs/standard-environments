@@ -992,10 +992,21 @@ async def _rarer_sources(session, jobs: dict[str, JobSubmission]) -> None:
         .join(JobSubmission, JobSubmission.task_id == CanonicalDatasetTask.task_id)
         .limit(1)
     )
+    members = set(
+        await session.scalars(
+            sa.select(JobSubmission.job_id)
+            .join(
+                CanonicalDatasetTask,
+                CanonicalDatasetTask.task_id == JobSubmission.task_id,
+            )
+            .where(CanonicalDatasetTask.dataset_id == dataset)
+        )
+    )
+    assert members
     await _asked(session)
     run.publication_dataset_id = dataset
     await session.flush()
-    assert await _asked(session), "a publication asks for its members' runs"
+    assert await _asked(session) >= members, "a publication asks for its members' runs"
 
 
 async def test_a_rebuild_leaves_rows_the_session_already_holds_whole(
