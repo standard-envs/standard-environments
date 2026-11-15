@@ -67,7 +67,9 @@ parts, then calls each on-load route's own handler in the same session: rewards,
 human review, latest analysis, artifacts, grading details, prepared display metadata and
 its first chunk pages, the run's job and the task's `task.toml`. When the trial names a
 counted regrade (`grading_retry_trial_id`), the regrade's detail, rewards and grading
-details come too, so the verifier shows the regrade's grading without its own reads. The
+details come too, so the verifier shows the regrade's grading without its own reads. If a
+regrade part fails (anything but 200, or 404 for an unreadable regrade), the verifier is not
+stored and reads its own route, so a temporary failure never shows the original's score. The
 task file part runs last and the read commits before it, because that route closes the
 session and a close discards a display preparation queued by an earlier part. Each part is that route's
 status and JSON body, so a refused part (a reviewer-only read, an absent analysis) keeps

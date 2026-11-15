@@ -68,3 +68,10 @@
   status: pass
   method: "Read the added sentences against get_trial_page, _page_part, seedTrialPage, regradeAnswers, seedChunks and fetchTrialVerifier's carried regrade; the three new API tests and four new web tests fail on 4b98765b97 and pass. The rest of the note was not re-read."
   details: "Bot review round (2026-11-14): the page read note adds the counted regrade's carried reads, the commit before the task file part (whose route closes the session), newer panel answers kept over the page read's, running transcripts left to their own route, and the playback cache trim applied to stored chunk pages including hover prefetch."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/trial-page-prepared-read"
+  at: "2026-11-15T01:55:56Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against regradeAnswers and the verifier seed in web/src/data/trial-page.ts; the new test fails on c56c08f126 and passes. The rest of the note was not re-read."
+  details: "Greptile P1 on c56c08f126 (2026-11-15): a failed regrade part now leaves the verifier unstored so its own read follows the regrade; a 404 regrade still keeps the original's grading."

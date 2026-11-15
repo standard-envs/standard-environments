@@ -82,10 +82,12 @@ export async function seedTrialPage(
   put(["trial", trialId, "grading-retry", userId], await fetchTrialRetryState(trialId, detail));
   const rewards = answer("rewards", 200, 404);
   const gradingDetails = answer("grading_details", 200, 404);
-  if (rewards && gradingDetails) {
+  const regrade = regradeAnswers(parts, detail.task_id);
+  // A failed regrade part leaves the verifier to its own read, which follows the regrade.
+  if (rewards && gradingDetails && regrade) {
     put(["trial", trialId, "verifier", userId], await fetchTrialVerifier(
       trialId, true, detail, {
-        rewards, gradingDetails, ...(parts.task_toml ? { taskToml: parts.task_toml } : {}), ...regradeAnswers(parts, detail.task_id),
+        rewards, gradingDetails, ...(parts.task_toml ? { taskToml: parts.task_toml } : {}), ...regrade,
       },
     ));
   }
@@ -131,16 +133,20 @@ function seedChunks(client: QueryClient, trialId: string, userId: string, revisi
   client.setQueryData(chunkKey, { pages, pageParams });
 }
 
-/** The counted regrade's carried reads for the verifier, when the page brought them for
- *  the same task; otherwise the verifier reads that regrade itself. */
+/** The counted regrade's carried reads for the verifier: `null` for a regrade it cannot
+ *  read (404), `undefined` when a part failed, `{}` when the verifier reads it itself. */
 function regradeAnswers(parts: Record<string, PartAnswer>, taskId: string | null) {
   const detail = parts.regrade_detail;
   if (!detail) return {};
-  if (detail.status !== 200) return { regrade: null };
+  if (detail.status === 404) return { regrade: null };
+  if (detail.status !== 200) return undefined;
   const regrade = trialDetailFromWire(detail.body);
+  if (regrade.task_id !== taskId) return {};
   const rewards = parts.regrade_rewards;
   const gradingDetails = parts.regrade_grading_details;
-  if (!rewards || !gradingDetails || regrade.task_id !== taskId) return {};
+  if (!rewards || !gradingDetails || ![rewards, gradingDetails].every((part) => [200, 404].includes(part.status))) {
+    return undefined;
+  }
   return {
     regrade: { detail: regrade, answers: { rewards, gradingDetails, ...(parts.task_toml ? { taskToml: parts.task_toml } : {}) } },
   };

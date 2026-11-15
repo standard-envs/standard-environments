@@ -204,3 +204,23 @@ it("fills a regraded trial's verifier from the one page read", async () => {
   expect(client.getQueryData(["trial", TRIAL, "verifier", USER])).toEqual(expected);
   client.clear();
 });
+
+it("leaves the verifier to its own read when a regrade part fails", async () => {
+  const REGRADE = "5b0e7a52-6f1d-4c3a-9a2e-8d4f6c1b2a90";
+  const original = { ...(ROUTES[`/trials/${TRIAL}`]!.body as object), grading_retry_trial_id: REGRADE };
+  const regradeDetail = { ...(ROUTES[`/trials/${TRIAL}`]!.body as object), trial_id: REGRADE };
+  const failed = { status: 500, body: { detail: "This part of the page failed." } };
+  for (const parts of [
+    { regrade_detail: failed },
+    { regrade_detail: { status: 200, body: regradeDetail }, regrade_rewards: failed, regrade_grading_details: { status: 200, body: { details: null, errors: [], evidence_invalid: false } } },
+  ]) {
+    serve({ [`/trials/${TRIAL}/page`]: { status: 200, body: { ...PAGE, parts: { ...PAGE.parts, detail: { status: 200, body: original }, ...parts } } } });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await client.fetchQuery(trialPageQuery(client, TRIAL, USER));
+    // A stored original score would stand in for the regrade's for 30 s.
+    expect(client.getQueryData(["trial", TRIAL, "verifier", USER])).toBeUndefined();
+    expect(client.getQueryData(trialDetailQuery(TRIAL, USER).queryKey)).toBeDefined();
+    client.clear();
+    vi.unstubAllGlobals();
+  }
+});
