@@ -1,5 +1,5 @@
 """The eval's fake Slack, driven by the plugin's own client, `announce` and `conclude`.
-The step's token read is replaced here: it needs the Secret Manager fake, which is not built."""
+The step's token read is replaced here: no server joins this fake to the Secret Manager one yet."""
 
 from __future__ import annotations
 

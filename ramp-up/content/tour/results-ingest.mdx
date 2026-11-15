@@ -104,7 +104,7 @@ flowchart TD
 
 Order in `ingest_trial_result` (`results.py:1657-1701`); the first non-`None` result wins:
 
-1. `ungraded_agent_error` / `graded_agent_error`: does an agent error Harbor grades (a timeout, or a non-zero exit after model calls) count as a finished attempt?
+1. `ungraded_agent_error` / `graded_agent_error`: does an agent error whose reward Harbor's error policy table counts (an exhausted budget such as a timeout, or a refusal) count as a finished attempt?
 2. `classify_agent_record`: the agent VM's own record raised (Batch regrades).
 3. `classify_step_failures`: a multi-step trial where a step raised.
 4. `classify_agent_phase` (`ge_core/harbor/attempt_outcome.py:82`): finished agent with every usage counter present and `0`, or gateway says 0 answered requests → `agent_no_model_calls`.

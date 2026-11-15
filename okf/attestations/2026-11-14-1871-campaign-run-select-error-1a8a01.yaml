@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/1871-campaign-run-select-error"
+  at: "2026-11-15T00:02:32Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note, then re-read its Claims rule and the Joining paragraph against campaign-join.tsx (open = openInRange(tiles, range), selectedTaskCount={open}, resultKey from range, changeLaunching passed as onLaunchingChange and calling onLaunchRange(rangeNow.current) when a launch starts), campaign-range.ts (openInRange counts tiles that are not held; nextOpenRange returns null with none left), campaign-board.tsx (range = picked ?? started ?? next open range; started set by onLaunchRange, cleared by changeInFlight(false)) and benchmark-run-launcher.tsx (held, selectedCount; launch() reports the start through onLaunchingChange before it awaits modelSettings.save and checks stale()). benchmark-run-launcher.campaign.test.tsx covers the held count and the real zero; campaign-board.test.tsx covers the held range. Nothing else was checked against the code."
+  details: "Two sentences added to the Joining paragraph: a join's launch claims the tiles its count comes from, so the form keeps the count the launch started with until it settles, and the board keeps the range a running join started on, because those claims move the automatic range (issue 1871)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/1871-campaign-run-select-error"
+  at: "2026-11-14T23:02:47Z"
+  kind: reread
+  status: pass
+  method: "Read the launcher paragraph that holds the changed sentence (the one naming siblingRunGroups, the idempotency key and the selection a response lands on) against benchmark-run-launcher.tsx: held (the count and the selection key) is set before isSubmitting and cleared in the same finally, selectedCount uses it only while the selection key is unchanged and otherwise the live count, and the zero refusal and disabled Launch are unchanged. The other 3,800 lines of the note were not re-read."
+  details: "One sentence added to the launcher paragraph: the task count a launch started with stands in the form until the launch settles or its selection changes, because a campaign join's own claims take the tiles its live count comes from (issue 1871); a count of 0 with no launch running still refuses."

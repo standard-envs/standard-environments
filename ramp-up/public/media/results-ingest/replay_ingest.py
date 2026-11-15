@@ -42,6 +42,7 @@ from ge_core.harbor.attempt_outcome import (  # noqa: E402
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
     SCORE_REASON_KEY,
+    TIMEOUT_ZERO_KEY,
     classify_agent_phase,
     classify_agent_record,
     classify_grader_attestation,
@@ -52,7 +53,6 @@ from ge_core.harbor.attempt_outcome import (  # noqa: E402
     collect_agent_model_call_evidence,
     collect_verifier_stdout,
     graded_agent_error,
-    graded_zero_key,
     ungraded_agent_error,
     zero_reward_view,
 )
@@ -314,7 +314,7 @@ def main() -> None:
                 payload[ATTEMPT_FAILURE_KEY] = failure.projection()
             else:
                 if verdict["timeout_zero"]:
-                    payload[graded_zero_key(trial)] = True
+                    payload[TIMEOUT_ZERO_KEY] = True
                 if verdict["score_reason"]:
                     payload[SCORE_REASON_KEY] = verdict["score_reason"]
             exception_type = (trial.get("exception_info") or {}).get("exception_type")

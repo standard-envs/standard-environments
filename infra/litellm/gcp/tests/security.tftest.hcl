@@ -288,6 +288,17 @@ run "only_the_runtime_proxy_scales_to_zero" {
   }
 }
 
+# This checks only the configured flag: Terraform cannot start LiteLLM, so the
+# post-apply ConnectTimeout log count in runbook section 5 proves the jobs run.
+run "the_gateway_keeps_its_cpu_between_requests" {
+  command = plan
+
+  assert {
+    condition     = google_cloud_run_v2_service.gateway.template[0].containers[0].resources[0].cpu_idle == false
+    error_message = "LiteLLM's scheduled jobs and call-record writes run between requests, so the gateway keeps its CPU (instance-based billing)."
+  }
+}
+
 run "call_records_bucket_is_private_and_the_gateway_only_adds_to_it" {
   command = apply
 

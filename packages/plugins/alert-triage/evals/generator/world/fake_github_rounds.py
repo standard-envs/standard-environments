@@ -7,7 +7,7 @@ from base64 import b64encode
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from exchange import Answer, stamp
+from exchange import Answer, path_number, stamp
 
 REPLIES = re.compile(r"/repos/([^/]+/[^/]+)/pulls/(\d+)/comments/(\d+)/replies")
 REVIEWS = re.compile(r"/repos/([^/]+/[^/]+)/pulls/(\d+)/reviews")
@@ -164,7 +164,7 @@ class Rounds:
         for (verb, pattern), kind in ROUTES.items():
             found = pattern.fullmatch(path)
             if verb == method and found:
-                return kind, found.group(1), [int(number) for number in found.groups()[1:]]
+                return kind, found.group(1), [path_number(number) for number in found.groups()[1:]]
         return None
 
     def _user(self, repo: str, login: str) -> dict[str, Any]:
