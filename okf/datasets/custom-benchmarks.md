@@ -1031,9 +1031,10 @@ the merged digest, since `tasks.digest` is unique (so the chip stays when the fo
 change the origin made, or when the origin returns to bytes an earlier fork version holds); the fork
 is superseded; the fork is current or not a fork. `test_fork_update.py` covers each rule. The Update
 button (`components/fork-update.tsx`) sits beside the chip in the task page header and in every
-`TaskSetTable` row that has no "…" menu; where a row has one (a custom benchmark's Tasks tab while
-editable, `updateInRowMenu`), the menu's item opens the same dialog instead (third slice, below), so
-a row never shows both. It fetches the preview when its dialog opens, fetches it
+`TaskSetTable` row except where the row menu offers the update (the Tasks tab of a custom benchmark
+the caller owns and may edit, `updateInRowMenu`, the item's own condition); there the menu's item
+opens the same dialog instead (third slice, below), so a row never shows both, and a shared editor
+keeps the inline button. It fetches the preview when its dialog opens, fetches it
 again after a refused save (keeping only kept conflicts the new preview still offers, and refreshing
 the page's chip and the benchmark rows, as a save does), and opens the new version's task page after
 the save. The dialog renders on
@@ -1051,7 +1052,9 @@ the caller's, `editable` (live, and unpublished unless the caller is an admin), 
 empty: `repoint_members`'s conditions, so the members always move. The list is read on every tab,
 under those conditions only. `UpdateAllDialog` (`components/fork-update.tsx`, on `document.body`)
 keeps the list it opened with and previews each member in turn through `GET /forks/{id}/update`; a
-row shows its conflict count, with the paths on hover, or the preview's refusal. "Update all" then
+row shows its conflict count, with the paths on hover, or the preview's refusal, and from then
+on its arrow names the preview's `to_version`, the one the save sends, even if the origin moved past
+the listed one. "Update all" then
 posts each previewed member in turn with `keep_fork` empty, so the origin's copy wins every
 conflict, and each row shows its new version and state or its refusal; one refusal does not stop
 the rest. Each request starts when the previous one answers, with no timer or concurrency setting,

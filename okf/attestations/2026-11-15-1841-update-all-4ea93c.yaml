@@ -87,3 +87,17 @@
   status: pass
   method: "Re-read the TaskSetTable row passage and the task page header sentence in ui-lab-consoles.md, and the Update button sentence in custom-benchmarks.md, against task-set-table.tsx (updateInRowMenu, the inline ForkUpdateButton), custom-benchmark-detail.tsx (updateInRowMenu={editable}, the row menu item's conditions) and their tests. Did not re-read the notes' other sections."
   details: "One Update control per row: the row menu item where a TaskSetTable row has a menu (custom benchmark Tasks tab while editable), the inline Update to vM button where it has none."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/1841-update-all"
+  at: "2026-11-15T20:58:16Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Re-read the One Update control per row passage against custom-benchmark-detail.tsx updateInMenu (editable, canWrite, owner) used for both updateInRowMenu and the row menu item, and the shared-editor test in custom-benchmark-detail.update.test.tsx."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1841-update-all"
+  at: "2026-11-15T20:58:17Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Re-read the Update button placement and UpdateAllDialog passages against custom-benchmark-detail.tsx updateInMenu and fork-update.tsx targets map (row arrow shows the preview's toVersion), with their vitests."

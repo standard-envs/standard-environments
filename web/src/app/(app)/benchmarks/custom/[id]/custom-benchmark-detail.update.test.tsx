@@ -114,9 +114,9 @@ it("offers Update to latest version on behind rows only and stays on the benchma
   expect(push).not.toHaveBeenCalled();
 });
 
-// Code review, #1841 slice 3: a shared editor's row update saved a version that
-// `repoint_members` would not move here, since it moves only the owner's benchmarks.
-it("leaves the row update out on a benchmark the reader may edit but does not own", async () => {
+// Code review, #1841 slice 3: `repoint_members` moves only the owner's benchmarks, so a
+// shared editor gets the fork's own inline Update (which opens the new version) instead.
+it("keeps the inline Update for a reader who may edit the benchmark but does not own it", async () => {
   serve([behindMember(1)]);
   vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockResolvedValue(
     customBenchmark({ taskCount: 1, ownerId: "dev-reviewer", canEdit: true }),
@@ -128,6 +128,8 @@ it("leaves the row update out on a benchmark the reader may edit but does not ow
   await user.click(await screen.findByRole("button", { name: "Actions for task-1-fork" }));
   expect(screen.getByRole("menuitem", { name: "Move to top" })).toBeInTheDocument();
   expect(screen.queryByRole("menuitem", { name: /Update to latest version/ })).toBeNull();
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("button", { name: "Update to v2" })).toBeVisible();
 });
 
 // Code review, #1841 slice 3: an update repoints a member to its new version while an

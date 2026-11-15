@@ -287,6 +287,8 @@ export function UpdateAllDialog({
   // restart the previews.
   const [members] = useState(forks);
   const [states, setStates] = useState<ReadonlyMap<string, MemberState>>(new Map());
+  // The origin version each preview found, which the row shows once the origin moved on.
+  const [targets, setTargets] = useState<ReadonlyMap<string, number>>(new Map());
   const [phase, setPhase] = useState<"preview" | "saving" | "done">("preview");
   /** Records one member's new state. */
   const mark = (taskId: string, state: MemberState) =>
@@ -301,6 +303,7 @@ export function UpdateAllDialog({
       for (const fork of members) {
         try {
           const plan = await fetchForkUpdatePlan(fork.taskId, controller.signal);
+          setTargets((current) => new Map(current).set(fork.taskId, plan.toVersion));
           const conflicts = plan.files.filter((file) => file.source === "conflict");
           mark(fork.taskId, {
             kind: "ready",
@@ -367,7 +370,7 @@ export function UpdateAllDialog({
               {fork.org}/{fork.name}
             </span>
             <span className="font-mono text-[11px] text-faint">
-              v{fork.fromVersion} → v{fork.toVersion}
+              v{fork.fromVersion} → v{targets.get(fork.taskId) ?? fork.toVersion}
             </span>
             <MemberStatus state={states.get(fork.taskId) ?? { kind: "checking" }} />
           </li>

@@ -659,6 +659,9 @@ function MemberTable({
   onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { capabilities } = useIdentity();
+  // As Update all: `repoint_members` moves members only on the owner's benchmark, so a behind
+  // row there updates from its menu, and everywhere else from the fork's inline Update.
+  const updateInMenu = editable && capabilities.canWrite && benchmark.ownerId === devUserId;
   const saved = members.map((member) => member.task.id);
   const byId = new Map(members.map((member) => [member.task.id, member]));
   // The member whose Fork opened the dialog; the dialog offers an existing or new benchmark.
@@ -942,7 +945,7 @@ function MemberTable({
               : undefined
           }
           rowProps={editable ? (row, part, expanded) => drag.rowProps(row.task.id, part, expanded) : undefined}
-          updateInRowMenu={editable}
+          updateInRowMenu={updateInMenu}
           leadingColumns={[
             {
               heading: "#",
@@ -1035,9 +1038,8 @@ function MemberTable({
                             disabled: index === order.length - 1,
                             onSelect: () => moveRow(task.id, order.length - 1),
                           },
-                          // As Update all: `repoint_members` moves members only on the owner's benchmark,
-                          // and a new version would leave an unsaved order holding the old id.
-                          ...(task.forkOrigin?.canUpdate && capabilities.canWrite && benchmark.ownerId === devUserId
+                          // A new version would leave an unsaved order holding the old id.
+                          ...(task.forkOrigin?.canUpdate && updateInMenu
                             ? [
                                 {
                                   label: dirty

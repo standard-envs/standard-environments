@@ -300,6 +300,21 @@ it("stops after the member in flight when the dialog closes", async () => {
   expect(update).toHaveBeenCalledTimes(1);
 });
 
+// Code review, #1841 slice 3: the list said v2 while the save sent the preview's newer version.
+it("shows the version the preview found once the origin moved past the behind list", async () => {
+  vi.spyOn(forkApi, "fetchForkUpdatePlan").mockResolvedValue(CLEAN(1, 3));
+  const update = vi.spyOn(forkApi, "updateFork").mockResolvedValue({ id: UPDATED, version: 2, state: "accepted" });
+  render(<UpdateAllDialog forks={BEHIND_FORKS.slice(0, 1)} onClose={vi.fn()} />, { wrapper: providers });
+
+  const dialog = screen.getByRole("dialog", { name: "Update all to latest version" });
+  expect(await within(dialog).findByText("v1 → v3")).toBeVisible();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Update all" }));
+
+  expect(await within(dialog).findByText("updated to v2")).toBeVisible();
+  expect(within(dialog).getByText("v1 → v3")).toBeVisible();
+  expect(update).toHaveBeenCalledWith(A, 3, []);
+});
+
 it("keeps an open dialog when a reread turns the update off, so a refusal's reason stays", async () => {
   vi.spyOn(forkApi, "fetchForkUpdatePlan").mockResolvedValue(PLAN);
   const client = new QueryClient();

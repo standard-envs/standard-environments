@@ -321,11 +321,12 @@ unticked. A task read without the field (the API before `run_readiness`) shows
 nothing extra. A fork's row whose read carries `fork_origin` with a `latest_version` shows a
 "behind origin vN → vM" chip beside its state chip (`ForkOriginChip`, the same chip the task page
 header shows; `okf/datasets/custom-benchmarks.md`, Where it shows). One Update control per row
-(#1841, third slice): where a row has a "…" menu, the action is that menu's "Update to latest
-version" and the page passes `updateInRowMenu` (a custom benchmark's Tasks tab while `editable`).
-Where a row has no menu (/tasks My tasks and Forks, a curated benchmark's rows, a custom benchmark
-the reader cannot edit) the inline "Update to vM" button stays beside the chip, outside the row
-link, when `fork_origin.can_update` is true. `task-set-table.test.tsx` and
+(#1841, third slice): on the Tasks tab of a custom benchmark the reader owns and may edit, the
+action is the row menu's "Update to latest version" and the page passes `updateInRowMenu`, the same
+condition that adds the item (`updateInMenu`: `editable`, `canWrite`, and the reader owns it).
+Everywhere else (/tasks My tasks and Forks, a curated benchmark's rows, a custom benchmark the
+reader cannot edit or edits through a share) the inline "Update to vM" button stays beside the
+chip, outside the row link, when `fork_origin.can_update` is true. `task-set-table.test.tsx` and
 `custom-benchmark-detail.update.test.tsx` cover both cases. The dataset page remembers every blocked task on the pages it has visited: it
 withholds "Select entire benchmark" from then on, ends an all-mode selection when
 a blocked task turns up, and keeps a blocked pick that is still ticked out of the
