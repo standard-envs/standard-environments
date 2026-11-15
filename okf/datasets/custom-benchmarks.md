@@ -524,7 +524,7 @@ publishes a stable group key. `costText` (`leaderboard.ts`, shared by the page r
 cents, four places under a cent, and two significant figures under a hundredth of a cent. A switch of
 Cost, Total tokens, Input tokens, Cached tokens and Output tokens (2026-11-15: the last three added), Cost picked first,
 moves the same chart to `tokens_per_round`, `input_tokens_per_round`, `cached_tokens_per_round` or
-`output_tokens_per_round`, one `MEASURES` row each; a 0 draws a zero-height bar printing "0", and a null leaves the group out. Score against cost puts one named dot per
+`output_tokens_per_round`, one `MEASURES` row each; a 0 draws a zero-height bar printing "0", and a null or a missing field (a part stored before #1925) leaves the group out. Score against cost puts one named dot per
 group at its `cost_per_round` and `mean_score`, with no whiskers, its cost axis from 0 and its score axis from a tenth below
 the lowest score to a tenth above the highest, rounded out to tenths within 0 to 1, as the app's card fits it. A
 `labelLayout` callback (`namePlacer`) puts each one-line name (`shortName`: the model, plus the harness when another group
