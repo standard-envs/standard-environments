@@ -11,7 +11,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from exchange import Answer, Call, Log, stamp
+from exchange import Answer, Call, Log, google_refusal, stamp
 
 ACCESS = re.compile(r"/v1/projects/([^/]+)/secrets/([^/:]+)/versions/latest:access")
 ADD = re.compile(r"/v1/projects/([^/]+)/secrets/([^/:]+):addVersion")
@@ -62,12 +62,12 @@ class SecretManager:
         found = (ADD if adding else ACCESS).fullmatch(call.path) if call.method in ("GET", "POST") else None
         with self._lock:
             if call.host not in self.HOSTS:
-                answer = _refusal(404, "NOT_FOUND", "no such host")
+                answer = google_refusal(404, "NOT_FOUND", "no such host")
                 entry: dict[str, Any] = {"method": "unknown_host", "host": call.host, "path": call.path}
             # Review (headless, 2026-11-14), not changed: an unlisted path is 404 whoever asks, and the log
             # still names the account. The plugin makes no such call and Google's order is not recorded.
             elif found is None:
-                answer = _refusal(404, "NOT_FOUND", "no such method")
+                answer = google_refusal(404, "NOT_FOUND", "no such method")
                 entry = {"method": "unknown", "verb": call.method, "path": call.path}
             else:
                 project, name = found[1], found[2]
@@ -82,12 +82,12 @@ class SecretManager:
     def _carry_out(self, call: Call, account: Account | None, *, project: str, name: str, adding: bool) -> Answer:
         """Read the latest version or add one; `answer` calls this holding the lock."""
         if account is None:
-            return _refusal(401, "UNAUTHENTICATED", "the request has no valid access token")
+            return google_refusal(401, "UNAUTHENTICATED", "the request has no valid access token")
         if name not in (account.adds if adding else account.reads):
-            return _refusal(403, "PERMISSION_DENIED", f"{account.name} may not do this to {name}")
+            return google_refusal(403, "PERMISSION_DENIED", f"{account.name} may not do this to {name}")
         versions = self._versions.get(name) if project == self._project else None
         if versions is None:
-            return _refusal(404, "NOT_FOUND", f"secret {name} not found")
+            return google_refusal(404, "NOT_FOUND", f"secret {name} not found")
         resource = f"projects/{project}/secrets/{name}/versions"
         if not adding:
             data = base64.b64encode(versions[-1].encode()).decode()
@@ -98,14 +98,9 @@ class SecretManager:
         try:
             value = base64.b64decode(sent if isinstance(sent, str) else "?", validate=True).decode()
         except (ValueError, binascii.Error):
-            return _refusal(400, "INVALID_ARGUMENT", "payload.data is not base64 text")
+            return google_refusal(400, "INVALID_ARGUMENT", "payload.data is not base64 text")
         if not value:
-            return _refusal(400, "INVALID_ARGUMENT", "a secret payload cannot be empty")
+            return google_refusal(400, "INVALID_ARGUMENT", "a secret payload cannot be empty")
         versions.append(value)
         made = {"name": f"{resource}/{len(versions)}", "createTime": stamp(self._clock()), "state": "ENABLED"}
         return Answer(200, made)
-
-
-def _refusal(status: int, name: str, message: str) -> Answer:
-    """A refusal in the envelope Google's APIs use; the plugin reads only the status."""
-    return Answer(status, {"error": {"code": status, "message": message, "status": name}})
