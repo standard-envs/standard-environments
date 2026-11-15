@@ -115,8 +115,8 @@ def _ask_on(table: str, columns: Sequence[str]) -> None:
 
 
 def upgrade() -> None:
-    """Widen the `job_submissions` ask, and install each added table's insert, delete
-    and column-update asks."""
+    """Widen the `job_submissions` ask, install each added table's insert, delete and
+    column-update asks, and ask for the groups their rows already feed."""
     for table, widened in ASK_COLUMNS.items():
         _ask_on(table, widened)
     for table, groups, columns in ASK_TABLES:
@@ -138,6 +138,17 @@ def upgrade() -> None:
             f"""CREATE TRIGGER run_group_ask_update AFTER UPDATE ON {table}
                 FOR EACH ROW WHEN (({old}) IS DISTINCT FROM ({new}))
                 EXECUTE FUNCTION run_group_ask_update_{table}()"""
+        )
+        # Writes before this revision asked nothing: ask as the update ask would have
+        # when a row's read columns were set, after the triggers so no write slips by.
+        unset = ", ".join("NULL" for _column in columns)
+        op.execute(
+            f"""INSERT INTO run_group_summary_asks (group_id)
+                SELECT DISTINCT asked.group_id FROM {table} AS r
+                CROSS JOIN LATERAL ({groups}) AS asked(group_id)
+                WHERE asked.group_id IS NOT NULL
+                AND ({", ".join(f"r.{column}" for column in columns)})
+                    IS DISTINCT FROM ({unset})"""
         )
 
 
