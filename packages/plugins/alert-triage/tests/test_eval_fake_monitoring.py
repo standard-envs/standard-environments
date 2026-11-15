@@ -163,6 +163,8 @@ def test_each_recorded_value_type_reaches_the_plugin_typed(wired):
         {"filter": f'metric.type : "{WAL}"'},
         {"filter": f'metric.type = "{WAL}" OR resource.type = "x"'},
         {"filter": f'metric.type = "{WAL}" AND'},
+        {"filter": f'metric.type = "{WAL}"resource.type = "cloudsql_database"'},
+        {"filter": f'metric.type = "{WAL}"AND resource.type = "cloudsql_database"'},
         {"filter": f'metric.type = "{WAL}" AND project = "p"'},
         {"filter": ""},
         {"interval.endTime": "yesterday"},
@@ -191,6 +193,8 @@ def test_a_series_request_with_no_start_reads_the_point_at_its_end(wired):
 
     assert [series["points"] for series in answer.body["timeSeries"]] == [[point]]
     assert (between.status, between.body) == (200, {})
+    both = {**asked, "interval.startTime": asked["interval.endTime"]}
+    assert wired.get("timeSeries", both).body == {}
 
 
 @pytest.mark.parametrize("field", ["alerts", "series"])

@@ -9,7 +9,7 @@
 - `src/graph/alert_triage/triage_run.py:93` (builds the client with the real host and no override)
 - `src/graph/skills/gcp-alert/SKILL.md:8-17` (tells the agent when to call each tool)
 
-The bearer token is minted before the run in `src/step/reader_token.py:21-27` and handed to triage in a run file. The fake only needs to accept any bearer value.
+The bearer token is minted before the run in `src/step/reader_token.py:21-27` and handed to triage in a run file. The fake takes a token the world's check accepts (see "What the fake answers").
 
 ## Calls the plugin makes
 
@@ -39,7 +39,7 @@ Evidence file: `gcp_alerts` merges every alert it lists into `evidence/gcp-alert
 - A token is checked by a function the world passes in (the sign-in fake's `allows` with `monitoring.read`). Without one the call is 401. Another project is 403; a write, another path or another host is a logged 404.
 - Alerts: no `filter` lists every alert; `open_time >= "<whole seconds>Z"` lists those opened at or after it. Any other filter, a fractional second or an impossible date included, is the 400 the real API gave on 2026-11-05. Alerts go out newest first with `totalSize`; a window with none is `{}`, as recorded.
 - Time series: the filter is terms joined by `AND` or a space, each `metric.type`, `resource.type`, `metric.labels.<key>` or `resource.labels.<key>` (`label` is read as `labels`), then `=` or `!=`, then a quoted value. It must hold exactly one `metric.type =`. Anything else (`:`, `OR`, a function such as `starts_with`) is 400.
-- The interval needs an `interval.endTime` with a zone; both times are RFC 3339 and nothing looser. A series keeps its points with `start < endTime <= end` and is left out when none remain; with no `interval.startTime` the interval is the one moment `endTime`, and only a point ending then is kept. No answer carries the recorded top-level `unit`, which the plugin does not read.
+- The interval needs an `interval.endTime` with a zone; both times are RFC 3339 and nothing looser. A series keeps its points with `start < endTime <= end` and is left out when none remain; with no `interval.startTime` the interval is the one moment `endTime`, and only a point ending then is kept; a start sent equal to the end is an empty window. No answer carries the recorded top-level `unit`, which the plugin does not read.
 - The log names each request's filter, window and how many entries it returned, and never a token.
 - Not recorded, so the fake's own reading: the 401, 403 and 404 bodies, the order of alerts, every 400 for a time series request, and which filters the real API takes beyond these.
 
