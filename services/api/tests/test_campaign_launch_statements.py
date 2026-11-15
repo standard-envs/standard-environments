@@ -49,8 +49,8 @@ async def _counted(client, session, url: str, body: dict) -> tuple[dict, int]:
 async def test_a_start_runs_no_statement_per_pledged_task(
     client, session, users, fake_catalogs, drain_starter
 ) -> None:
-    """2026-11-14: two production starts ran 2,396 and 2,399 statements and took 72
-    and 78 s, because each pledged task's job, credential and env rows went in alone."""
+    """A start inserts its pledged tasks' job, credential and env rows together, so
+    eight tasks run the statements two do."""
     dataset_id, run = await _bench(client, session, fake_catalogs, count=8)
     run = {**run, "env": OWN_JUDGE}
 
@@ -80,8 +80,8 @@ async def test_a_start_runs_no_statement_per_pledged_task(
 async def test_a_join_runs_no_statement_per_pledged_task(
     client, session, users, fake_catalogs, drain_starter
 ) -> None:
-    """2026-11-13 to 14: production joins ran 343 to 991 statements, up to 47 s each,
-    one job's rows at a time."""
+    """A join inserts its claimed tasks' rows together, so eight tasks run the
+    statements two do."""
     dataset_id, run = await _bench(client, session, fake_catalogs, count=12)
     run = {**run, "env": OWN_JUDGE}
     started, _ = await _counted(
