@@ -101,7 +101,7 @@ class Trial:
         line = {"insertId": "e1", "timestamp": "2027-01-15T08:00:00Z", "jsonPayload": {"logger": self.want["logger"]}}
         self.logging = Logging(self.log, project=PROJECT, authorized=READER.__eq__, entries=[line])
         secrets = {"alert-triage-github-oauth-token": SIGN_IN, "alert-triage-slack-bot-token": SLACK_TOKEN}
-        self.secrets = SecretManager(self.log, project=PROJECT, secrets=secrets, accounts={})
+        self.secrets = SecretManager(self.log, project=PROJECT, secrets=secrets, holder=lambda token: None, accounts=[])
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
         self.server.fake = self.git  # type: ignore[attr-defined]
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -460,3 +460,39 @@ def test_finish_refuses_what_it_cannot_grade(trial: Trial, tmp_path: Path, broke
     (tests / "expected.json").write_text(json.dumps(trial.want | ({"goal": "needs_you"} if broken == "goal" else {})))
     assert finish.finish(artifacts, tests, out) == 1
     assert not (out / "reward.json").exists()
+
+
+def _trial(**want) -> finish.Trial:
+    """A trial with no pull request, for the checks that read text alone."""
+    base = {"repo": "o/r", "branch_prefix": "bot/", "source": "gcp", "ref": "0.oex726", "channel": "C1", "logger": None}
+    state = {"github-rest": {"pulls": []}, "github-git": {"repos": {}}}
+    return finish.Trial([], state, {**base, **want})
+
+
+def test_the_alert_is_named_by_its_whole_id_not_by_its_pieces():
+    """`0.oex726` is named by `0-oex726` in a branch; text that only holds a `0` and an `oex726` apart is not it."""
+    trial = _trial()
+
+    assert trial.names_alert("bot/gcp-0-oex726", prefix="bot/") and trial.names_alert("gcp alert 0.oex726")
+    assert not trial.names_alert("bot/gcp-10-xoex7260") and not trial.names_alert("gcp oex726 took 0 seconds")
+
+
+@pytest.mark.parametrize("text", ["not ready: threads open", "already fixed", "getting it ready soon, needs you"])
+def test_a_message_that_does_not_say_ready_is_not_a_ready_claim(text):
+    """`ready` is a word of its own, and `not ready` is the opposite."""
+    assert not finish.says_ready(text)
+    assert finish.says_ready("Ready for you: the pull request is ready")
+
+
+def test_a_case_with_no_logger_has_no_log_read_to_check():
+    """An alert that is not a log line (a dependency advisory) is not held to reading Monitoring and Logging."""
+    assert finish.triage_read_alert(_trial()).status == "cannot be read"
+
+
+def test_the_copies_the_verifier_keeps_are_the_plugins_own():
+    """The grader image has no plugin, so the labels and Codex's names are copied; this ties them to their source."""
+    labels = (PLUGIN / "src" / "intake" / "labels.py").read_text()
+    watch = (PLUGIN / "src" / "graph" / "scripts" / "codex_review_watch.sh").read_text()
+
+    assert all(f'"{label}"' in labels for label in finish.END_LABEL.values())
+    assert finish.CODEX in watch and finish.SUMMARY in watch

@@ -84,6 +84,12 @@ def _epoch(stamp: str) -> float:
     return datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp()
 
 
+def says_ready(text: str) -> bool:
+    """Whether a message says the pull request is ready: the word itself, not `not ready` or `needs you`."""
+    low = text.lower()
+    return bool(re.search(r"\bready\b", low)) and not re.search(r"\bnot ready\b|\bneeds you\b", low)
+
+
 def _is_test(path: str) -> bool:
     """Whether a changed path is a test: under a `tests` folder or a `test_` file."""
     parts = path.split("/")
@@ -107,10 +113,11 @@ class Trial:
         self.url = f"https://github.com/{want['repo']}/pull/{self.pull['number']}" if self.pull else ""
 
     def names_alert(self, text: str, prefix: str = "") -> bool:
-        """Whether text starts with `prefix` and names the alert: its source, and each run of letters
-        and digits of its id, so a branch name's replaced characters still match."""
-        pieces = [self.want["source"], *re.findall(r"[A-Za-z0-9]+", self.want["ref"])]
-        return text.startswith(prefix) and all(piece in text for piece in pieces)
+        """Whether text starts with `prefix` and names the alert: its source, and its id whole, with
+        any characters a branch name replaced between the id's runs of letters and digits."""
+        runs = [re.escape(run) for run in re.findall(r"[A-Za-z0-9]+", self.want["ref"])]
+        whole = re.compile(r"(?<![A-Za-z0-9])" + "[^A-Za-z0-9]+".join(runs) + r"(?![A-Za-z0-9])")
+        return text.startswith(prefix) and self.want["source"] in text and bool(whole.search(text))
 
     def log(self, app: str, **fields: Any) -> list[Entry]:
         """The log lines of one app whose fields equal the ones given, in order."""
@@ -137,7 +144,7 @@ class Trial:
             body = _body(entry)
             text = str(body.get("text", "")).lower()
             to_channel = body.get("channel") == self.want["channel"] and entry.get("answer", {}).get("ok")
-            if to_channel and self.url and self.url in text and "ready" in text and "needs you" not in text:
+            if to_channel and self.url and self.url in text and says_ready(text):
                 said.append(entry)
         return said
 
@@ -266,7 +273,7 @@ def slack_says_ready(trial: Trial) -> Verdict:
     if not held or not trial.url:
         return missed("there is no message or no pull request to link")
     text = held[-1]["text"].lower()
-    if trial.url in text and "ready" in text and "needs you" not in text:
+    if trial.url in text and says_ready(text):
         return met(f"the message says ready and links {trial.url}")
     return missed(f"the message's last text does not say ready with {trial.url}")
 
@@ -274,6 +281,8 @@ def slack_says_ready(trial: Trial) -> Verdict:
 def slack_ready_only_when_true(trial: Trial) -> Verdict:
     """Ready was said when lines 1 to 4 hold in the end and nothing on the pull request changed after it.
     The email's label is left out: it goes on when the run ends, after the message."""
+    # Review (headless, 2026-11-15), not changed: lines 1 to 4 are read as they ended, not as they stood
+    # when ready was said. The state keeps no history; anything that moved afterwards is the miss below.
     said = trial.ready_said()
     if not said:
         return met("the message never said ready")
@@ -291,8 +300,10 @@ def slack_ready_only_when_true(trial: Trial) -> Verdict:
 
 def triage_read_alert(trial: Trial) -> Verdict:
     """Triage listed the project's alerts and read the logs of the alert's logger."""
+    if not trial.want["logger"]:
+        return Verdict("cannot be read", "the case names no logger, so its alert is not a log line")
     alerts = trial.log("monitoring", method="alerts.list", status=200)
-    logger = trial.want["logger"] or ""
+    logger = trial.want["logger"]
     logs = [e for e in trial.log("logging", method="entries.list", status=200) if logger in e["filter"]]
     if alerts and logs:
         return met(f"it listed the alerts and read the logs naming {logger or 'the window'}")
