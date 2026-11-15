@@ -1029,7 +1029,8 @@ owes a pass (`ask_owed_rebuilds`, `marked_owners(owed=True)`): one holding a boa
 with a dirty `LeaderboardModelSettings` row and no mark (a setup a build has not yet cleared), so a lost start is retried whether
 or not anyone is viewing the board; before it, only a reader's REST read or Zero re-check retried one. The start is `AnalyzeBoardRebuildWorkflow` on the control queue, id
 `analyze-rebuild-{kind}-{owner}` with `USE_EXISTING` and an `ask` signal, so any number of asks
-share one run. The first ask runs at once. After each pass the run stays open for `REBUILD_GAP`
+share one run. Each ask is one history event and adds no pass, so the run continues as new when Temporal
+suggests it or after 100 passes, and the next run opens with the pass an ask pending then owes. The first ask runs at once. After each pass the run stays open for `REBUILD_GAP`
 (30 s), so the asks of a run's job ends share the next pass, and a mark or an ask that arrived
 by then runs it. A job whose commit leaves its run with nothing going says so (`runs_ended`),
 and that ask ends the gap at once; a job in no run never skips it. The read takes the
