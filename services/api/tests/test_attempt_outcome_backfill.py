@@ -1101,8 +1101,9 @@ async def test_the_outcome_backfill_command_restores_rescored_trials_criteria(
     monkeypatch.setattr(cli, "session_scope", session_scope)
     monkeypatch.setattr(cli, "backfill_attempt_outcomes", backfill)
     monkeypatch.setattr(cli, "backfill_verifier_details", details)
-    monkeypatch.setattr(cli, "_admin_trial_resolver", lambda _name: object())
+    monkeypatch.setattr(cli, "_admin_trial_resolver", lambda _name, **_kw: object())
     monkeypatch.setattr(cli, "build_object_storage", lambda _settings: None)
+    monkeypatch.setattr(cli, "build_secret_store", lambda _settings: None)
 
     for dry_run in (True, False):
         args = Namespace(
@@ -2073,3 +2074,148 @@ async def test_timeout_repair_leaves_a_trial_whose_step_failed(session, users):
     assert report.repaired_job_ids == []
     submission = await session.get(JobSubmission, job_id)
     assert submission.status == RunStatus.FAILED
+
+
+async def test_the_admin_resolver_hands_the_resolve_the_secret_store_it_was_given(
+    monkeypatch,
+) -> None:
+    """Review (PR 1899): a resolve masks by a run's exact credentials only when it is
+    given a secret store, so the resolver must pass the one it was built with."""
+    import contextlib
+    from types import SimpleNamespace
+
+    from ge_api import cli
+
+    seen: dict[str, object] = {}
+
+    @contextlib.asynccontextmanager
+    async def session_scope():
+        """No database."""
+        yield object()
+
+    async def resolve_trial_artifacts(_session, _principal, _trial_id, **kwargs):
+        """Record the keyword arguments the resolver hands the resolve."""
+        seen.update(kwargs)
+
+    monkeypatch.setattr(cli, "session_scope", session_scope)
+    monkeypatch.setattr(cli, "get_settings", lambda: SimpleNamespace(bundle_root=None))
+    monkeypatch.setattr(cli, "build_object_storage", lambda _settings: "storage")
+    monkeypatch.setattr(
+        cli, "build_private_evidence_storage", lambda *_args: "original"
+    )
+    monkeypatch.setattr(cli, "lane_output_storage_for", lambda *_args: "lanes")
+    monkeypatch.setattr(cli, "resolve_trial_artifacts", resolve_trial_artifacts)
+    store = object()
+
+    await cli._admin_trial_resolver("one-off", secrets=store)(uuid4())
+
+    assert seen["secrets"] is store
+
+
+async def test_the_verifier_details_command_resolves_with_a_secret_store(
+    monkeypatch,
+) -> None:
+    """Review (PR 1899): its criteria text is stored and served to users, so the
+    command builds its resolver with the secret store and not the shape-only default."""
+    import contextlib
+    from argparse import Namespace
+    from types import SimpleNamespace
+
+    from ge_api import cli
+    from ge_api.services.verifier_details_backfill import (
+        VerifierDetailsBackfillReport,
+    )
+
+    store = object()
+    built: dict[str, object] = {}
+    seen: dict[str, object] = {}
+
+    @contextlib.asynccontextmanager
+    async def session_scope():
+        """No database."""
+        yield object()
+
+    def resolver(_user_id, **kwargs):
+        """Record how the command builds its resolver."""
+        built.update(kwargs)
+        return "resolver"
+
+    async def details(_session, resolve, **_kwargs):
+        """Record the resolver the command handed the backfill."""
+        seen["resolve"] = resolve
+        return VerifierDetailsBackfillReport()
+
+    monkeypatch.setattr(cli, "session_scope", session_scope)
+    monkeypatch.setattr(cli, "get_settings", lambda: SimpleNamespace(bundle_root=None))
+    monkeypatch.setattr(cli, "build_object_storage", lambda _settings: None)
+    monkeypatch.setattr(cli, "build_secret_store", lambda _settings: store)
+    monkeypatch.setattr(cli, "_admin_trial_resolver", resolver)
+    monkeypatch.setattr(cli, "backfill_verifier_details", details)
+    args = Namespace(limit=None, job_id=None, after=None, dry_run=True)
+
+    assert await cli._run_verifier_details_backfill(args) == 0
+
+    assert built == {"secrets": store}
+    assert seen["resolve"] == "resolver"
+
+
+async def test_the_criteria_pass_never_reuses_the_score_reason_resolver(
+    monkeypatch,
+) -> None:
+    """Review (PR 1899): with score reasons asked for, that shape-only resolver must
+    not also read the criteria text it stores; the criteria pass builds its own."""
+    import contextlib
+    from argparse import Namespace
+    from types import SimpleNamespace
+
+    from ge_api import cli
+    from ge_api.services.attempt_outcome_backfill import (
+        AttemptOutcomeBackfillReport,
+    )
+    from ge_api.services.verifier_details_backfill import (
+        VerifierDetailsBackfillReport,
+    )
+
+    store = object()
+    seen: dict[str, object] = {}
+
+    @contextlib.asynccontextmanager
+    async def session_scope():
+        """No database."""
+        yield object()
+
+    def resolver(_user_id, *, secrets=None):
+        """A resolver that names the store it was built with."""
+        return ("resolver", secrets)
+
+    async def backfill(_session, *, resolve, **_kwargs):
+        """Record the score-reason resolver; one attempt was rescored."""
+        seen["score_reasons"] = resolve
+        return AttemptOutcomeBackfillReport(rescored_agent_exit_trial_ids=[uuid4()])
+
+    async def details(_session, resolve, **_kwargs):
+        """Record the resolver the criteria pass was handed."""
+        seen["criteria"] = resolve
+        return VerifierDetailsBackfillReport()
+
+    monkeypatch.setattr(cli, "session_scope", session_scope)
+    monkeypatch.setattr(cli, "get_settings", lambda: SimpleNamespace(bundle_root=None))
+    monkeypatch.setattr(cli, "build_object_storage", lambda _settings: None)
+    monkeypatch.setattr(cli, "build_secret_store", lambda _settings: store)
+    monkeypatch.setattr(cli, "_admin_trial_resolver", resolver)
+    monkeypatch.setattr(cli, "backfill_attempt_outcomes", backfill)
+    monkeypatch.setattr(cli, "backfill_verifier_details", details)
+    args = Namespace(
+        limit=None,
+        job_id=None,
+        dry_run=False,
+        after=None,
+        include_score_reasons=True,
+        include_graded_timeouts=False,
+        include_grader_refusals=False,
+    )
+
+    assert await cli._run_attempt_outcome_backfill(args) == 0
+
+    assert seen["score_reasons"] == ("resolver", None)
+    assert seen["criteria"] == ("resolver", store)

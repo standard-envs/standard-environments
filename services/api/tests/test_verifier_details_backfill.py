@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -20,15 +21,21 @@ from ge_api.db.tables import (
 )
 from ge_api.services import verifier_details_backfill as backfill_module
 from ge_api.services.run_outputs import JobOutputReference, StoredTree
-from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
+from ge_api.services.trial_artifacts import (
+    ResolvedTrialArtifacts,
+    RunCredentialsUnmaskable,
+)
 from ge_api.services.verifier_details_backfill import backfill_verifier_details
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
 from ge_core.models.market import CredentialSource
 from ge_core.ports.runner import RunStatus
+from ge_core.scrubber import Scrubber
 
 VERIFIER = "ver_76649e1997c84be4859591a617c9627d"
 BUNDLE = "sha256-" + "c" * 64
+#: A provider key with no prefix that any credential shape pattern matches.
+OPAQUE_KEY = "opaque-provider-key-0123456789abcdef"
 
 
 def _write_tree(root: Path, job_id: UUID) -> Path:
@@ -1184,3 +1191,64 @@ async def test_a_dry_run_prints_what_the_applied_run_then_does(
         sa.select(JobSubmission.status).where(JobSubmission.job_id == job_id)
     )
     assert status == RunStatus.FAILED
+
+
+def _opaque_rationale(tmp_path: Path, trial: Trial) -> None:
+    """Make the judge's written rationale quote a key no credential shape matches."""
+    details = (
+        tmp_path / "jobs" / str(trial.job_id) / "widget__abc1234" / "verifier"
+    ) / "grade_details.json"
+    document = json.loads(details.read_text())
+    values = document["verifier_results"][0]["verifier_result_values"]
+    values["grade_rationale"] = f"The answer repeats {OPAQUE_KEY} from the log."
+    details.write_text(json.dumps(document))
+
+
+@pytest.mark.parametrize("stored", [False, True])
+async def test_the_runs_exact_scrubber_masks_the_text_the_backfill_stores(
+    session, users, tmp_path, attested, stored
+) -> None:
+    """Review (PR 1899): a key with no known shape was stored as written, because the
+    backfill masked by shape only; the resolved run's own scrubber now masks it."""
+    trial = await _stored_trial(session)
+    resolve = _resolver(tmp_path, trial, stored=stored)
+    _opaque_rationale(tmp_path, trial)
+
+    async def exact(trial_id: UUID) -> ResolvedTrialArtifacts | None:
+        """The resolve a secret store gives: the run's exact credential scrubber."""
+        resolved = await resolve(trial_id)
+        assert resolved is not None
+        return dataclasses.replace(resolved, scrubber=Scrubber([OPAQUE_KEY]))
+
+    report = await backfill_verifier_details(
+        session, exact, task_bundle_root=tmp_path / "bundles", job_id=trial.job_id
+    )
+
+    assert report.backfilled_trial_ids == [trial.trial_id]
+    [row] = await _criteria(session, trial)
+    assert row.reasoning is not None
+    assert OPAQUE_KEY not in row.reasoning
+    assert "[redacted:" in row.reasoning
+
+
+async def test_a_run_whose_credentials_cannot_be_masked_stores_nothing(
+    session, users, tmp_path, attested
+) -> None:
+    """Fail closed: the resolve that cannot build the exact scrubber raises, and the
+    trial is reported failed with no criteria stored, as any unreadable trial is."""
+    trial = await _stored_trial(session)
+
+    async def unmaskable(trial_id: UUID) -> ResolvedTrialArtifacts | None:
+        """What `resolve_trial_artifacts` does when a run's keys cannot be masked."""
+        raise RunCredentialsUnmaskable("files withheld: credentials cannot be masked")
+
+    report = await backfill_verifier_details(
+        session,
+        unmaskable,
+        task_bundle_root=tmp_path / "bundles",
+        job_id=trial.job_id,
+    )
+
+    assert report.failed_trial_ids == [trial.trial_id]
+    assert report.backfilled_trial_ids == [] and report.skipped_trial_ids == []
+    assert await _criteria(session, trial) == []

@@ -43,7 +43,6 @@ from ge_core.harbor.verifier_details import (
 )
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.storage import ObjectStorage
-from ge_core.scrubber import scrub as shape_scrub
 from ge_core.task_tree import TaskPath, load_manifest_tree
 
 logger = logging.getLogger(__name__)
@@ -176,9 +175,9 @@ async def _attested_details(
     *,
     task_bundle_root: Path | None,
     task_storage: ObjectStorage | None = None,
-) -> dict[str, object] | None:
-    """A trial's grader details from its retained tree while that tree still attests;
-    None for a protected run, an unattested one, or no readable tree."""
+) -> tuple[dict[str, object] | None, Callable[[str], str]] | None:
+    """A trial's grader details from its retained tree while it still attests, beside
+    its run's scrubber; None for a protected or unattested run or no readable tree."""
     regrade = await _readable_regrade(session, trial)
     if regrade is None:
         return None
@@ -194,8 +193,9 @@ async def _attested_details(
         return None
     still_attested = retained_evidence_validator(trial, job, resolved, regrade=regrade)
     try:
+        details: dict[str, object] | None = None
         if resolved.tree is None:
-            return await asyncio.to_thread(
+            details = await asyncio.to_thread(
                 _retained_details,
                 resolved,
                 task_bundle_root,
@@ -203,11 +203,11 @@ async def _attested_details(
                 task_trees,
                 task_tree,
             )
-        if still_attested():
-            return await _stored_details(
+        elif still_attested():
+            details = await _stored_details(
                 resolved, task_bundle_root, task_trees, task_tree
             )
-        return None
+        return details, resolved.scrubber
     finally:
         await resolved.aclose()
 
@@ -222,16 +222,17 @@ async def _backfill_one(
     task_storage: ObjectStorage | None = None,
 ) -> bool:
     """Store one trial's criteria; False when it holds nothing storable."""
-    details = await _attested_details(
+    attested = await _attested_details(
         session,
         resolve,
         trial,
         task_bundle_root=task_bundle_root,
         task_storage=task_storage,
     )
-    rows = await storable_criterion_rows(
-        session, trial.trial_id, details, scrub=shape_scrub
-    )
+    if attested is None:
+        return False
+    details, scrub = attested
+    rows = await storable_criterion_rows(session, trial.trial_id, details, scrub=scrub)
     existing = {
         (row.dimension, row.criterion_id): row
         for row in await session.scalars(
@@ -441,7 +442,7 @@ async def backfill_grader_refusals(
                 trial is not None
                 and await _readable_regrade(session, trial) is not None
             )
-            details = (
+            attested = (
                 await _attested_details(
                     session,
                     resolve,
@@ -452,6 +453,7 @@ async def backfill_grader_refusals(
                 if trial is not None and readable
                 else None
             )
+            details = attested[0] if attested is not None else None
             failure = classify_grader_refusal(details)
             if readable and details is None:
                 # Review (PR 1846): unread files may hide a refusal, so the trial is

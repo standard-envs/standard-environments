@@ -302,7 +302,7 @@ from ge_core.ports.identity import IdentityProvider, Principal, Role
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.model_gateway import ModelTarget
 from ge_core.ports.runner import RunStatus
-from ge_core.ports.secrets import EnumerableSecretStore
+from ge_core.ports.secrets import EnumerableSecretStore, SecretStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.task_taxonomy import (
     TAXONOMY_CLASSIFIER_VERSION,
@@ -4270,7 +4270,9 @@ async def _run_restore_layered(args: argparse.Namespace) -> int:
     return 1 if report.failures else 0
 
 
-def _admin_trial_resolver(user_id: str) -> Resolve:
+def _admin_trial_resolver(
+    user_id: str, *, secrets: SecretStore | None = None
+) -> Resolve:
     """Read trials' artifacts as an admin with every store the API serves them from,
     each in its own session: resolving closes it before object I/O."""
     settings = get_settings()
@@ -4279,7 +4281,8 @@ def _admin_trial_resolver(user_id: str) -> Resolve:
     lane_outputs = lane_output_storage_for(settings, storage)
 
     async def resolve(trial_id: UUID) -> ResolvedTrialArtifacts | None:
-        """The trial's artifacts, as an admin backfill sees them."""
+        """The trial's artifacts, as an admin backfill sees them; with *secrets*, masked
+        by the run's exact credentials or refused when they cannot be built."""
         async with session_scope() as session:
             return await resolve_trial_artifacts(
                 session,
@@ -4288,7 +4291,7 @@ def _admin_trial_resolver(user_id: str) -> Resolve:
                 storage=storage,
                 original_storage=original,
                 lane_output_storage=lane_outputs,
-                secrets=None,
+                secrets=secrets,
             )
 
     return resolve
@@ -4299,7 +4302,9 @@ async def _run_verifier_details_backfill(args: argparse.Namespace) -> int:
     if args.limit is not None and args.limit <= 0:
         print("error: --limit must be positive", file=sys.stderr)
         return 2
-    resolve = _admin_trial_resolver("verifier-details-backfill")
+    resolve = _admin_trial_resolver(
+        "verifier-details-backfill", secrets=build_secret_store(get_settings())
+    )
     async with session_scope() as session:
         report = await backfill_verifier_details(
             session,
@@ -4601,7 +4606,9 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
     async with session_scope() as session:
         criteria = await backfill_verifier_details(
             session,
-            resolve or _admin_trial_resolver("attempt-outcome-backfill"),
+            _admin_trial_resolver(
+                "attempt-outcome-backfill", secrets=build_secret_store(get_settings())
+            ),
             task_bundle_root=get_settings().bundle_root,
             task_storage=build_object_storage(get_settings()),
             trial_ids=rescored,
