@@ -1033,8 +1033,10 @@ button (`components/fork-update.tsx`) sits beside the chip in the task page head
 `TaskSetTable` row, outside the row link. It fetches the preview when its dialog opens, fetches it
 again after a refused save (keeping only kept conflicts the new preview still offers, and refreshing
 the page's chip and the benchmark rows, as a save does), and closes and opens the new version's task page
-after the save. A refusal stays shown above the list, even when the reread plan fails to load. The
-dialog renders on
+after the save. Close and Escape cannot dismiss it while the save is pending, so success still
+opens the new version; both work again after a refusal. Each Keep my copy checkbox names its file
+path for assistive technology. A refusal stays shown above the list, even when the reread plan
+fails to load. The dialog renders on
 `document.body`: inside the task page header, whose backdrop blur contains fixed children, its
 overlay took the header's size and covered "Keep my copy".
 

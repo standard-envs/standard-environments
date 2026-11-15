@@ -385,7 +385,7 @@ async def _require_saved_draft(
     session: AsyncSession, fork: Task, *, lock: bool
 ) -> TaskDraft | None:
     """The fork's draft, refused while it holds edits no version has, since a draft of a
-    superseded version never saves. Provisional until the principal confirms."""
+    superseded version never saves."""
     query = sa.select(TaskDraft).where(TaskDraft.base_task_id == fork.task_id)
     draft = await session.scalar(query.with_for_update() if lock else query)
     if draft is None:
@@ -449,10 +449,8 @@ async def _prepare(
             chosen.setdefault(
                 parent.as_posix(), LayerEntry(parent.as_posix(), directory=True)
             )
-    # Review finding shown invalid: derive_bundle raises ValueError only when the
-    # task.toml override it writes is a directory, and every version merged here is a
-    # stored task whose task.toml parsed as a file, so the error cannot arise and is
-    # not mapped.
+    # derive_bundle rejects a directory task.toml override, but these stored tasks
+    # have already parsed task.toml as a file, so that ValueError cannot arise here.
     try:
         stored, _ = await derive_bundle(
             storage, chosen.values(), {TASK_TOML: plan.origin_toml} if rename else {}

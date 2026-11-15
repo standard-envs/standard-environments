@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from ge_api.custom_benchmark_limits import FORK_BATCH_LIMIT
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     CustomBenchmark,
     CustomBenchmarkTask,
@@ -517,9 +518,11 @@ class BuilderTools:
                     line.version <= Task.version,
                 ),
             )
-            .where(Task.task_id.in_(list(task_ids)))
+            .where(Task.task_id == sa.any_(uuid_array(task_ids)))
             .group_by(Task.task_id, Task.version)
             .having(
+                # Missing versions cannot prove the line was never edited; count all
+                # versions so incomplete history stays ineligible.
                 sa.func.count(sa.distinct(line.forked_from_digest)) == Task.version,
                 sa.func.count(line.source_draft_revision_id) == 0,
             )

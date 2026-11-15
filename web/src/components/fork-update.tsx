@@ -145,7 +145,7 @@ function ForkUpdateDialog({ taskId, onClose }: { taskId: string; onClose: () => 
         trapTab(event, dialogRef.current);
         if (event.key === "Escape") {
           event.stopPropagation();
-          onClose();
+          if (!apply.isPending) onClose();
         }
       }}
     >
@@ -159,7 +159,7 @@ function ForkUpdateDialog({ taskId, onClose }: { taskId: string; onClose: () => 
             {plan ? `Update from origin v${plan.fromVersion} to v${plan.toVersion}` : "Update fork"}
           </h2>
           <div className="flex-1" />
-          <Button onClick={onClose}>Close</Button>
+          <Button disabled={apply.isPending} onClick={onClose}>Close</Button>
         </div>
 
         {state.kind === "loading" ? (
@@ -189,6 +189,7 @@ function ForkUpdateDialog({ taskId, onClose }: { taskId: string; onClose: () => 
                     <label className="flex items-center gap-1.5">
                       <input
                         type="checkbox"
+                        aria-label={`Keep my copy of ${file.path}`}
                         checked={keep.has(file.path)}
                         disabled={apply.isPending}
                         onChange={(event) => {
