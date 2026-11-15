@@ -3891,11 +3891,16 @@ def _from_settled(
 
 def _fit_to(shape: str, derived: str) -> str | None:
     """The smallest type of *shape*'s family holding the *derived* type, up or down;
-    a family with no sizing row keeps *shape* when it has the vCPUs."""
+    a family with no sizing row keeps *shape* only when it holds vCPUs and memory."""
+    # `machine_shape` reads custom and c2 memory; `type_memory_mib` reads it as 0.
+    need = machine_shape(derived)
+    cpus, mib = (need.vcpus, need.memory_mib) if need else (machine_vcpus(derived), 0)
     # Highcpu types are not sizing steps, so a shape equal to the sized type is kept.
     if sizes(shape) and shape != derived:
-        return sized_like(shape, machine_vcpus(derived), type_memory_mib(derived))
-    return shape if machine_vcpus(shape) >= machine_vcpus(derived) else None
+        return sized_like(shape, cpus, mib)
+    held = machine_shape(shape)
+    holds = held is not None and held.vcpus >= cpus and held.memory_mib >= mib
+    return shape if holds else None
 
 
 class _SizedSiblingObserver:

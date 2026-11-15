@@ -377,7 +377,9 @@ async def test_a_named_highmem_type_may_size_up_to_a_standard_one(
     assert request.machine_type == "n2d-standard-224"
 
 
-@pytest.mark.parametrize("named", ["e2-standard-16", "c2-standard-16"])
+@pytest.mark.parametrize(
+    "named", ["e2-standard-16", "c2-standard-16", "n2-custom-8-65536"]
+)
 async def test_a_named_type_that_holds_the_task_floors_its_fallbacks(
     tmp_path, monkeypatch, named
 ):
@@ -1056,6 +1058,17 @@ def test_a_named_highcpu_type_is_its_own_fit():
 
     assert _fit_to("e2-highcpu-16", "e2-highcpu-16") == "e2-highcpu-16"
     assert _fit_to("e2-standard-4", "e2-highcpu-16") == "e2-standard-16"
+
+
+def test_a_fallback_fits_a_named_custom_types_memory():
+    """PR 1890 review (Devin): custom memory read as 0, so e2-standard-32 shrank to
+    e2-standard-8 (32 GiB) and n1-standard-8 (30 GiB) stayed under 64 GiB."""
+    from ge_core.adapters.gcp_batch_runner import _fit_to
+
+    named = "n2-custom-8-65536"
+    assert _fit_to("e2-standard-32", named) == "e2-highmem-8"
+    assert _fit_to("n1-standard-8", named) is None
+    assert _fit_to(named, named) == named
 
 
 async def _one_trial(tmp_path, monkeypatch, toml: bytes, observer=None, **kwargs):
