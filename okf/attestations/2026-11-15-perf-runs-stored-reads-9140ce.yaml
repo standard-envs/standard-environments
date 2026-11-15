@@ -1,0 +1,41 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/perf-runs-stored-reads"
+  at: "2026-11-15T20:40:00Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against services/run_list_reads.py (count_runs, _readable, _unlocked, _stored_viewer_reads, _live_viewer_reads, viewer_reads), services/runs.py (retry_access, _retry_execution_access, live_run_reads), routers/runs.py (_checked_filters, count and viewer-reads routes), services/run_list_rows.py (record_built_shape, _stale_runs, ask_for_stale_rows, _answer, calculate_runs, assemble_run, PARTS) and migration 20261115_run_list_reads.py (live_change_write trigger); claims checked against tests/test_run_viewer_reads.py and tests/test_run_list_reads.py, both passing. Did not re-read the rest of each note."
+  details: "Reading the stored rows over REST: the build record, GET /runs/count and GET /runs/viewer-reads; run_list_rows' own write sends job_stage and user_runs; the count and viewer-reads leave out additional gradings, and viewer-reads does not leave out purged runs."
+- note: "okf/architectures/live-events.md"
+  by: "claude/perf-runs-stored-reads"
+  at: "2026-11-15T20:40:00Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against services/run_list_reads.py (count_runs, _readable, _unlocked, _stored_viewer_reads, _live_viewer_reads, viewer_reads), services/runs.py (retry_access, _retry_execution_access, live_run_reads), routers/runs.py (_checked_filters, count and viewer-reads routes), services/run_list_rows.py (record_built_shape, _stale_runs, ask_for_stale_rows, _answer, calculate_runs, assemble_run, PARTS) and migration 20261115_run_list_reads.py (live_change_write trigger); claims checked against tests/test_run_viewer_reads.py and tests/test_run_list_reads.py, both passing. Did not re-read the rest of each note."
+  details: "Reading the stored rows over REST: the build record, GET /runs/count and GET /runs/viewer-reads; run_list_rows' own write sends job_stage and user_runs; the count and viewer-reads leave out additional gradings, and viewer-reads does not leave out purged runs."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/perf-runs-stored-reads"
+  at: "2026-11-15T20:40:00Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against services/run_list_reads.py (count_runs, _readable, _unlocked, _stored_viewer_reads, _live_viewer_reads, viewer_reads), services/runs.py (retry_access, _retry_execution_access, live_run_reads), routers/runs.py (_checked_filters, count and viewer-reads routes), services/run_list_rows.py (record_built_shape, _stale_runs, ask_for_stale_rows, _answer, calculate_runs, assemble_run, PARTS) and migration 20261115_run_list_reads.py (live_change_write trigger); claims checked against tests/test_run_viewer_reads.py and tests/test_run_list_reads.py, both passing. Did not re-read the rest of each note."
+  details: "Reading the stored rows over REST: the build record, GET /runs/count and GET /runs/viewer-reads; run_list_rows' own write sends job_stage and user_runs; the count and viewer-reads leave out additional gradings, and viewer-reads does not leave out purged runs."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/perf-runs-stored-reads"
+  at: "2026-11-15T20:44:20Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against the runs.json change: the new 'Count and read runs over the API' section adds headings, paragraphs and bullets only, with no target binding, parent_slug, media block or manifest change, so nothing the note states about authoring, import, update or targets moves."
+  details: "None; the runs guide gained a section the note's rules already cover."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/perf-runs-stored-reads"
+  at: "2026-11-15T20:44:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because it cites run-outcome-classification.md as its reward contract source. Searched the survey for that link (frontmatter source and line 30's reward-contract citation); the changed paragraphs there say GET /runs/count and GET /runs/viewer-reads leave out additional gradings and how purged runs are answered, which the survey's reward-mean and pass@k claims do not read. Did not read the rest of the survey."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/perf-runs-stored-reads"
+  at: "2026-11-15T21:39:01Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against services/run_list_reads.py (_conditions with withheld_runs, _stored_viewer_reads' asked flag, _live_viewer_reads, _live_preferences), services/run_visibility.py (withheld_runs, job_visible_to), runs.py (best_reward_summary) and the tests test_run_list_reads.py, test_run_viewer_reads.py and test_run_withheld.py, all passing; statement figures from test_run_viewer_reads.py and a measurement run. Did not re-read the rest of the note."
+  details: "A run with a waiting ask is left out of GET /runs/count when withheld_runs names it (every signed-in viewer and visitors), and read live by GET /runs/viewer-reads against its row's preference (signed in); the asked-path statement cost; best_reward is filtered by neither route."

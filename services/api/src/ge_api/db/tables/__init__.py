@@ -261,6 +261,7 @@ from ge_api.db.tables.run_list_rows import (
     RunListKey,
     RunListPart,
     RunListRow,
+    RunListState,
 )
 from ge_api.db.tables.run_purges import (
     RunPurge,
@@ -507,6 +508,7 @@ __all__ = [
     "RunListKey",
     "RunListPart",
     "RunListRow",
+    "RunListState",
     "RunPurge",
     "RunPurgeJobOutcome",
     "RunPurgePreviewToken",
