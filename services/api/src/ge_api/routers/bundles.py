@@ -41,6 +41,7 @@ from ge_api.services.task_reads import task_read
 from ge_api.services.upload_secrets import check_upload_secrets, member_scan
 from ge_api.services.visibility import visible_to
 from ge_core.bundle import MAX_BUNDLE_BYTES, LegacyTarballBundle
+from ge_core.ports.identity import Principal
 from ge_core.storage_stream import TooLarge
 
 router = APIRouter(prefix="/bundles", tags=["bundles"])
@@ -133,15 +134,15 @@ async def ingest(
             await follow_pushed_version(session, principal, result.task)
     if not result.created:
         response.status_code = status.HTTP_200_OK
-    return await ingest_response(session, result)
+    return await ingest_response(session, result, principal)
 
 
 async def ingest_response(
-    session: DbSession, result: IngestResult
+    session: DbSession, result: IngestResult, principal: Principal
 ) -> BundleIngestResponse:
     """What an ingest answers with, for an upload of either shape."""
     return BundleIngestResponse(
-        task=await task_read(session, result.task),
+        task=await task_read(session, result.task, principal=principal),
         digest=result.digest,
         archive_digest=result.archive_digest,
         size_bytes=result.size_bytes,
@@ -334,7 +335,7 @@ async def get_bundle(
             detail=f"bundle {digest} is indexed but missing from object storage",
         )
     return BundleIngestResponse(
-        task=await task_read(session, task),
+        task=await task_read(session, task, principal=principal),
         digest=digest,
         archive_digest=task.archive_digest,
         size_bytes=0,

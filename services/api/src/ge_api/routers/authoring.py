@@ -287,7 +287,7 @@ async def read_task_workspace(
     config, verifier_modes = await asyncio.to_thread(
         parsed_task_toml, workspace.task_toml
     )
-    task_read = await serialize_task(session, workspace.task)
+    task_read = await serialize_task(session, workspace.task, principal=principal)
     task_read.author_run_status = await authored_task_run_status(
         session, workspace.task
     )
@@ -1259,5 +1259,5 @@ async def save_private_task_version(
         expected_revision_id=body.expected_revision_id,
     )
     await session.commit()
-    (read,) = await task_reads(session, [task])
+    (read,) = await task_reads(session, [task], principal=principal)
     return read

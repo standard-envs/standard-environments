@@ -15,8 +15,11 @@ from ge_api.db.tables import (
     TaskTaxonomyAssignment,
     TaskTaxonomyRegistryTerm,
 )
-from ge_api.schemas import TaskRead, TaskTaxonomyAssignmentRead
+from ge_api.schemas import ForkOriginRead, TaskRead, TaskTaxonomyAssignmentRead
 from ge_api.services.run_admission import run_readiness
+from ge_api.services.task_access import visible_to
+from ge_core.models.review import ReviewState
+from ge_core.ports.identity import Principal
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
 
@@ -160,25 +163,79 @@ async def attach_source_benchmark(
             read.source_benchmark = nearest.get(read.forked_from_digest)
 
 
+async def attach_fork_origin(
+    session: AsyncSession, principal: Principal, reads: Sequence[TaskRead]
+) -> None:
+    """Set each fork's `fork_origin` in one query, using the task pages' read rule so no
+    version the reader cannot open is named. Only accepted versions count as newer."""
+    parents = {read.forked_from_digest for read in reads if read.forked_from_digest}
+    if not parents:
+        return
+    # Kept out of `attach_source_benchmark`'s walk, which is the same for every reader,
+    # because this query filters by the reader. A line is `(org, name)`: no write
+    # renames a task, ingest numbers and supersedes versions on that pair, and a
+    # trigger keeps `forked_from_digest` immutable (review, 2026-11-14).
+    origin = (
+        sa.select(Task.digest, Task.org, Task.name, Task.version)
+        .where(Task.digest == sa.any_(text_array(parents)), visible_to(principal))
+        .cte("fork_origin")
+    )
+    newer = (
+        sa.select(origin.c.digest, sa.func.max(Task.version).label("latest"))
+        .select_from(origin)
+        .join(
+            Task,
+            sa.and_(
+                Task.org == origin.c.org,
+                Task.name == origin.c.name,
+                Task.version > origin.c.version,
+            ),
+        )
+        .where(Task.state == ReviewState.ACCEPTED, visible_to(principal))
+        .group_by(origin.c.digest)
+        .subquery()
+    )
+    rows = await session.execute(
+        sa.select(origin.c.digest, origin.c.version, newer.c.latest).outerjoin(
+            newer, newer.c.digest == origin.c.digest
+        )
+    )
+    found = {
+        digest: ForkOriginRead(version=version, latest_version=latest)
+        for digest, version, latest in rows.tuples()
+    }
+    for read in reads:
+        if read.forked_from_digest is not None:
+            read.fork_origin = found.get(read.forked_from_digest)
+
+
 async def task_reads(
     session: AsyncSession,
     tasks: Iterable[Task],
+    *,
+    principal: Principal | None,
 ) -> list[TaskRead]:
-    """Serialize task rows with their taxonomy, run readiness and fork origin."""
+    """Serialize task rows with their taxonomy, run readiness, source benchmark and the
+    fork origin *principal* may open; None, a page with no viewer, names no origin."""
     rows = list(tasks)
     reads = [TaskRead.model_validate(task) for task in rows]
     await attach_task_taxonomy(session, reads)
     await attach_run_readiness(session, rows, reads)
     await attach_source_benchmark(session, reads)
+    if principal is not None:
+        await attach_fork_origin(session, principal, reads)
     return reads
 
 
-async def task_read(session: AsyncSession, task: Task) -> TaskRead:
+async def task_read(
+    session: AsyncSession, task: Task, *, principal: Principal | None
+) -> TaskRead:
     """Serialize one task with controlled taxonomy assignments."""
-    return (await task_reads(session, (task,)))[0]
+    return (await task_reads(session, (task,), principal=principal))[0]
 
 
 __all__ = [
+    "attach_fork_origin",
     "attach_run_readiness",
     "attach_source_benchmark",
     "attach_task_taxonomy",
