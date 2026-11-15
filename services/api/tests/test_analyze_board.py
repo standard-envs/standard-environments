@@ -2967,6 +2967,27 @@ async def test_a_start_that_cannot_reach_temporal_does_not_fail_the_read(
     assert response.status_code == 200 and response.json()["scores_updating"] is True
 
 
+async def test_the_batched_sweep_restarts_a_rebuild_whose_start_was_lost(
+    session, users, starts
+):
+    """A writer marks the board but its start is lost; the mark stays owed, so the
+    `analyze-rebuild-ask` sweep starts the owner, and once built asks nothing more."""
+    from ge_api.services import analyze_rebuild
+
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    session.info["score_projector"] = False
+    await _mark_all(session, benchmark)
+    assert starts == []
+
+    asked = await analyze_rebuild.ask_owed_rebuilds(worker_sessions(session))
+    await asyncio.sleep(0)
+    assert (asked, starts) == (1, [("benchmark", benchmark.benchmark_id)])
+
+    await rebuild_all_marked(worker_sessions(session))
+    assert await analyze_rebuild.ask_owed_rebuilds(worker_sessions(session)) == 0
+
+
 async def test_an_unmarked_board_starts_nothing(client, session, users, starts):
     """Reading a current board asks for no rebuild."""
     benchmark, _, _ = await _scored(session)

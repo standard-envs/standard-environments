@@ -52,6 +52,17 @@ def start_rebuilds(
         )
 
 
+async def ask_owed_rebuilds(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """One `analyze-rebuild-ask` pass: start each owner whose mark still owes a pass, so
+    a start lost after its commit costs minutes; returns how many owners it asked."""
+    from ge_api.services.analyze_stats import marked_owners
+
+    async with sessions() as session:
+        owners = await marked_owners(session, owed=True)
+    start_rebuilds(owners)
+    return len(owners)
+
+
 async def rebuild_owner(
     sessions: async_sessionmaker[AsyncSession], kind: str, owner_id: UUID
 ) -> bool:
