@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import io
+import json
 
 import pytest
 
@@ -13,6 +14,7 @@ from ge_core.file_scrub import (
     is_archive,
     is_compressed,
     scrubbed_run_file,
+    scrubbed_text_chunks,
 )
 
 SECRET = "sk-proj-" + "A1b2C3d4E5f6G7h8" * 4
@@ -126,3 +128,191 @@ def test_a_second_scrub_changes_nothing(body: bytes, name: str) -> None:
 
     assert once is not None
     assert _served(once, name) == once
+
+
+def test_a_registered_multi_line_secret_is_never_split_across_windows() -> None:
+    """TM-03: a window cut at a newline inside a registered secret would leave both
+    halves unmatched; the cut moves before the secret instead."""
+    from ge_core.scrubber import Scrubber
+
+    secret = "first-half-Qx7vR2mT\nsecond-half-9pLw4ZbN"
+    text = "a\n" * 40 + secret + "\nafter\n"
+    windows = list(
+        scrubbed_text_chunks(
+            [text],
+            read_bytes=8,
+            flush_chars=len("a\n" * 40) + 22,
+            scrubber=Scrubber([secret]),
+        )
+    )
+    served = "".join(windows)
+    assert "first-half" not in served and "second-half" not in served
+    assert served.endswith("\nafter\n") and len(windows) > 1
+
+
+OPAQUE = "opaque-provider-key-0123456789abcdef"
+
+
+def test_a_cut_forced_at_the_buffer_limit_never_splits_a_registered_secret() -> None:
+    """TM-03: a line with no safe newline is cut at the buffer limit; a key crossing
+    that cut is held for the next window, where it is masked whole."""
+    from ge_core.scrubber import Scrubber
+
+    text = "x" * 50 + OPAQUE + "y" * 50
+    windows = list(
+        scrubbed_text_chunks(
+            [text],
+            read_bytes=10,
+            flush_chars=20,
+            max_buffer_chars=60,
+            scrubber=Scrubber([OPAQUE]),
+        )
+    )
+    served = "".join(windows)
+    assert served == "x" * 50 + "[redacted:credential]" + "y" * 50
+    assert len(windows) > 1
+
+
+def test_a_secret_longer_than_the_window_is_not_cut_at_a_newline_inside_it() -> None:
+    """A window shorter than a multi-line key holds only its start: the cut moves
+    before that start, and the key is masked once the buffer holds all of it."""
+    from ge_core.scrubber import Scrubber
+
+    secret = "\n".join(f"line-{index}-Qx7vR2mT9pLw4ZbN" for index in range(6))
+    text = "a\n" * 4 + secret + "\nafter\n"
+    scrubber = Scrubber([secret])
+    assert scrubber.straddle(text[:40], 30) == 8
+    served = "".join(
+        scrubbed_text_chunks([text], read_bytes=8, flush_chars=24, scrubber=scrubber)
+    )
+    assert served == "a\n" * 4 + "[redacted:credential]\nafter\n"
+
+
+class _Counted(str):
+    """A text that counts the searches and slices made of it."""
+
+    calls = 0
+
+    def find(self, *args):  # type: ignore[no-untyped-def]
+        """Count one search."""
+        self.calls += 1
+        return super().find(*args)
+
+    def __getitem__(self, key):  # type: ignore[no-untyped-def]
+        """Count one slice or index."""
+        self.calls += 1
+        return super().__getitem__(key)
+
+
+def test_a_boundary_check_searches_each_form_a_bounded_number_of_times() -> None:
+    """A few searches per encoded form, never one comparison per offset: the count of
+    searches and slices over 130 KiB of ordinary lines stays under a hundred."""
+    from ge_core.scrubber import Scrubber
+
+    line = "2026-11-15T01:00:00Z INFO worker step=%d status=ok duration_ms=412\n"
+    text = _Counted("".join(line % index for index in range(2_000)))
+    scrubber = Scrubber([OPAQUE])
+
+    assert scrubber.straddle(text, text.rfind("\n") + 1) is None
+    assert scrubber.straddle(text, len(text)) is None
+    assert 0 < text.calls < 100
+
+
+def test_a_forced_cut_never_splits_a_json_encoded_registered_secret() -> None:
+    """A composite key written twice-encoded has no newline to cut
+    at; the forced cut holds its escaped form back, and it is masked whole."""
+    import json
+
+    from ge_core.scrubber import Scrubber
+
+    secret = json.dumps(
+        {"refresh_token": "opaqueRefresh-Q8w7E6r5T4y3U2", "account": "acct-private-1"}
+    )
+    encoded = json.dumps(json.dumps(secret))
+    text = "x" * 380 + encoded + "y" * 380
+    scrubber = Scrubber([secret])
+    windows = list(
+        scrubbed_text_chunks(
+            [text],
+            read_bytes=10,
+            flush_chars=20,
+            max_buffer_chars=400,
+            scrubber=scrubber,
+        )
+    )
+    served = "".join(windows)
+    assert len(encoded) < 400 and len(windows) > 1
+    assert "opaqueRefresh" not in served and "acct-private" not in served
+    assert served == scrubber(text)
+
+
+def test_a_secret_longer_than_the_buffer_limit_is_held_until_it_is_whole() -> None:
+    """A buffer that is all the start of one registered key is not emitted at the
+    forced cut: the window waits for the key's end and masks it whole."""
+    from ge_core.scrubber import Scrubber
+
+    secret = "".join(f"{index:03d}-" for index in range(30))
+    served = "".join(
+        scrubbed_text_chunks(
+            [secret + "tail"],
+            read_bytes=10,
+            flush_chars=20,
+            max_buffer_chars=60,
+            scrubber=Scrubber([secret]),
+        )
+    )
+    assert served == "[redacted:credential]tail"
+
+
+def test_a_forced_cut_before_an_embedded_json_credential_keeps_the_document_valid() -> (
+    None
+):
+    """A streamed document whose forced cut lands on an embedded JSON credential still
+    parses: the window that opens on the credential quotes its marker too."""
+    from ge_core.scrubber import Scrubber
+
+    secret = json.dumps(
+        {"refresh_token": "rt-opaque-0123456789abcdef", "account": "acct-1"}
+    )
+    document = json.dumps({"pad": "x" * 41, "auth": json.loads(secret), "n": 1})
+    served = "".join(
+        scrubbed_text_chunks(
+            [document],
+            read_bytes=8,
+            flush_chars=8,
+            max_buffer_chars=64,
+            scrubber=Scrubber([secret]),
+        )
+    )
+    assert json.loads(served) == {
+        "pad": "x" * 41,
+        "auth": "[redacted:credential]",
+        "n": 1,
+    }
+
+
+def test_a_cut_after_a_json_credential_keeps_the_bracket_that_closes_its_array() -> (
+    None
+):
+    """A registered JSON credential that ends an array is masked as a string wherever
+    the read boundary falls, though the line after it is longer than a window."""
+    from ge_core.scrubber import Scrubber
+
+    credential = json.dumps(
+        {"access_token": "Qx7vR2mT9pLw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM"}
+    )
+    long_line = "y" * 3000
+    for pad in range(150, 260):
+        document = (
+            '{"a": [\n' + '"x",\n' * pad + credential + f'\n], "b": "{long_line}"}}'
+        )
+        served = "".join(
+            scrubbed_text_chunks(
+                [document],
+                read_bytes=256,
+                flush_chars=1024,
+                max_buffer_chars=16384,
+                scrubber=Scrubber([credential]),
+            )
+        )
+        assert json.loads(served)["a"][-1] == "[redacted:credential]", pad

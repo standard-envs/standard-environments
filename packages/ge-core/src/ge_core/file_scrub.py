@@ -6,7 +6,7 @@ from __future__ import annotations
 import codecs
 import mimetypes
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from functools import partial
 from itertools import chain
 from typing import IO
@@ -15,7 +15,7 @@ from ge_core.scrubber import scrub
 
 #: Bump when what a served file's scrub removes changes: stored copies of served text,
 #: such as trial records, are rebuilt on it, and the display keeps its own version.
-SCRUB_VERSION = 1
+SCRUB_VERSION = 2
 MAX_OUTPUT_MEMBER_BYTES = 32 * 1024 * 1024
 #: The leading bytes a file's type is sniffed from.
 SNIFF_BYTES = 8 * 1024
@@ -128,6 +128,7 @@ def scrubbed_text_chunks(
     read_bytes: int = READ_BYTES,
     flush_chars: int = FLUSH_CHARS,
     max_buffer_chars: int = MAX_BUFFER_CHARS,
+    scrubber: Callable[[str], str] = scrub,
 ) -> Iterator[str]:
     """Keep the existing secret-safe windows bounded even for large JSON strings."""
     buffer = ""
@@ -137,19 +138,43 @@ def scrubbed_text_chunks(
             if len(buffer) < flush_chars:
                 continue
             cut = _safe_cut(buffer)
+            if cut is not None:
+                cut = _before_registered_secret(buffer, cut, scrubber)
+            # The forced cut below can still split a shape token (a JWT, a provider
+            # key); only registered secrets are held back.
             if cut is None:
                 if len(buffer) < max_buffer_chars:
                     continue
-                cut = len(buffer)
-            yield scrub(buffer[:cut])
+                # No safe newline in a full buffer: cut at its end, holding back the
+                # start of a registered secret the end falls inside.
+                end = len(buffer)
+                cut = _before_registered_secret(buffer, end, scrubber)
+                if cut is None:
+                    # Review (PR 1899), shown invalid: the whole buffer is the start of
+                    # one registered secret and waits for its end, so it can pass
+                    # `max_buffer_chars` by that secret's length, which the scrubber
+                    # already holds several times over in the secret's encoded forms.
+                    continue
+            yield scrubber(buffer[:cut])
             buffer = buffer[cut:]
     if buffer:
-        yield scrub(buffer)
+        yield scrubber(buffer)
+
+
+def _before_registered_secret(
+    buffer: str, cut: int, scrubber: Callable[[str], str]
+) -> int | None:
+    """*cut* moved back before any registered secret it splits (a multi-line one can
+    span a newline); None when that leaves nothing to emit."""
+    straddle = getattr(scrubber, "straddle", None)
+    while callable(straddle) and cut and (start := straddle(buffer, cut)) is not None:
+        cut = start
+    return cut or None
 
 
 def _safe_cut(buffer: str) -> int | None:
-    """The largest newline no scrubber pattern can straddle (`bearer`, a PEM block,
-    or a key and its value across lines), or ``None``."""
+    """The largest newline no scrubber pattern can straddle (`bearer`, a PEM block, a
+    key and its value, a closed value and what follows it), or ``None``."""
     end = len(buffer)
     for _ in range(4):
         index = buffer.rfind("\n", 0, end)
@@ -167,8 +192,8 @@ def _safe_cut(buffer: str) -> int | None:
 
 
 def _splits_keyed_value(buffer: str, cut: int) -> bool:
-    """Whether *cut* falls between a JSON key, its `:` and its value, which the
-    keyed-value pass joins across whitespace (newlines included)."""
+    """Whether *cut* falls between a JSON key, its `:` and its value, or between a
+    closed object or array and the `,`, `]` or `}` after it, which masking reads."""
     before = cut - 1
     while before >= 0 and buffer[before].isspace():
         before -= 1
@@ -178,6 +203,9 @@ def _splits_keyed_value(buffer: str, cut: int) -> bool:
     previous = buffer[before] if before >= 0 else ""
     if previous == ":":
         return True
+    if previous in ("}", "]"):
+        # What follows a registered JSON credential tells a value from a line of text.
+        return after == len(buffer) or buffer[after] in ",]}"
     # A key closed before the newline whose `:` follows after it; past the
     # buffer's end the next character is unknown, so that is unsafe too.
     return previous == '"' and (after == len(buffer) or buffer[after] == ":")

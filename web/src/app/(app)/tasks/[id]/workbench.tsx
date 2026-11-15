@@ -28,6 +28,7 @@ import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { ForkOriginChip } from "@/components/fork-origin-chip";
 import { StateChip } from "@/components/state-chip";
 import { OrgSlot, rawTitle } from "@/components/task-label";
 import { Skill2EnvTaskHistory } from "@/components/skill2env-task-history";
@@ -352,6 +353,7 @@ export function Workbench({
         {task.title && task.title !== task.name ? <span className="truncate text-[13px] text-muted" title={task.title}>{task.title}</span> : null}
         <Chip title="task version">v{task.version}</Chip>
         <StateChip state={task.state} provenance={task.provenance} />
+        <ForkOriginChip origin={task.forkOrigin} />
         {task.domain ? <Chip tone="taxonomy">Domain · {task.domain}</Chip> : null}
         {task.category ? <Chip tone="taxonomy">Category · {task.category}</Chip> : null}
 

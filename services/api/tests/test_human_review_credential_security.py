@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import re
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -432,6 +433,20 @@ async def test_regrade_preparation_scrubs_original_agent_and_current_grader_mate
         scrubber = await artifacts.review_scrubber(
             request_session, vault, graded.job_id
         )
+        loads: list[object] = []
+        session_get = request_session.get
+
+        async def counted(entity, ident, **options):
+            """Record each job row the scrubber loads."""
+            loads.append(ident)
+            return await session_get(entity, ident, **options)
+
+        request_session.get = counted  # type: ignore[method-assign]
+        run = await job_logs.run_scrubber(request_session, vault, graded.job_id)
+        request_session.get = session_get  # type: ignore[method-assign]
+        # One load per run: the regrade, then its source agent run.
+        assert loads[:2] == [graded.job_id, source.job_id]
+        assert loads.count(graded.job_id) == 1
         prepared = await artifacts.prepare_trial_review_artifacts(
             request_session,
             principal,
@@ -443,6 +458,11 @@ async def test_regrade_preparation_scrubs_original_agent_and_current_grader_mate
     assert prepared is not None
     payload = json.dumps(prepared.model_dump(mode="json"))
     assert source_secret not in payload and grader_secret not in payload
+    # The file routes mask with the run's scrubber alone, and a
+    # regrade serves the files its source agent run wrote.
+    assert run is not None
+    served = run(f"agent {source_secret} judge {grader_secret}")
+    assert source_secret not in served and grader_secret not in served
     assert "Safe control" in prepared.documents["revised"]
     assert (
         prepared.files["after.htm"].raw_sha256
@@ -452,3 +472,15 @@ async def test_regrade_preparation_scrubs_original_agent_and_current_grader_mate
         prepared.files["after.htm"].raw_sha256
         == hashlib.sha256((output / "after.htm").read_bytes()).hexdigest()
     )
+    # A source run whose credential was revoked cannot be masked by value, so the
+    # regrade gets no scrubber and its file routes refuse.
+    source_credential.revoked_at = datetime.now(UTC)
+    await session.commit()
+    async with review_session_factory(session.bind)() as request_session:
+        assert (
+            await job_logs.run_scrubber(request_session, vault, graded.job_id) is None
+        )
+    listing = await client.get(
+        f"/trials/{graded.trial_id}/files", headers=as_user(caller)
+    )
+    assert listing.status_code == 503, listing.text

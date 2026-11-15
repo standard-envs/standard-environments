@@ -833,7 +833,8 @@ tree, and `harbor.log`. It is never the storage root above that directory, which
 and dotfiles are not listed either. A requested path is matched by equality against the
 generated listing, so a path the walk did not produce never reaches the filesystem, and every
 open goes through the same descriptor-relative, `O_NOFOLLOW`, owner-checked reader as the
-catalog. Every byte served is scrubbed, including each archive member.
+catalog. Every byte served is scrubbed, including each archive member, by the run's saved keys'
+exact values as well as token shapes since 2026-11-15 (`run-submission.md`).
 
 A requested path is parsed straight into an entry (a job file, or a file under this trial's
 directory; no empty, dot or hidden segment), so one read does not walk the folder. Only the
@@ -915,7 +916,7 @@ row (SN-U7b, migration `3b8d5f2a6c1e`): the live stream parses the transcript as
 goes, and its close stores the row; a trial nobody watched is projected once on its first
 view under `PROJECTION_SLOTS` (two per process) and stored. Ingest never folds a
 transcript. Every fold is masked with the run's exact credential scrubber
-(`transcript_projection.run_scrubber`) before it is returned or stored, and a stored row is
+(`job_logs.run_scrubber`) before it is returned or stored, and a stored row is
 masked again on every read, since rows an earlier first view kept had only the shape-based
 scrub (`test_a_row_stored_unmasked_is_masked_when_read`); when that scrubber
 cannot be built, the projected-transcript route answers 503, a local-lane stream close

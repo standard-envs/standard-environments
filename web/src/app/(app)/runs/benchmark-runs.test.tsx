@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -95,6 +96,26 @@ it("lists every individual run of a custom benchmark, group children included", 
     expect.objectContaining({ customBenchmark: BENCHMARK_ID }),
     expect.anything(),
   );
+});
+
+it("opens a benchmark's runs and in-progress strip on the viewer's own runs, keeping its scope", async () => {
+  const fetchRuns = vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(EMPTY);
+  const scope = { customBenchmark: BENCHMARK_ID };
+  /** The last query each read sent. */
+  const last = (spy: typeof fetchRuns) => spy.mock.calls[spy.mock.calls.length - 1]?.[0];
+
+  renderRuns(customBenchmarkSource(BENCHMARK_ID));
+
+  const mine = await screen.findByLabelText("Only mine");
+  expect(mine).toBeChecked();
+  await waitFor(() => expect(last(fetchRuns)).toMatchObject({ ...scope, submittedBy: "dev-contributor" }));
+  expect(last(vi.mocked(runsApi.fetchActiveRuns))).toMatchObject({ ...scope, submittedBy: "dev-contributor" });
+
+  await userEvent.click(mine);
+
+  await waitFor(() => expect(last(fetchRuns)).not.toHaveProperty("submittedBy"));
+  await waitFor(() => expect(last(vi.mocked(runsApi.fetchActiveRuns))).not.toHaveProperty("submittedBy"));
+  expect(last(vi.mocked(runsApi.fetchActiveRuns))).toMatchObject(scope);
 });
 
 it("keeps a dataset's individual runs to those outside run groups", async () => {

@@ -767,7 +767,7 @@ async def list_agent_roster(
             assert gateway_models is not None
             model_catalog = gateway_models
         elif retained_gateway_proof and not platform_funded_routes:
-            reason = "This harness runs only on the platform key, which is the owner's."
+            reason = "This harness runs only on the owner's own key."
         elif retained_gateway_proof:
             reason = (
                 "A retained gateway smoke proves this harness, but the platform "

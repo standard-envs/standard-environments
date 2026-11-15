@@ -1,0 +1,56 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/litellm-alias-revoke-lookup"
+  at: "2026-11-14T20:44:19Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against LiteLlmProxyClient.revoke_virtual_key_alias/_key_tokens, LiteLlmRouteLifecycle.prepare, release and revoke_se_key, and against LiteLLM 1.100.4 key_management_endpoints.list_keys/_build_key_filter_conditions (exact key_alias unless substring_matching, size le=100), delete_verification_tokens and _hash_token_if_needed; read-only GETs on ge-litellm-poc confirmed {keys:[64-hex], total_count, current_page, total_pages}. The SE-key paragraph's 'a stop revokes by that alias' was re-read and still holds. The rest of the note was not re-read."
+  details: "Alias revoke lookup (2026-11-14): new paragraph under the own-key key-minting text says revoke_virtual_key_alias reads GET /key/list?key_alias= (exact, every page of 100) and sends /key/delete only with the listed token hashes, so prepare on a fresh job sends no delete; it records the 378 failed deletes a day the old key_aliases delete caused and that release with no token and revoke_se_key share the call."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/litellm-alias-revoke-lookup"
+  at: "2026-11-14T20:44:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for revoke, key/delete, key alias, ge-job and ge-se; the hits (ADR-0007's 'the worker revokes', the relay's immediately revoked judge key, agent-roster's credential revocation) do not describe alias deletion. Nothing else was read."
+  details: "Dependency-only: litellm_proxy.py changed revoke_virtual_key_alias to list keys by alias before deleting them; no other method changed."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/litellm-alias-revoke-lookup"
+  at: "2026-11-14T20:44:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for revoke, key/delete, key alias, ge-job and ge-se; the hits (ADR-0007's 'the worker revokes', the relay's immediately revoked judge key, agent-roster's credential revocation) do not describe alias deletion. Nothing else was read."
+  details: "Dependency-only: litellm_proxy.py changed revoke_virtual_key_alias to list keys by alias before deleting them; no other method changed."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/litellm-alias-revoke-lookup"
+  at: "2026-11-14T20:44:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for revoke, key/delete, key alias, ge-job and ge-se; the hits (ADR-0007's 'the worker revokes', the relay's immediately revoked judge key, agent-roster's credential revocation) do not describe alias deletion. Nothing else was read."
+  details: "Dependency-only: litellm_proxy.py changed revoke_virtual_key_alias to list keys by alias before deleting them; no other method changed."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/litellm-alias-revoke-lookup"
+  at: "2026-11-15T00:39:53Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against LiteLlmProxyClient._key_tokens at this branch's head; a read-only GET on ge-litellm-poc for a live ge-se- alias with return_full_object=true returned keys carrying key_alias and a 64-hex token with total_pages 1. test_a_key_under_a_longer_alias_is_never_deleted fails on 4243a72bbb and passes here. The rest of the note was not re-read."
+  details: "Review fixes (2026-11-14): the alias-revoke paragraph now says the lookup asks for full objects with substring_matching=false, keeps only keys whose key_alias equals the alias, and fails on a page with no key list or no total_pages."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/litellm-alias-revoke-lookup"
+  at: "2026-11-15T02:02:14Z"
+  kind: reread
+  status: pass
+  method: "Read both changed passages against LiteLlmProxyClient.revoke_virtual_key_alias/_alias_has_key and se_key_access.stop_se_key/grant_se_key/drain_sync_asks at this branch's head. test_a_mint_landing_inside_a_stops_revoke_is_still_revoked fails on d0971c9d6a (the minted key stays live) and passes here; test_a_key_minted_between_the_lookup_and_the_delete_is_deleted_too and the no-alias case fail on d0971c9d6a and pass here. The rest of the note was not re-read."
+  details: "Review round 2 (PR 1905, 2026-11-15): the alias-revoke paragraph now says a found key is deleted by key_aliases (so a mint since the lookup goes too), the lookup stops at the first page holding the exact alias, and a row with no key_alias fails the revoke; the SE-key passage adds that stop_se_key revokes on every ask whose key no longer works, even when released_at is set, and why."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/fix-litellm-alias-revoke-lookup"
+  at: "2026-11-15T13:50:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the alias-revoke paragraph against LiteLlmProxyClient._alias_has_key after the boolean total_pages fix; the rest of the note was not re-read this round."
+  details: "A boolean total_pages now fails the revoke closed, alongside a missing or non-integer one."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/fix-litellm-alias-revoke-lookup"
+  at: "2026-11-15T15:49:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read the alias-revoke paragraph against LiteLlmProxyClient._alias_has_key after the negative total_pages fix; the rest of the note was not re-read this round."
+  details: "A negative total_pages now fails the revoke closed, alongside a boolean, missing or non-integer one."

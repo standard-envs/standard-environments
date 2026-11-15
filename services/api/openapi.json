@@ -12760,6 +12760,31 @@
         "title": "ForkDraftLineageRead",
         "type": "object"
       },
+      "ForkOriginRead": {
+        "description": "The origin version a fork came from, and its line's newest accepted version above\nit, each named only when the reader may open that version (`task_reads`).",
+        "properties": {
+          "latest_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Version"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "ForkOriginRead",
+        "type": "object"
+      },
       "ForkRequest": {
         "additionalProperties": false,
         "description": "Fork visible tasks under the caller's org, optionally into one benchmark.",
@@ -13642,7 +13667,7 @@
       },
       "GroupListSelection": {
         "additionalProperties": false,
-        "description": "A source whose run group list a viewer asks to read: exactly one of a dataset\nand a custom benchmark.",
+        "description": "A source whose run group list a viewer asks to read: exactly one of a dataset\nand a custom benchmark, and `own` to read only the viewer's own groups of it.",
         "properties": {
           "customBenchmarkId": {
             "anyOf": [
@@ -13667,6 +13692,11 @@
               }
             ],
             "title": "Datasetid"
+          },
+          "own": {
+            "default": false,
+            "title": "Own",
+            "type": "boolean"
           }
         },
         "title": "GroupListSelection",
@@ -29840,6 +29870,7 @@
               "job",
               "run_group",
               "run_group_list",
+              "own_run_group_list",
               "analysis",
               "analysis_evidence",
               "analyze_board",
@@ -30169,6 +30200,16 @@
             },
             "title": "Environments",
             "type": "array"
+          },
+          "fork_origin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ForkOriginRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "forked_from_digest": {
             "anyOf": [
@@ -30675,6 +30716,16 @@
             },
             "title": "Environments",
             "type": "array"
+          },
+          "fork_origin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ForkOriginRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "forked_from_digest": {
             "anyOf": [
@@ -42527,7 +42578,7 @@
     },
     "/datasets/facets": {
       "get": {
-        "description": "Count facets from shared visible members and their pinned legacy labels.",
+        "description": "Count the current benchmarks the viewer may read per domain and capability, under\nthe same filters as the list.",
         "operationId": "datasetFacets",
         "parameters": [
           {
@@ -49197,6 +49248,7 @@
     },
     "/judges/models": {
       "get": {
+        "description": "Each judge source's catalog; stale public endpoints are re-probed only after\nthe response is sent.",
         "operationId": "judgeModelCatalogs",
         "parameters": [
           {
@@ -49661,7 +49713,7 @@
     },
     "/repo-sources": {
       "get": {
-        "description": "Only the caller's own, newest *limit* first.",
+        "description": "Only the caller's own, newest *limit* first; `full_name` keeps those of that\n`owner/name`, ignoring case, as `se push --repo` asks.",
         "operationId": "listSources",
         "parameters": [
           {
@@ -49674,6 +49726,23 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "full_name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Full Name"
             }
           }
         ],

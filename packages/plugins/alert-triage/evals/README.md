@@ -47,8 +47,8 @@ holds when the run is over.
   refuses the rest, and logs each ref a push created, moved or deleted, with `forced` when
   history was rewritten. It protects no branch, and refuses a push that changes a workflow
   file unless the pusher may (a sign-in never, an App token with `workflows: write`). Its
-  test runs real `git` and the plugin's own `clone` through a loopback HTTP server that
-  stands in for the server not built yet.
+  test runs real `git` and the plugin's own `clone` through a loopback HTTP server of
+  its own, not `server.py`.
   `fake_github_gh.py` is the fourth, the `gh` half: what `gh auth status`, `gh pr view` and
   `gh pr create` ask of `api.github.com`, which is one GET of the root and four GraphQL
   operations. The REST fake routes them to it, and both share one pull request table, so a
@@ -63,10 +63,10 @@ holds when the run is over.
   `add_review`. It was recorded the same way from the kit's own scripts; what it leaves
   out is in `world/github-review-rounds.md`, "What the fake answers".
   `fake_secret_manager.py` is the sixth: the read of a secret's latest version and
-  `addVersion`, over one project. A scenario names each token's account and the secrets it
-  may read and add to; the log names the secret and the account and never a value. Its
-  test drives the plugin's own `SecretStore`. No recording of Secret Manager exists, so the
-  refusals are Google's usual error envelope and not the service's own.
+  `addVersion`, over one project. A scenario names the secrets each account may read and add
+  to, and the world tells it who holds a token; the log names the secret and the account and
+  never a value. Its test drives the plugin's own `SecretStore`. No recording of Secret
+  Manager exists, so the refusals are Google's usual error envelope and not the service's own.
   `fake_gmail.py` is the seventh: one mailbox's labels, mail, history and watch, for the calls
   intake, the renewal and a run's ending make. The world delivers mail to it, and it checks
   each call's token with a function it is given. Its test drives the plugin's own
@@ -76,22 +76,39 @@ holds when the run is over.
   `fake_google_sign_in.py` is the eighth: Google's token endpoints. It trades the stored
   refresh token for the mailbox's access token, gives the job's service account its own
   token for a signed assertion, and mints the reader account's token for a caller the world
-  lists as its minter. The Gmail fake asks it who holds a token; the Secret Manager fake
-  keeps its own accounts until the server joins them. Its test runs the
-  plugin's own refresh and its `reader_token`, google-auth included. The code exchange and
-  the consent page are not built (`world/google-sign-in.md`, "What the fake answers").
+  lists as its minter. The Gmail fake and the Secret Manager fake ask it who holds a
+  token. Its test runs the plugin's own refresh and its `reader_token`, google-auth included.
+  The code exchange and the consent page are not built (`world/google-sign-in.md`, "What the fake answers").
   `fake_monitoring.py` is the ninth: one project's alerts and time series, read-only. It
   applies the plugin's `open_time >=` cutoff and a small part of the time series filter
   language (one metric type, label terms, `=` only), cuts each series to the asked
   window, and takes a token the sign-in fake issued with `monitoring.read`. Its test drives
   the plugin's own `MonitoringClient` over the recorded alerts and series
   (`world/cloud-monitoring.md`, "What the fake answers").
+  `fake_logging.py` is the tenth: one project's log entries, read-only, behind
+  `entries:list`. `logging_filter.py` reads the common part of Logging's query language
+  (comparisons, `:` and regular expressions, quoted field names, bracketed `OR` lists,
+  `AND`, `OR`, `NOT`), which covers the plugin's time window and all five log-based metric
+  filters recorded from the project. Its test drives the plugin's own `LoggingClient` and
+  its continuation merge over the recorded entries (`world/cloud-logging.md`, "What the
+  fake answers").
+  `fake_resource_manager.py` is the eleventh: one project's IAM policy behind
+  `getIamPolicy`, read-only, with conditions only at policy version 3. Its test drives the
+  plugin's own `IamClient` over the recorded policy as it stands
+  (`world/resource-manager.md`, "What the fake answers").
+  `server.py` puts fakes on their hosts: a `Router` picks the fake by the request's host
+  from each fake's `HOSTS` (two fakes naming one host is refused, a host none names is a
+  logged 404), and `serve` answers over HTTPS with the TLS greeting on each connection's
+  own thread, asleep between connections with no timer. Its test makes a certificate authority, trusts it through `SSL_CERT_FILE`
+  and reads alerts with the plugin's own `MonitoringClient` under the real host name.
+  A fake that raises, or a body that cannot be read, is a logged 500 naming the error's
+  type; `HEAD` and `OPTIONS` reach the fakes, and chunks win over a length sent with them.
 
 The layout follows `packages/plugins/benchmark-builder/evals/`: cases under `generator/`, and
 later a `generate.py` that writes one Harbor task per case into `tasks/`.
 
-Not here yet, in the order they are built: the other fakes and the server that puts them on
-their hosts, the verifier, and the generator and
+Not here yet, in the order they are built: the other fakes, the world that builds a case's
+fakes joined and gives the server its certificate, the verifier, and the generator and
 `se.toml` that let the app import the eval and refine the plugin's skill against it. Until the
 generator exists nothing reads a case but the test. Three things the generator must refuse to
 write a task without: a mail carrying the case's own fields for its sender; for `gate = "fails"`, the `failing_test` planted in one commit the generator adds on top of the

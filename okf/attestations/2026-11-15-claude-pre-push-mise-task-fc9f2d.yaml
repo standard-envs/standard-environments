@@ -1,0 +1,42 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/pre-push-mise-task"
+  at: "2026-11-15T16:05:57Z"
+  kind: reread
+  status: pass
+  method: "Read the receipt and hook paragraphs (from 'The Codex runner refuses' to 'retain their existing review exemptions') and the '--no-verify' paragraph against .githooks/pre-push as changed here; the polling check and Codex watcher sections were not read."
+  details: "Added one paragraph: the hook hands each push to the pre-push mise task, which finds uv's Python and runs the hook's checks with it, trusts its own checkout's mise.toml for that command and refuses a push without mise."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/pre-push-mise-task"
+  at: "2026-11-15T16:05:58Z"
+  kind: reread
+  status: pass
+  method: "Read its two hook passages (the outcome paragraph and 'The probe ran no application build') against .githooks/pre-push; the rest was not read."
+  details: "No change: the pilot shipped no hook change and the hook stays authoritative; this PR changes how the hook starts, not what the pilot records."
+- note: "okf/architectures/live-events.md"
+  by: "claude/pre-push-mise-task"
+  at: "2026-11-15T16:06:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for mise, pre-push and the tasks it cites (web, main-vm:logs, harbor:*, dev:workos, db-dumps:*, control-plane:*): mise.toml gains the pre-push task and no cited task changes. harbor-update's line that a new worktree's mise.toml is untrusted still holds for mise run there. Not re-read otherwise."
+  details: "No change needed."
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/pre-push-mise-task"
+  at: "2026-11-15T16:06:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for mise, pre-push and the tasks it cites (web, main-vm:logs, harbor:*, dev:workos, db-dumps:*, control-plane:*): mise.toml gains the pre-push task and no cited task changes. harbor-update's line that a new worktree's mise.toml is untrusted still holds for mise run there. Not re-read otherwise."
+  details: "No change needed."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/pre-push-mise-task"
+  at: "2026-11-15T16:06:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for mise, pre-push and the tasks it cites (web, main-vm:logs, harbor:*, dev:workos, db-dumps:*, control-plane:*): mise.toml gains the pre-push task and no cited task changes. harbor-update's line that a new worktree's mise.toml is untrusted still holds for mise run there. Not re-read otherwise."
+  details: "No change needed."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "claude/pre-push-mise-task"
+  at: "2026-11-15T16:06:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for mise, pre-push and the tasks it cites (web, main-vm:logs, harbor:*, dev:workos, db-dumps:*, control-plane:*): mise.toml gains the pre-push task and no cited task changes. harbor-update's line that a new worktree's mise.toml is untrusted still holds for mise run there. Not re-read otherwise."
+  details: "No change needed."

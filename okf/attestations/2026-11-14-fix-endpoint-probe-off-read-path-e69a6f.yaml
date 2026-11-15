@@ -1,0 +1,70 @@
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-endpoint-probe-off-read-path"
+  at: "2026-11-14T23:20:10Z"
+  kind: reread
+  status: pass
+  method: "Read the endpoint-service row and lifecycle step 3 (Refresh) against services/endpoints.py reprobe_stale_endpoints, _reprobe, refresh_endpoint and _register_models at this branch's head, with the reprobe tests in test_endpoints_api.py red before and green after. The rest of the note was not re-read."
+  details: "The stale-endpoint re-probe now runs after the run-surface response on its own session with no deadline and one gateway write at a time; only connected, undated-reason, dated endpoints are candidates; a failed probe or unconfirmed registration waits for the owner's refresh."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/fix-endpoint-probe-off-read-path"
+  at: "2026-11-14T23:20:14Z"
+  kind: reread
+  status: pass
+  method: "Read the platform-provider paragraph against LiteLlmProxyClient.platform_models, _refresh_platform_models_beside and _refresh_platform_models, and the defer_models bullet against routers/agents.py and web hooks.ts useAgentRoster/useJudgeCatalog; ge-core proxy tests and the web judge-catalog test red before and green after. The rest of the note was not re-read."
+  details: "An expired platform-provider listing is served while one refresh runs; the stale-endpoint re-probe no longer holds the roster read, and the roster and judge catalog re-read on the endpoints live event."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-endpoint-probe-off-read-path"
+  at: "2026-11-15T00:11:15Z"
+  kind: reread
+  status: pass
+  method: "Review round (2026-11-14): read the endpoint-service row against refresh_endpoint's skip_if_fresh stand-down, _lock's reloaded columns (probe_reason added) and the per-read gate in reprobe_stale_endpoints; test_an_edit_seen_under_the_lock_waits_for_its_owner and test_one_reads_reprobes_write_to_the_gateway_one_at_a_time red then green. The rest of the note was not re-read."
+  details: "A background re-probe stands down when the endpoint under the lock is no longer a candidate, and one read's re-probes share one gateway write at a time."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-endpoint-probe-off-read-path"
+  at: "2026-11-15T00:25:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/data/hooks.ts changed. Searched each body for useAgentRoster, useJudgeCatalog, judgeCatalog, agentRoster, liveSubject, endpoints:, re-probe and the roster/judge-catalog queries; none describes those hooks or their live subscriptions (self-hosted mentions concern run configuration and gateway aliases). Not re-read otherwise."
+  details: "hooks.ts: the roster and judge-catalog queries also re-read on the owner's endpoints: live event; nothing these notes state changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-endpoint-probe-off-read-path"
+  at: "2026-11-15T00:25:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/data/hooks.ts changed. Searched each body for useAgentRoster, useJudgeCatalog, judgeCatalog, agentRoster, liveSubject, endpoints:, re-probe and the roster/judge-catalog queries; none describes those hooks or their live subscriptions (self-hosted mentions concern run configuration and gateway aliases). Not re-read otherwise."
+  details: "hooks.ts: the roster and judge-catalog queries also re-read on the owner's endpoints: live event; nothing these notes state changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/fix-endpoint-probe-off-read-path"
+  at: "2026-11-15T00:25:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/data/hooks.ts changed. Searched each body for useAgentRoster, useJudgeCatalog, judgeCatalog, agentRoster, liveSubject, endpoints:, re-probe and the roster/judge-catalog queries; none describes those hooks or their live subscriptions (self-hosted mentions concern run configuration and gateway aliases). Not re-read otherwise."
+  details: "hooks.ts: the roster and judge-catalog queries also re-read on the owner's endpoints: live event; nothing these notes state changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-endpoint-probe-off-read-path"
+  at: "2026-11-15T00:25:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/src/ge_api/docs_seed/settings-credentials.json changed. Searched the body for settings-credentials, self-hosted, block ids and per-guide content; it describes the authoring and seeding mechanism, not any guide's text, and the change adds one paragraph block with a fresh id and no target binding. Not re-read otherwise."
+  details: "settings-credentials.json gains block settings-credentials-self-hosted-servers-recheck; the seed format and targets are unchanged."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/fix/endpoint-probe-off-read-path"
+  at: "2026-11-15T01:42:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because test_jobs_api.py changed. Searched the note for concurrent_sessions, replay_one_active, entered.wait and timeout=; no match. The note was not re-read in full."
+  details: "test_jobs_api.py: one wait in test_concurrent_sessions_replay_one_active_principal_task_job goes from timeout=2 to timeout=30; assertions unchanged; no WorkOS setup step changes."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/fix/endpoint-probe-off-read-path"
+  at: "2026-11-15T05:12:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because live-events.md gained the platform_models subject row. Read its Live subjects section (docs and docs_drafts only) and searched it for platform and subject; it does not list other subjects. The rest of the note was not re-read."
+  details: "live-events.md adds the platform_models subject; nothing this note describes changed."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-endpoint-probe-off-read-path"
+  at: "2026-11-15T19:12:15Z"
+  kind: reread
+  status: pass
+  method: "PR 1906 round 4: read the Endpoint service row's re-probe sentence against _reprobe (probed_at taken before _probe_at) and refresh_endpoint (now taken from prior_probe) in services/endpoints.py; test_a_reprobe_is_dated_from_its_probe_not_its_merge failed before and passes after. The rest of the note was not re-read."
+  details: "A re-probe dates its catalog from when its probe began, not from the merge."

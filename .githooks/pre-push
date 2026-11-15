@@ -17,6 +17,34 @@ tooling="$(cd "$(dirname "$0")/.." && pwd)/scripts"
 review_checker="$repo_root/scripts/review_receipt.py"
 [ -f "$review_checker" ] || review_checker="$tooling/review_receipt.py"
 classifier="$tooling/run_touched_tests.py"
+# The gate is the `pre-push` task in the mise.toml beside this hook: it finds uv's Python
+# and runs this file again with it, so no check here runs on the calling shell's `python3`.
+if [ -z "${GE_PRE_PUSH_PYTHON-}" ]; then
+  # Review (pre-push), shown invalid: mise is no new requirement for the triage bot. Its
+  # image installs mise (images/plugin-run/Dockerfile), its `gate_setup` runs
+  # `mise trust`, and the Makefile's Terraform contract already runs `mise exec`.
+  command -v mise >/dev/null 2>&1 || {
+    echo "pre-push: mise is not on PATH; install it (README, Prerequisites) and retry" >&2
+    exit 1
+  }
+  # Review (pre-push), shown invalid: the task file and `.python-version` are this
+  # checkout's, not the pushed branch's, because the interpreter runs this checkout's
+  # scripts; the branch's own suites pick theirs through `uv run`.
+  checkout=$(dirname "$tooling")
+  # mise refuses an untrusted mise.toml, as a new worktree's is; this one sits beside the
+  # hook git already runs, so it is trusted for this push.
+  export MISE_TRUSTED_CONFIG_PATHS="$checkout${MISE_TRUSTED_CONFIG_PATHS:+:$MISE_TRUSTED_CONFIG_PATHS}"
+  # The task uses none of mise.toml's pinned tools, so a push installs none that are missing.
+  export MISE_TASK_RUN_AUTO_INSTALL=false
+  # mise forwards TERM and HUP to the task, and a terminal's Ctrl-C signals this hook's
+  # second run directly, so the traps below still run.
+  GE_PRE_PUSH_ROOT="$repo_root" exec mise --cd "$checkout" run --quiet pre-push -- \
+    "$(cd "$(dirname "$0")" && pwd)/$(basename "$0")" "$@"
+fi
+# Review (pre-push), shown invalid: a value set before the hook ran skips nothing
+# silently. The task sets it, a push made inside the gate inherits it, and it names the
+# interpreter every check below runs on.
+python=$GE_PRE_PUSH_PYTHON
 git_common_dir=$(git rev-parse --path-format=absolute --git-common-dir)
 remote_name=${1:-origin}
 cd "$repo_root"
@@ -52,7 +80,7 @@ while read -r _local_ref local_sha remote_ref remote_sha; do
   case $remote_ref in refs/heads/*) ;; *) continue ;; esac
   [ "$remote_sha" = "$zero_sha" ] && [ "$local_sha" != "$zero_sha" ] || continue
   base=$(git merge-base "$local_sha" "refs/remotes/$remote_name/main" 2>/dev/null || true)
-  if ! python3 "$review_checker" .review "$local_sha" "$base"; then
+  if ! "$python" "$review_checker" .review "$local_sha" "$base"; then
     echo "pre-push: run the review command for your session in CLAUDE.md Git rule 6 once on this branch" >&2
     exit 1
   fi
@@ -72,7 +100,7 @@ if [ -f "$polling_policy" ]; then
   done <"$updates_file"
 fi
 scope_known=false
-if python3 "$classifier" \
+if "$python" "$classifier" \
   --collect "$remote_name" "$updates_file" "$test_paths_file"; then
   scope_known=true
 fi
@@ -86,16 +114,16 @@ if [ "$scope_known" = false ]; then
   echo "pre-push: cannot establish the PR base; fetch the remote default branch and retry" >&2
   exit 1
 fi
-if ! python3 "$classifier" --has-paths "$test_paths_file"; then
+if ! "$python" "$classifier" --has-paths "$test_paths_file"; then
   echo "pre-push: no application test surface changed; skipping verification gate"
   exit 0
 fi
 
 run_gate() {
   if [ -f "$classifier" ]; then
-    exec python3 "$tooling/suite_lock.py" \
+    exec "$python" "$tooling/suite_lock.py" \
       --clone-lock "$lock_file" "$$" "$test_paths_file" -- \
-      python3 "$classifier" --run-gate "$test_paths_file"
+      "$python" "$classifier" --run-gate "$test_paths_file"
   fi
   echo "pre-push: changed-surface classifier is unavailable; restore it and retry" >&2
   exit 1

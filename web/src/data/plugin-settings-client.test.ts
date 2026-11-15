@@ -56,10 +56,11 @@ describe("routeRefusal", () => {
     expect(routeRefusal({ selection: "codex", model: "openai/gpt-6-luna", credentialId: CREDENTIAL })).toBeNull();
   });
 
-  it("refuses a platform-funded pick, which names no credential of the admin's own", () => {
+  it("refuses a pick on the owner's keys, which names no credential of the admin's own", () => {
     const message = routeRefusal({ selection: [{ harness: "claude-code", gateway: "litellm" }], gateway: "litellm" });
 
-    expect(message).toMatch(/platform-funded/);
+    expect(message).toMatch(/owner's keys/);
+    expect(message).not.toMatch(/platform/i);
   });
 });
 

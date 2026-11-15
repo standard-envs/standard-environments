@@ -77,6 +77,7 @@ from ge_api.services.submission_eligibility import read_credential_provenance
 from ge_api.services.task_access import may_run_task
 from ge_api.services.task_capabilities import read_task_capabilities
 from ge_api.services.task_reads import (
+    attach_fork_origin,
     attach_run_readiness,
     attach_source_benchmark,
     attach_task_taxonomy,
@@ -273,7 +274,7 @@ async def list_tasks(
         .offset(offset)
     )
     return Page(
-        items=await task_reads(session, rows),
+        items=await task_reads(session, rows, principal=principal),
         total=total or 0,
         limit=limit,
         offset=offset,
@@ -391,6 +392,10 @@ async def get_task(
     await attach_task_taxonomy(session, [detail])
     await attach_run_readiness(session, [task], [detail])
     await attach_source_benchmark(session, [detail])
+    # This is the API's task read for API-key clients, so it carries what the list
+    # routes carry; the web task page reads `/workspace`, which maps the same field
+    # (review, 2026-11-14).
+    await attach_fork_origin(session, principal, [detail])
     detail.author_run_status = await authored_task_run_status(session, task)
     detail.validity_gate = await read_task_validity_gate(session, task_id)
     detail.credential_provenance = await read_credential_provenance(
@@ -520,7 +525,7 @@ async def list_versions(
         .offset(offset)
     )
     return Page(
-        items=await task_reads(session, rows),
+        items=await task_reads(session, rows, principal=principal),
         total=total or 0,
         limit=limit,
         offset=offset,
@@ -607,8 +612,8 @@ async def create_gate_run(
                 "code": "platform_revalidation_unavailable",
                 "required_credential_source": "platform",
                 "message": (
-                    "Platform credential revalidation is unavailable until "
-                    "a platform provider is configured; no gate run was queued"
+                    "Revalidation on the owner's keys is unavailable until "
+                    "the owner's provider key is configured; no gate run was queued"
                 ),
             },
         )
@@ -743,7 +748,7 @@ async def update_visibility(
         await set_visibility(session, task, principal, body.visibility)
     except VisibilityForbidden as exc:
         raise _forbidden(exc) from exc
-    return await task_read(session, task)
+    return await task_read(session, task, principal=principal)
 
 
 @router.post(

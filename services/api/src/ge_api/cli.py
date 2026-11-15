@@ -47,6 +47,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import asdict, replace
 from decimal import Decimal
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Literal, TypedDict, cast
 from uuid import UUID, uuid4
@@ -301,7 +302,7 @@ from ge_core.ports.identity import IdentityProvider, Principal, Role
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.model_gateway import ModelTarget
 from ge_core.ports.runner import RunStatus
-from ge_core.ports.secrets import EnumerableSecretStore
+from ge_core.ports.secrets import EnumerableSecretStore, SecretStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.task_taxonomy import (
     TAXONOMY_CLASSIFIER_VERSION,
@@ -4022,8 +4023,10 @@ def _printable(value: object) -> str:
 async def _run_score_projection_check(args: argparse.Namespace) -> int:
     """Print every stored outcome and metric value that differs from its source rows;
     exit 1 on a difference or a queued family, so a reader switch waits for both."""
+    from ge_api.services.reward_map_rescore import mapped_families, rescore_report
     from ge_api.services.score_projection import (
         families_with_runs,
+        harbor_run_families,
         projection_differences,
         requeue_families,
         unknown_tool_names,
@@ -4040,7 +4043,7 @@ async def _run_score_projection_check(args: argparse.Namespace) -> int:
                 )
                 return 2
             families.append((org, name))
-    deltas = []
+    mapped: dict[tuple[str, str], str] = {}
     async with session_scope() as session:
         # Checked before `--reward-map` narrows to mapped ones, so a typo still fails.
         if families is not None:
@@ -4059,22 +4062,16 @@ async def _run_score_projection_check(args: argparse.Namespace) -> int:
                 print(f"error: no task in family {', '.join(unknown)}", file=sys.stderr)
                 return 2
         if args.reward_map:
-            from ge_api.services.reward_map_rescore import (
-                mapped_families,
-                rescore_report,
-            )
-
             mapped = await mapped_families(session)
             if families is not None:
                 mapped = {key: mapped[key] for key in families if key in mapped}
             families = sorted(mapped)
-            if not args.requeue:
-                deltas = await rescore_report(session, mapped)
         if args.requeue:
             targets = await families_with_runs(session, families)
         else:
-            differences, skipped = await projection_differences(session, families)
-            tool_gaps = await unknown_tool_names(session, families)
+            checked = (
+                families if families is not None else await harbor_run_families(session)
+            )
     if args.requeue:
         # One family per commit: each commit projects its family under that lock alone.
         for target in targets:
@@ -4082,6 +4079,20 @@ async def _run_score_projection_check(args: argparse.Namespace) -> int:
                 await requeue_families(session, [target])
         print(f"requeued_families {len(targets)}")
         return 0
+    # One family per transaction, so DDL waits on one family's read, not the whole run.
+    deltas = await rescore_report(session_scope, mapped) if args.reward_map else []
+    differences, skipped = [], 0
+    # Review note: sessions are READ COMMITTED, so the old single transaction also took
+    # a new snapshot per statement; reading the queue inside each family's transaction
+    # keeps its skip decision current with its rows. The queue holds only pending
+    # refreshes, and 3 families timed 1037 ms here against 1133 ms on main.
+    for family in checked:
+        async with session_scope() as session:
+            found, queued = await projection_differences(session, [family])
+        differences += found
+        skipped += queued
+    async with session_scope() as session:
+        tool_gaps = await unknown_tool_names(session, families)
     for delta in deltas:
         print(
             f"reward_map {_printable(delta.key)} trials={delta.trials} "
@@ -4106,22 +4117,23 @@ async def _run_score_projection_check(args: argparse.Namespace) -> int:
 async def _backfill_trials(
     args: argparse.Namespace,
     find: Callable[[AsyncSession], Awaitable[list[UUID]]],
-    saver: TrialSaver,
+    make_saver: Callable[[], TrialSaver],
 ) -> int:
-    """Run *saver* over the trials *find* lists and print how each ended."""
+    """Run the saver *make_saver* returns over the trials *find* lists."""
     if (args.limit is not None and args.limit <= 0) or args.concurrency <= 0:
         print("error: --limit and --concurrency must be positive", file=sys.stderr)
         return 2
     async with session_scope() as session:
         trial_ids = await find(session)
     print(f"{'missing':20s} {len(trial_ids)}")
-    if args.dry_run:
+    # With nothing to save no saver is made, so no secret store is built.
+    if args.dry_run or not trial_ids:
         return 0
     storage = build_object_storage(get_settings())
     outcomes = await refresh_trials(
         session_scope,
         trial_ids,
-        saver=saver,
+        saver=make_saver(),
         storage=storage,
         lane_output_storage=lane_output_storage_for(get_settings(), storage),
         concurrency=args.concurrency,
@@ -4141,7 +4153,7 @@ async def _run_trace_metrics_backfill(args: argparse.Namespace) -> int:
         """The trials with no current metrics."""
         return await trials_missing_metrics(session, limit=args.limit)
 
-    return await _backfill_trials(args, find, save_trial_metrics)
+    return await _backfill_trials(args, find, lambda: save_trial_metrics)
 
 
 async def _run_trial_records_backfill(args: argparse.Namespace) -> int:
@@ -4158,7 +4170,12 @@ async def _run_trial_records_backfill(args: argparse.Namespace) -> int:
             session, task_ids=task_ids, limit=args.limit
         )
 
-    return await _backfill_trials(args, find, save_trial_records)
+    def make_saver() -> TrialSaver:
+        """The record saver bound to a secret store built only when saving."""
+        secrets = build_secret_store(get_settings())
+        return partial(save_trial_records, secrets=secrets)
+
+    return await _backfill_trials(args, find, make_saver)
 
 
 async def _run_pricing_backfill(args: argparse.Namespace) -> int:
@@ -4266,7 +4283,9 @@ async def _run_restore_layered(args: argparse.Namespace) -> int:
     return 1 if report.failures else 0
 
 
-def _admin_trial_resolver(user_id: str) -> Resolve:
+def _admin_trial_resolver(
+    user_id: str, *, secrets: SecretStore | None = None
+) -> Resolve:
     """Read trials' artifacts as an admin with every store the API serves them from,
     each in its own session: resolving closes it before object I/O."""
     settings = get_settings()
@@ -4275,7 +4294,8 @@ def _admin_trial_resolver(user_id: str) -> Resolve:
     lane_outputs = lane_output_storage_for(settings, storage)
 
     async def resolve(trial_id: UUID) -> ResolvedTrialArtifacts | None:
-        """The trial's artifacts, as an admin backfill sees them."""
+        """The trial's artifacts, as an admin backfill sees them; with *secrets*, masked
+        by the run's exact credentials or refused when they cannot be built."""
         async with session_scope() as session:
             return await resolve_trial_artifacts(
                 session,
@@ -4284,6 +4304,7 @@ def _admin_trial_resolver(user_id: str) -> Resolve:
                 storage=storage,
                 original_storage=original,
                 lane_output_storage=lane_outputs,
+                secrets=secrets,
             )
 
     return resolve
@@ -4294,7 +4315,9 @@ async def _run_verifier_details_backfill(args: argparse.Namespace) -> int:
     if args.limit is not None and args.limit <= 0:
         print("error: --limit must be positive", file=sys.stderr)
         return 2
-    resolve = _admin_trial_resolver("verifier-details-backfill")
+    resolve = _admin_trial_resolver(
+        "verifier-details-backfill", secrets=build_secret_store(get_settings())
+    )
     async with session_scope() as session:
         report = await backfill_verifier_details(
             session,
@@ -4534,7 +4557,11 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
         async with session_scope() as session:
             refusals = await backfill_grader_refusals(
                 session,
-                resolve or _admin_trial_resolver("attempt-outcome-backfill"),
+                # With the secret store: a stored reason is masked by exact value.
+                _admin_trial_resolver(
+                    "attempt-outcome-backfill",
+                    secrets=build_secret_store(get_settings()),
+                ),
                 task_bundle_root=get_settings().bundle_root,
                 job_id=args.job_id,
                 dry_run=args.dry_run,
@@ -4596,7 +4623,9 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
     async with session_scope() as session:
         criteria = await backfill_verifier_details(
             session,
-            resolve or _admin_trial_resolver("attempt-outcome-backfill"),
+            _admin_trial_resolver(
+                "attempt-outcome-backfill", secrets=build_secret_store(get_settings())
+            ),
             task_bundle_root=get_settings().bundle_root,
             task_storage=build_object_storage(get_settings()),
             trial_ids=rescored,

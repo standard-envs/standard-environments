@@ -318,6 +318,7 @@ async def serve(settings: WorkerSettings) -> None:
         raise
 
     from ge_api.services.cli_evidence_storage import build_private_evidence_storage
+    from ge_api.services.compute_usage_stored import compute_usage_stored
     from ge_api.services.display_preparation import run_display_preparation
     from ge_api.services.run_group_summaries import run_group_summaries
     from ge_api.services.score_projection import project_queued
@@ -362,6 +363,11 @@ async def serve(settings: WorkerSettings) -> None:
             )
             summaries = (
                 asyncio.create_task(run_group_summaries(sessionmaker, stop))
+                if "control" in queues
+                else None
+            )
+            usage = (
+                asyncio.create_task(compute_usage_stored(sessionmaker, stop))
                 if "control" in queues
                 else None
             )
@@ -457,7 +463,10 @@ async def serve(settings: WorkerSettings) -> None:
                 )
                 for label, refresh in (
                     ("trace metrics refresh", refresh_stale_metrics),
-                    ("trial records refresh", refresh_stale_records),
+                    (
+                        "trial records refresh",
+                        partial(refresh_stale_records, secrets=services.secrets),
+                    ),
                 )
                 if "control" in queues
             ]
@@ -470,6 +479,7 @@ async def serve(settings: WorkerSettings) -> None:
                     ("display preparation", preparation),
                     ("cli listing", listings),
                     ("run group summary", summaries),
+                    ("compute usage", usage),
                     ("gateway sync", gateway_sync),
                 )
                 if task is not None

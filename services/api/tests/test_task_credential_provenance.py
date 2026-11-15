@@ -355,7 +355,8 @@ async def test_platform_required_revalidation_fails_closed_without_provider(
     detail = response.json()["detail"]
     assert detail["code"] == "platform_revalidation_unavailable"
     assert detail["required_credential_source"] == "platform"
-    assert "platform" in detail["message"].lower()
+    assert "owner's keys" in detail["message"]
+    assert "platform" not in detail["message"].lower()
 
     gate_run_count = await session.scalar(
         sa.select(sa.func.count())

@@ -24,7 +24,7 @@ afterEach(() => {
 });
 
 /** Render the whole trial page for *trialId* with no transcript yet and a finished run. */
-function renderPage(trialId: string, transcript?: Transcript, detail: Record<string, unknown> = {}) {
+function renderPage(trialId: string, transcript?: Transcript, detail: Record<string, unknown> = {}, refusal: "off" | null = null) {
   /** Keep the detail observer the real workspace mounts while stubbing panel data. */
   function useObservedWorkspace(_taskId: string | undefined, selectedTrialId: string | undefined, _intents: unknown, userId?: string) {
     useQuery({
@@ -48,7 +48,7 @@ function renderPage(trialId: string, transcript?: Transcript, detail: Record<str
     plugin: "run-analysis",
     version: "0.3.0",
     targets: ["round", "run_group", "jobs"],
-    refusal: null,
+    refusal,
   });
   vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);
   // The page's other reads (verifier, traces, grading retry) are not this test's subject.
@@ -155,4 +155,29 @@ it("lets the reader resize the transcript and grading panes, keeping the split p
   expect(row.style.getPropertyValue("--pane-floor-right")).toBe("380px");
   expect(row.className).toContain("minmax(var(--pane-floor-left),var(--pane-left,1fr))_1px_minmax(var(--pane-floor-right),1fr)");
   expect(localStorage.getItem("ge.trial-pane-share")).toBe("48");
+});
+
+it("anchors the transcript pane, the grades pane and the SE analyze control for the docs", /** Each anchor takes focus only from a reveal, and the SE analyze one holds its control. */ async () => {
+  renderPage(TRIAL);
+  await screen.findByRole("button", { name: "SE analyze" });
+
+  for (const key of ["trial-transcript", "trial-grades", "trial-analyze"]) {
+    const anchor = document.querySelector(`[data-docs-target="${key}"]`);
+    expect(anchor, key).toHaveAttribute("tabindex", "-1");
+  }
+  expect(document.querySelector('[data-docs-target="trial-analyze"]')).toContainElement(screen.getByRole("button", { name: "SE analyze" }));
+});
+
+it("leaves the SE analyze anchor empty, so the docs treat it as hidden, while the reader has no control", /** An empty anchor hides itself, so a reveal shows its notice instead of focusing nothing. */ async () => {
+  renderPage(TRIAL, undefined, {}, "off");
+
+  const anchor = await waitFor(() => {
+    const node = document.querySelector('[data-docs-target="trial-analyze"]');
+    expect(node).not.toBeNull();
+    return node as HTMLElement;
+  });
+  await waitFor(() => expect(analysesApi.fetchAnalysisLaunchOptions).toHaveBeenCalled());
+
+  expect(anchor).toBeEmptyDOMElement();
+  expect(anchor).toHaveClass("empty:hidden");
 });

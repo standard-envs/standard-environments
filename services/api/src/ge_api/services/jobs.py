@@ -766,6 +766,9 @@ def _platform_gateway_intent(
                 facts[model].sampling, plan.protocol.value
             )
         else:
+            # Review finding shown invalid: "platform gateway" and "platform provider"
+            # name the LiteLLM service and its registry, not who pays, so the #1581
+            # owner's-keys wording does not apply to this message.
             if not is_platform_gateway_model(model):
                 raise JobSubmissionRefused(
                     "platform gateway model must be qualified by a registered "
@@ -923,9 +926,9 @@ async def _litellm_byok_intent(
         # One key carries one funding source: never mix platform judge spend
         # into the user's own-key route (425 Codex).
         raise JobSubmissionRefused(
-            f"a {billed_judge.id} judge is platform-funded and cannot share a run "
-            f"on your own {name} key; pick a platform-routed target or "
-            "another judge"
+            f"a {billed_judge.id} judge is billed to the owner's key and cannot "
+            f"share a run on your own {name} key; pick a target on the owner's "
+            "keys or another judge"
         )
     judge_model, judge_model_quantization = _gateway_judge_intent(
         self_hosted,
@@ -2944,6 +2947,48 @@ class ModelAdmission:
     def __init__(self) -> None:
         """Start with no checks run; each distinct input is checked on first use."""
         self._served: dict[tuple[Any, ...], dict[str, ModelCatalog]] = {}
+        self._selected: dict[tuple[Any, ...], dict[CredentialRole, UserCredential]] = {}
+        self._stored: dict[str, list[UserCredential]] = {}
+        self._digests: dict[tuple[tuple[str, str], ...], dict[str, str]] = {}
+
+    async def digests(
+        self, session: AsyncSession, harness_versions: Mapping[str, str]
+    ) -> dict[str, str]:
+        """`release_digests`, read once per distinct set of pinned versions."""
+        key = tuple(sorted(harness_versions.items()))
+        if key not in self._digests:
+            self._digests[key] = await release_digests(session, harness_versions)
+        return dict(self._digests[key])
+
+    async def stored(
+        self, session: AsyncSession, *, user_id: str
+    ) -> list[UserCredential]:
+        """`list_credentials`, read once per user, for the exact-target pick."""
+        if user_id not in self._stored:
+            self._stored[user_id] = await list_credentials(session, user_id=user_id)
+        return list(self._stored[user_id])
+
+    async def select(
+        self,
+        session: AsyncSession,
+        *,
+        user_id: str,
+        agents: Sequence[str],
+        agent_credential_id: UUID | None = None,
+        judge_credential_id: UUID | None = None,
+    ) -> dict[CredentialRole, UserCredential]:
+        """`select_credentials_for_job`, run once per distinct input, so a launch
+        that names no credential lists the stored ones once, not once per job."""
+        key = (user_id, tuple(agents), agent_credential_id, judge_credential_id)
+        if key not in self._selected:
+            self._selected[key] = await select_credentials_for_job(
+                session,
+                user_id=user_id,
+                agents=agents,
+                agent_credential_id=agent_credential_id,
+                judge_credential_id=judge_credential_id,
+            )
+        return dict(self._selected[key])
 
     async def __call__(
         self,
@@ -3755,6 +3800,7 @@ async def submit_task_job(
     task_continuation: TaskContinuation | None = None,
     compaction: Mapping[str, bool] | None = None,
     skill_overlay: Mapping[str, Any] | None = None,
+    flush: bool = True,
 ) -> JobSubmission:
     """Queue one Harbor run against one stored task version.
 
@@ -3991,11 +4037,14 @@ async def submit_task_job(
                 )
                 candidates = [credential]
             else:
+                stored = (
+                    await model_admission.stored(session, user_id=submitted_by)
+                    if model_admission is not None
+                    else await list_credentials(session, user_id=submitted_by)
+                )
                 candidates = [
                     credential
-                    for credential in await list_credentials(
-                        session, user_id=submitted_by
-                    )
+                    for credential in stored
                     if credential.provider is CredentialProvider.OPENROUTER
                 ]
             runnable = [
@@ -4015,7 +4064,12 @@ async def submit_task_job(
                     session, credential_id=judge_credential_id, user_id=submitted_by
                 )
         elif gateway_model is None:
-            selected = await select_credentials_for_job(
+            select = (
+                model_admission.select
+                if model_admission is not None
+                else select_credentials_for_job
+            )
+            selected = await select(
                 session,
                 user_id=submitted_by,
                 agents=effective_agents,
@@ -4288,7 +4342,10 @@ async def submit_task_job(
             },
         }
     try:
-        digests = await release_digests(session, harness_versions or {})
+        read_digests = (
+            model_admission.digests if model_admission is not None else release_digests
+        )
+        digests = await read_digests(session, harness_versions or {})
     except HarnessVersionRefused as exc:
         raise JobSubmissionRefused(str(exc)) from exc
     launched_agents = effective_agents if gateway_model is not None else agents
@@ -4405,8 +4462,14 @@ async def submit_task_job(
         ),
     )
     session.add(job)
+    # A fan-out defers this flush. A priced route flushes so a failed insert rolls back
+    # before cleanup, and a draft run does because nothing orders its row after the job.
+    # Review finding shown invalid: an unflushed job loses nothing. Its id is made
+    # here, no caller reads a server default before the flush, and RETURNING fills it.
+    flush = flush or prepared_route is not None or draft_revision_id is not None
     try:
-        await session.flush()
+        if flush:
+            await session.flush()
     except BaseException:
         # A failed flush leaves PostgreSQL's transaction aborted and its
         # advisory lock held. Roll back before gateway cleanup so no external
@@ -4424,7 +4487,8 @@ async def submit_task_job(
                     digest=task.digest,
                 )
             )
-            await session.flush()
+            if flush:
+                await session.flush()
         except BaseException:
             await session.rollback()
             await _abandon_prepared_route(model_gateway, prepared_route)

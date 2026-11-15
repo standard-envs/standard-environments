@@ -95,7 +95,7 @@ test('prepared documents conjunctively require authorization and supported versi
     requireScalar(ast, 'projector_version', '=', 1);
     requireScalar(ast, 'state', '=', 'ready');
     if (kind === 'trial') {
-      requireScalar(ast, 'scrub_version', '=', 1);
+      requireScalar(ast, 'scrub_version', '=', 2);
       requireScalar(ast, 'artifact_path', '=', 'agent/trajectory.json');
       const freshness = conjuncts(ast.where).find(condition => condition.type === 'or');
       assert.ok(freshness);
@@ -398,6 +398,24 @@ test('a source list forwards its selection and filters to the endpoint\'s list g
   assert.equal(ast.table, 'run_group_summaries');
   requireScalar(ast, 'dataset_id', '=', datasetId);
   requireAuthorization(ast, 'group_id', 'run_group_list', listed);
+});
+
+test('an own list forwards `own` and syncs only the endpoint\'s own grant, never the plain list\'s other groups', async () => {
+  const customBenchmarkId = '00000000-0000-4000-8000-0000000000bb';
+  let forwarded: unknown;
+  const response = await handleRequest(request('runGroups.ownForSource', {customBenchmarkId}), 'https://api.example.test',
+    async (_input, init) => {
+      forwarded = JSON.parse(String(init?.body));
+      // Another person's group the plain list grants must not reach the own list.
+      return Response.json({user_id: 'verified-account', pages: [],
+        allowed: [{kind: 'own_run_group_list', id: taskId}, {kind: 'run_group_list', id: deniedId}]});
+    });
+  assert.equal(response.status, 200);
+  assert.deepEqual(forwarded, {resources: [], group_lists: [{customBenchmarkId, own: true}]});
+  const ast: QueryAST = (await response.json()).queries[0].ast;
+  assert.equal(ast.table, 'run_group_summaries');
+  requireScalar(ast, 'custom_benchmark_id', '=', customBenchmarkId);
+  requireAuthorization(ast, 'group_id', 'own_run_group_list', [taskId]);
 });
 
 test('a dataset page is the one row the endpoint allowed, named by its dataset and group', async () => {

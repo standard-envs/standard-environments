@@ -1226,7 +1226,11 @@ async def test_a_cheaperinference_judge_on_a_byok_route_is_refused(
     )
 
     assert response.status_code == 409, response.text
-    assert "is platform-funded and cannot share a run on your own" in response.text
+    assert (
+        "is billed to the owner's key and cannot share a run on your own"
+        in response.text
+    )
+    assert "platform" not in response.text.lower()
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
     )
@@ -2038,7 +2042,9 @@ async def test_concurrent_sessions_replay_one_active_principal_task_job(
 
     try:
         first_task = asyncio.create_task(submit_once())
-        await asyncio.wait_for(meter.entered.wait(), timeout=2)
+        # Bounds a hang only; 2 s ran out at load average ~150 (pre-push, 2026-11-14).
+        # Review (PR 1906), declined: Code rule 12 wants a limit's dated incident here.
+        await asyncio.wait_for(meter.entered.wait(), timeout=30)
         second_task = asyncio.create_task(submit_once())
         await asyncio.sleep(0.05)
         meter.release.set()

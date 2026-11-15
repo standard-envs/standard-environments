@@ -196,6 +196,14 @@ def metadata_match(filters: PublicationFilters) -> sa.ColumnElement[bool]:
     )
 
 
+def member_task_join() -> sa.ColumnElement[bool]:
+    """The join of a membership to the task version it pins."""
+    return sa.and_(
+        Task.task_id == Membership.task_id,
+        Task.digest == Membership.task_digest,
+    )
+
+
 def matching_members(
     principal: Principal | None,
     filters: PublicationFilters,
@@ -217,13 +225,7 @@ def matching_members(
         conditions.append(Task.task_id == sa.any_(found))
     return (
         sa.select(Membership.dataset_id, Task.task_id)
-        .join(
-            Task,
-            sa.and_(
-                Task.task_id == Membership.task_id,
-                Task.digest == Membership.task_digest,
-            ),
-        )
+        .join(Task, member_task_join())
         .where(*conditions)
     )
 

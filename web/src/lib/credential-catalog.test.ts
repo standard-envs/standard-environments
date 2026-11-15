@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentRosterEntry } from "@/contracts";
 
 import {
+  CREDENTIAL_SOURCE_LABEL,
   KIND_LABEL,
   expiryNote,
   healthPresentation,
@@ -125,6 +126,10 @@ describe("descriptors", () => {
   it("names both kinds", () => {
     expect(KIND_LABEL.oauth_subscription).toBe("OAuth subscription");
     expect(KIND_LABEL.api_key).toBe("API key");
+  });
+
+  it("names the gateway's own keys as the owner's, never the platform's", () => {
+    expect(CREDENTIAL_SOURCE_LABEL.platform).toBe("owner's key");
   });
 });
 

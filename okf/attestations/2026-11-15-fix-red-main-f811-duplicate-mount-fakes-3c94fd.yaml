@@ -1,0 +1,7 @@
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-red-main-f811-duplicate-mount-fakes"
+  at: "2026-11-15T15:17:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read the output-member quota passage (declared outputs indexed once in manifest order with deduplication; refused or unmatched artifacts do not consume the member quota; only the root artifacts/manifest.json is excluded) against trial_artifacts.py at origin/main eae916c97 (_manifest_entry, the declarations loop, _stat_entry and size skips before MAX_OUTPUT_MEMBERS), which #1899 edited elsewhere. Not read: the rest of the note."
+  details: "Test-only change: removes the duplicate is_path_mounted and writable_host_mount_paths pair #1935 added to the trial-output test's fake environment, keeping #1899's identical pair; behavior the note states is unchanged."

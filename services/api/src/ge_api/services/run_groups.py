@@ -79,7 +79,10 @@ from ge_api.schemas import (
     UnrecordedReasonCountRead,
     VoidTrialRead,
 )
-from ge_api.services.benchmark_access import shared_group
+from ge_api.services.benchmark_access import (
+    benchmark_evaluation_access,
+    shared_group,
+)
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     CustomBenchmarkNotFound,
@@ -1559,6 +1562,16 @@ async def read_run_group_cohort(
         .group_by(Trial.job_id)
         .subquery()
     )
+    # The NULL arm pools every account's dataset groups, which `shared_group` never
+    # admits; benchmark cohorts keep only groups the viewer's group list still shows.
+    readable_member = (
+        sa.or_(
+            RunGroup.custom_benchmark_id.is_(None),
+            benchmark_evaluation_access(principal),
+        )
+        if can_read_run_group(anchor, principal)
+        else benchmark_evaluation_access(principal)
+    )
     eligible = (
         sa.select(current_jobs.c.group_id.label("group_id"))
         .join(receipts, receipts.c.job_id == current_jobs.c.job_id)
@@ -1571,9 +1584,7 @@ async def read_run_group_cohort(
         )
         .join(RunGroup, RunGroup.group_id == current_jobs.c.group_id)
         .where(
-            sa.true()
-            if can_read_run_group(anchor, principal)
-            else shared_group(principal),
+            readable_member,
             RunGroup.comparison_fingerprint_version
             == anchor.comparison_fingerprint_version,
             RunGroup.comparison_fingerprint_digest

@@ -1358,6 +1358,24 @@ def _compare(
     return differences
 
 
+async def harbor_run_families(session: AsyncSession) -> list[tuple[str, str]]:
+    """Every family with a Harbor run job or trial, in name order."""
+    by_job = sa.select(Task.org, Task.name).join(
+        JobSubmission, JobSubmission.task_id == Task.task_id
+    )
+    by_trial = (
+        sa.select(Task.org, Task.name)
+        .join(Trial, Trial.task_id == Task.task_id)
+        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+    )
+    union = sa.union(
+        by_job.where(JobSubmission.kind == HARBOR_RUN_KIND),
+        by_trial.where(JobSubmission.kind == HARBOR_RUN_KIND),
+    ).subquery()
+    rows = await session.execute(sa.select(union).order_by(*union.c))
+    return [(org, name) for org, name in rows.all()]
+
+
 async def projection_differences(
     session: AsyncSession, families: Sequence[tuple[str, str]] | None = None
 ) -> tuple[list[ProjectionDifference], int]:
@@ -1373,24 +1391,7 @@ async def projection_differences(
         ).all()
     )
     if families is None:
-        by_job = sa.select(Task.org, Task.name).join(
-            JobSubmission, JobSubmission.task_id == Task.task_id
-        )
-        by_trial = (
-            sa.select(Task.org, Task.name)
-            .join(Trial, Trial.task_id == Task.task_id)
-            .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
-        )
-        union = sa.union(
-            by_job.where(JobSubmission.kind == HARBOR_RUN_KIND),
-            by_trial.where(JobSubmission.kind == HARBOR_RUN_KIND),
-        ).subquery()
-        families = [
-            tuple(row)
-            for row in (
-                await session.execute(sa.select(union).order_by(*union.c))
-            ).all()
-        ]
+        families = await harbor_run_families(session)
     differences: list[ProjectionDifference] = []
     skipped = 0
     for org, name in families:

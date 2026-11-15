@@ -20,6 +20,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import RunGroup, RunGroupSummary, RunGroupSummaryAsk
 from ge_api.schemas import RunGroupRead, RunGroupStockoutMarkRead
+from ge_api.services.run_group_retries import (
+    newer_version_task_ids,
+    owner_principal,
+    settled_failed_or_void_tasks,
+)
 from ge_api.services.run_groups import (
     RunGroupNotFound,
     _run_group_reads,
@@ -46,7 +51,9 @@ FIRST_BACKOFF_SECONDS = 1.0
 DETAIL_FIELDS = frozenset({"children", "harbor_aggregates"})
 #: Bump when what `_run_group_reads`, `_parts` or `_collapsed_facts` computes changes
 #: with no change to the read model, so worker start refills every stored row.
-CALCULATION_VERSION = 3
+CALCULATION_VERSION = 4
+#: The summary key a campaign group's newer task versions are stored under.
+NEWER_VERSIONS = "newer_version_task_ids"
 
 
 def _without_prose(schema: Any) -> Any:
@@ -115,12 +122,38 @@ def _parts(read: RunGroupRead) -> tuple[dict[str, Any], dict[str, Any]]:
     return summary, read.model_dump(mode="json", include=set(DETAIL_FIELDS))
 
 
+async def _newer_versions(session: AsyncSession, group: RunGroup) -> list[UUID] | None:
+    """A Community campaign group's newer task versions as its submitter's retry state
+    lists them: empty when no slot settled failed or void, and None for other groups."""
+    if None in (group.campaign_id, group.custom_benchmark_id) or group.comparison_id:
+        return None
+    # Migration `e9cb8dc66a24` asks for exactly the groups this gate passes, matched on
+    # the same three fields, whether or not their row holds the list yet.
+    ran = await settled_failed_or_void_tasks(session, group)
+    if not ran:
+        return []
+    # Review finding shown invalid (role and shares ask nothing): on a live campaign's
+    # published benchmark every member reads and runs for any account, and the rest is
+    # the submitter's own; ending, unpublish, archive and delete all cancel the group.
+    submitter = await owner_principal(session, group.submitted_by)
+    # Review finding shown invalid (recompute cost, also in `store_answer`): an ask row
+    # does not record what changed, so each pass recomputes the list; a quiet group
+    # sends only the settled-slot reads, and a control route has already committed.
+    return await newer_version_task_ids(session, group, submitter, ran=ran)
+
+
 async def store_run_group(
     session: AsyncSession, group: RunGroup, read: RunGroupRead
 ) -> None:
     """Write *read* when it differs from the stored row; a pass that changes nothing
     writes nothing, so `computed_at` moves only when the numbers do."""
     summary, detail = _parts(read)
+    # Review finding shown invalid (the list's error stops the row): its refusals read
+    # as [], so only a database error raises, which ends this pass's own reads too, and
+    # cancel, pause and resume commit before `store_answer`; Rerun never calls it.
+    newer = await _newer_versions(session, group)
+    if newer is not None:
+        summary[NEWER_VERSIONS] = [str(task_id) for task_id in newer]
     source = [
         str(group.dataset_id),
         str(group.custom_benchmark_id),

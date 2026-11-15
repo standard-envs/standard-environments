@@ -1,0 +1,213 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-14T22:04:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited sections against run_group_summaries.py (_newer_versions, store_run_group, CALCULATION_VERSION), migration 20261114_campaign_newer_version_asks.py, sync_reads.readable_group_lists, run_groups.group_list_visibility, campaign-join.tsx and run-groups-hooks.ts; statement counts and visibility from test runs on ge_test_campaignbanner. Did not re-read the rest of each note."
+  details: "Stored newer_version_task_ids on campaign group summaries, three new summary asks, campaign banner read from Zero with no retry-state request on load."
+- note: "okf/architectures/live-events.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-14T22:04:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited sections against run_group_summaries.py (_newer_versions, store_run_group, CALCULATION_VERSION), migration 20261114_campaign_newer_version_asks.py, sync_reads.readable_group_lists, run_groups.group_list_visibility, campaign-join.tsx and run-groups-hooks.ts; statement counts and visibility from test runs on ge_test_campaignbanner. Did not re-read the rest of each note."
+  details: "Stored newer_version_task_ids on campaign group summaries, three new summary asks, campaign banner read from Zero with no retry-state request on load."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-14T22:04:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited sections against run_group_summaries.py (_newer_versions, store_run_group, CALCULATION_VERSION), migration 20261114_campaign_newer_version_asks.py, sync_reads.readable_group_lists, run_groups.group_list_visibility, campaign-join.tsx and run-groups-hooks.ts; statement counts and visibility from test runs on ge_test_campaignbanner. Did not re-read the rest of each note."
+  details: "Stored newer_version_task_ids on campaign group summaries, three new summary asks, campaign banner read from Zero with no retry-state request on load."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-14T22:04:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited sections against run_group_summaries.py (_newer_versions, store_run_group, CALCULATION_VERSION), migration 20261114_campaign_newer_version_asks.py, sync_reads.readable_group_lists, run_groups.group_list_visibility, campaign-join.tsx and run-groups-hooks.ts; statement counts and visibility from test runs on ge_test_campaignbanner. Did not re-read the rest of each note."
+  details: "Stored newer_version_task_ids on campaign group summaries, three new summary asks, campaign banner read from Zero with no retry-state request on load."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-14T22:04:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for retry state, newer version, campaign, run-groups-client and run-groups-hooks; they name the changed files only as sources (guide import, route clients, auth roles). The change adds storedNewerVersions and a guide sentence and no route, role or import rule. Did not re-read the notes in full."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-14T22:04:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for retry state, newer version, campaign, run-groups-client and run-groups-hooks; they name the changed files only as sources (guide import, route clients, auth roles). The change adds storedNewerVersions and a guide sentence and no route, role or import rule. Did not re-read the notes in full."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-14T22:04:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for retry state, newer version, campaign, run-groups-client and run-groups-hooks; they name the changed files only as sources (guide import, route clients, auth roles). The change adds storedNewerVersions and a guide sentence and no route, role or import rule. Did not re-read the notes in full."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-14T22:04:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for retry state, newer version, campaign, run-groups-client and run-groups-hooks; they name the changed files only as sources (guide import, route clients, auth roles). The change adds storedNewerVersions and a guide sentence and no route, role or import rule. Did not re-read the notes in full."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-14T22:35:16Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sections edited for the pre-push review against migration 20261114_campaign_newer_version_asks.py (ROW_ASKS, rerun WHEN and uuid match), campaigns._end and end_benchmark_campaigns, sync_reads.readable_group_lists and GroupListSelection.own, services/zero queries.ts ownForSource, kinds.ts, handler.ts, and run-groups-hooks.ts useStoredNewerVersions; EXPLAIN and tests run on ge_test_campaignbanner. Did not re-read the rest of each note."
+  details: "Pre-push review fixes: rerun ask is a row trigger with WHEN and an uncast group_id match; no campaigns ask, with the reason; runGroups.ownForSource syncs only the viewer's own groups; no-replica rule stated for Community joiners; CALCULATION_VERSION 4 recalculates every summary once."
+- note: "okf/architectures/live-events.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-14T22:35:16Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sections edited for the pre-push review against migration 20261114_campaign_newer_version_asks.py (ROW_ASKS, rerun WHEN and uuid match), campaigns._end and end_benchmark_campaigns, sync_reads.readable_group_lists and GroupListSelection.own, services/zero queries.ts ownForSource, kinds.ts, handler.ts, and run-groups-hooks.ts useStoredNewerVersions; EXPLAIN and tests run on ge_test_campaignbanner. Did not re-read the rest of each note."
+  details: "Pre-push review fixes: rerun ask is a row trigger with WHEN and an uncast group_id match; no campaigns ask, with the reason; runGroups.ownForSource syncs only the viewer's own groups; no-replica rule stated for Community joiners; CALCULATION_VERSION 4 recalculates every summary once."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-14T22:35:16Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sections edited for the pre-push review against migration 20261114_campaign_newer_version_asks.py (ROW_ASKS, rerun WHEN and uuid match), campaigns._end and end_benchmark_campaigns, sync_reads.readable_group_lists and GroupListSelection.own, services/zero queries.ts ownForSource, kinds.ts, handler.ts, and run-groups-hooks.ts useStoredNewerVersions; EXPLAIN and tests run on ge_test_campaignbanner. Did not re-read the rest of each note."
+  details: "Pre-push review fixes: rerun ask is a row trigger with WHEN and an uncast group_id match; no campaigns ask, with the reason; runGroups.ownForSource syncs only the viewer's own groups; no-replica rule stated for Community joiners; CALCULATION_VERSION 4 recalculates every summary once."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-14T22:35:16Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sections edited for the pre-push review against migration 20261114_campaign_newer_version_asks.py (ROW_ASKS, rerun WHEN and uuid match), campaigns._end and end_benchmark_campaigns, sync_reads.readable_group_lists and GroupListSelection.own, services/zero queries.ts ownForSource, kinds.ts, handler.ts, and run-groups-hooks.ts useStoredNewerVersions; EXPLAIN and tests run on ge_test_campaignbanner. Did not re-read the rest of each note."
+  details: "Pre-push review fixes: rerun ask is a row trigger with WHEN and an uncast group_id match; no campaigns ask, with the reason; runGroups.ownForSource syncs only the viewer's own groups; no-replica rule stated for Community joiners; CALCULATION_VERSION 4 recalculates every summary once."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-14T23:16:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sections edited for the second review round against run_group_summaries._newer_versions (the split-child gate) and store_run_group, migration 20261114_campaign_newer_version_asks.py (ROW_ASKS rerun_source WHEN and retry_decision row, ASK_TABLES), run_group_retries.newer_version_task_ids and schedule_automatic_run_group_retries, run_groups child current_job_id, and run-groups-hooks.ts useStoredNewerVersions; tests run on ge_test_campaign_banner. Did not re-read the rest of each note."
+  details: "Second review round: retry-decision ask, rerun ask WHEN limited to uuid text, stored list also for a task with several current jobs."
+- note: "okf/architectures/live-events.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-14T23:16:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sections edited for the second review round against run_group_summaries._newer_versions (the split-child gate) and store_run_group, migration 20261114_campaign_newer_version_asks.py (ROW_ASKS rerun_source WHEN and retry_decision row, ASK_TABLES), run_group_retries.newer_version_task_ids and schedule_automatic_run_group_retries, run_groups child current_job_id, and run-groups-hooks.ts useStoredNewerVersions; tests run on ge_test_campaign_banner. Did not re-read the rest of each note."
+  details: "Second review round: retry-decision ask, rerun ask WHEN limited to uuid text, stored list also for a task with several current jobs."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-14T23:16:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sections edited for the second review round against run_group_summaries._newer_versions (the split-child gate) and store_run_group, migration 20261114_campaign_newer_version_asks.py (ROW_ASKS rerun_source WHEN and retry_decision row, ASK_TABLES), run_group_retries.newer_version_task_ids and schedule_automatic_run_group_retries, run_groups child current_job_id, and run-groups-hooks.ts useStoredNewerVersions; tests run on ge_test_campaign_banner. Did not re-read the rest of each note."
+  details: "Second review round: retry-decision ask, rerun ask WHEN limited to uuid text, stored list also for a task with several current jobs."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-14T23:16:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sections edited for the second review round against run_group_summaries._newer_versions (the split-child gate) and store_run_group, migration 20261114_campaign_newer_version_asks.py (ROW_ASKS rerun_source WHEN and retry_decision row, ASK_TABLES), run_group_retries.newer_version_task_ids and schedule_automatic_run_group_retries, run_groups child current_job_id, and run-groups-hooks.ts useStoredNewerVersions; tests run on ge_test_campaign_banner. Did not re-read the rest of each note."
+  details: "Second review round: retry-decision ask, rerun ask WHEN limited to uuid text, stored list also for a task with several current jobs."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-14T23:36:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the newer-version passages after merging PR 1888 against run_group_summaries._newer_versions, run_group_retries.settled_failed_or_void_tasks and newer_version_task_ids, migration 20261114_campaign_newer_version_asks.py, PR 1888's RETRY_TABLES in 20261114_live_run_group_retry.py, the 20261106 summary ask registry, and the writers of job failure fields, cancel stamps, reopened_at and attempt_number (worker store.py and service.py, credentials.py, run_groups.cancel_run_group, run_group_retries reopen and replacement). Did not re-read the rest of each note."
+  details: "The list's gate is the selection newer_version_task_ids uses; every Community campaign group stores the key from its first pass; RETRY_TABLES coverage stated in live-events."
+- note: "okf/architectures/live-events.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-14T23:36:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the newer-version passages after merging PR 1888 against run_group_summaries._newer_versions, run_group_retries.settled_failed_or_void_tasks and newer_version_task_ids, migration 20261114_campaign_newer_version_asks.py, PR 1888's RETRY_TABLES in 20261114_live_run_group_retry.py, the 20261106 summary ask registry, and the writers of job failure fields, cancel stamps, reopened_at and attempt_number (worker store.py and service.py, credentials.py, run_groups.cancel_run_group, run_group_retries reopen and replacement). Did not re-read the rest of each note."
+  details: "The list's gate is the selection newer_version_task_ids uses; every Community campaign group stores the key from its first pass; RETRY_TABLES coverage stated in live-events."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-14T23:36:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the newer-version passages after merging PR 1888 against run_group_summaries._newer_versions, run_group_retries.settled_failed_or_void_tasks and newer_version_task_ids, migration 20261114_campaign_newer_version_asks.py, PR 1888's RETRY_TABLES in 20261114_live_run_group_retry.py, the 20261106 summary ask registry, and the writers of job failure fields, cancel stamps, reopened_at and attempt_number (worker store.py and service.py, credentials.py, run_groups.cancel_run_group, run_group_retries reopen and replacement). Did not re-read the rest of each note."
+  details: "The list's gate is the selection newer_version_task_ids uses; every Community campaign group stores the key from its first pass; RETRY_TABLES coverage stated in live-events."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-14T23:36:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the newer-version passages after merging PR 1888 against run_group_summaries._newer_versions, run_group_retries.settled_failed_or_void_tasks and newer_version_task_ids, migration 20261114_campaign_newer_version_asks.py, PR 1888's RETRY_TABLES in 20261114_live_run_group_retry.py, the 20261106 summary ask registry, and the writers of job failure fields, cancel stamps, reopened_at and attempt_number (worker store.py and service.py, credentials.py, run_groups.cancel_run_group, run_group_retries reopen and replacement). Did not re-read the rest of each note."
+  details: "The list's gate is the selection newer_version_task_ids uses; every Community campaign group stores the key from its first pass; RETRY_TABLES coverage stated in live-events."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-15T00:01:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read the reworded newer-version sentences against run_group_summaries._newer_versions, run_group_retries.settled_failed_or_void_tasks and newer_version_task_ids, and the RETRY_TABLES coverage paragraph against migration f0d2dd002eee; wording only, no fact changed. Did not re-read the rest of each note."
+  details: "ce-noslop pass on text from bb9c751573 and 2b4e9d65f6."
+- note: "okf/architectures/live-events.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-15T00:01:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read the reworded newer-version sentences against run_group_summaries._newer_versions, run_group_retries.settled_failed_or_void_tasks and newer_version_task_ids, and the RETRY_TABLES coverage paragraph against migration f0d2dd002eee; wording only, no fact changed. Did not re-read the rest of each note."
+  details: "ce-noslop pass on text from bb9c751573 and 2b4e9d65f6."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-15T00:01:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read the reworded newer-version sentences against run_group_summaries._newer_versions, run_group_retries.settled_failed_or_void_tasks and newer_version_task_ids, and the RETRY_TABLES coverage paragraph against migration f0d2dd002eee; wording only, no fact changed. Did not re-read the rest of each note."
+  details: "ce-noslop pass on text from bb9c751573 and 2b4e9d65f6."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-15T00:01:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read the reworded newer-version sentences against run_group_summaries._newer_versions, run_group_retries.settled_failed_or_void_tasks and newer_version_task_ids, and the RETRY_TABLES coverage paragraph against migration f0d2dd002eee; wording only, no fact changed. Did not re-read the rest of each note."
+  details: "ce-noslop pass on text from bb9c751573 and 2b4e9d65f6."
+- note: "okf/architectures/live-events.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-15T04:23:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read the run_groups rerun-ask sentences of the newer_version_task_ids paragraph against ROW_ASKS in e9cb8dc66a24 (rerun_source on INSERT, rerun_source_named on UPDATE OF launch_request), routers/run_groups.py's single and comparison rerun updates after finalize_run_group, and task_qa_proposals' launch_request update. The rest of the note was not re-read."
+  details: "A run_groups row naming a uuid-text rerun_of asks its source on insert and when an update sets a new one; the routes take the update path."
+- note: "okf/architectures/live-events.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-15T04:37:04Z"
+  kind: reread
+  status: pass
+  method: "Re-read the run_groups rerun-ask sentences of the newer_version_task_ids paragraph against ROW_ASKS and _named_source in e9cb8dc66a24 (rerun_source on INSERT; rerun_source_named on UPDATE OF launch_request when rerun_of changes, matching the new and the old uuid-text source). The rest of the note was not re-read."
+  details: "A changed rerun_of asks the source it names and the one it named before; clearing it asks the old source."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-15T06:37:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the no-replica sentence of the newer-version paragraph against useStoredNewerVersions (run-groups-hooks.ts), its only caller in campaign-join.tsx, useZeroOwnRunGroupList and useZeroRows (zero-reads.tsx: no client without NEXT_PUBLIC_GE_ZERO_URL, no rows until connected), and _newer_versions / settled_failed_or_void_tasks, which read no lane. The rest of the note was not re-read."
+  details: "The no-replica rule names its scope: every lane, and a deployment with no NEXT_PUBLIC_GE_ZERO_URL; no lane or deployment has a REST path for the banner."
+- note: "okf/architectures/live-events.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-15T08:10:53Z"
+  kind: reread
+  status: pass
+  method: "Read the e9cb8dc66a24 ask sentence against _STORING in 20261114_campaign_newer_version_asks.py and the gate in _newer_versions (run_group_summaries.py:128), both after 53dd65a1ec."
+  details: "Greptile on #1938 (2026-11-15): the newer-version asks now pick Community campaign groups by campaign_id, custom_benchmark_id and comparison_id, the gate _newer_versions uses, not by whether their stored row holds the key; the sentence says so. The rest of the note was not re-read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-15T08:55:26Z"
+  kind: reread
+  status: pass
+  method: "Read the e9cb8dc66a24 paragraph against ASK_TABLES, _function and upgrade() in 20261114_campaign_newer_version_asks.py, and the measurement run on a test database."
+  details: "Codex security on #1938 (2026-11-15): campaign_tasks and custom_benchmark_tasks now ask once per group per statement, the update pairing old and new rows on (owner, task_id); the paragraph says so with the 500-tile, 14-group numbers (7,000 asks as a row trigger, 14 now). The rest of the note was not re-read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-15T14:43:35Z"
+  kind: reread
+  status: pass
+  method: "Read the e9cb8dc66a24 paragraph (campaign_tasks and custom_benchmark_tasks asks, the run_groups and retry-decision asks, the no-campaigns-ask sentence) against ASK_TABLES, ROW_ASKS, _function and upgrade() in 20261114_campaign_newer_version_asks.py after ordinal joined the member columns. The 500-tile, 14-group timings were not re-measured and the rest of the note was not re-read."
+  details: "Review of #1938 (2026-11-15): a member reorder rewrites only ordinal, which the stored list's order follows, so ordinal is watched and a reorder asks; the paragraph no longer says it asks nothing."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-15T14:43:36Z"
+  kind: reread
+  status: pass
+  method: "Read the stored-list passage and the e9cb8dc66a24 sentence against _newer_versions, store_run_group and ASK_TABLES in 20261114_campaign_newer_version_asks.py after ordinal joined the member columns. The statement counts were not re-measured and the rest of the note was not re-read."
+  details: "Review of #1938 (2026-11-15): the migration sentence says a benchmark member also asks when it is reordered."

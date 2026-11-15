@@ -8,6 +8,7 @@ import json
 import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from ipaddress import ip_address
@@ -64,6 +65,18 @@ def rotated_model_id(info: Mapping[str, Any]) -> str:
 _MISSING_MODEL = re.compile(r"(Model with id=\S+ not found in db|, model not found$)")
 _PLATFORM_CATALOG_CACHE_SECONDS = 30.0
 IdentityTokenProvider = Callable[[], Awaitable[str]]
+
+
+def _with_price_freshness(models: tuple[CatalogModel, ...]) -> tuple[CatalogModel, ...]:
+    """Mark held rows priced past freshness `CACHE_EXPIRED`, as a fresh load does."""
+    return tuple(
+        replace(model, availability_reason=CatalogUnavailableReason.CACHE_EXPIRED)
+        if model.availability_reason is None
+        and model.price is not None
+        and not cheaperinference_price_is_fresh(model.price.observed_at)
+        else model
+        for model in models
+    )
 
 
 def _secret_values(value: Any, key: str = "") -> list[str]:
@@ -345,6 +358,9 @@ class LiteLlmProxyClient:
             str, tuple[float, LiteLlmProxyError]
         ] = {}
         self._platform_model_locks: dict[str, asyncio.Lock] = {}
+        self._platform_refreshes: dict[str, asyncio.Task[None]] = {}
+        # Providers whose last change reached no page; the next refresh wakes them.
+        self._platform_wakes_owed: set[str] = set()
 
     async def is_ready(self) -> bool:
         try:
@@ -550,12 +566,21 @@ class LiteLlmProxyClient:
         return ids
 
     async def platform_models(
-        self, provider: PlatformGatewayProvider
+        self,
+        provider: PlatformGatewayProvider,
+        *,
+        on_change: Callable[[], Awaitable[None]] | None = None,
     ) -> tuple[CatalogModel, ...]:
+        """One platform provider's synced gateway rows; an expired one is served while
+        one background refresh runs, which awaits `on_change` when the rows changed."""
+        # A failing gateway keeps the last listing served, each failed refresh logged,
+        # so the roster shows the rows the gateway last confirmed.
         cached = self._platform_model_cache.get(provider.id)
         now = monotonic()
-        if cached is not None and now < cached[0]:
-            return cached[1]
+        if cached is not None:
+            if now >= cached[0]:
+                self._refresh_platform_models_beside(provider, now, on_change)
+            return _with_price_freshness(cached[1])
         cached_error = self._platform_model_error_cache.get(provider.id)
         if cached_error is not None and now < cached_error[0]:
             raise type(cached_error[1])(
@@ -566,7 +591,7 @@ class LiteLlmProxyClient:
             cached = self._platform_model_cache.get(provider.id)
             now = monotonic()
             if cached is not None and now < cached[0]:
-                return cached[1]
+                return _with_price_freshness(cached[1])
             cached_error = self._platform_model_error_cache.get(provider.id)
             if cached_error is not None and now < cached_error[0]:
                 raise type(cached_error[1])(
@@ -594,6 +619,75 @@ class LiteLlmProxyClient:
                 models,
             )
             return models
+
+    def _refresh_platform_models_beside(
+        self,
+        provider: PlatformGatewayProvider,
+        now: float,
+        on_change: Callable[[], Awaitable[None]] | None,
+    ) -> None:
+        """Start one refresh of an expired listing, unless one runs or the last failed
+        within the cache window."""
+        lock = self._platform_model_locks.setdefault(provider.id, asyncio.Lock())
+        failed = self._platform_model_error_cache.get(provider.id)
+        if provider.id in self._platform_refreshes or (
+            failed is not None and now < failed[0]
+        ):
+            return
+        task = asyncio.create_task(
+            self._refresh_platform_models(provider, lock, on_change)
+        )
+        self._platform_refreshes[provider.id] = task
+        task.add_done_callback(
+            lambda _: self._platform_refreshes.pop(provider.id, None)
+        )
+
+    async def _refresh_platform_models(
+        self,
+        provider: PlatformGatewayProvider,
+        lock: asyncio.Lock,
+        on_change: Callable[[], Awaitable[None]] | None,
+    ) -> None:
+        """Replace the listing on success; on failure keep it and note the error, so
+        reads keep the last listing and the next try waits out the cache window."""
+        async with lock:
+            try:
+                # No read waits on this load, so only the client timeout bounds it.
+                models = await self._load_platform_models(provider)
+            except Exception as error:  # noqa: BLE001 -- any failure waits out the window
+                logger.warning(
+                    "platform gateway catalog refresh failed for %s: %s",
+                    provider.id,
+                    error,
+                )
+                self._platform_model_error_cache[provider.id] = (
+                    monotonic() + _PLATFORM_CATALOG_CACHE_SECONDS,
+                    LiteLlmProxyError(
+                        str(error) or "LiteLLM platform catalog timed out"
+                    ),
+                )
+                return
+            self._platform_model_error_cache.pop(provider.id, None)
+            before = self._platform_model_cache.get(provider.id)
+            self._platform_model_cache[provider.id] = (
+                monotonic() + _PLATFORM_CATALOG_CACHE_SECONDS,
+                models,
+            )
+        changed = before is None or before[1] != models
+        if on_change is None or not (
+            changed or provider.id in self._platform_wakes_owed
+        ):
+            return
+        # The read that started this refresh already answered with the old rows.
+        try:
+            await on_change()
+        except Exception as error:  # noqa: BLE001 -- the listing stands; the next refresh wakes
+            self._platform_wakes_owed.add(provider.id)
+            logger.warning(
+                "platform catalog wake failed for %s: %s", provider.id, error
+            )
+        else:
+            self._platform_wakes_owed.discard(provider.id)
 
     async def _load_platform_models(
         self, provider: PlatformGatewayProvider
@@ -694,12 +788,55 @@ class LiteLlmProxyClient:
         )
 
     async def revoke_virtual_key_alias(self, alias: str) -> None:
-        await self._request(
-            "POST",
-            "/key/delete",
-            json={"key_aliases": [alias]},
-            accept_missing_key=True,
-        )
+        """Delete every key under `alias` when /key/list finds one. LiteLLM logs a
+        delete that finds no key as two ERROR tracebacks, so none is sent then."""
+        # A found key is deleted by alias, so a mint since the lookup goes too; a mint
+        # after an empty lookup needs its caller to ask again, as stop_se_key does.
+        if await self._alias_has_key(alias):
+            await self._request(
+                "POST",
+                "/key/delete",
+                json={"key_aliases": [alias]},
+                accept_missing_key=True,
+            )
+
+    async def _alias_has_key(self, alias: str) -> bool:
+        """Whether /key/list holds a key whose alias is exactly `alias`, reading
+        each page of at most 100, LiteLLM's own limit, until one is found."""
+        page = 1
+        while True:
+            query = (
+                f"key_alias={quote(alias, safe='')}&size=100&page={page}"
+                "&return_full_object=true&substring_matching=false"
+            )
+            response = await self._request("GET", f"/key/list?{query}")
+            data = self._json_object(response, endpoint="/key/list")
+            keys, pages = data.get("keys"), data.get("total_pages")
+            # bool subclasses int; a boolean or negative page count must not end it.
+            if (
+                not isinstance(keys, list)
+                or not isinstance(pages, int)
+                or isinstance(pages, bool)
+                or pages < 0
+            ):
+                raise LiteLlmProxyContractError(
+                    "LiteLLM /key/list returned no key list"
+                )
+            # A row whose alias is missing cannot be confirmed, so the revoke fails.
+            aliases = [
+                key.get("key_alias") if isinstance(key, Mapping) else None
+                for key in keys
+            ]
+            if not all(isinstance(found, str) for found in aliases):
+                raise LiteLlmProxyContractError(
+                    "LiteLLM /key/list returned no key list"
+                )
+            # A gateway that matched the alias loosely must not cause a delete.
+            if alias in aliases:
+                return True
+            if page >= pages:
+                return False
+            page += 1
 
     async def _best_effort_revoke(self, identifier: str, *, alias: str) -> None:
         try:

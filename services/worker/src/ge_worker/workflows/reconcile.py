@@ -8,7 +8,11 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 
 from temporalio import workflow
-from temporalio.exceptions import ApplicationError, WorkflowAlreadyStartedError
+from temporalio.exceptions import (
+    ApplicationError,
+    WorkflowAlreadyStartedError,
+    is_cancelled_exception,
+)
 
 with workflow.unsafe.imports_passed_through():
     from ge_worker.workflows.housekeeping import HousekeepingInput
@@ -46,10 +50,21 @@ def wake_due(request: ReconcileInput, last: datetime, now: datetime) -> bool:
     )
 
 
+def _read_child(child: workflow.ChildWorkflowHandle) -> None:
+    """Read a completed child's failure while its parent run is open, ignoring
+    cancellation."""
+    if (
+        not child.cancelled()
+        and (error := child.exception()) is not None
+        and not is_cancelled_exception(error)
+    ):
+        workflow.logger.warning("housekeeping child %s failed: %s", child.id, error)
+
+
 async def _start_row(request: ReconcileInput, row: ReconcileRow) -> int:
     """Start *row* as a child that outlives the loop; 0 if it is still running."""
     try:
-        await workflow.start_child_workflow(
+        child = await workflow.start_child_workflow(
             "HousekeepingWorkflow",
             HousekeepingInput(row.method, request.heartbeat_seconds),
             id=f"housekeeping-{row.row_id}.{request.deployment}",
@@ -57,6 +72,11 @@ async def _start_row(request: ReconcileInput, row: ReconcileRow) -> int:
         )
     except WorkflowAlreadyStartedError:
         return 0
+    # Post-continue-as-new failures do not reach the closed parent (Temporal docs);
+    # test_a_child_fails_after_its_parent_continues checks that boundary.
+    # SDK 1.31 eviction cancels tracked tasks and suppresses deletion errors, so
+    # preventing this SDK error needs no reader handoff or blocking rollover wait.
+    child.add_done_callback(_read_child)
     return 1
 
 

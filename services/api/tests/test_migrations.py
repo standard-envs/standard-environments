@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 from argparse import Namespace
 from collections.abc import Iterator
@@ -30,6 +31,7 @@ import sqlalchemy as sa
 from alembic import command
 from alembic.config import Config
 
+from ge_api.db.migration_retry import MIGRATION_LOCK_TIMEOUT_SECONDS
 from ge_api.db.schema_revision import alembic_head
 from ge_api.testing import API_ROOT, temporary_migrated_database
 
@@ -238,7 +240,8 @@ def test_migrations_bound_lock_waits_once_they_hold_the_advisory_lock(
         sa.event.remove(sa.engine.Engine, "before_cursor_execute", record)
 
     advisory = next(i for i, s in enumerate(statements) if "pg_advisory_lock" in s)
-    assert "SET LOCAL lock_timeout = '30s'" in statements[advisory + 1 :]
+    limit = f"SET LOCAL lock_timeout = '{MIGRATION_LOCK_TIMEOUT_SECONDS}s'"
+    assert limit in statements[advisory + 1 :]
 
 
 def test_every_migration_transaction_bounds_its_lock_waits(
@@ -269,7 +272,8 @@ def test_every_migration_transaction_bounds_its_lock_waits(
         if statement.lstrip().upper().startswith(("ALTER", "CREATE", "DROP"))
     ]
     assert any(autocommit for autocommit, _, _ in ddl), ddl
-    assert [d for d in ddl if not d[0] and d[1] != "30s"] == []
+    limit = f"{MIGRATION_LOCK_TIMEOUT_SECONDS}s"
+    assert [d for d in ddl if not d[0] and d[1] != limit] == []
     assert [d for d in ddl if d[0] and d[1] != "0"] == []
 
 
@@ -6427,3 +6431,46 @@ def test_model_setup_boards_stored_before_the_compared_cohort_are_marked(
         engine.dispose()
         assert marks == {boards["plain"]: "data", boards["redefined"]: "definition"}
         assert dirty is True
+
+
+def test_the_facet_migration_waits_for_its_trigger_locks_holding_no_reader_lock(
+    database_url: str,
+) -> None:
+    """A writer on `tasks` stalls the facet migration at its trigger, and it holds no
+    lock on `site_counts` until then, so a reader of the counts never waits on it."""
+    from alembic.script import ScriptDirectory
+
+    revision = "b5e81d0c4a37"
+    with temporary_migrated_database(database_url, purpose="facet-lock-order") as url:
+        config = _alembic_config(url)
+        step = ScriptDirectory.from_config(config).get_revision(revision)
+        assert step is not None and isinstance(step.down_revision, str)
+        command.downgrade(config, step.down_revision)
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        at_triggers = threading.Event()
+
+        def note_triggers(_conn, _cursor, statement, *_args) -> None:
+            """Signal that the migration is about to run its trigger statements."""
+            if "CREATE TRIGGER benchmark_facets_task_labels" in statement:
+                at_triggers.set()
+
+        writer = engine.connect()
+        writing = writer.begin()
+        writer.execute(sa.text("UPDATE tasks SET title = title WHERE false"))
+        sa.event.listen(sa.engine.Engine, "before_cursor_execute", note_triggers)
+        try:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                migrating = pool.submit(command.upgrade, config, revision)
+                assert at_triggers.wait(60), "the migration never reached its triggers"
+                try:
+                    with engine.connect() as reader:
+                        reader.execute(sa.text("SET LOCAL lock_timeout = '1s'"))
+                        reader.execute(sa.text("SELECT count(*) FROM site_counts"))
+                    assert not migrating.done()
+                finally:
+                    writing.commit()
+                    writer.close()
+                migrating.result(timeout=60)
+        finally:
+            sa.event.remove(sa.engine.Engine, "before_cursor_execute", note_triggers)
+            engine.dispose()

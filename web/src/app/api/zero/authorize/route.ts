@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { READ_KINDS } from "../../../../../../services/zero/src/kinds";
-import { groupListArgs, pageSelection } from "../../../../../../services/zero/src/queries";
+import { groupListSelection, pageSelection } from "../../../../../../services/zero/src/queries";
 import { authConfiguration } from "@/lib/auth-config";
 import { readBoundedBody } from "@/lib/request-limits";
 
@@ -10,7 +10,7 @@ const requestSchema = z.object({
   resources: z.array(z.object({ kind: z.enum(READ_KINDS.filter((row) => row.prefix).map((row) => row.kind) as [string, ...string[]]), id: z.uuid() }).strict()).max(100),
   pages: z.array(pageSelection).max(8).optional(),
   // A source's run group list, answered by the REST list's rule; Zero names at most 100 queries.
-  group_lists: z.array(groupListArgs).max(100).optional(),
+  group_lists: z.array(groupListSelection).max(100).optional(),
 }).strict();
 const NO_STORE = { "Cache-Control": "no-store" };
 

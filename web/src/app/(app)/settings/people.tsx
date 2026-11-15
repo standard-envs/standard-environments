@@ -28,7 +28,7 @@ export function People() {
     <div className="mx-auto max-w-6xl space-y-4 p-4">
       <p className="max-w-3xl text-[13px] leading-relaxed text-muted">
         A dev sees every run and admin section, and launches only with their own
-        provider keys. Only you invite people, change roles, or spend the platform keys.
+        provider keys. Only you invite people, change roles, or spend the owner&apos;s keys.
       </p>
 
       <p className="text-[13px] text-muted">

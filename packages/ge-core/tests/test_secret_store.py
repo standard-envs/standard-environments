@@ -487,10 +487,14 @@ def test_registered_composites_are_masked_through_repeated_encoding() -> None:
 def test_registered_composites_are_masked_beyond_four_encoding_layers() -> None:
     """The search bound comes from the artifact, not an arbitrary depth cap."""
     encoded = FAKE_CODEX_AUTH_JSON
-    for _ in range(7):
+    for depth in range(1, 8):
         encoded = json.dumps(encoded)
 
-        assert scrub(encoded, [FAKE_CODEX_AUTH_JSON]) == "[redacted:credential]"
+        masked = scrub(encoded, [FAKE_CODEX_AUTH_JSON])
+        # The mask keeps each layer's quotes, so the text still decodes layer by layer.
+        for _ in range(depth):
+            masked = json.loads(masked)
+        assert masked == "[redacted:credential]"
 
 
 def test_reusable_scrubber_caches_encoded_forms_for_smaller_artifacts(
@@ -501,10 +505,13 @@ def test_reusable_scrubber_caches_encoded_forms_for_smaller_artifacts(
     calls = 0
     original = scrubber_module._encoded_secret_forms
 
-    def counted(secret: str, *, max_length: int) -> tuple[str, ...]:
+    def counted(
+        secret: str, *, max_length: int, max_depth: int | None = None
+    ) -> tuple[str, ...]:
+        """Count the build, then build as usual."""
         nonlocal calls
         calls += 1
-        return original(secret, max_length=max_length)
+        return original(secret, max_length=max_length, max_depth=max_depth)
 
     monkeypatch.setattr(scrubber_module, "_encoded_secret_forms", counted)
     reusable = Scrubber([FAKE_CODEX_AUTH_JSON])
@@ -779,7 +786,12 @@ def test_every_variable_a_mapping_touches_is_declared() -> None:
             assert material.unset <= PROVIDER_ENV_SURFACE
 
 
-@pytest.mark.parametrize("kind", list(CredentialKind))
+#: The kinds a run can use. An admin key reads billing only and `env_for` refuses it
+#: (`test_an_admin_key_has_no_run_path_and_reports_unsupported`).
+RUN_KINDS = [kind for kind in CredentialKind if kind is not CredentialKind.ADMIN_KEY]
+
+
+@pytest.mark.parametrize("kind", RUN_KINDS)
 def test_openai_roles_delete_a_contributed_codex_home(kind: CredentialKind) -> None:
     material = env_for(CredentialProvider.OPENAI, kind, "x" * 40)
 
@@ -787,7 +799,7 @@ def test_openai_roles_delete_a_contributed_codex_home(kind: CredentialKind) -> N
     assert "CODEX_HOME" in material.unset
 
 
-@pytest.mark.parametrize("kind", list(CredentialKind))
+@pytest.mark.parametrize("kind", RUN_KINDS)
 def test_non_codex_roles_preserve_a_contributed_codex_home(
     kind: CredentialKind,
 ) -> None:

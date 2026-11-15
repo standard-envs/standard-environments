@@ -362,6 +362,17 @@ export function useZeroRunGroupList(source: { readonly kind: "dataset" | "custom
   return useZeroRows(JSON.stringify([source.kind, source.id]), openRunGroupList, pickRunGroupRow, enabled);
 }
 
+/** The replica view of the viewer's own group rows of one source, keyed by the source's kind and id. */
+const openOwnRunGroupList = (zero: Zero<Schema>, key: string) => {
+  const [kind, id] = JSON.parse(key) as [string, string];
+  return zero.materialize(queries.runGroups.ownForSource(kind === "dataset" ? { datasetId: id } : { customBenchmarkId: id }), { ttl: 60 }) as FileView;
+};
+
+/** The viewer's own stored group rows of a source; the server syncs no other person's group. */
+export function useZeroOwnRunGroupList(source: { readonly kind: "dataset" | "custom"; readonly id: string }, enabled: boolean): ZeroRunGroupRow[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  return useZeroRows(JSON.stringify([source.kind, source.id]), openOwnRunGroupList, pickRunGroupRow, enabled);
+}
+
 /** Remove a freshly rejected client from every display lane before attempting new credentials. */
 export function useInvalidateZeroReadClient() {
   return useContext(ZeroReadInvalidationContext);

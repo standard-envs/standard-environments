@@ -36,8 +36,17 @@ export const normalizedPage = (page: PageSelection): PageSelection => 'settingsI
 export const pageKey = (page: PageSelection): string => JSON.stringify(Object.values(normalizedPage(page)));
 /** A source whose run group list a viewer reads: exactly one of a dataset and a custom benchmark. */
 export const groupListArgs = z.union([z.object({datasetId: z.uuid()}).strict(), z.object({customBenchmarkId: z.uuid()}).strict()]);
-/** Each list query, answered per source by the permission endpoint rather than by named ids. */
-export const LIST_QUERIES: Record<string, true> = {'runGroups.forSource': true};
+/** A list selection the handler forwards: its source, and `own` when only the viewer's own groups may be granted. */
+export const groupListSelection = z.union([z.object({datasetId: z.uuid(), own: z.literal(true).optional()}).strict(),
+  z.object({customBenchmarkId: z.uuid(), own: z.literal(true).optional()}).strict()]);
+/** Each list query, answered per source by the permission endpoint rather than by named ids; true asks for the viewer's own groups only. */
+export const LIST_QUERIES: Record<string, boolean> = {'runGroups.forSource': false, 'runGroups.ownForSource': true};
+/** A source's stored group rows filtered to *listed*, in the REST list's order; a client evaluates without the server's list. */
+const sourceRows = (args: z.output<typeof groupListArgs>, listed: string[] | undefined) => {
+  const rows = zql.runGroupSummaries.where(({cmp}) => 'datasetId' in args ? cmp('datasetId', args.datasetId)
+    : cmp('customBenchmarkId', args.customBenchmarkId)).orderBy('createdAt', 'desc').orderBy('groupId', 'desc');
+  return listed ? rows.where('groupId', 'IN', listed) : rows;
+};
 const analysisPage = z.object({analysisId: z.uuid(), after: z.string().min(1).max(4096).optional()});
 /** Files a page holds, as `GET /analyses/{id}/files` returns at most. */
 export const ANALYSIS_FILE_PAGE = 1000;
@@ -105,7 +114,7 @@ export const queries = defineQueries({
   },
   trials: {
     display: defineQuery(trialId.extend({artifactPath: z.string().max(300).default('agent/trajectory.json')}),
-      ({args, ctx}) => zql.trialDisplay.where('state', 'ready').where('projectorVersion', 1).where('scrubVersion', 1).where('trialId', args.trialId).where('trialId', 'IN', ctx.allowedTrials ?? [args.trialId]).where('artifactPath', args.artifactPath)
+      ({args, ctx}) => zql.trialDisplay.where('state', 'ready').where('projectorVersion', 1).where('scrubVersion', 2).where('trialId', args.trialId).where('trialId', 'IN', ctx.allowedTrials ?? [args.trialId]).where('artifactPath', args.artifactPath)
         .where(({or, cmp, exists}) => or(cmp('scrubOwnerId', 'IS', null), exists('currentScrubOwner'))).one()),
   },
   jobs: {
@@ -118,11 +127,13 @@ export const queries = defineQueries({
     // A source's stored group rows in the REST list's order; the viewer pages them in the client.
     // Review finding (PR 1567, whole source per page): production's largest source holds 84 groups
     // at about 1.75 KB a summary (detail stays behind REST), about 150 KB, so a cursor buys nothing yet.
-    forSource: defineQuery(groupListArgs, ({args, ctx}) => {
-      const rows = zql.runGroupSummaries.where(({cmp}) => 'datasetId' in args ? cmp('datasetId', args.datasetId)
-        : cmp('customBenchmarkId', args.customBenchmarkId)).orderBy('createdAt', 'desc').orderBy('groupId', 'desc');
-      // A client evaluates without the server's list; the server always passes it, empty when nothing is listed.
-      return ctx.listedGroups ? rows.where('groupId', 'IN', ctx.listedGroups) : rows;
-    }),
+    // The server always passes the list, empty when nothing is listed.
+    forSource: defineQuery(groupListArgs, ({args, ctx}) => sourceRows(args, ctx.listedGroups)),
+    // The viewer's own groups of a source alone, so a page reading its own rows syncs no other person's.
+    // Review finding shown invalid (client result wider than the grant): a client has no `ctx.ownGroups`,
+    // so rows `forSource` synced for another page can appear here, but nothing more syncs. The one reader,
+    // `useStoredNewerVersions`, keeps only the campaign's `viewerGroupIds`; the campaign board test that
+    // syncs another person's row of the benchmark holds it.
+    ownForSource: defineQuery(groupListArgs, ({args, ctx}) => sourceRows(args, ctx.ownGroups)),
   },
 });

@@ -441,6 +441,12 @@ Alembic's `RevisionMap` names the head. The control-plane image stages those scr
 More than one head refuses to start. `services/api/migrations/HEAD` repeats the head, and
 `test_the_head_file_names_the_scripts_head` keeps it equal, so two migration PRs made off
 one head conflict on that line instead of both merging (2026-11-07, Q3); the code never reads it.
+Since 2026-11-15 the pre-push hook runs that test for every new or changed file under
+`migrations/versions/` (`SHARED_GUARD_INPUTS`). Before then the hook never selected it for a
+revision, because no test names one. #1907 added `c7d2e5a19f43` without moving the file and
+merged beside #1896's `b5e81d0c4a37`; both revised `e9cb8dc66a24`, so main's migrate (run
+43753669719) refused the two heads. #1973 put `c7d2e5a19f43` after `b5e81d0c4a37` but left the
+file at `b5e81d0c4a37`; it now names `c7d2e5a19f43`.
 
 ## Inline launch presentation
 
@@ -553,7 +559,9 @@ Page-absence is not permanent leniency, though: `useDelistedTargetConfirmation`
 confirms an absent-but-selected pick with one exact live lookup per id per
 roster refresh, deduped, and never blocking on a failed lookup or on one whose
 catalog came back `stale` or `unavailable` (2026-10-07: only a fresh catalog can
-say a model is gone). Once that
+say a model is gone). A native pick uses the selected credential's provider and
+catalog: OpenRouter search cannot delist an xAI sign-in's model because the harness
+also has an OpenRouter route (2026-11-15). Once that
 lookup comes back with no match, the pick is refused with `"no longer
 offered"` instead of staying silently current until the provider itself
 rejects it at execution time.
@@ -1003,7 +1011,10 @@ since in production they were mostly quotas that reset hours later.
   the second through `retry_of_trial_id`, and `regrade.recorded_version_refusal` reads
   both inside `regrade.task_toml_regrade_reasons`. So the version choices, the submit
   admission and a round's regrade plan all apply it, and the run-group panel's count
-  reads it for every slot that kept a trial, with no bundle read. Other versions stay
+  reads it for every slot that kept a trial, with no bundle read. `regrade_task_choices`
+  reads every version's bundle after its queries, and the trial detail route
+  (`GET /trials/{trial_id}`) passes `before_io=session.close` so the pooled connection is
+  released across those reads. Other versions stay
   open, since only Harbor can judge their declared inputs. A record nothing has refused
   is still asked of Harbor once. Before this, seven Gemini trials whose agent never ran
   each booted a grader VM that Harbor refused.
@@ -1304,7 +1315,13 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   queue at `_stopped_before_launch`, which re-reads cancel and pause after the claim,
   after bundle materialisation, and after runner preparation, just before submit. `POST /run-groups/{id}/resume` clears it and wakes the
   dispatcher. Both authorize like cancel; a cancelled group cannot be paused, and there
-  is no timed resume. The runs table shows a "paused" chip and line and a Resume group
+  is no timed resume. A held row keeps its runner-image proof while paused: the
+  admission pass's invalidation (`_invalidate_runner_preparations`) skips every row
+  `store.held_from_admission()` holds, the pause and a filling campaign's pledge, so a
+  worker release no longer wakes each held row to re-prepare; the first pass after the
+  resume returns it to preparation if its proof went stale. Before 2026-11-14 one
+  paused group's 87 rows each took about 36 such wakes in six days.
+  The runs table shows a "paused" chip and line and a Resume group
   button beside Cancel group; Pause and Cancel show while a child is live or a failure
   awaits automatic retry, and neither takes a click while the other's request runs; the
   "paused" chip shows until resume, and a paused group's queued work keeps neither the
@@ -2294,7 +2311,7 @@ runs once however many of its versions were asked for, then pages them per asked
 
 `POST /campaigns` and `POST /campaigns/{id}/joins` (`services/campaigns.py`) launch through the same `submit_group` as any run group, so a contribution is an ordinary run group on the contributor's own credential, on any lane that group may use. `run_groups.campaign_id` is set by the server, never read from a request. A join claims its range and commits, launches, then binds the tasks to the new group in one commit: losing a claim costs no launch, and a launch that fails or loses its claims gives them back. Since 2026-11-01 a campaign starts `filling`: the launch happens as above, but `claim_readiness_conditions` in the worker holds the group's jobs at admission until the commit that pledges the last open task fires the campaign, on every lane (`okf/architectures/campaigns.md`). A start that sets `run_immediately` (2026-11-06) is written `open` with `fired_at` in the launch's own commit instead, so nothing is held. A job a readable campaign's board links to (`campaign_job` in `services/visibility.py`, a `campaign_tasks.job_id` under the board's own `campaign_readable` rule, so a board whose member task goes private closes the grant too) opens to every signed-in user on `GET /jobs/{id}` and on its live trial stream, on every lane, so a teammate can watch a running task; its `/jobs/{id}/logs` stay with the owner, and an `owner_only` job stays private. These rules refuse a start or join:
 
-- **Own credential only.** A campaign runs on the caller's API key or sign-in, one harness on one model. A platform-funded run, a self-hosted model or judge, a CLI judge with no named model (`campaign_judge_refusal` in `evaluation_config`, over `judge_model_unnamed`), a private skill overlay and a task draft are refused, and so is a credential the caller does not own, before anything is written.
+- **Own credential only.** A campaign runs on the caller's API key or sign-in, one harness on one model. A run on the owner's keys, a self-hosted model or judge, a CLI judge with no named model (`campaign_judge_refusal` in `evaluation_config`, over `judge_model_unnamed`), a private skill overlay and a task draft are refused, and so is a credential the caller does not own, before anything is written.
 - **A public benchmark.** On a Library benchmark every member must be public (`public_task_clause`); on a Community benchmark the benchmark must be published and live, and its members are pinned at start, so a join runs the pinned task versions whatever an admin changed since. `campaign_readable()` hides the campaign from every read if that stops being true, and unpublishing, archiving or deleting a Community benchmark ends its live campaigns.
 - **One campaign per setup.** A start matching a live (filling or open) campaign's setup is a 409 naming that campaign and what the pick changes; one meeting a campaign still starting is a 409 asking it to try again, because that board reads as 404 until it opens.
 - **A locked setup.** A join compares what its launch resolved (`execution_snapshot`) with the first launch's and refuses, naming the fields that differ. The judge is not compared (`_PLEDGE_OWN`, 2026-11-06): each pledge picks its own named judge, because the round's identity leaves out the judge. An API key and a sign-in of one setup fill one round, so they may join one campaign.
@@ -2307,7 +2324,7 @@ An admin, or the starter while it fills or while nobody else has joined, may end
 
 ## Custom benchmark runs
 
-`GET /runs` and `GET /runs/active` take `custom_benchmark`, narrowing to the runs of that benchmark's member tasks. It narrows and never widens: the caller's `job_visible_to` rule still applies, so another user's run of a member private task stays hidden. The benchmark owner, an operator or a named benchmark recipient may use it; other accounts get 404, visitors 401, and naming `dataset` as well is 422. A benchmark grant includes its ordinary execution jobs and retries, but never owner-only evidence or authority to cancel or retry another user's jobs.
+A benchmark's Runs tab (`BenchmarkRuns`) adds `submitted_by` for the viewer until they clear Only mine ([result presentation](run-outcome-classification.md#result-presentation), 2026-11-14). `GET /runs` and `GET /runs/active` take `custom_benchmark`, narrowing to the runs of that benchmark's member tasks. It narrows and never widens: the caller's `job_visible_to` rule still applies, so another user's run of a member private task stays hidden. The benchmark owner, an operator or a named benchmark recipient may use it; other accounts get 404, visitors 401, and naming `dataset` as well is 422. A benchmark grant includes its ordinary execution jobs and retries, but never owner-only evidence or authority to cancel or retry another user's jobs.
 
 Shared `GET /jobs/{id}` reads use the same operational-field boundary as run reads: environment selectors, rejected-selector names and process references remain owner/operator-only, while model arguments are fingerprinted. Published status, trial IDs, costs, diagnostics, sampling and quantization remain available to recipients.
 
@@ -2333,11 +2350,19 @@ every task's `task.toml` facts in one batch, before the credential preflight, an
 the preflight for the longest run any task declares. No credential is then refreshed after
 the launch wrote a job row naming it (ADR-0008 says why that deadlocked). A per-request
 `ModelAdmission` checks the models against the bound credential's lists once per distinct
-input, not once per task, and the slots go in as one INSERT (`RunGroupAttemptSlot.slot_id`
-is an insert sentinel). Each added task now costs only its own rows: its job and credential
-inserts, plus a `job_env` insert when the launch sets env. The test's codex launch went
-from 7 statements per task to 2 (`test_each_added_task_adds_only_its_job_and_credential_rows`),
-and a measured launch with a judge and a RewardKit env went from 8 to 3. Comparisons share
+input, not once per task, and since 2026-11-15 also runs `select_credentials_for_job` once per
+distinct input, so a launch that names no credential lists the stored ones once (an exact OpenRouter-target launch included, through `ModelAdmission.stored`; each of its priced routes still refreshes the key, takes its admission lock and flushes its own rows per task), and `ModelAdmission.digests` reads a pinned harness's recorded release digests once per distinct set of pins (antigravity-cli's `version_digests`), and the slots go in as one INSERT (`RunGroupAttemptSlot.slot_id`
+is an insert sentinel). Each added task then still cost its own job, credential and
+`job_env` inserts, because `submit_task_job` flushed once per job. Since 2026-11-14
+`_fan_out_group` passes `flush=False` and flushes once after its loop, so each table gets
+one INSERT for the whole launch (`JobSubmission.job_id` takes a client `uuid4` default and
+is the insert sentinel). A job on a priced gateway route still flushes on its own, so a
+failed insert rolls back before its route is abandoned, and so does a job running a draft
+revision, since no relationship orders its `DraftRevisionRun` insert after the job. The loop also holds the launch's
+agent and judge credential rows, since a session holds rows weakly and each child's
+`session.get` would otherwise read a collected row again. An added task now adds no statement
+(`test_each_added_task_adds_no_statement`): a local 500-task campaign start with a judge
+went from 1,591 statements to 94, and production starts ran about 2,400 (2026-11-14). Comparisons share
 the same cover and admission across their versions.
 
 The `docker` row is ready when a worker serves the lane and `docker info`, run by
@@ -2953,6 +2978,35 @@ material, the submitter's live secrets and token patterns: a released gateway ke
 or a missing blob is skipped rather than refused, and an OAuth run is not withheld.
 A run whose bound credential has since been revoked is withheld: revoking deletes
 the blob, so a key with no recognised shape could not be masked by value.
+Since 2026-11-15 a trial's files are served under the same exact scrubber, on every lane
+(`resolve_trial_artifacts(secrets=...)`): file and trace listings, trace previews and
+downloads, outputs, grading details, the run folder's files and archive, and Task QA's
+file reads; a name the scrubber would change is left out of every listing (files, traces,
+outputs, archive members, grading reports) and the archive, and is refused (404) when asked for by name.
+Before, they were masked by token patterns only, so a key with no known prefix was served
+as written. When that scrubber cannot be built (the cases above that withhold a log) those
+routes answer 503 rather than serve pattern-only text. Trial records are copied under it
+too, and `file_scrub.SCRUB_VERSION` 2 marks the older pattern-only copies stale; a copy whose
+scrubber cannot be built keeps its incomplete record, so the next refresh retries it. A
+streamed window is never cut inside a registered key, the cut forced at the 16 MiB buffer
+limit included (`Scrubber.straddle`); a preview whose first byte falls inside one drops the
+key's end (`Scrubber.cut_head`); and a key that is a whole JSON string is masked inside its
+quotes, at every encoding depth, so the document still parses. A window is searched for a
+key's forms only as deep as its longest run of backslashes allows (a form JSON-encoded d
+times holds a run of 2^(d-1) or more; `_holdable_depth`). The reusable `Scrubber` goes one
+level deeper, since a cut or a preview's first byte can leave only part of a form's
+backslash run in the window; the one-shot `scrub` does not. A `Scrubber` reused across
+windows keeps the forms each window needed (`_known_forms`), and builds none that is as
+long as one window and as deep as another. A key with a non-ASCII
+character is also matched as JSON spells it in ASCII (`\uXXXX`, hex in either case) and as
+its UTF-8 bytes read in a binary file. A buffer that is all the start of one registered key
+waits for the key's end instead of being cut at the 16 MiB limit. A saved key that is itself a
+JSON object or array, standing as a value inside a JSON file, is replaced by a JSON string
+(`_mask_json_text`), so a grading report or trajectory that embeds it still parses. A streamed trajectory download holds a container no larger than the longest saved JSON login (`Scrubber.composite_span`), so an object or array equal to that login, in any key order or spacing, is masked whole as the parsed routes mask it (`_composite_events`), on every lane. For a grading-only regrade, on every lane, `run_scrubber` joins the
+scrubber of its source agent run (`source_agent_job_id`), whose files it serves, and
+withholds as above when either run's cannot be built. `run_scrubber` lives in
+`job_logs.py`, beside `credential_scrubber`. The
+projected transcript masks itself; a plugin's staged run files stay pattern-masked (PR 827).
 The rest of this section describes runs launched before then, whose copies stay
 readable until purged; the weekly `secret-gc` Schedule reclaims unreferenced ones.
 No production path writes a new context; tests still seed legacy captures through
@@ -3116,7 +3170,7 @@ not scoped to a workspace answers HTTP 400 and reads `provider_unavailable`).
 ## Provider-named route picks — 2026-09-16 (PR 412)
 
 The workbench run-setup route and funding-route selects label the gateway route
-by the provider the platform key funds (`platformRouteLabel`) and a user-funded
+by the provider the owner's key funds (`platformRouteLabel`, "<Provider> · owner's key" since 2026-11-14, #1581) and a user-funded
 route by provider and credential (`byokRouteLabel`), both shared with the
 launcher's agent selector. The submitted intent (`gateway: "litellm"`,
 `credential_source`, `credential_id`) is unchanged; only the option text is.
@@ -3141,7 +3195,7 @@ The runs table labels a pinned target `harness@version` in both the row and its 
 
 ## Owner-only platform funding and the lane allowlist (2026-09-25)
 
-Only the owner (role `admin`) may launch or retry a run the platform gateway funds, except for local `dev_header` fixtures. Local OIDC logins require the owner. `services/platform_spend.py` holds the rule: `may_spend_platform` requires `is_owner` or both `settings.is_local_environment` and the `dev_header` identity backend, and `platform_funded` counts the `platform` funding route unless every model on it is served by a self-hosted entry (the route's `entry_model` and its judge are both self-hosted aliases, whichever shape the route has). `submit_task_job` and `retry_run_group_failures` refuse everyone else with `PLATFORM_SPEND_REFUSAL`; the retry checks the acting principal because a clone keeps the original submitter.
+Only the owner (role `admin`) may launch or retry a run the platform gateway funds, except for local `dev_header` fixtures. Local OIDC logins require the owner. `services/platform_spend.py` holds the rule: `may_spend_platform` requires `is_owner` or both `settings.is_local_environment` and the `dev_header` identity backend, and `platform_funded` counts the `platform` funding route unless every model on it is served by a self-hosted entry (the route's `entry_model` and its judge are both self-hosted aliases, whichever shape the route has). `submit_task_job` and `retry_run_group_failures` refuse everyone else with `PLATFORM_SPEND_REFUSAL`; the retry checks the acting principal because a clone keeps the original submitter. The gateway's keys are the owner's own, not a separate funder, so since 2026-11-14 (#1581) every refusal and label a user reads says so on every lane: `PLATFORM_SPEND_REFUSAL` ("the model keys here are the owner's own; ..."), `OWNERS_JUDGE_REASON`, the judge conflict ("a <judge> judge is billed to the owner's key and cannot share a run on your own <key> key"), the `<Provider> · owner's key` route badge and the confirm sentence "on the owner's keys". The `platform` funding route, `CredentialSource.PLATFORM`, `Payer.PLATFORM` and the error codes keep their names until the rename that follows.
 
 `RunnerSettings.allowed_lanes` (`GE_RUNNER__ALLOWED_LANES`, unset means every lane) names the lanes a deployment launches trials on; the hosted VM sets `["gcpbatch"]`. `RunnerSettings.lane_refusal` returns the reason every refusal uses, and refuses any lane that is no longer a `RunnerEnvironment` on every deployment. `POST /jobs` refuses after `resolve_sandbox` picks the lane. `POST /run-groups` refuses before any lane probe. Past the allowlist, both refuse on the lane's own live readiness (`run_group_lanes.remote_lane_reasons`, every non-Docker lane) before writing a job row. `lane_readiness` reports the lane not ready with the same reason, so the launch form shows it.
 
@@ -3200,6 +3254,24 @@ statement per row), so a verifier's map costs two asks, not one per dimension. A
 production's worst zone reaches 154 groups, and 3 have open work. `run_group_task_revisions`
 asks too: a draft runs in its base task's slot, so deleting the draft removes that row while
 the group stays, and the stored child drops its draft revision label.
+
+A campaign group on a custom benchmark also stores, in `summary`, the newer task versions
+its submitter's retry state would name (`newer_version_task_ids`, 2026-11-14,
+`CALCULATION_VERSION` 4), as an empty list until a slot settles failed or void. Both writers
+(`store_run_group`) compute it through `_newer_versions`, which reads nothing for any other
+group. It finds the slots a newer version would replace with `settled_failed_or_void_tasks`,
+the same selection `newer_version_task_ids` uses, and not from the summary's counts, because
+a task's status can read queued over a failed slot. A pass over a quiet campaign group costs
+2 added statements (14 to 16), and a pass over a failed group costs 7 (14 to 21,
+`test_campaign_newer_versions_stored.py`). An ask row holds only its group, not what
+moved, so every pass over a campaign group recomputes the list, at most once per
+`SPACING_SECONDS`. The REST reads drop the key. Raising `CALCULATION_VERSION` to 4
+makes worker start ask once for every stored row, so each run summary is recalculated once
+after the deploy.
+Migration `e9cb8dc66a24` asks for such a group when an open tile, a benchmark member or a
+rerun of it moves (a member also when it is reordered), or when the retry scheduler settles a failed slot of it with no
+replacement ([live events](live-events.md)); the campaign page reads it from Zero
+([campaigns](campaigns.md)).
 
 One consumer under the worker's control queue reads asks, recalculates each group in its own
 commit, writes only when the digest moved, and deletes only the asks it read. It leaves one
@@ -3555,7 +3627,7 @@ since 2026-10-27, Grok Build) are offered to a one-shot plugin; Task QA offers o
 with a conversation adapter, so not Grok Build. Each runs on
 the picker's own sign-in for that CLI's provider, or on an API key of any provider the gateway
 can call (a CLI whose row takes no key, Antigravity and Grok Build, takes a sign-in only);
-platform-funded routes are refused with the reason. Since 2026-11-07 every API key is routed
+routes on the owner's keys are refused with the reason. Since 2026-11-07 every API key is routed
 through the gateway, and none reaches a CLI directly: launch freezes a
 `plugin_run_gateway_routes` row for the CLI's own model id, priced by `admit_own_key_price`
 as a job's own-key route is, the CLI keeping its own protocol and the key's provider being the

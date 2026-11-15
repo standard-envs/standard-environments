@@ -4,7 +4,7 @@ import { createRef, type ReactNode } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { DocsProvider, useDocs } from "./docs-context";
-import { DOCS_TARGETS, docsRouteTarget, docsTargetAccessible, docsTargetHostsPath } from "./docs-targets";
+import { DOCS_TARGETS, docsRouteTarget, docsTargetAccessible, docsTargetHostsPath, type DocsTargetKey } from "./docs-targets";
 import { SourceIntegration } from "@/app/(app)/harnesses/source-integration";
 import { SETTINGS_SECTIONS } from "@/app/(app)/settings/settings-sections";
 import { SettingsSurface } from "@/app/(app)/settings/settings-surface";
@@ -935,3 +935,72 @@ it("opens a collapsed details disclosure when revealing harnesses-integration an
     expect(details).toHaveFocus();
   });
 });
+
+/** Every checked-in guide with the passages it binds to app targets. */
+function seededGuides() {
+  const seedRoot = resolve(process.cwd(), "../services/api/src/ge_api");
+  const paths = JSON.parse(readFileSync(resolve(seedRoot, "docs_seed.json"), "utf8")) as string[];
+  return paths.map(/** Load one seeded guide. */ (entry) => JSON.parse(readFileSync(resolve(seedRoot, entry), "utf8")) as {
+    slug: string;
+    blocks: Array<{ id: string; type: string }>;
+    targets?: Array<{ key: string; block_id: string | null }>;
+  });
+}
+
+it("binds every registered documentation target in the guide its row names", /** Hold the registry to the seed from its own side, so a row cannot be left with no passage to open. */ () => {
+  const bound = new Set(seededGuides().flatMap(/** List one guide's bindings. */ (guide) => (guide.targets ?? []).map(/** Pair the guide with a bound key. */ (target) => `${guide.slug}:${target.key}`)));
+  for (const target of DOCS_TARGETS) expect(bound.has(`${target.slug}:${target.key}`), target.key).toBe(true);
+});
+
+it("registers the trial page, the custom benchmark tabs and each Analyze section the guides describe", /** Cover the targets of #1658 and the routes that host them. */ () => {
+  const slugs = {
+    "trial-transcript": "read-a-trial", "trial-grades": "read-a-trial", "trial-analyze": "read-a-trial",
+    "custom-benchmark-tabs": "custom-benchmarks",
+    "analyze-cost": "analyze", "analyze-time": "analyze", "analyze-outcome": "analyze", "analyze-reliability": "analyze",
+    "analyze-significance": "analyze", "analyze-behaviour": "analyze", "analyze-judge": "analyze", "analyze-tasks": "analyze",
+  };
+  for (const [key, slug] of Object.entries(slugs)) expect(DOCS_TARGETS.find(/** Match the registered key. */ (row) => row.key === key)?.slug, key).toBe(slug);
+  expect(docsTargetHostsPath("trial-grades", "/trials/t1")).toBe(true);
+  expect(docsTargetHostsPath("trial-grades", "/runs")).toBe(false);
+  expect(docsTargetHostsPath("custom-benchmark-tabs", "/benchmarks/custom/b1")).toBe(true);
+  expect(docsTargetHostsPath("custom-benchmark-tabs", "/benchmarks/custom")).toBe(false);
+  expect(docsTargetHostsPath("custom-benchmark-tabs", "/benchmarks/b1")).toBe(false);
+  expect(docsTargetHostsPath("analyze-cost", "/benchmarks/b1")).toBe(true);
+  expect(docsTargetHostsPath("analyze-cost", "/benchmarks/custom/b1")).toBe(true);
+});
+
+/** Offer one reveal button for a target and show the notice its reveal leaves behind. */
+function RevealTarget({ target }: { target: DocsTargetKey }) {
+  const docs = useDocs();
+  return <><button onClick={/** Reveal the target in the app. */ () => docs.showInApp(target)}>Reveal</button><span data-testid="app-notice">{docs.appNotice}</span></>;
+}
+
+for (const [key, fallback, detail, anchor, notice] of [
+  ["trial-grades", "/runs", "/trials/t1", "Grades pane", "Open a trial from a run to see this section."],
+  ["custom-benchmark-tabs", "/tasks", "/benchmarks/custom/b1", "Benchmark tabs", "Open one of your benchmarks under Evaluations to see its tabs."],
+] as const) {
+  it(`keeps the ${key} reveal pending through its fallback route until the page mounts the anchor`, /** A target whose fallback is not a host route must survive arriving at the fallback. */ async () => {
+    navigation.pathname = "/settings"; window.history.replaceState(null, "", "/settings");
+    const view = render(<DocsProvider><RevealTarget target={key} /></DocsProvider>);
+    fireEvent.click(screen.getByText("Reveal"));
+    expect(push).toHaveBeenCalledWith(fallback);
+    navigation.pathname = fallback; window.history.pushState(null, "", fallback);
+    view.rerender(<DocsProvider><RevealTarget target={key} /></DocsProvider>);
+    expect(screen.getByTestId("app-notice")).toHaveTextContent(notice);
+    navigation.pathname = detail; window.history.pushState(null, "", detail);
+    view.rerender(<DocsProvider><RevealTarget target={key} /><div data-docs-target={key} tabIndex={-1}>{anchor}</div></DocsProvider>);
+    await waitFor(/** Wait for the anchor to receive focus. */ () => expect(screen.getByText(anchor)).toHaveFocus());
+    expect(screen.getByTestId("app-notice")).toBeEmptyDOMElement();
+  });
+
+  it(`drops the ${key} reveal when the reader leaves for an unrelated page after its fallback`, /** Keeping the fallback must not make a reveal outlive an ordinary navigation. */ () => {
+    navigation.pathname = "/settings"; window.history.replaceState(null, "", "/settings");
+    const view = render(<DocsProvider><RevealTarget target={key} /></DocsProvider>);
+    fireEvent.click(screen.getByText("Reveal"));
+    navigation.pathname = fallback; window.history.pushState(null, "", fallback);
+    view.rerender(<DocsProvider><RevealTarget target={key} /></DocsProvider>);
+    navigation.pathname = "/campaigns"; window.history.pushState(null, "", "/campaigns");
+    view.rerender(<DocsProvider><RevealTarget target={key} /></DocsProvider>);
+    expect(screen.getByTestId("app-notice")).toBeEmptyDOMElement();
+  });
+}

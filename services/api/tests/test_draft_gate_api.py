@@ -193,6 +193,8 @@ async def test_platform_required_is_private_and_writes_nothing(
     assert hidden.json()["code"] == "authoring_not_found"
     assert owner.status_code == 503
     assert owner.json()["code"] == "platform_revalidation_unavailable"
+    assert "owner's keys" in owner.json()["detail"]
+    assert "platform" not in owner.json()["detail"].lower()
     for response in (hidden, owner):
         _assert_private(response)
     assert await _gate_row_counts(session) == (0, 0, 0)

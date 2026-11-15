@@ -14,6 +14,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, cast
+from uuid import UUID
 
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -148,6 +149,42 @@ async def credential_scrubber(
         )
     )
     return scrubber_for_materials(materials)
+
+
+async def run_scrubber(
+    session: AsyncSession, secrets: SecretStore, job_id: UUID | None
+) -> Callable[[str], str] | None:
+    """The run's exact credential scrubber, joined with its source agent run's for a
+    regrade; an empty one for a trial no job ran, None when either cannot be built."""
+    if job_id is None:
+        return Scrubber()
+    # Reloaded whole: the scrubber walks the row's eager relationships.
+    job = await session.get(JobSubmission, job_id, populate_existing=True)
+    if job is None:
+        return None
+    # A regrade serves the files its source agent run wrote, that run's keys included.
+    jobs: list[JobSubmission | None] = [job]
+    if job.source_agent_job_id not in (None, job_id):
+        jobs.append(
+            await session.get(
+                JobSubmission, job.source_agent_job_id, populate_existing=True
+            )
+        )
+    built: list[Scrubber] = []
+    for row in jobs:
+        try:
+            if row is None:
+                raise LookupError(job.source_agent_job_id)
+            # Review (PR 1899), shown invalid: a run since 2026-09-29 keeps no key copy,
+            # so this skips a released gateway key or a missing blob as its log read
+            # does (`run-submission.md`); refusing would withhold every finished run's
+            # files. A revoked or deleted credential still refuses.
+            scrubber, _fingerprint = await credential_scrubber(session, secrets, row)
+        except Exception:  # noqa: BLE001 -- no exact scrub, nothing served
+            logger.warning("no exact scrubber for run %s", job_id)
+            return None
+        built.append(scrubber)
+    return built[0] if len(built) == 1 else Scrubber.combine(built)
 
 
 async def _vault_material(

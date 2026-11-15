@@ -175,6 +175,7 @@ covers:
   - "web/src/app/(app)/benchmarks/benchmarks-index.tsx"
   - "web/src/data/trial-stream.ts"
   - "web/src/app/(app)/runs/runs-activity.tsx"
+  - "web/src/app/(app)/runs/runs-lists.tsx"
   - "web/src/app/(app)/runs/runs-surface.tsx"
   - "web/src/app/(app)/runs/runs-table.tsx"
   - "web/src/app/(app)/runs/stage-tone.ts"
@@ -200,6 +201,17 @@ The browser reads the associated task's bounded `task.toml` file for a simple `[
 The runs table labels another user's linked trial as shared. An unlinked activity row says no trial is available from that row; ownership alone no longer produces a claim that a trajectory is unreadable. Trial and task authorization, owner-only execution logs, and private-task visibility remain enforced by the existing APIs.
 
 Runs-page headers omit internal SPEC badges, and run-group concurrency copy omits the subscription-setting parenthetical.
+
+The global Runs page and every benchmark Runs tab, dataset and custom, open with Only
+mine checked, on every lane (`RunsLists`, issue 1830, 2026-11-14). The in-progress strip
+and the individual runs table then both send `submitted_by` with the viewer's id, so each
+shows only the viewer's own runs. Clearing the box widens both to every run
+`job_visible_to` admits. A `/runs?q=` link (the retry, replacement and regrade links)
+opens with the box clear, because the job it names may be another account's. Followed
+from the open Runs page, the link also clears the box and fills the search, because
+`RunsSurface` keys `RunsLists` on the search and so remounts both lists (2026-11-15). A
+benchmark's run groups table is not filtered by it, and
+`GET /runs` and `GET /runs/active` without `submitted_by` still return every visible run.
 
 Global Runs and public/custom benchmark Runs tabs share four-item scroll viewports for
 individual runs and in-progress benchmark, task and run lists. Each archive run includes
@@ -390,7 +402,10 @@ pass reads the exception type from the failure message ingestion wrote
 (`classify_agent_record` writes `<type>: <message>` and `bounded_message` keeps its head),
 the usage from the stored `agent_result`, and the grade from the retained
 `verifier_result`. It restores the rewards ingestion had set to `errored` /
-`agent_failed`, and requires the same finished
+`agent_failed`, leaves an attempt whose stored rows hold any other errored dimension (the
+reward errors ingest kept, passed back to `graded_agent_error` as its sidecar, as live ingest
+passes them: a judge's error by its kind, and an aggregate one because ingest stores an
+aggregate error only on a dimension with no score), and requires the same finished
 timestamp, evidence and model-call proof as the timeout repair, and leaves an attempt whose
 grader attested `batch_grader_incomplete`, which ingest fails as `verifier_not_scored`; a
 rewardless split grade always carries that reason, so this pass never writes a 0. It is not paged by
@@ -406,7 +421,9 @@ as `criteria_failed` and exits 1. Re-running the outcome command finds nothing l
 so a run that stopped after its repair commits is finished with `verifier-details-backfill`,
 which selects every attested, scored trial still lacking criteria. A dry run restores none: its trials
 are still failed. Other split Batch agent failures still need retained source evidence and
-re-ingestion.
+re-ingestion. Since 2026-11-15 the verifier-details backfill stores criteria masked by the
+run's exact credentials, as live ingest does, and a run whose credentials cannot be masked
+is reported as failed and stores nothing.
 
 Rules that keep it honest:
 
@@ -1056,7 +1073,10 @@ criterion row is a candidate; its retained grader files, read through the
 details registry and re-attested as the criteria backfill reads them, decide.
 A refusal it reclassifies gets the same rewrite live ingest does
 (`fail_stored_attempt`): errored `agent_failed` rewards, the failure on the
-payload, criterion rows cleared, and the message scrubbed as ingest scrubs it. It
+payload, criterion rows cleared, and the message scrubbed as ingest scrubs it. The
+reason is first masked with the run's exact credential scrubber, which the command's
+resolver builds from the secret store; a run whose scrubber cannot be built is
+reported failed like any trial whose files cannot be read. It
 re-reads each trial under a row lock before writing and keeps an outcome another
 writer set meanwhile. Each trial commits on its own, dry run included, so no lock
 is held across the next trial's tree read. An error on a later trial leaves earlier
@@ -1266,6 +1286,16 @@ that leaves any current slot without a complete grade is in no cohort, on any la
 `GET /run-groups/{id}/cohort` answers 409 with "Not comparable: every run must
 finish with a graded result.", and the runs table shows that sentence in
 the cohort box as plain text, not as an error (2026-10-07).
+
+A cohort lists only groups its viewer may read, on every lane. A dataset group's
+cohort pools every account's groups that are not owner-only. A custom benchmark
+group's cohort holds the viewer's own groups plus those `shared_group` admits: the
+viewer owns the benchmark, holds a share of it, or it is published. The viewer's own
+groups, owner-only ones included, stay in it whether the viewer opens one of them or
+another account's shared group. When a benchmark is unpublished or a share is
+revoked, other accounts' groups leave the viewer's cohort, as they leave the group
+list, and opening another account's group there returns 404 (`read_run_group_cohort`,
+issue 1830, 2026-11-14). An admin's cohort is unchanged.
 
 What each lane stamps, and why the rule changed on 2026-10-06. GCP Batch earns
 `batch_attested` from `batch_evidence.inspect_batch_runs`. The Docker lane runs
@@ -1835,7 +1865,7 @@ file are resolved first, and one that a symlink leads out of the bundle root or 
 is not read. `task_bundle_root` defaults to `None`, so a caller that names no root reads only
 the stored tasks. A missing task yields criteria without descriptions, never a failure.
 
-Across local and stored trial artifacts, each grading-details request selects at most 32 reports and reserves at most 32 MiB for report and companion payloads before fetching. Root reports take priority over steps, and four companion reads may run concurrently. Omitted reports or rubrics produce an incomplete diagnostic; raw artifact access remains available.
+Across local and stored trial artifacts, each grading-details request selects at most 32 reports and reserves at most 32 MiB for report and companion payloads before fetching. Root reports take priority over steps, and four companion reads may run concurrently. The route releases its pooled database connection after the authorizing task query and before it reads the task manifest and companions, or, when that query refuses an unreadable task, before it reads the reports, so a slow store holds no connection (2026-11-15). Omitted reports or rubrics produce an incomplete diagnostic; raw artifact access remains available.
 Retained reads stop at the first present report in each verifier directory, including malformed or oversized reports, matching ingestion precedence. Criterion text uses the shared bounded ingestion representation; blank errors do not mark scored criteria as errored.
 Registered reports over 8 MiB remain available as truncated raw artifact previews; grading interpretation marks them incomplete. Nonfinite values are refused before normalized report JSON is returned.
 The verifier panel reads the registered retained report through `grading-details` and merges
@@ -2048,7 +2078,8 @@ aggregation (`all_pass`, `any_pass`, `required_pass`, `threshold`) on the reward
 `reward`; stored tasks that hold one still read. Every trial read takes its grade from
 `reward_rules.display_reward`, which applies the same work test, so a trial read shows a
 sentinel as 0.00 after agent output and as no grade without it. After a
-row changes, `ge-api score-projection-check --reward-map` prints each row's before/after
+row changes, `ge-api score-projection-check --reward-map` prints each row's before/after,
+reading each family in its own transaction,
 and `--reward-map --requeue` re-projects the families it covers. Each eligible row also stores its sample-order key and its
 counted attempt's retained usage (earlier retried attempts add nothing since 2026-11-03,
 `lineage_metrics`), one column per `RETAINED_METRIC_FIELDS` and per

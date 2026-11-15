@@ -216,7 +216,8 @@ sections, with no tabs: Instruction (the instruction editor, plus Skill2Env hist
 and task suggestions where they apply), Criteria (the layout's `criteria` slot),
 Environment (runtime profile, MCP servers, bundle download), Files, Runs, and Gate
 checks (the nop and oracle rungs, then the Harbor Analyze report). The header shows
-the title, version, domain and category beside the name, with Harbor checks and its report
+the title, version, domain and category beside the name, a fork's "behind origin vN → vM" chip
+when its origin has a newer accepted version the viewer may open, with Harbor checks and its report
 card (see "Harbor checks" below); like the draft and bench pages' headers, it wraps onto more rows when
 narrow (the docs panel open) rather than scrolling sideways, so those buttons stay in view. Instruction lists the task's
 tags. Instruction and criteria are read-only on this page for every viewer: its preview
@@ -316,7 +317,9 @@ checkbox column is gone. A row whose task read carries `run_readiness` with
 `runnable: false` shows a "not runnable: <reason>" chip and a disabled checkbox
 with the reason as its title, on both pages; the header select-all skips such rows, and a row already selected can still be
 unticked. A task read without the field (the API before `run_readiness`) shows
-nothing extra. The dataset page remembers every blocked task on the pages it has visited: it
+nothing extra. A fork's row whose read carries `fork_origin` with a `latest_version` shows a
+"behind origin vN → vM" chip beside its state chip (`ForkOriginChip`, the same chip the task page
+header shows; `okf/datasets/custom-benchmarks.md`, Where it shows). The dataset page remembers every blocked task on the pages it has visited: it
 withholds "Select entire benchmark" from then on, ends an all-mode selection when
 a blocked task turns up, and keeps a blocked pick that is still ticked out of the
 launch and out of the subset-cap count. Rows never visited are not visible, so the
@@ -464,6 +467,11 @@ Shared theme tokens use lighter charcoal surfaces in dark mode and darker primar
 ## Trial orientation and annotation permissions
 
 Trial headers display the task name retained by the trial API, with a secondary copyable trial ID and a wrapping toolbar. Missing task context falls back to Trial. The trajectory download is labeled Download trajectory and retains its ATIF JSON content. Ground-truth annotation controls explain reviewer access where those controls appear; the header no longer implies that visible trial evidence is locked. These presentation rules apply to both Docker and GCP Batch trial pages.
+The trial page's transcript pane (`OutputLinkBoundary`, which takes an optional `docsTarget`), its grades pane and the
+SE analyze control in the header carry `data-docs-target` anchors (`trial-transcript`, `trial-grades` and
+`trial-analyze`) for the Read a trial guide. `AnalyzeControl` takes an optional `docsTarget` and puts the anchor on its own
+span, which carries `empty:hidden`, so the anchor is hidden while the reader has no control or report to see; it mounts
+only once the run has finished.
 
 A finished trial with no scored reward dimension (every dimension errored because the agent failed) is a result, not an error: `fetchGrade` returns null for it and `useWorkspace` leaves `resources.grade` undefined, so the verifier panel's headline reward reads "—" and any retained Harbor dimension is listed under it, such as `recall 0.00` on trial 15514d03. `fetchTranscript` returns null only for a trial with no `started_at`; a started trial that failed still gets a transcript with status `error`, and a trial that failed before starting shows its failure, not "queued". The grade query is not a page-loading gate, so a failing grade request cannot hold the page on "loading trial…". These rules apply to every lane's trial page and to the workbench, which share `useWorkspace`.
 
