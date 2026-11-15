@@ -556,6 +556,12 @@ def test_the_reader_follows_loggings_own_rules_where_the_recordings_are_silent(t
     assert [entry["insertId"] for entry in SMALL if passes(entry)] == expected
 
 
+@pytest.mark.parametrize("point", [0xAD, 0x34F, 0x200B, 0xFE0F, 0xFEFF, 0xFFF0, 0xFFF8, 0x1D173, 0xE0001, 0xE0FFF])
+def test_folding_drops_the_code_points_nfkc_cf_ignores(point):
+    """Each range of Unicode's Default_Ignorable_Code_Point is held by one of its members, the ends included."""
+    assert filters.compiled(f"jsonPayload.w=be{chr(point)}ta")({"jsonPayload": {"w": "Beta"}}) is True
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
