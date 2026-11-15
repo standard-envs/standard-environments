@@ -5,3 +5,17 @@
   status: pass
   method: "reread"
   details: "Re-read the run_group_retry paragraph and covers against 20261115_retry_state_missed_wakes (RETRY_TABLES: grader-phase job_provider_phases, run_groups launch_request with rerun_of, custom_benchmark_tasks, campaign_tasks state = 'open' and task_id, campaigns status; PREVIOUS_TABLES equal to f0d2dd002eee's registry), read_run_group_operator_retry_state (run_group_retries.py:1113-1210, tile reads at :528 and :1071-1075), trial_policy._run_tree_kept, store.record_handle, cli_run_import.py:1298 and the RETRY_FIXED/RETRY_ACCESS placements in test_live_run_group_retry.py."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/retry-state-missed-wakes"
+  at: "2026-11-15T03:11:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for run-groups-hooks, retry state and subscription: it names run-groups-hooks.ts only in covers and states nothing about the retry-state subscription comment; the rest of the note was not re-read."
+  details: "Named only because run-groups-hooks.ts changed one comment line (the per-group subscription rule); no claim in this note moves."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/retry-state-missed-wakes"
+  at: "2026-11-15T03:11:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for live-events and run_group_retry: it depends on live-events.md as a resource and states nothing about retry-state wakes; the rest of the note was not re-read."
+  details: "Named only because live-events.md's run_group_retry paragraph changed; no claim in this note moves."
