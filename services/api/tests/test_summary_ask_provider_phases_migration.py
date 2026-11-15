@@ -7,6 +7,33 @@ import sqlalchemy as sa
 from alembic import command
 from test_migrations import _alembic_config
 
+_SWAP = "DROP TRIGGER run_group_ask_update ON job_submissions"
+
+
+def test_the_ship_ask_swap_sets_a_three_second_lock_wait_before_its_drop(
+    migrated_database: str,
+) -> None:
+    """The `job_submissions` trigger swap's last `SET LOCAL lock_timeout` before its
+    drop is 3 s, so a blocked swap gives up and the migration retry starts it again."""
+    config = _alembic_config(migrated_database)
+    statements: list[str] = []
+
+    def record(_conn, _cursor, statement, *_args) -> None:
+        """Keep every statement this process sends."""
+        statements.append(statement)
+
+    command.downgrade(config, "f0d2dd002eee")
+    sa.event.listen(sa.engine.Engine, "before_cursor_execute", record)
+    try:
+        command.upgrade(config, "head")
+    finally:
+        sa.event.remove(sa.engine.Engine, "before_cursor_execute", record)
+        command.upgrade(config, "head")
+
+    swap = statements.index(_SWAP)
+    bounds = [s for s in statements[:swap] if s.startswith("SET LOCAL lock_timeout")]
+    assert bounds[-1] == "SET LOCAL lock_timeout = '3s'"
+
 
 def test_the_ship_ask_revision_asks_for_groups_a_ship_left_stale(
     migrated_database: str,

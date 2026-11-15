@@ -1,0 +1,7 @@
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/bot-gcp-0.of1j2x3masci"
+  at: "2026-11-15T10:15:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because its source list includes services/api/tests/test_migrations.py, which this PR changed (the lock-bound test's exception for the job_submissions trigger swap). Searched the note for lock, timeout, trigger, migration, ask_update and 20261114 terms: no statement about migration lock waits or that test's assertions. Not otherwise re-read; the skill2env content was not checked against the code."
+  details: "No change to this note; attested as dependency-only."

@@ -268,8 +268,15 @@ def test_every_migration_transaction_bounds_its_lock_waits(
         for autocommit, limit, statement in seen
         if statement.lstrip().upper().startswith(("ALTER", "CREATE", "DROP"))
     ]
+    # 2026-11-15: the job_submissions trigger swap waits 3 s and gives up when blocked.
+    # Its CREATE follows its DROP; an earlier revision's 30 s CREATE stays.
+    drop = "DROP TRIGGER run_group_ask_update ON job_submissions"
+    swaps = [i for i, d in enumerate(ddl) if d[2] == drop]
+    assert len(swaps) == 1, ddl
+    assert [ddl[swaps[0]][1], ddl[swaps[0] + 1][1]] == ["3s", "3s"]
     assert any(autocommit for autocommit, _, _ in ddl), ddl
-    assert [d for d in ddl if not d[0] and d[1] != "30s"] == []
+    others = [d for i, d in enumerate(ddl) if i not in swaps and i != swaps[0] + 1]
+    assert [d for d in others if not d[0] and d[1] != "30s"] == []
     assert [d for d in ddl if d[0] and d[1] != "0"] == []
 
 

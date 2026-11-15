@@ -113,6 +113,9 @@ def _ask_on(table: str, columns: Sequence[str]) -> None:
     """Replace *table*'s update ask so it fires when any of *columns* moves."""
     old = ", ".join(f"OLD.{column}" for column in columns)
     new = ", ".join(f"NEW.{column}" for column in columns)
+    # 2026-11-15: a 30 s wait held job_submissions per try; 3 s gives up sooner, and
+    # the migration retry starts the swap again.
+    op.execute("SET LOCAL lock_timeout = '3s'")
     op.execute(f"DROP TRIGGER run_group_ask_update ON {table}")
     op.execute(
         f"""CREATE TRIGGER run_group_ask_update AFTER UPDATE ON {table}

@@ -112,7 +112,9 @@ SELECT pg_notify('ge_zero_publication_changed', 'ge_zero_display');
 Once it holds the advisory lock, every migration transaction gets `lock_timeout = '30s'`, including
 the one Alembic reopens after an `autocommit_block`, so a revision blocked by live traffic gives up
 its tables instead of holding them while it waits (2026-10-27: a migration held `tasks` exclusively
-behind a leaked session and stalled every read). Statements inside an `autocommit_block` (enum
+behind a leaked session and stalled every read). The `job_submissions` update-ask swap in
+`20261114_summary_ask_provider_phases.py` sets `lock_timeout = '3s'` first, since 2026-11-15 (its
+30 s waits were cancelled 30 times between 09:09 and 09:25 UTC that day). Statements inside an `autocommit_block` (enum
 values, `VALIDATE CONSTRAINT`, `CREATE INDEX CONCURRENTLY`) keep no limit: they block no reads or
 writes while they wait. The advisory lock is taken first, so migrators still queue for each other.
 An upgrade that Postgres cancels to break a deadlock with live traffic (SQLSTATE 40P01), or whose
