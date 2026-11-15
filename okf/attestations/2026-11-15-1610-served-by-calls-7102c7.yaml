@@ -103,3 +103,17 @@
   status: pass
   method: "Read the archipelago_singleshot sentence against archipelago_singleshot.py and LiteLLM's chunk_parser. The rest of the note was not re-read."
   details: "Review round 1, main's follow-up: the archipelago_singleshot exception cites #1894."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/1610-served-by-calls"
+  at: "2026-11-15T20:04:21Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Serving provider paragraph's recorder sentences against record_trial_serving_providers after the review fixes: agent_step_count and the STEPS_WITH_AGENT_JSONPATH read of step contexts, the delete of prompt_tokens IS NULL rows before the upsert, and results.ingest_job_result's call after flush in the same session; the two new test_corpus_ingest.py tests (multi-step, receipt-less re-import) and test_job_serving_providers.py pass. The rest of the note was not re-read."
+  details: "Serving provider: multi-step trials count the steps that ran an agent, and each ingest rebuilds the job's calls-only rows exactly (review threads tISW, tMx5)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/1610-served-by-calls"
+  at: "2026-11-15T20:04:23Z"
+  kind: reread
+  status: pass
+  method: "Re-read the job_serving_providers paragraph against record_trial_serving_providers after the review fixes (step contexts via agent_step_count and STEPS_WITH_AGENT_JSONPATH; delete then rewrite of calls-only rows). No run-file location changed, so Where run files live was not touched. The rest of the note was not re-read."
+  details: "job_serving_providers paragraph: calls-only rows are deleted and rebuilt each ingest, from each agent step of a multi-step trial (tISW, tMx5)."

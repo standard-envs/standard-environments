@@ -2462,8 +2462,9 @@ their own transaction before that rollback. A missing spend read leaves
 stored rows. `cache_share_by_provider` reads
 the cache-read share. Since 2026-11-14 (#1610, migration `5d2e8b7c1f43`), a job
 with no gateway route also gets calls-only rows from its direct-lane trials,
-with `calls` set and the token columns null. Each ingest rebuilds them from
-every stored trial's `agent_result.metadata.served_by_calls`. They never
+with `calls` set and the token columns null. Each ingest deletes and rebuilds
+them from every stored trial's `served_by_calls`, read from each step that ran
+an agent when the trial has steps. They never
 replace a row with token counts (platform-gateway, "Serving provider"). Past
 calls are not backfilled. A run that never reached the gateway has no row if
 its client named no provider, if it streamed its replies (Archipelago Singleshot),

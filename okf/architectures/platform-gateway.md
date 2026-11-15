@@ -993,8 +993,13 @@ then runs `record_trial_serving_providers`. It sums the job's stored trials into
 calls-only rows, which hold calls and no tokens, through the same upsert as the
 gateway path. The model is the trial's `provider/name`, `calls` is set, and the
 three token columns are null. Migration `5d2e8b7c1f43` made `prompt_tokens`
-nullable for this. The sum covers every stored trial, so a replay writes the
-same totals and a trial that lands later is added once. A job with a
+nullable for this. Harbor leaves a multi-step trial's top-level `agent_result`
+null, so its counts come from the steps that ran an agent
+(`step_results[i].agent_result`, picked by `STEPS_WITH_AGENT_JSONPATH`). Each
+ingest deletes the job's calls-only rows and writes the sum over every stored
+trial in the same transaction. A replay writes the same totals, a trial that
+lands later is added once, and a corpus re-import with no receipt, which
+replaces a trial's payload, leaves only the new counts. A job with a
 `job_gateway_routes` row is skipped, because the gateway log already counts its
 calls under the gateway's model name.
 
