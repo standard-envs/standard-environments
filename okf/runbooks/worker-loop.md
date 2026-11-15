@@ -452,7 +452,10 @@ Beside it the control worker runs the compute usage consumer (`compute_usage_sto
 map. It subscribes to `queue:compute-usage`, asks at its first pass for every attempt and
 month with no stored row or one of an older version, and drains at startup, on reconnect
 and on each notice. It has no rest after work: an empty queue holds no session or timer,
-and only a failed pass waits, one to 30 seconds doubling, cut short by a new notice.
+and only a failed pass waits, from one second doubling with no ceiling (Code rule 12),
+cut short by a new notice. Asks a long wait leaves are woken by the reconcile's
+`compute-usage-asks` row (`wake_compute_usage_asks`, every 5 minutes), which sends the
+notice whenever any compute usage ask waits.
 
 A job held on an image publish has `wait_reason='image_publish'` and sits in
 the PREPARE phase. Each look (`job_prepare_wait`) reads the

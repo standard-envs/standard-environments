@@ -293,8 +293,9 @@ The owner's compute usage reads work the same way (migration `c7d2e5a19f43`,
 `okf/architectures/compute-usage-metering.md`): inserts on the books append to
 `compute_usage_number_asks`, `compute_usage_day_asks` and `compute_usage_month_asks`, which send
 `queue:compute-usage`, and the worker's control consumer rewrites the stored rows. The
-consumer waits on that notice alone and retries only a failed pass on backoff; nothing
-on the page subscribes to it.
+consumer waits on that notice alone and retries only a failed pass, on a backoff that
+doubles with no ceiling. The shared reconcile's `compute-usage-asks` row is the recovery: every
+5 minutes it sends the notice when any ask waits. Nothing on the page subscribes to it.
 
 | Kind | Key | Who may hear it |
 |---|---|---|

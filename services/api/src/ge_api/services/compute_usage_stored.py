@@ -31,17 +31,15 @@ from ge_api.services.compute_usage import (
     lines_document,
     month_lines,
 )
-from ge_api.services.worker_wakes import wait_for_change, worker_wakes
+from ge_api.services.worker_wakes import LIVE_CHANNEL, wait_for_change, worker_wakes
 from ge_core.metering.usage import BILL_DAY, AmountKind
 
 logger = logging.getLogger(__name__)
 
 #: The worker wake each new ask sends, on the channel every live change uses.
 SUBJECT = "queue:compute-usage"
-#: A failed pass's first retry waits this long, doubling to 30 s while it keeps failing.
-# Review note: the 30 s ceiling bounds a failure-only backoff, which Code rule 11
-# counts as a wait, not a cap; display_preparation, cli_model_listing, se_key_access
-# and run_group_summaries retry the same way.
+#: A failed pass's first retry waits this long, doubling with no ceiling (Code rule 12);
+#: the reconcile's `compute-usage-asks` row wakes asks a long wait leaves.
 FIRST_BACKOFF_SECONDS = 1.0
 #: Advisory lock class: one rewrite of the numbers, or of one month, at a time.
 _LOCK_CLASS = 1526
@@ -251,6 +249,26 @@ async def ask_for_stale_rows(factory: async_sessionmaker[AsyncSession]) -> None:
         )
 
 
+async def wake_for_waiting_asks(factory: async_sessionmaker[AsyncSession]) -> bool:
+    """The reconcile's `compute-usage-asks` pass: send the consumer's notice when any
+    ask waits, so asks a failing pass left drain within one reconcile period."""
+    waiting = sa.or_(
+        *(
+            sa.exists().select_from(table)
+            for table in (
+                ComputeUsageNumberAsk,
+                ComputeUsageDayAsk,
+                ComputeUsageMonthAsk,
+            )
+        )
+    )
+    async with factory() as session, session.begin():
+        if not await session.scalar(sa.select(waiting)):
+            return False
+        await session.execute(sa.select(sa.func.pg_notify(LIVE_CHANNEL, SUBJECT)))
+    return True
+
+
 async def compute_usage_stored(
     factory: async_sessionmaker[AsyncSession], stop: asyncio.Event
 ) -> None:
@@ -268,11 +286,11 @@ async def compute_usage_stored(
                         await ask_for_stale_rows(factory)
                         started = True
                     if await drain_asks(factory):
-                        delay, backoff = backoff, min(30.0, backoff * 2)
+                        delay, backoff = backoff, backoff * 2
                     else:
                         backoff = FIRST_BACKOFF_SECONDS
                 except Exception:  # noqa: BLE001 -- retry a failed database operation
                     logger.exception("compute usage ask queue unavailable")
-                    delay, backoff = backoff, min(30.0, backoff * 2)
+                    delay, backoff = backoff, backoff * 2
             # polling-allowed: retry compute-usage-asks a failed pass's backoff only
             await wait_for_change(changed, stop, delay)

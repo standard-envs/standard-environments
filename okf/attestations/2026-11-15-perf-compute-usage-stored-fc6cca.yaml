@@ -93,3 +93,24 @@
   status: pass
   method: "Re-read the owner's-page stored rows paragraph against months() in services/compute_usage.py and _attempt in routers/compute_usage.py; other sections were not re-read."
   details: "The month list falls back to the books for a stale month row; the attempts drill-down shows a close only when the attempt's view had it."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T03:01:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the compute usage consumer paragraph of worker-loop, the compute usage passage and the schedules.py bullet of live-events, and the registry row list of temporal-orchestration against compute_usage_stored.py, ge_worker/schedules.py and ge_worker/service.py; counted housekeeping()'s unconditional rows; other sections were not re-read."
+  details: "The compute usage consumer's failure backoff has no ceiling; a new unconditional compute-usage-asks reconcile row (every 5 minutes) sends queue:compute-usage while any ask waits."
+- note: "okf/architectures/live-events.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T03:01:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the compute usage consumer paragraph of worker-loop, the compute usage passage and the schedules.py bullet of live-events, and the registry row list of temporal-orchestration against compute_usage_stored.py, ge_worker/schedules.py and ge_worker/service.py; counted housekeeping()'s unconditional rows; other sections were not re-read."
+  details: "The compute usage consumer's failure backoff has no ceiling; a new unconditional compute-usage-asks reconcile row (every 5 minutes) sends queue:compute-usage while any ask waits."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T03:01:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the compute usage consumer paragraph of worker-loop, the compute usage passage and the schedules.py bullet of live-events, and the registry row list of temporal-orchestration against compute_usage_stored.py, ge_worker/schedules.py and ge_worker/service.py; counted housekeeping()'s unconditional rows; other sections were not re-read."
+  details: "The compute usage consumer's failure backoff has no ceiling; a new unconditional compute-usage-asks reconcile row (every 5 minutes) sends queue:compute-usage while any ask waits."
