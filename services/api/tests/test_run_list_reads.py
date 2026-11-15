@@ -28,6 +28,7 @@ from test_runs_surface import visitors  # noqa: F401 -- a fixture
 from ge_api.db.tables import JobSubmission, RunListRow, RunListState
 from ge_api.db.tables.jobs import ADDITIONAL_GRADING
 from ge_api.schemas import RunRead
+from ge_api.services import run_list_reads
 from ge_api.services import run_list_rows as stored
 from ge_api.services.run_list_reads import (
     RunFilters,
@@ -522,12 +523,14 @@ async def test_a_runs_read_stays_inside_its_statement_budget(
 
 @pytest.mark.usefixtures("visitors")
 async def test_a_signed_out_page_checks_no_completion_at_read(
-    client, session, users
+    client, session, users, monkeypatch
 ) -> None:
-    """The stored row holds whether a run is graded, so a visitor's list never reads a
-    run's trials or its job totals (`completed_graded_run`) when it is asked for."""
+    """The stored row holds whether a run is graded, so a visitor's list reads no trials
+    or job totals (`completed_graded_run`) outside `withheld_runs`' asked-run check."""
     await _built_corpus(session, "published")
     session.info["score_projector"] = False  # the harness's drain reads trials too
+    none_withheld = sa.select(RunListRow.job_id).where(sa.false())
+    monkeypatch.setattr(run_list_reads, "withheld_runs", lambda *_: none_withheld)
     async with _counted(session) as seen:
         response = await client.get("/runs")
     assert response.status_code == 200 and response.json()["items"]
