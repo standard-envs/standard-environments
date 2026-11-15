@@ -60728,6 +60728,18 @@
               "title": "Trial Id",
               "type": "string"
             }
+          },
+          {
+            "description": "Carry the transcript's first-step pages",
+            "in": "query",
+            "name": "chunks",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "Carry the transcript's first-step pages",
+              "title": "Chunks",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
