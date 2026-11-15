@@ -26,6 +26,7 @@ class _LocalConnector:
     consume goes on to `asyncpg.connect`."""
 
     def __init__(self, url: URL) -> None:
+        """Keep the test URL whose host, port and password every connection uses."""
         self._url = url
 
     async def connect_async(self, instance: str, driver: str, **kwargs: Any) -> Any:
