@@ -23,6 +23,7 @@ from ge_api.db.tables import (
     RunListKey,
     RunListPart,
     RunListRow,
+    RunListState,
     Task,
     Trial,
 )
@@ -851,8 +852,9 @@ async def store_runs(session: AsyncSession, job_ids: Collection[UUID]) -> int:
 async def _answer(
     factory: async_sessionmaker[AsyncSession], asked: Sequence[tuple[int, UUID]]
 ) -> None:
-    """Recalculate the asked runs and clear the asks read, in one commit; an ask that
-    commits during the pass stays for the next one."""
+    """Recalculate the asked runs and clear the asks read, in one commit that also
+    records the build as finished once it is; an ask that commits during the pass stays
+    for the next one."""
     async with factory() as session, session.begin():
         await session.execute(sa.select(sa.func.pg_advisory_xact_lock(_LOCK_CLASS, 0)))
         await store_runs(session, {job_id for _ask, job_id in asked})
@@ -864,6 +866,7 @@ async def _answer(
                 )
             )
         )
+        await record_built_shape(session)
 
 
 async def drain_run_asks(
@@ -900,10 +903,10 @@ async def drain_run_asks(
     return bool(runs), failed
 
 
-async def ask_for_stale_rows(factory: async_sessionmaker[AsyncSession]) -> None:
-    """Ask for every listed run with no row or a row of an older shape, in one
-    statement; the consumer does the work."""
-    stale = (
+def _stale_runs() -> sa.Select[Any]:
+    """The listed runs with no row or a row of another shape: a build is finished for
+    `SHAPE` when there are none."""
+    return (
         sa.select(JobSubmission.job_id)
         .outerjoin(RunListRow, RunListRow.job_id == JobSubmission.job_id)
         .where(
@@ -912,8 +915,33 @@ async def ask_for_stale_rows(factory: async_sessionmaker[AsyncSession]) -> None:
             sa.or_(RunListRow.job_id.is_(None), RunListRow.shape != SHAPE),
         )
     )
+
+
+async def record_built_shape(session: AsyncSession) -> None:
+    """Record `SHAPE` as built when no listed run is stale, in the commit that leaves
+    none: REST serves from the rows only while the record equals the reader's shape."""
+    if await session.scalar(sa.select(RunListState.shape)) == SHAPE:
+        return
+    built = sa.select(sa.true(), sa.literal(SHAPE)).where(~sa.exists(_stale_runs()))
+    await session.execute(
+        insert(RunListState)
+        .from_select(["id", "shape"], built)
+        .on_conflict_do_update(
+            index_elements=[RunListState.id],
+            set_={"shape": SHAPE, "built_at": sa.func.now()},
+        )
+    )
+
+
+async def ask_for_stale_rows(factory: async_sessionmaker[AsyncSession]) -> None:
+    """Ask for every listed run with no row or a row of an older shape, in one
+    statement, and record the build as finished when none was stale; the consumer does
+    the work."""
     async with factory() as session, session.begin():
-        await session.execute(sa.insert(RunListAsk).from_select(["job_id"], stale))
+        await session.execute(
+            sa.insert(RunListAsk).from_select(["job_id"], _stale_runs())
+        )
+        await record_built_shape(session)
 
 
 async def run_list_rows(

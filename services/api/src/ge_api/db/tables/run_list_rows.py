@@ -110,6 +110,22 @@ class RunListPart(Base):
     body: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
 
 
+class RunListState(Base):
+    """The one row naming the shape a finished build of the stored rows was for; a REST
+    read serves from them only while it equals the shape the reader was built for."""
+
+    __tablename__ = "run_list_state"
+    __table_args__ = (sa.CheckConstraint("id", name="one_row"),)
+
+    id: Mapped[bool] = mapped_column(
+        sa.Boolean, primary_key=True, server_default=sa.true()
+    )
+    shape: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    built_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+    )
+
+
 class RunListAsk(Base):
     """One request to recalculate a run, made by triggers in the writing commit: at most
     one per run per commit, and no foreign key, so commits never wait on each other."""
