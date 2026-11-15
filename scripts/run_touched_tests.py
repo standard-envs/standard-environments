@@ -73,6 +73,10 @@ SHARED_GUARD_INPUTS = {
     "services/api/tests/test_migrations_report.py": (
         "services/api/migrations/versions/*",
     ),
+    # A new revision is named by no test, and `migrations/HEAD` must move with it.
+    "services/api/tests/test_schema_revision.py": (
+        "services/api/migrations/versions/*",
+    ),
     # Lists every tracked image definition, so no test names the one that changed.
     "cli/tests/test_aikido_dependency_floors.py": (
         "*Dockerfile*",

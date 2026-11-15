@@ -1262,6 +1262,13 @@ def test_a_new_migration_selects_the_check_of_the_head_constant() -> None:
     assert "services/api/tests/test_migrations_report.py" in roots
 
 
+def test_a_new_migration_selects_the_check_of_the_head_file() -> None:
+    """A revision that leaves `migrations/HEAD` behind merges beside another head
+    without a conflict, as #1907 did beside #1896 (run 43753669719)."""
+    roots, _, _ = gate.touched_surfaces(["services/api/migrations/versions/new.py"])
+    assert "services/api/tests/test_schema_revision.py" in roots
+
+
 def test_a_fixture_file_selects_the_tests_in_its_root_that_name_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
