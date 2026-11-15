@@ -1287,7 +1287,7 @@ describe("AgentSelector", () => {
       within(route).getByRole("option", { name: "Anthropic OAuth subscription" }),
     ).toBeVisible();
     expect(
-      within(route).getByRole("option", { name: "OpenRouter · platform key" }),
+      within(route).getByRole("option", { name: "OpenRouter · owner's key" }),
     ).toBeVisible();
 
     await user.selectOptions(route, "platform:openrouter");
@@ -1482,7 +1482,7 @@ describe("AgentSelector", () => {
     // On the platform route the native-only row is gone and the smoke row shows its badge.
     expect(within(results()).queryByRole("option", { name: new RegExp(native) })).toBeNull();
     const gatewayOption = within(results()).getByRole("option", {
-      name: new RegExp(`${gateway}.*OpenRouter · platform key`),
+      name: new RegExp(`${gateway}.*OpenRouter · owner's key`),
     });
     await user.click(gatewayOption);
     expect(onTargetsChange).toHaveBeenLastCalledWith([gatewayTarget]);
@@ -2374,7 +2374,7 @@ describe("native route credential choice", () => {
       }),
     ).toBeVisible();
     expect(
-      within(route()).getByRole("option", { name: "OpenRouter · platform key" }),
+      within(route()).getByRole("option", { name: "OpenRouter · owner's key" }),
     ).toBeVisible();
     expect(route()).toHaveValue(CREDENTIAL_ID);
   });
@@ -2539,7 +2539,7 @@ describe("native route credential choice", () => {
     expect(
       within(
         screen.getByRole("combobox", { name: "aider route" }),
-      ).queryByRole("option", { name: /OpenRouter · platform key/ }),
+      ).queryByRole("option", { name: /OpenRouter · owner's key/ }),
     ).toBeNull();
   });
 
@@ -3305,7 +3305,7 @@ describe("AgentSelector with several usable credentials and no default (2026-09-
       }),
     ).toBeVisible();
     expect(
-      within(route()).getByRole("option", { name: "OpenRouter · platform key" }),
+      within(route()).getByRole("option", { name: "OpenRouter · owner's key" }),
     ).toBeVisible();
   });
 
@@ -3683,8 +3683,8 @@ describe("Studio load form (studio-load layer 2)", () => {
     expect(
       within(route).getAllByRole("option").map((option) => option.textContent),
     ).toEqual([
-      "CheaperInference · platform key",
-      "OpenRouter · platform key",
+      "CheaperInference · owner's key",
+      "OpenRouter · owner's key",
       "Unsloth Studio · studio box",
     ]);
     expect(route).toHaveValue("platform:openrouter");
@@ -3747,7 +3747,7 @@ describe("Studio load form (studio-load layer 2)", () => {
     );
     expect(
       within(screen.getByRole("combobox", { name: "goose route" })).getByRole("option", {
-        name: "CheaperInference · platform key (no selectable model)",
+        name: "CheaperInference · owner's key (no selectable model)",
       }),
     ).toBeDisabled();
   });
@@ -3841,7 +3841,7 @@ describe("Studio load form (studio-load layer 2)", () => {
     const route = screen.getByRole("combobox", { name: "aider route" });
     expect(within(route).queryByRole("option", { name: /CheaperInference/ })).toBeNull();
     expect(
-      within(route).getByRole("option", { name: "OpenRouter · platform key" }),
+      within(route).getByRole("option", { name: "OpenRouter · owner's key" }),
     ).toBeEnabled();
   });
 
@@ -4131,7 +4131,7 @@ describe("Studio load form (studio-load layer 2)", () => {
     expect(
       screen.getByRole("option", { name: new RegExp(`Display ${providerModelId}`) }),
     ).toBeVisible();
-    expect(screen.queryByRole("option", { name: "Platform key" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "Owner's key" })).toBeNull();
   });
 });
 
@@ -5221,7 +5221,7 @@ describe("AgentSelector on the caller's own routes only", () => {
 
     const route = screen.getByRole("combobox", { name: "claude-code route" });
     expect(within(route).getByRole("option", { name: "Anthropic OAuth subscription" })).toBeVisible();
-    expect(within(route).queryByRole("option", { name: /platform key/ })).toBeNull();
+    expect(within(route).queryByRole("option", { name: /owner's key/ })).toBeNull();
   });
 
   it("holds a saved platform-key pick on a disabled prompt to choose the viewer's own", () => {
@@ -5236,6 +5236,6 @@ describe("AgentSelector on the caller's own routes only", () => {
 
     const route = screen.getByRole("combobox", { name: "claude-code route" });
     expect(within(route).getByRole("option", { name: "choose your API key or sign-in…" })).toBeDisabled();
-    expect(within(route).queryByRole("option", { name: /platform key/ })).toBeNull();
+    expect(within(route).queryByRole("option", { name: /owner's key/ })).toBeNull();
   });
 });

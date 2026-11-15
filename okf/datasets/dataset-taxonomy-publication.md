@@ -610,7 +610,9 @@ credentials of the source's provider in a kind the CLI's registry row takes
 (`_agent_credential`; an own-key gateway key keeps its own kind), the source's kind first, so a
 sign-in completes an API-key round and the reverse, and the refusal names both kinds.
 `agent_credential_id` picks one of them; another user's or another provider's is refused with
-409. The response's `agent_credentials` lists them, and the pre-filled cap follows the pick.
+409. A round that ran on no credential takes none, so a pick is refused with 409 naming what it
+ran on: "the owner's keys", or "a self-hosted model" (read as the owner's keys until
+2026-11-14, #1581), and the confirm names no payer for a self-hosted plan. The response's `agent_credentials` lists them, and the pre-filled cap follows the pick.
 The confirm shows an "agent credential" select when there are two or more and re-plans on a
 change. Convert to Campaign starts on the same plan, so it runs on the pick too. Since
 2026-11-13 (#1784) the confirm's roster read names the planned credential (`credential=`),

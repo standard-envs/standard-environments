@@ -587,7 +587,7 @@ it("offers a plugin pick no platform-key route", async () => {
   await user.selectOptions(await screen.findByRole("combobox", { name: "Harness" }), "codex");
   const route = await screen.findByRole("combobox", { name: "codex route" });
   expect(within(route).getByRole("option", { name: /anthropic_api_key_main/ })).toBeInTheDocument();
-  expect(within(route).queryByRole("option", { name: /platform key/ })).not.toBeInTheDocument();
+  expect(within(route).queryByRole("option", { name: /owner's key/ })).not.toBeInTheDocument();
 });
 
 it("lists a plugin's recent runs and downloads a kept trace", async () => {

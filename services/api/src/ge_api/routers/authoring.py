@@ -1113,7 +1113,7 @@ async def create_draft_gate_run(
         )
     if body.credential_policy is GateCredentialPolicy.PLATFORM_REQUIRED:
         raise AuthoringActionRefused(
-            "platform credential revalidation is unavailable; no gate run was queued",
+            "revalidation on the owner's keys is unavailable; no gate run was queued",
             code="platform_revalidation_unavailable",
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
