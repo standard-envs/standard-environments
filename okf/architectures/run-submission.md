@@ -3433,7 +3433,20 @@ equals its `SHAPE`; until then it answers from the live queries and logs
 caller. From the rows it counts in one statement over the viewer's keys (`viewer_run_keys`)
 and the runs it shares through a live check, with the record read in the same statement.
 Before the first build it answers `list_runs`' total for a one-run page. Either way the number
-is the `total` of `GET /runs` (`test_a_count_answers_the_same_from_stored_rows_as_from_live_queries`).
+is the `total` of `GET /runs` (`test_a_count_answers_the_same_from_stored_rows_as_from_live_queries`)
+while no ask waits.
+
+While a run's ask waits in `run_list_asks`, its stored keys and rewards can be older than the
+live rule. So the count leaves out, inside the same statement, the runs `withheld_runs`
+(`services/run_visibility.py`) names for the viewer. That is a run holding one of the viewer's
+keys that `job_visible_to` now refuses them (its task gone private, or purged for a visitor),
+and a run whose row still shows a trial's reward that not every reader reads (a trial turned
+owner-only, or the run purged). This applies to every signed-in viewer and to visitors (the key
+`audience:public`). A run of the second kind is counted for no one, its submitter and operators
+included, until the pass rewrites its row; the list Zero serves withholds that row from everyone
+too. The pass deletes the ask, and the run counts again wherever the live rule admits it. Until
+then the count can be lower than `GET /runs`' total. A run the viewer has just been let read is
+not counted until the pass writes its new keys.
 
 `GET /runs/viewer-reads?job_id=...` (repeatable, signed in; a visitor is refused with 401)
 answers `{"can_retry_agent": [job ids], "human_preference": {job id: preference or null}}`
@@ -3444,13 +3457,28 @@ parts the viewer's keys unlock and the owner part laid over it (`assemble_run`) 
 different preference than the row alone, null when the viewer reads none, so a viewer holding
 no key of a redirected preference is told nothing. A run the viewer cannot read, and an
 unknown id, are in neither field. The call sends the same number of statements for 1 run as
-for 50, and one of them reads the asked rows with the parts the viewer unlocks. A row of another shape
-is read live alone and logged with `reason=shape`. Before the first build
-it answers from the live reads: the asked runs `list_runs` would list for the viewer (purged
-ones too), and a preference where `live_run_reads` gives the viewer a different one than it
-gives a signed-out reader, since no row exists to compare with. That comparison can differ from
-the row's for a regrade whose source run is purged, the case above where REST shows a visitor
-what the row does not; it is derived from the code and not tested.
+for 50, and one of them reads the asked rows with the parts the viewer unlocks.
+
+The same statement flags each run with an ask waiting in `run_list_asks`. Such a run, and a row
+of another shape, is read live, each logged `run_list_live_read` with `reason=asked` or
+`reason=shape`. The live read gives the runs `list_runs` would list for the viewer (purged ones
+too) and, for each, the preference `live_run_reads` gives the viewer where it differs from the
+one the run's row holds, the one a page shows. So while a narrowing write's ask waits (the
+run's group or task gone private, the run purged, a regrade's source run purged), a signed-in
+viewer gets REST's answer, not a stale key's or part's. A call with nothing asked sends no extra
+statement. One that reads asked runs live sends more, the same number for 1 asked run as for 50:
+29 statements against 6 for a benchmark owner, and 26 against 3 for an operator. The 23 extra are
+the live visibility check and one `live_run_reads`, as many as a 50-run `GET /runs` page sends.
+These were measured in the test database on 2026-11-15 (`ASKED_STATEMENTS` and
+`RUNS_PAGE_STATEMENTS` in `test_run_viewer_reads.py`). Before the first build a call reads
+`live_run_reads` twice, for the viewer and a signed-out reader: 50 and 47. Before the first build there is no row, so the live read compares the viewer's
+preference with the one `live_run_reads` gives a signed-out reader. That can differ from a
+row's for a regrade whose source run is purged, the case above where REST shows a visitor what
+the row does not; this is derived from the code and not tested. A run the viewer has just been
+let read is answered only once the pass writes its new keys.
+
+Neither route filters `best_reward`. The row holds it for the run, for every reader, as `GET
+/runs` reads it from `job_outcomes` (`best_reward_summary`) with no viewer rule.
 
 ## Custom benchmark source (2026-09-30)
 
