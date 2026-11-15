@@ -270,6 +270,16 @@ it("keeps the original grade, from the one page read, when the regrade cannot be
   client.clear();
 });
 
+it("leaves the verifier to its own read when the task file part fails", async () => {
+  serveGroups({ ...PAGE.parts, task_toml: { status: 500, body: { detail: "This part of the page failed." } } });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  await client.fetchQuery(trialPageQuery(client, TRIAL, USER));
+  await settled(client);
+  expect(client.getQueryData(["trial", TRIAL, "verifier", USER])).toBeUndefined();
+  expect(client.getQueryData(["trial", TRIAL, "gradings", USER])).toEqual([]);
+  client.clear();
+});
+
 it("lets the page answer win over a panel read that began before it and ends after it", async () => {
   serve({ [`/trials/${TRIAL}/page`]: { status: 200, body: PAGE } });
   const reference = new QueryClient({ defaultOptions: { queries: { retry: false } } });

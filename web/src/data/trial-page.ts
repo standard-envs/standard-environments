@@ -87,9 +87,10 @@ function pageAnswers(trialId: string, userId: string, detail: ReturnType<typeof 
       const rewards = answer(parts, "rewards", 200, 404);
       const gradingDetails = answer(parts, "grading_details", 200, 404);
       const regrade = regradeAnswers(parts, detail.task_id);
-      // A failed regrade part leaves the verifier to its own read, which follows the regrade.
-      if (!rewards || !gradingDetails || !regrade) return OWN_READ;
-      const taskToml = parts.task_toml ? { taskToml: parts.task_toml } : {};
+      // A failed regrade or task file part leaves the verifier to its own read, which retries it.
+      const taskFile = parts.task_toml;
+      if (!rewards || !gradingDetails || !regrade || (taskFile && ![200, 404].includes(taskFile.status))) return OWN_READ;
+      const taskToml = taskFile ? { taskToml: taskFile } : {};
       return fetchTrialVerifier(trialId, true, detail, { rewards, gradingDetails, ...taskToml, ...regrade });
     } },
     { part: "artifacts", key: ["trial", trialId, "traces", userId], value: async (parts) => {

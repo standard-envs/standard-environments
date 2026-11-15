@@ -106,3 +106,9 @@
   kind: reread
   status: pass
   method: "Read the page-read paragraphs against routers/trials TRIAL_PAGE_GROUPS and get_trial_page (group 422, visible_trial for non-identity groups, commit after the display block, before_io on detail and regrade detail), get_job/_read (bucket asked only without ingested trials), web trial-page.ts (TRIAL_PAGE_GROUPS, claim, pageAnswers, groupCarrying) and trial-review.tsx."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/perf-trial-page-prepared-read"
+  at: "2026-11-15T13:51:44Z"
+  kind: reread
+  status: pass
+  method: "Read the regrade/task-file failure sentence against pageAnswers' verifier entry in web/src/data/trial-page.ts (OWN_READ unless task_toml is 200 or 404) and the commit sentence against get_trial_page (commit after the display block); the stale 'commits before the task file' sentence was removed."
