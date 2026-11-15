@@ -7,7 +7,7 @@ import logging
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -54,7 +54,10 @@ from ge_api.db.tables.skill_refinements import SkillRefinement
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.db.tables.zero_grants import ZeroGrantDirty, ZeroGrantee, ZeroReadGrant
 from ge_api.services.identity import tombstoned
-from ge_core.ports.identity import Principal, Role
+from ge_core.ports.identity import Capability, Principal, Role
+
+if TYPE_CHECKING:
+    from ge_api.services.sync_reads import ResourceKind
 
 logger = logging.getLogger(__name__)
 
@@ -657,7 +660,7 @@ def _stored_holders(column: str) -> Holders:
     return holders
 
 
-def _read_kind_rule(asked: str, kind: str) -> Rule:
+def _read_kind_rule(asked: str, kind: ResourceKind) -> Rule:
     """The `/sync/authorize` loader for *asked*, answering for *kind*."""
     from ge_api.services.sync_reads import READ_KINDS
 
@@ -719,10 +722,11 @@ async def _page_rule(
         DatasetPageSelection(dataset_id=d, group_id=g, partition_id=p)
         for d, g, p in rows
     ]
-    for table, owner in (
+    owners: tuple[tuple[Any, Literal["benchmark", "dataset"]], ...] = (
         (AnalyzeModelStats, "benchmark"),
         (AnalyzeDatasetModelStats, "dataset"),
-    ):
+    )
+    for table, owner in owners:
         found = await session.scalars(
             sa.select(table.settings_id).where(_in(table.page_id, ids))
         )
@@ -830,7 +834,7 @@ async def active_principals(
             )
         )
     ).all()
-    capabilities: dict[str, set[str]] = defaultdict(set)
+    capabilities: dict[str, set[Capability]] = defaultdict(set)
     for user_id, capability in await session.execute(
         sa.select(UserCapability.user_id, UserCapability.capability).where(
             *(UserCapability.user_id == sa.any_(named) for named in only)
