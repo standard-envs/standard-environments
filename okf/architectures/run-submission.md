@@ -3398,8 +3398,9 @@ copying it would show a visitor what a signed-in non-admin is refused
 (`test_the_stored_row_has_no_redirect_to_a_purged_source_for_a_visitor`). An admin who submitted
 an `owner_only` trial of a purged run gets no key for its reward, which REST shows them when the
 run allows evidence (`trial_evidence_allowed` admits a trial's own submitter); no key tells that
-admin from another submitter, whom REST refuses a purged run's trial
-(`test_an_admins_own_owner_only_trial_of_a_purged_run_has_no_key`).
+admin from another submitter, whom REST refuses a purged run's trial. The same holds for any
+trial of a purged `owner_only` run that admin submitted, which only ownership opens
+(`test_an_admins_own_trial_read_only_by_ownership_has_no_key_once_purged`, both cases).
 
 Cost, measured on 2026-11-15 on a local copy of production (data to 2026-11-09, 10,670
 listed runs) with each rebuild rolled back, at a load average of 60 to 236, so single timings

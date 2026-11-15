@@ -621,10 +621,10 @@ def _readers(fact: Any, shares: Collection[str]) -> set[str] | None:
         if not fact.purged:
             keys.update(shares)
     own = fact.open or fact.run_submitter == fact.submitted_by
-    # Review finding (pre-push, an admin's purged-run trial) shown invalid: no key tells
-    # that admin from another submitter, whom REST refuses a purged run's trial.
-    # Stated in the stored-rows note; held by
-    # `test_an_admins_own_owner_only_trial_of_a_purged_run_has_no_key`.
+    # Review finding (an admin's purged-run trial, owner-only or in a private run) shown
+    # invalid: no key tells that admin from another submitter, whom REST refuses a
+    # purged run's trial. In the stored-rows note; held by both cases of
+    # `test_an_admins_own_trial_read_only_by_ownership_has_no_key_once_purged`.
     if fact.submitted_by is not None and own and not fact.purged:
         keys.add(f"user:{fact.submitted_by}")
     return keys

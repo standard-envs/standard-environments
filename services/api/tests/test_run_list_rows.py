@@ -1,6 +1,8 @@
 """Stored run rows: every write the calculator reads asks for its runs, and a pass
 stores exactly what the live list reads (runs plan §11, PR 2)."""
 
+# Review finding (split the 1,060-line module) not taken: the owner ruled it a nit on
+# 2026-11-15, and 148 test modules on `main` are over 1,000 lines.
 from __future__ import annotations
 
 import importlib.util
@@ -539,15 +541,19 @@ async def _both_reads(session, principal, job_id: UUID) -> tuple[dict, dict]:
     return expected, assembled
 
 
-async def test_an_admins_own_owner_only_trial_of_a_purged_run_has_no_key(
-    session, users
+@pytest.mark.parametrize("private", ["owner-only trial", "owner-only run"])
+async def test_an_admins_own_trial_read_only_by_ownership_has_no_key_once_purged(
+    session, users, private
 ) -> None:
-    """REST difference 1 (`run-submission.md`): an admin reads their own owner-only
-    trial of a purged run; the stored row unlocks it by `user:` only while unpurged."""
+    """REST difference 1 (`run-submission.md`): an admin reads their own trial that only
+    ownership opens, owner-only or in a private run, of a purged run; `user:` stops."""
     benchmark, tasks = await _benchmark(session, 1)
     group = await _group(session, benchmark, tasks, submitted_by=ADMIN)
     job, trial = await _graded_trial(session, group, tasks[0], submitted_by=ADMIN)
-    trial.owner_only = True
+    if private == "owner-only trial":
+        trial.owner_only = True
+    else:
+        job.harbor_job_config = {"owner_only": True}
     await session.flush()
     admin, reward = VIEWERS["operator"], {str(trial.trial_id): 1.0}
 
