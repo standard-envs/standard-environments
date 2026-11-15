@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gc
+import logging
 import shutil
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
@@ -14,6 +16,7 @@ from uuid import uuid4
 import pytest
 from temporalio import workflow
 from temporalio.client import WorkflowExecutionStatus, WorkflowHistory
+from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
@@ -37,14 +40,19 @@ STARTED: list[str] = []
 
 @workflow.defn(name="HousekeepingWorkflow", sandboxed=False)
 class _FakeHousekeeping:
-    """The child the loop starts: records its method, and `slow` never ends."""
+    """The child the loop starts: records its method; `slow` never ends and
+    `deadline` fails."""
 
     @workflow.run
     async def run(self, request: HousekeepingInput) -> None:
-        """Record the method; a `slow` sweep stays running until the test ends."""
+        """Record the method; a `slow` sweep stays running, a `deadline` sweep fails."""
         STARTED.append(request.method)
         if request.method == "slow":
             await workflow.wait_condition(lambda: False)
+        if request.method == "deadline":
+            raise ApplicationError(
+                "504 Deadline Exceeded", type="DeadlineExceeded", non_retryable=True
+            )
 
 
 #: What the fake dispatcher saw: one "start" per run, one "wake" per signal.
@@ -226,6 +234,19 @@ async def test_a_slow_row_never_delays_another_row(temporal) -> None:
         await asyncio.sleep(4.5)
     assert STARTED.count("slow") == 1
     assert STARTED.count("fast") >= 3
+
+
+async def test_a_failed_child_is_read_so_no_error_is_logged(temporal, caplog) -> None:
+    """A failed child starts again on a later tick, a fast row keeps ticking, and no
+    record at ERROR or above is logged for the failure."""
+    caplog.set_level(logging.WARNING)
+    async with _running(temporal, _input(("deadline", 1), ("fast", 1))):
+        await asyncio.sleep(4.5)
+    gc.collect()
+    await asyncio.sleep(0.2)
+    assert STARTED.count("deadline") > 1
+    assert STARTED.count("fast") >= 3
+    assert [r for r in caplog.records if r.levelno >= logging.ERROR] == []
 
 
 async def _events(count: int) -> list[str]:

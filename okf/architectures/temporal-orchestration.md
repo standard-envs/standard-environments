@@ -472,7 +472,9 @@ at 10 s by default, never under Temporal's one second). Each iteration starts th
 period it crossed since the previous iteration (`ReconcileRow(row id, every_ticks, method)`;
 `every_ticks` rounds down, so a row never runs less often than asked, and a late wake loses no
 period) as `HousekeepingWorkflow` children (id `housekeeping-<row>.<deployment>`, parent close
-policy abandon), all in one workflow-task round trip, and awaits none of them. A row still
+policy abandon), all in one workflow-task round trip, and the loop awaits none of them. Each started child
+gets a background reader task that awaits its result and logs a failure at WARNING, so the SDK never reports
+an unretrieved child exception at ERROR. A row still
 running refuses its second start and is skipped, so a slow row never delays another. Every
 `wake_every_ticks` (30 s) it also signals the dispatcher directly; a signal that finds no
 dispatcher fails `ExternalWorkflowExecutionNotFound`, and the loop then starts the

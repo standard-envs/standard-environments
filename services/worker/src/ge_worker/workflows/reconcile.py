@@ -20,6 +20,8 @@ with workflow.unsafe.imports_passed_through():
 _NOT_FOUND = "ExternalWorkflowExecutionNotFound"
 #: The housekeeping method that starts the dispatcher again (signal-with-start).
 _REVIVE = ReconcileRow("dispatcher-wake", 1, "wake_dispatcher")
+#: Result readers of the children started so far; each leaves the set when it ends.
+_READERS: set[asyncio.Task[None]] = set()
 
 
 def slot_of(at: datetime, tick_seconds: float) -> int:
@@ -46,10 +48,18 @@ def wake_due(request: ReconcileInput, last: datetime, now: datetime) -> bool:
     )
 
 
+async def _read_child(child: workflow.ChildWorkflowHandle) -> None:
+    """Await *child*'s result, so its failure is logged here and not as unretrieved."""
+    try:
+        await child
+    except Exception as error:
+        workflow.logger.warning("housekeeping child failed: %s", error)
+
+
 async def _start_row(request: ReconcileInput, row: ReconcileRow) -> int:
     """Start *row* as a child that outlives the loop; 0 if it is still running."""
     try:
-        await workflow.start_child_workflow(
+        child = await workflow.start_child_workflow(
             "HousekeepingWorkflow",
             HousekeepingInput(row.method, request.heartbeat_seconds),
             id=f"housekeeping-{row.row_id}.{request.deployment}",
@@ -57,6 +67,9 @@ async def _start_row(request: ReconcileInput, row: ReconcileRow) -> int:
         )
     except WorkflowAlreadyStartedError:
         return 0
+    reader = asyncio.create_task(_read_child(child))
+    _READERS.add(reader)
+    reader.add_done_callback(_READERS.discard)
     return 1
 
 
