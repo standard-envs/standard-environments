@@ -41,7 +41,7 @@ function listing(figures = () => ({}), content = analysisContent()) {
  *  counted from 0, throw, and `state.broken` makes every chart's draw throw while it is true. */
 function fakeCharts(breaks = []) {
   const made = [];
-  const state = { broken: false, inits: 0, labelWidth: 50 };
+  const state = { broken: false, inits: 0, labelWidth: 50, unmeasured: [] };
   const module = {
     /** A chart on *box* that records its options. */
     init(box) {
@@ -54,9 +54,9 @@ function fakeCharts(breaks = []) {
           this.options.push(option);
           this.merges.push(notMerge);
           for (const series of option.series ?? []) {
-            series.data?.forEach(/** Lay out point *dataIndex*'s name, *state.labelWidth* px wide, right of its dot. */ (point, dataIndex) => {
+            series.data?.forEach(/** Lay out point *dataIndex*'s name, *state.labelWidth* px wide, right of its dot, or NaN if listed in *state.unmeasured*. */ (point, dataIndex) => {
               if (series.type !== "scatter" || !series.labelLayout) return;
-              const [x, y] = this.convertToPixel({ seriesIndex: 0 }, point.value);
+              const [x, y] = state.unmeasured.includes(dataIndex) ? [Number.NaN, Number.NaN] : this.convertToPixel({ seriesIndex: 0 }, point.value);
               series.labelLayout({ dataIndex, rect: { x: x - 6, y: y - 6, width: 12, height: 12 }, labelRect: { x: x + 12, y: y - 14, width: state.labelWidth, height: 28 } });
             });
           }
@@ -345,6 +345,26 @@ test("a name whose label box ECharts has not measured is left where ECharts put 
   const [series] = scatter(root, charts).last.series;
   const nan = { x: Number.NaN, y: Number.NaN, width: Number.NaN, height: Number.NaN };
   assert.deepEqual(series.labelLayout({ dataIndex: 0, rect: nan, labelRect: nan }), {});
+});
+
+test("a first name ECharts has not measured still starts a new layout and sends Score against cost to its list", /** Fails if an unmeasured first label returns before the layout resets or without calling `missed`. */ async () => {
+  const { root, view, charts } = page();
+  charts.state.unmeasured = [0];
+  view.setParts(listing(), true);
+  await settle();
+  moreButton(root).click();
+  await settle();
+  await settle();
+  assert.equal(scatter(root, charts).last.series[0].label.show, false, "the dots drop their names");
+  assert.equal(tile(root, "Score against cost").querySelector(".pointLegend").hidden, false, "the list names every group");
+});
+
+test("a mean score outside 0 to 1 gives Score against cost a score axis that fits every point", /** Fails if the 0-to-1 bounds clip an out-of-range score. */ async () => {
+  const { root, charts } = await opened(listing(/** The first group scoring 1.2. */ index => (index === 0 ? { mean_score: 1.2 } : {})));
+  const { yAxis } = scatter(root, charts).last;
+  assert.equal(yAxis.scale, true, "the axis fits the points");
+  assert.equal(yAxis.min, undefined);
+  assert.equal(yAxis.max, undefined);
 });
 
 test("Score against cost puts one named point per model group at its cost and mean score, with no whiskers, every name kept", /** Fails if a second series such as error bars appears, or the names stop matching the tile's. */ async () => {

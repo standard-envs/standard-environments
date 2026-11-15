@@ -124,3 +124,31 @@
   status: unknown
   method: "Dependency-only: this round changes the See more bar-label printer, the name placer's line checks and coincident-dot rule in landing/src/lib/public-benchmark/analysis-more.ts, exports NAME_CHAR from analysis.ts, and edits landing/DESIGN.md and the custom-benchmarks.md See more paragraph. Searched the three notes for analysis-more, See more, labelLine, shortCost and three figures: no match. Rest not read."
   details: "Named only through the landing file map or the dependency on custom-benchmarks.md; none describes the See more charts."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/landing-analysis-see-more"
+  at: "2026-11-15T07:38:07Z"
+  kind: reread
+  status: pass
+  method: "Reread the See more name-placer sentences against namePlacer in analysis-more.ts (reset before the NaN guard, missed() on unmeasured geometry); the rest of the note was not re-read."
+  details: "An unmeasured label now counts as missed, so the chart lists the groups."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat/landing-analysis-see-more"
+  at: "2026-11-15T07:39:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: this commit moves namePlacer's reset ahead of its NaN guard and calls missed() there (analysis-more.ts), drops export from rowSlots (analysis.ts) and tokensText (render.ts), adds two tests, and adds one clause to the custom-benchmarks.md See more paragraph. Searched the three notes for namePlacer, rowSlots, tokensText, unmeasured and render.ts: only 'unmeasured' matches, at main-vm.md line 1041 about Analyze board lock waits, unrelated to chart labels. Rest not read."
+  details: "Named only through the landing file map or the dependency on custom-benchmarks.md; none describes these helpers."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/landing-analysis-see-more"
+  at: "2026-11-15T07:39:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: this commit moves namePlacer's reset ahead of its NaN guard and calls missed() there (analysis-more.ts), drops export from rowSlots (analysis.ts) and tokensText (render.ts), adds two tests, and adds one clause to the custom-benchmarks.md See more paragraph. Searched the three notes for namePlacer, rowSlots, tokensText, unmeasured and render.ts: only 'unmeasured' matches, at main-vm.md line 1041 about Analyze board lock waits, unrelated to chart labels. Rest not read."
+  details: "Named only through the landing file map or the dependency on custom-benchmarks.md; none describes these helpers."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat/landing-analysis-see-more"
+  at: "2026-11-15T07:39:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: this commit moves namePlacer's reset ahead of its NaN guard and calls missed() there (analysis-more.ts), drops export from rowSlots (analysis.ts) and tokensText (render.ts), adds two tests, and adds one clause to the custom-benchmarks.md See more paragraph. Searched the three notes for namePlacer, rowSlots, tokensText, unmeasured and render.ts: only 'unmeasured' matches, at main-vm.md line 1041 about Analyze board lock waits, unrelated to chart labels. Rest not read."
+  details: "Named only through the landing file map or the dependency on custom-benchmarks.md; none describes these helpers."

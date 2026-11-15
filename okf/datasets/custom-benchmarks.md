@@ -512,7 +512,7 @@ the lowest score to a tenth above the highest, rounded out to tenths within 0 to
 `labelLayout` callback (`namePlacer`) puts each one-line name (`shortName`: the model, plus the harness when another group
 shares the model, plus the reasoning when another shares both) right or left of its own dot, at most its own height off, clear of every
 name, dot and leader line, a line touching another or a box counting as crossing it (`meets`, `crosses`). Two groups at one
-cost and score share a dot, so `namePlacer` reports both as missed. The leader lines are ECharts' scatter `labelLine`,
+cost and score share a dot, so `namePlacer` reports both as missed, as it does a label ECharts has not measured. The leader lines are ECharts' scatter `labelLine`,
 which 6.1.0 draws (probed on the running page, 2026-11-15). If any name has no such spot, `draw` redraws the dots unnamed and shows a list under the chart,
 one row per group, cheapest first, with its colour, name, harness line, mean score and cost. Every group with the value is drawn, with no lineup control. A group whose value is null has no bar or dot, as a model with no mean has no bar on the
 tile, and a measure no group has says so in one line. Neither chart carries a caption or note beyond its title and switch.

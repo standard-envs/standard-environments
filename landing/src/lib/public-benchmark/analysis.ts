@@ -189,7 +189,7 @@ const rowKey = (row: { model: string; harness: string; reasoning: string }) => [
  *  never moves it; rows with one identity, as two providers of one model have, take the next slots in *rows* order. */
 // A row joining or leaving can shift the slots that sort after it. Distinct colours for every row need slots
 // from the current rows, since a slot hashed from the identity alone can collide and give two rows one colour.
-export const rowSlots = (rows: { model: string; harness: string; reasoning: string }[]) => new Map(rows
+const rowSlots = (rows: { model: string; harness: string; reasoning: string }[]) => new Map(rows
   .map((row, index) => ({ key: rowKey(row), index }))
   .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : a.index - b.index))
   .map(({ index }, slot) => [index, slot]));

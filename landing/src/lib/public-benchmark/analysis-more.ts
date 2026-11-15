@@ -94,11 +94,14 @@ function namePlacer(width: number, height: number, dots: () => Box[], missed: ()
   let lines: Line[] = [];
   /** Place the name of point *dataIndex*, its dot at *rect* and its label measured at *labelRect*. */
   return ({ dataIndex, rect, labelRect }: { dataIndex: number; rect: Box; labelRect: Box }) => {
-    // A label ECharts has not measured has NaN coordinates, so it stays where ECharts put it.
-    if (![rect.x, rect.y, labelRect.x, labelRect.y, labelRect.width, labelRect.height].every(Number.isFinite)) return {};
     // Review note: ECharts calls this per label in data order on every full draw (probed on 6.1.0), and each draw here
     // is a `notMerge` one, so the first label starts a new layout.
     if (dataIndex === 0) [names, marks, lines] = [[], dots(), []];
+    // A label ECharts has not measured has NaN coordinates, so no spot beside its dot can be checked.
+    if (![rect.x, rect.y, labelRect.x, labelRect.y, labelRect.width, labelRect.height].every(Number.isFinite)) {
+      missed();
+      return {};
+    }
     const own = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
     /** Whether *mark* is drawn at this point's own centre. */
     const here = (mark: Box) => mark.x + mark.width / 2 === own.x && mark.y + mark.height / 2 === own.y;

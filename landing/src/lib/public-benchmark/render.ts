@@ -34,7 +34,7 @@ const BOARD_ROWS = 5;
 /** Token counts as `454.7M` or `1.477B`, four significant digits at any scale; the exact count goes beside it. */
 const compactTokens = new Intl.NumberFormat("en-US", { notation: "compact", maximumSignificantDigits: 4 });
 /** A token count as the leaderboard prints it, compact. */
-export const tokensText = (tokens: number) => compactTokens.format(Math.round(tokens));
+const tokensText = (tokens: number) => compactTokens.format(Math.round(tokens));
 
 export interface Leaderboard { name: string; task_count: number; rows: LeaderboardRow[]; orders: Record<string, number[]>; }
 export interface PublicTask {
