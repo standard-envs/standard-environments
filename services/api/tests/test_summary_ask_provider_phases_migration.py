@@ -12,16 +12,17 @@ def test_the_ship_ask_revision_asks_for_groups_a_ship_left_stale(
     migrated_database: str,
 ) -> None:
     """A run tree shipped before `fcc1fa9bc54b` asked nothing, so its group's row may
-    predate it; the upgrade asks for that group, and none whose job shipped no tree."""
+    predate it; the upgrade asks for that group, a retry's included, and no other."""
     config = _alembic_config(migrated_database)
     engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
     user_id = f"late-ship-{uuid4()}"
     dataset_id, task_id, shipped, plain = uuid4(), uuid4(), uuid4(), uuid4()
-    jobs = {shipped: uuid4(), plain: uuid4()}
+    replaced, slot, replacement = uuid4(), uuid4(), uuid4()
+    jobs = {shipped: uuid4(), plain: uuid4(), replaced: uuid4()}
     digest = "sha256:" + "c" * 64
-    groups = {"s": shipped, "p": plain}
+    groups = {"s": shipped, "p": plain, "r": replaced}
     asked = sa.text(
-        "SELECT group_id FROM run_group_summary_asks WHERE group_id IN (:s, :p)"
+        "SELECT group_id FROM run_group_summary_asks WHERE group_id IN (:s, :p, :r)"
     )
     seed = (
         "INSERT INTO users (user_id, role) VALUES (:user, 'contributor')",
@@ -58,6 +59,26 @@ def test_the_ship_ask_revision_asks_for_groups_a_ship_left_stale(
         "INSERT INTO run_group_jobs (job_id, group_id, task_id) "
         "VALUES (:job, :group, :task)",
     )
+    # As the retry service replaces a slot: its job is in no `run_group_jobs` row.
+    retry_seed = (
+        "INSERT INTO run_group_targets (group_id, ordinal, harness) "
+        "VALUES (:group, 0, 'codex')",
+        "INSERT INTO run_group_sample_ordinals (group_id, sample_ordinal, n_attempts) "
+        "VALUES (:group, 0, 1)",
+        "INSERT INTO run_group_attempt_slots "
+        "(slot_id, group_id, task_id, target_ordinal, sample_ordinal) "
+        "VALUES (:slot, :group, :task, 0, 0)",
+        "INSERT INTO run_group_attempt_executions "
+        "(slot_id, attempt_number, group_id, task_id, job_id) "
+        "VALUES (:slot, 0, :group, :task, :job)",
+        "INSERT INTO job_submissions "
+        "(job_id, submitted_by, task_id, status, environment, harbor_job_config) "
+        "VALUES (:replacement, :user, :task, 'failed', 'docker', '{}')",
+        "INSERT INTO run_group_attempt_executions "
+        "(slot_id, attempt_number, group_id, task_id, job_id, "
+        "predecessor_attempt_number, predecessor_job_id) "
+        "VALUES (:slot, 1, :group, :task, :replacement, 0, :job)",
+    )
     # As `record_shipped` writes a late ship; the other job's lane reported a phase
     # the regrade check does not read.
     ship = (
@@ -84,29 +105,44 @@ def test_the_ship_ask_revision_asks_for_groups_a_ship_left_stale(
                         sa.text(statement),
                         {**values, "group": group, "job": job, "key": str(group)},
                     )
+            for statement in retry_seed:
+                connection.execute(
+                    sa.text(statement),
+                    {
+                        **values,
+                        "group": replaced,
+                        "job": jobs[replaced],
+                        "slot": slot,
+                        "replacement": replacement,
+                    },
+                )
             # The consumer has answered every ask the launch raised.
             connection.execute(
                 sa.text(
-                    "DELETE FROM run_group_summary_asks WHERE group_id IN (:s, :p)"
+                    "DELETE FROM run_group_summary_asks WHERE group_id IN (:s, :p, :r)"
                 ),
                 groups,
             )
-            for group, phase in ((shipped, "grader"), (plain, "agent")):
+            for job, phase, group in (
+                (jobs[shipped], "grader", shipped),
+                (jobs[plain], "agent", plain),
+                (replacement, "grader", replaced),
+            ):
                 connection.execute(
                     sa.text(ship),
-                    {**values, "job": jobs[group], "phase": phase, "name": str(group)},
+                    {**values, "job": job, "phase": phase, "name": str(group)},
                 )
             assert connection.execute(asked, groups).all() == []
         command.upgrade(config, "head")
         with engine.connect() as connection:
-            assert list(connection.scalars(asked, groups)) == [shipped]
+            assert set(connection.scalars(asked, groups)) == {shipped, replaced}
     finally:
         command.upgrade(config, "head")
         with engine.begin() as connection:
             for statement in (
-                "DELETE FROM run_groups WHERE group_id IN (:s, :p)",
-                "DELETE FROM job_submissions WHERE job_id IN (:js, :jp)",
-                "DELETE FROM run_group_summary_asks WHERE group_id IN (:s, :p)",
+                "DELETE FROM run_groups WHERE group_id IN (:s, :p, :r)",
+                "DELETE FROM job_submissions WHERE job_id IN (:js, :jp, :jr, :rj)",
+                "DELETE FROM run_group_summary_asks WHERE group_id IN (:s, :p, :r)",
                 "DELETE FROM tasks WHERE task_id = :task",
                 "DELETE FROM canonical_dataset_publications "
                 "WHERE dataset_id = :dataset",
@@ -115,7 +151,14 @@ def test_the_ship_ask_revision_asks_for_groups_a_ship_left_stale(
             ):
                 connection.execute(
                     sa.text(statement),
-                    {**groups, **values, "js": jobs[shipped], "jp": jobs[plain]},
+                    {
+                        **groups,
+                        **values,
+                        "js": jobs[shipped],
+                        "jp": jobs[plain],
+                        "jr": jobs[replaced],
+                        "rj": replacement,
+                    },
                 )
         engine.dispose()
 

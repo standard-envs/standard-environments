@@ -6,8 +6,9 @@ from __future__ import annotations
 import re
 from types import SimpleNamespace
 
+import sqlalchemy as sa
 from run_groups_api_support import _digest
-from test_group_void_rerun import _group_with_voids
+from test_group_void_rerun import _group_with_voids, _replace_slot
 from test_run_group_summaries import (
     ASK_TABLE_ADDITIONS,
     _ask_tables,
@@ -17,7 +18,12 @@ from test_run_group_summaries import (
     _row,
 )
 
-from ge_api.db.tables import JobProviderPhase
+from ge_api.db.tables import (
+    JobProviderPhase,
+    JobSubmission,
+    RunGroup,
+    RunGroupAttemptSlot,
+)
 from ge_api.services.run_outputs import LOCAL_SHIP_PHASE
 from ge_api.testing import drain_group_asks
 
@@ -132,6 +138,54 @@ async def test_a_run_tree_dir_recorded_after_its_ship_row_asks_for_the_group(
     job.failure_reason = "not read by the stored row"
     assert await _asked(session, group_id) == 0
     job.output_dir = f"/srv/ge/runs/{job.job_id}/jobs/{job.job_id}"
+    assert await _asked(session, group_id) == 1
+    await drain_group_asks(session)
+    assert _regrade(await _row(session, group_id), ran) is True
+
+
+async def _replaced_void(session, group_id, task):
+    """A slot replaced as the retry service writes it: a job in no `run_group_jobs` row
+    whose one trial ran and came back void, its run tree not yet shipped."""
+    group = await session.get(RunGroup, group_id)
+    slot = await session.scalar(
+        sa.select(RunGroupAttemptSlot)
+        .where(RunGroupAttemptSlot.group_id == group_id)
+        .limit(1)
+    )
+    job, trial = await _replace_slot(session, group, task, slot, reward=None, void=True)
+    trial.harbor_payload = {
+        **trial.harbor_payload,
+        "agent_result": {"n_input_tokens": 9},
+        "step_results": None,
+    }
+    job.output_dir = f"/srv/ge/runs/{job.job_id}/jobs/{job.job_id}"
+    return job, trial
+
+
+def _shipped(job: JobSubmission) -> JobProviderPhase:
+    """The worker-local lane's run tree row, as `record_shipped` writes it."""
+    return JobProviderPhase(
+        job_id=job.job_id,
+        phase=LOCAL_SHIP_PHASE,
+        provider="docker",
+        external_job_name=str(job.job_id),
+        output_digest=_digest(f"run-tree-{job.job_id}"),
+    )
+
+
+async def test_a_replacement_executions_shipped_tree_asks_for_its_group(
+    client, session, users
+) -> None:
+    """A retry's replacement job belongs to its group only through its slot's
+    execution; its late ship asks and lists its void trial for regrade."""
+    group_id, _job, task, _trials = await _group_with_voids(
+        client, session, key="replaced-ship", shipped=False
+    )
+    job, ran = await _replaced_void(session, group_id, task)
+    await drain_group_asks(session)
+    assert _regrade(await _row(session, group_id), ran) is False
+
+    session.add(_shipped(job))
     assert await _asked(session, group_id) == 1
     await drain_group_asks(session)
     assert _regrade(await _row(session, group_id), ran) is True
