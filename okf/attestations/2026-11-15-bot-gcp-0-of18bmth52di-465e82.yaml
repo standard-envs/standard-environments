@@ -12,3 +12,9 @@
   status: pass
   method: "Re-read the sandbox passages against services/api/src/ge_api/temporal_client.py's passthrough list and test_workflow_sandbox.py; ran both test files. Rest of each note not re-read."
   details: "Workflow sandbox passthrough list adds ge_worker.settings, pydantic_settings and dotenv."
+- note: "okf/architectures/capacity-model.md"
+  by: "alert-triage/bot/gcp-0.of18bmth52di"
+  at: "2026-11-15T01:58:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because temporal-orchestration.md changed (sandbox passthrough sentence). Searched capacity-model.md for WORKFLOW_RUNNER and sandbox passthrough: no mention. Not otherwise re-read."
