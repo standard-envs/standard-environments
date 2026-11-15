@@ -9,6 +9,8 @@ from ge_api.services.docs_seed import load_seed_guides
 from ge_api.services.platform_spend import PLATFORM_SPEND_REFUSAL
 from ge_api.services.plugin_runs import NO_OWN_CREDENTIAL, plugin_launch
 from ge_api.services.run_group_lanes import EXECUTION_LANES
+from ge_api.services.run_visibility import AUDIENCES
+from ge_cli.main import app as se_app
 from ge_core.config import RunnerEnvironment
 from ge_core.lanes import LANES
 from ge_core.metering.payer import (
@@ -17,7 +19,7 @@ from ge_core.metering.payer import (
     PLATFORM_FAILURE_REASONS,
     Payer,
 )
-from ge_core.ports.identity import Role
+from ge_core.ports.identity import ADMIN_ROLES, Role
 from ge_core.run_plugins import load_plugins, plugins_root
 
 
@@ -68,6 +70,50 @@ def test_getting_started_defines_a_round_and_says_who_can_read_a_run():
     assert readers[-1] == "A signed-out visitor"
     owner_only = _block("getting-started", "getting-started-run-readers-owner-only")
     assert "admins and devs included" in _inline(owner_only["content"])
+
+
+#: Each readers-table row in order, with the words its rule carries.
+_RUN_READERS = {
+    "The account that launched it": ("own runs and run groups",),
+    "An admin or dev": ("not owner-only",),
+    "A benchmark's owner, sharees and, once it is published, every signed-in account": (
+        "run groups and their runs",
+    ),
+    "Any signed-in account": (
+        "benchmark tasks",
+        "accepted listed tasks",
+        "returned to their parent",
+        "not a draft's runs",
+        "security review",
+    ),
+    "A signed-out visitor": (
+        "completed, graded runs",
+        "benchmark tasks",
+        "returned forks",
+    ),
+}
+
+#: The readers-table row each audience in run_visibility's AUDIENCES reads under.
+_AUDIENCE_ROWS = {
+    "evidence": "An admin or dev",
+    "signed_in": "Any signed-in account",
+    "public": "A signed-out visitor",
+}
+
+
+def test_getting_started_run_readers_table_states_each_audiences_rule():
+    """Every reader row and its rule, with the audience rows following AUDIENCES."""
+    rows = _table("getting-started", "getting-started-run-readers-table")
+    assert list(rows) == list(_RUN_READERS)
+    for reader, words in _RUN_READERS.items():
+        for word in words:
+            assert word in rows[reader].lower(), (reader, word)
+    assert set(_AUDIENCE_ROWS) == set(AUDIENCES)
+    widest_first = [_AUDIENCE_ROWS[audience] for audience in reversed(AUDIENCES)]
+    assert [row for row in rows if row in widest_first] == widest_first
+    operators = _AUDIENCE_ROWS["evidence"]
+    assert all(role.value in operators for role in ADMIN_ROLES)
+    assert not any(role.value in operators for role in set(Role) - set(ADMIN_ROLES))
 
 
 def test_run_setup_run_on_row_names_every_execution_lane():
@@ -247,12 +293,17 @@ def test_compute_usage_guide_names_what_the_page_shows():
 
 
 def test_cli_guide_says_se_runs_from_a_checkout_with_the_python_it_declares():
-    """Install says se is not published and names the Python floor ge-cli declares."""
+    """Install says se is not published, runs from a clone and names the Python."""
     declared = tomllib.loads((ROOT / "cli" / "pyproject.toml").read_text())
     floor = declared["project"]["requires-python"].removeprefix(">=")
     install = _inline(_block("cli", "cli-set-up-p")["content"])
     assert "not published" in install
+    assert "checkout" in install and "clone" in install
     assert f"Python {floor}" in install
+    assert "se" in declared["project"]["scripts"]
+    assert "doctor" in {command.name for command in se_app.registered_commands}
+    setup = _inline(_block("cli", "cli-set-up-code")["content"])
+    assert "uv sync" in setup and "uv run se doctor" in setup
     assert "docker" in _inline(_block("cli", "cli-set-up-p-2")["content"])
 
 
