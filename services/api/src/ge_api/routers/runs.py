@@ -5,17 +5,18 @@ that `/jobs` had no list at all -- only `POST`, a one-task-one-user `/active`,
 `/{id}`, and `/cancel` -- so a run became unreachable the moment you left the
 page you launched it from, and an errored run became a gap rather than a row.
 
-Four routes, one predicate, one projection:
+Two list routes, one predicate, one projection; two routes read the stored run rows:
 
 * `GET /runs` -- the searchable, filterable, sortable table. Own runs at any
   status, plus the runs of tasks that are themselves public.
 * `GET /runs/active` -- the same rows narrowed to `pending`/`running`, for the
   "what is happening right now" strip that floats in-progress runs to the top.
 * `GET /runs/count` -- how many rows `GET /runs` lists under the same filters,
-  counted from the stored run rows (`services.run_list_reads`).
-* `GET /runs/viewer-reads` -- what a stored row lacks for the signed-in caller.
+  counted from the stored run rows (`services.run_list_reads`), not by that predicate.
+* `GET /runs/viewer-reads` -- what a stored row lacks for the signed-in caller, from
+  the stored parts and the live reads, not that projection.
 
-Neither replaces anything. `GET /jobs/{id}` stays the one-job detail a
+None replaces anything. `GET /jobs/{id}` stays the one-job detail a
 re-entering owner reads (it is the route that pays for a live-stream scan), and
 `GET /jobs/active` stays the workbench's per-task resolver. This is the list
 those two never were.
