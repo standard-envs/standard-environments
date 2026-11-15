@@ -755,5 +755,7 @@ async def test_a_run_whose_ask_waits_is_read_live_on_each_stored_route(
     with caplog.at_level(logging.WARNING, logger=READS_LOG):
         items = await _route_items(client, route, task_ids)
 
-    assert [run for run in items if run["job_id"] == str(job_id)] == [live]
+    # By-tasks lists a run under each requested task its family covers.
+    found = [run for run in items if run["job_id"] == str(job_id)]
+    assert found and all(run == live for run in found)
     assert f"run_list_live_read job={job_id} reason=asked" in caplog.text
