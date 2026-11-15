@@ -250,7 +250,7 @@ test("a name two orgs share shows each task's org, breaking after the slash, and
   assert.equal(third.querySelectorAll(".taskOrg").length, 0, "a name no other org uses stays bare");
   click(root, "Show all graded runs");
   view.setRuns(0, FIRST_RUNS());
-  assert.ok(table(root, `Graded runs of dev-admin/finqa-530`), "the runs table is named as its task reads");
+  assert.ok(table(root, `Graded runs of dev-admin/finqa-530 v${mine.version}`), "the runs table is named as its task reads");
 });
 
 test("a name two orgs share shows each task's org when the two tasks sit on different pages and parts", /** Fails if shared names are found per page or per part, not over every stored part. */ () => {
@@ -280,6 +280,19 @@ test("versions of one org's task share its name and stay bare, since no other or
   const [one, two] = table(root, "Benchmark tasks").querySelectorAll("tbody td.taskCell");
   assert.deepEqual([one.querySelectorAll(".taskOrg").length, two.querySelectorAll(".taskOrg").length], [0, 0]);
   assert.deepEqual([one.querySelector(".taskVersion").textContent, two.querySelector(".taskVersion").textContent], ["v1", "v2"]);
+});
+
+test("each version of one task names its graded runs table with its version, as its cell reads", /** Fails if two versions' runs tables share one name, so a screen reader cannot tell them apart. */ () => {
+  const stored = parts();
+  const [first, second] = part(stored, "tasks:0").content.tasks;
+  Object.assign(first, { org: "dev-admin", name: "finqa-530", version: 1 });
+  Object.assign(second, { org: "dev-admin", name: "finqa-530", version: 2 });
+  const { root, view } = page();
+  view.setParts(stored, true);
+  click(root, "Show all graded runs");
+  view.setRuns(0, FIRST_RUNS());
+  assert.ok(table(root, "Graded runs of finqa-530 v1"), "the first version's runs are named with v1");
+  assert.ok(table(root, "Graded runs of finqa-530 v2"), "the second version's runs are named with v2");
 });
 
 test("a row with no rank shows a dash and keeps its stored order", () => {
@@ -355,7 +368,7 @@ test("graded runs open with the app's columns and drop on hide", () => {
   assert.match(root.textContent, /Loading graded runs/);
   view.setRuns(0, FIRST_RUNS());
   const [first] = part(parts(), "tasks:0").content.tasks;
-  const runs = table(root, `Graded runs of ${first.name}`);
+  const runs = table(root, `Graded runs of ${first.name} v${first.version}`);
   const region = runs.closest(".tableWrap");
   assert.notEqual(region, table(root, "Benchmark tasks").closest(".tableWrap"), "the runs scroll sideways in a frame of their own");
   assert.equal(region.getAttribute("role"), "region");
@@ -378,7 +391,7 @@ test("a runs frame wider than the page is a tab stop, so the keyboard can scroll
   click(root, "Show all graded runs");
   view.setRuns(0, FIRST_RUNS());
   const [first] = part(parts(), "tasks:0").content.tasks;
-  const region = table(root, `Graded runs of ${first.name}`).closest(".tableWrap");
+  const region = table(root, `Graded runs of ${first.name} v${first.version}`).closest(".tableWrap");
   assert.equal(region.getAttribute("tabindex"), "0");
   assert.ok(region.classList.contains("scrollsX"), "its right edge shows the fade");
 });
@@ -389,7 +402,7 @@ test("an opened runs frame keeps its sideways scroll when a live update redraws 
   click(root, "Show all graded runs");
   view.setRuns(0, FIRST_RUNS());
   const [first] = part(parts(), "tasks:0").content.tasks;
-  const region = () => table(root, `Graded runs of ${first.name}`).closest(".tableWrap");
+  const region = () => table(root, `Graded runs of ${first.name} v${first.version}`).closest(".tableWrap");
   const opened = region();
   opened.scrollLeft = 150;
   view.setRuns(0, FIRST_RUNS());
@@ -406,7 +419,7 @@ test("a focused runs frame keeps keyboard focus when a live update redraws it", 
   click(root, "Show all graded runs");
   view.setRuns(0, FIRST_RUNS());
   const [first] = part(parts(), "tasks:0").content.tasks;
-  const region = () => table(root, `Graded runs of ${first.name}`).closest(".tableWrap");
+  const region = () => table(root, `Graded runs of ${first.name} v${first.version}`).closest(".tableWrap");
   assert.equal(region().getAttribute("tabindex"), "0", "a frame that scrolls sideways is where the keyboard lands");
   region().focus();
   assert.ok(root.ownerDocument.activeElement === region(), "the reader tabbed into the frame");
@@ -443,7 +456,7 @@ test("a task with two pass@k levels shows both, and a grouped row counts rounds"
   click(root, "Show all graded runs");
   view.setRuns(0, [{ ...run, grouped: true, trials: 3, pass_at_k: { 10: 0.5, 2: 1 } }]);
   const [first] = part(parts(), "tasks:0").content.tasks;
-  const runs = table(root, `Graded runs of ${first.name}`);
+  const runs = table(root, `Graded runs of ${first.name} v${first.version}`);
   assert.deepEqual(heads(runs).filter(heading => heading.startsWith("pass@")), ["pass@2", "pass@10"]);
   assert.equal(cells(runs)[0][2], "3 rounds");
   assert.deepEqual(cells(runs)[0].slice(7, 9), ["100.00%", "50.00%"]);
@@ -458,7 +471,7 @@ test("pass rates page ten columns at a time", () => {
   view.setRuns(0, [{ ...run, pass_at_k }]);
   const [first] = part(parts(), "tasks:0").content.tasks;
   /** The pass columns now shown. */
-  const passHeads = () => heads(table(root, `Graded runs of ${first.name}`)).filter(heading => heading.startsWith("pass@"));
+  const passHeads = () => heads(table(root, `Graded runs of ${first.name} v${first.version}`)).filter(heading => heading.startsWith("pass@"));
   assert.equal(passHeads().length, 10);
   const next = [...root.querySelectorAll("button")].find(node => node.textContent === "Next pass rates");
   next.focus();

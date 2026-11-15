@@ -258,8 +258,13 @@ function boardTable(doc: Document, board: Leaderboard, sort: string | null, onSo
   return table;
 }
 
-/** One task's graded runs, named *label* as its cell reads, with pass rates ten columns at a time as the app shows them. */
-function runsTable(doc: Document, task: PublicTask, label: string, rows: PublicRun[], start: number, onStart: (start: number) => void): HTMLElement {
+/** A runs table's inputs: its *task*, the names other orgs *shared*, its *rows*, and its first pass-rate column *start*,
+ *  which *onStart* moves. */
+interface RunsInput { task: PublicTask; shared: Set<string>; rows: PublicRun[]; start: number; onStart: (start: number) => void }
+
+/** One task's graded runs, named as its cell reads, version too, with pass rates ten columns at a time as the app shows them. */
+function runsTable(doc: Document, { task, shared, rows, start, onStart }: RunsInput): HTMLElement {
+  const label = `${taskLabel(task, shared)} v${task.version}`;
   const ladder = [...new Set(rows.flatMap(row => Object.keys(row.pass_at_k)))].sort((a, b) => Number(a) - Number(b));
   const rateStart = Math.min(start, Math.max(0, Math.floor((ladder.length - 1) / PASS_RATE_COLUMNS) * PASS_RATE_COLUMNS));
   const ks = ladder.slice(rateStart, rateStart + PASS_RATE_COLUMNS);
@@ -441,9 +446,12 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
         ...[task.benchmark, task.domain, task.capability, task.graded_trials].map(value => el(doc, "td", "", String(value ?? DASH))));
       if (!showing || task.graded_trials === 0) return [row];
       const held = runs.get(task.chunk)?.filter(run => run.ordinal === task.ordinal);
-      const cell = el(doc, "td", "runsCell", held ? runsTable(doc, task, taskLabel(task, shared), held, passStarts.get(task.ordinal) ?? 0, /** Keep the pass-rate columns from *at* and redraw. */ at => {
-        passStarts.set(task.ordinal, at);
-        renderTasks();
+      const cell = el(doc, "td", "runsCell", held ? runsTable(doc, {
+        task, shared, rows: held, start: passStarts.get(task.ordinal) ?? 0,
+        onStart: /** Keep the pass-rate columns from *at* and redraw. */ at => {
+          passStarts.set(task.ordinal, at);
+          renderTasks();
+        },
       }) : "Loading graded runs…");
       cell.colSpan = 6;
       return [row, el(doc, "tr", "", cell)];
