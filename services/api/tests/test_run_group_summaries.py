@@ -429,6 +429,17 @@ async def test_a_ship_row_delete_and_a_kept_output_ref_ask_for_the_group(
     assert await _asked(session, group_id) == 1
 
 
+def test_the_ship_ask_names_the_phase_the_regrade_check_reads() -> None:
+    """The newest `job_provider_phases` ask watches `LOCAL_SHIP_PHASE`; renaming the
+    phase fails here until a revision moves the ask with it."""
+    groups = [
+        groups
+        for table, groups, _columns in _ask_tables()
+        if table == "job_provider_phases"
+    ][-1]
+    assert re.findall(r"r\.phase = '([^']*)'", groups) == [LOCAL_SHIP_PHASE]
+
+
 def _regrade(row: RunGroupSummary, trial: Trial) -> bool:
     """Whether the stored row lists *trial* for regrade."""
     (listed,) = (
