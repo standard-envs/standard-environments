@@ -7,12 +7,14 @@ import {
   ForkChunkError,
   fetchCustomBenchmarkMembers,
   fetchCustomBenchmarks,
+  fetchForkUpdatePlan,
   fetchTaxonomyRegistry,
   findExactBenchmark,
   forkInChunks,
   prefillTaxonomy,
   previewTaskDeletion,
   setCustomBenchmarkOrder,
+  updateFork,
   type CustomBenchmarkFields,
 } from "./custom-benchmarks-client";
 import { apiUrl } from "./test-support";
@@ -468,4 +470,52 @@ it("confirms a task deletion with the preview's token, or none", async () => {
 
   expect(String(fetchMock.mock.calls[0]?.[0])).toBe(apiUrl(`/tasks/${taskId(1)}/delete`));
   expect(sentBodies(fetchMock)).toEqual([{ preview_token: "token-1" }, { preview_token: null }]);
+});
+
+it("reads a fork's update plan and sends the update with the kept conflicts", async () => {
+  const fork = taskId(7);
+  const fetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
+    init?.method === "POST"
+      ? json(201, { ...taskWire(8), version: 3 })
+      : json(200, {
+          from_version: 1,
+          to_version: 2,
+          files: [
+            { path: "instruction.md", source: "conflict" },
+            { path: "tests/test.sh", source: "origin" },
+          ],
+        }),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+
+  await expect(fetchForkUpdatePlan(fork)).resolves.toEqual({
+    fromVersion: 1,
+    toVersion: 2,
+    files: [
+      { path: "instruction.md", source: "conflict" },
+      { path: "tests/test.sh", source: "origin" },
+    ],
+  });
+  await expect(updateFork(fork, 2, ["instruction.md"])).resolves.toEqual({
+    id: taskId(8),
+    version: 3,
+  });
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+    apiUrl(`/forks/${fork}/update`),
+    apiUrl(`/forks/${fork}/update`),
+  ]);
+  expect(JSON.parse(fetchMock.mock.calls[1]?.[1]?.body as string)).toEqual({
+    to_version: 2,
+    keep_fork: ["instruction.md"],
+  });
+});
+
+it("raises the server's refusal of an update", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => json(409, { detail: "save or discard your draft first" })),
+  );
+  await expect(updateFork(taskId(7), 2, [])).rejects.toThrow(
+    "save or discard your draft first",
+  );
 });

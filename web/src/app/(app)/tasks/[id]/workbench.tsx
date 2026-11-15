@@ -29,6 +29,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ForkOriginChip } from "@/components/fork-origin-chip";
+import { ForkUpdateButton } from "@/components/fork-update";
 import { StateChip } from "@/components/state-chip";
 import { OrgSlot, rawTitle } from "@/components/task-label";
 import { Skill2EnvTaskHistory } from "@/components/skill2env-task-history";
@@ -354,6 +355,7 @@ export function Workbench({
         <Chip title="task version">v{task.version}</Chip>
         <StateChip state={task.state} provenance={task.provenance} />
         <ForkOriginChip origin={task.forkOrigin} />
+        <ForkUpdateButton taskId={task.id} origin={task.forkOrigin} />
         {task.domain ? <Chip tone="taxonomy">Domain · {task.domain}</Chip> : null}
         {task.category ? <Chip tone="taxonomy">Category · {task.category}</Chip> : null}
 

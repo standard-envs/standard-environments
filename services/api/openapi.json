@@ -12763,6 +12763,11 @@
       "ForkOriginRead": {
         "description": "The origin version a fork came from, and its line's newest accepted version above\nit, each named only when the reader may open that version (`task_reads`).",
         "properties": {
+          "can_update": {
+            "default": false,
+            "title": "Can Update",
+            "type": "boolean"
+          },
           "latest_version": {
             "anyOf": [
               {
@@ -12920,6 +12925,80 @@
           "digest"
         ],
         "title": "ForkTaskLineageRead",
+        "type": "object"
+      },
+      "ForkUpdateFileRead": {
+        "description": "One file the update changes: the origin's change, the owner's own edit kept, or\na conflict, where both changed it and the origin's copy wins unless kept.",
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "origin",
+              "fork",
+              "conflict"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "source"
+        ],
+        "title": "ForkUpdateFileRead",
+        "type": "object"
+      },
+      "ForkUpdatePlanRead": {
+        "description": "What updating a fork from its origin version to the newer accepted one does.",
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/ForkUpdateFileRead"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "from_version": {
+            "title": "From Version",
+            "type": "integer"
+          },
+          "to_version": {
+            "title": "To Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "from_version",
+          "to_version",
+          "files"
+        ],
+        "title": "ForkUpdatePlanRead",
+        "type": "object"
+      },
+      "ForkUpdateRequest": {
+        "additionalProperties": false,
+        "description": "The origin version the owner was shown, and conflicts whose fork copy stays.",
+        "properties": {
+          "keep_fork": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Keep Fork",
+            "type": "array"
+          },
+          "to_version": {
+            "minimum": 1.0,
+            "title": "To Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "to_version"
+        ],
+        "title": "ForkUpdateRequest",
         "type": "object"
       },
       "GateCredentialPolicy": {
@@ -47908,6 +47987,113 @@
           }
         },
         "summary": "Count an unedited fork's runs on its source benchmark (admins)",
+        "tags": [
+          "forks"
+        ]
+      }
+    },
+    "/forks/{fork_task_id}/update": {
+      "get": {
+        "description": "Lists each file the update changes and who changed it; a conflict takes the\norigin's copy unless the owner keeps theirs.",
+        "operationId": "previewForkUpdate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "fork_task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Fork Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForkUpdatePlanRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Only the fork's owner updates it"
+          },
+          "404": {
+            "description": "No task the caller can open has this id"
+          },
+          "409": {
+            "description": "The task has no update now, or this one cannot land"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview updating a fork to its origin's newer accepted version",
+        "tags": [
+          "forks"
+        ]
+      },
+      "post": {
+        "description": "Saves the fork's next version from the origin version the owner previewed;\nits benchmarks move to it and runs on the old version stay there.",
+        "operationId": "updateFork",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "fork_task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Fork Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForkUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Only the fork's owner updates it"
+          },
+          "404": {
+            "description": "No task the caller can open has this id"
+          },
+          "409": {
+            "description": "The task has no update now, or this one cannot land"
+          },
+          "422": {
+            "description": "A kept file is not one both sides changed"
+          }
+        },
+        "summary": "Update a fork to its origin's newer accepted version",
         "tags": [
           "forks"
         ]
