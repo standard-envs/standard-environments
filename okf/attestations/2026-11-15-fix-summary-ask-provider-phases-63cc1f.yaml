@@ -62,9 +62,3 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named through run-submission.md. The same search matches the ship paragraph (_ship_local_output records the LOCAL_SHIP_PHASE row) and the retained_output_ref passage; both read, and this change alters neither writer. The rest was not re-read."
-- note: "okf/architectures/skill2env-authoring.md"
-  by: "claude/fix/summary-ask-provider-phases"
-  at: "2026-11-15T03:21:10Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Named because it covers services/api/tests/test_migrations.py; this change adds two ship ask migration tests there and touches no Skill2Env migration. Searched for job_provider_phases and fcc1fa9bc54b: no match. Body not re-read."
