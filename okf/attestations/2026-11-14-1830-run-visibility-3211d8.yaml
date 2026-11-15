@@ -124,3 +124,17 @@
   status: pass
   method: "Read the cohort access paragraph against read_run_group_cohort in services/run_groups.py (readable_member now uses benchmark_evaluation_access when the anchor is read through sharing), can_read_run_group and evidence_readable_group_ids there, and benchmark_evaluation_access, shared_group and private_group in services/benchmark_access.py; test_a_closed_benchmarks_cohort_keeps_only_groups_the_viewer_reads failed before the fix (the cohort opened through the other account's group dropped the viewer's owner-only group) and passes after, both parametrizations. The rest of the note was not re-read."
   details: "Cohort opened through a share (2026-11-15, issue 1830, PR review thread): the cohort access paragraph now says the viewer's own groups, owner-only ones included, stay in the cohort whether the viewer opens one of them or another account's shared group, and that another account's group no longer opens once the benchmark closes."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1830-run-visibility"
+  at: "2026-11-15T05:51:58Z"
+  kind: reread
+  status: pass
+  method: "Read the Only mine paragraph in Result presentation against RunsSurface (runs-surface.tsx), RunsLists (runs-lists.tsx) and RunsTable's useState(initialSearch), and the test 'takes a linked job's search on the open page and clears Only mine' (failed before the key, passes after). The rest of the note was not re-read."
+  details: "Result presentation's Only mine paragraph gained a sentence: a /runs?q= link followed from the open Runs page also clears the box and fills the search, because RunsSurface keys RunsLists on the search and remounts both lists (review thread mmmI)."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/1830-run-visibility"
+  at: "2026-11-15T05:52:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the survey for run-outcome-classification, Only mine, RunsLists and runs?q: it cites the note only for the reward contract, which the new sentence does not change. The survey was not otherwise re-read."
+  details: "Dependency only: run-outcome-classification.md gained one sentence on a ?q= link followed from the open Runs page."

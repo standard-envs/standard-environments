@@ -326,6 +326,24 @@ describe("RunsSurface table", () => {
     expect(lastActiveQuery().submittedBy).toBeUndefined();
   });
 
+  // A retry or replacement link on the open page changes only `q`, and Next keeps the page
+  // mounted, so the lists must take the new search and clear Only mine as a fresh load does.
+  it("takes a linked job's search on the open page and clears Only mine", async () => {
+    const linked = "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
+    const { rerender } = renderRuns();
+    expect(await screen.findByLabelText("Only mine")).toBeChecked();
+
+    rerender(<RunsSurface initialSearch={linked} />);
+
+    await waitFor(() =>
+      expect(screen.getByLabelText("Only mine")).not.toBeChecked(),
+    );
+    expect(screen.getByLabelText("Search")).toHaveValue(linked);
+    await waitFor(() => expect(lastListQuery().q).toBe(linked));
+    expect(lastListQuery().submittedBy).toBeUndefined();
+    expect(lastActiveQuery().submittedBy).toBeUndefined();
+  });
+
   it("formats run times in the viewer's timezone", () => {
     expect(
       formatViewerTimestamp("2026-08-27T02:15:00Z", "America/New_York"),

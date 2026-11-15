@@ -51,7 +51,10 @@ export function RunsSurface({ initialSearch = "" }: { initialSearch?: string }) 
       />
 
       <div className="mx-auto max-w-[1440px]">
+        {/* A retry or replacement link changes only `q` and Next keeps this page mounted,
+            so React remounts the lists on the new key, taking the search and clearing Only mine. */}
         <RunsLists
+          key={initialSearch}
           devUserId={identity.userId}
           title="all runs"
           initialSearch={initialSearch}

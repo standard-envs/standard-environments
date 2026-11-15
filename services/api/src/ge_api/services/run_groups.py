@@ -1562,10 +1562,8 @@ async def read_run_group_cohort(
         .group_by(Trial.job_id)
         .subquery()
     )
-    # Dataset cohorts pool every account's groups. `shared_group` admits no dataset
-    # group, so the NULL arm is that pooling rather than a copy of it. Benchmark cohorts
-    # keep groups the viewer still reads; an admin's cohort matches the admin's group
-    # list, which hides no draft or unapproved group.
+    # The NULL arm pools every account's dataset groups, which `shared_group` never
+    # admits; benchmark cohorts keep only groups the viewer's group list still shows.
     readable_member = (
         sa.or_(
             RunGroup.custom_benchmark_id.is_(None),

@@ -21,8 +21,8 @@ export function RunsLists({
   initialSearch?: string;
 }) {
   // The retry, replacement and regrade links may name another account's job. Review note:
-  // the choice lasts as long as the page, as the table's other filters do; a production
-  // account change is a full AuthKit redirect, so it never crosses accounts.
+  // the choice lasts until the next `?q=` link, as the table's other filters do; a
+  // production account change is a full AuthKit redirect, so it never crosses accounts.
   const [mineOnly, setMineOnly] = useState(!initialSearch);
 
   return (
