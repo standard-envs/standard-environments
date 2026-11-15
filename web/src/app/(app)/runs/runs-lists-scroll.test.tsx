@@ -111,7 +111,7 @@ function answerWindowOfFifty(withNext = true, total = 500) {
 /** Each Next pushes a page start and each Previous gives one back, so the page asked for follows the stack. */
 it("asks for one page further per Next and one page back per Previous", () => {
   answerWindowOfFifty();
-  render(<RunsTable devUserId="viewer" />);
+  render(<RunsTable devUserId="viewer" {...MINE} />);
   const previous = screen.getByRole("button", { name: "Previous page" });
   const next = screen.getByRole("button", { name: "Next page" });
   expect(screen.getByText("1–50 of 500")).toBeInTheDocument();
@@ -131,7 +131,7 @@ it("asks for one page further per Next and one page back per Previous", () => {
 /** A page that carries its next cursor has a next page; the total, which is counted apart, does not decide it. */
 it.each([[true, 50, true], [false, 50, false], [false, 120, true]])("with a next cursor %s and total %d, Next is enabled: %s", (withNext, total, enabled) => {
   answerWindowOfFifty(withNext, total);
-  render(<RunsTable devUserId="viewer" />);
+  render(<RunsTable devUserId="viewer" {...MINE} />);
   const button = screen.getByRole("button", { name: "Next page" });
   if (enabled) expect(button).toBeEnabled();
   else expect(button).toBeDisabled();
@@ -141,7 +141,7 @@ it.each([[true, 50, true], [false, 50, false], [false, 120, true]])("with a next
 it("marks a total that is only a lower bound", () => {
   const items = Array.from({ length: 50 }, (_, index) => run(index + 1));
   vi.mocked(hooks.useRuns).mockReturnValue({ data: { ...page(items), total: 51, totalIsLowerBound: true, next: NEXT_CURSOR }, error: null } as ReturnType<typeof hooks.useRuns>);
-  render(<RunsTable devUserId="viewer" />);
+  render(<RunsTable devUserId="viewer" {...MINE} />);
   expect(screen.getByText("1–50 of 51+")).toBeInTheDocument();
 });
 
@@ -154,7 +154,7 @@ it.each([
   ["a sort", () => fireEvent.click(screen.getByRole("button", { name: "Reward" }))],
 ])("returns to the first page and an empty stack on %s", (_name, narrow) => {
   answerWindowOfFifty();
-  render(<RunsTable devUserId="viewer" />);
+  render(<RunsTable devUserId="viewer" {...MINE} />);
   fireEvent.click(screen.getByRole("button", { name: "Next page" }));
   fireEvent.click(screen.getByRole("button", { name: "Next page" }));
   expect(screen.getByText("101–150 of 500")).toBeInTheDocument();
