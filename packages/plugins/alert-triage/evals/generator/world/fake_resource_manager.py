@@ -40,7 +40,8 @@ class ResourceManager:
 
     def state(self) -> dict[str, Any]:
         """What a verifier reads: the policy the project holds."""
-        return {"policy": copy.deepcopy(self._policy)}
+        with self._lock:
+            return {"policy": copy.deepcopy(self._policy)}
 
     def answer(self, call: Call) -> Answer:
         """Answer one read and log it; requests are logged in the order they arrive."""
@@ -69,12 +70,19 @@ class ResourceManager:
         body = call.json() if call.body else {}
         options = body.get("options", {}) if isinstance(body, dict) else None
         asked = options.get("requestedPolicyVersion", 0) if isinstance(options, dict) else None
-        entry: dict[str, Any] = {"method": "getIamPolicy", "version": asked}
-        if type(asked) is not int or asked not in VERSIONS:
-            return entry, google_refusal(400, "INVALID_ARGUMENT", "Request contains an invalid argument.")
+        # A whole number may be written as a float (`3.0`), as Google's JSON reading takes it; a boolean is none.
+        if isinstance(asked, bool) or not isinstance(asked, int | float) or asked not in VERSIONS:
+            refused = {"method": "getIamPolicy", "version": "invalid"}  # what was sent is not copied into the log
+            return refused, google_refusal(400, "INVALID_ARGUMENT", "Request contains an invalid argument.")
+        entry: dict[str, Any] = {"method": "getIamPolicy", "version": int(asked)}
         if asked == 3:
             return entry, Answer(200, self._policy)
-        plain = [
-            {key: value for key, value in row.items() if key != "condition"} for row in self._policy.get("bindings", [])
-        ]
-        return entry, Answer(200, {**self._policy, "version": 1, "bindings": plain})
+        # Review (headless, 2026-11-15), not changed: below 3 the answer says version 1 whatever the seed says.
+        # What IAM reports there is not recorded, and the contract lists it as the fake's own reading.
+        plain = {key: value for key, value in self._policy.items() if key != "bindings"} | {"version": 1}
+        if "bindings" in self._policy:  # a policy seeded with none answers with none, at every version
+            strip = [
+                {key: value for key, value in row.items() if key != "condition"} for row in self._policy["bindings"]
+            ]
+            plain["bindings"] = strip
+        return entry, Answer(200, plain)

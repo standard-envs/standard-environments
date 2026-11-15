@@ -23,16 +23,8 @@ NOW = 1794175346.0
 RECORDED = json.loads((DATA / "iam" / "project-policy.json").read_text())
 
 
-def _policy() -> dict:
-    """The recorded policy with each personal `user:` address replaced, as its contract asks."""
-    rows = []
-    for row in RECORDED["bindings"]:
-        members = [f"user:person{n}@example.com" if m.startswith("user:") else m for n, m in enumerate(row["members"])]
-        rows.append({**row, "members": members})
-    return {**RECORDED, "bindings": rows}
-
-
-POLICY = _policy()
+#: The recorded policy as it stands: its three `user:` members are already `user:principal@example.com`.
+POLICY = RECORDED
 
 
 class Wired:
@@ -109,7 +101,7 @@ def test_a_version_below_3_leaves_the_conditions_out(wired, body):
         b'{"options": {"requestedPolicyVersion": 4}}',
         b'{"options": {"requestedPolicyVersion": "3"}}',
         b'{"options": {"requestedPolicyVersion": true}}',
-        b'{"options": {"requestedPolicyVersion": 3.0}}',
+        b'{"options": {"requestedPolicyVersion": 3.5}}',
     ],
 )
 def test_a_request_that_is_malformed_is_400(wired, body):
@@ -167,7 +159,7 @@ def test_a_policy_with_no_bindings_reads_as_none(tmp_path):
     """A project nobody was granted anything on has no `bindings` key, which the plugin reads as an empty list."""
     wired = Wired(tmp_path, policy={"version": 1, "etag": "BwY="})
 
-    assert wired.client().bindings() == [] and wired.post().body == {"version": 1, "etag": "BwY=", "bindings": []}
+    assert wired.client().bindings() == [] and wired.post().body == {"version": 1, "etag": "BwY="}
 
 
 def test_the_world_decides_which_token_reads_the_policy(tmp_path):
@@ -189,6 +181,21 @@ def test_the_fake_answers_only_for_the_host_its_contract_names():
     named = re.search(r"^\*\*Fake answers for:\*\* (.+)$", contract, re.MULTILINE)
 
     assert named is not None and tuple(named[1].split(", ")) == FakeResourceManager.HOSTS
+
+
+def test_a_whole_number_written_as_a_float_is_the_version_it_names(wired):
+    """Google reads `3.0` in a whole-number field as 3; the log holds the number, not what was sent."""
+    answer = wired.post(b'{"options": {"requestedPolicyVersion": 3.0}}')
+
+    assert answer.status == 200 and answer.body == POLICY
+    assert wired.logged()[0]["version"] == 3 and type(wired.logged()[0]["version"]) is int
+
+
+def test_a_refused_version_is_not_copied_into_the_log(wired):
+    """What a caller writes where the version belongs may be anything, a token included; the log names none of it."""
+    wired.post(b'{"options": {"requestedPolicyVersion": "ya29.pasted-by-mistake"}}')
+
+    assert wired.logged()[0]["version"] == "invalid" and "ya29." not in wired.log.path.read_text()
 
 
 def test_the_log_never_holds_a_token_or_a_member(wired):

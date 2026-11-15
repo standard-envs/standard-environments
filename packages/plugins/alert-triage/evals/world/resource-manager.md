@@ -33,8 +33,8 @@ No evidence file is written for this call.
 `generator/world/fake_resource_manager.py` holds one project's IAM policy as Resource Manager's own JSON and changes nothing.
 - Answered: POST `/v3/projects/{project}:getIamPolicy`. `requestedPolicyVersion` 3 returns the policy whole. 0, 1 or none returns `version` 1 and every binding without its `condition`. Any other version, or a body that is not an object, is 400.
 - A token is checked by a function the world passes in. Without one the call is 401. Another project is the 403 the plugin's own test holds. Another verb, `setIamPolicy`, another API version or another host is a logged 404.
-- A policy seeded with no `bindings` answers version 3 without the key, which the plugin reads as an empty list.
-- The log names the version asked and never a token or a member.
+- A policy seeded with no `bindings` answers without the key at every version, which the plugin reads as an empty list. A version written as a whole-number float (`3.0`) is that version.
+- The log names the version asked, or `invalid` for one the fake refuses, and never a token or a member.
 - Not recorded, so the fake's own reading: the 400, 401 and 404 bodies, and what IAM returns below version 3.
 
 ## What a verifier can read back
@@ -42,7 +42,7 @@ No evidence file is written for this call.
 - No request on a grants alert shows the agent compared nothing live. The plugin does not enforce the comparison. Only the skill text asks for it.
 
 ## Recorded bodies we hold
-- `tests/data/iam/project-policy.json`: the answer to `getIamPolicy` for the project. Keys `bindings`, `etag`, `version` (3). 36 bindings, 4 with a `condition`. Member types: 66 `serviceAccount:` entries and 3 `user:` entries. The `user:` entries are personal addresses, so a fake seeded from this file should replace them rather than copy them.
+- `tests/data/iam/project-policy.json`: the answer to `getIamPolicy` for the project. Keys `bindings`, `etag`, `version` (3). 36 bindings, 4 with a `condition`. Member types: 66 `serviceAccount:` entries and 3 `user:` entries. The `user:` entries are all the placeholder `user:principal@example.com`, so the file holds no personal address.
 - A 403 refusal body is inline in `tests/test_iam.py`, not in a file.
 
 ## Not known yet
