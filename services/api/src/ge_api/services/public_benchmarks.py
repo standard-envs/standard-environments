@@ -776,8 +776,10 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
     # A part stored under an older shape lacks the new fields, so it is rebuilt; a held
     # analysis still waits for the run's end, and the shape is recorded only after it.
     moved = listing.source_digests.get(SHAPE) != _SHAPE_DIGEST
-    held = kept not in (None, wanted, absent) and await run_going_on(
-        session, families, counted_trials(STRANGER)
+    held = (
+        kept not in (None, absent)
+        and (moved or kept != wanted)
+        and await run_going_on(session, families, counted_trials(STRANGER))
     )
     stale = {
         LEADERBOARD: moved or sources.get(LEADERBOARD) != source,

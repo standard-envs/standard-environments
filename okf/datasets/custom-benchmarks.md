@@ -408,12 +408,13 @@ read.
 
 The charts hold during a run, as the app's Analyze statistics do ("Stored inputs, and a trial scored in a run still
 going" in `okf/architectures/analyze-board.md`), while the `leaderboard` part follows every pass. When the part's
-source has moved and `run_going_on` finds a run on one of the members' task families still going (a job running, or a
+source or the listing's `shape` has moved and `run_going_on` finds a run on one of the members' task families still going (a job running, or a
 failed one awaiting its automatic retry), the pass keeps the stored part and its remembered source. It counts only runs
 with a trial the stranger counts (`counted_trials(STRANGER)`), as each board counts only its builder's (#1830), so an
 owner-only run, which moves no public figure, holds nothing. The run's end
 marks every board holding a family it ran, and the pass that mark asks for builds the part once. A listing's first
-build is never held: a listing with no part yet builds once from the scores so far, then holds. Existing listings
+build is never held: a listing with no part yet builds once from the scores so far, then holds; nor is the `none:`
+marker, which stores no part and which the same source builds again. Existing listings
 get a new part on the first deployment that writes it, without waiting for a run: the control worker's start asks one
 pass, marking no board, of each listing missing the digest of a part `SOURCED` names (`leaderboard`, `analysis`), and
 every pass that commits keeps each one's digest or `none:` marker (`ask_unsourced_listings`, started in
@@ -424,8 +425,8 @@ fails is logged (`unsourced listing ask failed`) and the worker serves on while 
 backoff of 5, 10, 20, then every 30 seconds, until an ask succeeds or the worker stops. The same ask covers
 each listing whose `shape` digest is missing or differs from `_SHAPE_DIGEST`, the hash of the `PublicLeaderboard` and
 `PublicAnalysis` JSON schemas with their titles and descriptions removed, so a field or type change moves it and a
-docstring edit does not. That pass rebuilds both parts whatever their source digests say, except that a held
-`analysis` part keeps its hold while a run is going. A pass records the current shape only when no part was held under
+docstring edit does not. That pass rebuilds both parts whatever their source digests say, except that a stored
+`analysis` part is held while a run is going, even when only the shape moved. A pass records the current shape only when no part was held under
 an older one, so such a listing is asked again at each control worker start until the run's end rebuilds its `analysis` part; each repeated pass during the run writes only a part whose content moved. The `tasks` and `runs` parts are not covered: a field added to `PublicTaskChunk` asks no pass at
 start-up and lands on a listing's next pass for any reason, since every pass rebuilds the `tasks` parts, and one added
 to `PublicRunChunk` lands only when that chunk's fingerprint moves. With no run going, the pass that rewrites the `leaderboard` part rewrites this one too. This

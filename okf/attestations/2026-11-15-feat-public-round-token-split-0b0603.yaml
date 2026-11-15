@@ -123,3 +123,10 @@
   status: pass
   method: "Re-read the start-up ask failure sentences against ge_worker.main._ask_unsourced_listings (catches, logs 'unsourced listing ask failed type=\u2026; retrying in Ns', awaits sleep(_backoff_delay(attempt)), asks again; returns after logging 'asked unsourced listing passes listings=') and _backoff_delay (min(30, 5 * 2 ** min(attempt, 3)): 5, 10, 20, then 30); shutdown cancels the task through the listing_asks entry in serve's cancel list. analyze-board.md's mention of the ask read too; it names no failure behaviour, so it is unchanged."
   details: "A failed start-up listing ask is retried after a failure-only backoff of 5, 10, 20, then every 30 seconds until it succeeds or the worker stops."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-round-token-split"
+  at: "2026-11-15T10:27:26Z"
+  kind: reread
+  status: pass
+  method: "Re-read the hold passage (charts hold during a run; first build never held; the shape ask's rebuild) against refresh_listing's held predicate after the fix: kept not in (None, absent) and (moved or kept != wanted) and run_going_on(...counted_trials(STRANGER)); and against test_an_unchanged_analysis_on_an_older_shape_waits_out_a_run, test_a_listing_with_no_analysis_part_builds_mid_run_on_an_older_shape and test_an_absent_analysis_on_an_older_shape_is_not_held_mid_run. The note's other sections were not re-read."
+  details: "A stored analysis part is now held mid-run when only the listing's shape moved; a listing with no part and the none: marker are never held."

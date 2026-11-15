@@ -6,7 +6,7 @@ from __future__ import annotations
 import pytest
 import sqlalchemy as sa
 from test_public_analysis import DOMAINS, _going_run, _labelled, _pass, _startup
-from test_public_benchmarks import _parts, _refresh
+from test_public_benchmarks import _listed, _parts, _refresh
 
 from ge_api.db.tables import PublicBenchmarkPart, TaskTaxonomyAssignment
 from ge_api.services import analyze_stats, public_benchmarks
@@ -139,3 +139,77 @@ async def test_a_listing_on_the_current_shape_is_never_asked(
     await _pass(session, listing, benchmark)
     assert listing.source_digests[public_benchmarks.SHAPE]
     assert await _startup(session, monkeypatch) == set()
+
+
+async def test_an_unchanged_analysis_on_an_older_shape_waits_out_a_run(session, users):
+    """A shape change alone holds a built analysis while a run goes on: the stored part
+    waits for the run's end, whose pass rebuilds it and records the shape."""
+    listing, benchmark, tasks = await _labelled(session)
+    going = await _going_run(session, benchmark, tasks[0])
+    await _pass(session, listing, benchmark)
+    built, kept = await _parts(session, listing), listing.source_digests[ANALYSIS]
+    assert await _refresh(session, listing) == 0
+    dropped = next(iter(built[ANALYSIS]))
+    older = {key: value for key, value in built[ANALYSIS].items() if key != dropped}
+    await session.execute(
+        sa.update(PublicBenchmarkPart)
+        .where(
+            PublicBenchmarkPart.listing_id == listing.listing_id,
+            PublicBenchmarkPart.part == ANALYSIS,
+        )
+        .values(content=older, digest="older-shape")
+    )
+    listing.source_digests = {
+        **listing.source_digests,
+        public_benchmarks.SHAPE: "older-shape",
+    }
+    await session.flush()
+    await _pass(session, listing, benchmark)
+    assert (await _parts(session, listing))[ANALYSIS] == older
+    assert listing.source_digests[ANALYSIS] == kept
+    assert public_benchmarks.SHAPE not in listing.source_digests
+    going.status = RunStatus.SUCCEEDED
+    await session.flush()
+    await _pass(session, listing, benchmark)
+    assert dropped in (await _parts(session, listing))[ANALYSIS]
+    assert listing.source_digests[public_benchmarks.SHAPE] == (
+        public_benchmarks._SHAPE_DIGEST
+    )
+
+
+async def test_a_listing_with_no_analysis_part_builds_mid_run_on_an_older_shape(
+    session, users
+):
+    """With no stored analysis there is nothing to hold: mid-run, an older-shape pass
+    builds the first part from the scores so far and records the shape."""
+    listing, benchmark, tasks = await _labelled(session)
+    await _going_run(session, benchmark, tasks[0])
+    listing.source_digests = {public_benchmarks.SHAPE: "older-shape"}
+    await session.flush()
+    await _pass(session, listing, benchmark)
+    assert ANALYSIS in await _parts(session, listing)
+    assert listing.source_digests[public_benchmarks.SHAPE] == (
+        public_benchmarks._SHAPE_DIGEST
+    )
+
+
+async def test_an_absent_analysis_on_an_older_shape_is_not_held_mid_run(session, users):
+    """The `none:` marker holds no part, and the same source builds none again, so a
+    mid-run older-shape pass keeps the marker and records the shape."""
+    listing, benchmark, tasks, _ = await _listed(session)
+    going = await _going_run(session, benchmark, tasks[0])
+    await _pass(session, listing, benchmark)
+    absent = listing.source_digests[ANALYSIS]
+    assert absent.startswith(public_benchmarks._ABSENT)
+    listing.source_digests = {
+        **listing.source_digests,
+        public_benchmarks.SHAPE: "older-shape",
+    }
+    await session.flush()
+    await _pass(session, listing, benchmark)
+    assert ANALYSIS not in await _parts(session, listing)
+    assert listing.source_digests[ANALYSIS] == absent
+    assert listing.source_digests[public_benchmarks.SHAPE] == (
+        public_benchmarks._SHAPE_DIGEST
+    )
+    assert going.status == RunStatus.RUNNING
