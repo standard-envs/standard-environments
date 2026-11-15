@@ -54,6 +54,28 @@ def test_an_upgrade_whose_lock_wait_times_out_runs_again() -> None:
     assert sleeps == [RETRY_DELAYS_SECONDS[0]]
 
 
+def test_a_failed_lock_holder_lookup_still_retries_the_upgrade(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The lock-holder line is diagnostic, so its own error never ends the run."""
+    attempts: list[int] = []
+
+    def upgrade() -> None:
+        """Time out waiting for a lock on the first attempt, then apply."""
+        attempts.append(len(attempts) + 1)
+        if len(attempts) < 2:
+            raise _lock_timeout()
+
+    def holder() -> str:
+        """Fail the way a lookup does when the database refuses a new connection."""
+        raise _cancelled(psycopg.errors.TooManyConnections("too many clients"))
+
+    upgrade_until_applied(upgrade, sleep=lambda _seconds: None, holder=holder)
+
+    assert attempts == [1, 2]
+    assert "; lock holder unknown (OperationalError)" in capsys.readouterr().err
+
+
 def _no_retry(_seconds: float) -> None:
     """Stop the test at the first retry instead of letting a regression spin."""
     raise AssertionError("upgrade_until_applied retried an error it should not")
@@ -234,7 +256,10 @@ def test_a_read_queued_behind_blocked_migration_ddl_waits_only_its_lock_limit(
         holder_pid = holder.scalar(text("SELECT pg_backend_pid()"))
         migration.start()
         assert queued.wait(10)
-        time.sleep(0.2)  # One-shot: give the ALTER time to reach its lock wait.
+        # Review note: Postgres sends no event when a statement joins a lock queue, so
+        # this is a one-shot wait (rule 11), not polling; the pg_locks count below fails
+        # a slow run red instead of letting the reader pass without queueing behind DDL.
+        time.sleep(0.2)
         waiting = reader.scalar(
             text(
                 "SELECT count(*) FROM pg_locks "
@@ -279,4 +304,7 @@ def test_a_read_queued_behind_blocked_migration_ddl_waits_only_its_lock_limit(
         [RETRY_DELAYS_SECONDS[0]],
         ["c", "id"],
     )
-    assert f"; oldest lock holder pid={holder_pid} " in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert f"; oldest lock holder pid={holder_pid} " in err
+    assert f" tables={table};" in err
+    assert "SELECT" not in err

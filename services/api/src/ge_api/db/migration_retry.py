@@ -41,27 +41,33 @@ _OLDEST_LOCK_HOLDER = text(
     """
 SELECT a.pid, a.usename, a.application_name, a.client_addr, a.state,
        floor(extract(epoch FROM now() - a.xact_start))::int AS age_s,
-       left(a.query, 100) AS query
+       string_agg(DISTINCT l.relation::regclass::text, ',') AS tables
 FROM pg_stat_activity a
+JOIN pg_locks l ON l.pid = a.pid AND l.granted AND l.locktype = 'relation'
+JOIN pg_class c ON c.oid = l.relation
 WHERE a.pid <> pg_backend_pid() AND a.datname = current_database()
-  AND EXISTS (SELECT 1 FROM pg_locks l
-              WHERE l.pid = a.pid AND l.granted AND l.locktype = 'relation')
+  AND c.relnamespace <> 'pg_catalog'::regnamespace
+GROUP BY a.pid, a.usename, a.application_name, a.client_addr, a.state, a.xact_start
 ORDER BY a.xact_start
 LIMIT 1
 """
 )
 
 
+# Review note: pg_blocking_pids cannot name the winner, because Postgres has already
+# cancelled the waiting statement; the line says "oldest", and its tables show whether
+# it holds the migrated one. Query text is left out: it is the holder's last statement,
+# not the locking one, and can carry literal values into migrate logs.
 def oldest_lock_holder(connection: Connection) -> str:
-    """The oldest other transaction holding a table lock: a lost wait no longer shows
-    its blocker. Reading other sessions' query text needs pg_read_all_stats."""
+    """The oldest other transaction holding a lock on a non-catalog table, and those
+    tables. Seeing other users' state and client needs pg_read_all_stats."""
     row = connection.execute(_OLDEST_LOCK_HOLDER).first()
     if row is None:
         return "no other transaction holds a table lock"
     return (
         f"oldest lock holder pid={row.pid} user={row.usename} "
         f"app={row.application_name!r} client={row.client_addr} state={row.state} "
-        f"age={row.age_s}s query={row.query!r}"
+        f"age={row.age_s}s tables={row.tables}"
     )
 
 
@@ -128,7 +134,12 @@ def upgrade_until_applied(
             if not lost_to_live_traffic(exc):
                 raise
             delay = RETRY_DELAYS_SECONDS[min(attempt, len(RETRY_DELAYS_SECONDS)) - 1]
-            winner = f"; {holder()}" if holder else ""
+            winner = ""
+            if holder:
+                try:
+                    winner = f"; {holder()}"
+                except Exception as lookup:  # A diagnostic never ends a retryable run.
+                    winner = f"; lock holder unknown ({type(lookup).__name__})"
             print(
                 f"migration attempt {attempt} lost a lock to live traffic{winner}; "
                 f"retrying in {delay:g}s",

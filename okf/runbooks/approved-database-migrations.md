@@ -129,10 +129,12 @@ starts again on a fresh connection (`ge_api.db.migration_retry`, called from `mi
 - The pauses before attempts 2, 3 and onward are 5, 10, 20 and 40 s, then 60 s every time, so while a
   long holder keeps its lock, reads queue for 2 s about once a minute.
 - There is no attempt limit; the migrate job's 60-minute timeout ends a run that never applies.
-- Each lost attempt prints the oldest other transaction holding a table lock (pid, user,
-  application, client address, state, age and the first 100 characters of its query) as the
-  likely winner. A cancelled wait no longer shows its blocker, and `ge-dev-migrator` reads
-  other sessions through `pg_read_all_stats`.
+- Each lost attempt prints the oldest other transaction holding a lock on a non-catalog table
+  (pid, user, application, client address, state, age and those tables) as the likely winner.
+  A cancelled wait no longer shows its blocker, and `ge-dev-migrator` reads other sessions
+  through `pg_read_all_stats`. Query text is left out of the line, because it can carry
+  literal values into migrate logs. If the lookup itself fails, the line says
+  "lock holder unknown" and the retry goes ahead.
 
 Any other error still fails the run. An attempt that already committed part of a revision through
 an `autocommit_block` is not replayed (`LockLossAfterCommit`), since Alembic stamps a revision
