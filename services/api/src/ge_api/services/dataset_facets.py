@@ -46,6 +46,8 @@ NOT_STORED = tuple(
 REBUILD_LOCK = "ge.benchmark_facets"
 #: The `axis` of the rows a stored count returns for the marks its snapshot holds.
 MARKED = "marked"
+#: The `axis` of the row a stored count returns for the stamp its snapshot holds.
+STAMPED = "stamped"
 
 
 def _members(*conditions: sa.ColumnElement[bool]) -> sa.Subquery:
@@ -226,7 +228,7 @@ def _counts(
     marks: bool,
 ) -> sa.CompoundSelect:
     """Distinct current publications per term; each axis applies the other's selection.
-    With *marks*, `MARKED` rows carry each mark the statement's own snapshot holds."""
+    With *marks*, `MARKED` and `STAMPED` rows carry its snapshot's marks and stamp."""
     pairs = source.cte("facet_pairs")
     # The pairs already carry the text match; current names and metadata remain.
     conditions = publication_conditions(principal, filters, membership_joined=True)
@@ -261,6 +263,14 @@ def _counts(
                 sa.literal(0),
             )
         )
+        queries.append(
+            sa.select(
+                sa.literal(STAMPED),
+                SiteCounts.facets_taxonomy_version,
+                sa.null(),
+                sa.literal(0),
+            )
+        )
     return sa.union_all(*queries).order_by("axis", sa.desc("benchmark_count"), "label")
 
 
@@ -270,7 +280,7 @@ async def benchmark_facets(
     filters: PublicationFilters,
 ) -> DatasetFacets:
     """Counts from stored pairs, or live for a task-text search or pairs not yet built.
-    A stored count reruns while its own snapshot holds a mark it did not read live."""
+    A stored count reruns for a mark it read stored, and live when its stamp moved."""
     source: sa.Select[tuple[UUID, str, str, str, str]] | sa.CompoundSelect | None = None
     marked: list[UUID] = []
     if filters.q and filters.search_tasks:
@@ -298,14 +308,18 @@ async def benchmark_facets(
             marks=source is None,
         )
         rows = (await session.execute(statement)).all()
+        stamps = [row[1] for row in rows if row[0] == STAMPED]
         unread = {UUID(row[1]) for row in rows if row[0] == MARKED}.difference(marked)
-        if not unread:
+        if stamps and stamps[0] != TAXONOMY_REGISTRY.version:
+            source = _live_pairs(principal, filters)
+        elif unread:
+            marked = [*marked, *unread]
+        else:
             break
-        marked = [*marked, *unread]
     selected = _selected(filters)
     values: dict[str, list[DatasetFacetValue]] = {axis.value: [] for axis in AXES}
     for axis_value, key_value, label_value, total in rows:
-        if axis_value == MARKED:
+        if axis_value in (MARKED, STAMPED):
             continue
         values[axis_value].append(
             DatasetFacetValue(

@@ -54,3 +54,10 @@
   status: pass
   method: "Re-read the stored-facet paragraphs (the site counts pass, marks and the facet read) against services/dataset_facets.py benchmark_facets, _counts and _stored_pairs after the snapshot fix; the rest of the note was not re-read."
   details: "The facet count now returns the marks its own snapshot holds and runs again with any committed after the first read, so a replacement publication committed between the two reads is counted."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/perf-dataset-facets"
+  at: "2026-11-15T02:45:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stored-facet paragraph on the snapshot rerun against services/dataset_facets.py benchmark_facets and _counts (MARKED and STAMPED arms, the loop that switches to _live_pairs); the rest of the note was not re-read."
+  details: "The facet count also returns the taxonomy stamp its own snapshot holds and runs live when a newer release's rebuild moved it after the first read."

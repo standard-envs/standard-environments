@@ -471,6 +471,9 @@ stamp, so facets stay exact until the next pass drains the marks. The count stat
 also returns the marks its own snapshot holds; when a writer committed a mark after the
 first read, such as a newer version of a benchmark, the count runs again with that
 publication read live, so the response never mixes the old catalog with the new one.
+It also returns the taxonomy stamp its snapshot holds; when a newer release's process
+rebuilt the pairs for its own version after the first read, the count runs once more
+live, under the reading process's version.
 
 The benchmark detail task view labels its second facet and table column
 Capability. It still sends `category` to the task-facet and task-list endpoints;

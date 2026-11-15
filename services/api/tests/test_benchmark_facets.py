@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
+import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from test_dataset_reads_api import (
@@ -664,12 +665,10 @@ async def _pin(session: AsyncSession, dataset_id: UUID, tasks: list[Task]) -> No
     await session.flush()
 
 
-async def test_a_replacement_committed_between_the_two_reads_is_counted(
-    isolated_engine, monkeypatch
-) -> None:
-    """A newer version of a benchmark committed after the marker read and before the
-    facet query is counted, matching the catalog after that commit."""
-    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+async def _committed_catalog(
+    sessions: async_sessionmaker[AsyncSession],
+) -> tuple[UUID, list[Task]]:
+    """One built publication of two classified tasks, committed; its id and tasks."""
     async with sessions() as setup:
         setup.add(User(user_id=CURATOR, role=Role.ADMIN, display_name="Dev Admin"))
         await setup.flush()
@@ -698,6 +697,40 @@ async def test_a_replacement_committed_between_the_two_reads_is_counted(
         await _pin(setup, old, tasks)
         await rebuild_benchmark_facets(setup)
         await setup.commit()
+    return old, tasks
+
+
+async def _read_across(
+    sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    write: Callable[[], Awaitable[None]],
+) -> tuple[DatasetFacets, list[object]]:
+    """Signed-out facets with *write* committed right after the first statement; the
+    facets and every statement sent."""
+    async with sessions() as reader:
+        execute = reader.execute
+        pending = [write]
+        sent: list[object] = []
+
+        async def execute_then_write(*args: Any, **kwargs: Any) -> Any:
+            """Run the statement, then commit *write* after the first one."""
+            sent.append(args[0])
+            result = await execute(*args, **kwargs)
+            while pending:
+                await pending.pop()()
+            return result
+
+        monkeypatch.setattr(reader, "execute", execute_then_write)
+        return await benchmark_facets(None, reader, PublicationFilters()), sent
+
+
+async def test_a_replacement_committed_between_the_two_reads_is_counted(
+    isolated_engine, monkeypatch
+) -> None:
+    """A newer version of a benchmark committed after the marker read and before the
+    facet query is counted, matching the catalog after that commit."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    old, tasks = await _committed_catalog(sessions)
 
     async def replace() -> None:
         """Publish 2.0.0 pinning the same tasks, in the publish path's write order."""
@@ -709,27 +742,60 @@ async def test_a_replacement_committed_between_the_two_reads_is_counted(
             await writer.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
             await writer.commit()
 
-    async with sessions() as reader:
-        execute = reader.execute
-        pending = [replace]
-        sent: list[object] = []
-
-        async def execute_then_replace(*args: Any, **kwargs: Any) -> Any:
-            """Run the statement, then commit the replacement after the first one."""
-            sent.append(args[0])
-            result = await execute(*args, **kwargs)
-            while pending:
-                await pending.pop()()
-            return result
-
-        monkeypatch.setattr(reader, "execute", execute_then_replace)
-        raced = await benchmark_facets(None, reader, PublicationFilters())
+    raced, sent = await _read_across(sessions, monkeypatch, replace)
     counts = {value.key: value.benchmark_count for value in raced.domains}
     assert counts.get("mathematics") == 1, raced
     # The marker read, the count that finds the new mark, and one rerun.
     assert len(sent) == 3, sent
     async with sessions() as after:
         assert raced == await _live_statement(None, after, PublicationFilters())
+
+
+#: The taxonomy version a newer release's process builds the pairs for.
+NEWER = "v-newer"
+
+
+async def test_a_newer_releases_rebuild_between_the_two_reads_is_read_live(
+    isolated_engine, monkeypatch
+) -> None:
+    """In a release overlap, a newer process's full rebuild committed after the stamp
+    read leaves this process counting live under its own taxonomy version."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    await _committed_catalog(sessions)
+
+    async def newer_release() -> None:
+        """Commit what a newer version's full rebuild commits: marks drained, every
+        pair rewritten under its keys, the stamp moved to it."""
+        async with sessions() as writer:
+            built = (await writer.execute(sa.select(*dataset_facets._STORED))).all()
+            await writer.execute(sa.delete(Stale))
+            await writer.execute(sa.delete(Pair))
+            await writer.execute(
+                sa.insert(Pair),
+                [
+                    {
+                        "dataset_id": row.dataset_id,
+                        "domain_key": row.domain_key and f"{NEWER}:{row.domain_key}",
+                        "domain_label": row.domain_label,
+                        "capability_key": row.capability_key
+                        and f"{NEWER}:{row.capability_key}",
+                        "capability_label": row.capability_label,
+                    }
+                    for row in built
+                ],
+            )
+            await writer.execute(
+                sa.update(SiteCounts).values(facets_taxonomy_version=NEWER)
+            )
+            await writer.commit()
+
+    raced, sent = await _read_across(sessions, monkeypatch, newer_release)
+    keys = [value.key for value in (*raced.domains, *raced.capabilities)]
+    assert not [key for key in keys if key.startswith(NEWER)], raced
+    async with sessions() as after:
+        assert raced == await _live_statement(None, after, PublicationFilters())
+    # The stamp read, the stored count that sees the moved stamp, and one live count.
+    assert len(sent) == 3, sent
 
 
 async def test_site_counts_keeps_only_the_taxonomy_stamp_for_facets(session) -> None:
