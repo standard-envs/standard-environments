@@ -203,6 +203,8 @@ async def judge_model_catalogs(
     background: BackgroundTasks,
     credential_id: UUID | None = None,
 ) -> JudgeCatalogRead:
+    """Each judge source's catalog; stale public endpoints are re-probed only after
+    the response is sent."""
     sessions = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
     await reprobe_stale_endpoints(
         session,

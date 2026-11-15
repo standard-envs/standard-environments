@@ -1337,6 +1337,8 @@ async def refresh_endpoint(
                     logger.warning("gateway kept renamed %s: %s", name, exc)
                     kept.append(name)
             await _track_kept(proxy, rename, kept)
+    # Review (PR 1906), shown invalid: a re-probe runs this under `_reprobe_gate`,
+    # taken before its session opens, so re-probes hold one connection per process.
     for model_id, row in existing.items():
         if model_id in seen:
             continue

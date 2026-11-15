@@ -246,6 +246,7 @@ async def test_cheaperinference_judge_serves_the_platform_gateway_catalog(
 
     class _PlatformCatalog:
         async def platform_models(self, provider, *, on_change=None):
+            """List cheaperinference's models; another provider fails the test."""
             assert provider.id == "cheaperinference"
             return (
                 CatalogModel(
@@ -295,6 +296,7 @@ async def test_a_platform_billed_judge_is_the_owners_when_identities_are_real(
 
     class _PlatformCatalog:
         async def platform_models(self, provider, *, on_change=None):
+            """Fail the test: a non-owner's picker never lists the owner's rows."""
             raise AssertionError("a non-owner's picker never lists the owner's rows")
 
     api_app.state.services = dataclasses.replace(
@@ -336,6 +338,7 @@ async def test_judge_picker_makes_no_cheaperinference_account_request(
 
     class _PlatformCatalog:
         async def platform_models(self, provider, *, on_change=None):
+            """List one platform model."""
             return (
                 CatalogModel(
                     provider_model_id="cheaperinference/glm-5.3-flash",
@@ -364,6 +367,45 @@ async def test_judge_picker_makes_no_cheaperinference_account_request(
     )
     assert [model["slug"] for model in source["models"]] == ["glm-5.3-flash"]
     assert [str(request.url) for request in requests] == []
+
+
+async def test_the_judge_picker_hands_the_platform_listing_its_page_wake(
+    client: httpx.AsyncClient,
+    api_app,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+) -> None:
+    """Review, PR 1906: `/judges/models` passes the platform listing a wake for
+    open pages, so a refresh that changes rows after the answer reaches them."""
+    import dataclasses
+
+    from ge_api.routers import judges as judges_router
+
+    woken: list[object] = []
+
+    async def wake(sessions) -> None:
+        """Record the sessions each page wake would write through."""
+        woken.append(sessions)
+
+    class _PlatformCatalog:
+        """A platform gateway whose every listing refresh changed the rows."""
+
+        async def platform_models(self, provider, *, on_change=None):
+            """Run the route's wake, as a refresh that changed the rows does."""
+            assert on_change is not None, provider.id
+            await on_change()
+            return ()
+
+    await _register_cheaperinference_credential(client, users, monkeypatch, api_app)
+    monkeypatch.setattr(judges_router, "wake_platform_model_pages", wake)
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services, litellm_proxy=_PlatformCatalog()
+    )
+
+    response = await client.get("/judges/models", headers=as_user(users["contributor"]))
+
+    assert response.status_code == 200, response.text
+    assert len(woken) == 1 and woken[0] is not None
 
 
 async def test_cheaperinference_judge_is_unavailable_without_a_platform_gateway(

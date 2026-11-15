@@ -1499,3 +1499,45 @@ async def test_a_platform_refresh_wakes_pages_only_when_the_listing_changed(
 
     assert requests == 3
     assert seen == [0, 1]
+
+
+async def test_a_failed_wake_is_sent_again_by_the_next_refresh(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review, PR 1906: a change whose wake failed reaches open pages on the next
+    refresh, though that refresh finds the same rows."""
+    from ge_core.adapters import litellm_proxy as module
+
+    clock = [1000.0]
+    monkeypatch.setattr(module, "monotonic", lambda: clock[0])
+    old, new = _platform_row("old"), _platform_row("new")
+    answers = [[old], [new], [new]]
+    requests = 0
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        """List the next answer."""
+        nonlocal requests
+        requests += 1
+        return httpx.Response(200, json={"data": answers[requests - 1]})
+
+    tries: list[str] = []
+
+    async def wake() -> None:
+        """Fail the first wake, as a failed live-change write would."""
+        tries.append("try")
+        if len(tries) == 1:
+            raise RuntimeError("live change write failed")
+
+    provider = PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=http
+        )
+        await client.platform_models(provider, on_change=wake)
+        for _ in range(2):
+            clock[0] += module._PLATFORM_CATALOG_CACHE_SECONDS + 1
+            await client.platform_models(provider, on_change=wake)
+            await asyncio.gather(*client._platform_refreshes.values())
+
+    assert requests == 3
+    assert len(tries) == 2

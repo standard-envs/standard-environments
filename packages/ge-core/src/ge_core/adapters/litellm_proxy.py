@@ -359,6 +359,8 @@ class LiteLlmProxyClient:
         ] = {}
         self._platform_model_locks: dict[str, asyncio.Lock] = {}
         self._platform_refreshes: dict[str, asyncio.Task[None]] = {}
+        # Providers whose last change reached no page; the next refresh wakes them.
+        self._platform_wakes_owed: set[str] = set()
 
     async def is_ready(self) -> bool:
         try:
@@ -671,15 +673,21 @@ class LiteLlmProxyClient:
                 monotonic() + _PLATFORM_CATALOG_CACHE_SECONDS,
                 models,
             )
-        if on_change is None or (before is not None and before[1] == models):
+        changed = before is None or before[1] != models
+        if on_change is None or not (
+            changed or provider.id in self._platform_wakes_owed
+        ):
             return
         # The read that started this refresh already answered with the old rows.
         try:
             await on_change()
-        except Exception as error:  # noqa: BLE001 -- the listing stands; pages re-read later
+        except Exception as error:  # noqa: BLE001 -- the listing stands; the next refresh wakes
+            self._platform_wakes_owed.add(provider.id)
             logger.warning(
                 "platform catalog wake failed for %s: %s", provider.id, error
             )
+        else:
+            self._platform_wakes_owed.discard(provider.id)
 
     async def _load_platform_models(
         self, provider: PlatformGatewayProvider

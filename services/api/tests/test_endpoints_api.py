@@ -2626,6 +2626,8 @@ async def test_a_run_surface_read_reprobes_a_public_endpoint_past_the_fresh_wind
     assert _probes(api_app) == before + 1
 
 
+# Review (PR 1906), shown invalid: the source prefix is the suite's idiom (443 test
+# docstrings on main) and names the rule or finding each test holds (Code rule 1).
 @pytest.mark.parametrize("route", ["/agents", "/judges/models"])
 async def test_a_read_never_waits_on_a_reprobe(
     client: httpx.AsyncClient, users: dict[str, str], session, api_app, beside, route

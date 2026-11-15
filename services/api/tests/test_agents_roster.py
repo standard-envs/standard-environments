@@ -485,6 +485,7 @@ async def test_agents_endpoint_surfaces_registered_platform_provider_models(
             self.providers: list[str] = []
 
         async def platform_models(self, provider, *, on_change=None):
+            """Record the provider asked for and list one platform model."""
             self.providers.append(provider.id)
             return (
                 CatalogModel(
@@ -511,6 +512,44 @@ async def test_agents_endpoint_surfaces_registered_platform_provider_models(
     assert catalog.providers == ["cheaperinference", "deepseek"]
     goose = next(row for row in response.json()["items"] if row["name"] == "goose")
     assert "openai/cheaperinference/gpt-4.1-nano" in goose["model_catalog"]["choices"]
+
+
+async def test_the_roster_hands_each_platform_listing_its_page_wake(
+    client: httpx.AsyncClient,
+    api_app,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+) -> None:
+    """Review, PR 1906: `/agents` passes each platform listing a wake for open
+    pages, so a refresh that changes rows after the answer reaches them."""
+    from ge_api.routers import agents as agents_router
+
+    woken: list[object] = []
+
+    async def wake(sessions) -> None:
+        """Record the sessions each page wake would write through."""
+        woken.append(sessions)
+
+    class _PlatformCatalog:
+        """A platform gateway whose every listing refresh changed the rows."""
+
+        async def platform_models(self, provider, *, on_change=None):
+            """Run the route's wake, as a refresh that changed the rows does."""
+            assert on_change is not None, provider.id
+            await on_change()
+            return ()
+
+    monkeypatch.setattr(agents_router, "wake_platform_model_pages", wake)
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        gateway_route_lifecycle=object(),
+        litellm_proxy=_PlatformCatalog(),
+    )
+
+    response = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    assert response.status_code == 200, response.text
+    assert len(woken) == 2 and all(sessions is not None for sessions in woken)
 
 
 async def test_a_deepseek_key_adds_its_own_byok_route_to_gateway_agents(
@@ -553,6 +592,7 @@ async def test_a_deepseek_key_adds_its_own_byok_route_to_gateway_agents(
 
     class _PlatformCatalog:
         async def platform_models(self, provider, *, on_change=None):
+            """List no platform models."""
             return ()
 
     async def accept(*args, **kwargs):
@@ -1129,6 +1169,7 @@ async def test_agents_keep_platform_and_cheaperinference_byok_routes_distinct(
 
     class _PlatformCatalog:
         async def platform_models(self, provider, *, on_change=None):
+            """List one platform model."""
             return (
                 CatalogModel(
                     provider_model_id="cheaperinference/gpt-4.1-nano",
