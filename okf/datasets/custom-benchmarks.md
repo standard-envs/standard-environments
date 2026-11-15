@@ -882,6 +882,8 @@ draw the same board over their community pool (2026-10-27), with the lineup in i
 ## Where it shows
 
 The private benchmark detail header shows its name and privacy badge without a subtitle.
+Its tab strip (`role="tablist"`, "Benchmark views") carries `data-docs-target="custom-benchmark-tabs"`, the anchor
+for the Custom benchmarks guide's Tabs section; the public benchmark page's strip does not.
 A draggable divider above the tabs resizes the metadata and repository details while
 keeping that header visible. Arrow keys resize it; Expand workspace hides the details,
 Show details restores them, and Reset layout clears the height saved for this user and

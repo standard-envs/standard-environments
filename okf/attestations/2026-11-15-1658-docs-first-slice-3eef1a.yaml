@@ -1,0 +1,41 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1658-docs-first-slice"
+  at: "2026-11-15T00:13:51Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note (102 lines) against the five edited guides and the new tests in services/api/tests/test_docs_seed.py; checked the new paragraph's roles, readers, lanes and disk-cap claims against ge_api/services/visibility.py, run_visibility.py, benchmark_access.py, deps.py (Contributor gate), web/src/lib/identity.tsx and the People page copy. Did not read other notes."
+  details: "Adds what the first slice of issue #1658 put in the Getting started, Run setup, Analyze, Read a trial and Custom benchmarks guides and what test_docs_seed.py now checks."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/1658-docs-first-slice"
+  at: "2026-11-15T00:13:53Z"
+  kind: reread
+  status: pass
+  method: "Read 'Following app context' (lines 100-170 of the note) against the new DOCS_TARGETS rows in web/src/lib/docs-targets.ts, the data-docs-target anchors in board-cards.tsx, trial-review.tsx, trial-outputs.tsx and custom-benchmark-detail.tsx, and web/src/lib/docs-context.test.tsx. Lines 1-99 were not re-read."
+  details: "Adds the eight Analyze section rows, the three trial page rows and the custom benchmark tab strip row, with their host routes and fallbacks, and the registry-to-seed binding test."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/1658-docs-first-slice"
+  at: "2026-11-15T00:13:54Z"
+  kind: reread
+  status: pass
+  method: "Read the Sector composition bullet's closing sentence and the lineup paragraph around section jumps (the note's lines near 1092-1104 and 1370-1380 after merging origin/main) against SECTORS in board-cards.tsx and the section element in analyze-board.tsx. The rest of the note was not re-read."
+  details: "Every board section, not only Sector, carries a data-docs-target anchor through its SECTORS entry."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1658-docs-first-slice"
+  at: "2026-11-15T00:13:56Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Where it shows' opening lines and the Task QA paragraph against custom-benchmark-detail.tsx (the tablist carries data-docs-target) and benchmark-detail.tsx (the public strip carries none). The rest of the note was not re-read."
+  details: "The private benchmark detail's tab strip is the anchor for the Custom benchmarks guide's Tabs section."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/1658-docs-first-slice"
+  at: "2026-11-15T00:13:58Z"
+  kind: reread
+  status: pass
+  method: "Read the trial header paragraph and the streaming trajectory section around it against trial-review.tsx (OutputLinkBoundary docsTarget, the grades pane, TrialRunAnalyze's span, which mounts only for a terminal run) and trial-outputs.tsx. The rest of the note was not re-read."
+  details: "The trial page's transcript pane, grades pane and SE analyze control carry data-docs-target anchors."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/1658-docs-first-slice"
+  at: "2026-11-15T00:14:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because analyze-board.md changed; searched campaigns.md for analyze-sectors, analyze-cost, data-docs-target, docsTarget, SECTORS, trial-grades and custom-benchmark-tabs: no mention. Not re-read otherwise."

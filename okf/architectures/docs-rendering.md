@@ -156,6 +156,14 @@ appears on custom benchmark details. Other benchmark route families cancel it. S
 The Analyze board's Sector section carries `analyze-sectors` (the `/benchmarks` route family, bound to the
 Analyze guide's Sectors section). Where that section is not on screen, a reveal shows the target's notice, opens
 the benchmark library when the viewer is outside the benchmark routes, and stays pending until the section mounts.
+Each of the board's other eight sections has its own row the same way (`analyze-cost`, `analyze-time`,
+`analyze-outcome`, `analyze-reliability`, `analyze-significance`, `analyze-behaviour`, `analyze-judge` and
+`analyze-tasks`). A trial page carries `trial-transcript` (its transcript pane), `trial-grades` (its grades pane)
+and `trial-analyze` (the SE analyze control, drawn once the run has finished) on `/trials`, which has no
+guide of its own, so a reveal elsewhere opens `/runs` with a notice. A custom benchmark's tab strip carries
+`custom-benchmark-tabs` on `/benchmarks/custom/<id>` and not on the `/benchmarks/custom` list, where a reveal
+opens `/tasks` with a notice. `docs-context.test.tsx` checks that every row is bound in the guide its `slug`
+names, as well as the hosts of the new rows (issue #1658, first slice).
 Choosing another guide through selection or browser history, or leaving the
 destination route family, cancels the pending reveal. The initial route transition
 and navigation within that family keep it pending. On narrow screens an explicit reveal closes the reader, while automatic
