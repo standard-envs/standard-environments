@@ -84,6 +84,12 @@ def _held_by_a_paused_group() -> sa.Exists:
     )
 
 
+def held_from_admission() -> sa.ColumnElement[bool]:
+    """Whether a claim must leave a row for now: a filling campaign's pledge, or a
+    paused group's job; each release wakes the dispatcher."""
+    return sa.or_(_pledged_to_a_filling_campaign(), _held_by_a_paused_group())
+
+
 async def held_by_a_paused_group(session: AsyncSession, job_id: UUID) -> bool:
     """A fresh read of whether this job's run group is paused right now."""
     held = await session.scalar(
@@ -110,13 +116,12 @@ def claim_readiness_conditions(
         # Only a row whose workflow is waiting for capacity may be admitted.
         JobSubmission.workflow_run_id.is_not(None),
         JobSubmission.wait_reason.in_(ADMISSIBLE_WAIT_REASONS),
-        # A pledge waits here, prepared, until its campaign's last task is pledged.
+        # A pledge waits here, prepared, until its campaign's last task is pledged,
+        # and a paused group's rows wait here, unclaimed, until its resume.
         # Review finding declined: no filling deadline or pledge cap, by the owner's
         # call; the starter or an admin cancels a stalled campaign, and held jobs wait
         # as jobs under a run group's concurrency cap already do.
-        ~_pledged_to_a_filling_campaign(),
-        # A paused group's rows wait here, unclaimed, until its resume.
-        ~_held_by_a_paused_group(),
+        ~held_from_admission(),
         sa.or_(
             JobSubmission.environment.not_in(RUNNER_IMAGE_LANES),
             sa.and_(

@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/held-rows-keep-runner-proof"
+  at: "2026-11-15T01:42:04Z"
+  kind: reread
+  status: pass
+  method: "Read the pause passage (lines 1290-1309) against store.held_from_admission, claim_readiness_conditions, JobService._invalidate_runner_preparations and admit, resume_run_group's wake_dispatcher_on_commit, and the job_submissions_look_at trigger; test_held_rows_keep_stale_runner_proof_until_released red before (2 failed) and green after. The rest of the note was not re-read."
+  details: "Run-group pause passage: a held row keeps its runner-image proof; the admission pass's invalidation skips rows store.held_from_admission() holds (pause and filling-campaign pledge), and the first pass after resume re-prepares a stale one."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/held-rows-keep-runner-proof"
+  at: "2026-11-15T01:42:12Z"
+  kind: reread
+  status: pass
+  method: "Read the Event chain paragraph's preparation sentence against store.held_from_admission, _invalidate_runner_preparations and recount_campaigns' wake_dispatcher_on_commit on fire; the filling case of test_held_rows_keep_stale_runner_proof_until_released covers it. The rest of the note was not re-read."
+  details: "Event chain: a filling campaign's pledges are prepared before they wait, are not sent back to prepare by a worker release while filling, and the first admission pass after the fire re-prepares stale proof."

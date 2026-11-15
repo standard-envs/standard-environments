@@ -371,9 +371,12 @@ def test_admission_sql_keeps_host_vm_out_of_image_proof_gate(requests, monkeypat
 
 
 async def test_image_identity_invalidation_preserves_host_vm_capacity_wait(
-    preparation,
+    preparation, monkeypatch
 ):
     """Selected-policy invalidation excludes host VM lanes with no runner image."""
+    # The campaign and pause gates read run group tables this row-only SQL lacks.
+    monkeypatch.setattr(store, "_pledged_to_a_filling_campaign", sa.false)
+    monkeypatch.setattr(store, "_held_by_a_paused_group", sa.false)
     service, _, _, _, session, _ = preparation
     service._services = SimpleNamespace(settings=SimpleNamespace(deployment="test"))
     session.execute = AsyncMock()

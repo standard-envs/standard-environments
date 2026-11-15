@@ -2738,6 +2738,8 @@ class JobService:
                 JobSubmission.deployment == self.deployment,
                 store.runner_policy_selector().in_(requests),
                 JobSubmission.wait_reason.in_(store.ADMISSIBLE_WAIT_REASONS),
+                # A held row keeps its proof: its release wakes the next pass.
+                ~store.held_from_admission(),
                 sa.or_(JobSubmission.runner_image_workflow_id.is_(None), ~current),
             )
             .values(

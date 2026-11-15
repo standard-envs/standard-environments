@@ -358,6 +358,52 @@ async def test_a_paused_group_holds_its_queued_jobs_until_resumed(
     assert job.job_id in await _ready_job_ids(session)
 
 
+@pytest.mark.parametrize("hold", ["paused", "filling"])
+async def test_held_rows_keep_stale_runner_proof_until_released(
+    session, users, bundle_storage, tmp_path, hold
+) -> None:
+    """A new runner identity re-prepares only rows a claim could take; a held row
+    keeps its proof and its look until its release."""
+    group_id, (job,) = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=None, count=1
+    )
+    proof = job.runner_image_workflow_id
+    group = await session.get(RunGroup, group_id)
+    campaign_id = None
+    if hold == "paused":
+        group.paused_at = datetime.now(UTC)
+    else:
+        campaign_id = await _share_campaign(session, group_id, status="filling")
+    await session.flush()
+    service = make_service(
+        session, FakeRunner(), data_dir=tmp_path / "data", storage=bundle_storage
+    )
+    assert job.deployment == service.deployment
+
+    await service._invalidate_runner_preparations(session, {"gcpbatch": "current"})
+    await session.refresh(job)
+
+    assert job.wait_reason == "capacity"
+    assert job.runner_image_workflow_id == proof
+    assert job.look_at is None
+
+    if hold == "paused":
+        group.paused_at = None
+    else:
+        await session.execute(
+            sa.update(Campaign)
+            .where(Campaign.campaign_id == campaign_id)
+            .values(status="open")
+        )
+    await session.flush()
+    await service._invalidate_runner_preparations(session, {"gcpbatch": "current"})
+    await session.refresh(job)
+
+    assert job.wait_reason == "runner_image"
+    assert job.runner_image_workflow_id is None
+    assert job.look_at is not None
+
+
 async def test_a_pause_after_admission_returns_the_claim_unlaunched(
     session, users, bundle_storage, tmp_path
 ) -> None:
