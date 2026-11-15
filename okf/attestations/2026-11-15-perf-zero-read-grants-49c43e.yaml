@@ -12,3 +12,10 @@
   status: pass
   method: "Read the housekeeping paragraph against services/worker/src/ge_worker/schedules.py and main.py (zero-grant-reconcile row, ensure_zero_grant_check); other sections not re-read."
   details: "Adds the zero-grant-reconcile housekeeping row and what each pass does."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/perf-zero-read-grants"
+  at: "2026-11-15T07:00:16Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Read grants bullets against zero_grants.py after 74e1b4c873 (_descendants and _descending, _held_by, settle, settle_own, settle_queued, regrant's upsert) and zero_grant_check.py's check activity; the rest of the note not re-read."
+  details: "Run lineage in the job and trial fan-outs, the listener's flush and fail-closed settle, the upsert, account and role changes regranting holdings only, and the account check draining the queue first."
