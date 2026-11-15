@@ -460,7 +460,9 @@ notice whenever any compute usage ask waits.
 The control worker also runs the stored run row consumer (`run_list_rows`,
 `okf/architectures/run-submission.md` "Stored run rows") beside it, in the same `consumers`
 map. It subscribes to `queue:run-list` and at its first pass asks once for every listed run
-with no stored row or a row of another shape. After a pass it waits for the next ask, and asks
+with no stored row or a row of another shape. A pass that leaves no listed run without a
+current row, and a first pass that finds none, record the build in `run_list_state`, which REST's
+run lists check before they read the rows. After a pass it waits for the next ask, and asks
 that arrive during a pass start one more at once; a pass with a failed run rests one to 30
 seconds, doubling. It and the run group summary consumer run the same loop, `serve_asks` in
 `services/ask_consumer.py`, each passing its own subject, start ask, pass and gap.

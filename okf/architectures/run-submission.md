@@ -3314,13 +3314,11 @@ two fields matches nothing, as in `text_search`; the joined pattern ends in one 
 text alone could not tell. Then a `digest`, the `shape` and `computed_at`. `run_list_keys`
 holds each run's keys: its audiences, its submitter (none when the submitter is NULL), its
 shares, and each value of a filter a scalar column cannot hold (`dataset:`, `cb:`, `family:`,
-`agent:`). Two REST routes read these tables, `GET /runs/count` and `GET /runs/viewer-reads`
-(`services/run_list_reads.py`, below), and Zero's runs queries can read `run_list_rows` and
-`run_list_keys` (the replica publishes them, `okf/architectures/zero-display-sync.md`), which no
-page calls yet; every other route still answers from its own queries, and its output is
-unchanged. The replica publishes neither `run_list_parts` nor `run_list_asks`; the table's
-Publishable column below is the `PARTS` `published` flag (a part a filtering reader may publish
-per key), not what the replica holds.
+`agent:`). REST reads them (below, "REST reads"), and Zero's runs queries can read
+`run_list_rows` and `run_list_keys` (the replica publishes them,
+`okf/architectures/zero-display-sync.md`). The replica publishes neither `run_list_parts` nor
+`run_list_asks`; the table's Publishable column below is the `PARTS` `published` flag (a part a
+filtering reader may publish per key), not what the replica holds.
 
 `run_list_parts` holds what some viewers read on top of `row`, one row per key that unlocks it:
 
@@ -3398,19 +3396,59 @@ twice, once for `live_check` and once for the keys, in two statements that canno
 (a shared `run_lineage()` still compiles into each); each walk starts only from jobs naming a
 parent, not from the asked runs.
 
+### REST reads (2026-11-15)
+
+`GET /runs`, `GET /runs/active` and `POST /runs/by-tasks` answer from these tables through
+`services/run_list_reads.py` (`read_runs`, `graded_runs_by_tasks`), as `GET /runs/count` and
+`GET /runs/viewer-reads` do (next section). A reader's
+keys come from `viewer_run_keys` (none for a visitor, two statements for a signed-in
+account, none for an operator); the page is the runs that hold any of them, filtered and
+sorted on the stored columns and `run_list_keys`, and one statement lays each run's unlocked
+parts over its row (`assemble_run`). A run shared only through the per-reader `shared_job`
+check (`live_check`) is found by one more statement for a signed-in account, and the owner part
+is laid over the reader's own runs and, for an operator, every run. `can_retry_agent` is
+computed per request for the reader's own runs (`retry_access`, one statement), so a grant
+downgrade needs no rewrite. A signed-out page reads no trial and no job total, because the
+row holds whether a run is graded. After the caller is authenticated a page sends two
+statements to a visitor, two to an operator (three when the page holds their own runs) and
+six to a signed-in account (two for keys, one for live shares, the count, the page, retry
+access); a count sends one, one and four. By-tasks sends nine to a signed-in account: a
+page's five without the count, a build check, and the three of `task_run_totals`, which it
+still runs unchanged.
+
+Until a build is recorded (next section) these routes answer from `list_runs` and
+`list_graded_runs_by_tasks`, as before, and log `run_list_live_read reason=building`. Within a
+page, a row of another shape, a row that no longer validates as a `RunRead`, and a run whose
+ask waits in `run_list_asks` are read by `live_run_reads` (the live queries over just those
+runs) and logged `run_list_live_read job=<id> reason=shape`, `schema` or `asked`; `_stale` in
+`services/run_list_reads.py` is that one check, and `GET /runs/viewer-reads` uses it too. The
+page leaves out the runs `withheld_runs` names, in the statement its total comes from, so the
+total is always `GET /runs/count`'s.
+
+What the stored row hides these routes hide, on every lane that reads it: the Runs table,
+Run activity, the count and the benchmark task expansions that call by-tasks. The two cases
+under "Where this differs from the plan" are now what those lanes show. A change that narrows
+who may read a run, such as a task made private or a run purged, applies in its own commit:
+while its ask waits the run is withheld (next section) or read live
+(`test_a_run_whose_ask_waits_is_read_live_on_each_stored_route`). Which runs a page lists, and
+in what order, still comes from the stored columns, so a widening, or a change to a value a
+filter or sort reads, reaches the list when the pass writes the row (one pass over all 10,670
+runs of the production copy took 38.8 s).
+
 Where this differs from the plan: `owner_part` is a part row, not a column on `run_list_rows`;
 updates ask through statement triggers, not `UPDATE OF ... WHEN`; and the plan's source list
 lacked the reward map's tables, `trials.submitted_by` and `trial_rewards.value`, which the
-guard test found. Two cases differ from REST, each held by a test. REST's signed-out redirect to
+guard test found. Two cases differ from the live read (`list_runs`), each held by a test, and
+now differ from what REST showed before it read these rows. The live read's signed-out redirect to
 a regrade's source has no unpurged check on the source run, which a signed-in non-admin read
-has, so for a purged source REST shows a visitor the pointed answer and the stored row does not;
+has, so for a purged source it shows a visitor the pointed answer and the stored row does not;
 copying it would show a visitor what a signed-in non-admin is refused
 (`test_the_stored_row_has_no_redirect_to_a_purged_source_for_a_visitor`). An admin who submitted
-an `owner_only` trial of a purged run gets no key for its reward, which REST shows them when the
-run allows evidence (`trial_evidence_allowed` admits a trial's own submitter); no key tells that
-admin from another submitter, whom REST refuses a purged run's trial. The same holds for any
-trial of a purged `owner_only` run that admin submitted, which only ownership opens
-(`test_an_admins_own_trial_read_only_by_ownership_has_no_key_once_purged`, both cases).
+an `owner_only` trial of a purged run gets no key for its reward, which the live read shows them
+when the run allows evidence (`trial_evidence_allowed` admits a trial's own submitter); no key
+tells that admin from another submitter, whom the live read refuses a purged run's trial. The
+same holds for any trial of a purged `owner_only` run that admin submitted, which only ownership
+opens (`test_an_admins_own_trial_read_only_by_ownership_has_no_key_once_purged`, both cases).
 
 Cost, measured on 2026-11-15 on a local copy of production (data to 2026-11-09, 10,670
 listed runs) with each rebuild rolled back, at a load average of 60 to 236, so single timings
@@ -3431,14 +3469,14 @@ record until every row is rebuilt. A REST read serves from the rows only while t
 equals its `SHAPE`; until then it answers from the live queries and logs
 `run_list_live_read reason=building`.
 
-`GET /runs/count` takes the filters `GET /runs` takes (`run_filters`, held equal to `GET
-/runs`' own parameters by `test_the_count_takes_the_filters_the_list_takes`), refuses a
+`GET /runs/count` takes the filters `GET /runs` takes (both read them through `run_filters`,
+and `test_the_count_takes_the_filters_the_list_takes` holds the two lists equal), refuses a
 `custom_benchmark` filter as `GET /runs` does, and lists purged runs only to a signed-in
 caller. From the rows it counts in one statement over the viewer's keys (`viewer_run_keys`)
 and the runs it shares through a live check, with the record read in the same statement.
 Before the first build it answers `list_runs`' total for a one-run page. Either way the number
-is the `total` of `GET /runs` (`test_a_count_answers_the_same_from_stored_rows_as_from_live_queries`)
-while no ask waits.
+is the `total` of `GET /runs` (`test_a_count_is_the_total_of_the_page_it_counts`,
+`test_the_routes_answer_the_same_from_stored_rows_as_from_live_queries`).
 
 While a run's ask waits in `run_list_asks`, its stored keys and rewards can be older than the
 live rule. So the count leaves out, inside the same statement, the runs `withheld_runs`
@@ -3449,7 +3487,7 @@ owner-only, or the run purged). This applies to every signed-in viewer and to vi
 `audience:public`). A run of the second kind is counted for no one, its submitter and operators
 included, until the pass rewrites its row; the list Zero serves withholds that row from everyone
 too. The pass deletes the ask, and the run counts again wherever the live rule admits it. Until
-then the count can be lower than `GET /runs`' total. A run the viewer has just been let read is
+then the count, like `GET /runs`' total, can be lower than `list_runs`' live total. A run the viewer has just been let read is
 not counted until the pass writes its new keys.
 
 `GET /runs/viewer-reads?job_id=...` (repeatable, signed in; a visitor is refused with 401)
