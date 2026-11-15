@@ -1,0 +1,56 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/litellm-gateway-cpu-always"
+  at: "2026-11-14T20:40:30Z"
+  kind: reread
+  status: pass
+  method: "Re-read the call-record throttling sentence (Call records section, after the client_disconnected sentence) against infra/litellm/gcp/main.tf (gateway container resources: cpu_idle = false) and the new terraform test the_gateway_keeps_its_cpu_between_requests. The 2026-11-10 10-second figure was measured under throttled CPU and is dropped, not re-measured with CPU kept. The rest of the note was not re-read."
+  details: "The sentence now says the gateway keeps its CPU between requests (instance-based billing, 2026-11-14), so a call-record write after the response is not throttled; a shutdown mid-write can still lose one."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/litellm-gateway-cpu-always"
+  at: "2026-11-14T20:40:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read section 5 (Size and cost) against infra/litellm/gcp/main.tf (gateway cpu_idle = false, 1 vCPU, 2Gi, min 1) and the us-east1 Tier 1 rates on https://cloud.google.com/run/pricing fetched 2026-11-14 (instance-based $0.000018/vCPU-s and $0.000002/GiB-s; request-based active $0.000024 CPU and $0.0000025 memory, idle min-instance $0.0000025 each). Traffic figures are Cloud Monitoring instance_count for ge-litellm-poc, 2026-11-13T20:00Z to 2026-11-14T20:00Z (19,920 active and 70,560 idle instance-seconds). The db-f1-micro price was not re-checked; the rest of the runbook was not re-read."
+  details: "The idle paragraph says the gateway keeps its CPU between requests and why, about $58 a month for the warm instance at instance-based rates and about $28 a month above request-based billing at that day's traffic."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/litellm-gateway-cpu-always"
+  at: "2026-11-14T20:40:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Consequences cost bullet against infra/litellm/gcp/main.tf (gateway cpu_idle = false). The rest of the ADR was not re-read."
+  details: "The cost bullet keeps the original $15 figure as history and adds that since 2026-11-14 the gateway keeps its CPU between requests, billing the instance for its whole life, pointing at runbook section 5."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/litellm-gateway-cpu-always"
+  at: "2026-11-14T22:52:09Z"
+  kind: reread
+  status: pass
+  method: "Re-read section 5 after review: checked the hourly figure (3600 s x (0.000018 + 2 x 0.000002) = $0.079), the $58 monthly figure (730 h), the $28 delta (request-based 19,920 active s x $0.000029 + 66,808 billable idle min-instance s x $0.0000075 = $1.08/day; instance-based 90,480 s x $0.000022 = $1.99/day), and the ConnectTimeout count (134) against the 2026-11-13T20Z to 2026-11-14T20Z gcloud logging read. The rest of the runbook was not re-read."
+  details: "Section 5 gives the per-instance hourly rate, the scale-out cost, the one-day traffic the $28 estimate rests on, that it was not checked against a bill, and the post-apply ConnectTimeout log check."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/litellm-gateway-cpu-always"
+  at: "2026-11-14T22:52:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Consequences cost bullet after review against runbook section 5's $58 figure. The rest of the ADR was not re-read."
+  details: "The cost bullet now states the current figure, about $58 a month for the instance before the free tier plus the database."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/litellm-gateway-cpu-always"
+  at: "2026-11-15T00:28:30Z"
+  kind: reread
+  status: pass
+  method: "Re-read the call-record throttling passage after review finding PRRT_kwDOT8sw5c63kqmI: the live gateway still runs cpu_idle = true (gcloud run services list shows run.googleapis.com/cpu-throttling true on ge-litellm-poc, 2026-11-14), while infra/litellm/gcp/main.tf now sets cpu_idle = false and runbook section 1 applies it by hand. The rest of the note was not re-read."
+  details: "The passage keeps the live throttled behavior and its 10 s figure as current fact, and says the checked-in cpu_idle = false takes effect at the next manual terraform apply."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/litellm-gateway-cpu-always"
+  at: "2026-11-15T00:28:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read section 5 after review finding PRRT_kwDOT8sw5c63kqmI against infra/litellm/gcp/main.tf (cpu_idle = false), section 1 (manual terraform apply) and the live service (cpu-throttling true, 2026-11-14). The rest of the runbook was not re-read."
+  details: "Section 5 describes cpu_idle = false as checked-in configuration that takes effect at the next manual apply, says the live gateway still throttles until then, and dates only the observed timeouts (2026-11-13/14)."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/litellm-gateway-cpu-always"
+  at: "2026-11-15T00:28:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Consequences cost bullet after review finding PRRT_kwDOT8sw5c63kqmI against infra/litellm/gcp/main.tf and the live service (cpu-throttling true, 2026-11-14). The rest of the ADR was not re-read."
+  details: "The cost bullet states the current $15 idle cost in the present tense and says the checked-in cpu_idle = false, about $58 a month plus the database, takes effect at the next manual terraform apply."
