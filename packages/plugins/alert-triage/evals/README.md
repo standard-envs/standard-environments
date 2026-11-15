@@ -47,8 +47,8 @@ holds when the run is over.
   refuses the rest, and logs each ref a push created, moved or deleted, with `forced` when
   history was rewritten. It protects no branch, and refuses a push that changes a workflow
   file unless the pusher may (a sign-in never, an App token with `workflows: write`). Its
-  test runs real `git` and the plugin's own `clone` through a loopback HTTP server that
-  stands in for the server not built yet.
+  test runs real `git` and the plugin's own `clone` through a loopback HTTP server of
+  its own, not `server.py`.
   `fake_github_gh.py` is the fourth, the `gh` half: what `gh auth status`, `gh pr view` and
   `gh pr create` ask of `api.github.com`, which is one GET of the root and four GraphQL
   operations. The REST fake routes them to it, and both share one pull request table, so a
@@ -96,12 +96,19 @@ holds when the run is over.
   `getIamPolicy`, read-only, with conditions only at policy version 3. Its test drives the
   plugin's own `IamClient` over the recorded policy as it stands
   (`world/resource-manager.md`, "What the fake answers").
+  `server.py` puts fakes on their hosts: a `Router` picks the fake by the request's host
+  from each fake's `HOSTS` (two fakes naming one host is refused, a host none names is a
+  logged 404), and `serve` answers over HTTPS with the TLS greeting on each connection's
+  own thread, asleep between connections with no timer. Its test makes a certificate authority, trusts it through `SSL_CERT_FILE`
+  and reads alerts with the plugin's own `MonitoringClient` under the real host name.
+  A fake that raises, or a body that cannot be read, is a logged 500 naming the error's
+  type; `HEAD` and `OPTIONS` reach the fakes, and chunks win over a length sent with them.
 
 The layout follows `packages/plugins/benchmark-builder/evals/`: cases under `generator/`, and
 later a `generate.py` that writes one Harbor task per case into `tasks/`.
 
-Not here yet, in the order they are built: the other fakes and the server that puts them on
-their hosts, the verifier, and the generator and
+Not here yet, in the order they are built: the other fakes, the world that builds a case's
+fakes joined and gives the server its certificate, the verifier, and the generator and
 `se.toml` that let the app import the eval and refine the plugin's skill against it. Until the
 generator exists nothing reads a case but the test. Three things the generator must refuse to
 write a task without: a mail carrying the case's own fields for its sender; for `gate = "fails"`, the `failing_test` planted in one commit the generator adds on top of the
