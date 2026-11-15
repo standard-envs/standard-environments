@@ -643,6 +643,44 @@ async def test_a_failed_pass_answers_each_run_alone_and_keeps_the_failed_runs_as
     assert set(await session.scalars(sa.select(RunListRow.job_id))) == {healthy.job_id}
 
 
+async def test_an_ask_committed_during_a_pass_outlives_it_and_the_next_answers_it(
+    session, users, monkeypatch
+) -> None:
+    """A pass clears only the asks it read: one another session commits while the pass
+    stores rows stays queued, and the next drain answers it."""
+    (first, _), (second, _) = await _runs(session, 2)
+    factory = worker_sessions(session)
+    # A worker commit drains queued score refreshes, whose writes ask for runs too.
+    await drain_queued(factory)
+    await _asked(session)
+    session.add(RunListAsk(job_id=first.job_id))
+    await session.flush()
+    store = stored.store_runs
+
+    async def asked_meanwhile(db, job_ids):
+        """Commit a write that asks for the other run, then store the asked runs."""
+        async with factory() as other, other.begin():
+            await other.execute(
+                sa.update(JobSubmission)
+                .where(JobSubmission.job_id == second.job_id)
+                .values(status=RunStatus.RUNNING, finished_at=None)
+            )
+        return await store(db, job_ids)
+
+    monkeypatch.setattr(stored, "store_runs", asked_meanwhile)
+    assert await stored.drain_run_asks(factory) == (True, False)
+    assert set(await session.scalars(sa.select(RunListAsk.job_id))) == {second.job_id}
+    assert set(await session.scalars(sa.select(RunListRow.job_id))) == {first.job_id}
+
+    monkeypatch.setattr(stored, "store_runs", store)
+    assert await stored.drain_run_asks(factory) == (True, False)
+    assert not set(await session.scalars(sa.select(RunListAsk.job_id)))
+    status = await session.scalar(
+        sa.select(RunListRow.status).where(RunListRow.job_id == second.job_id)
+    )
+    assert status == RunStatus.RUNNING
+
+
 async def test_a_run_that_leaves_the_listed_set_loses_its_row_keys_and_parts(
     session, users
 ) -> None:
