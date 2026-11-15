@@ -473,8 +473,11 @@ period it crossed since the previous iteration (`ReconcileRow(row id, every_tick
 `every_ticks` rounds down, so a row never runs less often than asked, and a late wake loses no
 period) as `HousekeepingWorkflow` children (id `housekeeping-<row>.<deployment>`, parent close
 policy abandon), all in one workflow-task round trip, and the loop awaits none of them. Each started child
-gets a background reader task that awaits its result and logs a failure at WARNING, so the SDK never reports
-an unretrieved child exception at ERROR. A row still
+gets a done callback that reads its exception and logs a failure delivered while the parent run is open
+at WARNING, preventing the SDK's unretrieved-child ERROR for that failure without another asyncio task.
+After the parent continues as new, an abandoned child's failure does not reach the closed run or carry
+into the new one ([Temporal child workflows](https://docs.temporal.io/child-workflows)); that late failure
+gets no warning from the old parent. A row still
 running refuses its second start and is skipped, so a slow row never delays another. Every
 `wake_every_ticks` (30 s) it also signals the dispatcher directly; a signal that finds no
 dispatcher fails `ExternalWorkflowExecutionNotFound`, and the loop then starts the

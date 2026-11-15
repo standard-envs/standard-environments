@@ -20,8 +20,6 @@ with workflow.unsafe.imports_passed_through():
 _NOT_FOUND = "ExternalWorkflowExecutionNotFound"
 #: The housekeeping method that starts the dispatcher again (signal-with-start).
 _REVIVE = ReconcileRow("dispatcher-wake", 1, "wake_dispatcher")
-#: Result readers of the children started so far; each leaves the set when it ends.
-_READERS: set[asyncio.Task[None]] = set()
 
 
 def slot_of(at: datetime, tick_seconds: float) -> int:
@@ -48,11 +46,9 @@ def wake_due(request: ReconcileInput, last: datetime, now: datetime) -> bool:
     )
 
 
-async def _read_child(child: workflow.ChildWorkflowHandle) -> None:
-    """Await *child*'s result, so its failure is logged here and not as unretrieved."""
-    try:
-        await child
-    except Exception as error:
+def _read_child(child: workflow.ChildWorkflowHandle) -> None:
+    """Read a completed child's failure while its parent run is still open."""
+    if not child.cancelled() and (error := child.exception()) is not None:
         workflow.logger.warning("housekeeping child %s failed: %s", child.id, error)
 
 
@@ -67,9 +63,11 @@ async def _start_row(request: ReconcileInput, row: ReconcileRow) -> int:
         )
     except WorkflowAlreadyStartedError:
         return 0
-    reader = asyncio.create_task(_read_child(child))
-    _READERS.add(reader)
-    reader.add_done_callback(_READERS.discard)
+    # Post-continue-as-new failures do not reach the closed parent (Temporal docs);
+    # test_a_child_fails_after_its_parent_continues checks that boundary.
+    # SDK 1.31 eviction cancels tracked tasks and suppresses deletion errors, so
+    # preventing this SDK error needs no reader handoff or blocking rollover wait.
+    child.add_done_callback(_read_child)
     return 1
 
 
