@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parseHTML } from "linkedom";
-import { analysisLayout, ROW_UNMEASURED } from "../src/lib/public-benchmark/analysis.ts";
+import { analysisLayout, barOption, ROW_UNMEASURED, tokens } from "../src/lib/public-benchmark/analysis.ts";
+import { costText } from "../src/lib/public-benchmark/leaderboard.ts";
 import { mountPage } from "../src/lib/public-benchmark/render.ts";
 
 /** Every resize watch made, so a test can report a resize to all of them. */
@@ -322,7 +323,7 @@ test("Score against cost puts one named point per model group at its cost and me
   const first = series.data.find(/** Whether *point* is model-6's. */ point => point.model === "model-6");
   assert.deepEqual(first.value, [10, 0.5]);
   assert.equal(series.label.show, true);
-  assert.deepEqual(series.label.formatter({ data: first }).split("\n"), ["{name|model-6}", "{meta|codex / 1.0.0 · high}"], "named as the tile names its bars");
+  assert.equal(series.label.formatter({ data: first }), "{name|model-6}", "one line, the model alone, since no other group shares it");
   assert.equal(typeof series.labelLayout, "function", "each name is placed beside its dot, clear of the others");
   assert.equal(option.xAxis.type, "value");
   assert.equal(option.xAxis.min, 0);
@@ -451,10 +452,187 @@ test("Per round lays its bars out with the tile's own sizing, in its stacked for
   // Measured at 1440px on 2026-11-15: held to the ring row's 64px slot, the bars filled 55% of the tile and left the rest empty.
   /** The layout fields this test checks. */
   const sizes = ({ stacked, slot, bar, left, barsWidth, frameWidth, plot }) => ({ stacked, slot, bar, left, barsWidth, frameWidth, plot });
-  assert.deepEqual(sizes(analysisLayout(1254, 11, false, 0, true)),
+  assert.deepEqual(sizes(analysisLayout(1254, 11, { alone: true })),
     { stacked: true, slot: 96, bar: 72, left: 8, barsWidth: 1072, frameWidth: 1072, plot: 240 });
   assert.ok(analysisLayout(1254, 11).slot <= 64, "a row beside the ring keeps the ring row's slot");
-  const mid = analysisLayout(880, 11, false, 0, true);
+  const mid = analysisLayout(880, 11, { alone: true });
   assert.ok(mid.slot > 64 && mid.barsWidth <= 880 && mid.barsWidth > 880 - 11, "short of the widest bar, the slots grow until the bars fill the tile");
-  assert.equal(analysisLayout(316, 11, false, 0, true).slot, analysisLayout(316, 11).slot, "at a phone's width it is the tile's own stacked row");
+  assert.equal(analysisLayout(316, 11, { alone: true }).slot, analysisLayout(316, 11).slot, "at a phone's width it is the tile's own stacked row");
+});
+
+test("the bar builder takes its motion, value text and axis by name, so a caller cannot swap them", /** Fails if `barOption` goes back to positional flags. */ () => {
+  const { document } = page();
+  const t = tokens(document.body);
+  const option = barOption([], t, { bar: 30, left: 8, names: 40 }, { animate: false, print: String, axis: { min: 0 } });
+  assert.equal(option.animation, false);
+  assert.equal(option.yAxis.min, 0);
+});
+
+test("the rich-text span helper stays inside the Analysis module, its one user", /** Fails if `span` is exported with no module importing it. */ async () => {
+  assert.equal("span" in await import("../src/lib/public-benchmark/analysis.ts"), false);
+});
+
+test("See more's module reads the row shape and cost text from a leaf module, never back from the page renderer", /** Fails if the lazy chunk imports `render.ts`, closing a loop through the page. */ () => {
+  const source = readFileSync(new URL("../src/lib/public-benchmark/analysis-more.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /from "\.\/render\.ts"/);
+});
+
+test("a cost under a hundredth of a cent keeps two figures, so a nonzero cost never reads as $0.0000", /** Fails if a tiny per-round cost rounds to zero in the hover card or table. */ () => {
+  assert.equal(costText(0.0000123), "$0.000012");
+  assert.deepEqual([12.345, 0.0042, 0].map(costText), ["$12.35", "$0.0042", "$0.0000"], "larger costs print as before");
+});
+
+test("a dot's name is one line, its model, gaining the harness only where another group on the chart has the same model", /** Fails if the names go back to two lines or two claude-opus-5-5 groups read alike. */ async () => {
+  const content = analysisContent();
+  Object.assign(content.models[0], { model: "claude-opus-5-5", harness: "claude-code / 2.1.0" });
+  Object.assign(content.models[1], { model: "claude-opus-5-5", harness: "antigravity-cli / 1.4.12" });
+  const { root, charts } = await opened(listing(undefined, content));
+  const [series] = scatter(root, charts).last.series;
+  const names = series.data.map(/** *point*'s name. */ point => series.label.formatter({ data: point }));
+  assert.ok(names.every(/** Whether *name* is one line. */ name => !name.includes("\n")), names.join(" | "));
+  assert.ok(names.includes("{name|claude-opus-5-5} {meta|claude-code / 2.1.0}"));
+  assert.ok(names.includes("{name|claude-opus-5-5} {meta|antigravity-cli / 1.4.12}"));
+  assert.ok(names.includes("{name|model-4}"), "a model no other group has keeps its bare name");
+});
+
+test("two groups sharing model, harness and reasoning take the tile colour in leaderboard order, until the API publishes a group key", /** Fails if today's identity match changes without the group key that replaces it. */ async () => {
+  const parts = listing();
+  const board = parts.find(/** Whether *part* is the leaderboard. */ part => part.part === "leaderboard").content;
+  const original = board.rows.find(/** Whether *row* is model-3's. */ row => row.model === "model-3");
+  board.rows.push({ ...original, cost_per_round: 999 });
+  const { root, charts } = await opened(parts);
+  const tileColour = tileBars(root, charts).last.series[0].data.find(/** Whether *bar* is model-3's. */ bar => bar.model === "model-3").itemStyle.color;
+  const twins = perRound(root, charts).last.series[0].data.filter(/** Whether *bar* is a model-3 group. */ bar => bar.model === "model-3");
+  assert.equal(twins.find(/** The first row's bar. */ bar => bar.value === original.cost_per_round).itemStyle.color, tileColour);
+  assert.notEqual(twins.find(/** The copy's bar. */ bar => bar.value === 999).itemStyle.color, tileColour);
+});
+
+test("groups the tile lacks never share a colour with a group on the chart while the palette has one free", /** Fails if a board-only group wraps onto a shown tile group's colour with fewer than 17 groups drawn. */ async () => {
+  const content = analysisContent();
+  const extra = ["model-x0", "model-x1"].map(/** A twelfth-group copy named *model*. */ model => ({ ...content.models[0], model }));
+  content.models.push(...extra);
+  for (const pair of content.pairs) pair.means.push(...extra.map(/** A mean for the added group. */ () => ({ mean: 0.3, scored: pair.tasks })));
+  const parts = listing(undefined, content);
+  const board = parts.find(/** Whether *part* is the leaderboard. */ part => part.part === "leaderboard").content;
+  board.rows = board.rows.filter(/** Keep model-0 and five others. */ row => ["model-0", "model-1", "model-2", "model-3", "model-4", "model-5"].includes(row.model));
+  board.rows.push(...[0, 1, 2, 3, 4].map(/** Board-only group *n*. */ n => ({ ...board.rows[0], model: `zz-new-${n}`, cost_per_round: 50 + n })));
+  const { root, charts } = await opened(parts);
+  const colours = perRound(root, charts).last.series[0].data.map(/** *bar*'s colour. */ bar => bar.itemStyle.color);
+  assert.equal(colours.length, 11);
+  assert.equal(new Set(colours).size, 11, "eleven groups, eleven colours");
+});
+
+test("a model group with a cost but no mean score keeps its cost bar and has no dot", /** Fails if a missing mean reaches the scatter as a point. */ async () => {
+  const content = analysisContent();
+  const { root, charts } = await opened(listing(/** No mean for the first group. */ index => (index === 0 ? { mean_score: null } : {}), content));
+  const [noMean] = content.models.map(/** *model*'s name. */ model => model.model);
+  assert.ok(perRound(root, charts).last.series[0].data.some(/** Whether *bar* is the meanless group's. */ bar => bar.model === noMean));
+  assert.ok(!scatter(root, charts).last.series[0].data.some(/** Whether *point* is the meanless group's. */ point => point.model === noMean));
+});
+
+test("a measure no group has yet says so in one line in place of the bars", /** Fails if an empty measure draws an empty chart or loses its notice. */ async () => {
+  const { root } = await opened(listing(/** No cost on any group. */ () => ({ cost_per_round: null })));
+  const perRoundTile = tile(root, "Per round");
+  assert.equal(perRoundTile.querySelector(".noPairs").textContent, "No model has a cost per round yet.");
+  assert.equal(perRoundTile.querySelector(".barFrame").hidden, true);
+  measure(root, "Total tokens").click();
+  assert.equal(perRoundTile.querySelector(".noPairs"), null, "the tokens measure has values, so its bars return");
+  assert.equal(perRoundTile.querySelector(".barFrame").hidden, false);
+});
+
+test("See more that cannot draw shows both tables in place of its charts, the switch and a resize included", /** Fails if a draw error escapes a click or leaves sighted visitors blank charts and hidden figures. */ async () => {
+  const drawn = page();
+  drawn.view.setParts(listing(), true);
+  await settle();
+  drawn.charts.state.broken = true;
+  const mine = watches.length;
+  const error = console.error;
+  console.error = /** Keep the expected report quiet. */ () => {};
+  try {
+    moreButton(drawn.root).click();
+    await settle();
+    await settle();
+    const perRoundTile = tile(drawn.root, "Per round");
+    const costs = perRoundTile.querySelector("table[aria-label='Cost per round by model']");
+    assert.equal(costs.closest(".srOnly"), null, "the figures show as a table");
+    assert.equal(perRoundTile.querySelector(".barFrame").hidden, true);
+    assert.equal(tile(drawn.root, "Score against cost").querySelector("table").closest(".srOnly"), null);
+    assert.equal(tile(drawn.root, "Score against cost").querySelector(".scatterChart").hidden, true);
+    assert.doesNotThrow(() => measure(drawn.root, "Total tokens").click());
+    assert.ok(perRoundTile.querySelector("table[aria-label='Total tokens per round by model']"), "the switch still moves the table");
+    assert.doesNotThrow(() => resizeAll(mine), "See more's own resize watch reports instead of throwing");
+  } finally {
+    console.error = error;
+  }
+  drawn.charts.state.broken = false;
+  measure(drawn.root, "Cost").click();
+  assert.ok(tile(drawn.root, "Per round").querySelector("table").closest(".srOnly"), "a draw that works hides the table again");
+  assert.equal(tile(drawn.root, "Per round").querySelector(".barFrame").hidden, false);
+});
+
+test("See more opened again while its first load is failing loads again instead of closing", /** Fails if a visitor's latest opening is lost to the earlier load's failure. */ async () => {
+  const { root, view, more } = page({ failedLoads: 1 });
+  view.setParts(listing(), true);
+  await settle();
+  const button = moreButton(root);
+  button.click();
+  button.click();
+  button.click();
+  await settle();
+  await settle();
+  await settle();
+  assert.equal(more.loads, 2);
+  assert.equal(section(root).querySelector(".analysisMore").hidden, false);
+  assert.ok(tile(root, "Per round"), "the latest opening draws the tiles");
+});
+
+test("See more under a hidden section draws nothing, and draws the latest figures when the section returns", /** Fails if a live update draws into charts whose section is hidden. */ async () => {
+  const { root, view, charts } = await opened();
+  const chart = perRound(root, charts);
+  /** The page's parts without the analysis part, costs from *from* up. */
+  const withoutTile = from => listing(/** Costs from *from*. */ index => ({ cost_per_round: from + index })).filter(/** Drop the tile's part. */ part => part.part !== "analysis");
+  view.setParts(withoutTile(100), true);
+  await settle();
+  assert.equal(section(root).hidden, true);
+  const drawn = chart.options.length;
+  view.setParts(withoutTile(200), true);
+  await settle();
+  assert.equal(chart.options.length, drawn, "nothing is drawn under the hidden section");
+  view.setParts(listing(/** Costs from 300. */ index => ({ cost_per_round: 300 + index })), true);
+  await settle();
+  assert.deepEqual(values(chart.last.series[0].data).slice(0, 2), [300, 301]);
+});
+
+test("each name's connector line misses every other dot, every name and every other line", /** Fails if the placer's line checks regress, so a connector crosses a dot, a name or another connector. */ async () => {
+  const { root, charts } = await opened();
+  const chart = scatter(root, charts);
+  const [series] = chart.last.series;
+  const dots = series.data.map(/** *point*'s dot box. */ point => {
+    const [x, y] = chart.convertToPixel({ seriesIndex: 0 }, point.value);
+    return { x: x - 6, y: y - 6, width: 12, height: 12 };
+  });
+  const placed = dots.map(/** The name box and connector the placer gives dot *dataIndex*. */ (dot, dataIndex) => {
+    const at = series.labelLayout({ dataIndex, rect: dot, labelRect: { x: dot.x + 18, y: dot.y - 8, width: 50, height: 28 } });
+    const name = { x: at.x, y: at.y - 14, width: 50, height: 28 };
+    const [cx, cy] = [dot.x + 6, dot.y + 6];
+    const end = [name.x > cx ? name.x : name.x + name.width, Math.min(Math.max(cy, name.y), name.y + name.height)];
+    return { name, line: [[cx, cy], end] };
+  });
+  /** The points every px along *line*, ends left out. */
+  const along = ([[x1, y1], [x2, y2]]) => {
+    const steps = Math.max(2, Math.ceil(Math.hypot(x2 - x1, y2 - y1)));
+    return Array.from({ length: steps - 1 }, /** Point *n*. */ (_, n) => [x1 + ((x2 - x1) * (n + 1)) / steps, y1 + ((y2 - y1) * (n + 1)) / steps]);
+  };
+  /** Whether point *p* lies strictly inside *box*. */
+  const inside = ([x, y], box) => x > box.x && x < box.x + box.width && y > box.y && y < box.y + box.height;
+  /** Which side of line *l* point *p* is on. */
+  const side = ([[x1, y1], [x2, y2]], [x, y]) => Math.sign((x2 - x1) * (y - y1) - (y2 - y1) * (x - x1));
+  for (const [index, { line }] of placed.entries()) {
+    for (const [other, dot] of dots.entries()) if (other !== index) assert.ok(!along(line).some(/** Inside *dot*. */ p => inside(p, dot)), `line ${index} misses dot ${other}`);
+    for (const [other, { name }] of placed.entries()) if (other !== index) assert.ok(!along(line).some(/** Inside *name*. */ p => inside(p, name)), `line ${index} misses name ${other}`);
+    for (const { line: next } of placed.slice(index + 1)) {
+      const crossing = side(line, next[0]) * side(line, next[1]) < 0 && side(next, line[0]) * side(next, line[1]) < 0;
+      assert.ok(!crossing, `line ${index} misses line ${placed.findIndex(/** The other line. */ entry => entry.line === next)}`);
+    }
+  }
 });

@@ -47,3 +47,31 @@
   status: pass
   method: "Re-read the analysisLayout paragraph against analysisLayout and SLOT in analysis.ts, and the See more paragraph against scatterOption, namePlacer, crosses, meets and draw's legend branch in analysis-more.ts and the new tests in landing/tests/public-analysis-more.test.mjs. The rest of the note was not re-read."
   details: "Ring-less bars (alone) grow their slots up to 96px (SLOT.alone) to fill the width; the score axis runs a tenth past the lowest and highest score within 0 to 1, as the app's card; names sit beside their own dots clear of names, dots and leader lines, else the dots go unnamed and a list under the chart gives every group cheapest first."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/landing-analysis-see-more"
+  at: "2026-11-15T06:31:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read the See more paragraph (lines 490-512) against leaderboard.ts (costText), analysis.ts (slotsBeside, shortName, openMore with reopened, set's order of section.hidden and the rows block) and analysis-more.ts (draw's hidden check, paint, the table fallback, namePlacer), and the new tests in landing/tests/public-analysis-more.test.mjs. The rest of the note was not re-read."
+  details: "See more: board-only groups take the next unworn fill and wrap only after sixteen; twin identities match in leaderboard order until the API publishes a group key; one-line shortName names; costText moved to leaderboard.ts with two figures under a hundredth of a cent; hidden-section draws nothing; draw failure shows the tables; a reopen during a failing load loads again."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/landing-analysis-see-more"
+  at: "2026-11-15T06:34:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for landing, costText, slotsBeside, see more, analysis-more and per round, and read every landing match (lines 1296, 1307, 1336-1345) against this branch's analysis.ts barOption and SECOND_STEPS; they still hold. Rest not read."
+  details: "Named through its dependency on custom-benchmarks.md; its landing sentences say only that landing's barOption draws the same upright form and shares no code, which still holds."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat/landing-analysis-see-more"
+  at: "2026-11-15T06:34:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for landing, costText, slotsBeside, see more, analysis-more, per round and public-benchmark: no match. Rest not read."
+  details: "Named only through its dependency on custom-benchmarks.md; the builder note does not describe the public listing page's charts."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat/landing-analysis-see-more"
+  at: "2026-11-15T06:34:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for see more, analysis-more, per round, costText, slotsBeside, public-analysis and landing/src/lib/public-benchmark: no match; the landing matches (lines 20, 67, 233) are the deploy workflow, the landing/** path map and the se-landing Worker. Rest not read."
+  details: "Named only because landing files and tests map to it; none of its text describes the public Analysis charts."

@@ -2,7 +2,7 @@
 // ring, and each model's mean score on the picked pair as bars. Every value goes in as text or escaped markup.
 import { watchFrame } from "../data-table.ts";
 import { button, el, redraw } from "./dom.ts";
-import type { LeaderboardRow } from "./render.ts";
+import type { LeaderboardRow } from "./leaderboard.ts";
 
 interface AnalysisTerm { label: string; definition: string; }
 interface AnalysisMean { mean: number; scored: number; }
@@ -69,7 +69,8 @@ const STEP_ORDER = [0, 1, 3, 4, 2, 5, 6, 7];
 /** The sector hues under 3:1 against the tile, by place; a bar in one is outlined in its second step, which holds 3:1. */
 const FAINT_HUES = { light: [2, 3, 4], dark: [] as number[] };
 // The row's sizes are layout sizes that limit no data: bars past the frame scroll inside it, and the ring holds every slice.
-/** The narrowest and widest bar slot in px, the bar and the gap beside it; with no ring in the row, the widest is *alone*'s. */
+/** The narrowest and widest bar slot in px, the bar and the gap beside it; with no ring in the row, the widest is *alone*'s.
+ *  `alone`: measured at 1440px on 2026-11-15, 64px slots filled 55% of a ring-less tile and left 45% of it empty. */
 const SLOT = { min: 40, max: 64, alone: 96 } as const;
 /** The share of a slot its bar takes. */
 const BAR_SHARE = 0.75;
@@ -104,7 +105,7 @@ const DARK_INK_ABOVE = 0.2;
 
 /** The row at *width* px for *rows* bars with *longest* px names, or a *notice*: bars right of the ring and as tall as it;
  *  bars *alone* take the stacked form, their slots growing to the wider *alone* size to fill the width. */
-export function analysisLayout(width: number, rows: number, notice = false, longest = 0, alone = false) {
+export function analysisLayout(width: number, rows: number, { notice = false, longest = 0, alone = false } = {}) {
   const narrow = alone || width < 2 * RING.min + ROW_GAP;
   const room = narrow ? width : width - RING.min - ROW_GAP;
   const lean = (NAME_LEAN * Math.PI) / 180;
@@ -146,7 +147,7 @@ const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;"
 /** *text* safe inside a hover card's markup. */
 const esc = (text: string) => text.replace(/[&<>"']/g, ch => ESCAPES[ch]);
 /** *text* as an ECharts rich-text span in *style*: rich text has no escape, so a brace shows full-width and a line break as a space. */
-export const span = (style: string, text: string) =>
+const span = (style: string, text: string) =>
   `{${style}|${text.replaceAll("{", "\uFF5B").replaceAll("}", "\uFF5D").replaceAll("\n", " ")}}`;
 /** A model group as a bar: its value, its colour slot and its hover card's figures. */
 export interface BarRow { model: string; harness: string; reasoning: string; value: number; slot: number; figures: string; }
@@ -193,8 +194,10 @@ export const rowSlots = (rows: { model: string; harness: string; reasoning: stri
   .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : a.index - b.index))
   .map(({ index }, slot) => [index, slot]));
 
-/** Each of *rows*' colour slot: the one `rowSlots` gives the same identity in *tile*, so a group keeps its tile colour;
- *  a row the tile lacks, or a further copy of an identity, takes the next slot past the tile's, in `rowSlots` order. */
+/** The fills a slot can take before they start over, as `barFill` counts them: each sector hue, then its second step. */
+const FILLS = SECTOR_HUES.light.length + SECOND_STEPS.light.length;
+/** The colour slot of each of *rows*: the one `rowSlots` gives the same identity in *tile*, so a group keeps its tile colour; a row
+ *  the tile lacks, or a further copy of an identity, takes the next slot past the tile's whose fill no row here wears yet. */
 export function slotsBeside(tile: Parameters<typeof rowSlots>[0], rows: Parameters<typeof rowSlots>[0]): Map<number, number> {
   const tileSlots = rowSlots(tile);
   const taken = new Map<string, number[]>();
@@ -205,8 +208,20 @@ export function slotsBeside(tile: Parameters<typeof rowSlots>[0], rows: Paramete
   const order: number[] = [];
   for (const [index, slot] of rowSlots(rows)) order[slot] = index;
   const slots = new Map<number, number>();
+  for (const index of order) {
+    const slot = taken.get(rowKey(rows[index]))?.shift();
+    if (slot !== undefined) slots.set(index, slot);
+  }
+  const worn = new Set([...slots.values()].map(/** *slot*'s fill. */ slot => slot % FILLS));
   let next = tile.length;
-  for (const index of order) slots.set(index, taken.get(rowKey(rows[index]))?.shift() ?? next++);
+  for (const index of order.filter(/** Whether row *index* has no tile slot. */ index => !slots.has(index))) {
+    // Once every fill is worn, as at a seventeenth group, the slots start over as the tile's own seventeenth row does.
+    const free = Array.from({ length: FILLS }, /** The slot *step* past `next`. */ (_, step) => next + step)
+      .find(/** Whether *slot*'s fill is unworn. */ slot => !worn.has(slot % FILLS)) ?? next;
+    slots.set(index, free);
+    worn.add(free % FILLS);
+    next = free + 1;
+  }
   return slots;
 }
 
@@ -322,15 +337,23 @@ export const nameRich = (t: Tokens, align: string) => ({
 /** A model group's name as its two rich-text lines. */
 export const groupName = (row: { model: string; harness: string; reasoning: string }) =>
   [span("name", row.model), span("meta", `${row.harness} · ${row.reasoning}`)].join("\n");
+/** *row*'s name as one rich-text line: its model, then its harness where another of *rows* shares the model, then its
+ *  reasoning where another shares both. */
+export function shortName(row: { model: string; harness: string; reasoning: string }, rows: typeof row[]): string {
+  const models = rows.filter(/** Whether *other* has this model. */ other => other.model === row.model);
+  const harnesses = models.filter(/** Whether *other* has this harness too. */ other => other.harness === row.harness);
+  const extra = models.length < 2 ? [] : harnesses.length < 2 ? [row.harness] : [row.harness, row.reasoning];
+  return [span("name", row.model), ...(extra.length ? [span("meta", extra.join(" · "))] : [])].join(" ");
+}
 
 /** The bars, upright in *rows*' order from the left: each in its slot's own fill, its value printed by *print* above it
  *  (below a negative one) and its model, harness and reasoning leaning up beneath, ending under it, on a value axis set by *axis*. */
-export function barOption(rows: BarRow[], t: Tokens, size: { bar: number; left: number; names: number }, animate: boolean,
-  print: (value: number) => string, axis: { min?: number; max?: number; interval?: number }) {
+export function barOption(rows: BarRow[], t: Tokens, size: { bar: number; left: number; names: number },
+  { animate, print, axis }: { animate: boolean; print: (value: number) => string; axis: { min?: number; max?: number; interval?: number } }) {
   const { bar, left, names } = size;
   return {
     animation: animate,
-    // The names get their own measured band, so the means band, plot and names fill the box `analysisLayout` sized.
+    // The names get their own measured band, so the value-label band, plot and names fill the box `analysisLayout` sized.
     grid: { left, right: BAR_SIDE, top: BAR_TOP, bottom: names, containLabel: false },
     xAxis: {
       type: "category", data: rows.map((_, index) => String(index)), axisTick: { show: false }, axisLine: { onZero: false, lineStyle: { color: t.rule } },
@@ -371,7 +394,9 @@ function meanOption(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens, siz
   // A 0 to 1 score keeps its axis from 0 to 1 with a gridline every 0.25. Any other score leaves both ends to the
   // chart, whose axis still holds 0, so a negative bar stays on the plot.
   const bounded = rows.every(/** Whether *row*'s mean lies from 0 to 1. */ row => row.value >= 0 && row.value <= 1);
-  return barOption(rows, t, size, animate, /** *value* to two places. */ value => value.toFixed(2), bounded ? { min: 0, max: 1, interval: 0.25 } : {});
+  return barOption(rows, t, size, {
+    animate, print: /** *value* to two places. */ value => value.toFixed(2), axis: bounded ? { min: 0, max: 1, interval: 0.25 } : {},
+  });
 }
 
 
@@ -384,6 +409,7 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
   let shownBoard: string | null = null;
   let more: MoreView | null = null;
   let opening = false;
+  let reopened = false;
   let charts: { pie: Chart; bar: Chart } | null = null;
   let asked = false;
   let loaded = false;
@@ -438,35 +464,30 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
     const open = Boolean(moreHost.hidden);
     showMore(open);
     if (open && !more) void openMore();
-    else if (open) drawMore(/** Redraw the open charts. */ () => more?.redraw());
-  }
-
-  /** Run *draw* on See more's charts, reporting a failure rather than letting it stop the caller. */
-  function drawMore(draw: () => void): void {
-    try {
-      draw();
-    } catch (error) {
-      console.error("The Analysis section cannot draw its further charts", error);
-    }
+    else if (open) more?.redraw();
   }
 
   /** Load See more's module and the chart module, then draw its charts from the held rows; a failed load closes See more
-   *  and is asked for again on the next opening, while charts that fail to draw are kept for the next. */
+   *  and loads again on the next opening, or as it fails if the visitor reopened See more during the load. */
   async function openMore(): Promise<void> {
-    if (opening) return;
+    if (opening) {
+      reopened = true;
+      return;
+    }
     opening = true;
+    reopened = false;
     try {
       const [module, echarts] = await Promise.all([loadMore(), loadCharts()]);
       more = module.mountMore(doc, moreHost, echarts);
     } catch (error) {
       console.error("The Analysis section cannot open its further charts", error);
       moreHost.replaceChildren();
-      showMore(false);
-      return;
     } finally {
       opening = false;
     }
-    drawMore(/** Give the new charts the board and the tile's groups. */ () => more!.set(board, data?.models ?? []));
+    if (more) return more.set(board, data?.models ?? []);
+    if (reopened && !moreHost.hidden) return openMore();
+    showMore(false);
   }
 
   /** The domains as a table: the ring's text for a screen reader, and shown in its place when the charts fail. */
@@ -545,7 +566,7 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
   function place(analysis: PublicAnalysis, pair: AnalysisPair | undefined) {
     const rows = pair ? scores(analysis, pair) : [];
     const longest = rows.length ? longestName(rows, tokens(section).font, pen) : 0;
-    const layout = analysisLayout(row.clientWidth || ROW_UNMEASURED, rows.length, noPairs.childElementCount > 0, longest);
+    const layout = analysisLayout(row.clientWidth || ROW_UNMEASURED, rows.length, { notice: noPairs.childElementCount > 0, longest });
     // Failed charts leave only the tables, which take the row's whole width.
     row.style.gridTemplateColumns = layout.stacked || failed ? "minmax(0, 1fr)" : `minmax(0, 1fr) ${layout.frameWidth}px`;
     pieFrame.style.width = `${layout.ring}px`;
@@ -629,7 +650,7 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
   // The tile's redraw needs no catch or disconnect: `render` returns at once while no drawable part is held,
   // and the page mounts once per document. See more draws first, so a throw from the tile cannot leave it unthemed.
   new doc.defaultView!.MutationObserver(/** Redraw See more, then the tile, in the new theme. */ () => {
-    drawMore(/** Redraw the open charts. */ () => more?.redraw());
+    more?.redraw();
     render();
   })
     .observe(doc.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
@@ -638,15 +659,7 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
     section,
     /** Take the listing's `analysis` part, or none, and its leaderboard *rows* for See more; a part the section cannot
      *  draw hides it and leaves the rest of the page drawn. */
-    // Review note: no rows means no leaderboard, which is what the page's one caller passes then (`rows ?? []`).
-    set(part: PublicAnalysis | null, rows: LeaderboardRow[] = []): void {
-      // See more redraws in place only when its rows' or the tile's groups' text changes, as the tile does for its part.
-      const rowsText = JSON.stringify([rows, part?.models ?? []]);
-      if (rowsText !== shownBoard) {
-        shownBoard = rowsText;
-        board = rows;
-        drawMore(/** Give the open charts the new board and the tile's groups. */ () => more?.set(board, part?.models ?? []));
-      }
+    set(part: PublicAnalysis | null, rows: LeaderboardRow[]): void {
       // Zero may hand over a fresh copy of an unchanged part, so its text, not its identity, tells whether to
       // redraw and ask again; the part is a few KB.
       const text = JSON.stringify(part);
@@ -663,9 +676,16 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
         // A part that goes keeps the charts and their resize watch rather than disposing them: `fit` and `render` return
         // at once while no part is held, a part that returns redraws into the same charts with `setOption`, and the
         // page mounts once per document, so the two charts and one observer never multiply.
-        // Review note: See more hides with the section, as it opens under the tile; with no tile there is nothing to open.
         section.hidden = !data;
         if (data) askCharts();
+      }
+      // See more redraws in place only when its rows' or the tile's groups' text changes, as the tile does for its part;
+      // it runs after the section's visibility is set, so a hidden section's charts draw nothing.
+      const rowsText = JSON.stringify([rows, part?.models ?? []]);
+      if (rowsText !== shownBoard) {
+        shownBoard = rowsText;
+        board = rows;
+        more?.set(board, part?.models ?? []);
       }
     },
   };

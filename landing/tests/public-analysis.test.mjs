@@ -529,7 +529,7 @@ test("the row's sizing at the page's widths: 20 rows fit a 1440px page with no s
 
 test("the row's sizing with no bars: a notice takes the room the bars would have had, and with no notice the ring stands alone", () => {
   /** The parts of a layout the empty states change. */
-  const seen = (width, notice) => { const { stacked, ring, frameWidth } = analysisLayout(width, 0, notice); return { stacked, ring, frameWidth }; };
+  const seen = (width, notice) => { const { stacked, ring, frameWidth } = analysisLayout(width, 0, { notice }); return { stacked, ring, frameWidth }; };
   assert.deepEqual(seen(ROW[1440], true), { stacked: false, ring: 300, frameWidth: 914 });
   assert.deepEqual(seen(ROW[1440], false), { stacked: true, ring: 460, frameWidth: 0 });
   assert.deepEqual(seen(ROW[390], true), { stacked: true, ring: 316, frameWidth: 316 });
@@ -574,7 +574,7 @@ test("the tile lays its row out from the row's width: bars frame against the rig
     Object.defineProperty(row, "clientWidth", { value: ROW[1440], configurable: true });
     for (const callback of observers) callback([]);
     const names = longestOf(chartOf(charts, "bar").last.series[0].data);
-    const wide = analysisLayout(ROW[1440], rows, false, names);
+    const wide = analysisLayout(ROW[1440], rows, { longest: names });
     assert.equal(row.style.gridTemplateColumns, `minmax(0, 1fr) ${wide.frameWidth}px`);
     assert.equal(ring.style.width, `${wide.ring}px`);
     assert.equal(box.style.width, `${wide.barsWidth}px`);
@@ -584,7 +584,7 @@ test("the tile lays its row out from the row's width: bars frame against the rig
     Object.defineProperty(row, "clientWidth", { value: ROW[390], configurable: true });
     Object.defineProperty(frame, "clientWidth", { value: ROW[390], configurable: true });
     for (const callback of observers) callback([]);
-    const phone = analysisLayout(ROW[390], rows, false, names);
+    const phone = analysisLayout(ROW[390], rows, { longest: names });
     assert.equal(row.style.gridTemplateColumns, "minmax(0, 1fr)");
     assert.equal(ring.style.width, `${phone.ring}px`);
     assert.equal(box.style.width, `${phone.barsWidth}px`);
@@ -598,7 +598,7 @@ test("the tile lays its row out from the row's width: bars frame against the rig
 
 test("the row's heights: the bars column is the ring's height, its plot never under 240px, and a shorter ring centred against it", () => {
   /** The heights of a layout at *width* with *rows* bars whose longest name line runs 153px, as the live part's does. */
-  const seen = (width, rows) => { const { ring, height, plot, ringTop } = analysisLayout(width, rows, false, 153); return { ring, height, plot, ringTop }; };
+  const seen = (width, rows) => { const { ring, height, plot, ringTop } = analysisLayout(width, rows, { longest: 153 }); return { ring, height, plot, ringTop }; };
   assert.deepEqual(seen(ROW[1440], 11), { ring: 460, height: 460, plot: 275, ringTop: 0 });
   assert.deepEqual(seen(ROW[1440], 20), { ring: 302, height: 425, plot: 240, ringTop: 61 });
   assert.deepEqual(seen(ROW[1440], 30), { ring: 300, height: 425, plot: 240, ringTop: 62 });
@@ -615,7 +615,7 @@ test("a leaning name: its band is cos(20°) of the longest name, and the bars bl
   for (const [page, width] of Object.entries(ROW)) {
     for (const rows of [1, 5, 11, 13, 20, 30]) {
       const at = `${page}px, ${rows} rows`;
-      const layout = analysisLayout(width, rows, false, longest);
+      const layout = analysisLayout(width, rows, { longest });
       assert.equal(layout.names, 10 + Math.ceil(longest * Math.cos(LEAN) + 13 * Math.sin(LEAN)), at);
       assert.ok(layout.slot >= 40 && layout.slot <= 64, `${at}: slot ${layout.slot}`);
       assert.ok(layout.left >= 8, at);
@@ -629,7 +629,7 @@ test("a leaning name: its band is cos(20°) of the longest name, and the bars bl
   }
   /** The parts of a leaning layout a reader sees. */
   const seen = (width, rows) => {
-    const { stacked, ring, slot, left, barsWidth, frameWidth, names, height, plot, ringTop } = analysisLayout(width, rows, false, longest);
+    const { stacked, ring, slot, left, barsWidth, frameWidth, names, height, plot, ringTop } = analysisLayout(width, rows, { longest });
     return { stacked, ring, slot, left, barsWidth, frameWidth, names, height, plot, ringTop };
   };
   assert.deepEqual(seen(ROW[1440], 11), { stacked: false, ring: 460, slot: 64, left: 33, barsWidth: 745, frameWidth: 745, names: 159, height: 460, plot: 275, ringTop: 0 });
@@ -646,7 +646,7 @@ test("the tile sizes the bars box, its plot and the ring's offset from the row's
   const ring = section(root).querySelector(".pieFrame");
   const box = parseFloat(section(root).querySelector(".barChart").style.height);
   const { grid, series } = chartOf(charts, "bar").last;
-  const layout = analysisLayout(1254, series[0].data.length, false, longestOf(series[0].data));
+  const layout = analysisLayout(1254, series[0].data.length, { longest: longestOf(series[0].data) });
   assert.equal(grid.containLabel, false);
   assert.equal(grid.top, 26);
   assert.deepEqual([grid.left, grid.bottom], [layout.left, layout.names]);

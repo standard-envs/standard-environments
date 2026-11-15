@@ -4,18 +4,19 @@ import { ScatterChart } from "echarts/charts";
 import { use } from "echarts/core";
 import { watchFrame } from "../data-table.ts";
 import {
-  analysisLayout, barFill, barOption, card, groupName, longestName, modelTable, namePen, nameRich, ROW_UNMEASURED, slotsBeside,
+  analysisLayout, barFill, barOption, card, longestName, modelTable, namePen, nameRich, ROW_UNMEASURED, shortName, slotsBeside,
   stillMotion, tipFrame, tokens, type BarRow, type ChartModule, type MoreView, type PublicAnalysis, type Tokens,
 } from "./analysis.ts";
 import { button, el, redraw } from "./dom.ts";
-import { costText, type LeaderboardRow } from "./render.ts";
+import { costText, type LeaderboardRow } from "./leaderboard.ts";
 
 // The tile's chart chunk registers bars and pies only; the scatter joins the same ECharts core here, so it loads with See more.
 use([ScatterChart]);
 
+// Three figures: measured at 390px on 2026-11-15, "$229.25" outran the tile's 40px least slot into its neighbour's value.
 /** A cost in three figures, short enough to sit over a bar in the tile's least slot or under a scatter tick. */
 const shortCost = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumSignificantDigits: 3 });
-/** A token count in three figures, for the same slot. */
+/** A token count in three figures, for the same 40px slot; the exact count stays in the hover card and table. */
 const shortCount = new Intl.NumberFormat("en-US", { notation: "compact", maximumSignificantDigits: 3 });
 
 /** The Per round switch's measures, Cost first: each a leaderboard field, its button, its words, how a bar prints it and how
@@ -33,7 +34,7 @@ const MEASURES = [
 ] as const;
 type Measure = (typeof MEASURES)[number];
 
-/** The scatter's least height in px, and the px each point's two-line name needs, so one column of names still fits. */
+/** The scatter's least height in px, and the px each point's name and its step up or down need, so a column of names fits. */
 const SCATTER = { min: 360, perName: 32, frame: 64 } as const;
 /** The px at the bottom of the canvas the cost ticks take; no name is placed there. */
 const TICK_BAND = 28;
@@ -146,7 +147,7 @@ function scatterOption(points: Point[], t: Tokens, width: number, height: number
       type: "scatter", id: "points", symbolSize: DOT, itemStyle: { borderColor: t.raised, borderWidth: 2 },
       label: {
         show: !!names, position: "right", distance: 6, lineHeight: 14, rich: nameRich(t, "left"),
-        formatter: /** The name beside dot *point*. */ (point: { data: Point }) => groupName(point.data),
+        formatter: /** The name beside dot *point*. */ (point: { data: Point }) => shortName(point.data, points),
       },
       ...(names ? { labelLayout: namePlacer(width, height - TICK_BAND, dots, names.missed) } : {}), labelLine: { show: !!names, lineStyle: { color: t.rule } },
       data: points,
@@ -202,15 +203,15 @@ export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule)
     }])).sort(/** Cheapest first. */ (a, b) => a.value[0] - b.value[0]);
   }
 
-  /** Draw both tiles from the held rows: the switch, the bars laid out as the tile lays out its own, the scatter and the tables. */
+  /** Draw both tiles from the held rows: the switch, the tables, then the charts; charts that fail to draw leave the
+   *  tables showing in their place, and the next draw tries them again. */
   function draw(): void {
-    // A closed host has no size to draw into; opening it again calls `redraw`.
-    if (host.hidden) return;
+    // A host that is closed, or under a hidden section, has no size to draw into; showing it again fires a resize.
+    if (host.closest("[hidden]")) return;
     const t = tokens(host);
     // Opening fires `redraw` and a resize, and drawing resizes the host again; an unchanged scene is drawn only once.
     const scene = JSON.stringify([host.clientWidth, measure.field, t, rows, tile]);
     if (scene === drawn) return;
-    const animate = !stillMotion(doc);
     redraw(switches, ...MEASURES.map(/** The switch's chip for *each* measure, pressed when it is shown. */ each => {
       const chip = button(doc, "pairChip", each.button, /** Show *each* and redraw. */ () => { measure = each; draw(); });
       chip.setAttribute("aria-pressed", String(each === measure));
@@ -220,8 +221,30 @@ export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule)
     const bars = barRows();
     // A measure no group has yet says so in one line, as the tile does for a pair no model has a score on.
     noBars.replaceChildren(...(bars.length ? [] : [el(doc, "p", "noPairs", `No model has a ${measure.words.toLowerCase()} yet.`)]));
-    barFrame.hidden = !bars.length;
-    const layout = analysisLayout(column.clientWidth || ROW_UNMEASURED, bars.length, false, longestName(bars, t.font, pen), true);
+    barTable.replaceChildren(modelTable(doc, `${measure.words} by model`, ["Model", measure.words],
+      bars.map(/** *bar* with its exact value as its cell. */ bar => ({ ...bar, cells: [measure.exact(bar.value)] }))));
+    const dots = points(t);
+    pointTable.replaceChildren(modelTable(doc, "Mean score and cost per round by model", ["Model", "Mean score", "Cost per round"],
+      dots.map(/** *dot* with its mean score and cost as cells. */ dot => ({ ...dot, cells: [dot.value[1].toFixed(2), costText(dot.value[0])] }))));
+    let failed = false;
+    try {
+      paint(t, bars, dots);
+      drawn = scene;
+    } catch (error) {
+      console.error("The Analysis section cannot draw its further charts", error);
+      failed = true;
+    }
+    // As on the tile, charts that cannot draw are hidden and the screen-reader tables show in their place.
+    barFrame.hidden = failed || !bars.length;
+    pointBox.hidden = failed;
+    if (failed) legend.hidden = true;
+    for (const table of [barTable, pointTable]) table.className = failed ? "scoreTable" : "srOnly";
+  }
+
+  /** Draw *bars* and *dots* in tokens *t*: the bars laid out as the tile lays out its own, then the named scatter. */
+  function paint(t: Tokens, bars: BarRow[], dots: Point[]): void {
+    const animate = !stillMotion(doc);
+    const layout = analysisLayout(column.clientWidth || ROW_UNMEASURED, bars.length, { longest: longestName(bars, t.font, pen), alone: true });
     barBox.style.width = `${layout.barsWidth}px`;
     barBox.style.height = `${layout.height}px`;
     // A frame that scrolls takes keyboard focus so its arrows scroll it, and a focus stop needs a name.
@@ -232,16 +255,11 @@ export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule)
     } else {
       for (const name of ["tabindex", "role", "aria-label"]) barFrame.removeAttribute(name);
     }
-    barTable.replaceChildren(modelTable(doc, `${measure.words} by model`, ["Model", measure.words],
-      bars.map(/** *bar* with its exact value as its cell. */ bar => ({ ...bar, cells: [measure.exact(bar.value)] }))));
     barChart.resize();
-    barChart.setOption(barOption(bars, t, layout, animate, measure.print, { min: 0 }), true);
+    barChart.setOption(barOption(bars, t, layout, { animate, print: measure.print, axis: { min: 0 } }), true);
 
-    const dots = points(t);
     const height = Math.max(SCATTER.min, dots.length * SCATTER.perName + SCATTER.frame);
     pointBox.style.height = `${height}px`;
-    pointTable.replaceChildren(modelTable(doc, "Mean score and cost per round by model", ["Model", "Mean score", "Cost per round"],
-      dots.map(/** *dot* with its mean score and cost as cells. */ dot => ({ ...dot, cells: [dot.value[1].toFixed(2), costText(dot.value[0])] }))));
     pointChart.resize();
     /** Each dot's box on the canvas, read while ECharts places the names, after it has laid out the axes. */
     const dotBoxes = () => dots.map(/** *dot*'s centre on the canvas. */ dot => pointChart.convertToPixel({ seriesIndex: 0 }, dot.value))
@@ -259,11 +277,10 @@ export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule)
       return el(doc, "li", "", swatch, el(doc, "span", "pointName", dot.model, el(doc, "span", "", `${dot.harness} · ${dot.reasoning}`)),
         el(doc, "span", "pointFigures", dot.figures));
     }) : []));
-    drawn = scene;
   }
 
   // Both boxes get a size before their charts start, so ECharts never starts on a zero-height box.
-  barBox.style.height = `${analysisLayout(ROW_UNMEASURED, 0, false, 0, true).height}px`;
+  barBox.style.height = `${analysisLayout(ROW_UNMEASURED, 0, { alone: true }).height}px`;
   pointBox.style.height = `${SCATTER.min}px`;
   const barChart = charts.init(barBox);
   let pointChart: ReturnType<ChartModule["init"]>;

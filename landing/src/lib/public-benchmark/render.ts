@@ -4,6 +4,7 @@
 import { fitFrame, markEdges, watchFrame } from "../data-table.ts";
 import { loadECharts, loadMoreCharts, mountAnalysis, type ChartLoader, type MoreLoader, type PublicAnalysis } from "./analysis.ts";
 import { button, el, redraw } from "./dom.ts";
+import { costText, type LeaderboardRow } from "./leaderboard.ts";
 
 const DASH = "—";
 const NOT_RECORDED = "Not recorded";
@@ -34,15 +35,7 @@ const BOARD_ROWS = 5;
 const compactTokens = new Intl.NumberFormat("en-US", { notation: "compact", maximumSignificantDigits: 4 });
 /** A token count as the leaderboard prints it, compact. */
 export const tokensText = (tokens: number) => compactTokens.format(Math.round(tokens));
-/** A cost in dollars as the leaderboard prints it: cents, or four places under a cent. */
-export const costText = (cost: number) => `$${cost.toFixed(cost >= 0.01 ? 2 : 4)}`;
 
-export interface LeaderboardRow {
-  rank: number | null; model: string; harness: string; reasoning: string; mean_score: number | null;
-  rounds: number; covered_tasks: number; task_count: number; tokens_per_round: number | null;
-  completion_seconds_per_round: number | null; cost_per_round: number | null; cost_estimated: boolean;
-  pass_at_1: number | null; unfinished: boolean;
-}
 export interface Leaderboard { name: string; task_count: number; rows: LeaderboardRow[]; orders: Record<string, number[]>; }
 export interface PublicTask {
   ordinal: number; org: string; name: string; version: number; title: string; benchmark: string | null;
