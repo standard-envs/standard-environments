@@ -395,7 +395,7 @@ def _groups(reads: Sequence[RunRead], totals: TaskRunTotals) -> list[_RunGroup]:
         total = None
         if _one_configuration(first):
             digest = first.evaluation_configurations[0].digest
-            total = by_digest.get((first.task_id, digest))
+            total = by_digest.get((first.task_id, digest))  # type: ignore[arg-type]
         rows.append(_RunGroup(members, total))
     return rows
 
