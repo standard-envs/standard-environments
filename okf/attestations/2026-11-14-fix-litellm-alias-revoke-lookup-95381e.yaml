@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: Searched each body for revoke, key/delete, key alias, ge-job and ge-se; the hits (ADR-0007's 'the worker revokes', the relay's immediately revoked judge key, agent-roster's credential revocation) do not describe alias deletion. Nothing else was read."
   details: "Dependency-only: litellm_proxy.py changed revoke_virtual_key_alias to list keys by alias before deleting them; no other method changed."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/litellm-alias-revoke-lookup"
+  at: "2026-11-15T00:39:53Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against LiteLlmProxyClient._key_tokens at this branch's head; a read-only GET on ge-litellm-poc for a live ge-se- alias with return_full_object=true returned keys carrying key_alias and a 64-hex token with total_pages 1. test_a_key_under_a_longer_alias_is_never_deleted fails on 4243a72bbb and passes here. The rest of the note was not re-read."
+  details: "Review fixes (2026-11-14): the alias-revoke paragraph now says the lookup asks for full objects with substring_matching=false, keeps only keys whose key_alias equals the alias, and fails on a page with no key list or no total_pages."

@@ -696,6 +696,10 @@ class LiteLlmProxyClient:
     async def revoke_virtual_key_alias(self, alias: str) -> None:
         """Delete every key under `alias`, found by /key/list first. LiteLLM logs
         a delete that finds no key as two ERROR tracebacks, so none is sent then."""
+        # Review note: list-then-delete adds no race a single delete closed; a key
+        # minted after either call outlives both. grant_se_key re-checks after its
+        # mint, and a job mints only after this returns. A fresh job pays one GET;
+        # a failing delete already failed prepare, so the lookup adds no new refusal.
         tokens = await self._key_tokens(alias)
         if tokens:
             await self._request(
@@ -708,19 +712,29 @@ class LiteLlmProxyClient:
         tokens: list[str] = []
         page = 1
         while True:
-            query = f"key_alias={quote(alias, safe='')}&size=100&page={page}"
+            query = (
+                f"key_alias={quote(alias, safe='')}&size=100&page={page}"
+                "&return_full_object=true&substring_matching=false"
+            )
             response = await self._request("GET", f"/key/list?{query}")
             data = self._json_object(response, endpoint="/key/list")
-            keys = data.get("keys")
-            if not isinstance(keys, list) or not all(
-                self._nonempty_string(key) for key in keys
-            ):
+            keys, pages = data.get("keys"), data.get("total_pages")
+            if not isinstance(keys, list) or not isinstance(pages, int):
                 raise LiteLlmProxyContractError(
                     "LiteLLM /key/list returned no key list"
                 )
-            tokens.extend(keys)
-            pages = data.get("total_pages")
-            if not isinstance(pages, int) or page >= pages:
+            for key in keys:
+                token = self._nonempty_string(
+                    key.get("token") if isinstance(key, Mapping) else None
+                )
+                if token is None:
+                    raise LiteLlmProxyContractError(
+                        "LiteLLM /key/list returned no key list"
+                    )
+                # A gateway that matched the alias loosely must not widen the delete.
+                if key.get("key_alias") == alias:
+                    tokens.append(token)
+            if page >= pages:
                 return tokens
             page += 1
 

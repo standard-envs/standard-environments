@@ -12,6 +12,7 @@ from uuid import UUID
 import httpx
 import pytest
 import yaml
+from litellm_gateway_replies import key_list, missing_key
 from pydantic import SecretStr
 
 from ge_core.adapters.litellm_proxy import (
@@ -443,33 +444,15 @@ ALIAS = f"ge-job-{JOB_ID}"
 OLD_KEY_HASH = hashlib.sha256(b"sk-left-by-a-dead-worker").hexdigest()
 
 
-def _key_list(*hashes: str, page: int = 1, pages: int | None = None) -> httpx.Response:
-    """A /key/list answer in the shape the pinned LiteLLM 1.100.4 gateway returns."""
-    total_pages = pages if pages is not None else (1 if hashes else 0)
-    return httpx.Response(
-        200,
-        json={
-            "keys": list(hashes),
-            "total_count": len(hashes),
-            "current_page": page,
-            "total_pages": total_pages,
-        },
-    )
-
-
-def _missing_key_response() -> httpx.Response:
-    """LiteLLM's /key/delete answer when none of the named keys exists."""
-    return httpx.Response(
-        404,
-        json={
-            "error": {
-                "message": "{'error': 'No keys found'}",
-                "type": "internal_server_error",
-                "param": "None",
-                "code": "404",
-            }
-        },
-    )
+def _lookup(page: int) -> dict[str, str]:
+    """The query revoke_virtual_key_alias sends for one /key/list page of ALIAS."""
+    return {
+        "key_alias": ALIAS,
+        "size": "100",
+        "page": str(page),
+        "return_full_object": "true",
+        "substring_matching": "false",
+    }
 
 
 async def _revoke_alias(
@@ -479,6 +462,7 @@ async def _revoke_alias(
     calls: list[tuple[str, str, object]] = []
 
     def record(request: httpx.Request) -> httpx.Response:
+        """Note the call's method, path and query or body, then answer it."""
         sent = (
             dict(request.url.params)
             if request.method == "GET"
@@ -496,51 +480,76 @@ async def _revoke_alias(
 
 
 async def test_revoking_an_alias_with_no_key_sends_no_delete() -> None:
-    calls = await _revoke_alias(lambda _request: _key_list())
+    """A fresh alias gets one lookup and no delete LiteLLM would log as an error."""
+    calls = await _revoke_alias(lambda _request: key_list(ALIAS))
 
-    assert calls == [
-        ("GET", "/key/list", {"key_alias": ALIAS, "size": "100", "page": "1"})
-    ]
+    assert calls == [("GET", "/key/list", _lookup(1))]
 
 
 async def test_revoking_an_alias_deletes_exactly_the_keys_listed_under_it() -> None:
+    """The delete names the listed token hashes and nothing else."""
+
     def respond(request: httpx.Request) -> httpx.Response:
+        """Hold one key under ALIAS and delete it on request."""
         if request.url.path == "/key/list":
-            return _key_list(OLD_KEY_HASH)
+            return key_list(ALIAS, OLD_KEY_HASH)
         return httpx.Response(200, json={"deleted_keys": [OLD_KEY_HASH]})
 
     calls = await _revoke_alias(respond)
 
     assert calls == [
-        ("GET", "/key/list", {"key_alias": ALIAS, "size": "100", "page": "1"}),
+        ("GET", "/key/list", _lookup(1)),
         ("POST", "/key/delete", {"keys": [OLD_KEY_HASH]}),
     ]
 
 
+async def test_a_key_under_a_longer_alias_is_never_deleted() -> None:
+    """A gateway that matched the alias as a substring cannot widen the delete."""
+    other = hashlib.sha256(b"sk-another-job").hexdigest()
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """List a key whose alias only starts with ALIAS beside ALIAS's own key."""
+        if request.url.path == "/key/delete":
+            return httpx.Response(200, json={"deleted_keys": [OLD_KEY_HASH]})
+        loose = key_list(f"{ALIAS}-trial-2", other).json()["keys"]
+        page = key_list(ALIAS, OLD_KEY_HASH).json()
+        page["keys"] += loose
+        return httpx.Response(200, json=page)
+
+    calls = await _revoke_alias(respond)
+
+    assert calls[-1] == ("POST", "/key/delete", {"keys": [OLD_KEY_HASH]})
+
+
 async def test_revoking_an_alias_reads_every_page_before_deleting() -> None:
+    """Keys on later pages are deleted with the first page's in one call."""
     second = hashlib.sha256(b"sk-second").hexdigest()
 
     def respond(request: httpx.Request) -> httpx.Response:
+        """Spread two keys under ALIAS over two pages."""
         if request.url.path == "/key/delete":
             return httpx.Response(200, json={"deleted_keys": [OLD_KEY_HASH, second]})
         if request.url.params["page"] == "1":
-            return _key_list(OLD_KEY_HASH, page=1, pages=2)
-        return _key_list(second, page=2, pages=2)
+            return key_list(ALIAS, OLD_KEY_HASH, page=1, pages=2)
+        return key_list(ALIAS, second, page=2, pages=2)
 
     calls = await _revoke_alias(respond)
 
     assert [call[2] for call in calls] == [
-        {"key_alias": ALIAS, "size": "100", "page": "1"},
-        {"key_alias": ALIAS, "size": "100", "page": "2"},
+        _lookup(1),
+        _lookup(2),
         {"keys": [OLD_KEY_HASH, second]},
     ]
 
 
 async def test_a_listed_key_another_revoke_deleted_first_counts_as_revoked() -> None:
+    """A key gone between the lookup and the delete is already revoked."""
+
     def respond(request: httpx.Request) -> httpx.Response:
+        """List a key, then answer the delete as if it had just gone."""
         if request.url.path == "/key/list":
-            return _key_list(OLD_KEY_HASH)
-        return _missing_key_response()
+            return key_list(ALIAS, OLD_KEY_HASH)
+        return missing_key()
 
     calls = await _revoke_alias(respond)
 
@@ -552,11 +561,23 @@ async def test_a_listed_key_another_revoke_deleted_first_counts_as_revoked() -> 
     (
         (httpx.Response(503, text="gateway down"), r"/key/list\?.* returned HTTP 503"),
         (
-            httpx.Response(200, json={"total_count": 0}),
+            httpx.Response(200, json={"total_count": 0, "total_pages": 0}),
             "/key/list returned no key list",
         ),
         (
-            httpx.Response(200, json={"keys": [{"token": "x"}]}),
+            httpx.Response(200, json={"keys": [OLD_KEY_HASH], "total_pages": 1}),
+            "/key/list returned no key list",
+        ),
+        (
+            httpx.Response(
+                200, json={"keys": [{"key_alias": ALIAS}], "total_pages": 1}
+            ),
+            "/key/list returned no key list",
+        ),
+        (
+            httpx.Response(
+                200, json={"keys": key_list(ALIAS, OLD_KEY_HASH).json()["keys"]}
+            ),
             "/key/list returned no key list",
         ),
     ),
@@ -564,9 +585,11 @@ async def test_a_listed_key_another_revoke_deleted_first_counts_as_revoked() -> 
 async def test_an_alias_lookup_that_fails_raises_and_deletes_nothing(
     answer: httpx.Response, error: str
 ) -> None:
+    """An unreachable or malformed lookup fails the revoke rather than skip a key."""
     calls: list[str] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
+        """Record the path and give the chosen answer."""
         calls.append(request.url.path)
         return answer
 
