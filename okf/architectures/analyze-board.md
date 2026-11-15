@@ -1019,8 +1019,13 @@ A job end that marks a board asks for its owner's rebuild after the commit (`dra
 nothing. A REST read (`/analyze`, `/analyze/status`, the stored leaderboard page and its
 groups summary) that sees a mark, once the viewer's read rule has passed, and the Zero
 permission pass (`/sync/authorize`) for each marked board it allows, start one too
-(`start_marked`, `request_rebuilds`) and answer at once with what is stored; those two are the
-retry for a lost start, and skip a board a pass has already held for a run (below). The start is `AnalyzeBoardRebuildWorkflow` on the control queue, id
+(`start_marked`, `request_rebuilds`) and answer at once with what is stored, and skip a board a
+pass has already held for a run (below). The mark, and for a model setup its `LeaderboardModelSettings.dirty`, is the durable demand: each is written in the
+change's own commit, and only the start after it can be lost. The worker's housekeeping loop
+(`analyze-rebuild-ask`, every 5 minutes, 2026-11-14) starts every owner that still
+owes a pass (`ask_owed_rebuilds`, `marked_owners(owed=True)`): one holding a board mark, or one
+with a dirty `LeaderboardModelSettings` row and no mark (a setup a build has not yet cleared), so a lost start is retried whether
+or not anyone is viewing the board; before it, only a reader's REST read or Zero re-check retried one. The start is `AnalyzeBoardRebuildWorkflow` on the control queue, id
 `analyze-rebuild-{kind}-{owner}` with `USE_EXISTING` and an `ask` signal, so any number of asks
 share one run. The first ask runs at once. After each pass the run stays open for `REBUILD_GAP`
 (30 s), so the asks of a run's job ends share the next pass, and a mark or an ask that arrived

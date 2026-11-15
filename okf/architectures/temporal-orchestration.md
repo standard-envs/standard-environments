@@ -518,7 +518,9 @@ harness-version freeze pins the newest npm release, the trigger renewal
 runs `register_completed_rounds` to give each complete community round a stored id
 (run-outcome-classification.md), and the score drain ask (`score-drain-ask`, every
 5 minutes), which runs `ask_for_score_drain` to restart a drain whose start was lost
-(`okf/runbooks/worker-loop.md`). Startup deletes every per-row `HousekeepingWorkflow` Schedule of its
+(`okf/runbooks/worker-loop.md`), and the Analyze rebuild ask (`analyze-rebuild-ask`, every 5
+minutes, 2026-11-14), which runs `ask_for_analyze_rebuilds` to start every owner that
+still owes a pass, by a board mark or a dirty `LeaderboardModelSettings` row (`ask_owed_rebuilds`), so a rebuild start lost after its commit runs within minutes. Startup deletes every per-row `HousekeepingWorkflow` Schedule of its
 deployment (and the unsuffixed pre-deployment ones, and any `ReconcileWorkflow` Schedule), and a
 sweep the settings turn off is not in the loop's registry, so it stops. The task-runtime index sweep is retired:
 import stamps `runtime_index_revision`, and a revision bump runs `ge-ingest task-runtime-backfill`

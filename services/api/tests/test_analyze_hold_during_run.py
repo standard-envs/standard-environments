@@ -8,7 +8,7 @@ from test_custom_benchmark_rounds_api import FINISHED, STRANGER, _benchmark, _tr
 from test_watched_groups import _fail_retryably, _slot
 
 from ge_api.db.tables import AnalyzeBoardPart, AnalyzeGroupStats, ScoreRefreshQueue
-from ge_api.services import analyze_parts, analyze_stats
+from ge_api.services import analyze_parts, analyze_rebuild, analyze_stats
 from ge_api.services.analyze_rebuild import rebuild_all_marked
 from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
 from ge_api.testing import drain_score_queue, statement_log, worker_sessions
@@ -247,6 +247,27 @@ async def test_a_held_board_is_asked_for_once(session, users):
         session, [board.board_id], analyze_parts.SCORE, scored
     )
     assert len(await owners(session, [board.board_id], owed=True)) == 1
+
+
+async def test_the_batched_sweep_leaves_a_held_board_alone(session, users, monkeypatch):
+    """A board a pass held for its going run owes nothing, so `analyze-rebuild-ask`
+    starts nobody until the next score or the run's end marks it again."""
+    asked: list[tuple[str, object]] = []
+
+    async def starter(kind, owner_id, _run_finished) -> None:
+        """Record the start instead of calling Temporal."""
+        asked.append((kind, owner_id))
+
+    monkeypatch.setattr(analyze_rebuild, "_starter", starter)
+    benchmark, tasks, launch, _ = await _going_run(session)
+    job, _ = await _trial(session, launch, tasks[1], model=LATE, reward=0.25)
+    await _slot(session, launch, tasks[1], job)
+    await session.flush()
+    await drain_score_queue(session)
+    [board] = await _boards(session, benchmark)
+    assert len(await analyze_stats.marked_owners(session, [board.board_id])) == 1
+    assert await analyze_rebuild.ask_owed_rebuilds(worker_sessions(session)) == 0
+    assert asked == []
 
 
 async def test_the_runs_last_job_builds_the_statistics_once(session, users):

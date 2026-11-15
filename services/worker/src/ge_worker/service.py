@@ -80,6 +80,7 @@ from ge_api.db.tables import (
 )
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.plugins.registry import lifecycle_for
+from ge_api.services.analyze_rebuild import ask_owed_rebuilds
 from ge_api.services.campaign_reconcile import reconcile_campaigns
 from ge_api.services.comparison_verdicts import reconcile_comparisons
 from ge_api.services.completed_rounds import register_completed_rounds
@@ -6584,6 +6585,11 @@ class JobService:
             return 0
         await ask_score_drain()
         return 1
+
+    async def ask_for_analyze_rebuilds(self) -> int:
+        """One `analyze-rebuild-ask` pass: start the rebuild of every owner whose mark
+        still owes a pass, so a lost start costs minutes; how many owners it asked."""
+        return await ask_owed_rebuilds(self._sessionmaker)
 
     async def register_completed_rounds(self) -> int:
         """Give each newly complete community round a stored id; record changed ones."""
