@@ -54,6 +54,7 @@ covers:
   - "services/api/tests/test_live_operator_authorization.py"
   - "services/api/tests/test_live_changes.py"
   - "services/api/tests/test_live_run_group_retry.py"
+  - "services/api/tests/test_live_run_group_retry_writes.py"
   - "packages/ge-core/src/ge_core/ports/identity.py"
   - "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
   - "packages/ge-core/src/ge_core/adapters/api_key_identity.py"
@@ -367,12 +368,12 @@ all of a viewer's groups, so each routine event re-read every group back to back
 viewer sent 6,219 retry-state reads in 50 minutes, 70% of the API's database time in one
 window.
 
-The tests live in `test_live_run_group_retry.py`, which places each fact the read uses in
-one of `RETRY_READ` (with a reason each), `RETRY_FIXED` (no later write can change it, each
-naming its writers) or `RETRY_ACCESS`, and writes each watched table and column for real
-against `RETRY_READ`, so a fact the registry drops fails there. It also holds the head's
-triggers to the registry and the downgrade's to `f0d2dd002eee`'s, and checks that a tile
-flip wakes the groups holding its task and no other.
+The tests live in two modules. `test_live_run_group_retry.py` places each fact the read uses
+in one of `RETRY_READ` (with a reason each), `RETRY_FIXED` (no later write can change it,
+each naming its writers) or `RETRY_ACCESS`, and holds the head's triggers to the registry and
+the downgrade's to `f0d2dd002eee`'s. `test_live_run_group_retry_writes.py` writes each
+watched table and column for real against `RETRY_READ`, so a fact the registry drops fails
+there, and checks that a tile flip wakes the groups holding its task and no other.
 
 Migration `20261105_live_activity_notify` adds one function, `live_activity()`, which sends the
 bare subject `activity`. Its own registry, `ACTIVITY_TABLES`, triggers it on insert and delete
