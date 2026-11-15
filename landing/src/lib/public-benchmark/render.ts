@@ -292,7 +292,9 @@ function runsTable(doc: Document, task: PublicTask, label: string, rows: PublicR
 function sharedNames(tasks: PublicTask[]): Set<string> {
   const orgs = new Map<string, Set<string>>();
   for (const task of tasks) orgs.set(task.name, (orgs.get(task.name) ?? new Set<string>()).add(task.org));
-  return new Set([...orgs].filter(([, owners]) => owners.size > 1).map(([name]) => name));
+  const shared = new Set<string>();
+  for (const [name, owners] of orgs) if (owners.size > 1) shared.add(name);
+  return shared;
 }
 
 /** A task as the page names it: its name, after its org only where another org uses the same name. */
