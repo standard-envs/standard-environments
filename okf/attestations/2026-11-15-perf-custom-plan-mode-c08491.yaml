@@ -12,3 +12,10 @@
   status: unknown
   method: "Dependency-only: Named only because cloud-sql-database-cutover.md changed. Searched the body for plan_cache, generic plan, custom plan, prepared, connector and server_settings: the backend-memory paragraph (prepared plans) and the connector paragraphs make no claim the new setting changes. Not otherwise re-read."
   details: "Attestation only: the cutover runbook gained a plan_cache_mode paragraph; this note's connector and memory claims stand."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "claude/perf-custom-plan-mode"
+  at: "2026-11-15T02:36:21Z"
+  kind: reread
+  status: pass
+  method: "Re-read the plan_cache_mode paragraph against cloud_sql.py (SERVER_SETTINGS, CloudSqlCreator.__call__, connect_one), session.get_engine, control_lease.py:158, task_share_invalidation.py:80, migrations_report.py:104 and its sync path, infra/zero/bootstrap.py:60, scripts/migrate.py's own engines, migrations/env.py and ge_api/testing.py's engines. The rest of the runbook was not re-read."
+  details: "Review fix: the paragraph names who starts with force_custom_plan (engines, lease, LISTEN, migrations_report's in-process read, Zero bootstrap) and who keeps auto (Alembic, migrate.py, migrations_report's sync read, testing.py engines, ge-criteria, Zero's own server), and says how to check (SHOW plan_cache_mode) and revert (remove the SERVER_SETTINGS entry, deploy)."
