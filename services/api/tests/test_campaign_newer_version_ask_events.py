@@ -11,6 +11,7 @@ from uuid import UUID
 import pytest
 import sqlalchemy as sa
 from run_groups_api_support import USER
+from sqlalchemy.orm import class_mapper
 from test_campaign_newer_versions_stored import FIELD, _failed_with_a_fix, _summary
 from test_campaigns_custom_api import _push_fix
 from test_run_group_summaries import _asked
@@ -108,7 +109,7 @@ async def test_a_write_asks_the_group_once_and_the_next_pass_stores_it(
     where = [getattr(model, name) == world.scope[name] for name in REGISTRY[table][4]]
     row = await session.scalar(sa.select(model).where(*where))
     assert row is not None
-    columns = {c.key: getattr(row, c.key) for c in sa.inspect(model).column_attrs}
+    columns = {c.key: getattr(row, c.key) for c in class_mapper(model).column_attrs}
     expected = [str(world.first)]
 
     if event == "INSERT":
