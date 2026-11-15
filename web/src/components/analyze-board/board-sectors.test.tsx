@@ -229,8 +229,9 @@ it("keeps the ring's column at least as wide as the ring beside a pair with no b
 });
 
 it("gives a pair with no bars the row's width when the row is stacked, so its notice draws on a phone", () => {
+  /** Checks an empty pair's chart wrapper fills a stacked row instead of flexing to 0 px. */
   rowWidth(324);
-  render(<SectorMix v={{ ...view(), lineup: [] }} scope="lineup" draw={(built) => <p>{built.empty}</p>} />);
+  render(<SectorMix v={{ ...view(), lineup: [] }} scope="lineup" draw={/** Draws only the empty chart's notice. */ (built) => <p>{built.empty}</p>} />);
   expect(rowFit(0, 324).beside).toBe(false);
   // The empty chart has no width of its own, so a wrapper that only flexes shrank to 0 px in the stacked column.
   // Review finding (this checks a class, not a width) does not hold as a gap: jsdom lays nothing out, as for the ring's
@@ -259,6 +260,7 @@ it("lets a keyboard read every slice: the ring takes focus, describes each secto
 });
 
 it("announces the slice each arrow key reaches through a hidden polite live region, and nothing once the ring loses focus", () => {
+  /** Checks the polite live region reads the slice the arrow keys reach and empties on blur. */
   render(<SectorMix v={view()} scope="all" draw={draw} />);
   const group = screen.getByRole("group", { name: "Sectors by domain" });
   const live = group.querySelector<HTMLElement>("[aria-live='polite']")!;
@@ -272,6 +274,7 @@ it("announces the slice each arrow key reaches through a hidden polite live regi
 });
 
 it("says a one-task slice has 1 task, in the live region and the hidden list alike", () => {
+  /** Checks a one-task slice reads "1 task", not "1 tasks", wherever a slice is spoken. */
   const v = view();
   // A sector under five tasks is still a slice, so a single task can be one; here the unlabelled one.
   for (const a of v.m.d.sectors!.axes) a.unlabelled = 1;

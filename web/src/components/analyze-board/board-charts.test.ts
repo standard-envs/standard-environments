@@ -1442,6 +1442,7 @@ it("reserves a leaning name's reach left of the bars out of the ring's room, nev
 });
 
 it("stacks the row once the names' lean would leave the ring under its floor, so the ring never shrinks to nothing", () => {
+  /** Checks `rowFit` stacks a row whose beside layout would leave the ring under its 280 px floor. */
   // The floor is 280 px: the Axis labels' text needs a 270 px ring to stay inside the ring's hole (measured live).
   for (const n of [8, 10]) for (const width of [680, 800, 1024]) for (const first of [60, 80, 150, 200]) {
     const f = rowFit(n, width, true, [first, ...Array(n - 1).fill(20)]);
