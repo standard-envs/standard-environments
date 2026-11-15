@@ -24786,6 +24786,20 @@
         "title": "RunContinuationRead",
         "type": "object"
       },
+      "RunCountRead": {
+        "description": "How many runs the caller may read under a list's filters, with no page.",
+        "properties": {
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total"
+        ],
+        "title": "RunCountRead",
+        "type": "object"
+      },
       "RunGroupAdditionalGradingRead": {
         "description": "What a press queued, or on a dry run would queue, for one run group.",
         "properties": {
@@ -52951,6 +52965,243 @@
           }
         },
         "summary": "Batch graded runs by task",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/runs/count": {
+      "get": {
+        "description": "How many runs `GET /runs` lists under the same filters, with no page to read.\n\nCounted from the stored run rows once their first build finished, and by the live\nqueries until then, so the answer is the same on either side of that moment.",
+        "operationId": "countRunsRoute",
+        "parameters": [
+          {
+            "description": "Repeatable. Any of pending/running/succeeded/failed/cancelled",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/components/schemas/RunStatus"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Repeatable. Any of pending/running/succeeded/failed/cancelled",
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "task_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Task Id"
+            }
+          },
+          {
+            "description": "With task_id: runs of every version of that task",
+            "in": "query",
+            "name": "all_versions",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "With task_id: runs of every version of that task",
+              "title": "All Versions",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Canonical dataset (benchmark) the task belongs to",
+            "in": "query",
+            "name": "dataset",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Canonical dataset (benchmark) the task belongs to",
+              "title": "Dataset"
+            }
+          },
+          {
+            "description": "Your custom benchmark; its members' runs only",
+            "in": "query",
+            "name": "custom_benchmark",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Your custom benchmark; its members' runs only",
+              "title": "Custom Benchmark"
+            }
+          },
+          {
+            "description": "Whether a run belongs to a run group",
+            "in": "query",
+            "name": "grouped",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Whether a run belongs to a run group",
+              "title": "Grouped"
+            }
+          },
+          {
+            "description": "Only successful runs holding at least one counted graded trial",
+            "in": "query",
+            "name": "graded_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only successful runs holding at least one counted graded trial",
+              "title": "Graded Only",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Harness name, as the run was configured",
+            "in": "query",
+            "name": "agent",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Harness name, as the run was configured",
+              "title": "Agent"
+            }
+          },
+          {
+            "description": "Exact user id; narrows, never widens",
+            "in": "query",
+            "name": "submitted_by",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Exact user id; narrows, never widens",
+              "title": "Submitted By"
+            }
+          },
+          {
+            "description": "Substring of task org/name/title, agent, or model",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Substring of task org/name/title, agent, or model",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "Submitted at or after this instant",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Submitted at or after this instant",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "Also list runs whose files an admin purged",
+            "in": "query",
+            "name": "include_purged",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Also list runs whose files an admin purged",
+              "title": "Include Purged",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunCountRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Count runs",
         "tags": [
           "runs"
         ]

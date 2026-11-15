@@ -5004,6 +5004,12 @@ class TaskRunBatchRead(BaseModel):
     tasks: list[TaskRunPage]
 
 
+class RunCountRead(BaseModel):
+    """How many runs the caller may read under a list's filters, with no page."""
+
+    total: int
+
+
 # --------------------------------------------------------------------------
 # run purge (455) -- admin deletion of failed/cancelled runs
 # --------------------------------------------------------------------------
