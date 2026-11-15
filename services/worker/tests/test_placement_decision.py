@@ -1213,7 +1213,9 @@ async def test_zero_headroom_everywhere_waits_and_logs_once(
         "wave_size": 0,
         "group_size": 6,
     }
-    assert len(caplog.records) == 1
+    # The observer's own records: the score drain logs its timings at INFO (#1884).
+    observed = [r for r in caplog.records if r.name == "ge_worker.placement_observer"]
+    assert len(observed) == 1
 
 
 async def test_global_exhaustion_preserves_the_global_metric_on_the_waiting_marker(
