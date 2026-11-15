@@ -592,6 +592,19 @@ describe("a search the replica keeps live", () => {
     expect(streamSubjects()).toEqual([]);
   });
 
+  it("drops a run the replica delivered and then withdrew, and keeps one REST lists that it never delivered", async () => {
+    vi.spyOn(api, "fetchRuns").mockResolvedValue(page([...listed, { jobId: rowId(3), status: "running" }]));
+    replica.connected = true;
+    replica.byIds = [stored(1, "succeeded"), stored(2, "succeeded")];
+    const { Wrapper } = liveWrapper();
+    const view = renderHook(() => useRuns(VIEWER, { q: "gpt" }), { wrapper: Wrapper });
+    await settle();
+    expect(view.result.current.data?.items.map((run) => run.jobId)).toEqual([rowId(1), rowId(2), rowId(3)]);
+    replica.byIds = [stored(1, "succeeded")];
+    view.rerender();
+    expect(view.result.current.data?.items.map((run) => run.jobId)).toEqual([rowId(1), rowId(3)]);
+  });
+
   it("waits on the replica's rows with REST's shown, and on no events", async () => {
     vi.spyOn(api, "fetchRuns").mockResolvedValue(page(listed));
     replica.connected = true;

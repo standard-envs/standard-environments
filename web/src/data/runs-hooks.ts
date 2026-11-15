@@ -192,13 +192,16 @@ function useRunCount(devUserId: string, query: RunQuery, windowKey: string, enab
   return count.data ?? undefined;
 }
 
-/** A search's REST page with the replica's row laid over each run it holds; REST's retry permission and preference are kept. */
-function withLiveRows(rest: RunPage, live: readonly ZeroRunRow[]): RunPage {
+/** A search's REST page with the replica's row laid over each run it holds; REST's retry permission and preference are kept.
+ *  A run the replica *delivered* once and no longer holds is withdrawn and leaves; one it never delivered keeps REST's row. */
+function withLiveRows(rest: RunPage, live: readonly ZeroRunRow[], delivered: ReadonlySet<string>): RunPage {
+  const held = new Set(live.map((row) => row.jobId));
   const byId = new Map(live.flatMap((row) => {
     const run = runsOfRows([row])?.[0];
     return run ? [[row.jobId, run] as const] : [];
   }));
-  return { ...rest, items: rest.items.map((run) => { const fresh = byId.get(run.jobId); return fresh ? { ...fresh, canRetryAgent: run.canRetryAgent, humanPreference: run.humanPreference } : run; }) };
+  const kept = rest.items.filter((run) => held.has(run.jobId) || !delivered.has(run.jobId));
+  return { ...rest, items: kept.map((run) => { const fresh = byId.get(run.jobId); return fresh ? { ...fresh, canRetryAgent: run.canRetryAgent, humanPreference: run.humanPreference } : run; }) };
 }
 
 /** The viewer's reads of a window's runs beyond their stored rows, with the ids they were asked for. */
@@ -260,7 +263,13 @@ export function useRuns(
   });
   const rest = viaRest ? runs.data : undefined;
   // A search's page comes from REST and its rows from the replica; a run that starts to match joins at the next edit.
-  const searched = useZeroRunsByIds(viaRest && query.q ? (rest?.items ?? []).map((run) => run.jobId) : [], enabled);
+  const searchIds = viaRest && query.q ? (rest?.items ?? []).map((run) => run.jobId) : [];
+  const searched = useZeroRunsByIds(searchIds, enabled);
+  // The ids `runs.byIds` has delivered for this page's ids, so a run it later withdraws can leave the page.
+  const [delivered, setDelivered] = useState<{ key: string; ids: ReadonlySet<string> }>({ key: "", ids: new Set() });
+  const deliveredKey = searchIds.join(",");
+  const deliveredIds = new Set([...(delivered.key === deliveredKey ? delivered.ids : []), ...(Array.isArray(searched) ? searched.map((row) => row.jobId) : [])]);
+  if (delivered.key !== deliveredKey || deliveredIds.size !== delivered.ids.size) setDelivered({ key: deliveredKey, ids: deliveredIds });
   const searchLive = viaRest && Boolean(query.q) && (searched === ZERO_PENDING || Array.isArray(searched));
   const live = useReplicatedStatus(searchLive ? undefined : rest);
   const next = window?.next;
@@ -277,7 +286,7 @@ export function useRuns(
     const items = withViewerReads(window.items, viewerReads);
     return { ...runs, data: { ...window, items, total, ...(lowerBound ? { totalIsLowerBound: true } : {}) }, error: null } as typeof runs;
   }
-  const restData = searchLive ? rest && (Array.isArray(searched) ? withLiveRows(rest, searched) : rest) : live.data;
+  const restData = searchLive ? rest && (Array.isArray(searched) ? withLiveRows(rest, searched, deliveredIds) : rest) : live.data;
   return { ...runs, data: restData } as typeof runs;
 }
 
