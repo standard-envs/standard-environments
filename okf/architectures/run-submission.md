@@ -2345,7 +2345,8 @@ every task's `task.toml` facts in one batch, before the credential preflight, an
 the preflight for the longest run any task declares. No credential is then refreshed after
 the launch wrote a job row naming it (ADR-0008 says why that deadlocked). A per-request
 `ModelAdmission` checks the models against the bound credential's lists once per distinct
-input, not once per task, and the slots go in as one INSERT (`RunGroupAttemptSlot.slot_id`
+input, not once per task, and since 2026-11-15 also runs `select_credentials_for_job` once per
+distinct input, so a launch that names no credential lists the stored ones once, and the slots go in as one INSERT (`RunGroupAttemptSlot.slot_id`
 is an insert sentinel). Each added task then still cost its own job, credential and
 `job_env` inserts, because `submit_task_job` flushed once per job. Since 2026-11-14
 `_fan_out_group` passes `flush=False` and flushes once after its loop, so each table gets

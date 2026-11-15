@@ -2947,6 +2947,29 @@ class ModelAdmission:
     def __init__(self) -> None:
         """Start with no checks run; each distinct input is checked on first use."""
         self._served: dict[tuple[Any, ...], dict[str, ModelCatalog]] = {}
+        self._selected: dict[tuple[Any, ...], dict[CredentialRole, UserCredential]] = {}
+
+    async def select(
+        self,
+        session: AsyncSession,
+        *,
+        user_id: str,
+        agents: Sequence[str],
+        agent_credential_id: UUID | None = None,
+        judge_credential_id: UUID | None = None,
+    ) -> dict[CredentialRole, UserCredential]:
+        """`select_credentials_for_job`, run once per distinct input, so a launch
+        that names no credential lists the stored ones once, not once per job."""
+        key = (user_id, tuple(agents), agent_credential_id, judge_credential_id)
+        if key not in self._selected:
+            self._selected[key] = await select_credentials_for_job(
+                session,
+                user_id=user_id,
+                agents=agents,
+                agent_credential_id=agent_credential_id,
+                judge_credential_id=judge_credential_id,
+            )
+        return dict(self._selected[key])
 
     async def __call__(
         self,
@@ -4019,7 +4042,12 @@ async def submit_task_job(
                     session, credential_id=judge_credential_id, user_id=submitted_by
                 )
         elif gateway_model is None:
-            selected = await select_credentials_for_job(
+            select = (
+                model_admission.select
+                if model_admission is not None
+                else select_credentials_for_job
+            )
+            selected = await select(
                 session,
                 user_id=submitted_by,
                 agents=effective_agents,

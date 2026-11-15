@@ -33,3 +33,10 @@
   status: unknown
   method: "Dependency-only: Searched each body for job_id, flush, submit_task_job, _fan_out_group, insert sentinel and session.get; the hits are a retry route's credential_id, an earlier attestation and task file tools taking job_id, none about how jobs are inserted. Not otherwise re-read."
   details: "Named for db/tables/jobs.py, routers/run_groups.py or services/jobs.py; nothing these notes state changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/perf-campaign-write-queries"
+  at: "2026-11-15T03:12:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the ModelAdmission sentence against ModelAdmission.select and submit_task_job's selection branch, with test_launch_query_scaling.py's unnamed-credential case; the rest of the note was not re-read."
+  details: "ModelAdmission also memoizes credential selection per request."

@@ -29,9 +29,11 @@ def drain_starter():
     set_score_drain_starter(None)
 
 
-@pytest.mark.parametrize("judged", [False, True])
+@pytest.mark.parametrize(
+    ("judged", "named"), [(False, True), (True, True), (False, False)]
+)
 async def test_each_added_task_adds_no_statement(
-    client, session, users, monkeypatch, fake_catalogs, drain_starter, judged
+    client, session, users, monkeypatch, fake_catalogs, drain_starter, judged, named
 ):
     """2026-11-01: a 254-task codex launch ran 2,846 statements, about 11 per task,
     because every task re-read the same sign-in, model list, release and clock."""
@@ -85,7 +87,8 @@ async def test_each_added_task_adds_no_statement(
             "run": {
                 "agents": ["codex"],
                 "models": ["openai/gpt-6-astra"],
-                "credential_id": str(sign_in.credential_id),
+                # Unnamed, the launch picks the default sign-in for itself.
+                **({"credential_id": str(sign_in.credential_id)} if named else {}),
                 "n_attempts": 1,
                 "sandbox": {"provider": "gcpbatch"},
                 **judging,
