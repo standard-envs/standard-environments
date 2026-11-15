@@ -12,3 +12,10 @@
   status: unknown
   method: "Dependency-only: named by the impact check because run-outcome-classification.md changed. Searched the body for rescore, backfill, reward_errors, reward error, graded_agent_error, refusal and agent_failed: no hits. The body was not otherwise re-read."
   details: "No change: the backfill rescore's reward-error check does not touch the survey's subject."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1863-backfill-judge-errors"
+  at: "2026-11-15T03:17:02Z"
+  kind: reread
+  status: pass
+  method: "Re-read the backfill rescore paragraph against _rescore_failed_graded_agent_errors and _stored_reward_errors, _ingest_rewards' aggregate skip in results.py and _successful_grade's kind and dimension checks; other paragraphs were not re-read for this stamp."
+  details: "Headless review: the paragraph now says why a judge error (its kind) and a stored aggregate error (no score on its dimension) both keep the attempt failed."

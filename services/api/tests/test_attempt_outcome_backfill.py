@@ -860,11 +860,12 @@ async def test_a_stored_failed_split_refusal_is_rescored(
     assert again.rescored_agent_exit_trial_ids == []
 
 
+@pytest.mark.parametrize("kind", ["llm", "aggregate"])
 async def test_a_stored_failed_refusal_beside_a_judge_error_stays_failed(
-    session, users
+    session, users, kind
 ):
-    """Review (PR 1895): ingest stores a judge's reward error as its own errored row,
-    and a refusal keeps its grade only without one, so the rescore leaves it failed."""
+    """Review (PR 1895): ingest stores a judge's or an unscored aggregate's reward error
+    as its own errored row; a refusal keeps its grade only without one, so it stays."""
     from ge_api.db.tables import JobSubmission
     from ge_core.ports.runner import RunStatus
 
@@ -878,7 +879,7 @@ async def test_a_stored_failed_refusal_beside_a_judge_error_stays_failed(
             value=None,
             status="errored",
             error="judge unavailable",
-            kind="judge",
+            kind=kind,
         )
     )
     await session.flush()
