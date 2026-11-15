@@ -17,7 +17,7 @@ from ge_api.settings import ApiSettings
 
 INSTANCE = "general-envs-poc-20260824:us-east1:ge-dev-pg"
 FORCED = "force_custom_plan"
-#: A statement cheap enough that `auto` takes its generic plan after five runs.
+#: A statement cheap enough that `auto` switches to its generic plan from the sixth run.
 LOOKUP = "SELECT count(*) FROM pg_class WHERE relname = :name"
 
 
@@ -82,7 +82,7 @@ async def _mode(connection: AsyncConnection) -> str | None:
 async def test_a_connection_keeps_custom_plans_through_rollback_and_checkout(
     engine: AsyncEngine,
 ) -> None:
-    """New, rolled back and checked out again, the connection still forces them."""
+    """New, rolled back and checked out again, a connection forces custom plans."""
     async with engine.connect() as connection:
         assert await _mode(connection) == FORCED
         backend = await connection.scalar(sa.text("SELECT pg_backend_pid()"))

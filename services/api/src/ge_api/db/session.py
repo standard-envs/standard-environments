@@ -299,7 +299,8 @@ def get_engine(settings: ApiSettings | None = None) -> AsyncEngine:
                 resolved.cloud_sql_impersonate,
                 resolved.cloud_sql_ip_type,
             )
-            # SQLAlchemy calls an `async_creator` with no arguments; it adds its own.
+            # SQLAlchemy calls an `async_creator` with no arguments, so it adds the
+            # server settings itself.
             extra["async_creator"] = _cloud_sql
         else:
             extra["connect_args"] = with_server_settings({})

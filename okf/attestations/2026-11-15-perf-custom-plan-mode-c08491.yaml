@@ -1,0 +1,14 @@
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "claude/perf-custom-plan-mode"
+  at: "2026-11-15T01:51:24Z"
+  kind: reread
+  status: pass
+  method: "Read the in-process connector section (GE_API_CLOUD_SQL_INSTANCE through the impersonation paragraph) and the frontmatter against ge_api/db/cloud_sql.py and session.get_engine; added the plan_cache_mode paragraph. The provision, rehearsal, cutover, verification and rollback sections were not re-read."
+  details: "New paragraph: every engine and connect_one connection starts with plan_cache_mode=force_custom_plan from SERVER_SETTINGS; CloudSqlCreator adds it because an async_creator gets no connect_args; migrations, ge-criteria and Zero keep auto."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/perf-custom-plan-mode"
+  at: "2026-11-15T01:52:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because cloud-sql-database-cutover.md changed. Searched the body for plan_cache, generic plan, custom plan, prepared, connector and server_settings: the backend-memory paragraph (prepared plans) and the connector paragraphs make no claim the new setting changes. Not otherwise re-read."
+  details: "Attestation only: the cutover runbook gained a plan_cache_mode paragraph; this note's connector and memory claims stand."

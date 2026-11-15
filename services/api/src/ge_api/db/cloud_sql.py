@@ -18,13 +18,13 @@ _SCOPES = (
     "https://www.googleapis.com/auth/sqlservice.login",
     "https://www.googleapis.com/auth/cloud-platform",
 )
-#: Plan each execution for its own values: a cached generic plan ignores them and can
-#: pick a join that rescans a large scope per row. A startup value survives rollback.
+#: Plan each execution for its own values, since a cached generic plan ignores them and
+#: can pick a nested loop that rescans a table per row. Startup values survive rollback.
 SERVER_SETTINGS: Final = {"plan_cache_mode": "force_custom_plan"}
 
 
 def with_server_settings(kwargs: dict[str, Any]) -> dict[str, Any]:
-    """asyncpg `kwargs` carrying `SERVER_SETTINGS` under any the caller names itself."""
+    """asyncpg `kwargs` with `SERVER_SETTINGS` added; the caller's own settings win."""
     named = kwargs.get("server_settings") or {}
     return {**kwargs, "server_settings": {**SERVER_SETTINGS, **named}}
 
