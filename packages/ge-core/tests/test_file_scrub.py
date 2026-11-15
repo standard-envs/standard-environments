@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import io
+import json
 
 import pytest
 
@@ -261,3 +262,30 @@ def test_a_secret_longer_than_the_buffer_limit_is_held_until_it_is_whole() -> No
         )
     )
     assert served == "[redacted:credential]tail"
+
+
+def test_a_forced_cut_before_an_embedded_json_credential_keeps_the_document_valid() -> (
+    None
+):
+    """A streamed document whose forced cut lands on an embedded JSON credential still
+    parses: the window that opens on the credential quotes its marker too."""
+    from ge_core.scrubber import Scrubber
+
+    secret = json.dumps(
+        {"refresh_token": "rt-opaque-0123456789abcdef", "account": "acct-1"}
+    )
+    document = json.dumps({"pad": "x" * 41, "auth": json.loads(secret), "n": 1})
+    served = "".join(
+        scrubbed_text_chunks(
+            [document],
+            read_bytes=8,
+            flush_chars=8,
+            max_buffer_chars=64,
+            scrubber=Scrubber([secret]),
+        )
+    )
+    assert json.loads(served) == {
+        "pad": "x" * 41,
+        "auth": "[redacted:credential]",
+        "n": 1,
+    }

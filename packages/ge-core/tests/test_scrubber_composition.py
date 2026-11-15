@@ -3,8 +3,9 @@
 import json
 
 import pytest
-from secret_scan_support import BLOB_TOKENS
+from secret_scan_support import BLOB_TOKENS, grows_linearly
 
+from ge_core import scrubber
 from ge_core.scrubber import Scrubber, scrub, scrub_structure
 
 
@@ -134,3 +135,31 @@ def test_a_non_ascii_key_escaped_with_uppercase_hex_is_masked() -> None:
         upper = encoded.replace("u00e9", "u00E9")
         assert upper != encoded
         assert "provider-0123456789" not in scrubber(f"said {upper} then")
+
+
+def test_a_json_credential_embedded_as_an_object_leaves_the_document_valid() -> None:
+    """A document holding a registered JSON credential as an object still parses once
+    masked, with the marker as a string where the object stood."""
+    secret = json.dumps(
+        {"refresh_token": "rt-opaque-0123456789abcdef", "account": "acct-1"}
+    )
+    document = json.dumps({"auth": json.loads(secret), "n": 1})
+    for masked in (Scrubber([secret])(document), scrub(document, [secret])):
+        assert json.loads(masked) == {"auth": "[redacted:credential]", "n": 1}
+    # Inside a JSON string the marker stays bare, so that string still closes.
+    quoted = json.dumps({"auth": secret})
+    assert json.loads(Scrubber([secret])(quoted)) == {"auth": "[redacted:credential]"}
+
+
+def test_a_long_key_with_a_repeated_prefix_is_located_in_linear_time() -> None:
+    """A window that repeats the opening of a long saved key costs one pass to check
+    for a split, and the split it finds is the earliest one."""
+
+    def locate(size: int) -> int | None:
+        """Where a key of about *size* characters is cut short in a window of *size*."""
+        form = "ab" * (size // 4) + "Z" + "q9" * (size // 4)
+        text = "ab" * (size // 2)
+        return scrubber._split_start(text, len(text), form)
+
+    assert locate(4096) == 2048
+    assert grows_linearly(locate, 32 * 1024)

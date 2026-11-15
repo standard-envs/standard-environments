@@ -124,3 +124,10 @@
   status: pass
   method: "PR 1899 review round 3 (2026-11-15): read only the changed sentences on uppercase hex and on a key longer than the buffer against scrubber._encoded_secret_forms (each layer adds the uppercase-hex spelling of its escapes) and file_scrub.scrubbed_text_chunks (a forced cut whose hold-back leaves nothing continues reading); test_a_non_ascii_key_escaped_with_uppercase_hex_is_masked and test_a_secret_longer_than_the_buffer_limit_is_held_until_it_is_whole fail before and pass after. The rest of the note was not re-read."
   details: "Uppercase-hex escapes are forms too, and a buffer that is all one key's start waits for its end."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/download-exact-scrub"
+  at: "2026-11-15T07:46:57Z"
+  kind: reread
+  status: pass
+  method: "PR 1899 review round 4 (2026-11-15): read only the added sentence on a JSON credential embedded as a value against scrubber._mask_json_text and its two callers (scrub, Scrubber.__call__); the rest of the note was not re-read."
+  details: "A saved JSON object or array standing as a value in a JSON file is masked as a JSON string."
