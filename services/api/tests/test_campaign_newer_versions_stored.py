@@ -36,8 +36,10 @@ from ge_api.db.tables import (
     Task,
 )
 from ge_api.services import run_group_summaries as summaries
+from ge_api.services.custom_benchmarks import set_member_order
 from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
 from ge_api.testing import as_user, drain_group_asks
+from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
 FIELD = "newer_version_task_ids"
@@ -346,6 +348,40 @@ async def test_one_statement_moving_many_members_asks_each_group_once(
     )
 
     assert await _asked(session, group_id) == 1
+
+
+async def test_reordering_the_members_asks_the_groups_and_reorders_the_list(
+    client, session, users, fake_catalogs, tmp_path
+) -> None:
+    """The stored list follows member order, and a reorder rewrites only `ordinal`, so
+    that write asks the benchmark's groups and the next pass stores the new order."""
+    started, group_id, _run, tasks, first = await _failed_with_a_fix(
+        client, session, fake_catalogs, tmp_path
+    )
+    second = await _push_fix(client, session, tmp_path, tasks[1])
+    assert (await _summary(session, group_id))[FIELD] == [str(first), str(second)]
+    group = await session.get(RunGroup, group_id)
+    assert group is not None and group.custom_benchmark_id is not None
+    members = list(
+        await session.scalars(
+            sa.select(CustomBenchmarkTask.task_id)
+            .where(CustomBenchmarkTask.benchmark_id == group.custom_benchmark_id)
+            .order_by(CustomBenchmarkTask.ordinal)
+        )
+    )
+    assert members[:2] == [first, second]
+
+    await set_member_order(
+        session,
+        Principal(user_id=ADMIN, role=Role.ADMIN),
+        group.custom_benchmark_id,
+        [second, first, *members[2:]],
+        members,
+    )
+
+    assert await _asked(session, group_id) == 1
+    assert (await _summary(session, group_id))[FIELD] == [str(second), str(first)]
+    assert [str(second), str(first)] == await _newer_ids(client, started["group_id"])
 
 
 async def test_the_asks_reach_exactly_the_groups_that_store_the_list(

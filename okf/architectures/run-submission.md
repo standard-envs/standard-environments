@@ -3238,7 +3238,7 @@ moved, so every pass over a campaign group recomputes the list, at most once per
 makes worker start ask once for every stored row, so each run summary is recalculated once
 after the deploy.
 Migration `e9cb8dc66a24` asks for such a group when an open tile, a benchmark member or a
-rerun of it moves, or when the retry scheduler settles a failed slot of it with no
+rerun of it moves (a member also when it is reordered), or when the retry scheduler settles a failed slot of it with no
 replacement ([live events](live-events.md)); the campaign page reads it from Zero
 ([campaigns](campaigns.md)).
 

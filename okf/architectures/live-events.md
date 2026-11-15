@@ -251,11 +251,11 @@ row names, picked by their own columns (`campaign_id` and `custom_benchmark_id` 
 `comparison_id`, the gate `_newer_versions` uses) and not by what their row holds, so a row
 not yet recalculated under version 4 is asked too (2026-11-15, review of #1938): a `campaign_tasks` row inserted or deleted while open, or updated so it enters or
 leaves `open` or changes `task_id`, asks its campaign's groups; a `custom_benchmark_tasks`
-row inserted, deleted or updated in `task_id` or `task_digest` (a pushed fix) asks the
-benchmark's campaign groups. Those two tables ask once per group per statement: the
-update ask pairs each statement's old and new rows on `(campaign_id, task_id)` or
-`(benchmark_id, task_id)`, so a member reorder asks nothing and a pushed fix, which moves
-`task_id`, asks. One UPDATE claiming 500 tiles over 14 groups wrote 7,000 ask rows as a row
+row inserted, deleted or updated in `task_id`, `task_digest` or `ordinal` (a pushed fix,
+or a reorder, since the stored list is in member order) asks the benchmark's campaign
+groups. Those two tables ask once per group per statement: the update ask pairs each
+statement's old and new rows on `(campaign_id, task_id)` or `(benchmark_id, task_id)`
+with a full join, so a pushed fix, which moves `task_id` and pairs with no row, asks. One UPDATE claiming 500 tiles over 14 groups wrote 7,000 ask rows as a row
 trigger and writes 14 (7.6 to 23.6 ms against 63.5 to 175 ms, 2026-11-15, one test
 database). A `run_groups` row naming `launch_request.rerun_of` asks
 that source when inserted with it (`run_group_ask_rerun_source`), row triggers beside the

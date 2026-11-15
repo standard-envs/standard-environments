@@ -47,7 +47,7 @@ ASK_TABLES: tuple[tuple[str, str, str, tuple[str, ...], tuple[str, ...]], ...] =
         "custom_benchmark_tasks",
         _STORING.format(match="g.custom_benchmark_id = r.benchmark_id"),
         "TRUE",
-        ("task_id", "task_digest"),
+        ("task_id", "task_digest", "ordinal"),
         ("benchmark_id", "task_id"),
     ),
 )
