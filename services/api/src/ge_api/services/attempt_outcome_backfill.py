@@ -349,6 +349,21 @@ async def _retained_no_answer(
     )
 
 
+def _stored_reward_errors(rows: list[TrialReward]) -> dict[str, dict]:
+    """The reward-error sidecar as ingest stored it: each errored row but a score's
+    `agent_failed` rewrite (ingest drops an aggregate error on a scored dimension)."""
+    return {
+        row.dimension: {
+            "status": "errored",
+            "error": row.error,
+            "attempts": row.attempts,
+            "kind": row.kind,
+        }
+        for row in rows
+        if row.status == RewardStatus.ERRORED and row.kind != "agent_failed"
+    }
+
+
 def _graded_failure_record(payload: dict) -> dict | None:
     """The agent record rebuilt from a stored failure whose reward Harbor counts; a
     split run's grader trial keeps only that failure's message."""
@@ -485,6 +500,11 @@ async def _rescore_failed_graded_agent_errors(
                 for key, value in payload.items()
                 if key not in (ATTEMPT_OUTCOME_KEY, ATTEMPT_FAILURE_KEY)
             }
+            rows = list(
+                await session.scalars(
+                    sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
+                )
+            )
             # As live ingestion: a grader that attested incomplete fails the attempt,
             # so a rewardless split grade (always `batch_grader_incomplete`) stays.
             if (
@@ -493,7 +513,9 @@ async def _rescore_failed_graded_agent_errors(
                 or not timeout_grade_evidence(payload.get("_ge_evidence_authority"))
                 or classify_grader_attestation(payload.get("_ge_evidence_reason"))
                 is not None
-                or not graded_agent_error(view, agent_record=record)
+                or not graded_agent_error(
+                    view, agent_record=record, reward_errors=_stored_reward_errors(rows)
+                )
                 or classify_agent_phase(
                     record,
                     gateway_requests=_gateway_requests(payload),
@@ -508,9 +530,7 @@ async def _rescore_failed_graded_agent_errors(
             # Review (PR review, reward errors): ingest rewrote every row of a failed
             # attempt to `agent_failed` (668 of 668 such rows, none step-namespaced,
             # 2026-11-02), so these rows are the grade's own dimensions to restore.
-            for row in await session.scalars(
-                sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
-            ):
+            for row in rows:
                 value = (
                     rewards.get(row.dimension) if isinstance(rewards, dict) else None
                 )

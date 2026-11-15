@@ -390,7 +390,9 @@ pass reads the exception type from the failure message ingestion wrote
 (`classify_agent_record` writes `<type>: <message>` and `bounded_message` keeps its head),
 the usage from the stored `agent_result`, and the grade from the retained
 `verifier_result`. It restores the rewards ingestion had set to `errored` /
-`agent_failed`, and requires the same finished
+`agent_failed`, leaves an attempt whose stored rows hold any other errored dimension (the
+judge's reward errors ingest kept, passed back to `graded_agent_error` as its sidecar, as
+live ingest passes them), and requires the same finished
 timestamp, evidence and model-call proof as the timeout repair, and leaves an attempt whose
 grader attested `batch_grader_incomplete`, which ingest fails as `verifier_not_scored`; a
 rewardless split grade always carries that reason, so this pass never writes a 0. It is not paged by

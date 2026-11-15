@@ -860,6 +860,39 @@ async def test_a_stored_failed_split_refusal_is_rescored(
     assert again.rescored_agent_exit_trial_ids == []
 
 
+async def test_a_stored_failed_refusal_beside_a_judge_error_stays_failed(
+    session, users
+):
+    """Review (PR 1895): ingest stores a judge's reward error as its own errored row,
+    and a refusal keeps its grade only without one, so the rescore leaves it failed."""
+    from ge_api.db.tables import JobSubmission
+    from ge_core.ports.runner import RunStatus
+
+    job_id = uuid4()
+    await _failed_split_agent_job(session, job_id=job_id)
+    trial_id = await _failed_split_agent_trial(session, job_id=job_id)
+    session.add(
+        TrialReward(
+            trial_id=trial_id,
+            dimension="judge:criterion",
+            value=None,
+            status="errored",
+            error="judge unavailable",
+            kind="judge",
+        )
+    )
+    await session.flush()
+
+    report = await backfill_attempt_outcomes(
+        session, job_id=job_id, include_graded_timeouts=True
+    )
+
+    assert report.rescored_agent_exit_trial_ids == []
+    trial = await session.get(Trial, trial_id)
+    assert trial.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"
+    assert (await session.get(JobSubmission, job_id)).status == RunStatus.FAILED
+
+
 @pytest.mark.parametrize(
     ("error", "cleared"),
     [("AgentSafetyRefusalError", True), ("NonZeroAgentExitCodeError", False)],
