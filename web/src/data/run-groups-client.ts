@@ -319,6 +319,9 @@ const operatorRetryWireSchema = z.object({
   skipped_details: z.record(z.string(), z.number().int().nonnegative()).optional().default({}),
 });
 
+/** The newer task versions a retry state and a stored group row both carry; absent reads as none. */
+const newerVersionTaskIdsWireSchema = z.array(z.string()).optional().default([]);
+
 const operatorRetryStateWireSchema = z.object({
   can_run_again: z.boolean().optional().default(false),
   active_count: z.number().int().nonnegative(),
@@ -329,7 +332,7 @@ const operatorRetryStateWireSchema = z.object({
   recoverable_count: z.number().int().nonnegative().optional().default(0),
   regradable_count: z.number().int().nonnegative().optional().default(0),
   void_rerun_count: z.number().int().nonnegative().optional().default(0),
-  newer_version_task_ids: z.array(z.string()).optional().default([]),
+  newer_version_task_ids: newerVersionTaskIdsWireSchema,
   retryable_estimated_usd: z.string().optional().default("0"),
 });
 
@@ -849,6 +852,15 @@ function agedStockout(stockout: NonNullable<z.infer<typeof storedSummarySchema>[
     last_seen_at: live[seen.indexOf(Math.max(...seen))].observed_at,
     expires_in_seconds: (Math.min(...seen) + ttl - now) / 1000,
   };
+}
+
+/** The part of a stored campaign group row the campaign page reads. */
+const storedNewerSchema = z.object({ newer_version_task_ids: newerVersionTaskIdsWireSchema });
+
+/** The newer task versions a stored group row names; none when it stores none. */
+export function storedNewerVersions(summary: unknown): readonly string[] {
+  const stored = storedNewerSchema.safeParse(summary);
+  return stored.success ? stored.data.newer_version_task_ids : [];
 }
 
 /** A group from its stored Zero row as of *now* (ms): no children, the stockout aged as REST

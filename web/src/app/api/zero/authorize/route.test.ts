@@ -71,6 +71,23 @@ it("passes a source's run group list through the bridge, answered by the list gr
   }));
 });
 
+it("passes a viewer's own run group list through the bridge with own set, answered by the own-list grant", async () => {
+  vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
+  const { handleRequest } = await import("../../../../../../services/zero/src/handler");
+  const customBenchmarkId = resources[0].id;
+  const groupId = "00000000-0000-4000-8000-000000000002";
+  const fetch = vi.fn(async () => Response.json({ user_id: "alice", pages: [], allowed: [{ kind: "own_run_group_list", id: groupId }] }));
+  vi.stubGlobal("fetch", fetch);
+  const response = await handleRequest(new Request("https://zero.example/query", { method: "POST",
+    headers: { Authorization: token }, body: JSON.stringify(["transform", [{ id: "q1", name: "runGroups.ownForSource", args: [{ customBenchmarkId }] }]]) }),
+  "https://app.example/api/zero/authorize", async (url, init) => POST(new Request(url, init)));
+  expect(response.status).toBe(200);
+  expect((await response.json()).queries[0].ast.table).toBe("run_group_summaries");
+  expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:8001/sync/authorize", expect.objectContaining({
+    body: JSON.stringify({ resources: [], group_lists: [{ customBenchmarkId, own: true }] }),
+  }));
+});
+
 it("forwards every source list a Zero request names: the bridge sets no count of its own", async () => {
   vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
   const { handleRequest } = await import("../../../../../../services/zero/src/handler");

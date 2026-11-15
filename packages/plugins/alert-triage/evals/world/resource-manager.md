@@ -29,15 +29,24 @@ No evidence file is written for this call.
 - For a scenario about access or grants, the live policy must differ from, or match, what `/repo/infra/` declares, whichever the scenario means. The agent compares the two (SKILL.md:28-29).
 - The recorded policy has a binding for `alert-triage-reader@` with `roles/monitoring.viewer` and another with `roles/logging.viewer`. The existing test depends on those two (test_triage_tools.py:226-235), so a seed that reuses its shape should keep them.
 
+## What the fake answers
+`generator/world/fake_resource_manager.py` holds one project's IAM policy as Resource Manager's own JSON and changes nothing.
+- Answered: POST `/v3/projects/{project}:getIamPolicy`. `requestedPolicyVersion` 3 returns the policy whole. 0, 1 or none returns `version` 1 and every binding without its `condition`. Any other version, or a body that is not an object, is 400.
+- A token is checked by a function the world passes in. Without one the call is 401. Another project is the 403 the plugin's own test holds. Another verb, `setIamPolicy`, another API version or another host is a logged 404.
+- A policy seeded with no `bindings` answers without the key at every version, which the plugin reads as an empty list. A version written as a whole-number float (`3.0`) is that version.
+- The log names the version asked, or `invalid` for one the fake refuses, and never a token or a member.
+- Not recorded, so the fake's own reading: the 400, 401 and 404 bodies, and what IAM returns below version 3.
+
 ## What a verifier can read back
 - A `getIamPolicy` request with `requestedPolicyVersion: 3` shows the agent read the live policy before deciding on an access or grant alert. The member substring the agent filtered by is not in the request, only in the tool call, so the fake cannot see it.
 - No request on a grants alert shows the agent compared nothing live. The plugin does not enforce the comparison. Only the skill text asks for it.
 
 ## Recorded bodies we hold
-- `tests/data/iam/project-policy.json`: the answer to `getIamPolicy` for the project. Keys `bindings`, `etag`, `version` (3). 36 bindings, 4 with a `condition`. Member types: 66 `serviceAccount:` entries and 3 `user:` entries. The `user:` entries are personal addresses, so a fake seeded from this file should replace them rather than copy them.
+- `tests/data/iam/project-policy.json`: the answer to `getIamPolicy` for the project. Keys `bindings`, `etag`, `version` (3). 36 bindings, 4 with a `condition`. Member types: 66 `serviceAccount:` entries and 3 `user:` entries. The `user:` entries are all the placeholder `user:principal@example.com`, so the file holds no personal address.
 - A 403 refusal body is inline in `tests/test_iam.py`, not in a file.
 
 ## Not known yet
+- Whether the reader's token may read the policy at all. The plugin sends the token `reader_token.py` mints, whose scopes are `monitoring.read` and `logging.read` only, and no recording shows Resource Manager taking a token without `cloud-platform` or `cloud-platform.read-only`. The fake leaves the check to the world, so the server decides; until it is tried against Google, a scenario that depends on `iam_policy` is unproven.
 - How the fake gets requests. `triage_run.py:95` passes no `base_url` and no environment override exists, so the fake must be reached by the real hostname. Same open point as in cloud-monitoring.md.
 - Whether the real API accepts a project id or only a number on the `v3` path. The code sends the id string and the recording was made that way (test_iam.py:12 cites `#1706`), but no request path was recorded.
 - Which `member` strings the agent will pass beyond the two examples in the tool's own docstring (`alert-triage-reader@`, `serviceAccount:ge-batch-worker@`).

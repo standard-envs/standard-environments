@@ -13746,7 +13746,7 @@
       },
       "GroupListSelection": {
         "additionalProperties": false,
-        "description": "A source whose run group list a viewer asks to read: exactly one of a dataset\nand a custom benchmark.",
+        "description": "A source whose run group list a viewer asks to read: exactly one of a dataset\nand a custom benchmark, and `own` to read only the viewer's own groups of it.",
         "properties": {
           "customBenchmarkId": {
             "anyOf": [
@@ -13771,6 +13771,11 @@
               }
             ],
             "title": "Datasetid"
+          },
+          "own": {
+            "default": false,
+            "title": "Own",
+            "type": "boolean"
           }
         },
         "title": "GroupListSelection",
@@ -29944,6 +29949,7 @@
               "job",
               "run_group",
               "run_group_list",
+              "own_run_group_list",
               "analysis",
               "analysis_evidence",
               "analyze_board",

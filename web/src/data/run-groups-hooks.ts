@@ -1,9 +1,9 @@
-import { hashKey, useQueries, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
+import { hashKey, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
-import { liveSubject, useLiveReads, useLiveSubjects } from "@/lib/live-events";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { useZeroRunGroupList, type ZeroRunGroupRow } from "@/lib/zero-reads";
+import { useZeroOwnRunGroupList, useZeroRunGroupList, type ZeroRunGroupRow } from "@/lib/zero-reads";
 
 import {
   fromStoredSummary,
@@ -14,6 +14,7 @@ import {
   fetchRunGroupRetryState,
   fetchRunGroups,
   sourceKey,
+  storedNewerVersions,
   type BenchmarkSource,
   type RunGroup,
   type RunGroupLane,
@@ -182,20 +183,26 @@ export function useRunGroupRetryState(
   return useQuery({ ...query, enabled });
 }
 
-/** Several groups' retry states, in *groupIds* order, each re-read alone when its own can have changed while `enabled`. */
-export function useRunGroupRetryStates(
-  devUserId: string,
+/** The newer task versions each of a custom benchmark's *groupIds* stores in its synced row;
+ *  empty while the replica has not delivered them, and read only while `enabled`. */
+export function useStoredNewerVersions(
+  customBenchmarkId: string | null,
   groupIds: readonly string[],
   enabled: boolean,
-) {
-  // Each group has its own subscription, so one group's event re-reads only that group.
-  useLiveReads(groupIds.map((groupId) => ({
-    subjects: [enabled && liveSubject.runGroupRetry(groupId)],
-    queryKey: runGroupRetryStateKey(devUserId, groupId),
-  })));
-  return useQueries({
-    queries: groupIds.map((groupId) => ({ ...runGroupRetryStateQuery(devUserId, groupId), enabled })),
-  });
+): ReadonlyMap<string, readonly string[]> {
+  // Review finding shown invalid (no REST fallback): the banner reads synced rows, so it is
+  // absent until the replica delivers them; pressing the button fetches fresh retry state
+  // (okf/architectures/campaigns.md).
+  const rows = useZeroOwnRunGroupList(
+    { kind: "custom", id: customBenchmarkId ?? "" },
+    enabled && customBenchmarkId !== null && groupIds.length > 0,
+  );
+  const wanted = groupIds.join(",");
+  return useMemo(() => {
+    const mine = new Set(wanted.split(","));
+    const stored = Array.isArray(rows) ? rows.filter((row) => mine.has(row.groupId)) : [];
+    return new Map(stored.map((row) => [row.groupId, storedNewerVersions(row.summary)]));
+  }, [rows, wanted]);
 }
 
 /** The server's execution-lane registry with its readiness, read on open and on window
