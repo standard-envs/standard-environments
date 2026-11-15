@@ -1,8 +1,12 @@
 """`ge-ingest score-projection-check` reports drift and gates reader switches."""
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 import pytest
 import sqlalchemy as sa
 from harbor_dataset_test_support import session_scope_for
+from sqlalchemy.ext.asyncio import AsyncSession
 from test_custom_benchmark_rounds_api import _benchmark, _group, _trial
 from test_score_projection import _commit
 
@@ -228,7 +232,50 @@ async def test_a_drifted_metric_key_prints_with_control_characters_escaped(
     monkeypatch.setattr(
         score_projection, "unknown_tool_names", AsyncMock(return_value=[])
     )
+    monkeypatch.setattr(
+        score_projection, "harbor_run_families", AsyncMock(return_value=[("o", "n")])
+    )
     assert await _run(session, monkeypatch) == 1
     out = capsys.readouterr().out
     assert "\x1b" not in out
     assert "t:reward:\\x1b]52;c;aGk=\\x07 value: stored=1.0 expected=0.5" in out
+
+
+async def test_each_family_is_compared_in_its_own_transaction(
+    session, users, monkeypatch
+):
+    """A long check holds one family's read at a time, so a migration's DDL waits on
+    one family rather than the whole run (2026-11-15: a 30-minute check)."""
+    from ge_api.services import score_projection
+
+    benchmark, tasks = await _benchmark(session, 2)
+    group = await _group(session, benchmark, tasks)
+    for task in tasks:
+        await _trial(session, group, task, reward=0.5)
+        await project_family(session, task.org, task.name)
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    scopes: list[list[tuple[str, str]]] = []
+    inner = session_scope_for(session)
+
+    @asynccontextmanager
+    async def counted() -> AsyncIterator[AsyncSession]:
+        """Open the test session's scope, noting which families it compares."""
+        scopes.append([])
+        async with inner() as scoped:
+            yield scoped
+
+    compare = score_projection.projection_differences
+
+    async def noted(scoped, families=None):
+        """Note the families compared in the scope that is open now."""
+        scopes[-1].extend(families or [])
+        return await compare(scoped, families)
+
+    monkeypatch.setattr(score_projection, "projection_differences", noted)
+    monkeypatch.setattr(api_cli, "session_scope", counted)
+    names = sorted((task.org, task.name) for task in tasks)
+    argv = [arg for org, name in names for arg in ("--family", f"{org}/{name}")]
+    args = build_parser().parse_args(["score-projection-check", *argv])
+
+    assert await api_cli._run_score_projection_check(args) == 0
+    assert [scope for scope in scopes if scope] == [[family] for family in names]
