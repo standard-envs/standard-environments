@@ -55,6 +55,19 @@ it("shows nothing unless the server says this owner may update", () => {
   expect(screen.queryByRole("button")).toBeNull();
 });
 
+it("opens the dialog on the page body, outside the header that would clip it", async () => {
+  vi.spyOn(forkApi, "fetchForkUpdatePlan").mockResolvedValue(PLAN);
+  const { container } = render(<ForkUpdateButton taskId={FORK} origin={BEHIND} />, {
+    wrapper: providers,
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Update to v2" }));
+
+  const dialog = screen.getByRole("dialog", { name: "Update fork" });
+  await within(dialog).findByText("Update from origin v1 to v2");
+  expect(container.contains(dialog)).toBe(false);
+  expect(document.body.contains(dialog)).toBe(true);
+});
+
 it("lists each file's source and takes the origin's copy of a conflict by default", async () => {
   vi.spyOn(forkApi, "fetchForkUpdatePlan").mockResolvedValue(PLAN);
   const update = vi.spyOn(forkApi, "updateFork").mockResolvedValue({ id: UPDATED, version: 3 });

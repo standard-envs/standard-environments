@@ -3,6 +3,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -46,7 +47,11 @@ export function ForkUpdateButton({
       >
         Update to v{origin.latestVersion}
       </Button>
-      {open ? <ForkUpdateDialog taskId={taskId} onClose={() => setOpen(false)} /> : null}
+      {/* On document.body: the task header's backdrop blur makes it the containing block
+          of a fixed child, so the overlay would take the header's size and hide the dialog's rows. */}
+      {open
+        ? createPortal(<ForkUpdateDialog taskId={taskId} onClose={() => setOpen(false)} />, document.body)
+        : null}
     </>
   );
 }
