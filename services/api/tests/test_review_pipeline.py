@@ -544,8 +544,8 @@ async def test_submission_persists_declared_catalog_target(
     await _passing_history(
         session,
         task,
-        nop_trial_source=CredentialSource.PLATFORM,
-        oracle_trial_source=CredentialSource.PLATFORM,
+        nop_trial_source=CredentialSource.OWNER_KEYS,
+        oracle_trial_source=CredentialSource.OWNER_KEYS,
     )
 
     submission = await open_submission(
@@ -586,8 +586,8 @@ async def test_a_catalog_submission_of_private_work_is_not_refused_as_private(
     await _passing_history(
         session,
         task,
-        nop_trial_source=CredentialSource.PLATFORM,
-        oracle_trial_source=CredentialSource.PLATFORM,
+        nop_trial_source=CredentialSource.OWNER_KEYS,
+        oracle_trial_source=CredentialSource.OWNER_KEYS,
     )
 
     submission = await open_submission(
@@ -661,8 +661,8 @@ async def test_delivery_targets_require_and_accept_exact_platform_evidence(
     history = await _passing_history(
         session,
         task,
-        nop_trial_source=CredentialSource.PLATFORM,
-        oracle_trial_source=CredentialSource.PLATFORM,
+        nop_trial_source=CredentialSource.OWNER_KEYS,
+        oracle_trial_source=CredentialSource.OWNER_KEYS,
     )
     evaluate, _ = _eligibility_api()
 
@@ -693,8 +693,8 @@ async def test_submission_eligibility_rejects_job_trial_source_mismatch(
         session,
         task,
         nop_trial_source=CredentialSource.BYO_OAUTH,
-        oracle_trial_source=CredentialSource.PLATFORM,
-        nop_job_source=CredentialSource.PLATFORM,
+        oracle_trial_source=CredentialSource.OWNER_KEYS,
+        nop_job_source=CredentialSource.OWNER_KEYS,
     )
     evaluate, eligibility_error = _eligibility_api()
 
@@ -789,12 +789,12 @@ async def test_delivery_eligibility_uses_frozen_not_mutated_live_provenance(
     await session.execute(
         sa.update(JobSubmission)
         .where(JobSubmission.job_id.in_(job_ids))
-        .values(credential_source=CredentialSource.PLATFORM)
+        .values(credential_source=CredentialSource.OWNER_KEYS)
     )
     await session.execute(
         sa.update(Trial)
         .where(Trial.task_id == task.task_id)
-        .values(credential_source=CredentialSource.PLATFORM)
+        .values(credential_source=CredentialSource.OWNER_KEYS)
     )
     await session.flush()
     evaluate, eligibility_error = _eligibility_api()
@@ -819,7 +819,7 @@ async def test_gate_history_refuses_forged_provenance_snapshot(
             task,
             nop_trial_source=CredentialSource.BYO_OAUTH,
             oracle_trial_source=CredentialSource.BYO_OAUTH,
-            nop_snapshot_source=CredentialSource.PLATFORM,
+            nop_snapshot_source=CredentialSource.OWNER_KEYS,
         )
 
     await savepoint.rollback()
@@ -842,8 +842,8 @@ async def test_open_submission_snapshots_evidence_without_later_retargeting(
     await _passing_history(
         session,
         task,
-        nop_trial_source=CredentialSource.PLATFORM,
-        oracle_trial_source=CredentialSource.PLATFORM,
+        nop_trial_source=CredentialSource.OWNER_KEYS,
+        oracle_trial_source=CredentialSource.OWNER_KEYS,
         checked_at=first.checked_at + timedelta(seconds=1),
     )
     await session.refresh(submission)

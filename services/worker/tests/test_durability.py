@@ -3586,7 +3586,7 @@ async def test_credential_tier_lands_on_the_trial(
 ) -> None:
     """A BYO trajectory must never read back as platform-metered.
 
-    `_credential_source` infers PLATFORM from the presence of a virtual key, so
+    `_credential_source` infers OWNER_KEYS from the presence of a virtual key, so
     a job that carried both a platform key and a BYO credential was recorded as
     delivery-eligible -- the exact inversion 013's migration exists to prevent.
     Provenance now comes from the credential on the job.
@@ -4683,7 +4683,7 @@ async def test_a_judge_only_job_records_byo_and_scrubs(
 ) -> None:
     """The gate's oracle rung binds only a judge — all its spend IS the judge's.
 
-    Keying provenance on the AGENT role meant that job recorded PLATFORM or
+    Keying provenance on the AGENT role meant that job recorded OWNER_KEYS or
     UNKNOWN, built no scrubber for the submitter's secrets, and passed no
     credential to ingest. A judge-only BYO run reading back as platform-metered
     is the D14 inversion in its most likely form, because the gate is the path

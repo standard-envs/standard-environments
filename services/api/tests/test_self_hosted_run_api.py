@@ -1646,7 +1646,7 @@ async def _self_hosted_grading_source(
         task_name=task.name,
         task_digest=task.digest,
         agent_name="goose",
-        credential_source=CredentialSource.PLATFORM,
+        credential_source=CredentialSource.OWNER_KEYS,
         exception_type="VerifierTimeoutError",
         harbor_payload={"agent_result": {"completed": True}},
         submitted_by="dev-contributor",

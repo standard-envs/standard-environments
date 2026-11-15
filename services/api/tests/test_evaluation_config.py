@@ -209,7 +209,7 @@ def test_a_trial_with_the_runners_update_switches_stays_comparable(tmp_path) -> 
     assert (
         evaluation_config(
             gateway,
-            credential_source=CredentialSource.PLATFORM,
+            credential_source=CredentialSource.OWNER_KEYS,
             uses_gateway_route=True,
         )
         is not None
@@ -418,7 +418,7 @@ def test_platform_gateway_route_env_is_admitted_without_becoming_identity() -> N
 
     projected = evaluation_config(
         trial,
-        credential_source=CredentialSource.PLATFORM,
+        credential_source=CredentialSource.OWNER_KEYS,
         uses_gateway_route=True,
     )
 
@@ -613,7 +613,7 @@ def test_additional_gateway_judge_model_exposure_requires_comparability() -> Non
 
 
 @pytest.mark.parametrize(
-    "credential_source", (CredentialSource.PLATFORM, CredentialSource.BYO_API_KEY)
+    "credential_source", (CredentialSource.OWNER_KEYS, CredentialSource.BYO_API_KEY)
 )
 @pytest.mark.parametrize("harness", ("kimi-code", "grok-build", "openclaw", "vibe"))
 def test_platform_gateway_env_requires_the_complete_channel_shape(
@@ -707,7 +707,7 @@ def test_fixed_gateway_injections_are_validated_without_becoming_identity(
 
     projected = evaluation_config(
         trial,
-        credential_source=CredentialSource.PLATFORM,
+        credential_source=CredentialSource.OWNER_KEYS,
         uses_gateway_route=True,
     )
 
@@ -720,7 +720,7 @@ def test_fixed_gateway_injections_are_validated_without_becoming_identity(
         assert (
             evaluation_config(
                 trial,
-                credential_source=CredentialSource.PLATFORM,
+                credential_source=CredentialSource.OWNER_KEYS,
                 uses_gateway_route=True,
             )
             is None
@@ -731,7 +731,7 @@ def test_fixed_gateway_injections_are_validated_without_becoming_identity(
         assert (
             evaluation_config(
                 trial,
-                credential_source=CredentialSource.PLATFORM,
+                credential_source=CredentialSource.OWNER_KEYS,
                 uses_gateway_route=True,
             )
             is None
@@ -1591,7 +1591,7 @@ def _named_run(**kwargs):
     )
     return evaluation_config(
         trial,
-        credential_source=CredentialSource.PLATFORM,
+        credential_source=CredentialSource.OWNER_KEYS,
         resolved_model_name=f"self-hosted/{_NEMOTRON}",
         uses_gateway_route=True,
         **kwargs,
@@ -1675,7 +1675,7 @@ def _claude_run(
     )
     return evaluation_config(
         trial,
-        credential_source=CredentialSource.PLATFORM,
+        credential_source=CredentialSource.OWNER_KEYS,
         resolved_model_name=f"self-hosted/{_NEMOTRON}",
         uses_gateway_route=True,
         model_quantization="UD-Q4_K_XL",
@@ -1772,7 +1772,7 @@ def _terminus_run(kwargs: dict, parameters: dict | None, frozen: dict | None = N
     )
     return evaluation_config(
         trial,
-        credential_source=CredentialSource.PLATFORM,
+        credential_source=CredentialSource.OWNER_KEYS,
         resolved_model_name=_QWEN,
         uses_gateway_route=True,
         model_parameters=parameters,
@@ -1851,7 +1851,7 @@ def _openai_channel_run(harness: str, version: str, agent: dict, parameters: dic
     )
     return evaluation_config(
         trial,
-        credential_source=CredentialSource.PLATFORM,
+        credential_source=CredentialSource.OWNER_KEYS,
         resolved_model_name=_QWEN,
         uses_gateway_route=True,
         model_parameters=parameters,
@@ -2001,7 +2001,7 @@ def test_frozen_reasoning_never_stays_among_the_parameters() -> None:
     )
     resolved = evaluation_config(
         trial,
-        credential_source=CredentialSource.PLATFORM,
+        credential_source=CredentialSource.OWNER_KEYS,
         resolved_model_name=f"self-hosted/{_NEMOTRON}",
         uses_gateway_route=True,
         model_quantization="UD-Q4_K_XL",
@@ -2096,7 +2096,7 @@ def test_a_trial_stored_under_its_alias_is_named_by_its_endpoint_model(
 ) -> None:
     """A run from before 2026-10-06 stores the gateway alias as its model."""
     stored = {
-        "credential_source": CredentialSource.PLATFORM,
+        "credential_source": CredentialSource.OWNER_KEYS,
         "model_quantization": "UD-Q4_K_XL",
         "uses_gateway_route": True,
     }
@@ -2204,7 +2204,7 @@ def test_a_gateway_routed_run_still_needs_the_channel_prefix() -> None:
     assert (
         evaluation_config(
             trial,
-            credential_source=CredentialSource.PLATFORM,
+            credential_source=CredentialSource.OWNER_KEYS,
             uses_gateway_route=True,
         )
         is None

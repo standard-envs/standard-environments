@@ -1218,7 +1218,7 @@ async def test_costless_reingest_keeps_trial_and_later_cost_source_identical(
         session,
         submission.job_id,
         job_result([payload]),
-        credential_source=CredentialSource.PLATFORM,
+        credential_source=CredentialSource.OWNER_KEYS,
     )
 
     trial = await session.get(Trial, payload["id"])
@@ -1261,7 +1261,7 @@ async def test_reingest_cannot_rewrite_credential_provenance(
         session,
         submission.job_id,
         job_result([payload]),
-        credential_source=CredentialSource.PLATFORM,
+        credential_source=CredentialSource.OWNER_KEYS,
     )
 
     trial = await session.get(Trial, payload["id"])
@@ -1353,7 +1353,7 @@ def test_delivery_eligibility_refuses_anything_it_cannot_recognise() -> None:
     made *everything* ineligible pass, and asserting only the acceptances would
     let one that made everything eligible pass.
     """
-    assert is_delivery_eligible(CredentialSource.PLATFORM)
+    assert is_delivery_eligible(CredentialSource.OWNER_KEYS)
     assert is_delivery_eligible("platform")
     assert is_delivery_eligible(CredentialSource.BYO_OAUTH)
     assert is_delivery_eligible("byo_oauth")

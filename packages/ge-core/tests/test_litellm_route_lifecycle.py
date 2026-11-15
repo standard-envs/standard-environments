@@ -438,7 +438,7 @@ def test_platform_gateway_owns_mixed_run_provenance() -> None:
         ),
     )
 
-    assert spec.credential_source is CredentialSource.PLATFORM
+    assert spec.credential_source is CredentialSource.OWNER_KEYS
 
 
 async def test_release_refuses_an_untrusted_gateway_identity_after_rotation(

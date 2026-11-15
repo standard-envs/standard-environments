@@ -159,13 +159,13 @@ def _configuration(label: str, digest_seed: str | None = None) -> dict:
         "harness_version": "1.0.0",
         "reasoning_effort": "high",
         "agent_options": {},
-        "credential_source": CredentialSource.PLATFORM.value,
+        "credential_source": CredentialSource.OWNER_KEYS.value,
         "environment": {"type": "docker", "source_build": False},
         "judge": {
             "backend": "task_default",
             "model": "task_default",
             "effort": "provider_default",
-            "credential_source": CredentialSource.PLATFORM.value,
+            "credential_source": CredentialSource.OWNER_KEYS.value,
             "credential_provider": "openai",
         },
     }

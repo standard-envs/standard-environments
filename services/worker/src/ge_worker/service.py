@@ -3972,7 +3972,7 @@ class JobService:
         """
         # **Any role, not just the agent.** The gate's oracle rung binds only a
         # judge -- all of its spend *is* the judge's -- and keying on AGENT
-        # meant that job recorded PLATFORM or UNKNOWN, built no scrubber for
+        # meant that job recorded OWNER_KEYS or UNKNOWN, built no scrubber for
         # the submitter's secrets, and passed no credential to ingest. A
         # judge-only BYO run reading back as platform-metered is the D14
         # inversion in its most likely form, because the gate is the path most

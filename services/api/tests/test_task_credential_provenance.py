@@ -202,12 +202,12 @@ async def test_task_detail_reports_frozen_current_credential_provenance(
     await session.execute(
         sa.update(JobSubmission)
         .where(JobSubmission.job_id.in_(evidence_jobs))
-        .values(credential_source=CredentialSource.PLATFORM)
+        .values(credential_source=CredentialSource.OWNER_KEYS)
     )
     await session.execute(
         sa.update(Trial)
         .where(Trial.job_id.in_(evidence_jobs))
-        .values(credential_source=CredentialSource.PLATFORM)
+        .values(credential_source=CredentialSource.OWNER_KEYS)
     )
     await session.flush()
 
@@ -280,7 +280,7 @@ async def test_submission_detail_reports_pinned_not_latest_gate_provenance(
     await _passing_history(
         session,
         task,
-        source=CredentialSource.PLATFORM,
+        source=CredentialSource.OWNER_KEYS,
         checked_at=first.checked_at + timedelta(seconds=1),
     )
 
