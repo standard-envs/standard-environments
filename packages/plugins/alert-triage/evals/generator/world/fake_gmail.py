@@ -45,7 +45,7 @@ class Gmail:
         self._authorized = authorized
         self._clock = clock
         self._labels: dict[str, str] = {}
-        for name in labels:
+        for name in dict.fromkeys(labels):
             self._new_label(name)
         #: History before this id is not kept: a cursor below it gets Gmail's 404.
         self._floor = history_id
@@ -175,9 +175,10 @@ class Gmail:
             "start": query.get("startHistoryId"),
             "label": self._name(query.get("labelId")),
         }
-        if not query.get("startHistoryId", "").isdigit() or query.get("historyTypes") != "messageAdded":
+        cursor = re.fullmatch(r"[0-9]+", query.get("startHistoryId", ""))
+        if cursor is None or query.get("historyTypes") != "messageAdded":
             return entry, google_refusal(400, "INVALID_ARGUMENT", "Invalid history request", "invalidArgument")
-        start = int(query["startHistoryId"])
+        start = int(cursor[0])
         # Review (headless, 2026-11-15), not changed: a cursor ahead of the mailbox gets an empty page.
         # What Gmail answers to one is not recorded, and the plugin only sends cursors Gmail gave it.
         if start < self._floor:
@@ -197,7 +198,7 @@ class Gmail:
     def _list(self, query: dict[str, str]) -> tuple[dict[str, Any], Answer]:
         """Every message under one label, newest first, in one page; `q` takes `after:<epoch seconds>` only."""
         entry = {"method": "messages.list", "label": self._name(query["labelIds"]), "q": query.get("q")}
-        after = re.fullmatch(r"after:(\d+)", query.get("q", "after:0"))
+        after = re.fullmatch(r"after:([0-9]+)", query.get("q", "after:0"))
         if after is None:
             return entry, google_refusal(400, "INVALID_ARGUMENT", "This fake reads `after:` only", "invalidArgument")
         found = [

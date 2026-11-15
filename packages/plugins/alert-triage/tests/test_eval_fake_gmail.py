@@ -262,6 +262,36 @@ def test_history_asked_for_without_a_label_is_the_inboxes(wired):
     assert [record["messages"][0]["id"] for record in answer.body["history"]] == ["m1", "m2"]
 
 
+@pytest.mark.parametrize(
+    ("path", "query"),
+    [
+        ("/history", "startHistoryId=%C2%B2&historyTypes=messageAdded"),
+        ("/history", "startHistoryId=%D9%A3&historyTypes=messageAdded"),
+        ("/messages", "labelIds=INBOX&q=after%3A%D9%A3"),
+    ],
+)
+def test_a_number_not_written_in_ascii_digits_is_a_logged_400(wired, path, query):
+    """Python reads `²` and `٣` as digits; Gmail's ids and epoch seconds are ASCII, so these are malformed."""
+    bearer = {"authorization": f"Bearer {TOKEN}"}
+    answer = wired.fake.answer(Call("GET", "gmail.googleapis.com", f"{client._ME}{path}", bearer, b"", query))
+
+    assert answer.status == 400
+    assert [line["status"] for line in wired.logged()] == [400]
+
+
+def test_a_seed_label_named_twice_is_one_label_and_shares_no_id(tmp_path):
+    """Two sources may share a label, so a seed list can repeat a name; each name still gets its own id."""
+    log = Log(tmp_path / "calls.jsonl", clock=lambda: NOW)
+    fake = FakeGmail(log, address="a@example.com", authorized=lambda _: True, labels=["A", "A", "B"])
+    fake.deliver(mail("m1"), ["A"])
+
+    assert fake.state()["labels"] == {"A": "Label_1", "B": "Label_2"}
+    query = "startHistoryId=1000&historyTypes=messageAdded&labelId=Label_2"
+    bearer = {"authorization": f"Bearer {TOKEN}"}
+    answer = fake.answer(Call("GET", "gmail.googleapis.com", f"{client._ME}/history", bearer, b"", query))
+    assert "history" not in answer.body
+
+
 def test_the_calls_this_fake_does_not_answer_yet_are_logged_404s(wired):
     """Filters, the sender search and the metadata read belong to the sources card, which no scenario opens."""
     bearer = {"authorization": f"Bearer {TOKEN}"}

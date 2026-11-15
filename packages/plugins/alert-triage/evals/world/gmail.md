@@ -43,6 +43,8 @@ Error handling (`client.py:46-52`): the plugin reads `error.message` and `error.
 - The world puts mail in with `deliver(message, labels)`: a full message resource, which gets `UNREAD`, `INBOX` and the named labels, the next history id, and one history record. It publishes nothing to Pub/Sub; whoever builds the world joins the two.
 - A token is checked by a function the world passes in (the Google sign-in fake's, once it exists). A call without a `Bearer` token that function accepts is 401 and changes nothing.
 - One page only: no answer carries `nextPageToken`.
+- A history cursor or an `after:` value not written in ASCII digits is 400.
+- A label named twice in the seed list is one label.
 - A cursor below the history id the mailbox started at is Gmail's recorded 404 (`history-too-old.json`), and so is a message that is not there.
 - Not recorded from Gmail, so the fake's own reading: the 401 body, the 409 on a label that exists, the 400 for a label id the mailbox lacks or a malformed watch or history request, and the answers to label create and `modify`.
 - `modify` adds no history record, and stores a label named twice in one call once.
