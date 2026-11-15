@@ -3,7 +3,7 @@ credentials, with no side proxy, socket file or temp directory."""
 
 from __future__ import annotations
 
-from typing import Any, Final
+from typing import Any
 
 import asyncpg
 import google.auth
@@ -18,15 +18,6 @@ _SCOPES = (
     "https://www.googleapis.com/auth/sqlservice.login",
     "https://www.googleapis.com/auth/cloud-platform",
 )
-#: Plan each execution for its own values, since a cached generic plan ignores them and
-#: can pick a nested loop that rescans a table per row. Startup values survive rollback.
-SERVER_SETTINGS: Final = {"plan_cache_mode": "force_custom_plan"}
-
-
-def with_server_settings(kwargs: dict[str, Any]) -> dict[str, Any]:
-    """asyncpg `kwargs` with `SERVER_SETTINGS` added; the caller's own settings win."""
-    named = kwargs.get("server_settings") or {}
-    return {**kwargs, "server_settings": {**SERVER_SETTINGS, **named}}
 
 
 class CloudSqlCreator:
@@ -80,7 +71,7 @@ class CloudSqlCreator:
             user=self._user,
             db=self._database,
             enable_iam_auth=True,
-            **with_server_settings(kwargs),
+            **kwargs,
         )
 
     async def close(self) -> None:
@@ -95,14 +86,10 @@ async def connect_one(
 ) -> asyncpg.Connection:
     """One unpooled asyncpg connection (a lease or LISTEN): in-process to Cloud SQL
     when `instance` is set, else to the URL's own host."""
-    # Review finding (a pooler may reject the startup parameter) stands as designed:
-    # with an instance set, every path dials Cloud SQL through the connector with no
-    # pooler, and `SHOW plan_cache_mode` on a production `connect_one` with an instance
-    # reads `force_custom_plan`.
     if not instance:
         dsn = make_url(database_url).set(drivername="postgresql")
         return await asyncpg.connect(
-            dsn.render_as_string(hide_password=False), **with_server_settings(kwargs)
+            dsn.render_as_string(hide_password=False), **kwargs
         )
     creator = CloudSqlCreator(instance, database_url, impersonate)
     try:

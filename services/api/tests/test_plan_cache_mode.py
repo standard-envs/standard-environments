@@ -1,5 +1,4 @@
-"""Every engine connection plans each execution with its own values, on the local URL
-and on the Cloud SQL creator production uses."""
+"""Connections keep PostgreSQL auto planning outside the campaign comparison read."""
 
 from __future__ import annotations
 
@@ -16,7 +15,7 @@ from ge_api.db import cloud_sql, session
 from ge_api.settings import ApiSettings
 
 INSTANCE = "general-envs-poc-20260824:us-east1:ge-dev-pg"
-FORCED = "force_custom_plan"
+DEFAULT = "auto"
 #: A statement cheap enough that `auto` switches to its generic plan from the sixth run.
 LOOKUP = "SELECT count(*) FROM pg_class WHERE relname = :name"
 
@@ -80,40 +79,40 @@ async def _mode(connection: AsyncConnection) -> str | None:
     return await connection.scalar(sa.text("SHOW plan_cache_mode"))
 
 
-async def test_a_connection_keeps_custom_plans_through_rollback_and_checkout(
+async def test_a_connection_keeps_auto_planning_through_rollback_and_checkout(
     engine: AsyncEngine,
 ) -> None:
-    """New, rolled back and checked out again, a connection forces custom plans."""
+    """New, rolled back and checked out again, a connection keeps auto planning."""
     async with engine.connect() as connection:
-        assert await _mode(connection) == FORCED
+        assert await _mode(connection) == DEFAULT
         backend = await connection.scalar(sa.text("SELECT pg_backend_pid()"))
         await connection.execute(sa.text("SELECT 1"))
         await connection.rollback()
-        assert await _mode(connection) == FORCED
+        assert await _mode(connection) == DEFAULT
     async with engine.connect() as connection:
         again = await connection.scalar(sa.text("SELECT pg_backend_pid()"))
         assert again == backend
-        assert await _mode(connection) == FORCED
+        assert await _mode(connection) == DEFAULT
 
 
-async def test_a_lease_or_listen_connection_plans_custom_and_keeps_its_name(
+async def test_a_lease_or_listen_connection_keeps_auto_planning_and_its_name(
     database_url: str,
 ) -> None:
-    """`connect_one` adds the setting beside the `application_name` its caller sets."""
+    """`connect_one` preserves the caller's `application_name` and auto planning."""
     connection = await cloud_sql.connect_one(
         database_url, server_settings={"application_name": "ge-plan-test"}
     )
     try:
-        assert await connection.fetchval("SHOW plan_cache_mode") == FORCED
+        assert await connection.fetchval("SHOW plan_cache_mode") == DEFAULT
         assert await connection.fetchval("SHOW application_name") == "ge-plan-test"
     finally:
         await connection.close()
 
 
-async def test_a_statement_run_seven_times_never_takes_the_generic_plan(
+async def test_a_statement_run_seven_times_reuses_the_generic_plan(
     engine: AsyncEngine,
 ) -> None:
-    """The prepared statement the driver caches is planned for its values each run."""
+    """Auto planning reuses a generic plan once five custom plans prove no cheaper."""
     async with engine.connect() as connection:
         for name in ("pg_class", "pg_type", "pg_proc") * 2 + ("pg_attribute",):
             await connection.execute(sa.text(LOOKUP), {"name": name})
@@ -126,7 +125,4 @@ async def test_a_statement_run_seven_times_never_takes_the_generic_plan(
                 )
             )
         ).all()
-    # Review finding (fragile catalog read) stands as designed: red on main as
-    # `[(2, 5)] == [(0, 7)]`, an empty result fails the equality, and the columns exist
-    # from PostgreSQL 14; Cloud SQL is pinned to 18 (`modules/cloud-sql/variables.tf`).
-    assert [tuple(row) for row in plans] == [(0, 7)]
+    assert [tuple(row) for row in plans] == [(2, 5)]

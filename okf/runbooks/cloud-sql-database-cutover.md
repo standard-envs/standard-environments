@@ -354,21 +354,21 @@ contributor gets a separately provisioned developer identity instead;
 [Contributing](../../CONTRIBUTING.md) covers it with the GCS, KMS and WorkOS
 setup, which database impersonation does not authenticate.
 
-Every connection that `get_engine`, `CloudSqlCreator` or `connect_one` opens starts
-with `plan_cache_mode=force_custom_plan` (`SERVER_SETTINGS` in `ge_api/db/cloud_sql.py`).
-That covers the API, worker and orchestrator engines, the control lease, the
-task-share LISTEN connection, the in-process read in `scripts/migrations_report.py`
-and the Zero publication bootstrap (`infra/zero/bootstrap.py`). Postgres then plans
-each execution of a prepared statement for its own values, instead of moving to one
-generic plan from the sixth run when that plan's estimate looks cheaper. The setting
-is a startup parameter, so a rollback or the pool's reset on check-in keeps it.
-`CloudSqlCreator` adds it itself, because SQLAlchemy calls an `async_creator` with no
-arguments and the engine's `connect_args` never reach it. Alembic,
-`scripts/migrate.py`, the sync revision read in `scripts/migrations_report.py`, the
-engines in `ge_api/testing.py`, the ge-criteria database checks and Zero's own server
-connections keep the server default, `auto`. To check, run `SHOW plan_cache_mode` on a
-connection opened through the engine or `connect_one`. To revert, remove the entry
-from `SERVER_SETTINGS` and deploy.
+`get_engine`, `CloudSqlCreator` and `connect_one` leave `plan_cache_mode` at the
+server default, `auto`; `connect_one` still passes any caller-supplied server settings
+through unchanged. API, worker, orchestrator, lease and LISTEN connections can reuse
+generic prepared plans. A rollback or pool checkout does not force custom planning.
+
+Only the campaign comparison's aggregate `means` SELECT uses
+`plan_cache_mode=force_custom_plan`, for both dataset and custom-benchmark campaigns
+(`services/campaign_comparison.py`). It reads the prior mode and changes it with
+transaction-local `set_config` inside a savepoint, then restores that exact mode
+before `observed_efforts` or any later query. A failed SELECT rolls back the savepoint,
+restoring the mode without ending the caller's transaction. This keeps custom
+planning on the known slow comparison query while removing the global override;
+it does not implement the pending join rewrite or establish a production latency
+or CPU improvement. `SHOW plan_cache_mode` outside that SELECT reads the prior mode.
+To revert, execute `means` directly without the temporary mode change and deploy.
 
 The protected `runtime.env` listed above names the retired 2026-09-05 socket; use
 the three `.env` values instead, then `mise run dev` starts main on `8001`.

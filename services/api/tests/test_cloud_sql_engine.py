@@ -59,7 +59,6 @@ async def test_an_instance_in_env_connects_in_process_as_the_urls_iam_user(
                     "user": "ge-dev-runtime@general-envs-poc-20260824.iam",
                     "db": "ge",
                     "enable_iam_auth": True,
-                    "server_settings": {"plan_cache_mode": "force_custom_plan"},
                 },
             )
         ]
@@ -171,7 +170,6 @@ async def test_connect_one_opens_the_instance_in_process_and_stops_its_refresh(
 
     assert connection == "connection"
     assert fake.calls[0][2]["server_settings"] == {
-        "plan_cache_mode": "force_custom_plan",
         "application_name": "ge-control:host",
     }
     assert fake.closed
