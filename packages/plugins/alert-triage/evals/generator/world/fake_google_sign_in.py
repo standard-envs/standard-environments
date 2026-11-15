@@ -25,6 +25,8 @@ LIFETIME = re.compile(r"([0-9]+)s")
 MINTING_SCOPES = ("https://www.googleapis.com/auth/cloud-platform", "https://www.googleapis.com/auth/iam")
 #: How long an OAuth access token lives, as Google's `expires_in` says.
 TOKEN_SECONDS = 3599
+#: The longest Google lets a service account's assertion be good for, from `iat` to `exp`.
+ASSERTION_SECONDS = 3600
 
 DENIED = google_refusal(
     403,
@@ -185,7 +187,8 @@ class GoogleSignIn:
         starts = claims.get("nbf", issued)
         dated = all(type(moment) in (int, float) for moment in (issued, expires, starts)) and starts <= self._clock()
         scopes = scope.split() if isinstance(scope, str) else []
-        if not dated or not issued <= self._clock() < expires or not scopes:
+        in_date = dated and issued <= self._clock() < expires <= issued + ASSERTION_SECONDS
+        if not in_date or not scopes:
             return entry, refused
         token = self._issue(issuer, scopes, TOKEN_SECONDS)
         return entry, Answer(200, {"access_token": token, "expires_in": TOKEN_SECONDS, "token_type": "Bearer"})

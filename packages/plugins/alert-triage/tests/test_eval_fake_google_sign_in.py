@@ -238,6 +238,7 @@ def test_the_job_mints_the_readers_token_with_the_plugins_own_code(tmp_path, mon
         pytest.param({"aud": "https://example.com/token"}, id="another audience"),
         pytest.param({"exp": int(NOW) - 1, "iat": int(NOW) - 3600}, id="expired"),
         pytest.param({"iat": int(NOW) + 60, "exp": int(NOW) + 3600}, id="not yet issued"),
+        pytest.param({"exp": int(NOW) + 3601}, id="good for more than an hour"),
         pytest.param({"exp": "soon"}, id="a date that is no number"),
         pytest.param({"scope": ""}, id="no scope"),
         pytest.param({"scope": "   "}, id="a blank scope"),
