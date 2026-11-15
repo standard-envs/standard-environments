@@ -1273,9 +1273,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   block is the row's last part, exactly `n` slots plus 16 px wide, or the room when its bars
   need more, and only then (slots at 40 px) its frame scrolls sideways. The ring is the
   space left of the bars, at most the row's 472 px height (`UPRIGHT_HEIGHT`), centred in
-  that space; stacked, it is the row's width or 472 px. At a 1440 px page (a 1376 px row)
-  11 run groups get 64 px slots and a 472 px ring, 15 a 360 px ring, and 20 fit unscrolled
-  at 50 px slots with the ring at 320 px. The Axis switch sits in the ring's hole under the
+  that space; stacked, it is the row's width or 472 px. On RandomBench at a 1440 px page (a 1374 px
+  row, measured 2026-11-14) 11 run groups get 64 px slots and a 472 px ring, 15 a 321 px ring, and 20 fit unscrolled
+  at 49 px slots with the ring at 294 px, the names' lean taking it under 320. The Axis switch sits in the ring's hole under the
   task total, so the ring takes the row's whole height (it sat above a 440 px ring until
   then). The
   chips are its one control: a pick redraws the bars and lights the pair's slice in the ring,
@@ -1300,7 +1300,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   registry definition, tasks and share. The ring is also a focusable group ("Sectors by
   <axis>"): ArrowRight and ArrowLeft step that card through the slices with `EChart`'s `tip`
   (ECharts `showTip`, `hideTip` on blur), and a hidden list it is described by names every
-  slice with its tasks, share and definition, the No label slice included. Slices run largest first and each takes one solid
+  slice with its tasks, share and definition, the No label slice included. A visually hidden polite live region
+  (`aria-live="polite"`, `sr-only`) says the slice the arrow keys reach, its name, tasks and share, and empties on blur
+  (2026-11-14); nothing visible changes. Slices run largest first and each takes one solid
   colour by place: `SECTOR_HUES`, the charting skill's eight hues in light and dark, then
   `SECTOR_SECOND_STEPS`, a second step of each hue (the landing lane's `SECOND_STEPS`), so the taxonomy's 16
   capabilities (its largest ring axis) all differ; a longer axis would repeat them in order.
@@ -1349,7 +1351,10 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   line and the 10 px margin). A leaning name reaches left of its bar by about sin 20 degrees of its length, so `rowFit`
   takes each name's length, left to right, and widens the bars by `lean`, what the first names reach past the plot's
   8 px side; the slots stay as they were and beside the ring the room comes out of the ring's, which can go under its
-  320 px least size by that much. The grid starts `lean` px in and drops `containLabel` for ECharts 6's
+  320 px least size by that much, down to `RING_FLOOR`, 280 px (2026-11-14): the Axis labels' text needs a 270 px ring
+  to stay inside the hole (measured on RandomBench; the chips' borders touch the slices under 304). A lean that would take
+  the ring lower stacks the row as on a phone: `rowFit` lays it out again stacked, with slots from the whole row, the bars
+  at its width and scrolling when they need more, and the ring the row's width up to 472 px. The grid starts `lean` px in and drops `containLabel` for ECharts 6's
   `outerBoundsMode: "auto"`, which keeps the names inside the canvas (so never under the ring or past the card) and
   shrinks only the plot's bottom for them. The bar and slot are `rowFit`'s, so `Built.w` is its `chart`, the run
   groups times the slot plus 16 plus `lean`; `EChart` draws a chart that names its
@@ -1362,7 +1367,10 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   series; its log and interval charts draw dots sideways as before. The card has the board's All / Lineup switch (`scope: true`) and follows
   the lineup until it is pressed, so `pairScores` takes the run groups from `scopeIds` as
   the ranked cards do. A run group with no cell for the pair has no bar, and a lineup member
-  without one is named under the chart. A bar prints its value alone, even over fewer of the
+  without one is named under the chart. An empty chart in place of the bars (an empty Lineup) flexes beside the ring
+  and, since 2026-11-14, takes the row's width when stacked, as the ring's column does; its wrapper had been 0 px wide
+  on a phone, so the notice never drew. Beside the ring in a row under about 1,032 px (472 + 40 + the notice's 520 px
+  text width) that notice is still clipped. A bar prints its value alone, even over fewer of the
   pair's tasks than the chip's count, and every bar's hover card has a Scored tasks line, "n of N". `n_tasks` counts reward cells, which come only from scored
   attempts, so a task the run group ran and only failed is outside it; the wording says
   scored, not ran, for that reason. A board stored before cells carried `n_tasks` draws its

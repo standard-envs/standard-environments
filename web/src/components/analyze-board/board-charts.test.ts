@@ -1441,6 +1441,21 @@ it("reserves a leaning name's reach left of the bars out of the ring's room, nev
     expect(rowFit(n, width).slot * Math.cos(Math.PI / 9) - 14).toBeGreaterThan(20);
 });
 
+it("stacks the row once the names' lean would leave the ring under its floor, so the ring never shrinks to nothing", () => {
+  // The floor is 280 px: the Axis labels' text needs a 270 px ring to stay inside the ring's hole (measured live).
+  for (const n of [8, 10]) for (const width of [680, 800, 1024]) for (const first of [60, 80, 150, 200]) {
+    const f = rowFit(n, width, true, [first, ...Array(n - 1).fill(20)]);
+    expect([n, width, first, f.ring >= (f.beside ? 280 : 0)]).toEqual([n, width, first, true]);
+    // Stacked, the ring takes the row's width or its most, and the bars take the row and scroll when they need more.
+    if (!f.beside) expect([f.ring, f.bars, f.scrolls]).toEqual([Math.min(472, width), Math.min(f.chart, width), f.chart > width]);
+  }
+  // A 150 character first name took the ring to -23 px beside eight bars in a 680 px row; it now stacks.
+  expect(rowFit(8, 680, true, [150, ...Array(7).fill(20)])).toMatchObject({ beside: false, ring: 472 });
+  // The live boards at a 1374 px row keep their rings beside the bars: 11 run groups at 472 px, 20 at 284 px.
+  expect(rowFit(11, 1374, true, [31, ...Array(10).fill(20)])).toMatchObject({ beside: true, ring: 472 });
+  expect(rowFit(20, 1374, true, [31, 31, ...Array(18).fill(20)])).toMatchObject({ beside: true, ring: 284 });
+});
+
 it("opens an upright chart's hover card whole: left of the pointer beside the ring, centred on stacked bars, confined when they scroll", () => {
   const v = view();
   const rows = v.m.ids.map((config) => ({ config, value: 0.4 }));
