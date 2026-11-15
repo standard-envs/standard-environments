@@ -448,7 +448,9 @@ every row stays reachable and print shows them all. One cell holds the model wit
 beneath, and that heading offers the three stored sorts. Tokens per round read compact at four significant digits
 (454.7M, 1.477B), with the exact count in the cell's title and in screen-reader text. A row with no complete round shows its summed tokens, time and cost
 with no coverage note, shown, spoken or in a title, on every lane, as the app's tables do; its Tasks cell (184/330) states the coverage. A part's `cost_estimated` changes nothing a visitor sees, on every lane and harness: the cost shows no "estimated" label (`leaderboard_usage.aggregate_usage` sets the flag for a whole row when any one counted receipt's cost was estimated). Sort headings carry no border, only a tint on hover and keyboard focus. The task list names each task by its name and
-version with no org before them, on every lane, while the app shows `org/name`. The `tasks` part still carries `org`. It prints a
+version, on every lane, while the app shows `org/name`. Only a name that two orgs in the listing share shows each
+task's org before it, in the cell and in its graded runs' table name (`sharedNames` in `render.ts`). The `tasks` part
+always carries `org`. It prints a
 task's stored title under its name only when the two differ, where the app always shows both. Each task's graded runs
 scroll sideways in a frame of their own.
 

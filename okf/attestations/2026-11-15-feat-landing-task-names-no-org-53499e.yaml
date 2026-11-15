@@ -26,3 +26,31 @@
   status: unknown
   method: "Dependency-only: Searched for taskOrg, taskCell, org/name, render.ts, public-benchmark and 'task name': no match."
   details: "Named only through its dependency on custom-benchmarks.md; the edited sentence covers the public task list alone. Rest not read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-task-names-no-org"
+  at: "2026-11-15T02:51:47Z"
+  kind: reread
+  status: pass
+  method: "Read the public task-list sentences against taskCell, sharedNames, taskLabel and runsTable in landing/src/lib/public-benchmark/render.ts and the task-cell tests. The rest of the note was not re-read."
+  details: "The task list names a task by name and version, with each task's org only on a name two orgs in the listing share, in the cell and the graded runs' table name; the part always carries org."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-landing-task-names-no-org"
+  at: "2026-11-15T02:51:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for taskOrg, taskCell, org/name, render.ts, public-benchmark, 'task name', 'public task|listing|benchmarks page', /benchmarks/?listing and landing/, and read every match: lines 67 and 234-265 and 544."
+  details: "Those lines cover landing's deploy, Worker mail, drafts and comments; none says how the public page names a task. Rest not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-landing-task-names-no-org"
+  at: "2026-11-15T02:51:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for taskOrg, taskCell, org/name, render.ts, public-benchmark, 'task name', 'public task|listing|benchmarks page', /benchmarks/?listing and landing/, and read every match: lines 260, 442, 488, 775, 896, 1042, 1081, 1164-1165 and 1339."
+  details: "They cover the app board's org/name keys and axis, the listing refresh that writes the parts, and the bar design; none says how the public task list names a task. Rest not read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-landing-task-names-no-org"
+  at: "2026-11-15T02:51:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for taskOrg, taskCell, org/name, render.ts, public-benchmark, 'task name', 'public task|listing|benchmarks page', /benchmarks/?listing and landing/, and read every match: lines 4, 26, 45, 54-61, 154 and 168."
+  details: "'Public' there means the app's task catalog the builder searches, not the public listing page. Rest not read."

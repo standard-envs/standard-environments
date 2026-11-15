@@ -85,8 +85,10 @@ test("a sort heading has no border but tints on hover and keyboard focus, so it 
   assert.match(css, /\.tableWrap \.sortButton:focus-visible\{[^}]*outline:2px solid/, "the focus ring stays");
 });
 
-test("the built page ships no style for a task's org, since the page prints none", () => {
-  assert.doesNotMatch(readAssets(site.out, ".css"), /\.taskOrg\b/);
+test("a task's org, shown only on a shared name, never breaks inside itself, and a long name wraps inside the cell", () => {
+  const css = readAssets(site.out, ".css");
+  assert.match(css, /\.taskOrg\{[^}]*white-space:nowrap/);
+  assert.match(css, /\.taskName\{[^}]*overflow-wrap:anywhere/, "an unbroken long name would widen the task table");
 });
 
 test("a table frame contains its absolutely placed text, so screen-reader counts never widen the page", () => {

@@ -233,6 +233,26 @@ test("a task reads by its name and version alone, with no org before it", () => 
   assert.equal(`${cell.querySelector(".taskName").textContent} ${cell.querySelector(".taskVersion").textContent}`, "finqa-530-fork v1");
 });
 
+test("a name two orgs share shows each task's org, breaking after the slash, and only those tasks", () => {
+  const stored = parts();
+  const { tasks } = part(stored, "tasks:0").content;
+  const [mine, theirs] = tasks;
+  tasks.push({ ...theirs, ordinal: theirs.ordinal + 1, org: "dev-admin", name: "omnimath-1711" });
+  Object.assign(mine, { org: "dev-admin", name: "finqa-530" });
+  Object.assign(theirs, { org: "acme", name: "finqa-530" });
+  const { root, view } = page();
+  view.setParts(stored, true);
+  const [first, second, third] = table(root, "Benchmark tasks").querySelectorAll("tbody td.taskCell");
+  assert.equal(first.querySelector(".taskOrg").textContent, "dev-admin/");
+  assert.equal(second.querySelector(".taskOrg").textContent, "acme/");
+  // Measured at 1440px on 2026-11-13: with no break point after the slash, Chrome split "dev-" from "admin/".
+  assert.equal(first.querySelector(".taskOrg").nextSibling?.nodeName, "WBR", "the slash offers no break point, so the owner's hyphen takes it");
+  assert.equal(third.querySelectorAll(".taskOrg").length, 0, "a name no other org uses stays bare");
+  click(root, "Show all graded runs");
+  view.setRuns(0, FIRST_RUNS());
+  assert.ok(table(root, `Graded runs of dev-admin/finqa-530`), "the runs table is named as its task reads");
+});
+
 test("a row with no rank shows a dash and keeps its stored order", () => {
   const stored = parts();
   const board = part(stored, "leaderboard").content;

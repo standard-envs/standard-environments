@@ -258,8 +258,8 @@ function boardTable(doc: Document, board: Leaderboard, sort: string | null, onSo
   return table;
 }
 
-/** One task's graded runs, with pass rates ten columns at a time as the app shows them. */
-function runsTable(doc: Document, task: PublicTask, rows: PublicRun[], start: number, onStart: (start: number) => void): HTMLElement {
+/** One task's graded runs, named *label* as its cell reads, with pass rates ten columns at a time as the app shows them. */
+function runsTable(doc: Document, task: PublicTask, label: string, rows: PublicRun[], start: number, onStart: (start: number) => void): HTMLElement {
   const ladder = [...new Set(rows.flatMap(row => Object.keys(row.pass_at_k)))].sort((a, b) => Number(a) - Number(b));
   const rateStart = Math.min(start, Math.max(0, Math.floor((ladder.length - 1) / PASS_RATE_COLUMNS) * PASS_RATE_COLUMNS));
   const ks = ladder.slice(rateStart, rateStart + PASS_RATE_COLUMNS);
@@ -274,8 +274,8 @@ function runsTable(doc: Document, task: PublicTask, rows: PublicRun[], start: nu
       ...ks.map(k => rateLabel(row.pass_at_k[k])),
       String(row.trials), row.tokens, row.cost,
     ]))));
-  table.setAttribute("aria-label", `Graded runs of ${task.name}`);
-  const { frame, host } = tableFrame(doc, `Graded runs table of ${task.name}`, table);
+  table.setAttribute("aria-label", `Graded runs of ${label}`);
+  const { frame, host } = tableFrame(doc, `Graded runs table of ${label}`, table);
   frame.dataset.scroll = `runs:${task.ordinal}`;
   host.classList.add("runsFade");
   if (ladder.length <= PASS_RATE_COLUMNS) return host;
@@ -288,10 +288,21 @@ function runsTable(doc: Document, task: PublicTask, rows: PublicRun[], start: nu
   return el(doc, "div", "", el(doc, "div", "passPager", previous, next), host);
 }
 
-/** The task cell: name and version, with no org before them, and the title beneath when it differs from the name. */
-function taskCell(doc: Document, task: PublicTask): HTMLTableCellElement {
+/** The names more than one org in *tasks* uses; only those tasks show their org, as the app's Analyze board does. */
+function sharedNames(tasks: PublicTask[]): Set<string> {
+  const orgs = new Map<string, Set<string>>();
+  for (const task of tasks) orgs.set(task.name, (orgs.get(task.name) ?? new Set<string>()).add(task.org));
+  return new Set([...orgs].filter(([, owners]) => owners.size > 1).map(([name]) => name));
+}
+
+/** A task as the page names it: its name, after its org only where another org uses the same name. */
+const taskLabel = (task: PublicTask, shared: Set<string>) => (shared.has(task.name) ? `${task.org}/${task.name}` : task.name);
+
+/** The task cell: name and version, its org before them only on a *shared* name, and the title beneath when it differs. */
+function taskCell(doc: Document, task: PublicTask, shared: Set<string>): HTMLTableCellElement {
+  const org = shared.has(task.name) ? [el(doc, "span", "taskOrg", `${task.org}/`), el(doc, "wbr", "")] : [];
   return el(doc, "td", "taskCell",
-    el(doc, "span", "taskName", task.name), el(doc, "span", "taskVersion", `v${task.version}`),
+    ...org, el(doc, "span", "taskName", task.name), el(doc, "span", "taskVersion", `v${task.version}`),
     ...(task.title && task.title !== task.name ? [el(doc, "div", "taskTitle", task.title)] : []));
 }
 
@@ -422,12 +433,13 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
     next.disabled = page >= lastPage;
     toggle.textContent = showing ? "Hide all graded runs" : "Show all graded runs";
     toggle.hidden = runChunks(visible).size === 0;
+    const shared = sharedNames(tasks);
     const rows = visible.flatMap((task, offset) => {
-      const row = el(doc, "tr", "", el(doc, "td", "", String(start + offset + 1)), taskCell(doc, task),
+      const row = el(doc, "tr", "", el(doc, "td", "", String(start + offset + 1)), taskCell(doc, task, shared),
         ...[task.benchmark, task.domain, task.capability, task.graded_trials].map(value => el(doc, "td", "", String(value ?? DASH))));
       if (!showing || task.graded_trials === 0) return [row];
       const held = runs.get(task.chunk)?.filter(run => run.ordinal === task.ordinal);
-      const cell = el(doc, "td", "runsCell", held ? runsTable(doc, task, held, passStarts.get(task.ordinal) ?? 0, at => {
+      const cell = el(doc, "td", "runsCell", held ? runsTable(doc, task, taskLabel(task, shared), held, passStarts.get(task.ordinal) ?? 0, at => {
         passStarts.set(task.ordinal, at);
         renderTasks();
       }) : "Loading graded runs…");
