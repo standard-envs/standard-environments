@@ -274,6 +274,35 @@ def test_a_form_the_window_cuts_short_is_held_back_whatever_its_depth(secret) ->
 
 
 @pytest.mark.parametrize("secret", ESCAPED_KEYS)
+def test_a_cut_at_any_character_of_a_form_is_seen_with_nothing_cached(secret) -> None:
+    """A window as long as an encoded form that ends or opens at any character of it is
+    cut before it, or loses its end, by a `Scrubber` that built forms for no other."""
+    for form in scrubber._encoded_secret_forms(secret, max_length=160):
+        pad = "~" * len(form)
+        for cut in range(1, len(form)):
+            head, tail = pad + form[:cut], form[cut:] + pad
+            assert Scrubber([secret]).straddle(head, len(head)) == len(pad), (form, cut)
+            assert Scrubber([secret]).cut_head(tail) == len(form) - cut, (form, cut)
+
+
+def test_a_scrub_with_no_credential_reads_no_backslash_run(monkeypatch) -> None:
+    """With no key to match, no scrub or boundary check reads the text's backslashes."""
+
+    def probed(text: str) -> int:
+        """Fail the test: nothing here has a form for the run to bound."""
+        raise AssertionError("the text was probed")
+
+    monkeypatch.setattr(scrubber, "_holdable_depth", probed)
+    text = "a\\\\b ordinary text"
+    assert not scrubber.has_credential_shape("x")
+    assert Scrubber([])(text) == text
+    assert Scrubber([]).straddle(text, len(text)) is None
+    assert Scrubber([]).cut_head(text) == 0
+    assert scrub(text, []) == text
+    assert scrub(text, ["x"]) == text
+
+
+@pytest.mark.parametrize("secret", ESCAPED_KEYS)
 def test_every_encoded_form_is_within_the_depth_its_backslashes_allow(secret) -> None:
     """The depth a scrub builds forms to drops none a text could hold."""
     forms = scrubber._encoded_secret_forms(secret, max_length=1 << 16)
