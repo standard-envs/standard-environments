@@ -2104,6 +2104,9 @@ async def _page_part(response_type: Any, read: Any) -> dict[str, Any]:
     return {"status": status.HTTP_200_OK, "body": body}
 
 
+# Review note (2026-11-14): kept in the router on purpose. The page read calls this
+# module's route handlers so each part is that route's own answer; a separate module
+# would import the router layer back into a service.
 @router.get("/{trial_id}/page", summary="Everything the trial page shows on load")
 async def get_trial_page(
     principal: CurrentUser,

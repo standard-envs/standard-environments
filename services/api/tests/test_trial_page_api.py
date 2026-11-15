@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock
 
+import pytest
 import sqlalchemy as sa
 from test_task_tree_api import _published_task
 from test_trial_artifacts_api import ADMIN, RUNNER, STRANGER, _run, _task
@@ -284,3 +285,23 @@ async def _task_of(session, trial):
     from ge_api.db.tables import Task
 
     return await session.get(Task, trial.task_id)
+
+
+async def test_a_database_failure_fails_the_whole_page(
+    client, session, users, tmp_path, monkeypatch
+):
+    """A database error in one part fails the read, so no partial page is served as a
+    snapshot; only non-database failures are contained to their part."""
+    from ge_api.routers import trials as trials_router
+
+    trial = await _prepared_trial(
+        session, tmp_path, monkeypatch, visibility=TaskVisibility.PRIVATE, name="dberr"
+    )
+
+    async def lost_connection(*args, **kwargs):
+        """Fail the way a dropped database connection does."""
+        raise sa.exc.SQLAlchemyError("injected database failure")
+
+    monkeypatch.setattr(trials_router, "list_trial_artifacts", lost_connection)
+    with pytest.raises(sa.exc.SQLAlchemyError, match="injected database failure"):
+        await client.get(f"/trials/{trial.trial_id}/page", headers=as_user(RUNNER))

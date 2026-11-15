@@ -71,6 +71,9 @@ export async function seedTrialPage(
   const detailAnswer = answer("detail", 200);
   if (!detailAnswer) return;
   const detail = trialDetailFromWire(detailAnswer.body);
+  // Review note (2026-11-14): a running trial's detail stays stale (staleTime 0) so its
+  // header follows the run; its one reread on mount is the read main already made, and a
+  // finished trial's detail stays fresh for 30 s from this seed.
   put(trialDetailQuery(trialId, userId).queryKey, detail);
   put(queryKeys.trialTask(trialId, userId), await fetchTrialLinks(trialId, userId, detail));
   // A running trial's transcript reads its own route, which follows the run to its end.

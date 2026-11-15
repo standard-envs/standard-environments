@@ -1478,16 +1478,18 @@ export async function fetchTrialVerifier(
     (row) => row.status === "scored" && row.value !== null,
   );
   const taskId = trialExceptionSchema.safeParse(detailPayload).data?.task_id;
+  let gradingTypeRead: Promise<string | null> | string | null = null;
+  if (answers) {
+    gradingTypeRead = answeredGradingType(taskId ? answers.taskToml : undefined);
+  } else if (taskId) {
+    gradingTypeRead = fetchTaskFile(taskId, "task.toml")
+      .then((file) => readTaskGradingType(file.content))
+      // Optional task context must never hide the trial's recorded score.
+      .catch(() => null);
+  }
   const [details, gradingType] = await Promise.all([
     fetchRecordedGrading(trialId, answers?.gradingDetails),
-    answers
-      ? answeredGradingType(taskId ? answers.taskToml : undefined)
-      : taskId
-      ? fetchTaskFile(taskId, "task.toml")
-        .then((file) => readTaskGradingType(file.content))
-        // Optional task context must never hide the trial's recorded score.
-        .catch(() => null)
-      : null,
+    gradingTypeRead,
   ]);
   // `null`, not `{}`: an empty map is a graded trial whose every dimension
   // errored, and the panel prints "—" for one and a zero bar for the other.

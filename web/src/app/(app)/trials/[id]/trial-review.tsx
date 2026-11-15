@@ -115,6 +115,9 @@ export function TrialReview({ trialId }: { trialId: string }) {
   // A failed page read leaves each panel to read its own route.
   // Review note (2026-11-14): waiting for the whole read is the intent. The page shows its
   // on-load data at once instead of growing with each answer, and a failed read falls back.
+  // Review note (2026-11-14): no in-app guide change, as the page shows the same panels and
+  // options, only sooner. trial-review-page.test.tsx covers the fallback: its fetch stub
+  // answers this read 404, and gating on success fails every test there.
   const page = useQuery({ ...trialPageQuery(queryClient, trialId, identity.userId), enabled: apiTrial });
   if (apiTrial && page.isPending) {
     return <p className="p-4 font-mono text-[11.5px] text-faint">loading trial…</p>;
