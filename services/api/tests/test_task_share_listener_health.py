@@ -155,7 +155,7 @@ class _RefusingConnection:
         self.terminated = True
 
 
-async def test_a_refused_unlisten_does_not_escape_close(monkeypatch):
+async def test_a_refused_unlisten_does_not_escape_close(monkeypatch, caplog):
     """A channel that refuses to be left is logged and the connection still ends, so
     close() returns and the listener is closed."""
     connection = _RefusingConnection()
@@ -165,6 +165,7 @@ async def test_a_refused_unlisten_does_not_escape_close(monkeypatch):
         return connection
 
     monkeypatch.setattr(invalidation, "connect_one", connect)
+    caplog.set_level("WARNING", logger=invalidation.logger.name)
     listener = invalidation.TaskShareAuthorizationListener(
         "postgresql://unused",
         channels={
@@ -178,8 +179,15 @@ async def test_a_refused_unlisten_does_not_escape_close(monkeypatch):
     await listener.close()
 
     assert listener.closed
-    assert connection.closed or connection.terminated
+    assert connection.closed
+    assert not connection.terminated
     assert connection.unlisten_attempts == [
         "ge_live_changes",
         "ge_task_share_invalidation",
     ]
+    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert [r.getMessage() for r in warnings] == [
+        "PostgreSQL listener could not leave channel ge_live_changes",
+        "PostgreSQL listener could not leave channel ge_task_share_invalidation",
+    ]
+    assert all(r.exc_info is None for r in warnings)

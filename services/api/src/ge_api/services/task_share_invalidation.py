@@ -201,4 +201,5 @@ class TaskShareAuthorizationListener:
                 connection.terminate()
                 raise
             except Exception:
+                logger.warning("PostgreSQL listener could not close its connection")
                 connection.terminate()
