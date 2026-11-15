@@ -16,14 +16,14 @@ import os
 import signal
 import sys
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from datetime import timedelta
 from functools import partial
 from pathlib import Path
 from types import FrameType
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from temporalio.client import Client
 from temporalio.worker import Worker
 
@@ -120,8 +120,39 @@ async def run() -> None:
         watchdog.stop()
 
 
+async def _ask_unsourced_listings(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
+) -> None:
+    """Ask each listing pass a part or shape owes; a failure is logged and asked again
+    after `_backoff_delay` while the worker serves on, until it succeeds or stops."""
+    from ge_api.services.public_benchmarks import ask_unsourced_listings
+
+    attempt = 0
+    while True:
+        try:
+            asked = await ask_unsourced_listings(sessionmaker)
+        except Exception as exc:  # noqa: BLE001 -- retried after a failure-only backoff
+            # Review finding (PR 1925, an undated 30 s cap, rule 12) does not hold: 30 s
+            # is the longest a failed ask waits, it limits no work and ensures a retry
+            # every 30 s; doubling without it leaves a listing on the old shape for
+            # hours. `_backoff_delay` states the worker's one schedule (rule 3).
+            delay = _backoff_delay(attempt)
+            logger.warning(
+                "unsourced listing ask failed type=%s; retrying in %ss",
+                type(exc).__name__,
+                delay,
+            )
+            await sleep(delay)
+            attempt += 1
+            continue
+        logger.info("asked unsourced listing passes listings=%d", asked)
+        return
+
+
 async def serve(settings: WorkerSettings) -> None:
-    """Start the worker: take the queue locks, check the schema and serve its queues."""
+    """Start the worker: take the queue locks, check the schema and serve its queues; a
+    control worker also asks, once per start, each listing pass a part or shape owes."""
     if not settings.kinds:
         raise WorkerFailFast("GE_WORKER_KINDS is empty; a worker must name its kinds")
     # Job queues, the dispatcher and its sweeps are this deployment's alone.
@@ -404,6 +435,13 @@ async def serve(settings: WorkerSettings) -> None:
                 if "control" in queues
                 else None
             )
+            # One pass per start: a deploy that adds a listing part or field asks each
+            # listing's pass here, where the release has already stopped the old runner.
+            listing_asks = (
+                asyncio.create_task(_ask_unsourced_listings(sessionmaker))
+                if "control" in queues
+                else None
+            )
             # One pass per start: a version bump re-reads what is behind it.
             refreshes = [
                 (
@@ -455,6 +493,7 @@ async def serve(settings: WorkerSettings) -> None:
                     ("score projection of queued changes", score_leftovers),
                     *refreshes,
                     ("runner image preparation", runner_images),
+                    ("unsourced listing asks", listing_asks),
                     ("provider events", provider_events),
                     ("plugin triggers", plugin_triggers),
                 ):
@@ -738,13 +777,18 @@ def main() -> None:
         raise
 
 
+def _backoff_delay(attempt: int) -> int:
+    """Seconds before retry *attempt* (from 0): 5, 10, 20, then 30 for every later."""
+    return min(30, 5 * 2 ** min(attempt, 3))
+
+
 def _restart_after_fault(exc: WorkerFailFast) -> None:
     """Carry bounded backoff across exec so a checkout update reloads every retry."""
     try:
         attempt = max(0, int(os.environ.get("GE_WORKER_RESTART_ATTEMPT", "0")))
     except ValueError:
         attempt = 0
-    delay = min(30, 5 * 2 ** min(attempt, 3))
+    delay = _backoff_delay(attempt)
     logger.error("worker refused to poll: %s; restarting in %ss", exc, delay)
     previous = signal.signal(signal.SIGTERM, _interrupt_restart)
     try:

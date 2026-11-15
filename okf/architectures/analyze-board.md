@@ -438,9 +438,11 @@ worker's start-up pass (`project_queued`) marks every stored board whose `board`
 a section `BOARD_SECTIONS` names, holds a usage round without a field
 `USAGE_ROUND_FIELDS` names, or holds statistics without a field `STATS_FIELDS` names
 (`task_corr_marks`, which every statistics pass writes since the 2026-11-03 significance
-change), and asks its owner's rebuild, in one commit (`backfill_board_sections`). The same
-step asks a pass, marking no board, of each public listing missing a part's digest
-(`ask_unsourced_listings`; `okf/datasets/custom-benchmarks.md`). On
+change), and asks its owner's rebuild, in one commit (`backfill_board_sections`). The
+control worker's own start, not this step, asks a pass, marking no board, of each public
+listing missing a part's digest or stored under an older shape of the public models
+(`ask_unsourced_listings`; `okf/datasets/custom-benchmarks.md`), so no older release's
+control worker still serving during a deployment can run that pass. On
 production (read-only, 2026-11-03) the statistics check matches 17 boards in 50 to 89 ms. It reads group and dataset boards (`analyze_group_stats`,
 `analyze_dataset_stats`) and every model setup's board (`SETUP_KINDS`), marking the setup
 as `mark_setups` does; a judge board's document never carries `usage`. Until then the
@@ -1019,8 +1021,13 @@ A job end that marks a board asks for its owner's rebuild after the commit (`dra
 nothing. A REST read (`/analyze`, `/analyze/status`, the stored leaderboard page and its
 groups summary) that sees a mark, once the viewer's read rule has passed, and the Zero
 permission pass (`/sync/authorize`) for each marked board it allows, start one too
-(`start_marked`, `request_rebuilds`) and answer at once with what is stored; those two are the
-retry for a lost start, and skip a board a pass has already held for a run (below). The start is `AnalyzeBoardRebuildWorkflow` on the control queue, id
+(`start_marked`, `request_rebuilds`) and answer at once with what is stored, and skip a board a
+pass has already held for a run (below). The mark, and for a model setup its `LeaderboardModelSettings.dirty`, is the durable demand: each is written in the
+change's own commit, and only the start after it can be lost. The worker's housekeeping loop
+(`analyze-rebuild-ask`, every 5 minutes, 2026-11-14) starts every owner that still
+owes a pass (`ask_owed_rebuilds`, `marked_owners(owed=True)`): one holding a board mark, or one
+with a dirty `LeaderboardModelSettings` row and no mark (a setup a build has not yet cleared), so a lost start is retried whether
+or not anyone is viewing the board; before it, only a reader's REST read or Zero re-check retried one. The start is `AnalyzeBoardRebuildWorkflow` on the control queue, id
 `analyze-rebuild-{kind}-{owner}` with `USE_EXISTING` and an `ask` signal, so any number of asks
 share one run. The first ask runs at once. After each pass the run stays open for `REBUILD_GAP`
 (30 s), so the asks of a run's job ends share the next pass, and a mark or an ask that arrived
@@ -1338,8 +1345,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   `n` bars drawn and their names' lengths, and comes back on `Built.fit`, so colours (`colorOf`, by the run group's
   place on the board, grey only for an id not on it), labels, lineup marks and cross-card
   hover match every other chart. Since 2026-11-14 the bars stand upright, taken from the
-  upright bar design drafted for the public Benchmarks page (main's landing `barOption`
-  still draws its bars sideways, so the two share no code): best first from the left, the
+  upright bar design drafted for the public Benchmarks page (landing's `barOption` draws the
+  same upright form, but the two share no code): best first from the left, the
   mean above each bar (below one under zero, which hangs from the line), each run group's
   whole name hanging under it, leaning to read up (`NAME_LEAN`, 20 degrees off vertical, so ECharts
   rotates it 70; never cut) and ending

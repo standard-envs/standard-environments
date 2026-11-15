@@ -280,6 +280,8 @@ A View or Edit share opens the benchmark's Prompts tab: View reads the committed
 
 Shared editors refresh both owned and shared benchmark lists after field or archive changes. Shared run-group mutation controls require target ownership or operator authority. Expanded shared rows load readable execution history and evidence, but request operator retry state only for the submitter or an operator. New-agent retries also require current task execution access, and Run again requires current live benchmark Edit access. Downgrades preserve owned cancellation, result recovery and retained-output regrade; readable results remain available. An owner without contributor write capability retains Share but cannot use Delete. Analyze keeps shared reports readable, but launch controls require authority over the selected run targets: a recipient may analyze their own runs, and operators retain their existing access. For mixed selections, the launch action names how many selected targets are eligible and runs only those; all selected reports remain available for reading.
 
+Who may read a run is also written as keys (2026-11-14), so a stored run row can carry it later. `AUDIENCES` in `services/run_visibility.py` names three audiences, narrowest first. `public` is what a visitor sees. `signed_in` adds every run of a public task that is not owner-only, a draft, or an unapproved generated task. `evidence` adds every other run without owner-only evidence. `job_visible_to` is built from the clauses those audiences use, its submitter rule and `shared_job`, and answers what it answered before. `run_audience_keys` gives each job `audience:<first audience it reaches>` and `user:<submitter>`. Each benchmark run holding the job also adds `bench:<benchmark id>`, or `bench_owner:<benchmark id>` for a group holding an unapproved generated task. A run held through a retry, regrade or agent-run parent counts only while the step keeps the task (`benchmark_access.same_task_step`, which `shared_job` also uses). As in `shared_job`, only a job naming a parent starts that walk (`run_lineage`), and a keyed read builds it once. Owner-only jobs and owner-only or draft groups get no share key. `viewer_run_keys` gives a reader its audience and each narrower one, plus `user:<id>`. A reader that is not an operator also gets `bench:` for each benchmark it owns, is granted or finds published, and `bench_owner:` for each it owns, as `shared_group` decides. `keyed_runs_visible` admits a job holding any of those keys. A job whose lineage crosses to another task, or steps to a task-less legacy parent without a source trial naming the version (`run_live_checks`), keeps the live `shared_job` test for its share, since `shared_job` follows such a step only for a reader of the job's task. Nothing reads the keys yet. A stored key must be rebuilt when any fact it reads changes: a group's approval (`unapproved_group`), privacy (`private_group`: owner-only or a draft revision) or membership, a job's lineage pointers or submitter, and the task, grading, purge, draft-run and owner-only evidence facts `AUDIENCES` reads. Grants, benchmark ownership and publication are viewer keys (`viewer_run_keys`) and rebuild no run. `job_visible_to` still sends the same SQL as before the keys, so the count and list reads tuned on 2026-11-13 run the same statement. `test_run_audience_keys.py` checks that the rewritten rule and the key match each admit exactly what the earlier predicate did, which it keeps verbatim, for a visitor, a grant-less account, the owner, a grantee, a published-benchmark reader and an operator, with the grant in place, withdrawn, published, or with the changed task version readable. It also checks that `job_visible_to` compiles to the earlier predicate's text, that each audience holds the narrower ones, and that the key walk starts only from jobs naming a parent.
+
 Benchmark loaders remain owner/operator-only unless a caller explicitly requests shared reads or edits. Benchmark fields, archive, member ordering, leaderboard settings and launch selection opt in; Task QA, refinement, repository imports and owner-task append or replacement do not. A View grant permits reads, not task execution or successor-draft writes; Edit enables those operations while independent task permissions retain their existing behavior. Task detail and workspace responses share the `task_capabilities.py` projection for `can_run` and `can_save_private`; workspace edit checks remain separate. The task page disables launch when `can_run` is false. Each member row of `GET /custom-benchmarks/{id}/tasks` carries the same `can_run` for the caller (false when it is not stated), and the benchmark page offers Fork on a member only when it is true and the caller can write; every member keeps Open, which goes to `/tasks/{id}`, so a View grantee opens any member but forks none. Custom-group submission checks that predicate for every selected member after benchmark access, including comparisons and reruns. The full source membership snapshot includes hidden members even when a visible subset is selected. An all-members launch refuses if any member lacks execution authority.
 
 Grants live in `custom_benchmark_shares`; `task_access.py` owns the task and benchmark-grant predicates; `benchmark_access.py` composes evaluation access from those predicates. `visibility.py` keeps the existing task-predicate imports available to callers without a reverse dependency. Read paths check grants in the database. `campaign_job` is the one job grant outside benchmark sharing: a job a campaign board links to opens to every signed-in user on the job read and the live stream, never its logs, and only while the board is readable ("Campaign contributions" in `okf/architectures/run-submission.md`). Run-group detail, slot, batch and cohort-anchor reads share one authorization helper; a batch checks foreign groups in one grant query while preserving requested order and duplicate IDs. Authoring writes hold task-family, task/draft and granting-benchmark locks through their final authorization check and commit, serializing downgrade, revocation, archive and member removal. Job polling, retained logs and trial streams apply the same shared-evidence boundary while preserving owner/operator access. Open ordinary trial streams recheck their grant and immutable job/trial privacy at connect, when a committed grant change reaches them as an authorization hint (the `custom_benchmark_shares`, `custom_benchmarks` and `task_shares` triggers), and before anything they send; no cache sits between the grant and the stream. If a replica's listener is down, an open stream closes after one more check and a new one is refused (`live-events.md`). Revocation removes this benchmark's grant without deleting tasks, runs or separate task shares.
@@ -410,15 +412,28 @@ read.
 
 The charts hold during a run, as the app's Analyze statistics do ("Stored inputs, and a trial scored in a run still
 going" in `okf/architectures/analyze-board.md`), while the `leaderboard` part follows every pass. When the part's
-source has moved and `run_going_on` finds a run on one of the members' task families still going (a job running, or a
+source or the listing's `shape` has moved and `run_going_on` finds a run on one of the members' task families still going (a job running, or a
 failed one awaiting its automatic retry), the pass keeps the stored part and its remembered source. It counts only runs
 with a trial the stranger counts (`counted_trials(STRANGER)`), as each board counts only its builder's (#1830), so an
 owner-only run, which moves no public figure, holds nothing. The run's end
 marks every board holding a family it ran, and the pass that mark asks for builds the part once. A listing's first
-build is never held: a listing with no part yet builds once from the scores so far, then holds. Existing listings
-get a new part on the first deployment that writes it, without waiting for a run: the start-up step asks one pass,
-marking no board, of each listing missing the digest of a part `SOURCED` names (`leaderboard`, `analysis`), and every
-pass that commits keeps each one's digest or `none:` marker (`ask_unsourced_listings`). With no run going, the pass that rewrites the `leaderboard` part rewrites this one too. This
+build is never held: a listing with no part yet builds once from the scores so far, then holds; nor is the `none:`
+marker, which stores no part and which the same source builds again. Existing listings
+get a new part on the first deployment that writes it, without waiting for a run: the control worker's start asks one
+pass, marking no board, of each listing missing the digest of a part `SOURCED` names (`leaderboard`, `analysis`), and
+every pass that commits keeps each one's digest or `none:` marker (`ask_unsourced_listings`, started in
+`ge_worker.main`). The ask runs there, not in the score worker's start-up pass, because a release stops the old control
+worker before it starts the new one (`infra/main-vm/ge-release.sh`), so no older release's control worker can take the
+pass and store the parts without the new fields; the score and control workers restart in no fixed order. An ask that
+fails is logged (`unsourced listing ask failed`) and the worker serves on while it asks again after a failure-only
+backoff of 5, 10, 20, then every 30 seconds, until an ask succeeds or the worker stops. The same ask covers
+each listing whose `shape` digest is missing or differs from `_SHAPE_DIGEST`, the hash of the `PublicLeaderboard` and
+`PublicAnalysis` JSON schemas with their titles and descriptions removed, so a field or type change moves it and a
+docstring edit does not. That pass rebuilds both parts whatever their source digests say, except that a stored
+`analysis` part is held while a run is going, even when only the shape moved. A pass records the current shape only when no part was held under
+an older one, so such a listing is asked again at each control worker start until the run's end rebuilds its `analysis` part; each repeated pass during the run writes only a part whose content moved. The `tasks` and `runs` parts are not covered: a field added to `PublicTaskChunk` asks no pass at
+start-up and lands on a listing's next pass for any reason, since every pass rebuilds the `tasks` parts, and one added
+to `PublicRunChunk` lands only when that chunk's fingerprint moves. With no run going, the pass that rewrites the `leaderboard` part rewrites this one too. This
 delays a result a signed-out visitor expects, on every lane alike: while any such run on a member's family is going, the
 public Benchmarks page's Analysis charts keep their figures from before it (models, means, counts and wording) while the
 Leaderboard above them moves, and a gate-failed listing stays absent until the run ends. The `status` part does not say
@@ -440,8 +455,9 @@ no sector work. These rules hold on every lane alike.
 The page hides the same results on every lane. Owner-only runs and draft-revision runs are neither counted nor
 listed, as for any other account. The page never shows a saved model group's name or a Group column, and a row names
 its model, harness and reasoning instead. Another account's run that a stranger can see does count, and it moves the public
-numbers. Details, trial links, votes, selection, task contents, files, the Queued line and the token breakdown stay
-in the app. Tokens and cost on a run are finished text, because their wording carries how much was recorded. A run
+numbers. Details, trial links, votes, selection, task contents, files, the Queued line and a run's token breakdown stay
+in the app. Each `leaderboard` row carries its tokens per round split into input, cached and output (2026-11-14), which
+the page does not draw yet, and no reasoning tokens, since a leaderboard row's usage (`LeaderboardRoundUsage`) records none. Tokens and cost on a run are finished text, because their wording carries how much was recorded. A run
 row of several rounds shows "N rounds" under Run elapsed, as the app does.
 
 On every lane, `render.ts` lays out the leaderboard part's values differently from the app's table
@@ -449,7 +465,12 @@ On every lane, `render.ts` lays out the leaderboard part's values differently fr
 every row stays reachable and print shows them all. One cell holds the model with its harness, version and reasoning
 beneath, and that heading offers the three stored sorts. Tokens per round read compact at four significant digits
 (454.7M, 1.477B), with the exact count in the cell's title and in screen-reader text. A row with no complete round shows its summed tokens, time and cost
-with no coverage note, shown, spoken or in a title, on every lane, as the app's tables do; its Tasks cell (184/330) states the coverage. A part's `cost_estimated` changes nothing a visitor sees, on every lane and harness: the cost shows no "estimated" label (`leaderboard_usage.aggregate_usage` sets the flag for a whole row when any one counted receipt's cost was estimated). Sort headings carry no border, only a tint on hover and keyboard focus. The task list prints a
+with no coverage note, shown, spoken or in a title, on every lane, as the app's tables do; its Tasks cell (184/330) states the coverage. A part's `cost_estimated` changes nothing a visitor sees, on every lane and harness: the cost shows no "estimated" label (`leaderboard_usage.aggregate_usage` sets the flag for a whole row when any one counted receipt's cost was estimated). Sort headings carry no border, only a tint on hover and keyboard focus. The task list names each task by its name and
+version, on every lane, while the app shows `org/name`. Only a name that two orgs in the listing share shows each
+task's org before it, in the cell and in its graded runs' table name (`sharedNames` in `render.ts`). The shared names
+come from the last complete read; a partial read during a reconnect only adds to them, so a name keeps its org until a
+complete read shows no other org using it. The `tasks` part
+always carries `org`. It prints a
 task's stored title under its name only when the two differ, where the app always shows both. Each task's graded runs
 scroll sideways in a frame of their own.
 
@@ -462,7 +483,8 @@ a chip for every pair the part lists ("Domain · Capability" and its task count,
 domain ring beside the picked pair's bars, or chips, ring, bars stacked on a phone. `analysisLayout` in
 `landing/src/lib/public-benchmark/analysis.ts` sizes that row from its width and bar count: the bars frame against the right edge
 as wide as its bars need, each slot 40 to 64px (a bar three quarters of it), the ring 300 to 460px centred left of it, and bars
-past the 40px floor scroll inside their frame. The names lean 20 degrees off upright (`NAME_LEAN`), so the bars block keeps
+past the 40px floor scroll inside their frame. Bars with no ring in their row (`alone`) take the stacked form, their slots
+growing up to 96px (`SLOT.alone`) to fill the width. The names lean 20 degrees off upright (`NAME_LEAN`), so the bars block keeps
 sin(20°) of the longest name on its left, taken from the ring's room and never from a slot, and the names band under the
 plot is cos(20°) of it. The bars column is as tall as the ring, its plot never under 240px,
 with a shorter ring centred against it. The chips are the tile's only control.
@@ -488,12 +510,42 @@ when the section comes within 300px of the screen (`landing/DESIGN.md` § Charts
 section stays: the domains and scores show as visible tables in place of the ring and bars, and code that never
 loaded is fetched again when the part next changes.
 
+Under the tile, one See more button, closed on load, opens two more charts drawn from the `leaderboard` part's rows, not
+from `analysis`. Their code (`landing/src/lib/public-benchmark/analysis-more.ts`, which also registers ECharts' scatter)
+loads only on that first opening. Per round draws each model group's `cost_per_round` as the tile's own bars, through
+the same `barOption` and `analysisLayout`, cheapest first, each in the group's tile colour (`slotsBeside`: the slot
+`rowSlots` gives the same identity among the tile's `analysis.models`, and a group the tile lacks takes the next slot past
+them whose fill no group on the chart wears, wrapping only once all sixteen fills are worn) with
+its value printed above it on a linear axis from 0, the exact value in its hover card and table. `fitted` prints the first of
+three, two and one figures, then "<1¢" for a cost under a cent, no wider than the bar's slot (`analysisLayout`'s `slot`),
+measured at the value's 600 12px font or estimated at `NAME_CHAR` a character, so no value outruns its slot. Groups
+are matched to tile slots by model, harness and reasoning, in leaderboard order when two share all three, until the API
+publishes a stable group key. `costText` (`leaderboard.ts`, shared by the page renderer and See more) prints a cost in
+cents, four places under a cent, and two significant figures under a hundredth of a cent. A Cost and
+Total tokens switch, Cost picked first, moves the same chart to `tokens_per_round`. Score against cost puts one named dot per
+group at its `cost_per_round` and `mean_score`, with no whiskers, its cost axis from 0 and its score axis from a tenth below
+the lowest score to a tenth above the highest, rounded out to tenths within 0 to 1, as the app's card fits it. A
+`labelLayout` callback (`namePlacer`) puts each one-line name (`shortName`: the model, plus the harness when another group
+shares the model, plus the reasoning when another shares both) right or left of its own dot, at most its own height off, clear of every
+name, dot and leader line, a line touching another or a box counting as crossing it (`meets`, `crosses`). Two groups at one
+cost and score share a dot, so `namePlacer` reports both as missed, as it does a label ECharts has not measured. The leader lines are ECharts' scatter `labelLine`,
+which 6.1.0 draws (a real-chart SSR test holds it). If any name has no such spot, `draw` redraws the dots unnamed and shows a list under the chart,
+one row per group, cheapest first, with its colour, name, harness line, mean score and cost. Every group with the value is drawn, with no lineup control. A group whose value is null has no bar or dot, as a model with no mean has no bar on the
+tile, and a measure no group has says so in one line. With no group holding both a mean score and a cost, the
+Score against cost tile hides, on every lane, as Analysis hides without its part. Neither chart carries a caption or note beyond its title and switch.
+These rules hold for every lane's rows alike. See more hides with the Analysis section, so a listing with no drawable
+`analysis` part shows neither chart, on every lane, though its leaderboard has the figures. While open, a live update
+redraws both charts in place; while closed or under a hidden section (`draw` returns on `host.closest("[hidden]")`), they
+draw nothing and show the latest rows when shown again. A failed load of their code closes See more and the next opening
+loads it again; an opening made while that load was pending loads again when it fails, if See more is still open. A hidden table gives each chart's figures
+to a screen reader, and when `paint` throws, `draw` hides both chart boxes and shows those tables in their place.
+
 The worker refreshes a listing at the end of a benchmark's rebuild pass (`refresh_listed`), in its own transaction,
 after the watched-group check and even when that check raised, so a launch that keeps breaking cannot hold the page
 back. A refresh failure raises for the pass's retry and keeps `refreshed_at`, so an admin sees the stale time and presses "Refresh public page"; a `ge-ingest` command that fails its refresh logs that step. A pass locks its listing row (`FOR NO KEY UPDATE`) before it reads, so the worker's pass and a command's run in turn and the later one builds on what the first committed; the weaker lock leaves the row's key check free, so the status trigger can insert a listing's first `status` part while a pass holds it. A pass rewrites only the parts whose content changed. A leaderboard rebuild is gated on a digest
 of the stored page and orders, and a `runs` part on a fingerprint of its members' places and runs and of which benchmarks running those tasks are
 published; the `analysis` part is gated on the leaderboard's digest plus the labels of each member version and the
-registry's wording of its terms, and held while a run is going. All of these hashes live in `public_benchmarks.source_digests`,
+registry's wording of its terms, and held while a run is going; the `shape` key holds the models' shape the last pass built under. All of these hashes live in `public_benchmarks.source_digests`,
 which Zero does not replicate. The `public_benchmark_status` triggers copy the setup's `scores_updating` and `scores_stale` flags into the
 `status` part in the transaction that changes either, and when the setup's stored page row is inserted or deleted (no row
 reads as neither), so "Updating", or the app's "Scores may be stale: their last update failed." after a failed score
