@@ -1,5 +1,5 @@
-"""Stored rows a key-path reader is not served while their run's ask waits: the live
-rule now refuses the run, or the row still holds a reward no longer everyone's."""
+"""Stored rows a reader is not served while their run's ask waits: the live rule now
+refuses a keyed run, or the row still holds a reward no longer everyone's."""
 
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -9,7 +9,7 @@ import pytest
 import sqlalchemy as sa
 from test_custom_benchmark_rounds_api import _benchmark, _group
 from test_custom_benchmark_rounds_api import _trial as _graded_trial
-from test_run_audience_keys import VIEWERS
+from test_run_audience_keys import VIEWERS, _corpus
 
 from ge_api.db.tables import (
     JobSubmission,
@@ -22,16 +22,21 @@ from ge_api.db.tables import (
 from ge_api.services import run_list_rows as stored
 from ge_api.services.run_visibility import (
     job_visible_to,
+    viewer_run_extras,
     viewer_run_keys,
     withheld_runs,
 )
 from ge_api.services.score_projection import drain_queued
+from ge_api.services.sync_reads import RunListSelection, readable_run_lists
 from ge_api.testing import worker_sessions
+from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 
 NON_OWNER = VIEWERS["grant-less account"]
 #: `_graded_trial` submits as the benchmark owner.
 SUBMITTER = VIEWERS["benchmark owner"]
+#: `_corpus` shares its benchmark with this reader.
+GRANTEE = VIEWERS["benchmark grantee"]
 
 
 async def _answer_asks(session) -> None:
@@ -70,9 +75,14 @@ async def _rewards(session, job_id: UUID) -> dict:
     return row["trial_rewards"]
 
 
-async def _withheld(session, principal, live: Sequence[UUID] = ()) -> set[UUID]:
-    """The runs `withheld_runs` names for *principal*, the keys it holds and *live*."""
+async def _withheld(
+    session, principal, live: Sequence[UUID] | None = None
+) -> set[UUID]:
+    """The runs `withheld_runs` names for *principal*, its keys and *live*, by default
+    the live shares `viewer_run_extras` names, as the authorize answer passes them."""
     keys = await viewer_run_keys(session, principal)
+    if live is None:
+        live = await viewer_run_extras(session, principal)
     return set(await session.scalars(withheld_runs(principal, keys, live)))
 
 
@@ -254,3 +264,67 @@ async def test_a_run_whose_row_no_key_of_the_reader_opens_is_not_named_to_it(
     assert job.job_id in await _withheld(session, SUBMITTER)
     # A reader the run reaches only as a live share is still withheld its row.
     assert job.job_id in await _withheld(session, NON_OWNER, [job.job_id])
+
+
+async def test_a_runs_selection_answers_each_withheld_run_as_its_own_kind(
+    session, users
+) -> None:
+    """The authorize answer for a runs selection carries `run_withheld` ids, so Zero's
+    context lists them; a reader with none withheld gets none of that kind."""
+    job, _trial, task = await _public_run(session, owner_only=True)
+    task.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+
+    for principal, expected in ((NON_OWNER, [job.job_id]), (SUBMITTER, [])):
+        _keys, resources = await readable_run_lists(
+            session, principal, [RunListSelection()]
+        )
+        assert [r.id for r in resources if r.kind == "run_withheld"] == expected
+
+
+async def test_a_live_share_whose_row_shows_a_hidden_reward_is_withheld_from_its_reader(
+    session, users
+) -> None:
+    """The grantee reads a share across a changed task live, but the row it is served
+    still shows a reward since made owner-only, so that reader is withheld it too."""
+    jobs, _benchmark, successor = await _corpus(session)
+    successor.visibility = TaskVisibility.LISTED
+    successor.state = ReviewState.ACCEPTED
+    await session.flush()
+    await _answer_asks(session)
+    shared = jobs["changed version"]
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == shared.job_id))
+    assert shared.job_id in await viewer_run_extras(session, GRANTEE)
+    assert str(trial.trial_id) in await _rewards(session, shared.job_id)
+
+    trial.owner_only = True
+    await session.flush()
+
+    assert shared.job_id in await _asked(session)
+    assert shared.job_id in await _withheld(session, GRANTEE)
+    _keys, resources = await readable_run_lists(session, GRANTEE, [RunListSelection()])
+    assert shared.job_id in {r.id for r in resources if r.kind == "run_withheld"}
+
+
+async def test_a_share_the_live_rule_still_honours_withholds_nothing_while_asks_wait(
+    session, users
+) -> None:
+    """An unrelated ask on runs the grantee reads through its benchmark key withholds
+    none: the live rule still lets it read them, and their rows hide nothing new."""
+    jobs, benchmark, _successor = await _corpus(session)
+    await _answer_asks(session)
+    key = f"bench:{benchmark.benchmark_id}"
+    assert key in await viewer_run_keys(session, GRANTEE)
+    keyed = set(
+        await session.scalars(sa.select(RunListKey.job_id).where(RunListKey.key == key))
+    )
+    task = await session.get(Task, jobs["launched"].task_id)
+
+    task.title = "Renamed"
+    await session.flush()
+
+    waiting = keyed & await _asked(session)
+    assert waiting
+    for job_id in waiting:
+        assert await _live(session, GRANTEE, job_id)
+    assert await _withheld(session, GRANTEE) == set()
