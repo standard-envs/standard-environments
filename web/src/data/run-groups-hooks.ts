@@ -190,9 +190,9 @@ export function useStoredNewerVersions(
   groupIds: readonly string[],
   enabled: boolean,
 ): ReadonlyMap<string, readonly string[]> {
-  // Review finding shown invalid (no REST fallback): the owner's plan (2026-11-14 campaign page off
-  // REST, change 3) makes no retry-state call on load, so with no replica the banner is absent; the
-  // press still checks live, and the campaign note in OKF states this rule for joiners.
+  // Review finding shown invalid (no REST fallback): the banner reads synced rows, so it is
+  // absent until the replica delivers them; pressing the button fetches fresh retry state
+  // (okf/architectures/campaigns.md).
   const rows = useZeroOwnRunGroupList(
     { kind: "custom", id: customBenchmarkId ?? "" },
     enabled && customBenchmarkId !== null && groupIds.length > 0,
