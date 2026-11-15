@@ -66,6 +66,8 @@ RETRY_READ: dict[str, dict[str, str]] = {
         "finished_at": "the order void trials take a job's free slots",
         "exception_type": "a void trial; Harbor's recorded regrade refusal",
         "harbor_payload": "a failed attempt, its agent output and regrade refusal",
+        "task_id": "joins a Regrade's task and feeds `recorded_version_refusal`; the "
+        "ingest upsert writes it",
     },
     "trial_rewards": {
         "dimension": "a complete grade needs a scored primary `reward`",

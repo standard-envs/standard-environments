@@ -125,7 +125,8 @@ RETRY_TABLES: Registry = (
     (
         "trials",
         _groups_of_job("r.job_id"),
-        ("job_id", "finished_at", "exception_type", "harbor_payload"),
+        # Ingest's upsert (results.py:2445) sets `task_id` from its digest lookup.
+        ("job_id", "finished_at", "exception_type", "harbor_payload", "task_id"),
     ),
     ("trial_rewards", _groups_of_job(_OF_TRIAL), ("dimension", "status")),
     (

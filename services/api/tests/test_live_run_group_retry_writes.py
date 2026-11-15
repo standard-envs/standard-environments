@@ -454,6 +454,7 @@ def _retry_writes(s: SimpleNamespace) -> dict[str, list[RetryWrite]]:
                 trial.values(harbor_payload={"attempt_outcome": "failed"}),
                 "harbor_payload",
             ),
+            watched(trial.values(task_id=s.t2.task_id), "task_id"),
             watched(sa.delete(Trial).where(Trial.trial_id == other)),
         ],
         "trial_rewards": [
@@ -783,6 +784,19 @@ async def test_a_campaign_delete_wakes_the_group_its_key_unpins(
         factory,
         sa.delete(Campaign).where(Campaign.campaign_id == s.campaign.campaign_id),
     )
+    assert woken == {f"run_group_retry:{s.group.group_id}"}
+
+
+async def test_a_trial_given_its_task_wakes_its_group_alone(isolated_engine) -> None:
+    """Ingest's upsert can set a trial's `task_id` after its insert, and a Regrade joins
+    its task by it, so a move from NULL to a task wakes the trial's group alone."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    s = await _retry_group(factory)
+    kept = sa.update(Trial).where(Trial.trial_id == s.tr.trial_id)
+    async with factory() as seed:
+        await seed.execute(kept.values(task_id=None))
+        await seed.commit()
+    woken = await _woken(isolated_engine, factory, kept.values(task_id=s.t1.task_id))
     assert woken == {f"run_group_retry:{s.group.group_id}"}
 
 

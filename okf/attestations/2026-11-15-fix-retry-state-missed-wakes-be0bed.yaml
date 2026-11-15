@@ -47,3 +47,10 @@
   status: pass
   method: "reread"
   details: "Re-read the run_group_retry registry paragraph against 20261115_retry_state_missed_wakes, which now watches run_groups.campaign_id: its FK (db/tables/run_groups.py:148, ondelete SET NULL) nulls it when a campaign is deleted (campaigns.py:1246 after a start whose final commit landed with a lost acknowledgement; campaign_reconcile.py:337 for stale starting campaigns). test_a_campaign_delete_wakes_the_group_its_key_unpins wakes the group alone, and wakes none without the column."
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix/retry-state-missed-wakes"
+  at: "2026-11-15T08:24:50Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Re-read the run_group_retry registry paragraph against 20261115_retry_state_missed_wakes, which watches run_groups.campaign_id (its ON DELETE SET NULL key, campaigns.py:1246 and campaign_reconcile.py:337) and now trials.task_id (the ingest upsert at results.py:2444-2457 sets it from the digest lookup at :1790-1795; the Regrade join at run_group_retries.py:601 and recorded_version_refusal at :618 read it). test_a_trial_given_its_task_wakes_its_group_alone wakes the trial's group alone and wakes none with task_id dropped from the trials entry."

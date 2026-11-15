@@ -311,8 +311,9 @@ its triggers (its downgrade rebuilds the first set exactly). The current registr
 `RETRY_TABLES`, watches each column `read_run_group_operator_retry_state` and its helpers
 use that is written after insert: a job's `status`, `finished_at`, `cancel_requested_at`,
 `terminal_status`, `failure_stage`, `failure_reason`, `failure_retryable`,
-`retained_output_ref` or `purged_at`; a trial's `job_id`, `finished_at`, `exception_type` or
-`harbor_payload`; a reward's `dimension` or `status`; the group's `cancel_requested_at`,
+`retained_output_ref` or `purged_at`; a trial's `job_id`, `finished_at`, `exception_type`,
+`harbor_payload` or `task_id` (a Regrade joins its task by it and `recorded_version_refusal`
+reads it; the ingest upsert at `results.py:2445` can set it after the insert); a reward's `dimension` or `status`; the group's `cancel_requested_at`,
 `reopened_at`, `launch_request` (which names the group and, for a rerun, its `rerun_of`
 source, whose newer versions leave out the rerun's tasks; the whole column, though a QA
 evaluation's `qa_proposal_id` then wakes its group once) or `campaign_id` (its foreign key
