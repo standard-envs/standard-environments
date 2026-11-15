@@ -996,7 +996,7 @@ export type ComparisonGateRunErrorCode =
   | "spend_refused"
   | "credential_conflict"
   | "gate_run_refused"
-  | "platform_revalidation_unavailable"
+  | "owner_keys_revalidation_unavailable"
   | "lane_refused"
   | "stale_revision"
   | "unknown";

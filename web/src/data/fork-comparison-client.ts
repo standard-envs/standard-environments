@@ -549,7 +549,7 @@ const remedies: Readonly<Record<ComparisonGateRunErrorCode, string>> = {
   spend_refused: "Use your own provider credential, or a smaller run under your spend ceiling, then retry.",
   credential_conflict: "Review saved credentials in Settings, then retry.",
   gate_run_refused: "Reload the comparison for the current revision and estimate.",
-  platform_revalidation_unavailable:
+  owner_keys_revalidation_unavailable:
     "Revalidation on the owner's keys is unavailable. Retry when the provider is configured.",
   lane_refused: "This deployment cannot run gates. Run it where a Docker worker serves them.",
   stale_revision:
@@ -563,10 +563,16 @@ function gateErrorCode(error: AuthoringRequestError): ComparisonGateRunErrorCode
     error.code === "spend_refused" ||
     error.code === "credential_conflict" ||
     error.code === "gate_run_refused" ||
-    error.code === "platform_revalidation_unavailable" ||
     error.code === "lane_refused"
   ) {
     return error.code;
+  }
+  // The API still sends the old code this release; both read as the same refusal.
+  if (
+    error.code === "owner_keys_revalidation_unavailable" ||
+    error.code === "platform_revalidation_unavailable"
+  ) {
+    return "owner_keys_revalidation_unavailable";
   }
   if (error.status === 402) return "spend_refused";
   return "unknown";
