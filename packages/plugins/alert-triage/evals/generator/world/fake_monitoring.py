@@ -39,7 +39,6 @@ def _moment(text: str | None) -> datetime | None:
 
 def _terms(text: str) -> list[tuple[str, str]] | None:
     """A filter's terms as selector and value, joined by `AND` or a space; None when any part is something else.
-
     White space around the whole filter is dropped first, so a filter may end in a space but not in `AND`."""
     terms: list[tuple[str, str]] = []
     rest = text.strip()
