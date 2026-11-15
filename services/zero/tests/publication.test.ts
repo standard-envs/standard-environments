@@ -34,3 +34,11 @@ test('the public site replicates its stored documents and nothing that links the
     ['digest', 'listing_id', 'part', 'value']);
   assert.equal(committed.tables.find(/** The listing row is not published. */ (entry: {table: string}) => entry.table === 'public_benchmarks'), undefined);
 });
+
+test('run list rows replicate their approved columns and keys, and the parts and asks stay unpublished', /** Pin the run-list allowlist, so a widened schema fails here. */ () => {
+  const table = /** Locate a published table's columns. */ (name: string) => committed.tables.find((entry: {table: string}) => entry.table === name)?.columns;
+  assert.deepEqual(table('run_list_rows'), ['best_reward', 'computed_at', 'graded', 'grouped', 'has_reward', 'job_id', 'purged', 'row', 'status', 'status_rank',
+    'submitted_at', 'submitted_by', 'task_id']);
+  assert.deepEqual(table('run_list_keys'), ['job_id', 'key']);
+  for (const name of ['run_list_parts', 'run_list_asks']) assert.equal(table(name), undefined, name);
+});
