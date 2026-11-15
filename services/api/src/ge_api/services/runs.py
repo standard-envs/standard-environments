@@ -40,7 +40,7 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.selectable import Select, Subquery
@@ -382,6 +382,12 @@ def text_search(q: str) -> sa.ColumnElement[bool]:
     Server-side filtering keeps the page rows and total under one predicate.
     """
     pattern = f"%{q}%"
+    return sa.or_(*(field.ilike(pattern) for field in search_fields()))
+
+
+def search_fields() -> tuple[sa.ColumnElement[Any], ...]:
+    """What `text_search` matches: the task's org, name and title, the job ID, and the
+    agent and model name arrays, over `job_submissions` outer-joined to `tasks`."""
     agent_names = sa.func.jsonb_path_query_array(
         JobSubmission.harbor_job_config,
         sa.cast(sa.literal("$.agents[*].name"), JSONPATH),
@@ -390,13 +396,13 @@ def text_search(q: str) -> sa.ColumnElement[bool]:
         JobSubmission.harbor_job_config,
         sa.cast(sa.literal("$.agents[*].model_name"), JSONPATH),
     )
-    return sa.or_(
-        Task.org.ilike(pattern),
-        Task.name.ilike(pattern),
-        Task.title.ilike(pattern),
-        sa.cast(JobSubmission.job_id, sa.String).ilike(pattern),
-        sa.cast(agent_names, sa.String).ilike(pattern),
-        sa.cast(model_names, sa.String).ilike(pattern),
+    return (
+        Task.org,
+        Task.name,
+        Task.title,
+        sa.cast(JobSubmission.job_id, sa.String),
+        sa.cast(agent_names, sa.String),
+        sa.cast(model_names, sa.String),
     )
 
 
@@ -449,20 +455,56 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
     `/trials/{id}`, and duplicating that rule here would create a second place
     for it to be wrong.
     """
+    read = run_public_read(row)
+    if not viewer_owns(row.job, principal):
+        return read
+    return run_viewer_overlay(read, run_owner_part(row))
+
+
+class RunOwnerPart(BaseModel):
+    """What only a run's owner or an admin reads, laid over `run_public_read`; a stored
+    run row keeps it in a column no list publishes."""
+
+    external_ref: str | None
+    env: JobEnvSelectors
+    refused_env_names: list[str]
+    refused_env_count: int
+    skill_overlay: RunSkillOverlayRead | None
+    model_load_settings: dict[str, str | list[str]]
+
+
+def run_owner_part(row: RunRow) -> RunOwnerPart:
+    """The run's owner part: the operator's machine, the reviewed env selectors, the
+    skill overlay and the load settings' own text, where others read a fingerprint."""
     job = row.job
-    agents, models = config_agents(job.harbor_job_config)
-    owns = viewer_owns(job, principal)
     raw_env = {entry.name: entry.value for entry in job.env}
     refused = sorted(refused_job_env_selector_names(raw_env))
-    # Arguments are the submitter's own text; anyone else reads a fingerprint.
-    load_settings: dict[str, str | list[str]] = (
-        {
+    return RunOwnerPart(
+        external_ref=job.external_ref,
+        env=JobEnvSelectors.from_mapping(safe_job_env_selectors(raw_env)),
+        refused_env_names=refused,
+        refused_env_count=len(refused),
+        skill_overlay=skill_overlay_read(job.harbor_job_config),
+        model_load_settings={
             name: value if isinstance(value, str) else list(value)
             for name, value in (row.model_load_settings or {}).items()
-        }
-        if owns
-        else {**published_load_settings(row.model_load_settings)}
+        },
     )
+
+
+def run_viewer_overlay(read: RunRead, owner: RunOwnerPart | None) -> RunRead:
+    """*read* as its viewer reads it: *owner* laid over it for a viewer who owns the
+    run (`viewer_owns`), unchanged for anyone else."""
+    if owner is None:
+        return read
+    return read.model_copy(update={**dict(owner), "redacted": False})
+
+
+def run_public_read(row: RunRow) -> RunRead:
+    """What every viewer of a run reads, the owner part withheld; the viewer-dependent
+    fields are the ones *row* was hydrated for."""
+    job = row.job
+    agents, models = config_agents(job.harbor_job_config)
     read = RunRead(
         job_id=job.job_id,
         kind=job.kind,
@@ -491,11 +533,10 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
         model_quantization=row.model_quantization,
         model_reasoning=row.model_reasoning,
         model_sampling=row.model_sampling,
-        model_load_settings=load_settings,
+        # Arguments are the submitter's own text; anyone else reads a fingerprint.
+        model_load_settings={**published_load_settings(row.model_load_settings)},
         model_parallel_slots=row.model_parallel_slots,
         continuation=_continuation_read(job.harbor_job_config),
-        # The overlay is owner-only, so its record is too.
-        skill_overlay=skill_overlay_read(job.harbor_job_config) if owns else None,
         submitted_by=job.submitted_by,
         submitted_at=job.submitted_at,
         started_at=job.started_at,
@@ -540,19 +581,10 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
         evaluation_configuration_unrecorded=list(
             row.evaluation_configuration_unrecorded
         ),
-        external_ref=job.external_ref,
-        env=JobEnvSelectors.from_mapping(safe_job_env_selectors(raw_env)),
-        refused_env_names=refused,
-        refused_env_count=len(refused),
+        redacted=True,
     )
-    if owns:
-        return read
     for field in REDACTED_FIELDS:
         setattr(read, field, None)
-    read.env = JobEnvSelectors()
-    read.refused_env_names = []
-    read.refused_env_count = 0
-    read.redacted = True
     return read
 
 
@@ -740,21 +772,32 @@ async def list_runs(
         .cte("run_page")
         .prefix_with("MATERIALIZED")
     )
-    membership = _membership(sa.select(candidates.c.task_id))
-    reward_summary = best_reward_summary(sa.select(candidates.c.job_id))
-    best_reward = reward_summary.c.best_reward
+    statement, best_reward = _seed_statement(candidates, principal)
+    fetched = (
+        await session.execute(statement.order_by(*_order_by(sort, order, best_reward)))
+    ).all()
+    return await _hydrate_run_rows(session, _seeds(fetched), principal), total or 0
+
+
+def _seed_statement(
+    page: Any, principal: Principal | None
+) -> tuple[sa.Select[Any], sa.ColumnElement[float | None]]:
+    """Each run *page* names (by `job_id` and `task_id`) with its stats, task, canonical
+    dataset and stored grade, and the grade column to sort on."""
+    membership = _membership(sa.select(page.c.task_id))
+    reward_summary = best_reward_summary(sa.select(page.c.job_id))
     statement = (
         sa.select(
             JobSubmission,
             Job,
             Task,
             Dataset,
-            best_reward,
+            reward_summary.c.best_reward,
             _retry_execution_access(principal),
             reward_summary.c.solved,
         )
-        .select_from(candidates)
-        .join(JobSubmission, JobSubmission.job_id == candidates.c.job_id)
+        .select_from(page)
+        .join(JobSubmission, JobSubmission.job_id == page.c.job_id)
         .outerjoin(Job, Job.job_id == JobSubmission.job_id)
         .outerjoin(Task, Task.task_id == JobSubmission.task_id)
         .outerjoin(
@@ -766,29 +809,107 @@ async def list_runs(
         )
         .outerjoin(Dataset, Dataset.dataset_id == membership.c.dataset_id)
         .outerjoin(reward_summary, reward_summary.c.job_id == JobSubmission.job_id)
-        .order_by(*_order_by(sort, order, best_reward))
     )
-    fetched = (await session.execute(statement)).all()
+    return statement, reward_summary.c.best_reward
 
-    return (
-        await _hydrate_run_rows(
-            session,
-            [
-                RunRowSeed(
-                    job=row[0],
-                    stats=row[1],
-                    task=row[2],
-                    dataset=row[3],
-                    best_reward=row[4],
-                    can_retry_agent=bool(row[5]),
-                    solved=row[6],
-                )
-                for row in fetched
-            ],
-            principal,
-        ),
-        total or 0,
+
+def _seeds(fetched: Sequence[sa.Row[Any]]) -> list[RunRowSeed]:
+    """The seed of each row `_seed_statement` fetched, in order."""
+    return [
+        RunRowSeed(
+            job=row[0],
+            stats=row[1],
+            task=row[2],
+            dataset=row[3],
+            best_reward=row[4],
+            can_retry_agent=bool(row[5]),
+            solved=row[6],
+        )
+        for row in fetched
+    ]
+
+
+#: The columns the projection reads off each joined row: a stored row loads only these,
+#: and reading any other raises, so the stored row's asks can name every one.
+_PROJECTED = (
+    sa.orm.load_only(
+        JobSubmission.job_id,
+        JobSubmission.kind,
+        JobSubmission.status,
+        JobSubmission.environment,
+        JobSubmission.external_ref,
+        JobSubmission.wait_reason,
+        JobSubmission.terminal_status,
+        JobSubmission.cancel_requested_at,
+        JobSubmission.task_id,
+        JobSubmission.harbor_job_config,
+        JobSubmission.submitted_by,
+        JobSubmission.submitted_at,
+        JobSubmission.started_at,
+        JobSubmission.finished_at,
+        JobSubmission.purged_at,
+        JobSubmission.attempts,
+        JobSubmission.last_error,
+        JobSubmission.failure_stage,
+        JobSubmission.failure_reason,
+        JobSubmission.failure_retryable,
+        JobSubmission.retry_of_job_id,
+        JobSubmission.retry_of_trial_id,
+        JobSubmission.estimated_usd,
+        raiseload=True,
+    ),
+    sa.orm.load_only(
+        Job.job_id,
+        Job.harbor_payload,
+        Job.cost_usd,
+        Job.n_input_tokens,
+        Job.n_cache_tokens,
+        Job.n_output_tokens,
+        Job.n_total_trials,
+        Job.n_completed_trials,
+        Job.n_errored_trials,
+        Job.n_running_trials,
+        Job.n_pending_trials,
+        Job.n_cancelled_trials,
+        raiseload=True,
+    ),
+    sa.orm.load_only(
+        Task.task_id,
+        Task.org,
+        Task.name,
+        Task.version,
+        Task.title,
+        Task.visibility,
+        raiseload=True,
+    ),
+    sa.orm.load_only(Dataset.dataset_id, Dataset.name, raiseload=True),
+    sa.orm.selectinload(JobSubmission.env),
+    sa.orm.raiseload("*"),
+)
+
+
+async def visitor_run_rows(
+    session: AsyncSession, job_ids: Sequence[UUID]
+) -> list[RunRow]:
+    """The listed runs among *job_ids*, hydrated as a signed-out visitor reads them:
+    what a stored run row holds (`run_list_rows`)."""
+    page = (
+        sa.select(JobSubmission.job_id, JobSubmission.task_id)
+        .where(
+            JobSubmission.job_id
+            == sa.any_(sa.literal(list(job_ids), sa.ARRAY(sa.Uuid))),
+            JobSubmission.kind == HARBOR_RUN_KIND,
+            ~JobSubmission.adds_grade,
+        )
+        .cte("asked_runs")
     )
+    statement, _best_reward = _seed_statement(page, None)
+    fetched = (
+        await session.execute(
+            statement.options(*_PROJECTED).execution_options(populate_existing=True)
+        )
+    ).all()
+    return await _hydrate_run_rows(session, _seeds(fetched), None)
 
 
 def _graded_runs_by_tasks_statement(
