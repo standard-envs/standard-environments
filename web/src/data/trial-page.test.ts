@@ -7,6 +7,7 @@ import { fetchTrialHumanReview, humanReviewKeys } from "./human-reviews-client";
 import { preparedChunksQuery, preparedDisplayQuery, type DisplayChunkPage } from "./prepared-display";
 import { trialDetailQuery } from "./trial-detail-query";
 import { trialPageQuery } from "./trial-page";
+import { trialVerifierQuery } from "./trial-verifier-query";
 import { fetchTrialAnalysis, fetchTrialGradings, fetchTrialTraces, fetchTrialVerifier } from "./trial-stream";
 
 const TRIAL = "3806df7b-7112-4f63-b9ae-315e40d8d529";
@@ -164,6 +165,25 @@ it("leaves a running trial's transcript to its own read", async () => {
   await client.fetchQuery(trialPageQuery(client, TRIAL, USER));
   expect(client.getQueryData(queryKeys.transcript(TRIAL, USER))).toBeUndefined();
   expect(client.getQueryData(trialDetailQuery(TRIAL, USER).queryKey)).toBeDefined();
+  client.clear();
+});
+
+it("shows the verdict a trial hovered while running has reached by the time it opens", async () => {
+  const graded = ROUTES[`/trials/${TRIAL}`]!;
+  const running = { status: 200, body: { ...(graded.body as object), finished_at: null, rewards: [] } };
+  const parts = { ...PAGE.parts, detail: running, rewards: { status: 200, body: [] } };
+  serve({ [`/trials/${TRIAL}/page`]: { status: 200, body: { ...PAGE, parts } } });
+  // The app's own query defaults (`components/providers.tsx`).
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false, retry: false } } });
+  await client.prefetchQuery(trialPageQuery(client, TRIAL, USER));
+
+  serve(ROUTES);
+  const verdict = await fetchTrialVerifier(TRIAL, true, await fetchApiTrial(TRIAL, USER));
+
+  expect(await client.fetchQuery(trialVerifierQuery(client, TRIAL, USER))).toEqual(verdict);
+  const seeded = [["trial", TRIAL, "grading-retry", USER], queryKeys.grade(TRIAL, USER), ["trial", TRIAL, "gradings", USER],
+    ["trial", TRIAL, "traces", USER], preparedDisplayQuery(TRIAL, USER).queryKey];
+  for (const key of seeded) expect(client.getQueryCache().find({ queryKey: key })?.isStaleByTime(30_000)).toBe(true);
   client.clear();
 });
 

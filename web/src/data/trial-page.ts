@@ -56,11 +56,6 @@ export function trialPageQuery(client: QueryClient, trialId: string, userId: str
 export async function seedTrialPage(
   client: QueryClient, trialId: string, userId: string, parts: Record<string, PartAnswer>, startedAt: number,
 ) {
-  /** Store one panel's answer unless the panel holds a newer one. */
-  const put = (key: readonly unknown[], value: unknown) => {
-    if ((client.getQueryState(key)?.dataUpdatedAt ?? 0) > startedAt) return;
-    client.setQueryData(key, value);
-  };
   /** The named part when its status is one a panel reads as an answer. */
   const answer = (name: string, ...statuses: number[]) => {
     const part = parts[name];
@@ -71,6 +66,12 @@ export async function seedTrialPage(
   const detailAnswer = answer("detail", 200);
   if (!detailAnswer) return;
   const detail = trialDetailFromWire(detailAnswer.body);
+  /** Store one panel's answer unless the panel holds a newer one; a running trial's
+   *  answers move until it ends, so they are stored stale and reread when shown. */
+  const put = (key: readonly unknown[], value: unknown) => {
+    if ((client.getQueryState(key)?.dataUpdatedAt ?? 0) > startedAt) return;
+    client.setQueryData(key, value, detail.finished_at ? undefined : { updatedAt: 0 });
+  };
   // Review finding shown invalid: a running trial's detail stays stale (staleTime 0) so
   // its header follows the run; its one reread on mount is the read main already made,
   // and a finished trial's detail stays fresh for 30 s from this seed.

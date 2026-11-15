@@ -75,3 +75,10 @@
   status: pass
   method: "Read the added sentence against regradeAnswers and the verifier seed in web/src/data/trial-page.ts; the new test fails on c56c08f126 and passes. The rest of the note was not re-read."
   details: "Greptile P1 on c56c08f126 (2026-11-15): a failed regrade part now leaves the verifier unstored so its own read follows the regrade; a 404 regrade still keeps the original's grading."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/perf-trial-page-prepared-read"
+  at: "2026-11-15T05:21:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the page-read section against web/src/data/trial-page.ts seedTrialPage (put, the finished_at checks, seedChunks, trimPreparedDisplayCache) and the app's query defaults in web/src/components/providers.tsx; did not re-read the API half of the note this round."
+  details: "A running trial's page-read answers other than the transcript are now stored stale, so each panel rereads its route when it mounts."

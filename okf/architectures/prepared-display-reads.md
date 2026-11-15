@@ -82,7 +82,10 @@ already loaded for the same revision are kept, and a carried chunk page that fai
 revision or order checks is left to the viewer's own read. The page read stays fresh for
 30 seconds, like finished trial detail. A panel that read its own route after the page read
 began keeps that newer answer. A running trial's transcript is not stored from the page
-read, so the transcript reads its own route and follows the run. Chunk pages the read
+read, so the transcript reads its own route and follows the run. A running trial's other
+answers (verifier, grade, grading retry, gradings, traces, display metadata and the rest)
+are stored already stale: a panel shows them at once and rereads its route when it mounts,
+so a trial hovered while running shows its finished verdict when opened. Chunk pages the read
 stores, including from hover prefetch, are trimmed to the playback cache's byte and entry
 limits like a viewer's. Hovering a trial link
 prefetches this read in place of the detail and display reads. The parts run in order
