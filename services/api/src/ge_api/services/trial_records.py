@@ -25,6 +25,7 @@ from ge_api.db.tables import (
     TrialStep,
 )
 from ge_api.db.tables.leaderboard_groups import LeaderboardGroup
+from ge_api.services.job_logs import run_scrubber
 from ge_api.services.run_outputs import LaneOutputStorage
 from ge_api.services.trace_metrics import (
     authorized_trial,
@@ -35,7 +36,7 @@ from ge_api.services.trace_metrics import (
     stale_trial_ids,
     trajectory_harness,
 )
-from ge_api.services.transcript_projection import run_in_projection_slot, run_scrubber
+from ge_api.services.transcript_projection import run_in_projection_slot
 from ge_api.services.trial_artifacts import (
     ResolvedTrialArtifacts,
     TrialFileRead,
@@ -390,9 +391,8 @@ async def save_trial_records(
     original_storage: ObjectStorage | None = None,
     lane_output_storage: LaneOutputStorage | None = None,
 ) -> dict[str, Any] | None:
-    """Copy a trial's recorded files batch by batch, masked as the file routes serve
-    them, current once whole, with the record committed first as the reconcile's retry
-    mark; None if the trial or copy is gone."""
+    """Copy trial files in batches, masked as the file routes serve them, current once
+    whole; the record committed first marks the retry. None if trial or copy is gone."""
     loaded = await finished_trial(session, trial_id)
     if loaded is None:
         return None
@@ -421,7 +421,6 @@ async def save_trial_records(
         return None
     scrubber = await run_scrubber(session, secrets, loaded[0].job_id)
     if scrubber is None:
-        await _drop(session, record_id)
         return {"state": "unavailable"}
     resolved = await locate_trial_artifacts(
         session,
@@ -433,6 +432,9 @@ async def save_trial_records(
     await session.close()
     if resolved is None:
         return {"state": "unavailable"}
+    # Review (2026-11-15), shown invalid: copies made before exact masking do not stay
+    # current. This change raised `SCRUB_VERSION` from 1 to 2, and `_record_at` matches
+    # on it, so an older complete copy is rebuilt.
     resolved = replace(resolved, scrubber=scrubber)
     files = 0
     unreadable: set[str] = set()

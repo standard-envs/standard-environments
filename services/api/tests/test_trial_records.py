@@ -778,6 +778,69 @@ async def test_a_copy_that_stopped_part_way_is_never_read_and_is_retried(
     assert [row.complete for row in rows] == [True]
 
 
+async def test_a_copy_with_no_exact_scrubber_keeps_its_mark_and_is_retried(
+    session, users, tmp_path, api_app, monkeypatch
+):
+    """A vault outage leaves an unread mark and no rows; the retry masks and seals."""
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    opaque = "Qx7vR2mT9pLw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM"
+    trial, _job = await _local_trial(session, tmp_path)
+    log = Path(str(trial.trial_uri).removeprefix("file://")) / "exception.txt"
+    log.write_text(f"calling the endpoint with {opaque}\n")
+    secrets = api_app.state.services.secrets
+    storage = api_app.state.services.storage
+    await record_job_log_redaction_context(session, secrets, trial.job_id, [opaque])
+    await session.commit()
+    real_get = secrets.get
+
+    async def vault_down(ref):
+        """Fail as an unreachable vault does."""
+        raise OSError("vault unavailable")
+
+    monkeypatch.setattr(secrets, "get", vault_down)
+    saved = await save_trial_records(
+        session, trial.trial_id, secrets=secrets, storage=storage
+    )
+    await session.commit()
+    assert saved == {"state": "unavailable"}
+    marks = list(
+        await session.scalars(
+            sa.select(TrialRecord).where(TrialRecord.trial_id == trial.trial_id)
+        )
+    )
+    assert [mark.complete for mark in marks] == [False]
+    for table in (TrialStep, TrialRecordText, TrialRecordFile):
+        left = await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(table)
+            .where(table.record_id == marks[0].record_id)
+        )
+        assert left == 0
+    assert await trials_missing_records(session, stored_only=True) == [trial.trial_id]
+
+    monkeypatch.setattr(secrets, "get", real_get)
+    saved = await save_trial_records(
+        session, trial.trial_id, secrets=secrets, storage=storage
+    )
+    assert saved is not None and saved["state"] == "available"
+    record = await _current(session, trial.trial_id)
+    text = await session.scalar(
+        sa.select(TrialRecordText.text).where(
+            TrialRecordText.record_id == record.record_id,
+            TrialRecordText.path == f"{TRIAL}/exception.txt",
+        )
+    )
+    assert text is not None and "calling the endpoint" in text
+    assert opaque not in text
+    rows = list(
+        await session.scalars(
+            sa.select(TrialRecord).where(TrialRecord.trial_id == trial.trial_id)
+        )
+    )
+    assert [row.complete for row in rows] == [True]
+
+
 async def test_a_malformed_trajectory_stays_a_file(session, users, tmp_path, api_app):
     """A half-written trajectory leaves no partial steps, and the reader falls back."""
     broken = tmp_path / "broken.json"

@@ -60,6 +60,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobSubmission, Trial
 from ge_api.services.display_limits import bounded_json_size
+from ge_api.services.job_logs import run_scrubber
 from ge_api.services.run_outputs import (
     JobOutputReference,
     LaneOutputStorage,
@@ -576,9 +577,8 @@ async def resolve_trial_artifacts(
     lane_output_storage: LaneOutputStorage | None = None,
     secrets: SecretStore | None,
 ) -> ResolvedTrialArtifacts | None:
-    """Authorize *trial_id* and locate its traces' tree; None for "no such trial" and
-    "not yours" alike, as `_get_visible_trial` does, so existence cannot be probed.
-    With *secrets*, what it serves is masked by the run's exact credentials (TM-03)."""
+    """Authorize *trial_id* and locate its traces' tree, masked by the run's exact
+    credentials when *secrets* is given (TM-03); None for no such trial or not yours."""
     trial = await session.scalar(
         sa.select(Trial).where(
             Trial.trial_id == trial_id, trial_traces_visible_to(principal)
@@ -596,9 +596,12 @@ async def resolve_trial_artifacts(
     )
     if resolved is None or secrets is None:
         return resolved
-    from ge_api.services.transcript_projection import run_scrubber
-
-    scrubber = await run_scrubber(session, secrets, job_id)
+    try:
+        scrubber = await run_scrubber(session, secrets, job_id)
+    except BaseException:
+        # A cancelled request leaves here too, and the tree's store is already open.
+        await resolved.aclose()
+        raise
     if scrubber is None:
         # Review (2026-11-15), shown invalid: withholding a run whose keys were revoked
         # is the rule the log and transcript routes already keep; pattern-only text
@@ -1044,7 +1047,9 @@ def _output_archive(
         (
             entry
             for entry in _output_catalog(resolved)
-            if entry.name == archive_name and entry.kind == "output-archive"
+            if entry.name == archive_name
+            and entry.kind == "output-archive"
+            and _unmasked(resolved, archive_name)
         ),
         None,
     )
@@ -1052,7 +1057,9 @@ def _output_archive(
 
 def _servable_entry(resolved: ResolvedTrialArtifacts, name: str) -> _Entry | None:
     """The trace or output file named *name*; only an `artifacts/` name reads the
-    output manifest."""
+    output manifest. None for a name the run's scrubber masks."""
+    if not _unmasked(resolved, name):
+        return None
     trace = next((entry for entry in _catalog(resolved) if entry.name == name), None)
     if trace is not None or not name.startswith("artifacts/"):
         return trace
@@ -1071,7 +1078,7 @@ def _read_output_member_bytes(
 ) -> tuple[TrialArtifactMemberRead, bytes] | None:
     """One archive member's metadata and bytes, or None."""
     entry = _output_archive(resolved, archive_name)
-    if entry is None:
+    if entry is None or not _unmasked(resolved, member_name):
         return None
     scanned = _scan_archive(entry, member_name)
     if scanned is None:
@@ -1100,6 +1107,18 @@ def read_output_member(
         truncated=truncated,
         text=_scrubbed_output_head(payload, resolved.scrubber),
     )
+
+
+def _scrubbed_tail(
+    payload: bytes, truncated: bool, scrubber: Callable[[str], str]
+) -> str:
+    """A tail window's text, scrubbed; a cut one first drops the end of a registered
+    secret it opens on, which no exact match would see."""
+    text = payload.decode("utf-8", errors="replace")
+    cut_head = getattr(scrubber, "cut_head", None)
+    if truncated and callable(cut_head):
+        text = text[cut_head(text) :]
+    return scrubber(text)
 
 
 def _scrubbed_output_head(payload: bytes, scrubber: Callable[[str], str]) -> str:
@@ -1147,7 +1166,9 @@ def list_grading_reports(resolved: ResolvedTrialArtifacts) -> dict[str, int]:
     return {
         entry.name: found[0]
         for entry in _catalog(resolved)
-        if entry.kind == "reward-details" and (found := _stat_entry(entry)) is not None
+        if entry.kind == "reward-details"
+        and _unmasked(resolved, entry.name)
+        and (found := _stat_entry(entry)) is not None
     }
 
 
@@ -1175,7 +1196,7 @@ def list_artifacts(resolved: ResolvedTrialArtifacts) -> list[TrialArtifactRead]:
             )
         )
     for entry in _output_catalog(resolved):
-        found = _stat_entry(entry)
+        found = _stat_entry(entry) if _unmasked(resolved, entry.name) else None
         if found is None or (
             entry.kind == "output-file" and found[0] > MAX_OUTPUT_MEMBER_BYTES
         ):
@@ -1186,7 +1207,9 @@ def list_artifacts(resolved: ResolvedTrialArtifacts) -> list[TrialArtifactRead]:
             discovered = _archive_members(entry)
             if discovered is None:
                 continue
-            members = discovered
+            members = tuple(
+                member for member in discovered if _unmasked(resolved, member.name)
+            )
         rows.append(
             TrialArtifactRead(
                 name=entry.name,
@@ -1274,7 +1297,7 @@ def read_artifact(
         text=(
             _scrubbed_output_head(payload, resolved.scrubber)
             if entry.kind == "output-file"
-            else resolved.scrubber(payload.decode("utf-8", errors="replace"))
+            else _scrubbed_tail(payload, truncated, resolved.scrubber)
         ),
     )
 
@@ -2308,6 +2331,10 @@ def _run_file_read(entry: _Entry) -> tuple[_Opened, TrialFileRead] | None:
 
 
 def _run_entry(resolved: ResolvedTrialArtifacts, path: str) -> _Entry | None:
+    """The run-folder entry at *path*; None for a name the run's scrubber masks,
+    which the listing leaves out too."""
+    if not _unmasked(resolved, path):
+        return None
     return _run_entry_at(resolved, tuple(path.split("/")))
 
 
@@ -2516,7 +2543,7 @@ def read_run_file(
     return TrialFileContent(
         **row.model_dump(),
         truncated=truncated,
-        text=resolved.scrubber(payload.decode("utf-8", errors="replace")),
+        text=_scrubbed_tail(payload, truncated, resolved.scrubber),
     )
 
 

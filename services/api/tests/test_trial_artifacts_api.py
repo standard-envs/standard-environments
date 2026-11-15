@@ -3838,3 +3838,135 @@ async def test_files_are_withheld_when_the_runs_credentials_cannot_be_masked(
             f"/trials/{trial.trial_id}/{route}", params=params, headers=as_user(RUNNER)
         )
         assert response.status_code == 503, (route, response.text)
+
+
+async def test_no_route_names_a_file_after_the_runs_opaque_credential(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """TM-03: an output file, an archive member or a run file named after a saved key
+    is left out of every listing and refused when asked for by name."""
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    opaque = "Qx7vR2mT9pLw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM"
+    task = await _task(session, name="opaque-names", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    await record_job_log_redaction_context(
+        session, api_app.state.services.secrets, trial.job_id, [opaque]
+    )
+    await session.commit()
+    (trial_dir / "agent" / f"notes-{opaque}.txt").write_text("named\n")
+    _private(trial_dir / "agent" / f"notes-{opaque}.txt")
+    _write_output_archive(trial_dir, payload=b"kept\n")
+    archive = trial_dir / "artifacts" / "tmp" / "apex_final.tar.gz"
+    with tarfile.open(archive, "w:gz") as bundle:
+        for name in ("app/answer.md", f"app/{opaque}.md"):
+            member = tarfile.TarInfo(name)
+            member.size = 5
+            bundle.addfile(member, io.BytesIO(b"kept\n"))
+    (trial_dir / "artifacts" / f"out-{opaque}.md").write_text("kept\n")
+    _private(trial_dir / "artifacts" / f"out-{opaque}.md")
+    manifest = trial_dir / "artifacts" / "manifest.json"
+    rows = json.loads(manifest.read_text())
+    named = f"artifacts/out-{opaque}.md"
+    rows.append({**rows[0], "source": f"/logs/out-{opaque}.md", "destination": named})
+    manifest.write_text(json.dumps(rows))
+    base = f"/trials/{trial.trial_id}"
+
+    listing = await client.get(f"{base}/artifacts", headers=as_user(RUNNER))
+
+    assert listing.status_code == 200, listing.text
+    assert opaque not in listing.text
+    assert "apex_final.tar.gz" in listing.text and "app/answer.md" in listing.text
+    archive_name = "artifacts/tmp/apex_final.tar.gz"
+    member = {"archive": archive_name, "member": f"app/{opaque}.md"}
+    run_file = {"path": f"widget__abc1234/agent/notes-{opaque}.txt"}
+    for route, params in [
+        (f"artifacts/{named}", None),
+        (f"artifacts/{named}/download", None),
+        ("outputs/content", member),
+        ("outputs/download", member),
+        ("files/content", run_file),
+        ("files/download", run_file),
+    ]:
+        response = await client.get(
+            f"{base}/{route}", params=params, headers=as_user(RUNNER)
+        )
+        assert response.status_code == 404, (route, response.status_code)
+        assert opaque not in response.headers.get("content-disposition", ""), route
+    kept = await client.get(
+        f"{base}/outputs/content",
+        params={"archive": archive_name, "member": "app/answer.md"},
+        headers=as_user(RUNNER),
+    )
+    assert kept.status_code == 200 and "kept" in kept.text
+
+
+async def test_a_preview_cut_through_the_runs_opaque_credential_drops_its_end(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """TM-03: a preview is the file's last bytes; a saved key the cut falls inside
+    leaves only its end, which the preview drops since no exact match can see it."""
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    opaque = "Qx7vR2mT9pLw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM"
+    task = await _task(session, name="opaque-tail", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    await record_job_log_redaction_context(
+        session, api_app.state.services.secrets, trial.job_id, [opaque]
+    )
+    await session.commit()
+    # The last MAX_ARTIFACT_BYTES start 20 characters before the key's end.
+    body = f"key {opaque} ".encode() + b"x" * (MAX_ARTIFACT_BYTES - 21) + b"\nTAIL\n"
+    (trial_dir / "agent" / f"{AGENT}.txt").write_bytes(body)
+    (trial_dir / "verifier" / "test-stdout.txt").write_bytes(body)
+    stdout = {"path": "widget__abc1234/verifier/test-stdout.txt"}
+
+    for route, params in [
+        (f"artifacts/agent/{AGENT}.txt", None),
+        ("files/content", stdout),
+    ]:
+        response = await client.get(
+            f"/trials/{trial.trial_id}/{route}", params=params, headers=as_user(RUNNER)
+        )
+        assert response.status_code == 200, (route, response.text[:200])
+        text = response.json()["text"]
+        assert response.json()["truncated"] is True, route
+        assert opaque[-8:] not in text, route
+        assert text.startswith(" xxxx") and text.endswith("\nTAIL\n"), route
+
+
+async def test_a_resolve_cancelled_while_its_scrubber_is_built_closes_the_tree(
+    api_app, session, users, tmp_path, monkeypatch
+) -> None:
+    """A request cancelled while the run's scrubber is built still closes the store
+    its located tree opened."""
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_api.services import trial_artifacts
+    from ge_core.ports.identity import Principal, Role
+
+    task = await _task(session, name="cancelled", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    located = SimpleNamespace(aclose=AsyncMock())
+    monkeypatch.setattr(
+        trial_artifacts, "locate_trial_artifacts", AsyncMock(return_value=located)
+    )
+    monkeypatch.setattr(
+        trial_artifacts,
+        "run_scrubber",
+        AsyncMock(side_effect=asyncio.CancelledError()),
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await trial_artifacts.resolve_trial_artifacts(
+            session,
+            Principal(user_id="admin", role=Role.ADMIN),
+            trial.trial_id,
+            secrets=api_app.state.services.secrets,
+        )
+
+    located.aclose.assert_awaited_once()

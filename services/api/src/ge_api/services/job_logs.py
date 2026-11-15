@@ -14,6 +14,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, cast
+from uuid import UUID
 
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -148,6 +149,25 @@ async def credential_scrubber(
         )
     )
     return scrubber_for_materials(materials)
+
+
+async def run_scrubber(
+    session: AsyncSession, secrets: SecretStore, job_id: UUID | None
+) -> Callable[[str], str] | None:
+    """The run's exact credential scrubber; an empty one for a trial no job ran
+    (it has no registered credentials), None when the job's cannot be built."""
+    if job_id is None:
+        return Scrubber()
+    # Reloaded whole: the scrubber walks the row's eager relationships.
+    job = await session.get(JobSubmission, job_id, populate_existing=True)
+    if job is None:
+        return None
+    try:
+        scrubber, _fingerprint = await credential_scrubber(session, secrets, job)
+    except Exception:  # noqa: BLE001 -- no exact scrub, no projection
+        logger.warning("projection withheld for job %s: no exact scrubber", job_id)
+        return None
+    return scrubber
 
 
 async def _vault_material(

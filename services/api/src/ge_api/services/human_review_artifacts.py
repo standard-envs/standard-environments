@@ -23,8 +23,8 @@ from ge_api.services.human_review_contract import review_relative_path as _relat
 from ge_api.services.human_review_renderer import CSP as CSP
 from ge_api.services.human_review_renderer import POLICY_VERSION as POLICY_VERSION
 from ge_api.services.human_review_renderer import _render_documents
+from ge_api.services.job_logs import run_scrubber
 from ge_api.services.run_outputs import LaneOutputStorage, LaneOutputUnavailable
-from ge_api.services.transcript_projection import run_scrubber
 from ge_api.services.trial_artifacts import (
     ResolvedTrialArtifacts,
     _CorruptStoredFile,

@@ -14,14 +14,12 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobSubmission, TrialTranscriptProjection
-from ge_api.services.job_logs import credential_scrubber
+from ge_api.db.tables import TrialTranscriptProjection
 from ge_api.services.trial_artifacts import (
     ProjectedTranscriptRead,
     projection_eligible,
 )
-from ge_core.ports.secrets import SecretStore
-from ge_core.scrubber import Scrubber, scrub_structure
+from ge_core.scrubber import scrub_structure
 
 logger = logging.getLogger(__name__)
 
@@ -110,25 +108,6 @@ async def projected_transcript(
     if trial_id is not None:
         await record_projection(session, trial_id, projected)
     return projected
-
-
-async def run_scrubber(
-    session: AsyncSession, secrets: SecretStore, job_id: UUID | None
-) -> Callable[[str], str] | None:
-    """The run's exact credential scrubber; an empty one for a trial no job ran
-    (it has no registered credentials), None when the job's cannot be built."""
-    if job_id is None:
-        return Scrubber()
-    # Reloaded whole: the scrubber walks the row's eager relationships.
-    job = await session.get(JobSubmission, job_id, populate_existing=True)
-    if job is None:
-        return None
-    try:
-        scrubber, _fingerprint = await credential_scrubber(session, secrets, job)
-    except Exception:  # noqa: BLE001 -- no exact scrub, no projection
-        logger.warning("projection withheld for job %s: no exact scrubber", job_id)
-        return None
-    return scrubber
 
 
 async def masked_off_loop(

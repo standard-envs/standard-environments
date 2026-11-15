@@ -81,6 +81,7 @@ from ge_api.services.credentials import (
     unusable_reason,
 )
 from ge_api.services.human_review_results import trial_preferences, trial_review
+from ge_api.services.job_logs import run_scrubber
 from ge_api.services.jobs import (
     JobSubmissionRefused,
     image_publish_hold,
@@ -106,7 +107,7 @@ from ge_api.services.task_tree import (
     read_manifest_file,
     read_visible_task_manifest,
 )
-from ge_api.services.transcript_projection import projected_transcript, run_scrubber
+from ge_api.services.transcript_projection import projected_transcript
 from ge_api.services.trial_analysis import (
     TrialAnalysisRefused,
     enqueue_trial_analysis,
@@ -1477,9 +1478,7 @@ async def get_trial_projected_transcript(
     job_id = await session.scalar(
         sa.select(Trial.job_id).where(Trial.trial_id == trial_id)
     )
-    scrubber = await transcript_projection.run_scrubber(
-        session, services.secrets, job_id
-    )
+    scrubber = await run_scrubber(session, services.secrets, job_id)
     if scrubber is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
