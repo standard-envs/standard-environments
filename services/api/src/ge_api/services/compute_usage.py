@@ -836,6 +836,8 @@ async def months(session: AsyncSession) -> list[tuple[str, bool, date | None]]:
     """Every month the books hold, newest first: (month, closed, newest usage day)."""
     # A month with booked lines has a current row, or a stale row or ask read from the
     # books; one statement reads all three, so a pass between reads hides no month.
+    # Review note: a month with no booked line and no started attempt stays unlisted, as
+    # the books-only read left it; listing such a month is product work (#1929).
     stored = ComputeUsageMonthLines
     current = stored.version == LINES_VERSION
     pending = sa.union(

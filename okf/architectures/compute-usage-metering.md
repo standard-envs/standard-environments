@@ -263,14 +263,21 @@ month while the month has no row. A new amount asks for its attempt's numbers. A
 amount also asks for its booked month and for its (service, day) in `compute_usage_day_asks`,
 since the new run replaces that day's earlier shares; the worker rewrites every attempt any run
 of the day gave a share to. The trigger asks per statement and joins nothing, because
-`allocate_day` inserts one row per statement (a 2,285-row run is 2,285 statements). A new bill line asks
+`allocate_day` inserts one row per statement (a 2,285-row run is 2,285 statements). The triggers
+run inside the billing job's statements and so under its 5-minute `statement_timeout`. On a
+production-size copy on 2026-11-15, with them in place, that run's slowest statement took 0.032 s,
+and one day's 11,458 bill lines took 0.45 s in one insert. A new bill line asks
 for its booked month and its usage month. Each ask wakes `queue:compute-usage`, and
 the worker's control consumer (`services/compute_usage_stored.py`) rewrites the asked rows with
 `attempt_numbers` and `month_lines`, the same calculators a read used before, then deletes the
 asks it answered. At worker start it asks for every row missing or of an older
 `NUMBERS_VERSION` or `LINES_VERSION`. A read calculates live any attempt or month whose row is
-missing or of another version, so a figure is never absent, only as late as the pass; the month
-list also shows a month that has only an outstanding ask. The list takes a month's newest usage day
+missing or of another version, so a figure is never absent, only as late as the pass. The month
+list shows a month only when a bill line is booked into it or an attempt started in it, the rule
+the books-only read had. A month holding only lines dated in it but booked into a later month, or
+only allocated amounts booked into it, is not listed, though its month routes still answer; issue #1929
+decides whether to list it. A month with booked lines and only an outstanding ask is listed too.
+The list takes a month's newest usage day
 from its current row, or from the books when the month has only a stale row or an ask. It reads all
 three in one statement, so a pass that stores a month between two reads cannot hide it. The
 attempts drill-down shows a close only when the attempt's view already had it, so a close

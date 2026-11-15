@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from sqlalchemy import event
+from sqlalchemy.dialects.postgresql import ARRAY
 
 from ge_api.db.tables import (
     ComputeBillLine,
@@ -29,6 +30,8 @@ from ge_api.db.tables import (
 from ge_api.routers import compute_usage as compute_usage_router
 from ge_api.services import compute_usage_stored as stored
 from ge_api.services.compute_usage import (
+    LINES_VERSION,
+    NUMBERS_VERSION,
     attempt_numbers,
     cloud_run_pools,
     month_lines,
@@ -348,6 +351,66 @@ async def test_a_stored_month_reads_no_amount_and_sums_no_bill_line(
     assert not [s for s in sent if "compute_usage_amounts" in s]
     lines = [s for s in sent if "compute_bill_lines" in s]
     assert lines and all("max(compute_bill_lines.usage_date)" in s for s in lines)
+
+
+async def test_a_month_read_while_its_ask_waits_still_reads_the_stored_row(
+    client, session, users
+) -> None:
+    """A billing insert asks for its month again; until the worker answers, the month's
+    reads stay on the stored row and sum no amount or bill line."""
+    await _november(session)
+    await drain_usage_asks(session)
+    session.add(_line(N2_CORE, 1_000))
+    await session.flush()
+    assert await session.scalar(
+        sa.select(sa.func.count()).where(ComputeUsageMonthAsk.month == NOV)
+    )
+
+    with _statements(session) as sent:
+        for path in ("", "/users", "/accuracy", "/cloud-run-days"):
+            response = await client.get(
+                f"{BASE}/months/{NOV}{path}", headers=as_user(OWNER)
+            )
+            assert response.status_code == 200
+
+    assert not [s for s in sent if "compute_usage_amounts" in s]
+    lines = [s for s in sent if "compute_bill_lines" in s]
+    assert lines and all("max(compute_bill_lines.usage_date)" in s for s in lines)
+
+
+async def test_a_stored_row_of_an_older_version_is_recalculated_not_served(
+    client, session, users
+) -> None:
+    """Rows an older calculation wrote, holding wrong values, never reach a read: every
+    route answers what the books give."""
+    await _november(session)
+    people = ["dev-contributor", "dev-reviewer", "platform"]
+    live = await _every_read(client, people)
+    await drain_usage_asks(session)
+    wrong = 999_999
+    await session.execute(
+        sa.update(ComputeUsageAttemptNumbers).values(
+            version=NUMBERS_VERSION - 1,
+            estimate_cents=wrong,
+            billed_cents=wrong,
+            allocated_cents=wrong,
+            parts={},
+        )
+    )
+    await session.execute(
+        sa.update(ComputeUsageMonthLines).values(
+            version=LINES_VERSION - 1,
+            latest_usage_date=date(2026, 11, 1),
+            lines=sa.func.jsonb_set(
+                ComputeUsageMonthLines.lines,
+                sa.cast(["latest_usage_date"], ARRAY(sa.Text)),
+                sa.func.to_jsonb(sa.cast("2026-11-01", sa.Text)),
+            ),
+        )
+    )
+    await session.flush()
+
+    assert await _every_read(client, people) == live
 
 
 async def test_a_new_allocation_run_restores_numbers_its_attempts_lost(

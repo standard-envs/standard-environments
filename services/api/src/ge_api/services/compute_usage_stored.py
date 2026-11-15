@@ -89,9 +89,10 @@ def _row(attempt_id: UUID, numbers: AttemptNumbers) -> dict[str, object]:
 async def store_numbers(session: AsyncSession) -> bool:
     """Rewrite asked attempts' numbers and those of every attempt an asked day's runs
     shared, in the caller's transaction; False when another worker holds them."""
-    # Review note: one transaction per pass keeps each ask's delete atomic with its row;
-    # the first full pass over the local copy (12,693 attempts) took 37.7 s, and
-    # production sets no statement timeout on worker connections.
+    # Review note: one commit per pass keeps each ask's delete atomic with its row and
+    # blocks no one: writers insert asks under new ids, readers skip this lock. A full
+    # pass (12,693 attempts) took 37.7 s; a batch size would be a cap with no incident
+    # behind it (Code rule 12), and worker connections set no statement timeout.
     if not await _locked(session, _NUMBERS_LOCK):
         return False
     asks = (
