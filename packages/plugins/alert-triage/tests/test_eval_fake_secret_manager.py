@@ -164,8 +164,9 @@ def test_a_token_the_sign_in_fake_issued_is_the_one_this_fake_takes(tmp_path):
     )
     wired = Wired(tmp_path, holder=tokens.holder)
     scope = [PLATFORM]
-    mail_only = tokens.issue("narrow", ["https://www.googleapis.com/auth/gmail.modify"])
-    narrow, short = tokens.issue("narrow", scope), tokens.issue("narrow", scope, seconds=60)
+    mail_only = tokens.issue("narrow", ["https://www.googleapis.com/auth/gmail.modify"])  # no platform scope
+    mail = "https://www.googleapis.com/auth/gmail.modify"
+    narrow, short = tokens.issue("narrow", [mail, PLATFORM]), tokens.issue("narrow", scope, seconds=60)
     unlisted = tokens.issue("unlisted", scope)
 
     with wired.store(narrow) as secrets:
