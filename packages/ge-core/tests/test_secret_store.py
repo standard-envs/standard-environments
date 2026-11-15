@@ -785,7 +785,12 @@ def test_every_variable_a_mapping_touches_is_declared() -> None:
             assert material.unset <= PROVIDER_ENV_SURFACE
 
 
-@pytest.mark.parametrize("kind", list(CredentialKind))
+#: The kinds a run can use. An admin key reads billing only and `env_for` refuses it
+#: (`test_an_admin_key_has_no_run_path_and_reports_unsupported`).
+RUN_KINDS = [kind for kind in CredentialKind if kind is not CredentialKind.ADMIN_KEY]
+
+
+@pytest.mark.parametrize("kind", RUN_KINDS)
 def test_openai_roles_delete_a_contributed_codex_home(kind: CredentialKind) -> None:
     material = env_for(CredentialProvider.OPENAI, kind, "x" * 40)
 
@@ -793,7 +798,7 @@ def test_openai_roles_delete_a_contributed_codex_home(kind: CredentialKind) -> N
     assert "CODEX_HOME" in material.unset
 
 
-@pytest.mark.parametrize("kind", list(CredentialKind))
+@pytest.mark.parametrize("kind", RUN_KINDS)
 def test_non_codex_roles_preserve_a_contributed_codex_home(
     kind: CredentialKind,
 ) -> None:
