@@ -170,31 +170,6 @@
       ]
     },
     {
-      "table": "run_list_keys",
-      "columns": [
-        "job_id",
-        "key"
-      ]
-    },
-    {
-      "table": "run_list_rows",
-      "columns": [
-        "best_reward",
-        "computed_at",
-        "graded",
-        "grouped",
-        "has_reward",
-        "job_id",
-        "purged",
-        "row",
-        "status",
-        "status_rank",
-        "submitted_at",
-        "submitted_by",
-        "task_id"
-      ]
-    },
-    {
       "table": "task_display_projections",
       "columns": [
         "archive_digest",

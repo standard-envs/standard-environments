@@ -3315,12 +3315,8 @@ text alone could not tell. Then a `digest`, the `shape` and `computed_at`. `run_
 holds each run's keys: its audiences, its submitter (none when the submitter is NULL), its
 shares, and each value of a filter a scalar column cannot hold (`dataset:`, `cb:`, `family:`,
 `agent:`). Two REST routes read these tables, `GET /runs/count` and `GET /runs/viewer-reads`
-(`services/run_list_reads.py`, below), and Zero's runs queries can read `run_list_rows` and
-`run_list_keys` (the replica publishes them, `okf/architectures/zero-display-sync.md`), which no
-page calls yet; every other route still answers from its own queries, and its output is
-unchanged. The replica publishes neither `run_list_parts` nor `run_list_asks`; the table's
-Publishable column below is the `PARTS` `published` flag (a part a filtering reader may publish
-per key), not what the replica holds.
+(`services/run_list_reads.py`, below); every other route still answers from its own queries,
+and its output is unchanged.
 
 `run_list_parts` holds what some viewers read on top of `row`, one row per key that unlocks it:
 
@@ -3332,7 +3328,7 @@ per key), not what the replica holds.
 Parts are rows, never columns, because a reader that filters rows (Zero) cannot hide a column
 from someone who may read the row. `PARTS` in `services/run_list_rows.py` is the registry:
 
-| Part | Key rule | Publishable |
+| Part | Key rule | Published |
 |---|---|---|
 | `row` | none; every reader | yes |
 | `share_part` | `bench:`, `bench_owner:`, or `live:<job>` | yes |
