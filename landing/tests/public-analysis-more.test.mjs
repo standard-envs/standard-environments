@@ -630,6 +630,40 @@ test("See more's module reads the row shape and cost text from a leaf module, ne
 test("a cost under a hundredth of a cent keeps two figures, so a nonzero cost never reads as $0.0000", /** Fails if a tiny per-round cost rounds to zero in the hover card or table. */ () => {
   assert.equal(costText(0.0000123), "$0.000012");
   assert.deepEqual([12.345, 0.0042, 0].map(costText), ["$12.35", "$0.0042", "$0.0000"], "larger costs print as before");
+  const row = { rounds: 1, tokens_per_round: null, completion_seconds_per_round: null, cost_per_round: 0.0000123 };
+  assert.equal(usageCells(row).cost, "$0.000012", "the leaderboard cell prints the same two figures");
+});
+
+test("Score against cost gives a tiny cost two figures in its hover card, its table and the list under it", /** Fails if any scatter surface prints a tiny nonzero cost as $0.0000. */ async () => {
+  const { root, view, charts } = page();
+  charts.state.unmeasured = [0];
+  view.setParts(listing(/** A tiny cost for the first group. */ index => (index === 0 ? { cost_per_round: 0.0000123 } : {})), true);
+  await settle();
+  moreButton(root).click();
+  await settle();
+  await settle();
+  const option = scatter(root, charts).last;
+  const dot = option.series[0].data.find(/** Whether *point* has the tiny cost. */ point => point.value[0] === 0.0000123);
+  assert.match(option.tooltip.formatter({ data: dot }), /\$0\.000012 per round/);
+  const pointTile = tile(root, "Score against cost");
+  const cells = [...pointTile.querySelectorAll("tbody td")].map(/** *cell*'s text. */ cell => cell.textContent);
+  assert.ok(cells.includes("$0.000012"), "the table gives the exact cost");
+  assert.match(pointTile.querySelector(".pointLegend").textContent, /\$0\.000012 per round/, "the list gives it too");
+});
+
+test("charts with nothing to draw are neither resized nor drawn while hidden, and draw once their tile shows again", /** Fails if a leaderboard update resizes or redraws a chart whose box is hidden. */ async () => {
+  /** Rows with no mean score and no cost, the total tokens set to *tokens*. */
+  const empty = tokens => listing(/** No score or cost, *tokens* tokens. */ () => ({ mean_score: null, cost_per_round: null, tokens_per_round: tokens }));
+  const { root, view, charts } = await opened(empty(500));
+  view.setParts(empty(600), true);
+  await settle();
+  const both = () => [perRound(root, charts), scatter(root, charts)];
+  assert.deepEqual(both().map(/** *chart*'s resizes. */ chart => chart.hiddenAtResize), [[], []], "no resize while hidden");
+  assert.deepEqual(both().map(/** *chart*'s draws. */ chart => chart.options.length), [0, 0], "no draw while hidden");
+  view.setParts(listing(), true);
+  await settle();
+  assert.deepEqual(both().map(/** *chart*'s resizes. */ chart => chart.hiddenAtResize), [[false], [false]], "each is sized once it shows");
+  assert.deepEqual(both().map(/** *chart*'s points. */ chart => chart.last.series[0].data.length), [10, 10]);
 });
 
 test("a dot's name is one line, its model, gaining the harness only where another group on the chart has the same model", /** Fails if the names go back to two lines or two claude-opus-5-5 groups read alike. */ async () => {

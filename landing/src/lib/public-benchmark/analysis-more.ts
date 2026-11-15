@@ -281,21 +281,25 @@ export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule)
   /** Draw *bars* and *dots* in tokens *t*: the bars laid out as the tile lays out its own, then the named scatter. */
   function paint(t: Tokens, bars: BarRow[], dots: Point[]): void {
     const animate = !stillMotion(doc);
-    const layout = analysisLayout(column.clientWidth || ROW_UNMEASURED, bars.length, { longest: longestName(bars, t.font, pen), alone: true });
-    barBox.style.width = `${layout.barsWidth}px`;
-    barBox.style.height = `${layout.height}px`;
-    // A frame that scrolls takes keyboard focus so its arrows scroll it, and a focus stop needs a name.
-    if (layout.scrolls) {
-      barFrame.tabIndex = 0;
-      barFrame.setAttribute("role", "group");
-      barFrame.setAttribute("aria-label", `${measure.words} by model`);
-    } else {
-      for (const name of ["tabindex", "role", "aria-label"]) barFrame.removeAttribute(name);
+    // A chart with nothing to show sits in a hidden box, so it is sized and drawn only once its frame or tile shows again.
+    if (bars.length) {
+      const layout = analysisLayout(column.clientWidth || ROW_UNMEASURED, bars.length, { longest: longestName(bars, t.font, pen), alone: true });
+      barBox.style.width = `${layout.barsWidth}px`;
+      barBox.style.height = `${layout.height}px`;
+      // A frame that scrolls takes keyboard focus so its arrows scroll it, and a focus stop needs a name.
+      if (layout.scrolls) {
+        barFrame.tabIndex = 0;
+        barFrame.setAttribute("role", "group");
+        barFrame.setAttribute("aria-label", `${measure.words} by model`);
+      } else {
+        for (const name of ["tabindex", "role", "aria-label"]) barFrame.removeAttribute(name);
+      }
+      barChart.resize();
+      /** Bar *value* in as many figures as fit its slot. */
+      const print = (value: number) => fitted([...measure.labels(value)], layout.slot, pen, t.font);
+      barChart.setOption(barOption(bars, t, layout, { animate, print, axis: { min: 0 } }), true);
     }
-    barChart.resize();
-    /** Bar *value* in as many figures as fit its slot. */
-    const print = (value: number) => fitted([...measure.labels(value)], layout.slot, pen, t.font);
-    barChart.setOption(barOption(bars, t, layout, { animate, print, axis: { min: 0 } }), true);
+    if (!dots.length) return;
 
     const height = Math.max(SCATTER.min, dots.length * SCATTER.perName + SCATTER.frame);
     pointBox.style.height = `${height}px`;
