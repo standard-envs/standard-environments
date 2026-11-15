@@ -47,3 +47,10 @@
   status: unknown
   method: "Dependency-only: Named because services/api/src/ge_api/docs_seed/settings-credentials.json changed. Searched the body for settings-credentials, self-hosted, block ids and per-guide content; it describes the authoring and seeding mechanism, not any guide's text, and the change adds one paragraph block with a fresh id and no target binding. Not re-read otherwise."
   details: "settings-credentials.json gains block settings-credentials-self-hosted-servers-recheck; the seed format and targets are unchanged."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/fix/endpoint-probe-off-read-path"
+  at: "2026-11-15T01:42:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because test_jobs_api.py changed. Searched the note for concurrent_sessions, replay_one_active, entered.wait and timeout=; no match. The note was not re-read in full."
+  details: "test_jobs_api.py: one wait in test_concurrent_sessions_replay_one_active_principal_task_job goes from timeout=2 to timeout=30; assertions unchanged; no WorkOS setup step changes."
