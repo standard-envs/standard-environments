@@ -3584,13 +3584,8 @@ async def test_a_credential_without_a_submitter_is_refused_not_downgraded(
 async def test_credential_tier_lands_on_the_trial(
     session, users, worker_settings, tmp_path
 ) -> None:
-    """A BYO trajectory must never read back as platform-metered.
-
-    `_credential_source` infers OWNER_KEYS from the presence of a virtual key, so
-    a job that carried both a platform key and a BYO credential was recorded as
-    delivery-eligible -- the exact inversion 013's migration exists to prevent.
-    Provenance now comes from the credential on the job.
-    """
+    """A BYO trajectory never reads back as platform-metered, even with a virtual key.
+    The job's credential sets provenance, so the job, cost row and trial all say BYO."""
     from ge_api.db.tables import CostAttribution
     from ge_api.services.credentials import register_credential
     from ge_core.adapters.local_secrets import LocalFileSecretStore
@@ -4681,14 +4676,8 @@ async def test_a_job_naming_only_a_judge_still_resolves_it(
 async def test_a_judge_only_job_records_byo_and_scrubs(
     session, users, worker_settings, tmp_path
 ) -> None:
-    """The gate's oracle rung binds only a judge — all its spend IS the judge's.
-
-    Keying provenance on the AGENT role meant that job recorded OWNER_KEYS or
-    UNKNOWN, built no scrubber for the submitter's secrets, and passed no
-    credential to ingest. A judge-only BYO run reading back as platform-metered
-    is the D14 inversion in its most likely form, because the gate is the path
-    most runs take.
-    """
+    """The gate's oracle rung binds only a judge, so its spend is the judge's.
+    Provenance follows any role's credential: the job records BYO, scrubs the secret."""
     from ge_api.db.tables import CostAttribution, Trial
     from ge_api.services.credentials import register_credential
     from ge_core.adapters.local_secrets import LocalFileSecretStore
