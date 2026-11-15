@@ -7,7 +7,7 @@ import { createPortal } from "react-dom";
 
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import type { BehindFork, ForkOrigin, ForkUpdatePlan, ForkUpdateSource } from "@/contracts";
+import type { BehindFork, ForkOrigin, ForkUpdatePlan, ForkUpdateSource, TaskState } from "@/contracts";
 import { fetchForkUpdatePlan, updateFork } from "@/data/custom-benchmarks-client";
 import { queryKeys } from "@/data/hooks";
 import { useIdentity } from "@/lib/identity";
@@ -275,7 +275,7 @@ type MemberState =
   | { readonly kind: "ready"; readonly toVersion: number; readonly conflicts: readonly string[] }
   | { readonly kind: "refused"; readonly message: string }
   | { readonly kind: "saving" }
-  | { readonly kind: "saved"; readonly version: number; readonly state: string }
+  | { readonly kind: "saved"; readonly version: number; readonly state: TaskState }
   | { readonly kind: "failed"; readonly message: string };
 
 /** The message of a refused request. */
@@ -324,12 +324,15 @@ export function UpdateAllDialog({
           });
         } catch (error) {
           if (controller.signal.aborted) return;
+          void queryClient.invalidateQueries({
+            queryKey: queryKeys.previewWorkspace(fork.taskId, identity.userId),
+          });
           mark(fork.taskId, { kind: "refused", message: messageOf(error) });
         }
       }
     })();
     return () => controller.abort();
-  }, [members]);
+  }, [identity.userId, members, queryClient]);
 
   useRestoreFocus();
   useEffect(() => {
@@ -347,15 +350,14 @@ export function UpdateAllDialog({
     setPhase("saving");
     const tried: string[] = [];
     for (const { fork, toVersion } of ready) {
-      // Review note (#1841 slice 3): closing stops here on purpose, after the save in flight;
-      // the refresh below still runs once it settles, and reopening lists what is still behind.
+      // Closing stops after the in-flight save; its result still refreshes, and reopening
+      // lists the members still behind.
       if (!mounted.current) break;
       mark(fork.taskId, { kind: "saving" });
       tried.push(fork.taskId);
       try {
-        // Review note (#1841 slice 3): no per-file choice and no re-preview, on purpose: the
-        // spec has no checkboxes and the chip says the origin's copy wins; the server refuses
-        // a target that moved ("review the update again"), shown on the row.
+        // Bulk updates use the origin's copy because they have no per-file choice; a moved
+        // target is refused and shown on its row.
         const saved = await updateFork(fork.taskId, toVersion, []);
         mark(fork.taskId, { kind: "saved", version: saved.version, state: saved.state });
       } catch (error) {

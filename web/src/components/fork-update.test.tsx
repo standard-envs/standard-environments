@@ -105,7 +105,7 @@ it("names each conflict's keep checkbox by its file path", async () => {
       { path: "tests/test.sh", source: "conflict" },
     ],
   });
-  const update = vi.spyOn(forkApi, "updateFork").mockResolvedValue({ id: UPDATED, version: 3 });
+  const update = vi.spyOn(forkApi, "updateFork").mockResolvedValue({ id: UPDATED, version: 3, state: "draft" });
 
   const dialog = await openDialog();
   const instruction = within(dialog).getByRole("checkbox", { name: "Keep my copy of instruction.md" });
@@ -293,12 +293,57 @@ it("previews every behind member, then updates each with the origin's copy of ea
   );
   // Use latest version reads its own query, so it must reread too or it offers stale versions.
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ["run-group-retry-state", expect.any(String)] });
-  // Each version it saved or tried rereads its page, as the single dialog's save and refusal do.
-  for (const taskId of [A, C]) {
+  // Each saved or refused member's preview workspace is invalidated, including preview refusals.
+  for (const taskId of [A, B, C]) {
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: [queryKeys.previewWorkspace("", "")[0], taskId, expect.any(String)],
     });
   }
+});
+
+it("invalidates a preview-refused member's cached workspace when no member can be updated", async () => {
+  vi.spyOn(forkApi, "fetchForkUpdatePlan").mockRejectedValue(
+    new Error("your draft of this fork has unsaved edits: save or discard your draft first"),
+  );
+  const update = vi.spyOn(forkApi, "updateFork");
+  const client = new QueryClient();
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+  render(
+    <QueryClientProvider client={client}>
+      <UpdateAllDialog forks={BEHIND_FORKS.slice(1, 2)} onClose={vi.fn()} />
+    </QueryClientProvider>,
+  );
+
+  const dialog = screen.getByRole("dialog", { name: "Update all to latest version" });
+  expect(await within(dialog).findByText(/unsaved edits/)).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "Update all" })).toBeDisabled();
+  expect(update).not.toHaveBeenCalled();
+  await waitFor(() =>
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: [queryKeys.previewWorkspace("", "")[0], B, expect.any(String)],
+    }),
+  );
+});
+
+it("shows when a bulk update saves kept edits as a draft", async () => {
+  vi.spyOn(forkApi, "fetchForkUpdatePlan").mockResolvedValue({
+    ...CLEAN(1, 4),
+    files: [{ path: "solution/solve.sh", source: "fork" }],
+  });
+  const update = vi.spyOn(forkApi, "updateFork").mockResolvedValue({
+    id: UPDATED,
+    version: 5,
+    state: "draft",
+  });
+  render(<UpdateAllDialog forks={BEHIND_FORKS.slice(0, 1)} onClose={vi.fn()} />, { wrapper: providers });
+
+  const dialog = screen.getByRole("dialog", { name: "Update all to latest version" });
+  const updateAll = within(dialog).getByRole("button", { name: "Update all" });
+  await waitFor(() => expect(updateAll).toBeEnabled());
+  fireEvent.click(updateAll);
+
+  expect(await within(dialog).findByText("updated to v5, a draft")).toBeVisible();
+  expect(update).toHaveBeenCalledWith(A, 4, []);
 });
 
 it("stops after the member in flight when the dialog closes", async () => {
@@ -326,7 +371,7 @@ it("stops after the member in flight when the dialog closes", async () => {
   expect(update).toHaveBeenCalledTimes(1);
 });
 
-// Code review, #1841 slice 3: the list said v2 while the save sent the preview's newer version.
+// The save must use the preview's version, not the stale list entry.
 it("shows the version the preview found once the origin moved past the behind list", async () => {
   vi.spyOn(forkApi, "fetchForkUpdatePlan").mockResolvedValue(CLEAN(1, 3));
   const update = vi.spyOn(forkApi, "updateFork").mockResolvedValue({ id: UPDATED, version: 2, state: "accepted" });
@@ -359,7 +404,7 @@ it("keeps an open dialog when a reread turns the update off, so a refusal's reas
 
 it("closes the dialog as it opens the new version", async () => {
   vi.spyOn(forkApi, "fetchForkUpdatePlan").mockResolvedValue(PLAN);
-  vi.spyOn(forkApi, "updateFork").mockResolvedValue({ id: UPDATED, version: 2 });
+  vi.spyOn(forkApi, "updateFork").mockResolvedValue({ id: UPDATED, version: 2, state: "accepted" });
 
   const dialog = await openDialog();
   fireEvent.click(within(dialog).getByRole("button", { name: "Update to v2" }));
@@ -370,7 +415,7 @@ it("closes the dialog as it opens the new version", async () => {
 
 it.each(["Close", "Escape"])("keeps a pending update open when dismissed with %s", async (dismiss) => {
   vi.spyOn(forkApi, "fetchForkUpdatePlan").mockResolvedValue(PLAN);
-  const saved = Promise.withResolvers<{ id: string; version: number }>();
+  const saved = Promise.withResolvers<{ id: string; version: number; state: TaskState }>();
   vi.spyOn(forkApi, "updateFork").mockReturnValue(saved.promise);
 
   const dialog = await openDialog();
@@ -382,7 +427,7 @@ it.each(["Close", "Escape"])("keeps a pending update open when dismissed with %s
   expect(screen.getByRole("dialog", { name: "Update fork" })).toBe(dialog);
   expect(within(dialog).getByRole("button", { name: "Close" })).toBeDisabled();
   expect(push).not.toHaveBeenCalled();
-  saved.resolve({ id: UPDATED, version: 3 });
+  saved.resolve({ id: UPDATED, version: 3, state: "accepted" });
 
   await waitFor(() => expect(push).toHaveBeenCalledWith(taskPageHref(UPDATED)));
   expect(screen.queryByRole("dialog", { name: "Update fork" })).toBeNull();
