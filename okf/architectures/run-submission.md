@@ -3421,18 +3421,20 @@ commits every 500, and only a failing batch's runs go alone, 1 to 7 minutes at t
 
 `run_list_state` (revision `8c3e5a17d924`) holds one row, the `shape` the rows were last built
 for and when. `record_built_shape` writes `SHAPE` in the commit that leaves no listed run
-without a row of that shape, which the start ask and the pass that answers it both run; a run
-listed later does not take the record back, and a deploy that changes `SHAPE` leaves the old
-record until every row is rebuilt. A REST read serves from the rows only while the record
-equals its `SHAPE`; until then it answers from the live queries and logs
+without a row of that shape, which the start ask and every pass run, one that finds no ask too,
+so a failed write is retried. A run listed later does not take the record back: its count lacks
+it until its ask is answered (`test_a_run_listed_after_the_build_is_counted_once_its_row_is_stored`).
+A deploy that changes `SHAPE` leaves the old record until every row is rebuilt. A REST read
+serves from the rows only while the record equals its `SHAPE`; until then it answers from the live queries and logs
 `run_list_live_read reason=building`.
 
-`GET /runs/count` takes the filters `GET /runs` takes (`run_filters`, held equal to `GET
-/runs`' own parameters by `test_the_count_takes_the_filters_the_list_takes`), refuses a
+`GET /runs/count` takes the filters `GET /runs` takes, both through the one dependency
+`run_filters` (`test_the_count_takes_the_filters_the_list_takes` holds the published lists
+equal), refuses a
 `custom_benchmark` filter as `GET /runs` does, and lists purged runs only to a signed-in
 caller. From the rows it counts in one statement over the viewer's keys (`viewer_run_keys`)
 and the runs it shares through a live check, with the record read in the same statement.
-Before the first build it answers `list_runs`' total for a one-run page. Either way the number
+Before the first build it answers `list_runs`' total, which a zero limit reads with no page. Either way the number
 is the `total` of `GET /runs` (`test_a_count_answers_the_same_from_stored_rows_as_from_live_queries`)
 while no ask waits.
 
@@ -3457,7 +3459,13 @@ parts the viewer's keys unlock and the owner part laid over it (`assemble_run`) 
 different preference than the row alone, null when the viewer reads none, so a viewer holding
 no key of a redirected preference is told nothing. A run the viewer cannot read, and an
 unknown id, are in neither field. The call sends the same number of statements for 1 run as
-for 50, and one of them reads the asked rows with the parts the viewer unlocks.
+for 50, and one of them reads the asked rows with the parts the viewer unlocks. The share check
+of a non-admin viewer (`shared_job`, for the runs a `live:` key unlocks) runs only over the
+asked runs and the runs the `live:` keys of their parts name, a regrade's source among them
+(`test_the_share_check_reads_the_asked_runs_not_every_live_checked_run`,
+`test_a_part_keyed_by_a_source_run_is_unlocked_by_that_runs_live_share`), and not at all before
+the first build. `GET /runs/count` still checks every live-checked run, as its asked set is
+every run its filters match.
 
 The same statement flags each run with an ask waiting in `run_list_asks`. Such a run, and a row
 of another shape, is read live, each logged `run_list_live_read` with `reason=asked` or
@@ -3475,7 +3483,10 @@ These were measured in the test database on 2026-11-15 (`ASKED_STATEMENTS` and
 preference with the one `live_run_reads` gives a signed-out reader. That can differ from a
 row's for a regrade whose source run is purged, the case above where REST shows a visitor what
 the row does not; this is derived from the code and not tested. A run the viewer has just been
-let read is answered only once the pass writes its new keys.
+let read is answered only once the pass writes its new keys. An admin whose own `owner_only`
+trial in a purged run a regrade points at is told no override once the pass ran, though `GET
+/runs` gives one: no key tells that admin from another submitter, the case of the admin's
+reward above (derived from the code, not tested).
 
 Neither route filters `best_reward`. The row holds it for the run, for every reader, as `GET
 /runs` reads it from `job_outcomes` (`best_reward_summary`) with no viewer rule.
