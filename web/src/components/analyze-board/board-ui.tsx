@@ -6,8 +6,8 @@ export const TH = "px-2 py-1.5 text-left font-medium text-muted";
 /** A numeric table cell's classes. */
 export const TD = "px-2 py-1.5 text-right font-mono tabular-nums";
 
-/** A toggle chip's classes, pressed or not. */
-export const chip = (on: boolean) => `rounded border px-2 py-0.5 text-xs ${on ? "border-accent bg-accent-dim text-text" : "border-border-soft text-muted"}`;
+/** A toggle chip's classes, pressed or not; *tight* pads it less, for a long row of chips. */
+export const chip = (on: boolean, tight = false) => `rounded border ${tight ? "px-1.5 py-px" : "px-2 py-0.5"} text-xs ${on ? "border-accent bg-accent-dim text-text" : "border-border-soft text-muted"}`;
 
 /** A run group's colour swatch and label, as a table column heads it. */
 export function Swatch({ v, id, title }: { v: View; id: string; title?: string }) {

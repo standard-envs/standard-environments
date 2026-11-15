@@ -148,8 +148,8 @@ it("says when the worst fifth of tasks scores about 0 for every run group", () =
   const v = view();
   const card = CARDS.find((c) => c.id === "r-measures")!;
   const config = (x: number) => Object.fromEntries(Object.entries(v.m.d.stats.config).map(([id, r]) => [id, { ...r, cvar20: x }]));
-  expect(card.sub(view({ stats: { ...v.m.d.stats, config: config(0.004) } }), "cvar20", "0.5")).toMatch(/scores about 0 for every run group/);
-  expect(card.sub(view({ stats: { ...v.m.d.stats, config: config(0.3) } }), "cvar20", "0.5")).not.toMatch(/scores about 0/);
+  expect(card.sub!(view({ stats: { ...v.m.d.stats, config: config(0.004) } }), "cvar20", "0.5")).toMatch(/scores about 0 for every run group/);
+  expect(card.sub!(view({ stats: { ...v.m.d.stats, config: config(0.3) } }), "cvar20", "0.5")).not.toMatch(/scores about 0/);
 });
 
 it("offers each grader's own measures apart, with how many tasks record them", () => {
