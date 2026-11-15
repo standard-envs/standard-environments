@@ -21,10 +21,14 @@ const shortCount = new Intl.NumberFormat("en-US", { notation: "compact", maximum
 /** The Per round switch's measures, Cost first: each a leaderboard field, its button, its words, how a bar prints it and how
  *  its hover card and table give the exact value. */
 const MEASURES = [
-  { field: "cost_per_round", button: "Cost", words: "Cost per round", print: (value: number) => shortCost.format(value), exact: costText },
   {
-    field: "tokens_per_round", button: "Total tokens", words: "Total tokens per round", print: (value: number) => shortCount.format(value),
-    exact: (value: number) => `${Math.round(value).toLocaleString("en-US")} tokens`,
+    field: "cost_per_round", button: "Cost", words: "Cost per round",
+    print: /** *value* as a short cost. */ (value: number) => shortCost.format(value), exact: costText,
+  },
+  {
+    field: "tokens_per_round", button: "Total tokens", words: "Total tokens per round",
+    print: /** *value* as a short count. */ (value: number) => shortCount.format(value),
+    exact: /** *value* as a whole number of tokens. */ (value: number) => `${Math.round(value).toLocaleString("en-US")} tokens`,
   },
 ] as const;
 type Measure = (typeof MEASURES)[number];
@@ -87,10 +91,15 @@ function namePlacer(width: number, height: number, dots: () => Box[], missed: ()
     const lineTo = (spot: Box): Line => ({
       x1: own.x, y1: own.y, x2: spot.x > own.x ? spot.x : spot.x + spot.width, y2: Math.min(Math.max(own.y, spot.y), spot.y + h),
     });
-    const others = marks.filter(mark => mark.x + mark.width / 2 !== own.x || mark.y + mark.height / 2 !== own.y);
-    const box = [0, -h / 2, h / 2, -h, h].flatMap(shift => xs.map(x => ({ ...labelRect, x, y: labelRect.y + shift })))
-      .find(spot => spot.y >= 0 && spot.y + h <= height && [...names, ...marks].every(other => clears(spot, other))
-        && [...names, ...others].every(other => !crosses(lineTo(spot), other)) && lines.every(line => !meets(lineTo(spot), line)));
+    const others = marks.filter(/** Whether *mark* is another point's dot. */ mark => mark.x + mark.width / 2 !== own.x || mark.y + mark.height / 2 !== own.y);
+    /** The name's spots *shift* px down, right of the dot then left. */
+    const spotsAt = (shift: number) => xs.map(/** The name at *x*, *shift* px down. */ x => ({ ...labelRect, x, y: labelRect.y + shift }));
+    /** Whether a name at *spot* stays on the canvas, off every name and dot, with a line crossing nothing. */
+    const free = (spot: Box) => spot.y >= 0 && spot.y + h <= height
+      && [...names, ...marks].every(/** Whether the name clears *other*. */ other => clears(spot, other))
+      && [...names, ...others].every(/** Whether the line misses *other*. */ other => !crosses(lineTo(spot), other))
+      && lines.every(/** Whether the line misses *line*. */ line => !meets(lineTo(spot), line));
+    const box = [0, -h / 2, h / 2, -h, h].flatMap(spotsAt).find(free);
     if (!box) {
       missed();
       return {};
@@ -111,7 +120,7 @@ interface Point {
  *  *names* puts each name beside its dot, calling *missed* if one has no room. A hover card gives the figures. */
 function scatterOption(points: Point[], t: Tokens, width: number, height: number, dots: () => Box[], animate: boolean,
   names: { missed: () => void } | null) {
-  const bounded = points.every(point => point.value[1] >= 0 && point.value[1] <= 1);
+  const bounded = points.every(/** Whether *point*'s score lies from 0 to 1. */ point => point.value[1] >= 0 && point.value[1] <= 1);
   /** An axis's labels and dotted gridlines in the tile's muted ink. */
   const axis = (print: (value: number) => string) => ({
     axisLabel: { color: t.muted, fontFamily: t.font, fontSize: 11, formatter: print, hideOverlap: true },
@@ -120,22 +129,25 @@ function scatterOption(points: Point[], t: Tokens, width: number, height: number
   return {
     animation: animate,
     grid: { left: 8, right: 16, top: 20, bottom: 8, containLabel: true },
-    xAxis: { type: "value", min: 0, ...axis(value => shortCost.format(value)) },
+    xAxis: { type: "value", min: 0, ...axis(/** Cost tick *value* as a short cost. */ value => shortCost.format(value)) },
     // A tenth past the lowest and highest score, as the app's Score against cost card fits its axis, so close scores spread out.
     yAxis: {
-      type: "value", ...axis(value => value.toFixed(2)),
+      type: "value", ...axis(/** Score tick *value* to two places. */ value => value.toFixed(2)),
       ...(bounded ? {
-        min: (extent: { min: number }) => Math.max(0, (Math.floor(extent.min * 10) - 1) / 10),
-        max: (extent: { max: number }) => Math.min(1, (Math.ceil(extent.max * 10) + 1) / 10),
+        min: /** A tenth below the lowest score, rounded down, never under 0. */ (extent: { min: number }) => Math.max(0, (Math.floor(extent.min * 10) - 1) / 10),
+        max: /** A tenth above the highest score, rounded up, never over 1. */ (extent: { max: number }) => Math.min(1, (Math.ceil(extent.max * 10) + 1) / 10),
       } : { scale: true }),
     },
     tooltip: {
       ...tipFrame(t), trigger: "item",
-      formatter: (point: { data: Point }) => card(point.data.model, `${point.data.harness} · ${point.data.reasoning}`, point.data.figures),
+      formatter: /** The hover card for dot *point*. */ (point: { data: Point }) => card(point.data.model, `${point.data.harness} · ${point.data.reasoning}`, point.data.figures),
     },
     series: [{
       type: "scatter", id: "points", symbolSize: DOT, itemStyle: { borderColor: t.raised, borderWidth: 2 },
-      label: { show: !!names, position: "right", distance: 6, lineHeight: 14, formatter: (point: { data: Point }) => groupName(point.data), rich: nameRich(t, "left") },
+      label: {
+        show: !!names, position: "right", distance: 6, lineHeight: 14, rich: nameRich(t, "left"),
+        formatter: /** The name beside dot *point*. */ (point: { data: Point }) => groupName(point.data),
+      },
       ...(names ? { labelLayout: namePlacer(width, height - TICK_BAND, dots, names.missed) } : {}), labelLine: { show: !!names, lineStyle: { color: t.rule } },
       data: points,
     }],
@@ -175,19 +187,19 @@ export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule)
   /** The rows with a value of *measure*, fewest first, each as a bar in its tile colour. */
   function barRows(): BarRow[] {
     const slots = slotsBeside(tile, rows);
-    return rows.flatMap((row, index) => {
+    return rows.flatMap(/** Row *index* as a bar, or none when it has no value. */ (row, index) => {
       const value = row[measure.field];
       return value === null ? [] : [{ ...row, value, slot: slots.get(index)!, figures: `${measure.exact(value)} per round` }];
-    }).sort((a, b) => a.value - b.value);
+    }).sort(/** Fewest first. */ (a, b) => a.value - b.value);
   }
 
   /** The rows with a mean score and a cost per round, cheapest first so names are placed left to right, each as a dot in its tile colour. */
   function points(t: Tokens): Point[] {
     const slots = slotsBeside(tile, rows);
-    return rows.flatMap((row, index) => (row.mean_score === null || row.cost_per_round === null ? [] : [{
+    return rows.flatMap(/** Row *index* as a dot, or none without a mean score and a cost. */ (row, index) => (row.mean_score === null || row.cost_per_round === null ? [] : [{
       value: [row.cost_per_round, row.mean_score] as [number, number], model: row.model, harness: row.harness, reasoning: row.reasoning,
       figures: `Mean score ${row.mean_score.toFixed(2)} · ${costText(row.cost_per_round)} per round`, itemStyle: barFill(slots.get(index)!, t),
-    }])).sort((a, b) => a.value[0] - b.value[0]);
+    }])).sort(/** Cheapest first. */ (a, b) => a.value[0] - b.value[0]);
   }
 
   /** Draw both tiles from the held rows: the switch, the bars laid out as the tile lays out its own, the scatter and the tables. */
@@ -199,8 +211,8 @@ export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule)
     const scene = JSON.stringify([host.clientWidth, measure.field, t, rows, tile]);
     if (scene === drawn) return;
     const animate = !stillMotion(doc);
-    redraw(switches, ...MEASURES.map(each => {
-      const chip = button(doc, "pairChip", each.button, () => { measure = each; draw(); });
+    redraw(switches, ...MEASURES.map(/** The switch's chip for *each* measure, pressed when it is shown. */ each => {
+      const chip = button(doc, "pairChip", each.button, /** Show *each* and redraw. */ () => { measure = each; draw(); });
       chip.setAttribute("aria-pressed", String(each === measure));
       chip.dataset.focus = `measure:${each.field}`;
       return chip;
@@ -221,7 +233,7 @@ export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule)
       for (const name of ["tabindex", "role", "aria-label"]) barFrame.removeAttribute(name);
     }
     barTable.replaceChildren(modelTable(doc, `${measure.words} by model`, ["Model", measure.words],
-      bars.map(bar => ({ ...bar, cells: [measure.exact(bar.value)] }))));
+      bars.map(/** *bar* with its exact value as its cell. */ bar => ({ ...bar, cells: [measure.exact(bar.value)] }))));
     barChart.resize();
     barChart.setOption(barOption(bars, t, layout, animate, measure.print, { min: 0 }), true);
 
@@ -229,19 +241,19 @@ export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule)
     const height = Math.max(SCATTER.min, dots.length * SCATTER.perName + SCATTER.frame);
     pointBox.style.height = `${height}px`;
     pointTable.replaceChildren(modelTable(doc, "Mean score and cost per round by model", ["Model", "Mean score", "Cost per round"],
-      dots.map(dot => ({ ...dot, cells: [dot.value[1].toFixed(2), costText(dot.value[0])] }))));
+      dots.map(/** *dot* with its mean score and cost as cells. */ dot => ({ ...dot, cells: [dot.value[1].toFixed(2), costText(dot.value[0])] }))));
     pointChart.resize();
     /** Each dot's box on the canvas, read while ECharts places the names, after it has laid out the axes. */
-    const dotBoxes = () => dots.map(dot => pointChart.convertToPixel({ seriesIndex: 0 }, dot.value))
-      .filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y))
-      .map(([x, y]) => ({ x: x - DOT / 2, y: y - DOT / 2, width: DOT, height: DOT }));
+    const dotBoxes = () => dots.map(/** *dot*'s centre on the canvas. */ dot => pointChart.convertToPixel({ seriesIndex: 0 }, dot.value))
+      .filter(/** Whether the centre is on the canvas yet. */ ([x, y]) => Number.isFinite(x) && Number.isFinite(y))
+      .map(/** The dot's box around its centre. */ ([x, y]) => ({ x: x - DOT / 2, y: y - DOT / 2, width: DOT, height: DOT }));
     const width = pointBox.clientWidth || ROW_UNMEASURED;
     let missed = false;
-    pointChart.setOption(scatterOption(dots, t, width, height, dotBoxes, animate, { missed: () => { missed = true; } }), true);
+    pointChart.setOption(scatterOption(dots, t, width, height, dotBoxes, animate, { missed: /** Note that a name had no room by its dot. */ () => { missed = true; } }), true);
     // A name with no room beside its own dot puts every name in the list under the chart, cheapest first, as the dots run.
     if (missed) pointChart.setOption(scatterOption(dots, t, width, height, dotBoxes, animate, null), true);
     legend.hidden = !missed;
-    legend.replaceChildren(...(missed ? dots.map(dot => {
+    legend.replaceChildren(...(missed ? dots.map(/** *dot*'s list row: its colour, name, harness line and figures. */ dot => {
       const swatch = el(doc, "span", "pointSwatch");
       swatch.style.background = dot.itemStyle.color;
       return el(doc, "li", "", swatch, el(doc, "span", "pointName", dot.model, el(doc, "span", "", `${dot.harness} · ${dot.reasoning}`)),
