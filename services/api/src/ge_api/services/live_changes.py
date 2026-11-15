@@ -13,7 +13,7 @@ from typing import Any, Literal, TypeGuard, get_args
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import Analysis
 from ge_api.services.analyses import analysis_facts
@@ -62,8 +62,22 @@ LIVE_KINDS: dict[
     "docs_drafts": "operator",
     "pipelines": "open",
     "community": "open",
+    # A platform gateway listing changed: every roster and judge picker re-reads.
+    "platform_models": "open",
     "activity": "owner",
 }
+
+
+async def wake_platform_model_pages(
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    """Send `platform_models`, so open rosters and judge pickers re-read the listing
+    a background refresh replaced after their read answered."""
+    async with sessions() as session:
+        await session.execute(
+            sa.select(sa.func.pg_notify(LIVE_CHANNEL, "platform_models"))
+        )
+        await session.commit()
 
 
 async def _rest_readable_analyses(

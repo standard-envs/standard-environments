@@ -8,6 +8,8 @@ import json
 import shutil
 from collections.abc import AsyncIterator
 from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -30,6 +32,7 @@ from ge_api.db.tables import JobSubmission
 from ge_api.settings import ApiSettings
 from ge_core.config import IdentitySettings, TemporalSettings
 from ge_core.ports.runner import RunStatus
+from ge_worker import service as worker_service
 from ge_worker.activities import JobActivities, job_workflow_id
 from ge_worker.schedules import (
     Sweep,
@@ -38,6 +41,7 @@ from ge_worker.schedules import (
     identity_sync_every,
     reconcile_input,
 )
+from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
 from ge_worker.workflows.housekeeping import HousekeepingInput
 
@@ -803,3 +807,21 @@ def test_a_trigger_project_schedules_the_daily_trigger_renewal() -> None:
     assert "plugin-trigger-renew" not in {
         row.schedule_id for row in housekeeping(WorkerSettings())
     }
+
+
+async def test_lost_compute_usage_asks_are_woken_by_one_reconcile_row(
+    monkeypatch,
+) -> None:
+    """The compute usage consumer's backoff has no ceiling, so asks a failing pass
+    left are woken by the shared reconcile every 5 minutes, never a timer of its own."""
+    rows = {row.schedule_id: row for row in housekeeping(WorkerSettings())}
+    assert rows["compute-usage-asks"].every == timedelta(minutes=5)
+    assert rows["compute-usage-asks"].method == "wake_compute_usage_asks"
+
+    wake = AsyncMock(side_effect=[False, True])
+    monkeypatch.setattr(worker_service, "wake_for_waiting_asks", wake)
+    service = SimpleNamespace(_sessionmaker=object())
+
+    assert await JobService.wake_compute_usage_asks(service) == 0  # type: ignore[arg-type]
+    assert await JobService.wake_compute_usage_asks(service) == 1  # type: ignore[arg-type]
+    wake.assert_awaited_with(service._sessionmaker)

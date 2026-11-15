@@ -1,0 +1,14 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/pr1921-takeover"
+  at: "2026-11-15T21:28:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read Temporal and Worker Orchestration: Reconcile loop, and Worker Loop: Stall watchdog and Workflow sandbox, against reconcile.py child start/done callback, local SDK 1.31.0 task registration and eviction cleanup, and Temporal child-workflow documentation. The failed-child test fails on main with unretrieved ERROR records and passes with the callback; the new post-continue-as-new test passes on both, characterizing the closed parent history and continued fast rows rather than proving the fix. No production data was queried; other sections were not re-read."
+  details: "Replace the extra reader task and retention set with a synchronous child-handle done callback; limit parent WARNING coverage to failures delivered while that parent run is open."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/pr1921-takeover"
+  at: "2026-11-15T21:28:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read Temporal and Worker Orchestration: Reconcile loop, and Worker Loop: Stall watchdog and Workflow sandbox, against reconcile.py child start/done callback, local SDK 1.31.0 task registration and eviction cleanup, and Temporal child-workflow documentation. The failed-child test fails on main with unretrieved ERROR records and passes with the callback; the new post-continue-as-new test passes on both, characterizing the closed parent history and continued fast rows rather than proving the fix. No production data was queried; other sections were not re-read."
+  details: "Replace the extra reader task and retention set with a synchronous child-handle done callback; limit parent WARNING coverage to failures delivered while that parent run is open."

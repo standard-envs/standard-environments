@@ -84,6 +84,7 @@ from ge_api.services.analyze_rebuild import ask_owed_rebuilds
 from ge_api.services.campaign_reconcile import reconcile_campaigns
 from ge_api.services.comparison_verdicts import reconcile_comparisons
 from ge_api.services.completed_rounds import register_completed_rounds
+from ge_api.services.compute_usage_stored import wake_for_waiting_asks
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -2738,6 +2739,11 @@ class JobService:
                 JobSubmission.deployment == self.deployment,
                 store.runner_policy_selector().in_(requests),
                 JobSubmission.wait_reason.in_(store.ADMISSIBLE_WAIT_REASONS),
+                # A held row keeps its proof: its release wakes the next pass.
+                # Review finding shown invalid: resume and fire wake it, an end cancels
+                # the rows, and any other release meets the reconcile's dispatcher-wake
+                # row; the claim's own EXISTS checks already run on every pass.
+                ~store.held_from_admission(),
                 sa.or_(JobSubmission.runner_image_workflow_id.is_(None), ~current),
             )
             .values(
@@ -5774,6 +5780,10 @@ class JobService:
                     or not store.runner_preparation_complete(row)
                 )
             ):
+                # Review finding shown invalid: a held row reaches here only on a wake a
+                # release did not send, and skipping it would move the same
+                # re-preparation into `mark_waiting`'s `_check_runner_image`; only the
+                # admission pass's invalidation woke held rows on every release.
                 if matches_selected and row.runner_image_workflow_id != expected:
                     row.runner_image_workflow_id = None
                     row.runner_image_run_id = None
@@ -6597,6 +6607,11 @@ class JobService:
         """One `analyze-rebuild-ask` pass: start the rebuild of every owner whose mark
         still owes a pass, so a lost start costs minutes; how many owners it asked."""
         return await ask_owed_rebuilds(self._sessionmaker)
+
+    async def wake_compute_usage_asks(self) -> int:
+        """One `compute-usage-asks` pass: wake the compute usage consumer when asks
+        wait, so asks a failing pass left drain within minutes; the wakes sent."""
+        return int(await wake_for_waiting_asks(self._sessionmaker))
 
     async def register_completed_rounds(self) -> int:
         """Give each newly complete community round a stored id; record changed ones."""

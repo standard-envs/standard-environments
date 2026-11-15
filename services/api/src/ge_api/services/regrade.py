@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -171,9 +171,10 @@ async def regrade_task_choices(
     *,
     principal: Principal,
     storage: ObjectStorage,
+    before_io: Callable[[], Awaitable[None]] | None = None,
 ) -> list[RegradeTaskChoice]:
-    """Every version of the trial's task (same org and name) the principal can
-    see, newest first, each with Harbor's reason it cannot be regraded."""
+    """Every version of the trial's task the principal can see, newest first, each with
+    Harbor's reason it cannot be regraded; *before_io* runs before the bundle reads."""
     if trial.task_id is None:
         return []
     own = await session.get(Task, trial.task_id)
@@ -192,6 +193,8 @@ async def regrade_task_choices(
     regrades = (await regrade_refusals(session, [trial.trial_id])).get(
         trial.trial_id, []
     )
+    if before_io is not None:
+        await before_io()
     slots = asyncio.Semaphore(4)
 
     async def inspect(task: Task) -> RegradeTaskChoice:

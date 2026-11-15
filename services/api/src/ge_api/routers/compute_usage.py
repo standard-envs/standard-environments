@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 
+from ge_api.db.tables import ComputeUsageAttempt, ComputeUsageClose
 from ge_api.deps import ApiConfig, DbSession, Owner
 from ge_api.schemas import (
     ComputeAccuracyRead,
@@ -36,14 +37,15 @@ from ge_api.services.compute_usage import (
     Totals,
     accuracy,
     attempt_page,
+    attempt_rows,
     attempt_views,
     close_month,
     cloud_run_days,
     current_markup,
     month_close,
     month_ended,
-    month_lines,
     months,
+    stored_month_lines,
     totals_by,
 )
 from ge_core.adapters.billing_export import BillingExport, BillingExportError
@@ -157,7 +159,7 @@ async def read_month(
 ) -> ComputeMonthRead:
     """The month's lines, its users' totals at the markup, the gap and any close."""
     del principal
-    lines = await month_lines(session, month)
+    lines, _pools = await stored_month_lines(session, month)
     markup = await _markup(session)
     totals, user_paid = Totals(), Totals()
     for view in await attempt_views(session, month):
@@ -224,10 +226,11 @@ async def read_cloud_run_days(
 ) -> list[ComputeCloudRunDayRead]:
     """Per day, the Cloud Run jobs pool beside the metered executions' estimates."""
     del principal
+    _lines, pools = await stored_month_lines(session, month)
     views = await attempt_views(session, month)
     return [
         ComputeCloudRunDayRead.model_validate(row)
-        for row in await cloud_run_days(session, month, views)
+        for row in cloud_run_days(pools, views)
     ]
 
 
@@ -281,8 +284,11 @@ async def read_attempts(
     if feature is not None:
         views = [view for view in views if view.attempt.feature == feature]
     shown, total = attempt_page(views, sort=sort, page=page, page_size=PAGE_SIZE)
+    rows = await attempt_rows(session, [view.attempt.attempt_id for view in shown])
     return ComputeAttemptsRead(
-        attempts=[_attempt(view, markup) for view in shown],
+        attempts=[
+            _attempt(view, *rows[view.attempt.attempt_id], markup) for view in shown
+        ],
         page=page,
         page_size=PAGE_SIZE,
         total=total,
@@ -290,9 +296,16 @@ async def read_attempts(
     )
 
 
-def _attempt(view: AttemptView, markup: Markup | None) -> ComputeAttemptRead:
-    """One attempt as the drill-down reads it."""
-    attempt, close = view.attempt, view.close
+def _attempt(
+    view: AttemptView,
+    attempt: ComputeUsageAttempt,
+    close: ComputeUsageClose | None,
+    markup: Markup | None,
+) -> ComputeAttemptRead:
+    """One attempt as the drill-down reads it, from its full rows."""
+    # The view's outcome and numbers came from its own read; a close committed since is
+    # left out so the row shows one snapshot (closes are insert-only, so none differs).
+    close = close if view.close is not None else None
     flags = {*attempt.approximations, *(close.approximations if close else ())}
     return ComputeAttemptRead(
         attempt_id=attempt.attempt_id,

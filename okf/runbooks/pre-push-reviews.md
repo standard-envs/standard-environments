@@ -77,6 +77,15 @@ The hook judges a receipt with `scripts/review_receipt.py` from the pushing chec
 because that checkout's `CLAUDE.md` decides what its session writes. A branch with no
 copy of the script gets the one beside the hook.
 
+The hook hands every push to the `pre-push` task in the `mise.toml` beside it
+(`mise run pre-push`), which finds the interpreter uv gives that checkout's
+`.python-version` and runs the hook's checks with it from the pushing checkout, so none
+of them runs on the calling shell's `python3` and PATH is left alone. For that push
+the hook trusts the `mise.toml` of its own checkout, so a worktree needs no
+`mise trust`, and installs none of its pinned tools. It refuses a push when mise is not
+installed. mise forwards SIGTERM and SIGHUP to the hook, and a terminal's Ctrl-C reaches
+it directly; a SIGINT sent to mise's process alone depends on mise's own Ctrl-C handler.
+
 Codex's native stream does not report the served model or reviewed commit scope;
 the receipt records those values from the actual invocation. The checker validates
 the command and scope, the transcript hash, one native thread and a completed turn
@@ -207,6 +216,10 @@ Harbor with what GE records or reads from it (`HARBOR_READERS`; `test_error_poli
 issue 1863): a Harbor pin move changes the
 lock, and no Harbor test names it. A package's `pyproject.toml` alone selects none of
 them. They are listed in "Moving this repo's pin" in `okf/runbooks/harbor-update.md`.
+Since 2026-11-15 a new revision under `services/api/migrations/versions/` also selects
+`services/api/tests/test_schema_revision.py`, which keeps `migrations/HEAD` equal to the scripts'
+single head so two migration PRs conflict on that file. Before then a revision selected only
+`test_migrations_report.py` and the owned `test_migrations.py`, and neither reads the file.
 A file under an `OWNED_TREES` row is owned by that row's test: the run-analysis eval
 tasks by the test that rebuilds and compares them, migrations by
 `services/api/tests/test_migrations.py`. Any other Python file a plugin's tests cannot

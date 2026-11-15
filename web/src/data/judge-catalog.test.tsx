@@ -7,7 +7,7 @@ import { LISTING_DEADLINE_MS } from "@/lib/harness-versions";
 import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 import * as api from "./client";
 import type { JudgeSourceCatalog } from "./client";
-import { queryKeys, useJudgeCatalog } from "./hooks";
+import { queryKeys, useAgentRoster, useJudgeCatalog, useVault } from "./hooks";
 import { judgeConfigurationRefusal } from "./run-setup";
 
 const pending: JudgeSourceCatalog = {
@@ -46,12 +46,12 @@ it("re-reads a fresh judge credential when its listing is stored, never on a tim
   expect(view.result.current.data?.[0].reason).toBe("listing");
   await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
   expect(fetch).toHaveBeenCalledTimes(1);
-  expect(streamSubjects()).toEqual(["listings:contributor"]);
+  expect(streamSubjects()).toEqual(["endpoints:contributor", "listings:contributor", "platform_models"]);
   await act(async () => { emitChange(["listings:contributor"]); await vi.advanceTimersByTimeAsync(1); });
   expect(view.result.current.data?.[0].models).toEqual(live.models);
   expect(fetch).toHaveBeenCalledTimes(2);
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-  expect(streamSubjects()).toEqual([]);
+  expect(streamSubjects()).toEqual(["endpoints:contributor", "platform_models"]);
   view.unmount(); view.client.clear();
 });
 
@@ -63,7 +63,7 @@ it.each(["credential_unusable", "provider_unavailable"])("stops waiting on a ter
   expect(fetch).toHaveBeenCalledTimes(2);
   expect(view.result.current.data?.[0].reason).toBe(reason);
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-  expect(streamSubjects()).toEqual([]);
+  expect(streamSubjects()).toEqual(["endpoints:contributor", "platform_models"]);
   view.unmount(); view.client.clear();
 });
 
@@ -87,12 +87,12 @@ it("bounds listing waits and resets them for retry and a changed credential", as
   expect(view.result.current.data?.[0].listingWait?.stalled).toBe(true);
   expect(view.client.getQueryData<JudgeSourceCatalog[]>(queryKeys.judgeCatalog("contributor", "key-1"))?.[0].listingWait).toBeUndefined();
   // A stalled wait hears nothing more until the viewer retries.
-  expect(streamSubjects()).toEqual([]);
+  expect(streamSubjects()).toEqual(["endpoints:contributor", "platform_models"]);
   expect(fetch).toHaveBeenCalledTimes(1);
   await act(async () => { await view.result.current.refetch(); });
   expect(view.result.current.data?.[0].listingWait?.stalled).toBe(false);
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-  expect(streamSubjects()).toEqual(["listings:contributor"]);
+  expect(streamSubjects()).toEqual(["endpoints:contributor", "listings:contributor", "platform_models"]);
   expect(fetch).toHaveBeenCalledTimes(2);
   view.rerender({ credential: "key-2" });
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
@@ -172,5 +172,53 @@ it("reports the judge level the control shows: the catalog's default until one i
   expect(view.result.current.judgeEffort).toBe("high");
   act(() => { view.result.current.setJudgeEffort("low"); });
   expect(view.result.current.judgeEffort).toBe("low");
+  view.unmount(); client.clear();
+});
+
+it("re-reads the judge catalog and the roster when a self-hosted re-probe is stored", async () => {
+  // The re-probe runs beside the read (2026-11-14), so its stored result arrives as an event.
+  const judges = vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([live]);
+  const roster = vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({ verdicts: [], unreadable: [] });
+  const { client, Wrapper } = liveWrapper();
+  const view = renderHook(() => [useJudgeCatalog("contributor"), useAgentRoster("contributor")], { wrapper: Wrapper });
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(judges).toHaveBeenCalledTimes(1);
+  expect(roster).toHaveBeenCalledTimes(1);
+  expect(streamSubjects()).toEqual(["endpoints:contributor", "platform_models"]);
+  await act(async () => { emitChange(["endpoints:contributor"]); await vi.advanceTimersByTimeAsync(1); });
+  expect(judges).toHaveBeenCalledTimes(2);
+  expect(roster).toHaveBeenCalledTimes(2);
+  view.unmount(); client.clear();
+});
+
+it("re-reads the judge catalog and the roster when a platform listing refresh lands", async () => {
+  // The refresh runs after the read answered with the old rows (Devin, PR 1906).
+  const judges = vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([live]);
+  const roster = vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({ verdicts: [], unreadable: [] });
+  const { client, Wrapper } = liveWrapper();
+  const view = renderHook(() => [useJudgeCatalog("contributor"), useAgentRoster("contributor")], { wrapper: Wrapper });
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(judges).toHaveBeenCalledTimes(1);
+  expect(roster).toHaveBeenCalledTimes(1);
+  await act(async () => { emitChange(["platform_models"]); await vi.advanceTimersByTimeAsync(1); });
+  expect(judges).toHaveBeenCalledTimes(2);
+  expect(roster).toHaveBeenCalledTimes(2);
+  view.unmount(); client.clear();
+});
+
+it("re-reads the settings vault's roster on an endpoint or platform listing event", async () => {
+  // The vault builds its roster query itself, not through useAgentRoster (Codex, PR 1906).
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+  vi.spyOn(api, "fetchCredentialOptions").mockResolvedValue([]);
+  vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
+  const roster = vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({ verdicts: [], unreadable: [] });
+  const { client, Wrapper } = liveWrapper();
+  const view = renderHook(() => useVault("contributor", { agentRoster: true }), { wrapper: Wrapper });
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(roster).toHaveBeenCalledTimes(1);
+  await act(async () => { emitChange(["endpoints:contributor"]); await vi.advanceTimersByTimeAsync(1); });
+  expect(roster).toHaveBeenCalledTimes(2);
+  await act(async () => { emitChange(["platform_models"]); await vi.advanceTimersByTimeAsync(1); });
+  expect(roster).toHaveBeenCalledTimes(3);
   view.unmount(); client.clear();
 });

@@ -289,6 +289,14 @@ its `cancel_requested_at`, and a current execution's `attempt_number` with its `
 list does not read `retained_output_ref`, `job_gateway_routes`, or a job's `finished_at` (that
 column decides only a cancelled run, never a failed one).
 
+The owner's compute usage reads work the same way (migration `c7d2e5a19f43`,
+`okf/architectures/compute-usage-metering.md`): inserts on the books append to
+`compute_usage_number_asks`, `compute_usage_day_asks` and `compute_usage_month_asks`, which send
+`queue:compute-usage`, and the worker's control consumer rewrites the stored rows. The
+consumer waits on that notice alone and retries only a failed pass, on a backoff that
+doubles with no ceiling. The shared reconcile's `compute-usage-asks` row is the recovery: every
+5 minutes it sends the notice when any ask waits. Nothing on the page subscribes to it.
+
 | Kind | Key | Who may hear it |
 |---|---|---|
 | `job`, `trial`, `run_group` | row id | the `sync_reads` read rule of the same name |
@@ -304,6 +312,7 @@ column decides only a cancelled run, never a failed one).
 | `docs_drafts` | none | Admin and Dev operators: documentation draft changes |
 | `pipelines` | none | any signed-in viewer: the pipelines page lists every run |
 | `community` | none | any signed-in viewer: a published custom benchmark changed or was unpublished |
+| `platform_models` | none | any signed-in viewer: a background refresh replaced a platform gateway listing a roster or judge read had already answered with; sent by `wake_platform_model_pages` (no table trigger: the listing lives in LiteLLM), heard by `useAgentRoster`, `useJudgeCatalog` and the vault's roster read |
 | `leaderboard` | benchmark or dataset id | any signed-in viewer (`open_id`: the key must be a row id): a stored leaderboard page of that owner was written |
 | `activity` | none | the owner alone (`owner` kind): Settings > Activity |
 
@@ -848,9 +857,10 @@ authorization and durable evidence rules.
   one recurring timer: it sleeps to each tick (the finest row, 10 s by default), starts the
   registry rows whose period it crossed as `HousekeepingWorkflow` children without
   awaiting them, and signals the dispatcher every 30 s. The registry
-  holds 14 unconditional rows and five that settings gate (`remote-lane-reconcile`,
+  holds 15 unconditional rows and six that settings gate (`remote-lane-reconcile`,
   `secret-gc` and `harness-release-sync` on by default, `usage-close` off, `workos-identity`
-  when the WorkOS key and client id are set). An owner that
+  when the WorkOS key and client id are set, `plugin-trigger-renew` when
+  `plugin_trigger_project` is set). An owner that
   needs lost-notice recovery adds a `Sweep(row id, cadence, method)` line and a method,
   never a timer of its own. `JobDispatcherWorkflow` holds no timer: it waits for a
   `wake` signal or its earliest stored `look_at`/`due_at`, and the loop's 30 s signal is the

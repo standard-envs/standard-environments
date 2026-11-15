@@ -354,6 +354,22 @@ contributor gets a separately provisioned developer identity instead;
 [Contributing](../../CONTRIBUTING.md) covers it with the GCS, KMS and WorkOS
 setup, which database impersonation does not authenticate.
 
+`get_engine`, `CloudSqlCreator` and `connect_one` leave `plan_cache_mode` at the
+server default, `auto`; `connect_one` still passes any caller-supplied server settings
+through unchanged. API, worker, orchestrator, lease and LISTEN connections can reuse
+generic prepared plans. A rollback or pool checkout does not force custom planning.
+
+Only the campaign comparison's aggregate `means` SELECT uses
+`plan_cache_mode=force_custom_plan`, for both dataset and custom-benchmark campaigns
+(`services/campaign_comparison.py`). It reads the prior mode and changes it with
+transaction-local `set_config` inside a savepoint, then restores that exact mode
+before `observed_efforts` or any later query. A failed SELECT rolls back the savepoint,
+restoring the mode without ending the caller's transaction. This keeps custom
+planning on the known slow comparison query while removing the global override;
+it does not implement the pending join rewrite or establish a production latency
+or CPU improvement. `SHOW plan_cache_mode` outside that SELECT reads the prior mode.
+To revert, execute `means` directly without the temporary mode change and deploy.
+
 The protected `runtime.env` listed above names the retired 2026-09-05 socket; use
 the three `.env` values instead, then `mise run dev` starts main on `8001`.
 Verify `/health/ready` and an authenticated dataset read before resuming writers.

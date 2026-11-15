@@ -250,7 +250,8 @@ export GE_API_TEST_DATABASE_URL="postgresql+asyncpg://ge:ge@localhost:5432/ge_te
 ### The pre-push gate
 
 GitHub Actions runs no tests right now. The local pre-push hook in `.githooks/` is
-the test record, and every push goes through it:
+the test record, and every push goes through it. The hook runs as the `pre-push`
+mise task on uv's Python, so a push needs mise and uv installed:
 
 - It diffs the push against its merge base with `origin/main` and runs the static
   checks and test suites that the touched paths own. Tooling, workflow, script and

@@ -1865,7 +1865,7 @@ file are resolved first, and one that a symlink leads out of the bundle root or 
 is not read. `task_bundle_root` defaults to `None`, so a caller that names no root reads only
 the stored tasks. A missing task yields criteria without descriptions, never a failure.
 
-Across local and stored trial artifacts, each grading-details request selects at most 32 reports and reserves at most 32 MiB for report and companion payloads before fetching. Root reports take priority over steps, and four companion reads may run concurrently. Omitted reports or rubrics produce an incomplete diagnostic; raw artifact access remains available.
+Across local and stored trial artifacts, each grading-details request selects at most 32 reports and reserves at most 32 MiB for report and companion payloads before fetching. Root reports take priority over steps, and four companion reads may run concurrently. The route releases its pooled database connection after the authorizing task query and before it reads the task manifest and companions, or, when that query refuses an unreadable task, before it reads the reports, so a slow store holds no connection (2026-11-15). Omitted reports or rubrics produce an incomplete diagnostic; raw artifact access remains available.
 Retained reads stop at the first present report in each verifier directory, including malformed or oversized reports, matching ingestion precedence. Criterion text uses the shared bounded ingestion representation; blank errors do not mark scored criteria as errored.
 Registered reports over 8 MiB remain available as truncated raw artifact previews; grading interpretation marks them incomplete. Nonfinite values are refused before normalized report JSON is returned.
 The verifier panel reads the registered retained report through `grading-details` and merges
@@ -2078,7 +2078,8 @@ aggregation (`all_pass`, `any_pass`, `required_pass`, `threshold`) on the reward
 `reward`; stored tasks that hold one still read. Every trial read takes its grade from
 `reward_rules.display_reward`, which applies the same work test, so a trial read shows a
 sentinel as 0.00 after agent output and as no grade without it. After a
-row changes, `ge-api score-projection-check --reward-map` prints each row's before/after
+row changes, `ge-api score-projection-check --reward-map` prints each row's before/after,
+reading each family in its own transaction,
 and `--reward-map --requeue` re-projects the families it covers. Each eligible row also stores its sample-order key and its
 counted attempt's retained usage (earlier retried attempts add nothing since 2026-11-03,
 `lineage_metrics`), one column per `RETAINED_METRIC_FIELDS` and per

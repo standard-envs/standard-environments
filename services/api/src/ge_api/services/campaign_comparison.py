@@ -102,7 +102,18 @@ async def read_campaign_comparison(
             .join(members, members.c.task_id == tile.task_id)
             .group_by(*by_task, graded)
         )
-    rows = await session.execute(means)
+    # Plan this pool read for its values; a failed read rolls its setting back too.
+    async with session.begin_nested():
+        previous = await session.scalar(
+            sa.select(sa.func.current_setting("plan_cache_mode"))
+        )
+        await session.execute(
+            sa.select(sa.func.set_config("plan_cache_mode", "force_custom_plan", True))
+        )
+        rows = await session.execute(means)
+        await session.execute(
+            sa.select(sa.func.set_config("plan_cache_mode", previous, True))
+        )
     others: dict[str, CampaignComparisonRow] = {}
     outside_trials = 0
     fetched = rows.all()
