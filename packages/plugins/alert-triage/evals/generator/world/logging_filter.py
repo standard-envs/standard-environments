@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import re
 import warnings
 from collections.abc import Callable
@@ -22,6 +21,8 @@ BARE = re.compile(r'[^\s()"]+')
 WORD = re.compile(r"(AND|OR|NOT)\b")
 #: The fraction of a second in a time; Logging keeps nine digits and `datetime` only six.
 FRACTION = re.compile(r"(?<=:\d\d)\.(\d+)")
+#: The fields of an entry that hold a time.
+TIMES = ("timestamp", "receiveTimestamp")
 SEVERITIES = ("DEFAULT", "DEBUG", "INFO", "NOTICE", "WARNING", "ERROR", "CRITICAL", "ALERT", "EMERGENCY")
 
 
@@ -29,9 +30,13 @@ class Unparseable(ValueError):
     """The filter is not one this reader takes; the message names the token it stopped at, as the API's does."""
 
 
+#: The escapes that stand for another character; any other escaped character stands for itself.
+ESCAPES = {"n": "\n", "t": "\t", "r": "\r"}
+
+
 def _unescaped(text: str) -> str:
-    """A quoted string's content with its backslash escapes taken off."""
-    return re.sub(r"\\(.)", r"\1", text)
+    """A quoted string's content with its backslash escapes read."""
+    return re.sub(r"\\(.)", lambda found: ESCAPES.get(found[1], found[1]), text)
 
 
 def _strings(value: Any) -> list[str]:
@@ -43,7 +48,7 @@ def _strings(value: Any) -> list[str]:
     return [] if value is None else [str(value)]
 
 
-def _moment(text: str) -> tuple[datetime, int] | None:
+def instant(text: str) -> tuple[datetime, int] | None:
     """An RFC 3339 time as its whole second and its nanoseconds, or None when the text is not one."""
     cut = FRACTION.search(text)
     try:
@@ -54,26 +59,30 @@ def _moment(text: str) -> tuple[datetime, int] | None:
 
 
 def _ordered(path: list[str], held: Any, operator: str, value: str) -> bool:
-    """`<`, `<=`, `>`, `>=`: times as times, severities by rank, numbers as numbers, the rest as text."""
-    left: Any = str(held)
-    right: Any = value
-    moments = _moment(left), _moment(value)
-    if path == ["severity"] and left.upper() in SEVERITIES and value.upper() in SEVERITIES:
-        left, right = SEVERITIES.index(left.upper()), SEVERITIES.index(value.upper())
+    """`<`, `<=`, `>`, `>=` by what the entry holds: a time, a severity's rank, a number, else text without case.
+    A value that cannot be read as the held number is no match, as a failed conversion is in Logging."""
+    left: Any = str(held).lower()
+    right: Any = value.lower()
+    moments = instant(str(held)), instant(value)
+    if path == ["severity"] and left.upper() in SEVERITIES and right.upper() in SEVERITIES:
+        left, right = SEVERITIES.index(left.upper()), SEVERITIES.index(right.upper())
     elif (
-        moments[0] is not None
+        path[-1] in TIMES
+        and moments[0] is not None
         and moments[1] is not None
         and (moments[0][0].tzinfo is None) == (moments[1][0].tzinfo is None)
     ):
         left, right = moments
-    else:
-        with contextlib.suppress(ValueError):
-            left, right = float(left), float(value)
+    elif isinstance(held, int | float) and not isinstance(held, bool):
+        try:
+            left, right = held, float(value)
+        except ValueError:
+            return False
     return {"<": left < right, "<=": left <= right, ">": left > right, ">=": left >= right}[operator]
 
 
 def _compare(path: list[str], operator: str, value: str) -> Test:
-    """One comparison of a field with one value; a field the entry lacks matches only `!=` and `!~`."""
+    """One comparison of a field with one value; a field the entry lacks matches nothing, `!=` and `!~` included."""
     with warnings.catch_warnings():
         # Logging's expressions are RE2, where `[[]` is plain; Python reads it the same and only warns.
         warnings.simplefilter("ignore", FutureWarning)
@@ -84,10 +93,12 @@ def _compare(path: list[str], operator: str, value: str) -> Test:
         held: Any = entry
         for name in path:
             held = held.get(name) if isinstance(held, dict) else None
+        # Review (bot, 2026-11-15), not changed: `severity:*` passes an entry with no severity. Whether
+        # Logging counts its default as present is not recorded; the contract lists it under "Not known yet".
         if held is None and path == ["severity"]:
             held = "DEFAULT"  # Logging leaves the lowest severity out of an entry's JSON
         if held is None:
-            return operator in ("!=", "!~")
+            return False
         if operator == ":":
             return value == "*" or any(value.lower() in text.lower() for text in _strings(held))
         if isinstance(held, dict | list):
@@ -116,7 +127,7 @@ def _same_number(held: float, value: str) -> bool:
 
 def _same_time(left: str, right: str) -> bool:
     """Whether two texts are one moment."""
-    first, second = _moment(left), _moment(right)
+    first, second = instant(left), instant(right)
     return first is not None and first == second
 
 

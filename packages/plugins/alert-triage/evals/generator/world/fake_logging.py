@@ -9,15 +9,15 @@ from datetime import datetime
 from typing import Any
 
 from exchange import Answer, Call, Log, google_refusal
-from logging_filter import Unparseable, compiled
+from logging_filter import Unparseable, compiled, instant
 
 ORDERS = {"timestamp asc": False, "timestamp desc": True}
 
 
-def _stamped(entry: dict[str, Any]) -> datetime:
-    """An entry's time; a seed with no zone cannot be ordered with the rest, so it is the scenario's mistake."""
-    moment = datetime.fromisoformat(entry["timestamp"])
-    if moment.tzinfo is None:
+def _stamped(entry: dict[str, Any]) -> tuple[datetime, int]:
+    """An entry's time to the nanosecond; a seed with no zone cannot be ordered with the rest, so it is refused."""
+    moment = instant(entry["timestamp"])
+    if moment is None or moment[0].tzinfo is None:
         raise ValueError(f"the seeded time {entry['timestamp']} has no zone")
     return moment
 
@@ -86,7 +86,12 @@ class Logging:
             passes = compiled(text)
         except Unparseable as refusal:
             return entry, google_refusal(400, "INVALID_ARGUMENT", str(refusal))
-        found = [held for held in self._entries if passes(held)]
+        try:
+            found = [held for held in self._entries if passes(held)]
+        except RecursionError:  # read, but nested too deep to test an entry
+            return entry, google_refusal(
+                400, "INVALID_ARGUMENT", "Unparseable filter: syntax error at line 1, token '('"
+            )
         if ORDERS[order]:
             found.reverse()
         returned = [held["insertId"] for held in found]

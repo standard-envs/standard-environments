@@ -61,9 +61,10 @@ All under `tests/data/logging/`.
 - `invalid-filter.json`: the 400 body above.
 - `metrics.json`: a log-based metrics list (5 metrics). No plugin code calls the metrics endpoint, so no call here answers with it. It does show real filter text.
 
-Read from Google's query-language page on 2026-11-15, not from a recording: `NOT` binds first, then `OR`, then `AND`; a number an entry holds is compared as a number; a time is compared to the nanosecond. From the `LogEntry` reference: an entry with no `severity` is `DEFAULT`. A filter nested deeper than the reader can follow is the `Unparseable` 400.
+Read from Google's query-language page on 2026-11-15, not from a recording: `NOT` binds first, then `OR`, then `AND`; a number an entry holds is compared as a number; a time is compared to the nanosecond. From the `LogEntry` reference: an entry with no `severity` is `DEFAULT`. A filter nested deeper than the reader can follow is the `Unparseable` 400. From the same page: a comparison with a field the entry lacks is false, `!=` and `!~` included, and only `NOT` turns that round; `<`, `<=`, `>` and `>=` go by what the entry holds, a number as a number and text without case; `\n`, `\t` and `\r` in a quoted string stand for their characters. Entries go out in time order to the nanosecond.
 
 ## Not known yet
+- Whether `severity:*` passes an entry that carries no `severity`. The fake reads a missing severity as `DEFAULT` everywhere, so it does.
 - Which Logging filter features the agent uses beyond `=`, `=~`, `:`, `AND`, `OR`, `logName`, `jsonPayload.*`, `textPayload`. A fake that rejects a valid filter would mislead the agent; what this one reads is under "What the fake answers".
 - How the fake gets requests. `triage_run.py:94` passes no `base_url` and no environment override exists, so the fake must be reached by the real hostname. The same open point as in cloud-monitoring.md.
 - Real behavior when nothing matches: the code accepts a missing `entries` key, but no recorded empty answer exists.

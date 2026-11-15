@@ -116,12 +116,31 @@ def _when(entry: dict) -> datetime:
     return datetime.fromisoformat(entry["timestamp"])
 
 
-@pytest.mark.parametrize("text", METRIC_FILTERS)
-def test_every_log_based_metrics_filter_in_the_project_is_read(text):
-    """The agent is told to read a metric's filter from the repository and send it; all five recorded ones parse."""
-    passes = filters.compiled(text)
+SERVICES = {"api", "worker", "score-worker", "finish-worker", "identity-sync"}
+#: What each recorded metric's last term asks of a message, written here in Python, in the file's order.
+METRIC_RULES = [
+    lambda text: re.search(r"^[^ ]+ [^ ]+ ERROR |^ERROR:", text) is not None,
+    lambda text: " WARNING [ge_api.db.session] job failed " in text,
+    lambda text: "batch event missed" in text.lower() or "cloud run event missed" in text.lower(),
+    lambda text: "process_cpu percent=" in text,
+    lambda text: re.search(r"Workflow task exceeded|workflow didn.t yield", text) is not None,
+]
 
-    assert {passes(entry) for entry in ENTRIES} <= {True, False}
+
+@pytest.mark.parametrize("number", range(5))
+def test_every_log_based_metrics_filter_in_the_project_finds_what_its_rule_in_python_finds(wired, number):
+    """The agent is told to read a metric's filter from the repository and send it; each of the five is held to its entries."""
+    assert len(METRIC_FILTERS) == len(METRIC_RULES)
+    want = [
+        entry["insertId"]
+        for entry in ENTRIES
+        if entry["logName"] == DOCKER
+        and _service(entry) in SERVICES
+        and "message" in entry.get("jsonPayload", {})
+        and METRIC_RULES[number](message(entry))
+    ]
+
+    assert sorted(wired.ids(METRIC_FILTERS[number])) == sorted(want)
 
 
 def test_a_traceback_comes_back_whole_and_in_order_for_the_plugin_to_merge(wired):
@@ -155,7 +174,7 @@ def test_the_window_keeps_an_entry_on_either_edge(wired):
         ("-textPayload:*", lambda e: "textPayload" not in e),
         ('textPayload="ping"', lambda e: e.get("textPayload") == "ping"),
         ('textPayload="PING"', lambda e: e.get("textPayload") == "ping"),
-        ('textPayload!="ping"', lambda e: e.get("textPayload") != "ping"),
+        ('textPayload!="ping"', lambda e: e.get("textPayload") not in (None, "ping")),
         ("ping", lambda e: "ping" in json.dumps(e).lower()),
         ('"ingest failed"', lambda e: "ingest failed" in message(e)),
         ("severity>=INFO", lambda e: e.get("severity") == "INFO"),
@@ -168,10 +187,10 @@ def test_the_window_keeps_an_entry_on_either_edge(wired):
             lambda e: _gce(e) and (e.get("severity") == "INFO" or "ERROR" in message(e)),
         ),
         (f'{SERVICE}=("api" OR "finish-worker")', lambda e: _service(e) == "finish-worker"),
-        (f'{SERVICE}!="finish-worker"', lambda e: _service(e) != "finish-worker"),
+        (f'{SERVICE}!="finish-worker"', lambda e: _service(e) not in (None, "finish-worker")),
         ('jsonPayload.message:("ingest failed" OR "Traceback")', lambda e: _has(e, "ingest failed", "Traceback")),
         ('jsonPayload.message=~"^Traceback"', lambda e: message(e).startswith("Traceback")),
-        ('jsonPayload.message!~"ERROR"', lambda e: "ERROR" not in message(e)),
+        ('jsonPayload.message!~"ERROR"', lambda e: "message" in e.get("jsonPayload", {}) and "ERROR" not in message(e)),
         ('timestamp>="2026-11-05T19:01:19Z"', lambda e: _when(e) >= datetime(2026, 11, 5, 19, 1, 19, tzinfo=UTC)),
         ('timestamp<"2026-11-05T19:00:01+00:00"', lambda e: _when(e) < datetime(2026, 11, 5, 19, 0, 1, tzinfo=UTC)),
         ("jsonPayload.container:finish-worker", lambda e: "finish-worker" in json.dumps(e.get("jsonPayload", {}))),
@@ -347,7 +366,12 @@ def test_the_log_holds_the_filter_and_what_came_back_and_never_a_token(wired):
 
 
 SMALL = [
-    {"insertId": "a", "severity": "ERROR", "textPayload": "boom", "jsonPayload": {"n": 5}},
+    {
+        "insertId": "a",
+        "severity": "ERROR",
+        "textPayload": "boom",
+        "jsonPayload": {"n": 5, "v": "10", "w": "Beta", "m": "tab\there"},
+    },
     {"insertId": "b", "severity": "INFO", "textPayload": "boom", "jsonPayload": {"n": 7}},
     {"insertId": "c", "textPayload": "calm", "jsonPayload": {"n": 5.5}, "timestamp": "2026-11-05T19:00:00.123456789Z"},
 ]
@@ -372,6 +396,15 @@ SMALL = [
         ('timestamp="2026-11-05T19:00:00.123456788Z"', []),
         ('timestamp="2026-11-05T19:00:00.123456789Z"', ["c"]),
         ('timestamp<="2026-11-05T19:00:00.123456788Z"', []),
+        ('jsonPayload.v<"2"', ["a"]),
+        ("jsonPayload.v>2", []),
+        ("jsonPayload.w>alpha", ["a"]),
+        ("jsonPayload.n>four", []),
+        ("jsonPayload.v!=11", ["a"]),
+        ("jsonPayload.v!~x", ["a"]),
+        ('jsonPayload.m:"\\t"', ["a"]),
+        ('jsonPayload.m:"tab\\there"', ["a"]),
+        ('jsonPayload.m:"\\n"', []),
     ],
 )
 def test_the_reader_follows_loggings_own_rules_where_the_recordings_are_silent(text, expected):
@@ -387,3 +420,23 @@ def test_a_filter_nested_deeper_than_the_reader_can_follow_is_a_400_and_logged(w
 
     assert answer.status == 400 and "Unparseable" in answer.body["error"]["message"]
     assert [line["status"] for line in wired.logged()] == [400]
+
+
+def test_a_filter_that_reads_but_nests_too_deep_to_test_an_entry_is_a_400_and_logged(wired):
+    """Fewer brackets than the reader's own limit still run out of depth when an entry is tested."""
+    text = "(" * 280 + "textPayload:*" + ")" * 280
+    answer = wired.post({"resourceNames": [f"projects/{PROJECT}"], "filter": text})
+
+    assert answer.status == 400 and "Unparseable" in answer.body["error"]["message"]
+    assert [line["status"] for line in wired.logged()] == [400]
+
+
+def test_entries_a_fraction_of_a_microsecond_apart_come_back_in_time_order(tmp_path):
+    """Seeded later-first, two lines of one traceback are still returned oldest first."""
+    late = {"insertId": "late", "timestamp": "2026-11-05T19:00:00.123456900Z", "textPayload": "second line"}
+    early = {"insertId": "early", "timestamp": "2026-11-05T19:00:00.123456100Z", "textPayload": "first line"}
+    fake = FakeLogging(Log(tmp_path / "calls.jsonl"), project=PROJECT, authorized=lambda _: True, entries=[late, early])
+    body = json.dumps({"resourceNames": [f"projects/{PROJECT}"]}).encode()
+    answer = fake.answer(Call("POST", HOST, "/v2/entries:list", {"authorization": "Bearer x"}, body))
+
+    assert [entry["insertId"] for entry in answer.body["entries"]] == ["early", "late"]
