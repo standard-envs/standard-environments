@@ -313,9 +313,19 @@ run "a_pinned_database_cpu_reaches_the_operator" {
     alert_email     = "ops@example.com"
   }
 
+  # The mock leaves a channel id unknown at plan, so give it one to compare against.
+  override_resource {
+    target          = google_monitoring_notification_channel.alerts
+    override_during = plan
+    values = {
+      id = "projects/test/notificationChannels/ops"
+    }
+  }
+
   assert {
     condition = (
-      length(google_monitoring_alert_policy.cloud_sql_cpu["ge-dev-main"].notification_channels) == 1
+      google_monitoring_alert_policy.cloud_sql_cpu["ge-dev-main"].notification_channels == tolist([google_monitoring_notification_channel.alerts["primary"].id])
+      && google_monitoring_notification_channel.alerts["primary"].labels.email_address == "ops@example.com"
       && google_monitoring_alert_policy.cloud_sql_cpu["ge-dev-main"].conditions[0].condition_threshold[0].filter == "resource.type = \"cloudsql_database\" AND resource.labels.database_id = \"${var.project_id}:ge-dev-pg\" AND metric.type = \"cloudsql.googleapis.com/database/cpu/utilization\""
       && google_monitoring_alert_policy.cloud_sql_cpu["ge-dev-main"].conditions[0].condition_threshold[0].comparison == "COMPARISON_GT"
       && google_monitoring_alert_policy.cloud_sql_cpu["ge-dev-main"].conditions[0].condition_threshold[0].threshold_value == 0.9

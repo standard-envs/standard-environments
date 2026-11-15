@@ -54,9 +54,19 @@ run "a_failed_or_timed_out_pass_reaches_the_operator" {
     alert_email = "ops@example.com"
   }
 
+  # The mock leaves a channel id unknown at plan, so give it one to compare against.
+  override_resource {
+    target          = google_monitoring_notification_channel.alerts
+    override_during = plan
+    values = {
+      id = "projects/test/notificationChannels/ops"
+    }
+  }
+
   assert {
     condition = (
-      length(google_monitoring_alert_policy.billing_failures["ge-dev-main"].notification_channels) == 1
+      google_monitoring_alert_policy.billing_failures["ge-dev-main"].notification_channels == tolist([google_monitoring_notification_channel.alerts["primary"].id])
+      && google_monitoring_notification_channel.alerts["primary"].labels.email_address == "ops@example.com"
       && google_monitoring_alert_policy.billing_failures["ge-dev-main"].conditions[0].condition_threshold[0].filter == "resource.type = \"cloud_run_job\" AND resource.labels.job_name = \"ge-billing\" AND metric.type = \"run.googleapis.com/job/completed_execution_count\" AND metric.label.result = \"failed\""
       && google_monitoring_alert_policy.billing_failures["ge-dev-main"].conditions[0].condition_threshold[0].comparison == "COMPARISON_GT"
       && google_monitoring_alert_policy.billing_failures["ge-dev-main"].conditions[0].condition_threshold[0].threshold_value == 0
