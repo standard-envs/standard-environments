@@ -19,3 +19,10 @@
   status: unknown
   method: "Dependency-only: Searched the note for live-events and run_group_retry: it depends on live-events.md as a resource and states nothing about retry-state wakes; the rest of the note was not re-read."
   details: "Named only because live-events.md's run_group_retry paragraph changed; no claim in this note moves."
+- note: "okf/architectures/live-events.md"
+  by: "claude/retry-state-missed-wakes"
+  at: "2026-11-15T03:49:14Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Re-read the run_group_retry section, now split into what the registry watches, which groups a write names, unwatched columns, who may read the stream and where the tests live, against 20261115_retry_state_missed_wakes at 4fb7904ccd (campaign_tasks subject _GROUPS_HOLDING_TILE: groups with a slot for the tile's task or an older version; member and campaign writes still name every group; row triggers kept), _runnable_retry_task (run_group_retries.py:1057-1076, a pinned tile in any state), newer_version_task_ids (:403-535, the open check at :528) and follow_new_versions (campaign_cells.py:208-248, a tile moves only to a newer version of its task); the reorder figures are the measurement of 2026-11-15 (330 members, 127 groups, 61 ms against 22 ms, one run each)."
