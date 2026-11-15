@@ -421,6 +421,30 @@ async def test_the_control_worker_refreshes_stale_traces_once_at_start(
         await asyncio.gather(running, return_exceptions=True)
 
 
+async def test_the_control_worker_gives_the_record_refresh_the_secret_store(
+    lifecycle, monkeypatch
+):
+    """Review (PR 1899): the trial records refresh at start is handed the very secret
+    store the services hold, so it can mask a run's saved credentials."""
+    records_refresh = AsyncMock(return_value={})
+    monkeypatch.setattr(
+        "ge_api.services.trial_records.refresh_stale_records", records_refresh
+    )
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(lifecycle.entered.wait(), 2)
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 2)
+        records_refresh.assert_awaited_once()
+        assert (
+            records_refresh.await_args.kwargs["secrets"] is lifecycle.services.secrets
+        )
+    finally:
+        if not running.done():
+            running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+
+
 @pytest.mark.parametrize(
     ("serves", "starts"),
     [(["scores"], True), (["shared", "scores"], True), (["control"], False)],

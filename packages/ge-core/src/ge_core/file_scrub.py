@@ -140,6 +140,9 @@ def scrubbed_text_chunks(
             cut = _safe_cut(buffer)
             if cut is not None:
                 cut = _before_registered_secret(buffer, cut, scrubber)
+            # Review (PR 1899), not this change's: the forced cut below can still split
+            # a shape token (a JWT, a provider key) as it does on main, where the 16 MiB
+            # buffer is the stated escape hatch; only registered secrets are held back.
             if cut is None:
                 if len(buffer) < max_buffer_chars:
                     continue

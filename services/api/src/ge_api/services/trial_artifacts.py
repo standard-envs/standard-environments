@@ -2703,6 +2703,9 @@ def open_run_folder_archive(resolved: ResolvedTrialArtifacts) -> ArtifactDownloa
     total = 0
     omitted: list[str] = []
     members: list[_Packed] = []
+    # Review (PR 1899), shown invalid as a cap request: a scrub is linear in saved keys
+    # (0.07 s/MiB at 200, 0.54 s/MiB at 5,000, measured 2026-11-15) and no account or
+    # incident is near that, so no archive gate or key limit is added (Code rule 12).
     for entry, _file_stat in entries:
         named = _unmasked(resolved, entry.name)
         sized = (

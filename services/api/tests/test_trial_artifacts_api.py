@@ -3902,6 +3902,44 @@ async def test_no_route_names_a_file_after_the_runs_opaque_credential(
     assert kept.status_code == 200 and "kept" in kept.text
 
 
+async def test_the_run_folder_archive_never_names_a_file_after_a_saved_key(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """Review (PR 1899): a run file named after a saved key is left out of the archive
+    and its OMITTED.txt note lists it by its masked name, never the key."""
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    opaque = "Qx7vR2mT9pLw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM"
+    task = await _task(
+        session, name="opaque-archive", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    await record_job_log_redaction_context(
+        session, api_app.state.services.secrets, trial.job_id, [opaque]
+    )
+    await session.commit()
+    (trial_dir / "agent" / f"notes-{opaque}.txt").write_text("named\n")
+    _private(trial_dir / "agent" / f"notes-{opaque}.txt")
+
+    archive = await client.get(
+        f"/trials/{trial.trial_id}/files/archive", headers=as_user(RUNNER)
+    )
+
+    assert archive.status_code == 200, archive.text
+    with tarfile.open(fileobj=io.BytesIO(archive.content), mode="r:gz") as bundle:
+        names = bundle.getnames()
+        bodies = {
+            entry.name: bundle.extractfile(entry).read()  # type: ignore[union-attr]
+            for entry in bundle.getmembers()
+            if entry.isfile()
+        }
+    assert not any(opaque in name for name in names)
+    assert not any(opaque.encode() in body for body in bodies.values())
+    note = bodies[f"{trial.job_id}/OMITTED.txt"].decode()
+    assert "notes-" in note and "[redacted:" in note
+
+
 async def test_a_preview_cut_through_the_runs_opaque_credential_drops_its_end(
     client, api_app, session, users, tmp_path
 ) -> None:

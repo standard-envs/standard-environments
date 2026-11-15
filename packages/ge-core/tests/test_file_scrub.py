@@ -187,20 +187,59 @@ def test_a_secret_longer_than_the_window_is_not_cut_at_a_newline_inside_it() -> 
     assert served == "a\n" * 4 + "[redacted:credential]\nafter\n"
 
 
-def test_a_boundary_check_over_a_megabyte_of_log_lines_reads_each_form_once() -> None:
-    """One search per encoded form, never one comparison per offset: a megabyte of
-    ordinary lines is checked in well under the time its own scrub takes."""
-    import time
+class _Counted(str):
+    """A text that counts the searches and slices made of it."""
 
+    calls = 0
+
+    def find(self, *args):  # type: ignore[no-untyped-def]
+        """Count one search."""
+        self.calls += 1
+        return super().find(*args)
+
+    def __getitem__(self, key):  # type: ignore[no-untyped-def]
+        """Count one slice or index."""
+        self.calls += 1
+        return super().__getitem__(key)
+
+
+def test_a_boundary_check_searches_each_form_a_bounded_number_of_times() -> None:
+    """A few searches per encoded form, never one comparison per offset: the count of
+    searches and slices over 130 KiB of ordinary lines stays under a hundred."""
     from ge_core.scrubber import Scrubber
 
     line = "2026-11-15T01:00:00Z INFO worker step=%d status=ok duration_ms=412\n"
-    text = "".join(line % index for index in range(16_000))
+    text = _Counted("".join(line % index for index in range(2_000)))
     scrubber = Scrubber([OPAQUE])
-    started = time.perf_counter()
-    scrubber(text)
-    scrub_seconds = time.perf_counter() - started
-    started = time.perf_counter()
+
     assert scrubber.straddle(text, text.rfind("\n") + 1) is None
     assert scrubber.straddle(text, len(text)) is None
-    assert time.perf_counter() - started < max(scrub_seconds, 0.05)
+    assert 0 < text.calls < 100
+
+
+def test_a_forced_cut_never_splits_a_json_encoded_registered_secret() -> None:
+    """Review (PR 1899): a composite key written twice-encoded has no newline to cut
+    at; the forced cut holds its escaped form back, and it is masked whole."""
+    import json
+
+    from ge_core.scrubber import Scrubber
+
+    secret = json.dumps(
+        {"refresh_token": "opaqueRefresh-Q8w7E6r5T4y3U2", "account": "acct-private-1"}
+    )
+    encoded = json.dumps(json.dumps(secret))
+    text = "x" * 380 + encoded + "y" * 380
+    scrubber = Scrubber([secret])
+    windows = list(
+        scrubbed_text_chunks(
+            [text],
+            read_bytes=10,
+            flush_chars=20,
+            max_buffer_chars=400,
+            scrubber=scrubber,
+        )
+    )
+    served = "".join(windows)
+    assert len(encoded) < 400 and len(windows) > 1
+    assert "opaqueRefresh" not in served and "acct-private" not in served
+    assert served == scrubber(text)
