@@ -370,13 +370,13 @@ SMALL = [
         "insertId": "a",
         "severity": "ERROR",
         "textPayload": "boom",
-        "jsonPayload": {"n": 5, "v": "10", "w": "Beta", "m": "tab\there"},
+        "jsonPayload": {"n": 5, "v": "10", "w": "Beta", "m": "tab\there", "timestamp": "2026-11-05T19:00:00Z"},
     },
     {
         "insertId": "b",
         "severity": "INFO",
         "textPayload": "boom",
-        "jsonPayload": {"n": 7, "tags": ["prod", "web"], "gone": None},
+        "jsonPayload": {"n": 7, "tags": ["prod", "web", None], "gone": None},
     },
     {
         "insertId": "c",
@@ -427,7 +427,18 @@ SMALL = [
         ("jsonPayload.tags=~^we", ["b"]),
         ("jsonPayload.gone=NULL_VALUE", ["b"]),
         ("jsonPayload.gone=x", []),
-        ("jsonPayload.gone:*", []),
+        ("jsonPayload.gone:*", ["b"]),
+        ('jsonPayload.gone="NULL_VALUE"', []),
+        ("jsonPayload.tags=NULL_VALUE", ["b"]),
+        ("jsonPayload.tags=None", []),
+        ("jsonPayload.tags=~None", []),
+        ("jsonPayload.n!=five", []),
+        ('jsonPayload.timestamp="2026-11-05T19:00:00+00:00"', []),
+        ('jsonPayload.timestamp="2026-11-05t19:00:00z"', ["a"]),
+        ('jsonPayload.timestamp>"2026-11-05T18:59:59+00:00"', ["a"]),
+        ('jsonPayload.timestamp>"2026-11-05T19:00:00+00:00"', ["a"]),
+        ("severity:*", ["a", "b"]),
+        ("NOT severity:*", ["c"]),
         ("jsonPayload.n=NULL_VALUE", []),
     ],
 )
@@ -464,3 +475,14 @@ def test_entries_a_fraction_of_a_microsecond_apart_come_back_in_time_order(tmp_p
     answer = fake.answer(Call("POST", HOST, "/v2/entries:list", {"authorization": "Bearer x"}, body))
 
     assert [entry["insertId"] for entry in answer.body["entries"]] == ["early", "late"]
+
+
+def test_entries_of_one_moment_come_back_in_the_order_of_their_ids(tmp_path):
+    """`entries.list` orders equal times by `insertId`, whatever order the scenario seeded them in."""
+    when = "2026-11-05T19:00:00.5Z"
+    seeds = [{"insertId": name, "timestamp": when, "textPayload": name} for name in ("z", "a", "m")]
+    fake = FakeLogging(Log(tmp_path / "calls.jsonl"), project=PROJECT, authorized=lambda _: True, entries=seeds)
+    body = json.dumps({"resourceNames": [f"projects/{PROJECT}"]}).encode()
+    answer = fake.answer(Call("POST", HOST, "/v2/entries:list", {"authorization": "Bearer x"}, body))
+
+    assert [entry["insertId"] for entry in answer.body["entries"]] == ["a", "m", "z"]

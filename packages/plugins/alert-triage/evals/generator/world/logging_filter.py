@@ -23,10 +23,8 @@ WORD = re.compile(r"(AND|OR|NOT)\b")
 FRACTION = re.compile(r"(?<=:\d\d)\.(\d+)")
 #: A field the entry does not carry, as apart from one it carries as null.
 ABSENT: Any = object()
-#: `:*` with the star not in quotes: whether the field is there at all.
-EXISTS = ":*"
-#: The fields of an entry that hold a time.
-TIMES = ("timestamp", "receiveTimestamp")
+#: The paths of an entry that hold a time; a payload's own `timestamp` is text, as Logging stores it.
+TIMES = (["timestamp"], ["receiveTimestamp"])
 SEVERITIES = ("DEFAULT", "DEBUG", "INFO", "NOTICE", "WARNING", "ERROR", "CRITICAL", "ALERT", "EMERGENCY")
 
 
@@ -71,7 +69,7 @@ def _ordered(path: list[str], held: Any, operator: str, value: str) -> bool:
     if path == ["severity"] and left.upper() in SEVERITIES and right.upper() in SEVERITIES:
         left, right = SEVERITIES.index(left.upper()), SEVERITIES.index(right.upper())
     elif (
-        path[-1] in TIMES
+        path in TIMES
         and moments[0] is not None
         and moments[1] is not None
         and (moments[0][0].tzinfo is None) == (moments[1][0].tzinfo is None)
@@ -85,8 +83,10 @@ def _ordered(path: list[str], held: Any, operator: str, value: str) -> bool:
     return {"<": left < right, "<=": left <= right, ">": left > right, ">=": left >= right}[operator]
 
 
-def _compare(path: list[str], operator: str, value: str) -> Test:
-    """One comparison of a field with one value; a field the entry lacks matches nothing, `!=` and `!~` included."""
+def _compare(path: list[str], operator: str, value: str, bare: bool = False) -> Test:
+    """One comparison of a field with one value; a field the entry lacks matches nothing, `!=` and `!~` included.
+    `bare` says the value stood outside quotes, where `*` asks for presence and `NULL_VALUE` for a null."""
+    exists, null = bare and operator == ":" and value == "*", bare and value == "NULL_VALUE"
     with warnings.catch_warnings():
         # Logging's expressions are RE2, where `[[]` is plain; Python reads it the same and only warns.
         # Review (bot, 2026-11-15), not changed: Python's engine stays. RE2 would be a new dependency for
@@ -99,17 +99,14 @@ def _compare(path: list[str], operator: str, value: str) -> Test:
         held: Any = entry
         for name in path:
             held = held.get(name, ABSENT) if isinstance(held, dict) else ABSENT
-        if held is None:  # an explicit null, which only `=NULL_VALUE` finds
-            return operator == "=" and value == "NULL_VALUE"
-        held = None if held is ABSENT else held
-        # Review (bot, 2026-11-15), not changed: `severity:*` passes an entry with no severity. Whether
-        # Logging counts its default as present is not recorded; the contract lists it under "Not known yet".
-        if held is None and path == ["severity"]:
+        if exists:  # explicitly there, a null included; a default the entry leaves out is not
+            return held is not ABSENT
+        # Review (bot, 2026-11-15), not changed: only `severity` gets its default. Logging gives every
+        # omitted `LogEntry` field one (`httpRequest.remoteIp`); the fake holds no schema, and the contract says so.
+        if held is ABSENT and path == ["severity"]:
             held = "DEFAULT"  # Logging leaves the lowest severity out of an entry's JSON
-        if held is None:
+        if held is ABSENT:
             return False
-        if operator == EXISTS:
-            return True
         if operator == ":":
             return any(value.lower() in text.lower() for text in _strings(held))
         if isinstance(held, list):  # Logging compares each member and takes any that passes
@@ -117,27 +114,28 @@ def _compare(path: list[str], operator: str, value: str) -> Test:
         return False if isinstance(held, dict) else one(held)
 
     def one(held: Any) -> bool:
-        """Whether one string, number or boolean stands in this relation to the value."""
+        """Whether one string, number, boolean or null stands in this relation to the value."""
+        if held is None or null:  # a null is found by `=NULL_VALUE` alone, and that finds nothing else
+            return held is None and null and operator == "="
         if pattern is not None:
             return (pattern.search(str(held)) is not None) == (operator == "=~")
         if operator in ("=", "!="):
-            same = (
-                _same_number(held, value)
-                if isinstance(held, int | float) and not isinstance(held, bool)
-                else str(held).lower() == value.lower() or (path[-1] in TIMES and _same_time(str(held), value))
-            )
+            if isinstance(held, int | float) and not isinstance(held, bool):
+                number = _number(value)
+                return number is not None and (held == number) == (operator == "=")
+            same = str(held).lower() == value.lower() or (path in TIMES and _same_time(str(held), value))
             return same == (operator == "=")
         return _ordered(path, held, operator, value)
 
     return test
 
 
-def _same_number(held: float, value: str) -> bool:
-    """Whether a number an entry holds equals a value; a value that is no number equals none."""
+def _number(value: str) -> float | None:
+    """A value as a number, or None: a comparison whose conversion fails is false, `!=` included."""
     try:
-        return held == float(value)
+        return float(value)
     except ValueError:
-        return False
+        return None
 
 
 def _same_time(left: str, right: str) -> bool:
@@ -264,10 +262,8 @@ class _Reader:
 
     def comparison(self, path: list[str], operator: str, value: str) -> Test:
         """A comparison of the value just read, refused when its regular expression does not compile."""
-        if operator == ":" and value == "*" and not self.quoted:
-            operator = EXISTS
         try:
-            return _compare(path, operator, value)
+            return _compare(path, operator, value, bare=not self.quoted)
         except re.error:
             raise Unparseable(f"Unparseable filter: syntax error at line 1, token '{value}'") from None
 

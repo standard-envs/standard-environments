@@ -22,6 +22,11 @@ def _stamped(entry: dict[str, Any]) -> tuple[datetime, int]:
     return moment
 
 
+def _place(entry: dict[str, Any]) -> tuple[tuple[datetime, int], str]:
+    """Where an entry stands: by time, and among entries of one time by `insertId`, as `entries.list` orders them."""
+    return _stamped(entry), str(entry.get("insertId", ""))
+
+
 class Logging:
     """The log entries a scenario's project holds; nothing a caller sends changes them."""
 
@@ -40,7 +45,7 @@ class Logging:
         self._log = log
         self._project = project
         self._authorized = authorized
-        self._entries = sorted(copy.deepcopy(list(entries)), key=_stamped)
+        self._entries = sorted(copy.deepcopy(list(entries)), key=_place)
         self._lock = threading.Lock()
 
     def state(self) -> dict[str, Any]:
