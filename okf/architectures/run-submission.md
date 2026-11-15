@@ -2956,11 +2956,18 @@ the blob, so a key with no recognised shape could not be masked by value.
 Since 2026-11-15 a trial's files are served under the same exact scrubber, on every lane
 (`resolve_trial_artifacts(secrets=...)`): file and trace listings, trace previews and
 downloads, outputs, grading details, the run folder's files and archive, and Task QA's
-file reads; a name the scrubber would change is left out of listings and the archive.
+file reads; a name the scrubber would change is left out of every listing (files, traces,
+outputs, archive members, grading reports) and the archive, and is refused (404) when asked for by name.
 Before, they were masked by token patterns only, so a key with no known prefix was served
 as written. When that scrubber cannot be built (the cases above that withhold a log) those
 routes answer 503 rather than serve pattern-only text. Trial records are copied under it
-too, and `file_scrub.SCRUB_VERSION` 2 marks the older pattern-only copies stale. The
+too, and `file_scrub.SCRUB_VERSION` 2 marks the older pattern-only copies stale; a copy whose
+scrubber cannot be built keeps its incomplete record, so the next refresh retries it. A
+streamed window is never cut inside a registered key, the cut forced at the 16 MiB buffer
+limit included (`Scrubber.straddle`); a preview whose first byte falls inside one drops the
+key's end (`Scrubber.cut_head`); and a key that is a whole JSON string is masked inside its
+quotes, at every encoding depth, so the document still parses. `run_scrubber` lives in
+`job_logs.py`, beside `credential_scrubber`. The
 projected transcript masks itself; a plugin's staged run files stay pattern-masked (PR 827).
 The rest of this section describes runs launched before then, whose copies stay
 readable until purged; the weekly `secret-gc` Schedule reclaims unreferenced ones.

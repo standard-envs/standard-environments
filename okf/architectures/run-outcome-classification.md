@@ -406,7 +406,9 @@ as `criteria_failed` and exits 1. Re-running the outcome command finds nothing l
 so a run that stopped after its repair commits is finished with `verifier-details-backfill`,
 which selects every attested, scored trial still lacking criteria. A dry run restores none: its trials
 are still failed. Other split Batch agent failures still need retained source evidence and
-re-ingestion.
+re-ingestion. Since 2026-11-15 the verifier-details backfill stores criteria masked by the
+run's exact credentials, as live ingest does, and a run whose credentials cannot be masked
+is reported as failed and stores nothing.
 
 Rules that keep it honest:
 

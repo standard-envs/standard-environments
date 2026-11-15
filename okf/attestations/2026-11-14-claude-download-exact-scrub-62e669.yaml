@@ -61,3 +61,38 @@
   status: unknown
   method: "Dependency-only: Named only because a note it depends on, trials.py, trial_artifacts.py, task_qa_tools.py or a docs_seed guide changed. Grepped each note for scrub, mask, resolve_trial_artifacts and the trial file routes and read every match: they describe other paths (worker logs and failure details, ingest, build output, lexical masks), none how trial file routes or Task QA file reads mask. The notes were not re-read in full."
   details: "Trial file routes, grading details and Task QA file reads now mask with the run's exact credential scrubber or answer 503; resolve_trial_artifacts takes an optional secret store. Nothing these notes state changed."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/download-exact-scrub"
+  at: "2026-11-15T02:45:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-outcome-classification.md, which it depends on, gained one sentence. Grepped the note for verifier-details, backfill, scrub, mask and credential: no match. The note was not re-read."
+  details: "run-outcome-classification.md now says the verifier-details backfill stores criteria masked by the run's exact credentials and reports an unmaskable run as failed. Nothing this note states changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/download-exact-scrub"
+  at: "2026-11-15T02:45:23Z"
+  kind: reread
+  status: pass
+  method: "PR 1899 review fixes (2026-11-15): read only the added sentence on the verifier-details backfill against verifier_details_backfill._attested_details and _backfill_one (the resolved run's scrubber reaches storable_criterion_rows), cli._admin_trial_resolver(secrets=...) and its two callers, and the failure path that names failed trials; test_the_runs_exact_scrubber_masks_the_text_the_backfill_stores fails before and passes after. The rest of the note was not re-read."
+  details: "The verifier-details backfill stores criteria under the run's exact scrubber and reports an unmaskable run as failed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/download-exact-scrub"
+  at: "2026-11-15T02:45:24Z"
+  kind: reread
+  status: pass
+  method: "PR 1899 review fixes (2026-11-15): read the changed file-route paragraph against trial_artifacts (_unmasked in _servable_entry, _output_archive, the member read, list_grading_reports, list_artifacts and _run_entry; _scrubbed_tail), trial_records.save_trial_records (unavailable keeps the record), file_scrub.scrubbed_text_chunks (forced cut), scrubber.straddle, cut_head and _encoded_secret_forms, and job_logs.run_scrubber; the eight new tests fail before and pass after. The rest of the note was not re-read."
+  details: "Names masked by a run's scrubber are refused by name and left out of every listing; a copy with no scrubber keeps its retry mark; forced cuts and preview tails no longer split a key; a whole-string key keeps its JSON quotes; run_scrubber moved to job_logs.py."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/download-exact-scrub"
+  at: "2026-11-15T02:45:25Z"
+  kind: reread
+  status: pass
+  method: "PR 1899 review fixes (2026-11-15): read only the added sentence on record copies against job_logs.credential_scrubber (live saved keys for by-pattern and legacy jobs), trial_records._record_at (RECORD_VERSION and SCRUB_VERSION only) and task_qa_tools._recorded (serves saved rows as stored). The rest of the note was not re-read."
+  details: "States that a record copy is masked with the keys known when it was made, and that a key saved later stays in an existing copy on runs scrubbed by pattern or with no captured key list."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/download-exact-scrub"
+  at: "2026-11-15T02:49:06Z"
+  kind: reread
+  status: pass
+  method: "PR 1899 review fixes (2026-11-15): read only the sentence naming run_scrubber against job_logs.run_scrubber and its caller for the projected transcript in routers/trials.py; the function moved modules and its behaviour is unchanged. The rest of the note was not re-read."
+  details: "run_scrubber is named by its new module, job_logs."

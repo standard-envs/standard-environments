@@ -675,7 +675,10 @@ no 20-report selection cap. The model receives selected IDs, then retrieves evid
 the broker rather than receiving all stored run data.
 Since 2026-11-15 a trial file read, and the trial record rows it may read instead, are
 masked by the run's saved keys' exact values, as the trial file routes serve them, and a
-file is refused (503) when those keys cannot be checked.
+file is refused (503) when those keys cannot be checked. A record's rows are masked with the
+keys known when the copy was made: on a run scrubbed by pattern or with no captured key list, a
+key saved later is masked by the file routes but stays in an existing copy until it is rebuilt
+(open decision, PR 1899).
 
 ## Conversational plugins (2026-10-30)
 
