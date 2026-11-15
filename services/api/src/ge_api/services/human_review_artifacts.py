@@ -451,11 +451,11 @@ async def review_scrubber(
     session: AsyncSession, secrets: SecretStore | None, job_id: UUID
 ) -> Callable[[str], str]:
     """The run's exact scrubber joined with its source agent run's for a regrade; the
-    shape scrub the trial download routes use when either cannot be built."""
-    # Not fail-open: `open_output_member_download` serves these files under `scrub`
-    # alone to `trial_readable_to`, and review reads require the narrower
-    # `trial_visible_to`, so this exposes nothing the reader cannot download.
-    # Refusing here would strand a review on a deleted or unreadable credential.
+    shape scrub when either cannot be built."""
+    # Review (PR 1899), left out by name in the PR: the trial file routes refuse a run
+    # whose exact scrubber cannot be built, and this keeps the shape scrub, because
+    # refusing would stop review of a run whose credential was deleted or revoked.
+    # Whether to refuse here too is the open decision in `human-review-artifacts.md`.
     if secrets is None:
         return scrub
     # `run_scrubber` joins a regrade's source agent run itself.

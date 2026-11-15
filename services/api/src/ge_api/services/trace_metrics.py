@@ -631,6 +631,10 @@ async def _read_metrics_locked(
             storage=artifact_storage,
             original_storage=original_artifact_storage,
             lane_output_storage=lane_outputs,
+            # Review (PR 1899), left out by name in the PR: the labels this returns
+            # (model and tool names, stop reasons) stay pattern-masked; masking them by
+            # exact value needs the secret store in the worker refresh and the CLI
+            # backfill too, and a new version for the saved copies.
             secrets=None,
         ),
     )

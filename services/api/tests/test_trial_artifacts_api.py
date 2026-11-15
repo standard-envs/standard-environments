@@ -3905,7 +3905,7 @@ async def test_no_route_names_a_file_after_the_runs_opaque_credential(
 async def test_the_run_folder_archive_never_names_a_file_after_a_saved_key(
     client, api_app, session, users, tmp_path
 ) -> None:
-    """Review (PR 1899): a run file named after a saved key is left out of the archive
+    """A run file named after a saved key is left out of the archive
     and its OMITTED.txt note lists it by its masked name, never the key."""
     from ge_api.services.job_log_redaction import record_job_log_redaction_context
 
@@ -3938,6 +3938,99 @@ async def test_the_run_folder_archive_never_names_a_file_after_a_saved_key(
     assert not any(opaque.encode() in body for body in bodies.values())
     note = bodies[f"{trial.job_id}/OMITTED.txt"].decode()
     assert "notes-" in note and "[redacted:" in note
+
+
+async def test_an_output_archive_named_after_a_saved_key_is_listed_and_served_nowhere(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """An output archive whose own name holds a saved key is left out of the listing
+    and refused by the output routes, while a cleanly named archive is still served."""
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    opaque = "Qx7vR2mT9pLw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM"
+    task = await _task(
+        session, name="opaque-archive-name", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    await record_job_log_redaction_context(
+        session, api_app.state.services.secrets, trial.job_id, [opaque]
+    )
+    await session.commit()
+    _write_output_archive(trial_dir, payload=b"kept\n")
+    named = f"artifacts/tmp/apex-{opaque}.tar.gz"
+    keyed = trial_dir / named
+    with tarfile.open(keyed, "w:gz") as bundle:
+        member = tarfile.TarInfo("app/answer.md")
+        member.size = 5
+        bundle.addfile(member, io.BytesIO(b"kept\n"))
+    _private(keyed)
+    manifest = trial_dir / "artifacts" / "manifest.json"
+    rows = json.loads(manifest.read_text())
+    rows.append(
+        {**rows[0], "source": f"/tmp/apex-{opaque}.tar.gz", "destination": named}
+    )
+    manifest.write_text(json.dumps(rows))
+    base = f"/trials/{trial.trial_id}"
+
+    listing = await client.get(f"{base}/artifacts", headers=as_user(RUNNER))
+
+    assert listing.status_code == 200, listing.text
+    assert opaque not in listing.text
+    assert "apex_final.tar.gz" in listing.text
+    for route in ("outputs/content", "outputs/download"):
+        response = await client.get(
+            f"{base}/{route}",
+            params={"archive": named, "member": "app/answer.md"},
+            headers=as_user(RUNNER),
+        )
+        assert response.status_code == 404, (route, response.status_code)
+        assert opaque not in response.headers.get("content-disposition", ""), route
+    kept = await client.get(
+        f"{base}/outputs/content",
+        params={
+            "archive": "artifacts/tmp/apex_final.tar.gz",
+            "member": "app/answer.md",
+        },
+        headers=as_user(RUNNER),
+    )
+    assert kept.status_code == 200 and "kept" in kept.text
+
+
+async def test_a_grading_report_under_a_path_with_a_saved_key_is_not_served(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """A grading report whose path holds a saved key is neither listed nor served by
+    grading-details, and the key is absent from the whole response."""
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    opaque = "Qx7vR2mT9pLw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM"
+    task = await _task(
+        session, name="opaque-report-path", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    await record_job_log_redaction_context(
+        session, api_app.state.services.secrets, trial.job_id, [opaque]
+    )
+    await session.commit()
+    document = json.dumps(
+        {"reward": {"score": 1, "criteria": [{"id": "city", "value": 1, "weight": 1}]}}
+    )
+    for step in ("step-1", f"step-{opaque}"):
+        report = trial_dir / "steps" / step / "verifier" / "reward-details.json"
+        report.parent.mkdir(parents=True)
+        report.write_text(document)
+        _private(report)
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/grading-details", headers=as_user(RUNNER)
+    )
+
+    assert response.status_code == 200, response.text
+    assert opaque not in response.text
+    assert "[redacted:" not in response.text
+    assert list(response.json()["details"]) == ["step-1/reward"]
 
 
 async def test_a_preview_cut_through_the_runs_opaque_credential_drops_its_end(

@@ -424,7 +424,7 @@ async def test_the_control_worker_refreshes_stale_traces_once_at_start(
 async def test_the_control_worker_gives_the_record_refresh_the_secret_store(
     lifecycle, monkeypatch
 ):
-    """Review (PR 1899): the trial records refresh at start is handed the very secret
+    """The trial records refresh at start is handed the very secret
     store the services hold, so it can mask a run's saved credentials."""
     records_refresh = AsyncMock(return_value={})
     monkeypatch.setattr(

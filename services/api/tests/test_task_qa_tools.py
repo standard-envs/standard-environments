@@ -615,3 +615,30 @@ async def test_a_retained_file_is_masked_by_the_runs_exact_credentials(
     result = await tools.trial_file({"trial_id": str(trial.trial_id), "path": path})
     assert "thinking about" not in result["content"]
     assert "the task" in result["content"] and "done" in result["content"]
+
+
+async def test_a_retained_file_is_withheld_when_credentials_cannot_be_masked(
+    retained_tools, session, api_app
+):
+    """TM-03: a chat file read answers 503 with no file content when the run has no
+    exact scrubber, rather than serving it with shape-only masking."""
+    from fastapi import HTTPException
+    from test_trial_artifacts_api import AGENT
+
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    tools, trial = retained_tools
+    await record_job_log_redaction_context(
+        session,
+        api_app.state.services.secrets,
+        trial.job_id,
+        [],
+        diagnostics_unavailable=True,
+    )
+    await session.commit()
+    path = f"{trial.trial_name}/agent/{AGENT}.txt"
+    with pytest.raises(HTTPException) as error:
+        await tools.trial_file({"trial_id": str(trial.trial_id), "path": path})
+    assert error.value.status_code == 503
+    assert not tools.turn.evidence
+    assert "the task" not in str(error.value.detail)
