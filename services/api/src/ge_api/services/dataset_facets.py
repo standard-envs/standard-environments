@@ -30,6 +30,7 @@ from ge_api.services.dataset_filters import (
     PublicationFilters,
     controlled_filter_keys,
     matching_members,
+    member_task_join,
     publication_conditions,
     with_text_task_ids,
 )
@@ -55,13 +56,7 @@ def _members(*conditions: sa.ColumnElement[bool]) -> sa.Subquery:
     """Member tasks with their legacy labels, one row per membership."""
     return (
         sa.select(Membership.dataset_id, Task.task_id, Task.domain, Task.category)
-        .join(
-            Task,
-            sa.and_(
-                Task.task_id == Membership.task_id,
-                Task.digest == Membership.task_digest,
-            ),
-        )
+        .join(Task, member_task_join())
         .where(*conditions)
         .subquery("members")
     )
