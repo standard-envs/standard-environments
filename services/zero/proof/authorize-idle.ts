@@ -1,5 +1,7 @@
 // Baseline probe: idle tabs against a running API and launcher, counting /sync/authorize per idle minute.
 // GE_BASELINE_API_LOG names the API's log; GE_BASELINE_{API,CACHE,TABS,MINUTES,USER} override the defaults.
+// Review finding (separate purpose, timed re-read) is invalid: team-lead asked for it in this PR so the baseline
+// can be re-run, and it reads the log once at each measured minute's deadline, never repeatedly within one.
 import {readFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import {Zero} from '@rocicorp/zero';
