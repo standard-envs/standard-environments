@@ -7,7 +7,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
-from test_benchmark_facets import _committed_catalog
+from test_benchmark_facets import _committed_catalog, _pair_ids
 
 from ge_api.db.tables import BenchmarkFacetPair as Pair
 from ge_api.db.tables import SiteCounts
@@ -40,9 +40,12 @@ async def test_a_second_first_build_waits_on_the_lock_and_stores_once(
         await second.rollback()
         assert "pg_advisory_xact_lock" in str(waited.value.statement)
         await first.commit()
+        async with sessions() as reader:
+            stored = await _pair_ids(reader)
         await rebuild_benchmark_facets(second)
         await second.commit()
     async with sessions() as reader:
+        assert await _pair_ids(reader) == stored
         assert (await reader.execute(_PAIRS)).all() == built
         assert (
             await reader.scalar(sa.select(SiteCounts.facets_taxonomy_version))
