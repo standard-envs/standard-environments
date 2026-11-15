@@ -422,9 +422,8 @@ async def test_a_history_recorded_before_the_history_check_replays() -> None:
 
 
 async def test_a_pre_patch_run_keeps_its_100_pass_bound_on_replay() -> None:
-    """A run begun before the history check passes 100 times, then continues as new.
-    Its recorded history replays under the current workflow, so a fallback to the
-    50-pass bound would diverge from it after pass 50 and fail replay."""
+    """Replay a pre-patch run that completes 100 passes before continuing as new.
+    A 50-pass fallback diverges from its recorded history."""
     passes = Passes([True] * (PASSES_PER_EXECUTION + 1))
     async with (
         await WorkflowEnvironment.start_time_skipping() as env,
