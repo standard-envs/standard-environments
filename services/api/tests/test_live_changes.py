@@ -648,9 +648,8 @@ async def test_a_moved_stored_row_tells_the_pages_that_read_it(isolated_engine) 
 
 
 async def test_a_written_run_row_tells_the_pages_that_read_it(isolated_engine) -> None:
-    """A page re-reads on the run's commit, before the pass writes its row, so the row's
-    insert, change and delete each send the run's subjects and a pass that moves
-    nothing sends none."""
+    """The row's insert, change and delete each send the run's subjects, since a page
+    re-read before the pass wrote it; a pass that moves nothing sends none."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     async with factory() as seed:
         seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))

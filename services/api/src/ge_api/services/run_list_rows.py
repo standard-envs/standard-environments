@@ -852,9 +852,8 @@ async def store_runs(session: AsyncSession, job_ids: Collection[UUID]) -> int:
 async def _answer(
     factory: async_sessionmaker[AsyncSession], asked: Sequence[tuple[int, UUID]]
 ) -> None:
-    """Recalculate the asked runs and clear the asks read, in one commit that also
-    records the build as finished once it is; an ask that commits during the pass stays
-    for the next one."""
+    """Recalculate the asked runs, clear the asks read and record a finished build in
+    one commit; an ask that commits during the pass stays for the next one."""
     async with factory() as session, session.begin():
         await session.execute(sa.select(sa.func.pg_advisory_xact_lock(_LOCK_CLASS, 0)))
         await store_runs(session, {job_id for _ask, job_id in asked})
@@ -934,9 +933,8 @@ async def record_built_shape(session: AsyncSession) -> None:
 
 
 async def ask_for_stale_rows(factory: async_sessionmaker[AsyncSession]) -> None:
-    """Ask for every listed run with no row or a row of an older shape, in one
-    statement, and record the build as finished when none was stale; the consumer does
-    the work."""
+    """Ask in one statement for every listed run with no row or an older shape's, and
+    record the build when none was stale; the consumer does the work."""
     async with factory() as session, session.begin():
         await session.execute(
             sa.insert(RunListAsk).from_select(["job_id"], _stale_runs())
