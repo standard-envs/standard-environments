@@ -293,7 +293,7 @@ def test_compute_usage_guide_names_what_the_page_shows():
 
 
 def test_cli_guide_says_se_runs_from_a_checkout_with_the_python_it_declares():
-    """Install says se is not published, runs from a clone and names the Python."""
+    """Install says se is unpublished, runs from a clone and names the Python floor."""
     declared = tomllib.loads((ROOT / "cli" / "pyproject.toml").read_text())
     floor = declared["project"]["requires-python"].removeprefix(">=")
     install = _inline(_block("cli", "cli-set-up-p")["content"])

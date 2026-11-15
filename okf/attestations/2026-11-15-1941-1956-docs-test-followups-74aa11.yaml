@@ -1,0 +1,28 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1941-1956-docs-test-followups"
+  at: "2026-11-15T22:10:38Z"
+  kind: reread
+  status: pass
+  method: "Read the front matter and the Initial guides paragraphs that name the guide checks (the Getting started readers table, the Who pays and Compute usage lines, the CLI Set up and the Plugins lines) against services/api/tests/test_docs_seed.py and test_docs_seed_content.py: the content tests moved unchanged (the same 38 tests collect), test_docs_seed.py keeps the import and update tests, and the content file passes with an unreachable and an unset GE_API_TEST_DATABASE_URL. Checked the readers rows, AUDIENCES and ADMIN_ROLES named in the new sentence against run_visibility.py and identity.py. Did not re-read the sections on the editor, publication or media."
+  details: "Names test_docs_seed_content.py as the home of the guide-content checks, lists the new file in covers, and says the readers table is checked row by row with the audience rows following AUDIENCES and the admin row ADMIN_ROLES, and that the CLI Set up is checked for the checkout, clone, uv sync and uv run se doctor path."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/1941-1956-docs-test-followups"
+  at: "2026-11-15T22:10:40Z"
+  kind: reread
+  status: pass
+  method: "Read the Sector section anchor paragraph (lines 1386-1396) against analyze-board.tsx (the SECTORS.map section with id, data-docs-target and tabIndex -1), board-cards.tsx (SECTORS and its docsTarget) and the new test in analyze-board.test.tsx, which fails when one section's data-docs-target is dropped. Did not re-read the rest of the 1,500-line note; the diff touches only a test."
+  details: "Adds one sentence saying a test mounts the stored board and checks each SECTORS entry draws a section with its id, data-docs-target and tabindex -1."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/1941-1956-docs-test-followups"
+  at: "2026-11-15T22:10:41Z"
+  kind: reread
+  status: pass
+  method: "Read the Following app context paragraph that names docs-context.test.tsx against that file: the registry bound-in-guide check and the seeded-targets check now both call seededGuides(). Did not re-read the reader, renderer or code-block sections; the diff touches only a test helper call."
+  details: "Adds one sentence saying both guide checks read the checked-in guides through the seededGuides helper."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/1941-1956-docs-test-followups"
+  at: "2026-11-15T22:11:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed. Searched the note for analyze-board, Analyze board, data-docs-target, SECTORS and docsTarget; the only hit is its sources list entry. The change adds one sentence to the Sector section anchor paragraph of analyze-board.md about a test, so nothing in this note is affected. Did not read the rest of the note."
+  details: "No change to this note."
