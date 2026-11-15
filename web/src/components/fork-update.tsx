@@ -171,11 +171,12 @@ export function ForkUpdateDialog({
     },
     onError: () => {
       // A refusal may mean the origin or the fork moved on, so reread the update and
-      // the page's chip; the error stays shown with the new plan.
+      // every chip a save rereads; the error stays shown with the new plan.
       void queryClient.invalidateQueries({
         queryKey: queryKeys.previewWorkspace(taskId, identity.userId),
       });
       void queryClient.invalidateQueries({ queryKey: ["tasks", identity.userId] });
+      void queryClient.invalidateQueries({ queryKey: ["custom-benchmarks", identity.userId] });
       if (mounted.current) setReads((count) => count + 1);
     },
   });

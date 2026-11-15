@@ -993,6 +993,20 @@ describe("fetchCorpusTaskPage", () => {
     ]);
   });
 
+  /** An API one release behind sends no `can_update`; the page still loads. */
+  it("reads a fork origin without can_update as one the reader may not update", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        json(taskPageWire(1, [taskWire({ fork_origin: { version: 1, latest_version: 3 } })])),
+      ),
+    );
+
+    const page = await fetchCorpusTaskPage({ offset: 0, limit: 50 });
+
+    expect(page.items[0].forkOrigin).toEqual({ version: 1, latestVersion: 3, canUpdate: false });
+  });
+
   /** Keep creator identity independent of the task namespace. */
   it("preserves the API contributor id for author attribution", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(taskPageWire(1, [

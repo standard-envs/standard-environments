@@ -704,6 +704,56 @@ async def test_gateway_sync_consumer_runs_on_a_control_worker_with_a_gateway(
         await asyncio.gather(running, return_exceptions=True)
 
 
+@pytest.mark.parametrize(("scope", "starts"), [("control", True), ("shared", False)])
+async def test_only_a_control_worker_drains_compute_usage_asks_until_shutdown(
+    lifecycle, monkeypatch, scope, starts
+):
+    """A control worker runs the compute usage consumer on its own sessions until the
+    shutdown signal; no other scope starts it."""
+    import ge_api.services.compute_usage_stored as compute_usage_stored
+
+    lifecycle.settings.serves = [scope]
+    started = asyncio.Event()
+    finished = asyncio.Event()
+    startup_complete = asyncio.Event()
+    lifecycle.service.watch_supervisors.side_effect = lambda *_args: (
+        startup_complete.set()
+    )
+
+    async def consume(factory, stop):
+        """Check the consumer's sessions and run until the worker stops."""
+        assert factory is lifecycle.sessionmaker
+        started.set()
+        await stop.wait()
+        finished.set()
+
+    consumer = AsyncMock(side_effect=consume)
+    monkeypatch.setattr(compute_usage_stored, "compute_usage_stored", consumer)
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(lifecycle.entered.wait(), 2)
+        await asyncio.wait_for(startup_complete.wait(), 2)
+        if starts:
+            await asyncio.wait_for(started.wait(), 2)
+        else:
+            consumer.assert_not_called()
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 2)
+    finally:
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+    assert finished.is_set() is starts
+
+
+async def test_compute_usage_consumer_exit_stops_worker(lifecycle, monkeypatch):
+    """A dead compute usage consumer cannot leave a healthy-looking control worker."""
+    monkeypatch.setattr(
+        "ge_api.services.compute_usage_stored.compute_usage_stored", AsyncMock()
+    )
+    with pytest.raises(WorkerFailFast, match="compute usage consumer stopped"):
+        await asyncio.wait_for(main.run(), 2)
+
+
 async def test_cli_consumer_exit_stops_worker(lifecycle, monkeypatch):
     """A dead listing consumer cannot leave a healthy-looking control worker."""
     lifecycle.services.settings.cli_model_listing_enabled = True

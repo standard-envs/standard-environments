@@ -20,6 +20,7 @@ from ge_api.db.tables import (
     TaskDraft,
     TaskEnvironmentImage,
 )
+from ge_api.services.benchmark_access import lock_task_benchmark_grants
 from ge_api.services.bundles import (
     BundleError,
     PreparedBundle,
@@ -93,6 +94,8 @@ class PathMerge:
     origin: LayerEntry | None
     source: FileSource | None
     is_file: bool
+    #: The file/folder clash this path lies under, whose chosen side decides this path.
+    under: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,13 +115,60 @@ class ForkUpdatePlan:
         return [
             (path, merge.source)
             for path, merge in sorted(self.paths.items())
-            if merge.is_file and merge.source is not None
+            if merge.is_file and merge.source is not None and merge.under is None
         ]
 
     @property
     def conflicts(self) -> set[str]:
         """Files both sides changed differently, whose fork copy the owner may keep."""
         return {path for path, source in self.files if source == "conflict"}
+
+
+def _is_file(entry: LayerEntry | None) -> bool:
+    """Whether *entry* is a file rather than a folder or nothing."""
+    return entry is not None and not entry.directory
+
+
+def _within(path: str, root: str) -> bool:
+    """Whether *path* is *root* or lies under it."""
+    return path == root or path.startswith(f"{root}/")
+
+
+def _folders(entries: Mapping[str, LayerEntry]) -> set[str]:
+    """Every folder in *entries*: each directory entry and each path's parents."""
+    held = {path for path, entry in entries.items() if entry.directory}
+    for path in entries:
+        held.update(
+            parent.as_posix() for parent in list(PurePosixPath(path).parents)[:-1]
+        )
+    return held
+
+
+def _clashes(
+    paths: list[str],
+    base: Mapping[str, LayerEntry],
+    fork: Mapping[str, LayerEntry],
+    compared: Mapping[str, LayerEntry],
+) -> list[str]:
+    """Each outermost path that is a file on one side and a folder on the other where
+    both sides edited at or under it, which no per-path pick can encode."""
+    mine, theirs = _folders(fork), _folders(compared)
+    fork_edits = [path for path in paths if fork.get(path) != base.get(path)]
+    origin_edits = [path for path in paths if compared.get(path) != base.get(path)]
+    roots: list[str] = []
+    for path in paths:
+        if any(_within(path, root) for root in roots):
+            continue
+        if not (
+            (_is_file(fork.get(path)) and path in theirs)
+            or (_is_file(compared.get(path)) and path in mine)
+        ):
+            continue
+        if any(_within(edit, path) for edit in fork_edits) and any(
+            _within(edit, path) for edit in origin_edits
+        ):
+            roots.append(path)
+    return roots
 
 
 def merge_paths(
@@ -128,11 +178,13 @@ def merge_paths(
     *,
     compared_origin: Mapping[str, LayerEntry] | None = None,
 ) -> dict[str, PathMerge]:
-    """Three-way merge of path entries against *base*, comparing *compared_origin*
-    (default *origin*) in the origin's place, so a renamed task.toml can match."""
+    """Three-way merge against *base*, reading *compared_origin* (default *origin*) so
+    a renamed task.toml matches; a file/folder clash is one conflict on its subtree."""
     compared = origin if compared_origin is None else compared_origin
+    paths = sorted(base.keys() | fork.keys() | compared.keys())
+    roots = _clashes(paths, base, fork, compared)
     merged: dict[str, PathMerge] = {}
-    for path in sorted(base.keys() | fork.keys() | compared.keys()):
+    for path in paths:
         was, mine, theirs = base.get(path), fork.get(path), compared.get(path)
         source: FileSource | None = None
         if mine != was and theirs != was:
@@ -141,11 +193,13 @@ def merge_paths(
             source = "fork"
         elif theirs != was:
             source = "origin"
+        root = next((root for root in roots if _within(path, root)), None)
         merged[path] = PathMerge(
             fork=mine,
             origin=origin.get(path),
-            source=source,
-            is_file=any(e is not None and not e.directory for e in (was, mine, theirs)),
+            source="conflict" if root == path else source,
+            is_file=root == path or any(_is_file(e) for e in (was, mine, theirs)),
+            under=root if root not in (None, path) else None,
         )
     return merged
 
@@ -154,7 +208,7 @@ async def _sources(
     session: AsyncSession, principal: Principal, fork_task_id: UUID, *, lock: bool
 ) -> tuple[Task, Task, Task]:
     """The fork, its origin version and the newer one, read by the task pages' rule;
-    for a write, *lock* locks both identities, then the rows, as fork_for_user does."""
+    a write takes fork_for_user's lock order: identities, rows, benchmark grants."""
     fork = await session.scalar(
         sa.select(Task).where(Task.task_id == fork_task_id, visible_to(principal))
     )
@@ -207,7 +261,10 @@ async def _sources(
         raise ForkUpdateRefused(
             f"{fork.qualified_name} is current with its origin; nothing to update"
         )
-    # Copying the newer version into an owned copy needs the access forking it needs.
+    # Copying the newer version into an owned copy needs the access forking would need,
+    # checked under the benchmark grant locks that fork_for_user takes for its check.
+    if lock:
+        await lock_task_benchmark_grants(session, target, principal)
     if not await session.scalar(
         sa.select(
             sa.exists().where(Task.task_id == target.task_id, runnable_to(principal))
@@ -317,7 +374,7 @@ async def _require_saved_draft(
     if draft is None:
         return None
     revision = await session.get(DraftRevision, draft.current_revision_id)
-    if revision is None or revision.harbor_digest != fork.digest:
+    if revision is None or revision.manifest_digest != fork.archive_digest:
         raise ForkUpdateRefused(
             "your draft of this fork has unsaved edits: "
             "save or discard your draft first"
@@ -358,7 +415,11 @@ async def _prepare(
     chosen: dict[str, LayerEntry] = {}
     owned = rename = False
     for path, merge in plan.paths.items():
-        mine = merge.source in (None, "fork") or path in keep
+        mine = (
+            merge.under in keep
+            if merge.under is not None
+            else merge.source in (None, "fork") or path in keep
+        )
         # Review (2026-11-15): only a file counts as the owner's edit, since the task
         # digest Harbor records hashes files alone (collect_hashed_files), so a
         # directory with no file under it changes no task.
@@ -439,12 +500,15 @@ async def apply_update(
             f"{to_version}; review the update again"
         )
     plan = await _merge(storage, fork, base, target)
-    if stray := sorted(set(keep_fork) - plan.conflicts):
-        raise ForkUpdateInvalid(
-            "only a file both sides changed can keep your copy: " + ", ".join(stray)
-        )
+    conflicts, kept = plan.conflicts, set[str]()
+    for path in keep_fork:
+        if path not in conflicts:
+            raise ForkUpdateInvalid(
+                f"only a file both sides changed can keep your copy: {path}"
+            )
+        kept.add(path)
     draft = await _require_saved_draft(session, fork, lock=True)
-    prepared, owned = await _prepare(storage, plan, set(keep_fork))
+    prepared, owned = await _prepare(storage, plan, kept)
     held = await session.scalar(
         sa.select(Task.version).where(Task.digest == prepared.digest)
     )

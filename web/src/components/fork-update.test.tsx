@@ -123,6 +123,28 @@ it("shows the server's refusal and stays on the fork", async () => {
   expect(push).not.toHaveBeenCalled();
 });
 
+it("rereads the benchmark rows after a refusal, as a saved update does", async () => {
+  vi.spyOn(forkApi, "fetchForkUpdatePlan").mockResolvedValue(PLAN);
+  vi.spyOn(forkApi, "updateFork").mockRejectedValue(
+    new Error("the origin's newest accepted version is now 3, not 2; review the update again"),
+  );
+  const client = new QueryClient();
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+  render(
+    <QueryClientProvider client={client}>
+      <ForkUpdateButton taskId={FORK} origin={BEHIND} />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Update to v2" }));
+  const dialog = screen.getByRole("dialog", { name: "Update fork" });
+  await within(dialog).findByText("Update from origin v1 to v2");
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "Update to v2" }));
+
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent("review the update again");
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ["custom-benchmarks", expect.any(String)] });
+});
+
 it("rereads the update after a refusal, keeping only the copies it still offers", async () => {
   const newer: ForkUpdatePlan = {
     fromVersion: 1,

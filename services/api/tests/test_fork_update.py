@@ -6,6 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 from uuid import UUID
 
+import pytest
 import sqlalchemy as sa
 from taxonomy_support import label_task, task_labels
 from test_fork_origin import ADMIN, FORKER, NEW_BENCHMARK, OWNER, _fork_into_benchmark
@@ -25,6 +26,7 @@ from ge_api.db.tables import (
 from ge_api.services.authoring import manifest_entries_at
 from ge_api.services.bundles import ingest_bundle
 from ge_api.testing import SHARED_TASK_BUNDLE_DIR, as_user, write_bundle
+from ge_core.harbor.authoring_schema import task_authoring_schema
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -45,6 +47,7 @@ async def _origin(
     the corpus bundle."""
     write_bundle(root, name="acme/widget")
     for path, content in (files or {}).items():
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
         (root / path).write_text(content)
     task = (
         await ingest_bundle(
@@ -385,6 +388,136 @@ async def test_a_file_both_changed_takes_the_origins_copy_unless_the_owner_keeps
     fork_files = await _files(session, bundle_storage, second)
     assert kept_files["instruction.md"] == fork_files["instruction.md"]
     assert kept_files["tests/test.sh"] == origin_files["tests/test.sh"]
+
+
+# Code review (#1968): each path merged on its own, so a file one side put where the
+# other has a folder picked both, a manifest nothing can encode, and every choice 409ed.
+@pytest.mark.parametrize("keep", [False, True])
+async def test_a_folder_the_origin_made_a_file_is_one_conflict_over_its_subtree(
+    session, client, users, bundle_storage, tmp_path: Path, keep: bool
+) -> None:
+    """The fork adds a file in a folder the origin turned into a file: one conflict,
+    whose kept side wins the whole folder."""
+    origin = await _origin(
+        session, bundle_storage, tmp_path / "v1", {"tests/data/a.txt": "a\n"}
+    )
+    fork_id, _ = await _fork_into_benchmark(client, origin)
+    fork_id = await _save(
+        client, await _edit(client, fork_id, "tests/data/notes.txt", "mine\n")
+    )
+    newer = await _origin(
+        session,
+        bundle_storage,
+        tmp_path / "v2",
+        {"tests/data": "a file now\n", "solution/notes.md": "newer\n"},
+    )
+    plan = await client.get(_path(fork_id), headers=as_user(FORKER))
+    assert plan.status_code == 200, plan.text
+    assert [
+        file for file in plan.json()["files"] if file["path"].startswith("tests/")
+    ] == [{"path": "tests/data", "source": "conflict"}]
+
+    applied = await _update(client, fork_id, keep_fork=["tests/data"] if keep else [])
+    assert applied.status_code == 201, applied.text
+    files = await _files(session, bundle_storage, applied.json()["task_id"])
+    held = sorted(path for path in files if path.startswith("tests/data"))
+    if keep:
+        assert held == ["tests/data/a.txt", "tests/data/notes.txt"]
+    else:
+        origin_files = await _files(session, bundle_storage, newer.task_id)
+        assert held == ["tests/data"]
+        assert files["tests/data"] == origin_files["tests/data"]
+
+
+@pytest.mark.parametrize("keep", [False, True])
+async def test_a_file_the_fork_added_where_the_origin_added_a_folder_is_one_conflict(
+    session, client, users, bundle_storage, tmp_path: Path, keep: bool
+) -> None:
+    """The fork adds a file where the origin adds a folder of files: one conflict; the
+    side the owner picks wins, with none of the other side's files under it."""
+    origin = await _origin(session, bundle_storage, tmp_path / "v1")
+    fork_id, _ = await _fork_into_benchmark(client, origin)
+    fork_id = await _save(
+        client, await _edit(client, fork_id, "tests/assets", "mine\n")
+    )
+    await _origin(
+        session,
+        bundle_storage,
+        tmp_path / "v2",
+        {"tests/assets/data.json": "{}\n", "solution/notes.md": "newer\n"},
+    )
+    plan = await client.get(_path(fork_id), headers=as_user(FORKER))
+    assert plan.status_code == 200, plan.text
+    assert [
+        file for file in plan.json()["files"] if file["path"].startswith("tests/")
+    ] == [{"path": "tests/assets", "source": "conflict"}]
+
+    applied = await _update(client, fork_id, keep_fork=["tests/assets"] if keep else [])
+    assert applied.status_code == 201, applied.text
+    files = await _files(session, bundle_storage, applied.json()["task_id"])
+    held = sorted(path for path in files if path.startswith("tests/assets"))
+    assert held == (["tests/assets"] if keep else ["tests/assets/data.json"])
+
+
+# Code review (#1968): every unknown kept path was collected, sorted and joined into the
+# refusal; each is now checked against the conflicts, which the manifest bounds.
+async def test_a_kept_path_that_is_no_conflict_is_refused_by_that_path_alone(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """The refusal names the first kept path the update offers no choice for."""
+    fork_id, _, _, _ = await _behind(session, client, bundle_storage, tmp_path)
+    refused = await _update(client, fork_id, keep_fork=["zzz.md", "aaa.md"])
+    assert refused.status_code == 422, refused.text
+    detail = refused.json()["detail"]
+    assert detail.endswith("zzz.md"), detail
+    assert "aaa.md" not in detail, detail
+    assert await _line_versions(session, fork_id) == 1
+
+
+# Code review (#1968): Harbor's digest hashes paths and bytes, not modes, so a draft
+# whose only edit was a mode passed as clean and the update replaced that revision.
+async def test_a_draft_that_changed_only_a_files_mode_holds_the_update(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A mode change is an unsaved edit: the update refuses and the draft keeps it."""
+    fork_id, _, _, _ = await _behind(session, client, bundle_storage, tmp_path)
+    opened = await client.post(f"/tasks/{fork_id}/drafts", headers=as_user(FORKER))
+    assert opened.status_code == 200, opened.text
+    draft = opened.json()
+    compiled = await client.post(
+        f"/drafts/{draft['draft_id']}/compile",
+        headers=as_user(FORKER),
+        json={
+            "expected_revision_id": draft["current"]["revision_id"],
+            "schema_digest": task_authoring_schema()["schema_digest"],
+            "file_mutations": [
+                {
+                    "op": "write_text",
+                    "path": "instruction.md",
+                    "content": (SHARED_TASK_BUNDLE_DIR / "instruction.md").read_text(),
+                    "mode": "0755",
+                }
+            ],
+        },
+    )
+    assert compiled.status_code == 200, compiled.text
+    current = compiled.json()["draft"]["current"]
+    fork = await session.get(Task, UUID(fork_id))
+    assert fork is not None and current["harbor_digest"] == fork.digest
+
+    preview = await client.get(_path(fork_id), headers=as_user(FORKER))
+    held = await _update(client, fork_id)
+    for response in (preview, held):
+        assert response.status_code == 409, response.text
+        assert "save or discard your draft first" in response.json()["detail"]
+    assert await _line_versions(session, fork_id) == 1
+    modes = {
+        entry.path: entry.mode
+        for entry in await manifest_entries_at(
+            bundle_storage, current["manifest_digest"]
+        )
+    }
+    assert modes["instruction.md"] == 0o755
 
 
 async def test_an_unsaved_draft_holds_the_update_until_it_is_saved(

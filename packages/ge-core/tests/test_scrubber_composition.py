@@ -1,6 +1,7 @@
 """Public scrubber composition preserves the canonical union's credential policy."""
 
 import json
+import time
 import tracemalloc
 
 import pytest
@@ -166,6 +167,20 @@ def test_a_long_key_with_a_repeated_prefix_is_located_in_linear_time() -> None:
     assert grows_linearly(locate, 32 * 1024)
 
 
+def test_a_stall_does_not_decide_whether_work_grows_linearly() -> None:
+    """Linear work whose larger runs are each held up, as a loaded machine holds a
+    process, still reads as linear, and quadratic work still does not."""
+
+    def held_up(size: int) -> None:
+        """Linear work, with every run at the larger size paused for 50 ms."""
+        sum(range(size))
+        if size > 200_000:
+            time.sleep(0.05)
+
+    assert grows_linearly(held_up, 200_000)
+    assert not grows_linearly(lambda n: [0 for _ in range(n) for _ in range(n)], 300)
+
+
 def test_the_split_table_takes_four_bytes_a_character() -> None:
     """Locating a split in a window that repeats a key's opening holds no more than a
     packed table: under five bytes for each character compared."""
@@ -221,24 +236,33 @@ def test_a_value_nested_past_the_stack_is_no_registered_credential() -> None:
     assert Scrubber([credential]).scrub_composite(nested) is None
 
 
-def test_plain_text_builds_no_encoded_form_it_cannot_hold(monkeypatch) -> None:
-    """A megabyte with no backslash builds no megabyte-long encoding of a JSON key."""
-    limits = []
+@pytest.mark.parametrize(
+    ("run", "depth"), [(0, 0), (1, 1), (2, 2), (3, 2), (64, 7), (127, 7), (4096, 13)]
+)
+def test_text_builds_no_form_encoded_deeper_than_its_backslashes(
+    monkeypatch, run, depth
+) -> None:
+    """A megabyte builds a JSON key's forms only as deep as its longest backslash run
+    allows, one deeper in a `Scrubber`: a cut may leave a form's first backslashes."""
+    depths = []
     build = scrubber._encoded_secret_forms
 
-    def recorded(secret: str, *, max_length: int) -> tuple[str, ...]:
-        """Note the longest form asked for, then build as usual."""
-        limits.append(max_length)
-        return build(secret, max_length=max_length)
+    def recorded(
+        secret: str, *, max_length: int, max_depth: int | None = None
+    ) -> tuple[str, ...]:
+        """Note the deepest form asked for, then build as usual."""
+        depths.append(max_depth)
+        return build(secret, max_length=max_length, max_depth=max_depth)
 
     monkeypatch.setattr(scrubber, "_encoded_secret_forms", recorded)
     credential = json.dumps({"access_token": BLOB_TOKENS[2]}, indent=2)
-    text = "ordinary tool output 0123456789\n" * 32768
+    text = "\\" * run + "ordinary tool output 0123456789\n" * 32768
 
     assert Scrubber([credential])(text) == text
     assert scrub(text, [credential]) == text
     assert Scrubber([credential]).straddle(text, len(text)) is None
-    assert limits == [4 * len(credential)] * 3
+    assert Scrubber([credential]).cut_head(text) == 0
+    assert depths == [depth + 1, depth, depth + 1, depth + 1]
 
 
 #: Keys whose every character is escaped by some JSON encoding.
@@ -265,11 +289,100 @@ def test_a_form_the_window_cuts_short_is_held_back_whatever_its_depth(secret) ->
 
 
 @pytest.mark.parametrize("secret", ESCAPED_KEYS)
-def test_every_encoded_form_fits_the_length_its_backslashes_allow(secret) -> None:
-    """The length a scrub builds forms to drops none a text could hold."""
+def test_a_cut_at_any_character_of_a_form_is_seen_with_nothing_cached(secret) -> None:
+    """A window as long as an encoded form that ends or opens at any character of it is
+    cut before it, or loses its end, by a `Scrubber` that built forms for no other."""
+    for form in scrubber._encoded_secret_forms(secret, max_length=160):
+        pad = "~" * len(form)
+        for cut in range(1, len(form)):
+            head, tail = pad + form[:cut], form[cut:] + pad
+            assert Scrubber([secret]).straddle(head, len(head)) == len(pad), (form, cut)
+            assert Scrubber([secret]).cut_head(tail) == len(form) - cut, (form, cut)
+
+
+@pytest.mark.parametrize("secret", ESCAPED_KEYS)
+def test_no_form_is_built_past_the_depth_asked_for(secret) -> None:
+    """Each extra encoding depth adds forms, so a build stopped at one depth returns
+    none of the forms only a deeper build has."""
+    every = set(scrubber._encoded_secret_forms(secret, max_length=1 << 12))
+    for depth in range(4):
+        built, deeper = (
+            set(scrubber._encoded_secret_forms(secret, max_length=1 << 12, max_depth=d))
+            for d in (depth, depth + 1)
+        )
+        assert built < deeper <= every, depth
+
+
+def test_a_scrubber_used_on_plain_text_masks_a_deeper_form_in_a_shorter_one() -> None:
+    """A `Scrubber` whose forms were built for a long plain text builds the deeper ones
+    a later, shorter text needs, and masks a key JSON-encoded three times in it."""
+    secret = ESCAPED_KEYS[1]
+    run = Scrubber([secret])
+    plain = "ordinary tool output 0123456789\n" * 64
+    encoded = json.dumps(json.dumps(json.dumps(secret)))
+    assert len(encoded) < len(plain) and run(plain) == plain
+
+    masked = run(encoded)
+
+    assert "opaque" not in masked
+    assert json.loads(json.loads(json.loads(masked))).startswith("[redacted:")
+
+
+def test_a_long_text_and_a_deep_one_build_no_form_for_both_at_once(monkeypatch) -> None:
+    """One `Scrubber` given a long plain text, then a short one with a long backslash
+    run, builds each text's own forms and none both that long and that deep."""
+    built = []
+    build = scrubber._encoded_secret_forms
+
+    def recorded(
+        secret: str, *, max_length: int, max_depth: int | None = None
+    ) -> tuple[str, ...]:
+        """Note the length and depth asked for, then build as usual."""
+        built.append((max_length, max_depth))
+        return build(secret, max_length=max_length, max_depth=max_depth)
+
+    monkeypatch.setattr(scrubber, "_encoded_secret_forms", recorded)
+    credential = json.dumps({"access_token": BLOB_TOKENS[2]}, indent=2)
+    long_plain = "ordinary tool output 0123456789\n" * 2048
+    short_deep = "\\" * 64
+    run = Scrubber([credential])
+
+    assert run(long_plain) == long_plain and run(short_deep) == short_deep
+    assert run(long_plain) == long_plain and run(short_deep) == short_deep
+    assert built == [(len(long_plain), 1), (len(short_deep), 8)]
+    assert set(run._forms[credential]) == set(
+        build(credential, max_length=1 << 16, max_depth=1)
+    )
+
+
+def test_a_scrub_with_no_credential_reads_no_backslash_run(monkeypatch) -> None:
+    """With no key to match, no scrub or boundary check reads the text's backslashes."""
+
+    def probed(text: str) -> int:
+        """Fail the test: nothing here has a form for the run to bound."""
+        raise AssertionError("the text was probed")
+
+    monkeypatch.setattr(scrubber, "_holdable_depth", probed)
+    text = "a\\\\b ordinary text"
+    assert not scrubber.has_credential_shape("x")
+    assert Scrubber([])(text) == text
+    assert Scrubber([]).straddle(text, len(text)) is None
+    assert Scrubber([]).cut_head(text) == 0
+    assert scrub(text, []) == text
+    assert scrub(text, ["x"]) == text
+
+
+@pytest.mark.parametrize("secret", ESCAPED_KEYS)
+def test_every_encoded_form_is_within_the_depth_its_backslashes_allow(secret) -> None:
+    """The depth a scrub builds forms to drops none a text could hold."""
     forms = scrubber._encoded_secret_forms(secret, max_length=1 << 16)
     assert len(forms) > 8
     for form in forms:
-        assert len(form) <= scrubber._holdable_form_length(secret, form)
-        masked = Scrubber([secret])(f"x {form} y")
-        assert masked.startswith("x [redacted:") and masked.endswith("] y")
+        assert form in scrubber._encoded_secret_forms(
+            secret, max_length=len(form), max_depth=scrubber._holdable_depth(form)
+        )
+        for masked in (
+            Scrubber([secret])(f"x {form} y"),
+            scrub(f"x {form} y", [secret]),
+        ):
+            assert masked.startswith("x [redacted:") and masked.endswith("] y")
