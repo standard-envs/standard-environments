@@ -26,3 +26,10 @@
   status: pass
   method: "Re-read the 2026-11-14 TMPRL1101 paragraph against services/worker/tests/test_job_workflow_continue_as_new.py after the tests moved there; other sections not re-read."
   details: "The paragraph now names the module the continue-as-new tests live in."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/perf-job-workflow-continue-as-new"
+  at: "2026-11-15T02:28:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 2026-11-14 TMPRL1101 paragraph against test_job_workflow_continue_as_new.py after the wake test began measuring every run in the chain; other sections not re-read."
+  details: "The paragraph says 40 wakes leave no run in the chain longer than one wake does."

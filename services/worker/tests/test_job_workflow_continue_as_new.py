@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -32,8 +33,8 @@ def _held(row: FakeRow) -> asyncio.Event:
     return marked
 
 
-async def _last_run_length_after(wakes: int) -> int:
-    """Events in the run that finishes a row woken *wakes* times while queued."""
+async def _longest_run_after(wakes: int) -> int:
+    """Events in the longest run of a row woken *wakes* times while queued."""
     row = FakeRow(Phase.ADMIT)
     marked = _held(row)
     async with await WorkflowEnvironment.start_time_skipping() as env:
@@ -55,16 +56,16 @@ async def _last_run_length_after(wakes: int) -> int:
             row.phase = Phase.CANCEL
             await handle.signal("wake")
             assert await handle.result() == "done"
-            last = await handle.fetch_history()
+        histories = await _chain(env.client, handle.id)
     assert row.calls.count("mark_waiting") == wakes + 1
-    return len(last.events)
+    return max(len(json.loads(text)["events"]) for text in histories)
 
 
-async def test_forty_wakes_in_admit_leave_the_open_run_no_longer_than_one() -> None:
+async def test_forty_wakes_in_admit_leave_no_run_longer_than_one_wake_does() -> None:
     """2026-11-14: a queued job carried 1,053 events after 36 wakes, and every worker
     start replayed them all; a run now holds one wait, so a replay covers one wait."""
-    one = await _last_run_length_after(1)
-    forty = await _last_run_length_after(40)
+    one = await _longest_run_after(1)
+    forty = await _longest_run_after(40)
     assert forty == one
 
 
