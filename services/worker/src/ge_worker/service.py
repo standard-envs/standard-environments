@@ -2739,6 +2739,9 @@ class JobService:
                 store.runner_policy_selector().in_(requests),
                 JobSubmission.wait_reason.in_(store.ADMISSIBLE_WAIT_REASONS),
                 # A held row keeps its proof: its release wakes the next pass.
+                # Review finding shown invalid: resume and fire wake it, an end cancels
+                # the rows, and any other release meets the reconcile's dispatcher-wake
+                # row; the claim's own EXISTS checks already run on every pass.
                 ~store.held_from_admission(),
                 sa.or_(JobSubmission.runner_image_workflow_id.is_(None), ~current),
             )

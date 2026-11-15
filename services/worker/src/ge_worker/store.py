@@ -85,8 +85,8 @@ def _held_by_a_paused_group() -> sa.Exists:
 
 
 def held_from_admission() -> sa.ColumnElement[bool]:
-    """Whether a claim must leave a row for now: a filling campaign's pledge, or a
-    paused group's job; a resume or a fire wakes the dispatcher."""
+    """A filling campaign's pledge or a paused group's job: no claim takes it and no
+    runner-identity change re-prepares it until the release's dispatcher pass."""
     return sa.or_(_pledged_to_a_filling_campaign(), _held_by_a_paused_group())
 
 
