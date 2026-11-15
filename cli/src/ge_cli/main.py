@@ -625,7 +625,7 @@ def push(
     except _push.PushRefused as exc:
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=2) from exc
-    refused = 0
+    refused = uploaded = 0
     with _push.client() as http:
         try:
             user = _push.whoami(login, http)
@@ -643,11 +643,14 @@ def push(
                     allow=allow,
                     user=user,
                 )
+                uploaded += 1
             except (_push.PushRefused, httpx.HTTPError, ValueError, OSError) as exc:
                 refused += 1
+                if isinstance(exc, _Uploaded):
+                    uploaded += 1
                 typer.secho(f"  refused: {exc}", fg=typer.colors.RED, err=True)
-        # Nothing to refresh when every task was refused.
-        if full_name is not None and refused < len(tasks):
+        # Nothing to refresh until a task has uploaded.
+        if full_name is not None and uploaded:
             _say_connected(login, http, full_name)
     if refused:
         typer.secho(f"{refused} of {len(tasks)} refused", fg=typer.colors.RED, err=True)
@@ -698,6 +701,10 @@ class _Judge:
     model: str | None
     effort: str | None
     env_file: Path | None
+
+
+class _Uploaded(_push.PushRefused):
+    """A refusal after the task reached the platform, so it still counts as uploaded."""
 
 
 def _push_one(
@@ -777,11 +784,14 @@ def _push_one(
     if evidence is not None:
         if task.get("archive_digest") != body.get("archive_digest"):
             # Same content digest, other stored bytes (modes): not what the gate ran.
-            raise _push.PushRefused(
+            raise _Uploaded(
                 "the stored archive differs from this upload (file modes?); "
                 "not trusting a version the local gate did not run"
             )
-        receipt = _push.trust(login, http, task["task_id"], evidence)
+        try:
+            receipt = _push.trust(login, http, task["task_id"], evidence)
+        except (_push.PushRefused, httpx.HTTPError) as exc:
+            raise _Uploaded(str(exc)) from exc
         typer.echo(f"  trusted {receipt['digest']} at {receipt['trusted_at']}")
 
 
