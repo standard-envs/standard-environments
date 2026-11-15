@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 from unittest.mock import MagicMock
 from uuid import uuid4
 
@@ -10,6 +12,7 @@ import pytest
 from ge_api.db.tables import JobGatewayRoute, JobSubmission
 from ge_api.routers.judges import OWNERS_JUDGE_REASON
 from ge_api.services import round_completion
+from ge_api.services.docs_seed import load_seed_guides
 from ge_api.services.platform_spend import PLATFORM_SPEND_REFUSAL
 from ge_api.services.plugin_runs import NO_OWN_CREDENTIAL
 
@@ -23,6 +26,16 @@ def test_a_refusal_says_whose_keys_they_are(text: str) -> None:
     """Each refusal names the owner's keys and never the platform."""
     assert "owner's" in text
     assert "platform" not in text.lower()
+
+
+def test_no_guide_calls_the_owners_keys_platform_keys() -> None:
+    """No checked-in guide says "platform key" or "platform funding"."""
+    named = [
+        guide["slug"]
+        for guide in load_seed_guides()
+        if re.search(r"platform (keys?|funding)", json.dumps(guide), re.IGNORECASE)
+    ]
+    assert named == []
 
 
 def _gateway_job(model: str, alias: str | None = None) -> JobSubmission:
