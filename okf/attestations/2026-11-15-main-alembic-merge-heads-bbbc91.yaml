@@ -1,0 +1,49 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/main-alembic-merge-heads"
+  at: "2026-11-15T19:48:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read the startup schema check and HEAD-marker passage against schema_revision.py (alembic_head raises on MultipleHeads), migrations/HEAD, test_schema_revision.py::test_the_head_file_names_the_scripts_head and the SHARED_GUARD_INPUTS row in scripts/run_touched_tests.py."
+  details: "Added that a new or changed revision now selects test_schema_revision.py, and the #1896/#1907 two-head incident (run 43753669719) joined by merge revision 5de587441ffc."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/main-alembic-merge-heads"
+  at: "2026-11-15T19:48:55Z"
+  kind: reread
+  status: pass
+  method: "Re-read the SHARED_GUARD_INPUTS and OWNED_TREES passage against scripts/run_touched_tests.py (the new test_schema_revision.py row, the test_migrations_report.py row, OWNED_TREES services/api/migrations/ -> test_migrations.py) and cli/tests/test_prepush_scope.py."
+  details: "Added that a revision under migrations/versions/ also selects test_schema_revision.py, and that before it ran only test_migrations_report.py and test_migrations.py, neither of which reads migrations/HEAD."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/main-alembic-merge-heads"
+  at: "2026-11-15T19:48:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each body for migrations/HEAD, alembic head, SHARED_GUARD_INPUTS and schema_revision: the only hits are earlier attestation records, plus task-qa.md listing schema_revision.py as a source. No passage reads the HEAD-marker text this PR appended; the bodies were not re-read otherwise."
+  details: "run-submission.md gained one paragraph on the pre-push HEAD-file check and the 2026-11-15 merge revision; nothing these notes cite changed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/main-alembic-merge-heads"
+  at: "2026-11-15T19:48:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each body for migrations/HEAD, alembic head, SHARED_GUARD_INPUTS and schema_revision: the only hits are earlier attestation records, plus task-qa.md listing schema_revision.py as a source. No passage reads the HEAD-marker text this PR appended; the bodies were not re-read otherwise."
+  details: "run-submission.md gained one paragraph on the pre-push HEAD-file check and the 2026-11-15 merge revision; nothing these notes cite changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/main-alembic-merge-heads"
+  at: "2026-11-15T19:48:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each body for migrations/HEAD, alembic head, SHARED_GUARD_INPUTS and schema_revision: the only hits are earlier attestation records, plus task-qa.md listing schema_revision.py as a source. No passage reads the HEAD-marker text this PR appended; the bodies were not re-read otherwise."
+  details: "run-submission.md gained one paragraph on the pre-push HEAD-file check and the 2026-11-15 merge revision; nothing these notes cite changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/main-alembic-merge-heads"
+  at: "2026-11-15T19:48:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each body for migrations/HEAD, alembic head, SHARED_GUARD_INPUTS and schema_revision: the only hits are earlier attestation records, plus task-qa.md listing schema_revision.py as a source. No passage reads the HEAD-marker text this PR appended; the bodies were not re-read otherwise."
+  details: "run-submission.md gained one paragraph on the pre-push HEAD-file check and the 2026-11-15 merge revision; nothing these notes cite changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/main-alembic-merge-heads"
+  at: "2026-11-15T19:48:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each body for migrations/HEAD, alembic head, SHARED_GUARD_INPUTS and schema_revision: the only hits are earlier attestation records, plus task-qa.md listing schema_revision.py as a source. No passage reads the HEAD-marker text this PR appended; the bodies were not re-read otherwise."
+  details: "run-submission.md gained one paragraph on the pre-push HEAD-file check and the 2026-11-15 merge revision; nothing these notes cite changed."
