@@ -1,0 +1,169 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T14:49:43Z"
+  kind: reread
+  status: pass
+  method: "Read the public Analysis paragraph against barOption, drawBar and the section markup in landing/src/lib/public-benchmark/analysis.ts and the bar tests in landing/tests/public-analysis.test.mjs. The rest of the note was not re-read."
+  details: "Public Analysis section: the scores chart's bars are upright, best first from the left, mean above each bar and model, harness and reasoning slanted beneath, scrolling sideways inside a narrow tile."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T14:49:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only through a dependency on changed landing files or on custom-benchmarks.md. Searched each for barOption, analysis.ts, the public Analysis section, vertical and horizontal bars; none describes the public scores chart's layout. Not read in full."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T14:49:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only through a dependency on changed landing files or on custom-benchmarks.md. Searched each for barOption, analysis.ts, the public Analysis section, vertical and horizontal bars; none describes the public scores chart's layout. Not read in full."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T14:49:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only through a dependency on changed landing files or on custom-benchmarks.md. Searched each for barOption, analysis.ts, the public Analysis section, vertical and horizontal bars; none describes the public scores chart's layout. Not read in full."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T17:17:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read the public Analysis paragraph after the rebase onto main, against barOption, barFill, fill, rowSlots, drawBar and the section markup in landing/src/lib/public-benchmark/analysis.ts and the bar tests in landing/tests/public-analysis.test.mjs. The rest of the note was not re-read."
+  details: "Public Analysis section: upright bars best first from the left, mean above each and model, harness and reasoning slanted beneath; each row keeps its own colour, slotted by its sorted model, harness and reasoning; a narrow tile scrolls the bars sideways. Main's removal of the unlabelled-tasks line is kept."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T19:40:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the pie sentences of the public Analysis paragraph against pieOption, solid and domainRows in landing/src/lib/public-benchmark/analysis.ts and the ring test in landing/tests/public-analysis.test.mjs. The rest of the note was not re-read."
+  details: "Public Analysis ring: each slice takes its own solid colour (sector hues, then second steps in STEP_ORDER), with no stripe."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T19:47:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the public Analysis paragraph's colour sentences against solid, barFill, rowSlots and scores in landing/src/lib/public-benchmark/analysis.ts and the bar and ring colour tests in landing/tests/public-analysis.test.mjs. The rest of the note was not re-read."
+  details: "Public Analysis charts: sixteen solid colours, then they start over, with no stripe on the ring or the bars; rows with the same model, harness and reasoning take neighbouring slots."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T20:30:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the public Analysis paragraph for the merged tile against mountAnalysis, render, domainRows, pieOption, barOption, sizeBar and drawBar in landing/src/lib/public-benchmark/analysis.ts and the tile, chip, ring, screen-reader-table and bar-size tests in landing/tests/public-analysis.test.mjs. The rest of the note was not re-read."
+  details: "Merged tile: all-pair chips as the only control, ring with share labels and hover card and no click, hidden domain and scores tables, upright names, 48px bars with a 15px gap."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T20:30:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only through a dependency on changed landing files or on custom-benchmarks.md. Searched each for analysis.ts, public-benchmark, Tasks by domain, domain table, public Analysis and pie; only analyze-board's app pie bullet matched, which describes the app's card, not the public tile. Not read in full."
+  details: "Merged public Analysis tile"
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T20:30:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only through a dependency on changed landing files or on custom-benchmarks.md. Searched each for analysis.ts, public-benchmark, Tasks by domain, domain table, public Analysis and pie; only analyze-board's app pie bullet matched, which describes the app's card, not the public tile. Not read in full."
+  details: "Merged public Analysis tile"
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T20:30:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only through a dependency on changed landing files or on custom-benchmarks.md. Searched each for analysis.ts, public-benchmark, Tasks by domain, domain table, public Analysis and pie; only analyze-board's app pie bullet matched, which describes the app's card, not the public tile. Not read in full."
+  details: "Merged public Analysis tile"
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T20:53:53Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Read the public Analysis paragraph against analysisLayout, the per-slice share ink and the empty states in landing/src/lib/public-benchmark/analysis.ts, in the commit that adds analysisLayout."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T20:53:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: dependency check"
+  details: "Named only because landing files changed. Searched it for landing, Analysis and ECharts: no text describes the tile's layout. Not read in full."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T20:53:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: dependency check"
+  details: "Named only through custom-benchmarks.md. Searched it for the public Benchmarks page, analysisLayout and the landing ring: it covers the app's board, not the landing tile. Not read in full."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T20:53:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: dependency check"
+  details: "Named only through custom-benchmarks.md. Searched it for the public Benchmarks page, analysisLayout and the landing ring: it covers the app's board, not the landing tile. Not read in full."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T21:30:06Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Read the public Analysis paragraph's new height and ink sentences against analysisLayout (height, plot, ringTop), namesHeight and the per-slice ink in landing/src/lib/public-benchmark/analysis.ts, in the commit that makes the bars column as tall as the ring."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T21:30:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: dependency check"
+  details: "Named only because landing files changed. Searched it for landing Analysis, analysisLayout and public-benchmark: no text describes the tile. Not read in full."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T21:30:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: dependency check"
+  details: "Named only through custom-benchmarks.md. Searched it for landing Analysis, analysisLayout and public-benchmark: no text describes the landing tile. Not read in full."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T21:30:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: dependency check"
+  details: "Named only through custom-benchmarks.md. Searched it for landing Analysis, analysisLayout and public-benchmark: no text describes the landing tile. Not read in full."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T21:42:54Z"
+  kind: reread
+  status: pass
+  method: "read the public Analysis paragraph against landing/src/lib/public-benchmark/analysis.ts"
+  details: "Read the ring sentence against render(): each chip's focus handler opens its domain's card via showTip only when the chip matches :focus-visible, and blur closes it; the paragraph now names the keyboard path. Rest of the paragraph unchanged in this edit."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T22:06:36Z"
+  kind: reread
+  status: pass
+  method: "read the public Analysis paragraph against landing/src/lib/public-benchmark/analysis.ts"
+  details: "Read the ring sentence against the chip focus handler in render(): on a :focus-visible focus it scrolls pieFrame into view with block nearest when the ring's rect leaves the viewport, then dispatches showTip; the note now says so. Rest of the paragraph unchanged in this edit."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T22:28:43Z"
+  kind: reread
+  status: pass
+  method: "Read the public Analysis sizing and bars paragraphs against analysisLayout, longestName and barOption in landing/src/lib/public-benchmark/analysis.ts and the layout tests in landing/tests/public-analysis.test.mjs. The rest of the note was not re-read."
+  details: "Public Analysis section: the bar names lean 20 degrees off upright (NAME_LEAN); the bars block keeps the lean on its left out of the ring's room, never a slot, and the names band is cos(20\u00b0) of the longest name."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T22:30:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only through a dependency on changed landing files or on custom-benchmarks.md. Searched for analysisLayout, barOption, NAME_LEAN, lean, rotate, public Analysis and public-benchmark/analysis; none describes the public bars' name labels or the row's sizing. Not read in full."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T22:30:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only through a dependency on changed landing files or on custom-benchmarks.md. Searched for analysisLayout, barOption, NAME_LEAN, lean, rotate, public Analysis and public-benchmark/analysis; none describes the public bars' name labels or the row's sizing. Not read in full."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-landing-analysis-vertical-bars"
+  at: "2026-11-14T22:30:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only through a dependency on changed landing files or on custom-benchmarks.md. Searched for analysisLayout, barOption, NAME_LEAN, lean, rotate, public Analysis and public-benchmark/analysis; none describes the public bars' name labels or the row's sizing. Not read in full."
