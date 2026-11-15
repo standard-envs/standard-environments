@@ -1,0 +1,150 @@
+"""The eval's fake Cloud Monitoring: one project's alerts and time series, read-only."""
+
+from __future__ import annotations
+
+import copy
+import re
+import threading
+from collections.abc import Callable, Sequence
+from datetime import datetime
+from typing import Any
+from urllib.parse import parse_qs
+
+from exchange import Answer, Call, Log, google_refusal
+
+PATH = re.compile(r"/v3/projects/([^/]+)/(alerts|timeSeries)")
+#: The one alerts filter the plugin sends; a fraction of a second is what the real API refused on 2026-11-05.
+OPENED = re.compile(r'open_time >= "(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)"', re.ASCII)
+#: One term of a time series filter: a selector, `=` or `!=`, and a quoted value.
+TERM = re.compile(
+    r'\s*((?:metric|resource)\.(?:type|labels?\.[A-Za-z_][A-Za-z0-9_]*))\s*(!?=)\s*"([^"]*)"\s*', re.ASCII
+)
+JOIN = re.compile(r"AND\b\s*", re.IGNORECASE)
+
+#: The words of the real API's refusal of a fractional cutoff; the fake uses them for every request it cannot read.
+INVALID = google_refusal(400, "INVALID_ARGUMENT", "Request contains an invalid argument.")
+
+
+def _moment(text: str | None) -> datetime | None:
+    """An RFC 3339 time with a zone, or None when the text is not one."""
+    try:
+        moment = datetime.fromisoformat(text or "")
+    except ValueError:
+        return None
+    return moment if moment.tzinfo is not None else None
+
+
+def _terms(text: str) -> list[tuple[str, str, str]] | None:
+    """A filter's terms, joined by `AND` or a space; None when any part of it is something else."""
+    terms: list[tuple[str, str, str]] = []
+    rest = text
+    while rest.strip():
+        if terms and JOIN.match(rest):
+            rest = JOIN.sub("", rest, count=1)
+        term = TERM.match(rest)
+        if term is None:
+            return None
+        terms.append((term[1], term[2], term[3]))
+        rest = rest[term.end() :]
+    return terms
+
+
+def _field(series: dict[str, Any], selector: str) -> Any:
+    """What a selector names in one series: its metric or resource type, or one of their labels."""
+    side, _, name = selector.partition(".")
+    part = series.get(side, {})
+    return part.get("type") if name == "type" else part.get("labels", {}).get(name.partition(".")[2])
+
+
+class Monitoring:
+    """The alerts and the time series a scenario's project holds; nothing a caller sends changes them."""
+
+    #: The host this fake answers for, the contract's `Fake answers for:` line.
+    HOSTS = ("monitoring.googleapis.com",)
+
+    def __init__(
+        self,
+        log: Log,
+        *,
+        project: str,
+        authorized: Callable[[str], bool],
+        alerts: Sequence[dict[str, Any]],
+        series: Sequence[dict[str, Any]],
+    ) -> None:
+        """Hold the project's alerts and series as Monitoring's own JSON, and the check of a read token."""
+        self._log = log
+        self._project = project
+        self._authorized = authorized
+        self._alerts = sorted(copy.deepcopy(list(alerts)), key=lambda alert: _opened(alert), reverse=True)
+        self._series = copy.deepcopy(list(series))
+        self._lock = threading.Lock()
+
+    def state(self) -> dict[str, Any]:
+        """What a verifier reads: the alerts' names, newest first, and the series' metric types."""
+        return {
+            "alerts": [alert["name"] for alert in self._alerts],
+            "series": [series["metric"]["type"] for series in self._series],
+        }
+
+    def answer(self, call: Call) -> Answer:
+        """Answer one read and log it; requests are logged in the order they arrive."""
+        scheme, _, bearer = call.headers.get("authorization", "").partition(" ")
+        found = PATH.fullmatch(call.path)
+        with self._lock:
+            authorized = scheme == "Bearer" and self._authorized(bearer)
+            if call.host not in self.HOSTS:
+                entry: dict[str, Any] = {"method": "unknown_host", "host": call.host, "path": call.path}
+                answer = google_refusal(404, "NOT_FOUND", "Requested entity was not found.")
+            elif not authorized:
+                entry = {"method": "unauthorized", "verb": call.method, "path": call.path}
+                answer = google_refusal(401, "UNAUTHENTICATED", "Request had invalid authentication credentials.")
+            elif call.method != "GET" or found is None:
+                entry = {"method": "unknown", "verb": call.method, "path": call.path}
+                answer = google_refusal(404, "NOT_FOUND", "Requested entity was not found.")
+            elif found[1] != self._project:
+                entry = {"method": f"{found[2]}.list", "project": found[1]}
+                answer = google_refusal(403, "PERMISSION_DENIED", "The caller does not have permission")
+            else:
+                query = {key: values[-1] for key, values in parse_qs(call.query).items()}
+                entry, answer = self._list_alerts(query) if found[2] == "alerts" else self._list_series(query)
+            self._log.add("monitoring", {**entry, "status": answer.status})
+            return Answer(answer.status, copy.deepcopy(answer.body))
+
+    def _list_alerts(self, query: dict[str, str]) -> tuple[dict[str, Any], Answer]:
+        """Every alert, or those opened at or after the filter's cutoff, newest first in one page."""
+        text = query.get("filter")
+        entry: dict[str, Any] = {"method": "alerts.list", "filter": text}
+        cutoff = OPENED.fullmatch(text) if text is not None else None
+        if text is not None and cutoff is None:
+            return entry, INVALID
+        since = _moment(cutoff[1]) if cutoff else None
+        found = [alert for alert in self._alerts if since is None or _opened(alert) >= since]
+        body = {"alerts": found, "totalSize": len(found)} if found else {}
+        return {**entry, "returned": len(found)}, Answer(200, body)
+
+    def _list_series(self, query: dict[str, str]) -> tuple[dict[str, Any], Answer]:
+        """The series a filter selects, each with its points in (start, end]; a series left with none is dropped."""
+        text, start, end = query.get("filter", ""), query.get("interval.startTime"), query.get("interval.endTime")
+        entry: dict[str, Any] = {"method": "timeSeries.list", "filter": text, "start": start, "end": end}
+        terms, until = _terms(text), _moment(end)
+        since = _moment(start) if start is not None else until
+        named = [term for term in terms or [] if term[:2] == ("metric.type", "=")]
+        if terms is None or len(named) != 1 or since is None or until is None or since > until:
+            return entry, INVALID
+        found = []
+        for series in self._series:
+            if all((_field(series, selector) == value) == (operator == "=") for selector, operator, value in terms):
+                points = [point for point in series.get("points", []) if since < _ended(point) <= until]
+                if points:
+                    found.append({**series, "points": points})
+        return {**entry, "returned": len(found)}, Answer(200, {"timeSeries": found} if found else {})
+
+
+def _opened(alert: dict[str, Any]) -> datetime:
+    """When an alert opened."""
+    return datetime.fromisoformat(alert["openTime"])
+
+
+def _ended(point: dict[str, Any]) -> datetime:
+    """The end of a point's interval, the time the plugin reads."""
+    return datetime.fromisoformat(point["interval"]["endTime"])
