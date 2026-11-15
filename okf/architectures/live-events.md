@@ -237,7 +237,8 @@ worker's `users` function and update trigger described below.
 A stored run group row (`okf/architectures/run-submission.md`) has its own asks, since what
 a group's numbers are built from is wider than what a page waits on: a cost, a reward or a
 regrade outside the group moves the row with no page notice. Each table in `ASK_TABLES`
-(migration `e7a2c4b8d15f`) appends to `run_group_summary_asks` in the writer's commit, and
+(migration `e7a2c4b8d15f`, plus `job_provider_phases` from `fcc1fa9bc54b`, which asks only
+for the `grader` phase a shipped run tree writes) appends to `run_group_summary_asks` in the writer's commit, and
 that insert sends `queue:run-group-summaries` to the worker's consumer. A page still
 re-reads on the job's commit, which comes before the pass, so the row's own write sends
 `run_group:<id>` and `user_runs:<submitter>` when its digest moves. A pass that changes
@@ -298,7 +299,8 @@ is connected an active row subscribes to `job_stage:` instead of `job:`, from be
 so the stream does not reopen when they land; a run the delivered rows leave out keeps `job:`, and a
 disconnected or absent replica puts every row back on `job:`. The subjects follow the REST row, not
 the overlay, so a replica showing a run finished keeps its subject until the finish read settles it. `external_ref` and `last_error` stay unpublished,
-since `run_read` withholds them from non-owners, so those fields stay REST's.
+so those fields stay REST's: `external_ref` is in the run's owner part (`RunOwnerPart`), which
+`run_read` lays only over an owner's or an admin's read.
 
 Migration `20261114_live_run_group_retry` sends `run_group_retry:<group id>`, a narrower
 `run_group:` for a group's retry state. Its registry, `RETRY_TABLES`, watches each column
