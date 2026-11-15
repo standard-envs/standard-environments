@@ -62,8 +62,10 @@ What went with it:
   `ge-main-awsbatch-credentials` secret. The `ge-registry-puller` account stayed for
   the EC2 lane and left with it on 2026-10-05.
 
-Kept for the next VM lane: `ge_core.task_resources` (freeze a task's CPU, memory and disk)
-and the rotating source-token channel (`ge_core.source_token_channel`). AWS capacity
+Kept for the next VM lane: the rotating source-token channel (`ge_core.source_token_channel`).
+`ge_core.task_resources.task_resources` (freeze a task's CPU, memory and disk) was kept too, then
+removed on 2026-11-14 (#1785): the GCP Batch lane sizes from `gcp_batch/shape.py` and never called
+it, and only its `compose_demand` stays. AWS capacity
 returned as a Harbor `ec2` host lane on 2026-10-02, which was retired on 2026-10-05
 ([tombstone](aws-ec2-lane.md)).
 

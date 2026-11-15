@@ -887,7 +887,8 @@ PR 384 `model_effort` digest key on native routes; gateway effort stays in
 `agent_options` so stored intent remains replayable. Empty `agent_options` / absent
 `model_effort` stay absent, so a replay in either syntax returns the original
 group and pre-existing groups still match. `sandbox.disk_gb` (ticket 415)
-sizes the gcpbatch boot disk per launch on jobs and run groups; the lane
+sets the gcpbatch boot disk's floor per launch on jobs and run groups (a task
+needing more raises it, since 2026-11-14; see two-vm-gcp-batch.md); the lane
 registry row (`sizes_boot_disk`) says which lanes accept it, the value is
 stored as `sandbox_disk_gib`, retries and regrades copy it, the comparison
 fingerprint names it only when set, and a null is dropped from the request

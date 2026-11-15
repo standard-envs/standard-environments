@@ -1348,13 +1348,15 @@ class JobService:
                     0.0,
                     0.0,
                 )
+            # The deciding job's own handle names the disk its VMs get.
+            disk = await _handle_boot_disk(runner, job.job_id, kwargs)
             eligible = await group_eligible_candidates(
                 settings,
                 capacity,
                 requested_machine_type=requested,
                 vm_count=vm_count,
                 provisioning_model=provisioning,
-                boot_disk_gb=_requested_boot_disk(kwargs),
+                boot_disk_gb=disk,
                 stockouts=stockouts,
             )
             current = next((e for e in eligible if e.index == prefer_index), None)
@@ -1370,7 +1372,7 @@ class JobService:
                 capacity,
                 requested_machine_type=requested,
                 provisioning_model=provisioning,
-                boot_disk_gb=_requested_boot_disk(kwargs),
+                boot_disk_gb=disk,
             )
             return None, binding.metric, binding.headroom, binding.limit
 
@@ -1500,7 +1502,7 @@ class JobService:
                     provisioning_model=_provisioning_model(
                         spec.environment_kwargs, gcp
                     ),
-                    boot_disk_gb=_requested_boot_disk(spec.environment_kwargs),
+                    boot_disk_gb=await _launch_boot_disk(runner, spec),
                 )
                 seeded = await store.seed_placement_decision(
                     session,
@@ -7049,6 +7051,22 @@ def _requested_boot_disk(kwargs: Mapping[str, Any]) -> int | None:
     """The job's own boot disk (415), or None for the settings default."""
     requested = kwargs.get("disk_gb")
     return int(requested) if requested else None
+
+
+async def _launch_boot_disk(runner: JobRunner, spec: JobSpec) -> int | None:
+    """The disk the runner's launch derives for *spec*, else the job's own (415)."""
+    derive = getattr(runner, "launch_boot_disk", None)
+    disk = await derive(spec) if derive is not None else None
+    return disk or _requested_boot_disk(spec.environment_kwargs)
+
+
+async def _handle_boot_disk(
+    runner: JobRunner, job_id: UUID, kwargs: Mapping[str, Any]
+) -> int | None:
+    """The disk *job_id*'s runner handle launches with, else the job's own (415)."""
+    read = getattr(runner, "handle_boot_disk", None)
+    disk = await read(job_id) if read is not None else None
+    return disk or _requested_boot_disk(kwargs)
 
 
 def _provisioning_model(kwargs: Mapping[str, Any], settings: GcpBatchSettings) -> str:
