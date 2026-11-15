@@ -1117,12 +1117,12 @@ async def test_forty_wakes_in_admit_leave_the_open_run_no_longer_than_one() -> N
     start replayed them all; a run now holds one wait, so a replay covers one wait."""
     one = await _last_run_length_after(1)
     forty = await _last_run_length_after(40)
-    assert forty <= one
+    assert forty == one
 
 
 async def test_a_wake_sent_as_the_run_continues_is_read_by_the_next_run() -> None:
-    """A wake right behind the one that ends the wait lands on the continuing run or
-    its successor; either way the next run reads the row and acts on it."""
+    """A second wake that reaches the run about to continue as new is not lost: the
+    successor reads the row first, so the change that wake announced is acted on."""
     row = FakeRow(Phase.ADMIT)
     marked = _held(row)
     reads: list[tuple[str | None, Phase]] = []
@@ -1146,11 +1146,16 @@ async def test_a_wake_sent_as_the_run_continues_is_read_by_the_next_run() -> Non
                 task_queue=queue,
             )
             await marked.wait()
-            await handle.signal("wake")
-            row.phase = Phase.CANCEL
-            await handle.signal("wake")
+        await handle.signal("wake")
+        row.phase = Phase.CANCEL
+        await handle.signal("wake")
+        async with Worker(
+            env.client, task_queue=queue, workflows=[JobWorkflow], activities=row.all()
+        ):
             assert await handle.result() == "done"
+        histories = await _chain(env.client, handle.id)
     first = handle.first_execution_run_id
+    assert histories[0].count("EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED") == 2
     cancelled = [run for run, phase in reads if phase is Phase.CANCEL]
     assert cancelled and first not in cancelled
     assert row.calls.count("cancel") == 1

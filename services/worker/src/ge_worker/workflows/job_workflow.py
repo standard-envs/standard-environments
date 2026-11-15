@@ -34,6 +34,7 @@ CONTINUE_AFTER_WAIT = "continue-after-wait-v1"
 @workflow.defn(name="JobWorkflow")
 class JobWorkflow:
     def __init__(self) -> None:
+        """No wake yet, the default heartbeat, and no wait ended in this run."""
         self._woken = False
         self._heartbeat = timedelta(minutes=2)
         self._waits = 0
@@ -79,6 +80,10 @@ class JobWorkflow:
     def _continue_after_wait(self) -> bool:
         """True once a wait has ended; a new patch id per wait lets a run opened before
         the change, whose replayed waits answered False, continue at its next wait."""
+        # Review 2026-11-14, shown invalid: one worker process serves this queue and
+        # drains before its successor starts, so no old worker replays a new run. A new
+        # run's job_bind is a no-op read that re-checks the fence; a wake writes a
+        # 31-event run instead of adding ~15 events to one history replayed whole.
         return self._waits > 0 and workflow.patched(
             f"{CONTINUE_AFTER_WAIT}/{self._waits}"
         )
