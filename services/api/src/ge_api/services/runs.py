@@ -372,12 +372,6 @@ def text_search(q: str) -> sa.ColumnElement[bool]:
     Server-side filtering keeps the page rows and total under one predicate.
     """
     pattern = f"%{q}%"
-    return sa.or_(*(field.ilike(pattern) for field in search_fields()))
-
-
-def search_fields() -> tuple[sa.SQLColumnExpression[Any], ...]:
-    """What `text_search` matches: the task's org, name and title, the job ID, and the
-    agent and model name arrays, over `job_submissions` outer-joined to `tasks`."""
     agent_names = sa.func.jsonb_path_query_array(
         JobSubmission.harbor_job_config,
         sa.cast(sa.literal("$.agents[*].name"), JSONPATH),
@@ -386,13 +380,13 @@ def search_fields() -> tuple[sa.SQLColumnExpression[Any], ...]:
         JobSubmission.harbor_job_config,
         sa.cast(sa.literal("$.agents[*].model_name"), JSONPATH),
     )
-    return (
-        Task.org,
-        Task.name,
-        Task.title,
-        sa.cast(JobSubmission.job_id, sa.String),
-        sa.cast(agent_names, sa.String),
-        sa.cast(model_names, sa.String),
+    return sa.or_(
+        Task.org.ilike(pattern),
+        Task.name.ilike(pattern),
+        Task.title.ilike(pattern),
+        sa.cast(JobSubmission.job_id, sa.String).ilike(pattern),
+        sa.cast(agent_names, sa.String).ilike(pattern),
+        sa.cast(model_names, sa.String).ilike(pattern),
     )
 
 
@@ -757,32 +751,21 @@ async def list_runs(
         .cte("run_page")
         .prefix_with("MATERIALIZED")
     )
-    statement, best_reward = _seed_statement(candidates, principal)
-    fetched = (
-        await session.execute(statement.order_by(*_order_by(sort, order, best_reward)))
-    ).all()
-    return await _hydrate_run_rows(session, _seeds(fetched), principal), total or 0
-
-
-def _seed_statement(
-    page: Any, principal: Principal | None
-) -> tuple[sa.Select[Any], sa.ColumnElement[float | None]]:
-    """Each run *page* names (by `job_id` and `task_id`) with its stats, task, canonical
-    dataset and stored grade, and the grade column to sort on."""
-    membership = _membership(sa.select(page.c.task_id))
-    reward_summary = best_reward_summary(sa.select(page.c.job_id))
+    membership = _membership(sa.select(candidates.c.task_id))
+    reward_summary = best_reward_summary(sa.select(candidates.c.job_id))
+    best_reward = reward_summary.c.best_reward
     statement = (
         sa.select(
             JobSubmission,
             Job,
             Task,
             Dataset,
-            reward_summary.c.best_reward,
+            best_reward,
             _retry_execution_access(principal),
             reward_summary.c.solved,
         )
-        .select_from(page)
-        .join(JobSubmission, JobSubmission.job_id == page.c.job_id)
+        .select_from(candidates)
+        .join(JobSubmission, JobSubmission.job_id == candidates.c.job_id)
         .outerjoin(Job, Job.job_id == JobSubmission.job_id)
         .outerjoin(Task, Task.task_id == JobSubmission.task_id)
         .outerjoin(
@@ -794,24 +777,29 @@ def _seed_statement(
         )
         .outerjoin(Dataset, Dataset.dataset_id == membership.c.dataset_id)
         .outerjoin(reward_summary, reward_summary.c.job_id == JobSubmission.job_id)
+        .order_by(*_order_by(sort, order, best_reward))
     )
-    return statement, reward_summary.c.best_reward
+    fetched = (await session.execute(statement)).all()
 
-
-def _seeds(fetched: Sequence[sa.Row[Any]]) -> list[RunRowSeed]:
-    """The seed of each row `_seed_statement` fetched, in order."""
-    return [
-        RunRowSeed(
-            job=row[0],
-            stats=row[1],
-            task=row[2],
-            dataset=row[3],
-            best_reward=row[4],
-            can_retry_agent=bool(row[5]),
-            solved=row[6],
-        )
-        for row in fetched
-    ]
+    return (
+        await _hydrate_run_rows(
+            session,
+            [
+                RunRowSeed(
+                    job=row[0],
+                    stats=row[1],
+                    task=row[2],
+                    dataset=row[3],
+                    best_reward=row[4],
+                    can_retry_agent=bool(row[5]),
+                    solved=row[6],
+                )
+                for row in fetched
+            ],
+            principal,
+        ),
+        total or 0,
+    )
 
 
 def _graded_runs_by_tasks_statement(
