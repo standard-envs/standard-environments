@@ -1,0 +1,81 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T00:36:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the owner's-page section of compute-usage-metering, the consumer paragraphs of worker-loop and the stored run group asks passage of live-events against services/compute_usage.py, services/compute_usage_stored.py, migration c7d2e5a19f43 and ge_worker/main.py; the notes' other sections were not re-read."
+  details: "Reads now come from compute_usage_attempt_numbers and compute_usage_month_lines, kept by book-insert asks and the control worker's compute usage consumer; worker-loop and live-events name that consumer and its queue:compute-usage notice."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T00:36:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the owner's-page section of compute-usage-metering, the consumer paragraphs of worker-loop and the stored run group asks passage of live-events against services/compute_usage.py, services/compute_usage_stored.py, migration c7d2e5a19f43 and ge_worker/main.py; the notes' other sections were not re-read."
+  details: "Reads now come from compute_usage_attempt_numbers and compute_usage_month_lines, kept by book-insert asks and the control worker's compute usage consumer; worker-loop and live-events name that consumer and its queue:compute-usage notice."
+- note: "okf/architectures/live-events.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T00:36:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the owner's-page section of compute-usage-metering, the consumer paragraphs of worker-loop and the stored run group asks passage of live-events against services/compute_usage.py, services/compute_usage_stored.py, migration c7d2e5a19f43 and ge_worker/main.py; the notes' other sections were not re-read."
+  details: "Reads now come from compute_usage_attempt_numbers and compute_usage_month_lines, kept by book-insert asks and the control worker's compute usage consumer; worker-loop and live-events name that consumer and its queue:compute-usage notice."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T00:36:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because they cover db/tables/__init__.py (four new exports) or ge_worker/main.py (one more control consumer task). Searched each for compute usage, run group summary consumer and control-consumer lists; none describes either change. Not re-read in full."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T00:36:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because they cover db/tables/__init__.py (four new exports) or ge_worker/main.py (one more control consumer task). Searched each for compute usage, run group summary consumer and control-consumer lists; none describes either change. Not re-read in full."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T00:36:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because they cover db/tables/__init__.py (four new exports) or ge_worker/main.py (one more control consumer task). Searched each for compute usage, run group summary consumer and control-consumer lists; none describes either change. Not re-read in full."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T00:36:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because they cover db/tables/__init__.py (four new exports) or ge_worker/main.py (one more control consumer task). Searched each for compute usage, run group summary consumer and control-consumer lists; none describes either change. Not re-read in full."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T00:36:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because they cover db/tables/__init__.py (four new exports) or ge_worker/main.py (one more control consumer task). Searched each for compute usage, run group summary consumer and control-consumer lists; none describes either change. Not re-read in full."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T00:36:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because they cover db/tables/__init__.py (four new exports) or ge_worker/main.py (one more control consumer task). Searched each for compute usage, run group summary consumer and control-consumer lists; none describes either change. Not re-read in full."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T00:36:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because they cover db/tables/__init__.py (four new exports) or ge_worker/main.py (one more control consumer task). Searched each for compute usage, run group summary consumer and control-consumer lists; none describes either change. Not re-read in full."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T00:36:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because they cover db/tables/__init__.py (four new exports) or ge_worker/main.py (one more control consumer task). Searched each for compute usage, run group summary consumer and control-consumer lists; none describes either change. Not re-read in full."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T00:36:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because they cover db/tables/__init__.py (four new exports) or ge_worker/main.py (one more control consumer task). Searched each for compute usage, run group summary consumer and control-consumer lists; none describes either change. Not re-read in full."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T00:36:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because they cover db/tables/__init__.py (four new exports) or ge_worker/main.py (one more control consumer task). Searched each for compute usage, run group summary consumer and control-consumer lists; none describes either change. Not re-read in full."
