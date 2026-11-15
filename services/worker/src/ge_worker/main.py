@@ -288,6 +288,7 @@ async def serve(settings: WorkerSettings) -> None:
 
     from ge_api.services.cli_evidence_storage import build_private_evidence_storage
     from ge_api.services.display_preparation import run_display_preparation
+    from ge_api.services.public_benchmarks import ask_unsourced_listings
     from ge_api.services.run_group_summaries import run_group_summaries
     from ge_api.services.score_projection import project_queued
     from ge_api.services.se_key_access import run_gateway_sync
@@ -404,6 +405,13 @@ async def serve(settings: WorkerSettings) -> None:
                 if "control" in queues
                 else None
             )
+            # One pass per start: a deploy that adds a listing part or field asks each
+            # listing's pass here, where the release has already stopped the old runner.
+            listing_asks = (
+                asyncio.create_task(ask_unsourced_listings(sessionmaker))
+                if "control" in queues
+                else None
+            )
             # One pass per start: a version bump re-reads what is behind it.
             refreshes = [
                 (
@@ -455,6 +463,7 @@ async def serve(settings: WorkerSettings) -> None:
                     ("score projection of queued changes", score_leftovers),
                     *refreshes,
                     ("runner image preparation", runner_images),
+                    ("unsourced listing asks", listing_asks),
                     ("provider events", provider_events),
                     ("plugin triggers", plugin_triggers),
                 ):

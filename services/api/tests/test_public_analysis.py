@@ -707,8 +707,9 @@ async def test_a_listing_never_built_builds_during_a_run(session, users):
     assert ANALYSIS in await _parts(session, listing)
 
 
-async def _startup(session, monkeypatch) -> set:
-    """The owners a deployment's start-up step asks a listing pass for."""
+async def _startup(session, monkeypatch, step=None) -> set:
+    """The owners a start-up step asks a listing pass for, by default the control
+    worker's (`ask_unsourced_listings`)."""
     asked: set = set()
     real = public_benchmarks.request_rebuilds
 
@@ -719,7 +720,7 @@ async def _startup(session, monkeypatch) -> set:
         real(target, owners, **kwargs)
 
     monkeypatch.setattr(public_benchmarks, "request_rebuilds", record)
-    await analyze_stats.backfill_board_sections(_sessions(session))
+    await (step or public_benchmarks.ask_unsourced_listings)(_sessions(session))
     return asked
 
 
@@ -793,12 +794,12 @@ async def test_a_listing_on_an_older_shape_is_asked_once_and_gains_the_new_field
 async def test_a_listing_on_an_older_shape_mid_run_keeps_its_held_analysis(
     session, users, monkeypatch
 ):
-    """Mid-run, an older-shape listing's pass holds its analysis and records no shape,
-    so each start-up asks it again until the run's end rebuilds the part."""
+    """Mid-run, an older-shape listing's pass holds its analysis and records no shape;
+    a repeat ask writes nothing; the run's end rebuilds it and records the shape."""
     listing, benchmark, tasks = await _labelled(session)
     await _pass(session, listing, benchmark)
     built, kept = await _parts(session, listing), listing.source_digests[ANALYSIS]
-    await _going_run(session, benchmark, tasks[0])
+    going = await _going_run(session, benchmark, tasks[0])
     await session.execute(
         sa.update(TaskTaxonomyAssignment)
         .where(
@@ -817,6 +818,39 @@ async def test_a_listing_on_an_older_shape_mid_run_keeps_its_held_analysis(
     held = await _parts(session, listing)
     assert (held[ANALYSIS], listing.source_digests[ANALYSIS]) == (built[ANALYSIS], kept)
     assert public_benchmarks.SHAPE not in listing.source_digests
+    digests = dict(listing.source_digests)
+    assert await _startup(session, monkeypatch) == {
+        ("benchmark", benchmark.benchmark_id)
+    }
+    assert await _refresh(session, listing) == 0
+    assert await _parts(session, listing) == held
+    assert listing.source_digests == digests
+    going.status = RunStatus.SUCCEEDED
+    await session.flush()
+    await _pass(session, listing, benchmark)
+    assert (await _parts(session, listing))[ANALYSIS] != built[ANALYSIS]
+    assert listing.source_digests[public_benchmarks.SHAPE] == (
+        public_benchmarks._SHAPE_DIGEST
+    )
+    assert await _refresh(session, listing) == 0
+    assert await _startup(session, monkeypatch) == set()
+
+
+async def test_the_score_queue_start_up_asks_no_listing_pass(
+    session, users, monkeypatch
+):
+    """Only the control worker's start asks listing passes; one asked from the score
+    worker's could run on an older release's control worker mid-deploy."""
+    listing, benchmark, _ = await _labelled(session)
+    await _pass(session, listing, benchmark)
+    listing.source_digests = {
+        part: source
+        for part, source in listing.source_digests.items()
+        if part != public_benchmarks.SHAPE
+    }
+    await session.flush()
+    step = analyze_stats.backfill_board_sections
+    assert await _startup(session, monkeypatch, step) == set()
     assert await _startup(session, monkeypatch) == {
         ("benchmark", benchmark.benchmark_id)
     }

@@ -810,9 +810,7 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
         session, listing.listing_id, documents, set(stored) - named, stored
     )
     digests = _remembered(sources, named)
-    # Review finding (`_remembered` drops the shape) does not hold: the shape is read
-    # off the listing above and set here. An older instance mid-deploy runs code this
-    # cannot change; its pass drops the key, costing one more pass that records it.
+    # `_remembered` keeps source digests only; the shape is set once nothing is held.
     if not (moved and held):
         digests[SHAPE] = _SHAPE_DIGEST
     listing.source_digests = digests

@@ -68,3 +68,30 @@
   status: unknown
   method: "Dependency-only: Named as dependencies of analyze_stats.py (a docstring line) and custom-benchmarks.md. zero-display-sync.md: searched for backfill_board_sections, ask_unsourced, start-up, source_digests and public listing; its one hit (line 197) says the leaderboard part follows a default-effort rebuild, still true. benchmark-builder.md: searched for the same terms plus shape and listing; no hit about the public listing. Bodies were not otherwise read."
   details: "No change needed in either note."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-public-round-token-split"
+  at: "2026-11-15T04:36:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed again (the listing ask moved to the control worker's start). Searched campaigns.md for listing, start-up, startup, backfill_board_sections, project_queued, public_benchmarks and control worker; its one 'listing' hit is credential model listing, unrelated. Rest of the note not read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-round-token-split"
+  at: "2026-11-15T04:36:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start-up ask passages after moving ask_unsourced_listings out of analyze_stats.backfill_board_sections into ge_worker.main's control-queue start (listing_asks), against main.py, ge-release.sh's plain compose up, and a local Compose v5.6.1 recreate run that logged the old container's stop before the new one's start; worker-loop.md's per-start pass list read alongside."
+  details: "The listing ask now runs once per control worker start, so a release's asked pass runs on that release; repeat passes during a run write only moved parts."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-public-round-token-split"
+  at: "2026-11-15T04:36:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start-up ask passages after moving ask_unsourced_listings out of analyze_stats.backfill_board_sections into ge_worker.main's control-queue start (listing_asks), against main.py, ge-release.sh's plain compose up, and a local Compose v5.6.1 recreate run that logged the old container's stop before the new one's start; worker-loop.md's per-start pass list read alongside."
+  details: "The listing ask now runs once per control worker start, so a release's asked pass runs on that release; repeat passes during a run write only moved parts."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-public-round-token-split"
+  at: "2026-11-15T04:36:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start-up ask passages after moving ask_unsourced_listings out of analyze_stats.backfill_board_sections into ge_worker.main's control-queue start (listing_asks), against main.py, ge-release.sh's plain compose up, and a local Compose v5.6.1 recreate run that logged the old container's stop before the new one's start; worker-loop.md's per-start pass list read alongside."
+  details: "The listing ask now runs once per control worker start, so a release's asked pass runs on that release; repeat passes during a run write only moved parts."

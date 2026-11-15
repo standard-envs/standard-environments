@@ -414,14 +414,17 @@ with a trial the stranger counts (`counted_trials(STRANGER)`), as each board cou
 owner-only run, which moves no public figure, holds nothing. The run's end
 marks every board holding a family it ran, and the pass that mark asks for builds the part once. A listing's first
 build is never held: a listing with no part yet builds once from the scores so far, then holds. Existing listings
-get a new part on the first deployment that writes it, without waiting for a run: the start-up step asks one pass,
-marking no board, of each listing missing the digest of a part `SOURCED` names (`leaderboard`, `analysis`), and every
-pass that commits keeps each one's digest or `none:` marker (`ask_unsourced_listings`). The same step asks a pass of
+get a new part on the first deployment that writes it, without waiting for a run: the control worker's start asks one
+pass, marking no board, of each listing missing the digest of a part `SOURCED` names (`leaderboard`, `analysis`), and
+every pass that commits keeps each one's digest or `none:` marker (`ask_unsourced_listings`, started in
+`ge_worker.main`). The ask runs there, not in the score worker's start-up pass, because a release stops the old control
+worker before it starts the new one (`infra/main-vm/ge-release.sh`), so no older release's control worker can take the
+pass and store the parts without the new fields; the score and control workers restart in no fixed order. The same ask covers
 each listing whose `shape` digest is missing or differs from `_SHAPE_DIGEST`, the hash of the `PublicLeaderboard` and
 `PublicAnalysis` JSON schemas with their titles and descriptions removed, so a field or type change moves it and a
 docstring edit does not. That pass rebuilds both parts whatever their source digests say, except that a held
 `analysis` part keeps its hold while a run is going. A pass records the current shape only when no part was held under
-an older one, so such a listing is asked again at each start-up until the run's end rebuilds its `analysis` part. The `tasks` and `runs` parts are not covered: a field added to `PublicTaskChunk` asks no pass at
+an older one, so such a listing is asked again at each control worker start until the run's end rebuilds its `analysis` part; each repeated pass during the run writes only a part whose content moved. The `tasks` and `runs` parts are not covered: a field added to `PublicTaskChunk` asks no pass at
 start-up and lands on a listing's next pass for any reason, since every pass rebuilds the `tasks` parts, and one added
 to `PublicRunChunk` lands only when that chunk's fingerprint moves. With no run going, the pass that rewrites the `leaderboard` part rewrites this one too. This
 delays a result a signed-out visitor expects, on every lane alike: while any such run on a member's family is going, the
