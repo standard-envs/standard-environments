@@ -1,0 +1,28 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-bytask"
+  at: "2026-11-15T19:20:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read against the code: custom-benchmarks.md's public listing section (parts list, analysis domain/capability means and thin flag, measures copy and keyed paragraphs, bytask paragraph, hold); analyze-board.md's public measures paragraph against public_benchmarks.refresh_listing, _by_task, _analysis, analyze_stats.page_selection, _stored_measures, public_measures and analyze_queries.KEYED_MEASURES; security-threat-model.md's Public Benchmarks entry against public_benchmark_schemas; zero-display-sync.md's public query paragraphs against public-schema.ts. Other sections were not re-read."
+  details: "Public bytask:<key> parts kept, held and dropped with measures (a measures missing one is rebuilt mid-run); one page_selection per pass for analysis and measures; KEYED_MEASURES reads cells and the CONFIGS aggregate in one statement; analysis domains and capabilities carry means for every term, thin ones flagged."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-public-bytask"
+  at: "2026-11-15T19:20:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read against the code: custom-benchmarks.md's public listing section (parts list, analysis domain/capability means and thin flag, measures copy and keyed paragraphs, bytask paragraph, hold); analyze-board.md's public measures paragraph against public_benchmarks.refresh_listing, _by_task, _analysis, analyze_stats.page_selection, _stored_measures, public_measures and analyze_queries.KEYED_MEASURES; security-threat-model.md's Public Benchmarks entry against public_benchmark_schemas; zero-display-sync.md's public query paragraphs against public-schema.ts. Other sections were not re-read."
+  details: "Public bytask:<key> parts kept, held and dropped with measures (a measures missing one is rebuilt mid-run); one page_selection per pass for analysis and measures; KEYED_MEASURES reads cells and the CONFIGS aggregate in one statement; analysis domains and capabilities carry means for every term, thin ones flagged."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/feat-public-bytask"
+  at: "2026-11-15T19:20:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read against the code: custom-benchmarks.md's public listing section (parts list, analysis domain/capability means and thin flag, measures copy and keyed paragraphs, bytask paragraph, hold); analyze-board.md's public measures paragraph against public_benchmarks.refresh_listing, _by_task, _analysis, analyze_stats.page_selection, _stored_measures, public_measures and analyze_queries.KEYED_MEASURES; security-threat-model.md's Public Benchmarks entry against public_benchmark_schemas; zero-display-sync.md's public query paragraphs against public-schema.ts. Other sections were not re-read."
+  details: "Public bytask:<key> parts kept, held and dropped with measures (a measures missing one is rebuilt mid-run); one page_selection per pass for analysis and measures; KEYED_MEASURES reads cells and the CONFIGS aggregate in one statement; analysis domains and capabilities carry means for every term, thin ones flagged."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-public-bytask"
+  at: "2026-11-15T19:20:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read against the code: custom-benchmarks.md's public listing section (parts list, analysis domain/capability means and thin flag, measures copy and keyed paragraphs, bytask paragraph, hold); analyze-board.md's public measures paragraph against public_benchmarks.refresh_listing, _by_task, _analysis, analyze_stats.page_selection, _stored_measures, public_measures and analyze_queries.KEYED_MEASURES; security-threat-model.md's Public Benchmarks entry against public_benchmark_schemas; zero-display-sync.md's public query paragraphs against public-schema.ts. Other sections were not re-read."
+  details: "Public bytask:<key> parts kept, held and dropped with measures (a measures missing one is rebuilt mid-run); one page_selection per pass for analysis and measures; KEYED_MEASURES reads cells and the CONFIGS aggregate in one statement; analysis domains and capabilities carry means for every term, thin ones flagged."

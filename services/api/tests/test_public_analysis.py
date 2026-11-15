@@ -185,12 +185,13 @@ async def _labelled(session, newest: int = 1, unrun: dict | None = None):
 
 async def _signed_out_page(session, listing) -> dict[str, dict]:
     """The parts `publicBenchmark.page` selects for a signed-out visitor: the listing's
-    every part but `runs:*` (the AST `services/zero/tests/handler.test.ts` pins)."""
+    every part but `runs:*` and `bytask:*` (the AST `handler.test.ts` in Zero pins)."""
     rows = await session.execute(
         sa.select(PublicBenchmarkPart.part, PublicBenchmarkPart.content)
         .where(
             PublicBenchmarkPart.listing_id == listing.listing_id,
             PublicBenchmarkPart.part.not_like("runs:%"),
+            PublicBenchmarkPart.part.not_like("bytask:%"),
         )
         .execution_options(populate_existing=True)
     )
@@ -263,7 +264,8 @@ async def test_a_signed_out_page_read_returns_the_analysis_part(session, users):
         ]
     used = {
         TaxonomyAxis.DOMAIN: {d["key"] for d in analysis["domains"]},
-        TaxonomyAxis.CAPABILITY: {p["capability"] for p in analysis["pairs"]},
+        TaxonomyAxis.CAPABILITY: {c["key"] for c in analysis["capabilities"]}
+        | {p["capability"] for p in analysis["pairs"]},
     }
     for axis, keys in used.items():
         worded = analysis["terms"][axis.value]
@@ -274,6 +276,40 @@ async def test_a_signed_out_page_read_returns_the_analysis_part(session, users):
                 "label": registered.label,
                 "definition": registered.definition,
             }
+
+
+async def test_each_domain_and_capability_carries_each_models_mean(session, users):
+    """A sector's mean per model is over all its tasks, primary term only, with how
+    many it scored; one under five tasks keeps its mean, marked thin, as the app."""
+    listing, *_ = await _labelled(session)
+    await _refresh(session, listing)
+    page = await _signed_out_page(session, listing)
+    analysis, rows = page[ANALYSIS], page["leaderboard"]["rows"]
+    plan = [(d, j % 2) for d, size in enumerate(SIZES) for j in range(size)]
+    for axis, keys, index in (
+        ("domains", DOMAINS, 0),
+        ("capabilities", CAPABILITIES, 1),
+    ):
+        listed = analysis[axis]
+        held = {keys[p[index]] for p in plan}
+        assert {s["key"] for s in listed} == held
+        for sector in listed:
+            mine = [p for p in plan if keys[p[index]] == sector["key"]]
+            assert sector["tasks"] == len(mine)
+            assert sector["thin"] is (len(mine) < 5)
+            assert sector["means"] == [
+                {
+                    "mean": round(
+                        sum(MODELS[r["model"]](*p) for p in mine) / len(mine), 4
+                    ),
+                    "scored": len(mine),
+                }
+                for r in rows
+            ]
+    assert [s["thin"] for s in analysis["domains"]] == [False, False, False, True]
+    assert set(analysis["terms"]["capability"]) >= {
+        s["key"] for s in analysis["capabilities"]
+    }
 
 
 async def test_the_part_is_the_apps_sector_section_over_the_strangers_pool(
@@ -420,14 +456,9 @@ async def test_a_hidden_version_moves_the_means_as_the_leaderboard_and_no_label(
     assert moved != owner
     after = await _parts(session, listing)
     was, now = before[ANALYSIS], after[ANALYSIS]
-    assert (now["domains"], now["terms"], now["unlabelled"]) == (
-        was["domains"],
-        was["terms"],
-        was["unlabelled"],
-    )
-    assert [{**p, "means": None} for p in now["pairs"]] == [
-        {**p, "means": None} for p in was["pairs"]
-    ]
+    assert (now["terms"], now["unlabelled"]) == (was["terms"], was["unlabelled"])
+    for axis in ("domains", "capabilities", "pairs"):
+        assert _unmeant(now[axis]) == _unmeant(was[axis])
     # model-a's second round scored 0 on every task, so its means halve as its
     # leaderboard mean does; model-b's stand.
     rows = {r["model"]: r for r in after[LEADERBOARD]["rows"]}
@@ -437,12 +468,22 @@ async def test_a_hidden_version_moves_the_means_as_the_leaderboard_and_no_label(
     )
     assert rows["model-b"]["mean_score"] == old["model-b"]["mean_score"]
     index = [m["model"] for m in now["models"]].index("model-a")
-    for new_pair, old_pair in zip(now["pairs"], was["pairs"], strict=True):
+    entries = [
+        (new, old)
+        for axis in ("domains", "capabilities", "pairs")
+        for new, old in zip(now[axis], was[axis], strict=True)
+    ]
+    for new_entry, old_entry in entries:
         for i, (mean, prior) in enumerate(
-            zip(new_pair["means"], old_pair["means"], strict=True)
+            zip(new_entry["means"], old_entry["means"], strict=True)
         ):
-            half = round(prior["mean"] / 2, 4) if i == index else prior["mean"]
-            assert mean == {"mean": half, "scored": prior["scored"]}
+            if prior is None:
+                assert mean is None
+                continue
+            # Halving an already rounded mean can land a step off the rounded half.
+            half = prior["mean"] / 2 if i == index else prior["mean"]
+            assert mean["mean"] == pytest.approx(half, abs=1e-4)
+            assert mean["scored"] == prior["scored"]
     assert newer.digest not in json.dumps(now)
 
 
@@ -459,8 +500,15 @@ async def test_another_accounts_run_moves_the_figures(session, users):
     assert moved[LEADERBOARD] != parts[LEADERBOARD]
     after = moved[ANALYSIS]
     assert after["pairs"] != before["pairs"]
-    assert after["domains"] == before["domains"]
+    for axis in ("domains", "capabilities"):
+        assert _unmeant(after[axis]) == _unmeant(before[axis])
+        assert after[axis] != before[axis]
     assert STRANGER not in json.dumps(after)
+
+
+def _unmeant(sectors: list[dict]) -> list[dict]:
+    """Sector entries without their means: what a run cannot move."""
+    return [{**sector, "means": None} for sector in sectors]
 
 
 async def test_the_part_names_no_task_no_run_and_no_account(session, users):
@@ -834,9 +882,9 @@ def test_a_model_scored_on_part_of_a_pair_carries_its_scored_count(monkeypatch):
             model=row, harness="codex", reasoning="high", unfinished=False
         ),
     )
-    domain = {"key": DOMAINS[0], "tasks": 6}
+    domain = {"key": DOMAINS[0], "tasks": 6, "thin": False}
     sectors = {
-        "axes": [{"axis": "domain", "terms": [domain], "unlabelled": 0}],
+        "axes": [{"axis": "domain", "terms": [domain], "unlabelled": 0, "cells": []}],
         "cross": [
             {
                 "domain": DOMAINS[0],
@@ -932,8 +980,9 @@ def test_a_key_on_both_axes_keeps_each_axis_wording(monkeypatch):
         "axes": [
             {
                 "axis": "domain",
-                "terms": [{"key": "shared", "tasks": 5}],
+                "terms": [{"key": "shared", "tasks": 5, "thin": False}],
                 "unlabelled": 0,
+                "cells": [],
             }
         ],
         "cross": [

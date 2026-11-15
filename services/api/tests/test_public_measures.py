@@ -361,7 +361,7 @@ def test_the_boards_own_queries_read_byte_for_byte_as_before():
     assert found == _BOARD_QUERIES
     assert hashlib.sha256(analyze_cells.STORED.encode()).hexdigest() == _STORED
     assert "{ONLY_" not in q.BASE + q.KEYED_BASE
-    assert ":keys" in q.KEYED_CELLS and ":keys" in q.KEYED_CONFIGS
+    assert ":keys" in q.KEYED_MEASURES
 
 
 def test_a_public_key_is_a_digest_and_no_prefix_of_the_id():
@@ -402,8 +402,9 @@ def test_the_carried_measures_are_stored_board_metrics():
     assert set(public_benchmarks.MEASURED) <= stored
 
 
-#: Text only the keyed read's statements carry: the measure-key limit on `RAW`.
-_KEYED = "metric_key = ANY(CAST("
+#: Text only the keyed read carries; asyncpg's compiled `$n` binds hide `:keys`, and
+#: `RAW`'s `metric_key = ANY(...)` is in every board read.
+_KEYED = "json_agg(a ORDER BY a.key, a.config)"
 
 
 @contextmanager
@@ -424,7 +425,7 @@ def _executed(session) -> Iterator[list[str]]:
 
 
 def _keyed(seen: list[str]) -> bool:
-    """Whether the keyed `CELLS`/`CONFIGS` read ran among these statements."""
+    """Whether the keyed read (`KEYED_MEASURES`) ran among these statements."""
     return any(_KEYED in statement for statement in seen)
 
 
@@ -451,6 +452,15 @@ def _unstored(monkeypatch) -> None:
         return None
 
     monkeypatch.setattr(analyze_stats, "_stored_measures", unstored)
+
+
+async def _unbuilt_refresh(session, listing) -> int:
+    """A pass after the drain projects the scores, before the marked boards rebuild:
+    `_settle`'s drain rebuilds them, so no board would lag or stay marked."""
+    await drain_score_queue(session, rebuild=False)
+    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+    await session.execute(sa.text("SET CONSTRAINTS ALL DEFERRED"))
+    return await refresh_listing(session, listing)
 
 
 async def test_a_settled_board_counting_the_same_trials_is_copied_with_no_read(
@@ -480,7 +490,7 @@ async def test_a_copied_part_equals_the_keyed_reads_part(session, users, monkeyp
     _unstored(monkeypatch)
     read, seen = await _measured(session, listing, benchmark)
     assert _keyed(seen)
-    built = [public_benchmarks._measures(*found, items) for found in (copied, read)]
+    built = [public_benchmarks._measures(*found[:4], items) for found in (copied, read)]
     # Byte for byte, order included: a path change must move no digest.
     assert built[0].model_dump_json() == built[1].model_dump_json()
     (row,) = [r for r in built[0].rows if r.model == "model-a"]
@@ -528,7 +538,7 @@ async def test_a_group_only_the_owner_sees_is_absent_either_way(
     for read in (False, True):
         if read:
             _unstored(monkeypatch)
-        (configs, rounds, keys, published), seen = await _measured(
+        (configs, rounds, keys, published, _), seen = await _measured(
             session, listing, benchmark
         )
         assert _keyed(seen) is read
@@ -553,7 +563,7 @@ async def test_a_row_whose_trials_are_all_owner_only_takes_the_keyed_read(
     await session.flush()
     await _pass(session, listing, benchmark)
     items = await public_benchmarks._stranger_items(session, listing)
-    (configs, rounds, keys, _), seen = await _measured(session, listing, benchmark)
+    (configs, rounds, keys, *_), seen = await _measured(session, listing, benchmark)
     assert _keyed(seen)
     hidden = {
         key
@@ -624,23 +634,59 @@ async def test_a_marked_board_counting_the_same_trials_takes_the_keyed_read(
     }
     await session.flush()
     with _executed(session) as seen:
-        await _refresh(session, listing)
+        await _unbuilt_refresh(session, listing)
     assert _keyed(seen)
     rows = {r["model"]: r for r in (await _parts(session, listing))[MEASURES]["rows"]}
     found = {m["key"]: m for m in rows["model-a"]["measures"]}
     assert found["reasoning_tokens"]["value"] == 150
 
 
-async def test_a_board_that_lags_the_pass_takes_the_keyed_read(session, users):
-    """A score that marks the board before its rebuild sends the pass to the keyed
-    read, which counts the new trials the board does not have yet."""
+async def test_a_pass_building_both_sections_takes_the_selection_once(
+    session, users, monkeypatch
+):
+    """`analysis` and `measures` read the same stranger selection, so a pass that builds
+    both takes `page_selection` once and hands it to each."""
+    listing, benchmark, _ = await _labelled(session)
+    calls = []
+    real = analyze_stats.page_selection
+
+    async def counted(*args, **kwargs):
+        """The selection, counted."""
+        calls.append(args)
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(analyze_stats, "page_selection", counted)
+    monkeypatch.setattr(public_benchmarks, "page_selection", counted)
+    await _refresh(session, listing)
+    parts = await _parts(session, listing)
+    assert {public_benchmarks.ANALYSIS, MEASURES} <= set(parts)
+    assert len(calls) == 1
+
+
+async def test_the_keyed_read_reads_the_trials_in_one_statement(
+    session, users, monkeypatch
+):
+    """The keyed fallback's cells and configs come from one statement, so its trial
+    and metric reads run once per rebuild."""
+    listing, benchmark, _ = await _labelled(session)
+    await _pass(session, listing, benchmark)
+    _unstored(monkeypatch)
+    _, seen = await _measured(session, listing, benchmark)
+    assert sum(_KEYED in statement for statement in seen) == 1
+
+
+async def test_a_new_run_reaches_the_copied_part_through_the_rebuild(session, users):
+    """A new run moves the leaderboard's source only with the board's rebuild, so the
+    pass copies a board that already counts its trials; nothing lags it."""
     listing, benchmark, tasks = await _labelled(session)
     with _executed(session) as seen:
         await _pass(session, listing, benchmark)
     assert not _keyed(seen)
     before = (await _parts(session, listing))[MEASURES]
     await _second_run(session, benchmark, tasks, by=STRANGER, reward=0.9)
+    await _unbuilt_refresh(session, listing)
+    assert (await _parts(session, listing))[MEASURES] == before
     with _executed(session) as seen:
         await _refresh(session, listing)
-    assert _keyed(seen)
+    assert not _keyed(seen)
     assert (await _parts(session, listing))[MEASURES] != before

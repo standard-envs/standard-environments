@@ -391,8 +391,18 @@ the count of tasks with no domain, and every domain and capability pair of five 
 pairs by key. Each pair gives each model's mean reward over it (four decimals) with `scored`, or null where the model
 has none, in the order of `models`. `scored` means what the leaderboard's `covered_tasks` means, over the pair: scored
 coverage, the tasks with an attempt that has a reward. A failed attempt is ungraded and not counted, so a page words the
-count as tasks scored, never tasks run or attempted (the app's "Scored tasks 4 of 6" on hover). `terms.domain` and
-`terms.capability` hold each listed key's label and definition from `TAXONOMY_REGISTRY`, the registry
+count as tasks scored, never tasks run or attempted (the app's "Scored tasks 4 of 6" on hover). Since 2026-11-15 each
+entry of `domains`, and of the new `capabilities` (each capability with its task count, from the app's capability axis),
+also gives `means` in the same `{mean, scored}` form: a domain bar counts each model's mean reward over every task whose
+primary domain it is and on which the model has a rewarded attempt, and a capability bar the same over its primary
+capability. They are the stranger's `_axis` reward cells, so they count what the pairs count. A domain or capability
+under five tasks keeps its means and carries `thin: true` (owner, 2026-11-15), as the app shows a thin sector unranked
+(`analyze_sectors.THIN`); a mean is null only where that row has no reward cell. The pair floor still leaves a thin pair
+unlisted. An axis mean minus the listed pairs can give an unlisted thin pair's mean, which the `tasks:*` labels and
+per-task figures already publish, so the floor decides what is drawn and hides nothing. The landing's Domain / Capability switch reads these
+entries; `pairs` is still written and no page reads it. `terms.domain` and
+`terms.capability` hold each listed key's label and definition from `TAXONOMY_REGISTRY` (`terms.capability` every key of
+`capabilities` and of `pairs`), the registry
 `GET /custom-benchmarks/taxonomy` reads; that route needs a session, which a signed-out visitor lacks. There is one map
 per axis because the registry keeps a key unique only within its axis. A key the code's registry lacks (a stored label
 row its wording no longer carries) is its own label with an empty definition, as `term_label` gives it, so the pass
@@ -456,16 +466,17 @@ The `measures` part (2026-11-15) holds, per leaderboard row, the figures behind 
 against cost and wall time cards, and the signed-out page query (`publicBenchmark.page`, every part but `runs:*` and
 `bytask:*`) syncs it with the page. It uses the board already computed and recomputes only when that board
 holds what a stranger may not see (the owner's rule). `analyze_stats.public_measures` first tries `_stored_measures`, the
-one place a public part reads a stored Analyze board: it copies the `configs` rows of `MEASURED` and the usage `rounds` from
+one place a public part reads a stored Analyze board: it copies the `configs` and `cells` rows of `MEASURED` from
 the setup's stored board (`analyze_model_stats` for the listing's `settings_id`, built as the owner), renamed to the
 stranger's config keys, when that board carries no mark and, for every row of the stranger selection `public_sectors` takes
-(`_page_selection`), the board's configuration with the same row id counts exactly the same trials, failed attempts
+(`page_selection`, taken once per pass for both parts), the board's configuration with the same row id counts exactly the same trials, failed attempts
 included. The same trials under the same row give the same cells, task versions and task counts, and a row only the owner
 sees has no stranger row and is left out, so the copy holds no owner-only or draft-revision trial. A mark means a score the
 board has not taken yet, such as a regrade that changes values without changing trials. Any other board, an owner-only trial in a public
-group, or a board lagging the pass, takes the keyed read: the board's own `CELLS` and `CONFIGS` queries, keyed
-(`KEYED_CELLS`, `KEYED_CONFIGS`) to read only the keys in `MEASURED`, and `usage_totals` over that selection; it skips
-`RETRIED`, since the part carries no retried spend. The listing pass runs right after the owner's rebuild
+group, or a board lagging the pass, takes the keyed read: the board's own cells and `CONFIGS` aggregate in one
+statement (`KEYED_MEASURES`), keyed to read only the keys in `MEASURED`. Both paths then sum `rounds` with
+`usage_totals` over those cells, so a round never depends on the path; neither reads `RETRIED`, since the part carries
+no retried spend. The listing pass runs right after the owner's rebuild
 (`analyze_rebuild_pass`), so a settled board is the usual case. The keyed read is opt-in: each `RAW` branch and `SPANS`' `mixed`
 holds a slot that an unkeyed fill leaves empty, so every query the board runs is byte for byte what it was, and a
 judge branch runs only when a `judge:` key is bound. Each of `rows` names its leaderboard row as `models` does, with
@@ -478,18 +489,21 @@ on as `tasks` (the app's "recorded on N of M"), and the task means' `median`, wh
 interval or quartile (owner, 2026-11-15: the page draws bars only, no whiskers or box). A key no task recorded for that row has every figure null and
 `tasks` 0, never a 0 figure. `rounds` gives `usage_totals`' one-round sum of each usage key and of total tokens, with the tasks summed. Figures are rounded to four decimals. It counts what the
 leaderboard counts: owner-only and draft-revision runs move no figure, and a run on a member's private newer version
-counts as it does on the leaderboard. The part is gated on the leaderboard's digest and held while a run is going, as
-`analysis` is; with no row a stranger counts, a pass stores `none:<digest>` and no part. These rules hold on every lane
+counts as it does on the leaderboard. The part is gated on the leaderboard's digest plus the stored board's
+`computed_at`, so a board rebuild for a correction the page never shows (a backfilled usage value) rebuilds it, and held
+while a run is going, as `analysis` is; with no row a stranger counts, a pass stores `none:<digest>` and no part. These rules hold on every lane
 alike.
 
 The `bytask:<key>` parts (2026-11-15), one per key in `MEASURED`, hold the figures behind the By task card: for each
 member task with a cell, the mean of that key per row over its counted trials and the trial count `n`. They come from the
-same read as `measures`, the stored board's `cells` on the copy path and the keyed `CELLS` otherwise, so they count the
+same read as `measures`, the stored board's `cells` on the copy path and the keyed cells otherwise, so they count the
 same trials. `groups` lists the rows' public keys in the `measures` order, and each task's `means` and `n` index it inside
 the same part. A task is named by the `org` and `name` its Tasks row shows, never by ordinal, because each part is
 written only when its own digest moves and a visitor can hold a newer `tasks` part beside an older `bytask` one. A row
 that never ran a task is null on 0, a cell of a family that is no longer a member is dropped, and tasks are sorted by
-org and name. The parts are written, kept, held mid-run and dropped with `measures`, under its source digest, and carry
+org and name. The parts are written, kept, held mid-run and dropped with `measures`, under its source digest, empty ones
+included, and a stored `measures` missing any of them is rebuilt even mid-run, so a page that finds `measures` can always
+ask for every `bytask` part. They carry
 no version, trial or account. The page asks for one measure at a time with `publicBenchmark.bytask`, since the owner's
 design loads See more's figures only when it opens; on RandomBench (330 tasks, 10 rows) a part is 45 to 59 KiB.
 
@@ -611,8 +625,8 @@ after the watched-group check and even when that check raised, so a launch that 
 back. A refresh failure raises for the pass's retry and keeps `refreshed_at`, so an admin sees the stale time and presses "Refresh public page"; a `ge-ingest` command that fails its refresh logs that step. A pass locks its listing row (`FOR NO KEY UPDATE`) before it reads, so the worker's pass and a command's run in turn and the later one builds on what the first committed; the weaker lock leaves the row's key check free, so the status trigger can insert a listing's first `status` part while a pass holds it. A pass rewrites only the parts whose content changed. A leaderboard rebuild is gated on a digest
 of the stored page and orders, and a `runs` part on a fingerprint of its members' places and runs and of which benchmarks running those tasks are
 published; the `analysis` part is gated on the leaderboard's digest plus the labels of each member version and the
-registry's wording of its terms, and held while a run is going; the `measures` part is gated on the leaderboard's
-digest and held the same way; the `shape` key holds the models' shape the last pass built under. All of these hashes live in `public_benchmarks.source_digests`,
+registry's wording of its terms, and held while a run is going; the `measures` part, with its `bytask:*` parts, is gated on the
+leaderboard's digest plus the stored board's `computed_at` and held the same way; the `shape` key holds the models' shape the last pass built under. All of these hashes live in `public_benchmarks.source_digests`,
 which Zero does not replicate. The `public_benchmark_status` triggers copy the setup's `scores_updating` and `scores_stale` flags into the
 `status` part in the transaction that changes either, and when the setup's stored page row is inserted or deleted (no row
 reads as neither), so "Updating", or the app's "Scores may be stale: their last update failed." after a failed score

@@ -59,19 +59,22 @@ class PublicAnalysisTerms(_Closed):
     capability: dict[str, PublicAnalysisTerm]
 
 
-class PublicAnalysisDomain(_Closed):
-    """One domain and the tasks whose primary domain it is."""
-
-    key: str
-    tasks: int
-
-
 class PublicAnalysisMean(_Closed):
-    """One model's mean reward over a pair and `scored`, the leaderboard's
+    """One model's mean reward over a pair or sector and `scored`, the leaderboard's
     `covered_tasks` there: tasks with a rewarded attempt; a failed one is ungraded."""
 
     mean: float
     scored: int
+
+
+class PublicAnalysisSector(_Closed):
+    """A domain or capability, the tasks whose primary term it is, whether it is thin
+    (under five, shown unranked) and each model's mean in models order; null if none."""
+
+    key: str
+    tasks: int
+    thin: bool
+    means: list[PublicAnalysisMean | None]
 
 
 class PublicAnalysisPair(_Closed):
@@ -98,7 +101,8 @@ class PublicAnalysis(_Closed):
     """The stranger's sector figures; `terms` words each key as the registry does."""
 
     terms: PublicAnalysisTerms
-    domains: list[PublicAnalysisDomain]
+    domains: list[PublicAnalysisSector]
+    capabilities: list[PublicAnalysisSector]
     unlabelled: int
     pairs: list[PublicAnalysisPair]
     models: list[PublicAnalysisModel]
@@ -141,7 +145,7 @@ class PublicMeasures(_Closed):
 
 class PublicTaskMeans(_Closed):
     """One member task, by the `org` and `name` its Tasks row shows: its mean per group
-    over `n` trials, both indexed as the part's `groups`; null on 0 where none ran it."""
+    over `n` trials, indexed as the part's `groups`; null on 0 where none ran it."""
 
     org: str
     name: str
@@ -151,7 +155,7 @@ class PublicTaskMeans(_Closed):
 
 class PublicByTask(_Closed):
     """One measure's task means behind the By task card; `groups` are the public keys
-    the `measures` rows carry, so a figure joins by key, never by another part's order."""
+    the `measures` rows carry, so a figure joins by key, never by part order."""
 
     groups: list[str]
     tasks: list[PublicTaskMeans]

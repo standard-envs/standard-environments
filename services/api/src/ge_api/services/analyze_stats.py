@@ -770,10 +770,12 @@ async def public_sectors(
     viewer: Principal,
     items: Sequence[BenchmarkLeaderboardRow],
     labels: Sequence[Any],
+    chosen: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     """`_document`'s sector section over *viewer*'s page *items* and *labels* rows,
-    reward cells only, with each item's config key; the owner's board is not read."""
-    chosen = await _page_selection(session, benchmark, settings_id, viewer, items)
+    reward cells only, with each item's config key; *chosen*, their `page_selection`."""
+    if chosen is None:
+        chosen = await page_selection(session, benchmark, settings_id, viewer, items)
     trials = chosen["trials"]
     binds = {"configs": chosen["configs"], "trials": trials}
     cells = [
@@ -797,7 +799,7 @@ async def public_sectors(
     return clean(sectors), _item_keys(chosen, items)
 
 
-async def _page_selection(
+async def page_selection(
     session: AsyncSession,
     benchmark: CustomBenchmark,
     settings_id: UUID,
@@ -894,25 +896,26 @@ async def public_measures(
     viewer: Principal,
     items: Sequence[BenchmarkLeaderboardRow],
     keys: Collection[str],
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str], list[str]]:
-    """`_document`'s `configs` and usage `rounds` of *keys* over *viewer*'s page
-    *items*, with each item's config and public key; the stored board's if it may be."""
-    # Review (reuse `public_sectors`' selection and fold the two keyed reads) kept: the
-    # owner rules rebuild time no constraint (2026-11-15), and no measured pass is slow.
-    chosen = await _page_selection(session, benchmark, settings_id, viewer, items)
+    chosen: Mapping[str, Any] | None = None,
+) -> tuple[
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    list[str],
+    list[str],
+    list[dict[str, Any]],
+]:
+    """`_document`'s `configs`, usage `rounds`, item configs, public keys and `cells`
+    of *keys* over *chosen* (`page_selection`); the stored board's when it may be."""
+    if chosen is None:
+        chosen = await page_selection(session, benchmark, settings_id, viewer, items)
     stored = await _stored_measures(session, settings_id, chosen, keys)
     if stored is not None:
         configs, cells = stored
     else:
         params = _binds(chosen) | {"keys": sorted(keys)}
-        cells = [
-            dict(r._mapping)
-            for r in await session.execute(sa.text(q.KEYED_CELLS), params)
-        ]
-        configs = [
-            dict(r._mapping)
-            for r in await session.execute(sa.text(q.KEYED_CONFIGS), params)
-        ]
+        read = (await session.execute(sa.text(q.KEYED_MEASURES), params)).one()
+        # The app's asyncpg connections decode json, so each column comes back a list.
+        cells, configs = read
         _with_intervals(configs, params["medians"])
     # Both paths sum the asked keys' cells, so a round never depends on which one ran;
     # with no retried spend carried, `RETRIED` is not read.
@@ -924,6 +927,7 @@ async def public_measures(
         clean(rounds),
         _item_keys(chosen, items),
         [public[i] for i in ids],
+        clean(cells),
     )
 
 

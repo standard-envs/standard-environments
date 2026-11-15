@@ -4,6 +4,7 @@ app's own reads, and a document is rewritten only when its content changed."""
 from __future__ import annotations
 
 import math
+from collections import defaultdict
 from collections.abc import Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -32,12 +33,13 @@ from ge_api.db.tables import (
 )
 from ge_api.public_benchmark_schemas import (
     PublicAnalysis,
-    PublicAnalysisDomain,
     PublicAnalysisMean,
     PublicAnalysisModel,
     PublicAnalysisPair,
+    PublicAnalysisSector,
     PublicAnalysisTerm,
     PublicAnalysisTerms,
+    PublicByTask,
     PublicCard,
     PublicLeaderboard,
     PublicLeaderboardRow,
@@ -49,6 +51,7 @@ from ge_api.public_benchmark_schemas import (
     PublicRunChunk,
     PublicTask,
     PublicTaskChunk,
+    PublicTaskMeans,
 )
 from ge_api.schemas import (
     BenchmarkLeaderboardRow,
@@ -59,7 +62,11 @@ from ge_api.schemas import (
 )
 from ge_api.services.analyze_parts import Part
 from ge_api.services.analyze_rebuild import request_rebuilds
-from ge_api.services.analyze_stats import public_measures, public_sectors
+from ge_api.services.analyze_stats import (
+    page_selection,
+    public_measures,
+    public_sectors,
+)
 from ge_api.services.custom_benchmarks import MemberRow, list_members, load_owned
 from ge_api.services.leaderboard_model_groups import (
     ModelGroupOwner,
@@ -189,13 +196,13 @@ SHAPE = "shape"
 _SHAPE_DIGEST = _digest(
     [
         _bare(model.model_json_schema(mode="serialization"))
-        for model in (PublicLeaderboard, PublicAnalysis, PublicMeasures)
+        for model in (PublicLeaderboard, PublicAnalysis, PublicMeasures, PublicByTask)
     ]
 )
 
 
-def _part(kind: str, chunk: int) -> str:
-    """The name of a chunk's stored part."""
+def _part(kind: str, chunk: int | str) -> str:
+    """The name of a chunk's stored part, or of a measure's by its key."""
     return f"{kind}:{chunk}"
 
 
@@ -594,8 +601,8 @@ def _analysis(
     None when the section has no domain axis, as after a failed gate."""
 
     def means(pair: Mapping[str, Any]) -> list[PublicAnalysisMean | None]:
-        """Each model's mean over the pair with how many of its tasks it has a reward
-        for, the mean rounded so float noise moves no digest."""
+        """Each model's mean over the pair or term with how many of its tasks it has a
+        reward for, the mean rounded so float noise moves no digest."""
         found = {
             cell["config"]: PublicAnalysisMean(
                 mean=round(cell["mean"], 4), scored=cell["n_tasks"]
@@ -604,11 +611,29 @@ def _analysis(
         }
         return [found.get(key) for key in keys]
 
-    domain = next(
-        (axis for axis in sectors["axes"] if axis["axis"] == TaxonomyAxis.DOMAIN), None
-    )
+    axes = {axis["axis"]: axis for axis in sectors["axes"]}
+    domain = axes.get(TaxonomyAxis.DOMAIN)
     if domain is None:
         return None
+
+    def listed(axis: Mapping[str, Any] | None) -> list[PublicAnalysisSector]:
+        """Each term of *axis* with each model's mean reward over its tasks; a `thin`
+        term (under five tasks) keeps its means, as the app shows it, unranked."""
+        cells: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+        for cell in axis["cells"] if axis else ():
+            if cell["key"] == "reward":
+                cells[cell["term"]].append(cell)
+        return [
+            PublicAnalysisSector(
+                key=term["key"],
+                tasks=term["tasks"],
+                thin=term["thin"],
+                means=means({"cells": cells[term["key"]]}),
+            )
+            for term in (axis["terms"] if axis else ())
+        ]
+
+    capability = axes.get(TaxonomyAxis.CAPABILITY)
 
     def worded(
         axis: TaxonomyAxis, terms: Iterable[str]
@@ -632,13 +657,16 @@ def _analysis(
                 TaxonomyAxis.DOMAIN, (term["key"] for term in domain["terms"])
             ),
             capability=worded(
-                TaxonomyAxis.CAPABILITY, (pair["capability"] for pair in pairs)
+                TaxonomyAxis.CAPABILITY,
+                # Sorted, so a set's hash order moves no digest between processes.
+                sorted(
+                    {pair["capability"] for pair in pairs}
+                    | {term["key"] for term in (capability or {}).get("terms", ())}
+                ),
             ),
         ),
-        domains=[
-            PublicAnalysisDomain(key=term["key"], tasks=term["tasks"])
-            for term in domain["terms"]
-        ],
+        domains=listed(domain),
+        capabilities=listed(capability),
         unlabelled=domain["unlabelled"],
         pairs=[
             PublicAnalysisPair(
@@ -711,6 +739,35 @@ def _measures(
             )
         )
     return PublicMeasures(rows=rows)
+
+
+def _by_task(
+    cells: Sequence[Mapping[str, Any]],
+    keys: Sequence[str],
+    published: Sequence[str],
+    members: Sequence[MemberRow],
+) -> dict[str, PublicByTask]:
+    """Each `MEASURED` key's part: each member task's mean and count per group where a
+    group has a cell, groups in the `measures` rows' order and tasks by org and name."""
+    found = {(c["key"], c["task"], c["config"]): c for c in cells}
+    tasks = sorted({(member.task.org, member.task.name) for member in members})
+    parts = {}
+    for key in MEASURED:
+        rows = []
+        for org, name in tasks:
+            got = [found.get((key, f"{org}/{name}", config)) for config in keys]
+            if not any(got):
+                continue
+            rows.append(
+                PublicTaskMeans(
+                    org=org,
+                    name=name,
+                    means=[None if c is None else _rounded(c["mean"]) for c in got],
+                    n=[0 if c is None else c["n"] for c in got],
+                )
+            )
+        parts[_part(BYTASK, key)] = PublicByTask(groups=list(published), tasks=rows)
+    return parts
 
 
 def _analysis_source(leaderboard: str, labels: Sequence[_Label]) -> str:
@@ -812,6 +869,13 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
     benchmark the stranger can no longer read raises, and leaves every part in place."""
     stored = await _stored(session, listing.listing_id)
     sources = _remembered(listing.source_digests, stored)
+    # A page asks `bytask` only when `measures` is stored, so a `measures` missing one
+    # is rebuilt now, never held: the two are only ever stored together.
+    if (
+        MEASURES in stored
+        and not {_part(BYTASK, key) for key in MEASURED} <= stored.keys()
+    ):
+        sources.pop(MEASURES, None)
     members = await _members(session, listing.benchmark_id)
     chunks = _chunks(members)
     documents, reads = await _task_documents(session, chunks)
@@ -877,6 +941,12 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
         for part, want in wants.items()
     }
     items = await _stranger_items(session, listing) if any(stale.values()) else []
+    # Both sections read the same stranger selection, so it is taken once per pass.
+    chosen = (
+        await page_selection(session, benchmark, listing.settings_id, STRANGER, items)
+        if items and (stale[ANALYSIS] or stale[MEASURES])
+        else None
+    )
     if stale[LEADERBOARD]:
         board = _leaderboard(items, benchmark.name, len(members))
         documents.append(_Document(LEADERBOARD, board.model_dump(mode="json")))
@@ -887,7 +957,7 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
         analysis = None
         if items:
             sectors, keys = await public_sectors(
-                session, benchmark, listing.settings_id, STRANGER, items, labels
+                session, benchmark, listing.settings_id, STRANGER, items, labels, chosen
             )
             analysis = _analysis(sectors, keys, items)
         if analysis is None:
@@ -897,11 +967,21 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
             sources[ANALYSIS] = wanted
     if stale[MEASURES]:
         if items:
-            configs, rounds, keys, published = await public_measures(
-                session, benchmark, listing.settings_id, STRANGER, items, MEASURED
+            configs, rounds, keys, published, cells = await public_measures(
+                session,
+                benchmark,
+                listing.settings_id,
+                STRANGER,
+                items,
+                MEASURED,
+                chosen,
             )
             measures = _measures(configs, rounds, keys, published, items)
             documents.append(_Document(MEASURES, measures.model_dump(mode="json")))
+            documents.extend(
+                _Document(name, part.model_dump(mode="json"))
+                for name, part in _by_task(cells, keys, published, members).items()
+            )
             sources[MEASURES] = measured
         else:
             sources[MEASURES] = _ABSENT + measured
@@ -912,6 +992,9 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
     for part, want in wants.items():
         if sources.get(part) == want or (held[part] and part in stored):
             named.add(part)
+    # The per-task parts are built, held and dropped with `measures`.
+    if MEASURES in named:
+        named |= {_part(BYTASK, key) for key in MEASURED}
     written = await _store(
         session, listing.listing_id, documents, set(stored) - named, stored
     )

@@ -140,7 +140,6 @@ SELECT config, task, key, mean, n, lo, hi, sd FROM cells ORDER BY key, config, t
 """
 #: Configuration × task × metric: mean, count, range and spread of the task's trials.
 CELLS = BASE + _CELLS
-KEYED_CELLS = KEYED_BASE + _CELLS
 
 #: `CELLS` for the reward key only, without the joins the other measures need.
 REWARD_CELLS = f"""
@@ -161,7 +160,7 @@ SELECT config, task, key, value, trial_id::text AS trial FROM v
 """
 )
 
-_CONFIGS = """
+_AGG = """
 , agg AS (
   SELECT config, key,
          CASE WHEN key = ANY(CAST(:medians AS text[]))
@@ -173,12 +172,26 @@ _CONFIGS = """
          percentile_cont(0.75) WITHIN GROUP (ORDER BY mean) AS q3,
          min(mean) AS lo, max(mean) AS hi, sum(n) AS attempts
     FROM cells GROUP BY config, key)
-SELECT * FROM agg ORDER BY key, config
 """
+_CONFIGS = (
+    _AGG
+    + """SELECT * FROM agg ORDER BY key, config
+"""
+)
 #: Configuration × metric over task means, `value` by the registry's aggregate;
 #: `analyze_stats` adds the t interval of a mean.
 CONFIGS = BASE + _CONFIGS
-KEYED_CONFIGS = KEYED_BASE + _CONFIGS
+#: `CELLS` and `CONFIGS` of the bound `:keys` as one statement, two JSON arrays, so
+#: the trials are read once: a CTE that two subqueries read is computed once.
+KEYED_MEASURES = (
+    KEYED_BASE
+    + _AGG
+    + """SELECT
+  (SELECT coalesce(json_agg(c ORDER BY c.key, c.config, c.task), '[]')
+     FROM (SELECT config, task, key, mean, n, lo, hi, sd FROM cells) c) AS cells,
+  (SELECT coalesce(json_agg(a ORDER BY a.key, a.config), '[]') FROM agg a) AS configs
+"""
+)
 
 # Review finding (PR 1174, cap configurations before pairing) does not hold: pairs grow
 # with the square of a group's configurations, but no group's cost is measured as a

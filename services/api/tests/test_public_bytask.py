@@ -8,6 +8,7 @@ import json
 import sqlalchemy as sa
 from test_custom_benchmark_rounds_api import ADMIN, OWNER, STRANGER
 from test_public_analysis import (
+    MODELS,
     _going_run,
     _labelled,
     _pass,
@@ -16,7 +17,7 @@ from test_public_analysis import (
 from test_public_benchmarks import _expire, _parts, _refresh, _second_run
 from test_public_measures import _measured, _stranger_document, _unstored
 
-from ge_api.db.tables import CustomBenchmarkTask
+from ge_api.db.tables import CustomBenchmarkTask, PublicBenchmarkPart
 from ge_api.services import public_benchmarks
 from ge_api.services.custom_benchmarks import set_member_order
 from ge_api.services.public_benchmarks import MEASURED, MEASURES, refresh_listing
@@ -63,7 +64,10 @@ async def test_each_carried_measure_has_a_part_of_the_strangers_task_means(
         assert part["groups"] == list(public.values())
         found = _figures(part)
         want = {
-            (*c["task"].split("/", 1), public[c["config"]]): (_rounded(c["mean"]), c["n"])
+            (*c["task"].split("/", 1), public[c["config"]]): (
+                _rounded(c["mean"]),
+                c["n"],
+            )
             for c in document["cells"]
             if c["key"] == key
         }
@@ -81,6 +85,17 @@ async def test_a_task_a_group_never_ran_is_null_on_no_trial(session, users):
     first = (tasks[0].org, tasks[0].name)
     assert found[(*first, group["model-b"])] == (None, 0)
     assert found[(*first, group["model-a"])][1] > 0
+
+
+async def test_a_task_no_group_ran_is_left_out(session, users):
+    """A member task with no cell in any group has no entry, so no all-null row."""
+    unrun = {model: (0,) for model in MODELS}
+    listing, _, tasks = await _labelled(session, unrun=unrun)
+    await _refresh(session, listing)
+    part = _bytask(await _parts(session, listing))["reward"]
+    named = {(task["org"], task["name"]) for task in part["tasks"]}
+    assert (tasks[0].org, tasks[0].name) not in named
+    assert len(named) == len(tasks) - 1
 
 
 async def test_reordered_tasks_and_groups_keep_each_figure_under_its_own(
@@ -125,7 +140,15 @@ async def test_the_parts_name_no_run_and_no_account(session, users):
     listing, benchmark, tasks = await _labelled(session)
     group, jobs = await _second_run(session, benchmark, tasks, by=STRANGER)
     await _refresh(session, listing)
-    text = json.dumps(_bytask(await _parts(session, listing)))
+    parts = _bytask(await _parts(session, listing))
+    entries = [entry for part in parts.values() for entry in part["tasks"]]
+    assert {frozenset(entry) for entry in entries} == {
+        frozenset({"org", "name", "means", "n"})
+    }
+    # A task's org and name are what the `tasks` part publishes; the org is the owner's.
+    for entry in entries:
+        del entry["org"], entry["name"]
+    text = json.dumps(parts)
     private = [
         STRANGER,
         OWNER,
@@ -191,6 +214,70 @@ async def test_a_held_measures_part_holds_every_task_part(session, users):
     await _refresh(session, listing)
     assert _bytask(await _parts(session, listing)) != before
     assert await refresh_listing(session, listing) == 0
+
+
+async def test_groups_with_no_cells_still_get_every_task_part_empty(
+    session, users, monkeypatch
+):
+    """A page asks `bytask` only once `measures` is stored, so each `MEASURED` key's
+    part is stored with it even when no group has a cell: empty, never absent."""
+    listing, *_ = await _labelled(session)
+    real = public_benchmarks.public_measures
+
+    async def no_cells(*args, **kwargs):
+        """The read with every cell gone."""
+        return (*(await real(*args, **kwargs))[:4], [])
+
+    monkeypatch.setattr(public_benchmarks, "public_measures", no_cells)
+    await _refresh(session, listing)
+    parts = await _parts(session, listing)
+    assert MEASURES in parts
+    bytask = _bytask(parts)
+    assert set(bytask) == set(MEASURED)
+    assert all(part["tasks"] == [] and part["groups"] for part in bytask.values())
+
+
+async def test_measures_and_its_task_parts_are_dropped_together(
+    session, users, monkeypatch
+):
+    """With no row a stranger counts, the pass drops `measures` and every task part."""
+    listing, *_ = await _labelled(session)
+    await _refresh(session, listing)
+    assert set(_bytask(await _parts(session, listing))) == set(MEASURED)
+
+    async def no_rows(*args, **kwargs):
+        """No row a stranger counts."""
+        return []
+
+    monkeypatch.setattr(public_benchmarks, "_stranger_items", no_rows)
+    listing.source_digests = {
+        k: v for k, v in listing.source_digests.items() if k != MEASURES
+    }
+    await session.flush()
+    await _refresh(session, listing)
+    parts = await _parts(session, listing)
+    assert MEASURES not in parts
+    assert _bytask(parts) == {}
+
+
+async def test_a_measures_part_missing_a_task_part_is_rebuilt_even_mid_run(
+    session, users
+):
+    """A stored `measures` without all its task parts is never held: the pass writes
+    them during a run, so a page never sees one without the other."""
+    listing, benchmark, tasks = await _labelled(session)
+    await _refresh(session, listing)
+    await session.execute(
+        sa.delete(PublicBenchmarkPart).where(
+            PublicBenchmarkPart.listing_id == listing.listing_id,
+            PublicBenchmarkPart.part == f"{public_benchmarks.BYTASK}:reward",
+        )
+    )
+    await _going_run(session, benchmark, tasks[0])
+    await _refresh(session, listing)
+    parts = await _parts(session, listing)
+    assert MEASURES in parts
+    assert set(_bytask(parts)) == set(MEASURED)
 
 
 async def test_the_signed_out_page_leaves_the_task_parts_for_their_own_query(

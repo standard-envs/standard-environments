@@ -604,12 +604,14 @@ The board build adds three sections to the document, and the status read adds on
   it ends ("The public site's listing" in `okf/datasets/custom-benchmarks.md`).
 
   The public `measures` part (2026-11-15) carries the `configs` rows and usage `rounds` of the
-  measures in `public_benchmarks.MEASURED`, over the same stranger pool: `public_sectors` and
-  `analyze_stats.public_measures` share `_page_selection`, and `_document` and `public_measures`
-  share `_binds`. It copies those rows from the setup's stored board (`_stored_measures`) when the
-  board has no mark and each stranger row's configuration counts the same trials there, and
-  otherwise reads `KEYED_CELLS` and `KEYED_CONFIGS`, `CELLS` and `CONFIGS` over
-  `KEYED_BASE`, which binds `:keys` and limits each `RAW` branch and `SPANS`' `mixed` to them; a
+  measures in `public_benchmarks.MEASURED`, over the same stranger pool: the listing pass takes
+  `page_selection` once and hands it to both `public_sectors` and
+  `analyze_stats.public_measures`, and `_document` and `public_measures` share `_binds`. It
+  copies those rows from the setup's stored board (`_stored_measures`) when the board has no mark
+  and each stranger row's configuration counts the same trials there, and otherwise reads
+  `KEYED_MEASURES`: one statement over `KEYED_BASE` returning the cells and the `CONFIGS`
+  aggregate (`_AGG`) as two JSON arrays, so the trials are read once. `KEYED_BASE` binds `:keys`
+  and limits each `RAW` branch and `SPANS`' `mixed` to them; a
   judge branch runs only when a `judge:` key is bound. The board's own reads fill those slots
   with nothing, so `BASE`, `CELLS`, `CONFIGS` and every other filled query, `analyze_cells.STORED`
   included, read byte for byte as before (`test_the_boards_own_queries_read_byte_for_byte_as_before`
