@@ -778,6 +778,9 @@ async def test_a_copy_that_stopped_part_way_is_never_read_and_is_retried(
     assert [row.complete for row in rows] == [True]
 
 
+# Review (PR 1899), shown invalid: the exact-scrubber cases stay beside the record
+# tests whose `_local_trial` and storage setup they share; CLAUDE.md sets no file
+# length, and each save names its secret store as the service's callers do.
 async def test_a_copy_with_no_exact_scrubber_keeps_its_mark_and_is_retried(
     session, users, tmp_path, api_app, monkeypatch
 ):

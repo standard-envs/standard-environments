@@ -598,6 +598,10 @@ async def resolve_trial_artifacts(
         return resolved
     try:
         scrubber = await run_scrubber(session, secrets, job_id)
+        if scrubber is not None and resolved.tree is not None:
+            # The locate released the connection before object I/O; the scrubber's
+            # queries took one again, and the stored tree's reads come next.
+            await session.close()
     except BaseException:
         # A cancelled request leaves here too, and the tree's store is already open.
         await resolved.aclose()
@@ -1109,11 +1113,19 @@ def read_output_member(
     )
 
 
+#: The bytes that only ever continue a UTF-8 character.
+_UTF8_CONTINUATION_BYTES = bytes(range(0x80, 0xC0))
+
+
 def _scrubbed_tail(
     payload: bytes, truncated: bool, scrubber: Callable[[str], str]
 ) -> str:
     """A tail window's text, scrubbed; a cut one first drops the end of a registered
     secret it opens on, which no exact match would see."""
+    if truncated:
+        # A cut inside a character leaves its last bytes, which decode to no part of
+        # a key and would hide the key's end from the match below.
+        payload = payload.lstrip(_UTF8_CONTINUATION_BYTES)
     text = payload.decode("utf-8", errors="replace")
     cut_head = getattr(scrubber, "cut_head", None)
     if truncated and callable(cut_head):
@@ -2402,8 +2414,7 @@ def list_run_files(
     """Every retained file of this trial's run folder that is safe to open; a
     stored tree is listed from its manifest, never fetched (452). Blocking."""
     if resolved.tree is not None:
-        listing = _stored_listing(*_manifest_run_rows(resolved), directory)
-        return _without_masked_names(resolved, listing)
+        return _stored_listing(*_manifest_run_rows(resolved), directory)
     children: list[str] = []
     if directory is None:
         entries, truncated = _run_folder(resolved)
@@ -2513,9 +2524,11 @@ def _manifest_run_rows(
         if len(listed) > _MAX_RUN_DEPTH + 2 or not all(map(_encodable, listed)):
             cuts.append("/".join(listed))
             continue
-        if not all(map(_listable, listed)):
-            continue
         path = "/".join(listed)
+        # Every reader of these rows serves or records the path, so one named after
+        # a saved key is left out here, for the route and the paged lister alike.
+        if not all(map(_listable, listed)) or not _unmasked(resolved, path):
+            continue
         rows[path] = _manifest_row(entry, path, tree.select)
     if "harbor.log" not in rows and root_log is not None:
         rows["harbor.log"] = _manifest_row(root_log, "harbor.log", tree.select)

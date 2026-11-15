@@ -3733,6 +3733,9 @@ async def test_selected_native_report_keeps_text_when_companion_is_unreadable(
     )
 
 
+# Review (PR 1899), shown invalid: the masking cases stay in this module. It was 3,730
+# lines before them, CLAUDE.md sets no file length, and they run on this file's own
+# trial, run-folder and shipping helpers, which a split would have to move too.
 async def test_every_file_route_masks_the_runs_opaque_credential(
     client, api_app, session, users, tmp_path
 ) -> None:
@@ -3839,6 +3842,18 @@ async def test_a_downloaded_trajectory_masks_the_runs_opaque_credential(
     assert served == {**step, "message": "X-Api-Key: [redacted:credential] sent"}
 
 
+def test_a_tail_cut_inside_a_character_of_a_saved_key_shows_none_of_the_key() -> None:
+    """TM-03: a preview window cut between the bytes of a key's character still
+    drops the end of that key."""
+    from ge_api.services.trial_artifacts import _scrubbed_tail
+    from ge_core.scrubber import Scrubber
+
+    key = "\u00e9Qx7vR2mT9pLw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM"
+    payload = f"{key}\nlast line\n".encode()[1:]
+
+    assert _scrubbed_tail(payload, True, Scrubber([key])) == "\nlast line\n"
+
+
 async def test_files_are_withheld_when_the_runs_credentials_cannot_be_masked(
     client, api_app, session, users, tmp_path
 ) -> None:
@@ -3932,6 +3947,64 @@ async def test_no_route_names_a_file_after_the_runs_opaque_credential(
         headers=as_user(RUNNER),
     )
     assert kept.status_code == 200 and "kept" in kept.text
+
+
+async def test_a_shipped_run_lists_no_file_or_folder_named_after_a_saved_key(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """TM-03: a shipped run's manifest listing, by route or by page, leaves out the
+    files and folders named after a saved key, and holds no database connection."""
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+    from ge_api.services.trial_artifacts import (
+        resolve_trial_artifacts,
+        run_file_pages,
+    )
+    from ge_core.ports.identity import Principal, Role
+
+    opaque = "Qx7vR2mT9pLw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM"
+    task = await _task(
+        session, name="opaque-shipped", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    secrets = api_app.state.services.secrets
+    await record_job_log_redaction_context(session, secrets, trial.job_id, [opaque])
+    (trial_dir / "agent" / f"notes-{opaque}.txt").write_text("named\n")
+    (trial_dir / "agent" / f"dir-{opaque}").mkdir()
+    (trial_dir / "agent" / f"dir-{opaque}" / "inner.txt").write_text("inner\n")
+    agent = f"{trial.trial_name}/agent"
+    await _ship_run_folder(session, api_app, tmp_path, trial)
+    await session.commit()
+    try:
+        listings = [
+            await client.get(
+                f"/trials/{trial.trial_id}/files",
+                params=params,
+                headers=as_user(RUNNER),
+            )
+            for params in (None, {"directory": agent})
+        ]
+        resolved = await resolve_trial_artifacts(
+            session,
+            Principal(user_id=RUNNER, role=Role.CONTRIBUTOR),
+            trial.trial_id,
+            lane_output_storage=api_app.state.lane_output_storage,
+            secrets=secrets,
+        )
+        assert resolved is not None and resolved.tree is not None
+        released = not session.in_transaction()
+        paged = run_file_pages(resolved)(agent)
+        await resolved.aclose()
+    finally:
+        del api_app.state.lane_output_storage
+
+    for listing in listings:
+        assert listing.status_code == 200, listing.text
+        assert opaque not in listing.text
+    assert f"{agent}/sessions" in listings[1].json()["directories"]
+    assert opaque not in paged.model_dump_json()
+    assert paged.directories == [f"{agent}/sessions"]
+    assert released
 
 
 async def test_the_run_folder_archive_never_names_a_file_after_a_saved_key(
