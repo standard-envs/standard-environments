@@ -224,7 +224,7 @@ export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule)
     const slots = slotsBeside(tile, rows);
     return rows.flatMap(/** Row *index* as a bar, or none when it has no value. */ (row, index) => {
       const value = row[measure.field];
-      return value === null ? [] : [{ ...row, value, slot: slots.get(index)!, figures: `${measure.exact(value)} per round` }];
+      return value == null ? [] : [{ ...row, value, slot: slots.get(index)!, figures: `${measure.exact(value)} per round` }];
     }).sort(/** Fewest first. */ (a, b) => a.value - b.value);
   }
 

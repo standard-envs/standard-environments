@@ -212,7 +212,31 @@ test("a zero is a value: a group with 0 cached tokens keeps a zero-height bar th
   assert.equal(series.data.length, analysisContent().models.length - 1, "only the group with no count is left out");
 });
 
-test("each bar prints as many of three figures as fit its slot, so at a phone's width no cost outruns it, from under a cent to millions",/** Fails if a bar's printed value can be wider than its slot at any magnitude. */ async () => {
+test("a stored row written before a token field existed has no bar for it, and the other measures still draw", /** Fails if a missing field draws as a bar or breaks the chart. */ async () => {
+  const parts = listing();
+  const board = parts.find(/** Whether *part* is the leaderboard. */ part => part.part === "leaderboard").content;
+  delete board.rows[0].input_tokens_per_round;
+  const { root, charts } = await opened(parts);
+  measure(root, "Input tokens").click();
+  const series = perRound(root, charts).last.series[0];
+  assert.equal(series.data.length, board.rows.length - 1, "the row without the field is left out");
+  assert.ok(series.data.every(/** Whether *bar* has a number. */ bar => Number.isFinite(bar.value)));
+  measure(root, "Cost").click();
+  assert.equal(perRound(root, charts).last.series[0].data.length, board.rows.length, "Cost still draws every group");
+});
+
+test("a token measure no group has says so in one line, and one where every group is 0 draws zero-height bars", /** Fails if the new measures stop sharing the empty notice or drop zeros. */ async () => {
+  const { root } = await opened(listing(/** No cached count anywhere. */ () => ({ cached_tokens_per_round: null })));
+  measure(root, "Cached tokens").click();
+  assert.equal(tile(root, "Per round").querySelector(".noPairs")?.textContent, "No model has a cached tokens per round yet.");
+  const zeros = await opened(listing(/** Every group outputs nothing. */ () => ({ output_tokens_per_round: 0 })));
+  measure(zeros.root, "Output tokens").click();
+  const series = perRound(zeros.root, zeros.charts).last.series[0];
+  assert.deepEqual(values(series.data), Array(analysisContent().models.length).fill(0));
+  assert.equal(series.label.formatter({ value: 0 }), "0");
+});
+
+test("each bar prints as many of three figures as fit its slot, so at a phone's width no cost outruns it, from under a cent to millions", /** Fails if a bar's printed value can be wider than its slot at any magnitude. */ async () => {
   // Measured at 390px on 2026-11-15: "$229.25" (47px) outran the 40px least slot; "$0.0000123" would take 69px.
   const mine = watches.length;
   const costs = [0.0000123, 0.4271, 1_234_567];
