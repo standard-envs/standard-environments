@@ -200,6 +200,15 @@ function tileAt(ordinal: number): HTMLElement {
   return element;
 }
 
+/** A promise with the function that settles it, so a test decides when a step ends. */
+function deferred<T = void>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve: (value: T) => void = () => undefined;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 beforeEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   push.mockClear();
@@ -940,19 +949,14 @@ describe("joining", () => {
     expect(screen.getByRole("spinbutton", { name: "To" })).toHaveValue(10);
   });
 
+  /** A rerun ends while the join is saving: the join stays held and submits the range it was clicked on. */
   it("keeps a running join's range and form held when a Use latest version rerun finishes under it", async () => {
     const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: ID, claimed: 9 });
     vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockResolvedValue(retryState(["t2"]));
-    let finishRerun = () => {};
-    vi.spyOn(runGroupsApi, "rerunRunGroup").mockReturnValue(
-      new Promise((resolve) => {
-        finishRerun = () => resolve({} as never);
-      }),
-    );
-    let finishSave = () => {};
-    zero.saving = new Promise<void>((resolve) => {
-      finishSave = resolve;
-    });
+    const rerun = deferred<never>();
+    vi.spyOn(runGroupsApi, "rerunRunGroup").mockReturnValue(rerun.promise);
+    const save = deferred();
+    zero.saving = save.promise;
     const { rerender, client } = renderBoard(campaign({ viewerGroupIds: ["g1"] }), [tile(0), OPEN_TILE]);
     const user = userEvent.setup();
 
@@ -960,7 +964,7 @@ describe("joining", () => {
     await user.click(screen.getByRole("button", { name: "Use latest version" }));
     await screen.findByRole("button", { name: "Starting…" });
     await user.click(screen.getByRole("button", { name: "Join campaign" }));
-    finishRerun();
+    rerun.resolve({} as never);
     await screen.findByRole("button", { name: "Use latest version" });
 
     expect(screen.getByRole("spinbutton", { name: "To" })).toBeDisabled();
@@ -972,21 +976,18 @@ describe("joining", () => {
         <CampaignBoard campaignId={ID} duplicateOf={null} />
       </QueryClientProvider>,
     );
-    finishSave();
+    save.resolve();
 
     await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
     expect(launch.mock.calls[0]?.[0]).toMatchObject({ fromOrdinal: 1, toOrdinal: 9, maxTasks: 9 });
   });
 
+  /** The join settles first: the rerun alone holds the form until it ends. */
   it("keeps the form held by a rerun after the join settles, and frees it when both are done", async () => {
     vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: ID, claimed: 9 });
     vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockResolvedValue(retryState(["t2"]));
-    let finishRerun = () => {};
-    vi.spyOn(runGroupsApi, "rerunRunGroup").mockReturnValue(
-      new Promise((resolve) => {
-        finishRerun = () => resolve({} as never);
-      }),
-    );
+    const rerun = deferred<never>();
+    vi.spyOn(runGroupsApi, "rerunRunGroup").mockReturnValue(rerun.promise);
     renderBoard(campaign({ viewerGroupIds: ["g1"] }), [tile(0), OPEN_TILE]);
     const user = userEvent.setup();
 
@@ -997,7 +998,7 @@ describe("joining", () => {
     await screen.findByText("9 tasks claimed.");
 
     expect(screen.getByRole("spinbutton", { name: "To" })).toBeDisabled();
-    finishRerun();
+    rerun.resolve({} as never);
     await waitFor(() => expect(screen.getByRole("spinbutton", { name: "To" })).toBeEnabled());
   });
 
