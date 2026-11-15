@@ -1304,7 +1304,13 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   queue at `_stopped_before_launch`, which re-reads cancel and pause after the claim,
   after bundle materialisation, and after runner preparation, just before submit. `POST /run-groups/{id}/resume` clears it and wakes the
   dispatcher. Both authorize like cancel; a cancelled group cannot be paused, and there
-  is no timed resume. The runs table shows a "paused" chip and line and a Resume group
+  is no timed resume. A held row keeps its runner-image proof while paused: the
+  admission pass's invalidation (`_invalidate_runner_preparations`) skips every row
+  `store.held_from_admission()` holds, the pause and a filling campaign's pledge, so a
+  worker release no longer wakes each held row to re-prepare; the first pass after the
+  resume returns it to preparation if its proof went stale. Before 2026-11-14 one
+  paused group's 87 rows each took about 36 such wakes in six days.
+  The runs table shows a "paused" chip and line and a Resume group
   button beside Cancel group; Pause and Cancel show while a child is live or a failure
   awaits automatic retry, and neither takes a click while the other's request runs; the
   "paused" chip shows until resume, and a paused group's queued work keeps neither the
