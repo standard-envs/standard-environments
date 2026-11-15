@@ -7,10 +7,12 @@ import asyncio
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_benchmark_facets import (
+    _built,
     _capability_of,
     _committed_catalog,
+    _marks_and_rebuilds,
 )
 
 import ge_api.services.site_counts as site_counts_service
@@ -54,3 +56,15 @@ async def test_a_committed_facet_write_notifies_the_api(isolated_engine) -> None
         while payloads[-1] != END:
             payloads.append(await asyncio.wait_for(heard.get(), timeout=5))
     assert payloads == ["", "", END]
+
+
+async def test_a_legacy_category_edit_marks_its_publication(
+    session: AsyncSession,
+) -> None:
+    """A built member with no capability assignment counts its legacy category, so
+    changing only `category` marks and rebuilds its publication."""
+    dataset_id, members, _orphan = await _built(session, "facet-category")
+    members[1].category = "Coding & Software Maintenance"
+    await session.flush()
+    keys = await _marks_and_rebuilds(session, dataset_id)
+    assert "coding_software_maintenance" in keys
