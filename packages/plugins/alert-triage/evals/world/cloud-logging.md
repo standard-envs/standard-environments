@@ -35,6 +35,18 @@ Continuation merge (logs.py:46-62, called at tools.py:130): an entry with a `con
 - For a log-based-metric alert, entries inside the alert window that match the metric's filter, for example a `job failed ... error="..."` line (SKILL.md:24-25).
 - An unparseable filter should answer 400 with the `error.message` shape above, so the agent can correct itself.
 
+## What the fake answers
+`generator/world/fake_logging.py` holds one project's entries as Logging's own JSON and changes nothing; `logging_filter.py` reads the filter.
+- Answered: POST `/v2/entries:list`, in one page with no `nextPageToken`, whatever `pageSize` says.
+- A token is checked by a function the world passes in (the sign-in fake's `allows` with `logging.read`). Without one the call is 401. `resourceNames` must be this project alone, else 403. Another verb, path or host is a logged 404.
+- `orderBy` is `timestamp asc` (the default) or `timestamp desc`; anything else, or a body that is not an object with a text `filter`, is 400. An empty filter returns every entry, and nothing matching is `{}`.
+- The filter: comparisons `=`, `!=`, `:` (has; `:*` is "is present"), `=~`, `!~`, `<`, `<=`, `>`, `>=`; a field path with quoted names (`jsonPayload.container.metadata."com.docker.compose.service"`); values in brackets joined by `OR` or `AND` (`=("api" OR "worker")`); `AND`, `OR`, `NOT`, `-`, brackets, and terms side by side read as `AND`; a bare word or quoted text is searched for in the whole entry.
+- `=`, `!=`, `:` and the bare search ignore case; `=~` and `!~` do not, and are Python's `re.search`, which reads the five recorded metric filters as RE2 does. `timestamp` is compared as a time and `severity` by rank. A field the entry lacks matches only `!=` and `!~`.
+- A filter it cannot read is 400 `Unparseable filter: syntax error at line 1, token '<token>'`, the recorded refusal's wording; `logName=` gives the recorded body exactly.
+- Not read: functions (`ip_in_net`, `sample`, `search`), `SEARCH`, a regular expression RE2 takes and Python does not, and time values that are not RFC 3339. A filter using one is refused, or read as text, where Logging would take it.
+- The log names each request's filter, order and the `insertId` of every entry returned, and never a token.
+- Not recorded, so the fake's own reading: the 401, 403 and 404 bodies, the 400 for a malformed body, case rules, what a missing field matches, and the token named in a refusal.
+
 ## What a verifier can read back
 - POST bodies show the filter, window and page count. A window that starts before the alert opened and ends after it shows the agent read "around the start".
 - A filter that matches the log-based metric's own filter shows the agent followed SKILL.md step 4.
@@ -50,7 +62,7 @@ All under `tests/data/logging/`.
 - `metrics.json`: a log-based metrics list (5 metrics). No plugin code calls the metrics endpoint, so no call here answers with it. It does show real filter text.
 
 ## Not known yet
-- Which Logging filter features the agent uses beyond `=`, `=~`, `:`, `AND`, `OR`, `logName`, `jsonPayload.*`, `textPayload`. A fake that rejects a valid filter would mislead the agent.
+- Which Logging filter features the agent uses beyond `=`, `=~`, `:`, `AND`, `OR`, `logName`, `jsonPayload.*`, `textPayload`. A fake that rejects a valid filter would mislead the agent; what this one reads is under "What the fake answers".
 - How the fake gets requests. `triage_run.py:94` passes no `base_url` and no environment override exists, so the fake must be reached by the real hostname. The same open point as in cloud-monitoring.md.
 - Real behavior when nothing matches: the code accepts a missing `entries` key, but no recorded empty answer exists.
 - Whether any scenario needs more than one page. Only `text-payload-mixed-sources` shows a token, an opaque string that looks recorded, not invented.

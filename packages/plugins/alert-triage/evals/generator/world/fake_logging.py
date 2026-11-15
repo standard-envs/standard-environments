@@ -1,0 +1,81 @@
+"""The eval's fake Cloud Logging: one project's log entries, read with the query language's common part."""
+
+from __future__ import annotations
+
+import copy
+import threading
+from collections.abc import Callable, Sequence
+from datetime import datetime
+from typing import Any
+
+from exchange import Answer, Call, Log, google_refusal
+from logging_filter import Unparseable, compiled
+
+ORDERS = {"timestamp asc": False, "timestamp desc": True}
+
+
+class Logging:
+    """The log entries a scenario's project holds; nothing a caller sends changes them."""
+
+    #: The host this fake answers for, the contract's `Fake answers for:` line.
+    HOSTS = ("logging.googleapis.com",)
+
+    def __init__(
+        self,
+        log: Log,
+        *,
+        project: str,
+        authorized: Callable[[str], bool],
+        entries: Sequence[dict[str, Any]],
+    ) -> None:
+        """Hold the project's entries as Logging's own JSON, oldest first, and the check of a read token."""
+        self._log = log
+        self._project = project
+        self._authorized = authorized
+        self._entries = sorted(
+            copy.deepcopy(list(entries)), key=lambda entry: datetime.fromisoformat(entry["timestamp"])
+        )
+        self._lock = threading.Lock()
+
+    def state(self) -> dict[str, Any]:
+        """What a verifier reads: the `insertId` of every entry held, oldest first."""
+        return {"entries": [entry["insertId"] for entry in self._entries]}
+
+    def answer(self, call: Call) -> Answer:
+        """Answer one read and log it; requests are logged in the order they arrive."""
+        scheme, _, bearer = call.headers.get("authorization", "").partition(" ")
+        with self._lock:
+            authorized = scheme == "Bearer" and self._authorized(bearer)
+            if call.host not in self.HOSTS:
+                entry: dict[str, Any] = {"method": "unknown_host", "host": call.host, "path": call.path}
+                answer = google_refusal(404, "NOT_FOUND", "Requested entity was not found.")
+            elif not authorized:
+                entry = {"method": "unauthorized", "verb": call.method, "path": call.path}
+                answer = google_refusal(401, "UNAUTHENTICATED", "Request had invalid authentication credentials.")
+            elif (call.method, call.path) != ("POST", "/v2/entries:list"):
+                entry = {"method": "unknown", "verb": call.method, "path": call.path}
+                answer = google_refusal(404, "NOT_FOUND", "Requested entity was not found.")
+            else:
+                entry, answer = self._list(call.json())
+            self._log.add("logging", {**entry, "status": answer.status})
+            return Answer(answer.status, copy.deepcopy(answer.body))
+
+    def _list(self, body: Any) -> tuple[dict[str, Any], Answer]:
+        """The entries a filter passes, in the asked order, in one page."""
+        sent = body if isinstance(body, dict) else {}
+        names, text, order = sent.get("resourceNames"), sent.get("filter", ""), sent.get("orderBy", "timestamp asc")
+        entry: dict[str, Any] = {"method": "entries.list", "resources": names, "filter": text, "order": order}
+        invalid = google_refusal(400, "INVALID_ARGUMENT", "Request contains an invalid argument.")
+        if not isinstance(names, list) or not names or not isinstance(text, str) or order not in ORDERS:
+            return entry, invalid
+        if names != [f"projects/{self._project}"]:
+            return entry, google_refusal(403, "PERMISSION_DENIED", "The caller does not have permission")
+        try:
+            passes = compiled(text)
+        except Unparseable as refusal:
+            return entry, google_refusal(400, "INVALID_ARGUMENT", str(refusal))
+        found = [held for held in self._entries if passes(held)]
+        if ORDERS[order]:
+            found.reverse()
+        returned = [held["insertId"] for held in found]
+        return {**entry, "returned": returned}, Answer(200, {"entries": found} if found else {})

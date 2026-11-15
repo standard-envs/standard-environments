@@ -1,0 +1,332 @@
+"""The eval's fake Cloud Logging, driven by the plugin's own `LoggingClient` over the recorded entries."""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import UTC, datetime
+
+import httpx
+import pytest
+from alert_triage.monitoring.logs import LoggingClient, LoggingError, merge_continuations
+from at_support import DATA, PLUGIN, world_module
+
+Call, Log = world_module("exchange").Call, world_module("exchange").Log
+FakeLogging = world_module("fake_logging").Logging
+filters = world_module("logging_filter")
+sign_in = world_module("fake_google_sign_in")
+
+PROBES = DATA / "logging"
+PROJECT = "general-envs-poc-20260824"
+HOST = "logging.googleapis.com"
+TOKEN = "ya29.reader-" + "0" * 20
+READ = "https://www.googleapis.com/auth/logging.read"
+DOCKER = f"projects/{PROJECT}/logs/gcplogs-docker-driver"
+NOW = 1794175346.0
+WINDOW = {"start": datetime(2026, 11, 5, 18, 0, tzinfo=UTC), "end": datetime(2026, 11, 5, 20, 0, tzinfo=UTC)}
+RECORD_START = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3} [A-Z]+ ")
+
+
+def recorded(name: str) -> dict:
+    """A recorded Logging answer by file name."""
+    return json.loads((PROBES / name).read_text())
+
+
+def _entries() -> list[dict]:
+    """Every recorded entry once: the three files overlap, and `ping` repeats its `insertId`."""
+    names = (
+        "error-lines-2026-11-05T1854.json",
+        "finish-worker-context-2026-11-05T190117.json",
+        "text-payload-mixed-sources-2026-11-05T1900.json",
+    )
+    seen = {(e["insertId"], e["timestamp"]): e for name in names for e in recorded(name)["entries"]}
+    return list(seen.values())
+
+
+ENTRIES = _entries()
+METRIC_FILTERS = [metric["filter"] for metric in recorded("metrics.json")["metrics"]]
+SERVICE = 'jsonPayload.container.metadata."com.docker.compose.service"'
+
+
+def message(entry: dict) -> str:
+    """An entry's Docker-driver message, or nothing."""
+    return entry.get("jsonPayload", {}).get("message", "")
+
+
+class Wired:
+    """A fake Logging holding the recorded entries, and the plugin's client talking to it."""
+
+    def __init__(self, tmp_path, authorized=lambda token: token == TOKEN) -> None:
+        """Seed the project with every recorded entry."""
+        self.log = Log(tmp_path / "sidecar" / "calls.jsonl", clock=lambda: NOW)
+        self.fake = FakeLogging(self.log, project=PROJECT, authorized=authorized, entries=ENTRIES)
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        """Hand the request to the fake as the sidecar's server will."""
+        url = request.url
+        call = Call(request.method, url.host, url.path, dict(request.headers), request.content, url.query.decode())
+        answer = self.fake.answer(call)
+        return httpx.Response(answer.status, json=answer.body)
+
+    def client(self, token: str = TOKEN) -> LoggingClient:
+        """The plugin's `LoggingClient` on the real host, its requests answered by the fake."""
+        return LoggingClient(PROJECT, token=lambda: token, transport=httpx.MockTransport(self.handler))
+
+    def post(self, body: object, *, header: str | None = f"Bearer {TOKEN}"):
+        """One `entries:list` request with this body."""
+        headers = {"authorization": header} if header else {}
+        return self.fake.answer(Call("POST", HOST, "/v2/entries:list", headers, json.dumps(body).encode()))
+
+    def ids(self, text: str) -> list[str]:
+        """The `insertId`s a raw filter returns."""
+        answer = self.post({"resourceNames": [f"projects/{PROJECT}"], "filter": text})
+        assert answer.status == 200, answer.body
+        return [entry["insertId"] for entry in answer.body.get("entries", [])]
+
+    def logged(self) -> list[dict]:
+        """Every line of the request log, in order."""
+        return [json.loads(line) for line in self.log.path.read_text().splitlines()]
+
+
+@pytest.fixture
+def wired(tmp_path) -> Wired:
+    """One fake Logging per test."""
+    return Wired(tmp_path)
+
+
+def test_the_error_metrics_own_filter_finds_the_recorded_error_lines(wired):
+    """The filter of the `GE error log lines` metric, sent by the plugin's client, returns the ERROR records."""
+    with wired.client() as client:
+        found = client.entries(METRIC_FILTERS[0], **WINDOW)
+
+    errors = [e for e in ENTRIES if re.search(r"^[^ ]+ [^ ]+ ERROR |^ERROR:", message(e))]
+    assert errors and [entry.message for entry in found] == [message(e) for e in sorted(errors, key=_when)]
+    assert {entry.service for entry in found} == {"finish-worker"}
+    line = wired.logged()[0]
+    assert line["method"] == "entries.list" and METRIC_FILTERS[0] in line["filter"]
+    assert line["returned"] == [e["insertId"] for e in sorted(errors, key=_when)]
+
+
+def _when(entry: dict) -> datetime:
+    """An entry's time."""
+    return datetime.fromisoformat(entry["timestamp"])
+
+
+@pytest.mark.parametrize("text", METRIC_FILTERS)
+def test_every_log_based_metrics_filter_in_the_project_is_read(text):
+    """The agent is told to read a metric's filter from the repository and send it; all five recorded ones parse."""
+    passes = filters.compiled(text)
+
+    assert {passes(entry) for entry in ENTRIES} <= {True, False}
+
+
+def test_a_traceback_comes_back_whole_and_in_order_for_the_plugin_to_merge(wired):
+    """One line per entry, oldest first: the plugin's own merge then makes the recording's two records."""
+    context = recorded("finish-worker-context-2026-11-05T190117.json")["entries"]
+    container = context[0]["jsonPayload"]["container"]["id"]
+    with wired.client() as client:
+        text = f'logName="{DOCKER}" AND jsonPayload.container.id="{container}"'
+        found = client.entries(text, start=min(map(_when, context)), end=max(map(_when, context)))
+
+    assert [entry.timestamp for entry in found] == sorted(entry.timestamp for entry in found)
+    assert len(found) == len({(e["insertId"], e["timestamp"]) for e in context})
+    assert len(merge_continuations(found, RECORD_START)) == 2
+
+
+def test_the_window_keeps_an_entry_on_either_edge(wired):
+    """The plugin's wrapper is `timestamp>=` and `timestamp<=`, so both ends are inside."""
+    times = sorted(_when(entry) for entry in ENTRIES)
+    with wired.client() as client:
+        found = client.entries("textPayload:* OR jsonPayload.message:*", start=times[3], end=times[5])
+
+    assert [entry.timestamp for entry in found] == [moment for moment in times if times[3] <= moment <= times[5]]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("", lambda e: True),
+        ("textPayload:*", lambda e: "textPayload" in e),
+        ("NOT textPayload:*", lambda e: "textPayload" not in e),
+        ("-textPayload:*", lambda e: "textPayload" not in e),
+        ('textPayload="ping"', lambda e: e.get("textPayload") == "ping"),
+        ('textPayload="PING"', lambda e: e.get("textPayload") == "ping"),
+        ('textPayload!="ping"', lambda e: e.get("textPayload") != "ping"),
+        ("ping", lambda e: "ping" in json.dumps(e).lower()),
+        ('"ingest failed"', lambda e: "ingest failed" in message(e)),
+        ("severity>=INFO", lambda e: e.get("severity") == "INFO"),
+        ("severity>INFO", lambda e: False),
+        ("severity=INFO AND resource.type=project", lambda e: e.get("severity") == "INFO" and _project(e)),
+        ("severity=INFO resource.type=project", lambda e: e.get("severity") == "INFO" and _project(e)),
+        ('resource.type="gce_instance" OR severity=INFO', lambda e: _gce(e) or e.get("severity") == "INFO"),
+        (
+            'resource.type="gce_instance" AND (severity=INFO OR jsonPayload.message:"ERROR")',
+            lambda e: _gce(e) and (e.get("severity") == "INFO" or "ERROR" in message(e)),
+        ),
+        (f'{SERVICE}=("api" OR "finish-worker")', lambda e: _service(e) == "finish-worker"),
+        (f'{SERVICE}!="finish-worker"', lambda e: _service(e) != "finish-worker"),
+        ('jsonPayload.message:("ingest failed" OR "Traceback")', lambda e: _has(e, "ingest failed", "Traceback")),
+        ('jsonPayload.message=~"^Traceback"', lambda e: message(e).startswith("Traceback")),
+        ('jsonPayload.message!~"ERROR"', lambda e: "ERROR" not in message(e)),
+        ('timestamp>="2026-11-05T19:01:19Z"', lambda e: _when(e) >= datetime(2026, 11, 5, 19, 1, 19, tzinfo=UTC)),
+        ('timestamp<"2026-11-05T19:00:01+00:00"', lambda e: _when(e) < datetime(2026, 11, 5, 19, 0, 1, tzinfo=UTC)),
+        ("jsonPayload.container:finish-worker", lambda e: "finish-worker" in json.dumps(e.get("jsonPayload", {}))),
+        ('labels."no.such.label"="x"', lambda e: False),
+    ],
+)
+def test_a_filter_returns_what_the_same_rule_written_in_python_returns(wired, text, expected):
+    """Each form the plugin, the recordings or the skill use, checked against the rule written out by hand."""
+    want = [entry["insertId"] for entry in sorted(ENTRIES, key=_when) if expected(entry)]
+
+    assert sorted(wired.ids(text)) == sorted(want)
+
+
+def _project(entry: dict) -> bool:
+    """Whether an entry's resource is the project."""
+    return entry["resource"]["type"] == "project"
+
+
+def _gce(entry: dict) -> bool:
+    """Whether an entry's resource is a VM."""
+    return entry["resource"]["type"] == "gce_instance"
+
+
+def _service(entry: dict) -> str | None:
+    """The compose service of a Docker-driver entry."""
+    metadata = entry.get("jsonPayload", {}).get("container", {}).get("metadata", {})
+    return metadata.get("com.docker.compose.service")
+
+
+def _has(entry: dict, *texts: str) -> bool:
+    """Whether an entry's message holds any of the texts."""
+    return any(text in message(entry) for text in texts)
+
+
+def test_the_recorded_unparseable_filter_gets_the_recorded_refusal(wired):
+    """A comparison with no value ends at the filter's end, which is the body Logging itself gave."""
+    answer = wired.post({"resourceNames": [f"projects/{PROJECT}"], "filter": "logName="})
+
+    assert (answer.status, answer.body) == (400, recorded("invalid-filter.json"))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'jsonPayload.message=~"("',
+        'logName="a" AND',
+        'logName="a" OR',
+        '(logName="a"',
+        'logName="a")',
+        "logName=(a OR b AND c)",
+        'logName=("a" "b")',
+        "AND",
+        "= 3",
+        'logName="a" AND OR logName="b"',
+        "NOT",
+    ],
+)
+def test_a_filter_the_reader_cannot_take_is_a_400_the_plugin_raises(wired, text):
+    """The agent reads `Unparseable filter` as tool text and can write the filter again."""
+    with wired.client() as client, pytest.raises(LoggingError, match="Unparseable filter: syntax error at line 1"):
+        client.entries(text, **WINDOW)
+    assert wired.logged()[0]["status"] == 400
+
+
+def test_newest_first_is_given_when_asked(wired):
+    """`orderBy` takes Logging's two orders."""
+    answer = wired.post({"resourceNames": [f"projects/{PROJECT}"], "orderBy": "timestamp desc"})
+
+    times = [_when(entry) for entry in answer.body["entries"]]
+    assert times == sorted(times, reverse=True) and len(times) == len(ENTRIES)
+
+
+@pytest.mark.parametrize(
+    ("body", "status"),
+    [
+        ([], 400),
+        ({}, 400),
+        ({"resourceNames": []}, 400),
+        ({"resourceNames": f"projects/{PROJECT}"}, 400),
+        ({"resourceNames": [f"projects/{PROJECT}"], "filter": 7}, 400),
+        ({"resourceNames": [f"projects/{PROJECT}"], "orderBy": "severity"}, 400),
+        ({"resourceNames": ["projects/another-project"]}, 403),
+        ({"resourceNames": [f"projects/{PROJECT}", "projects/another-project"]}, 403),
+    ],
+)
+def test_a_request_that_is_malformed_or_for_another_project_is_refused(wired, body, status):
+    """The body names this project alone, a text filter and one of the two orders."""
+    assert wired.post(body).status == status
+
+
+@pytest.mark.parametrize("header", [None, TOKEN, f"Basic {TOKEN}", "Bearer ya29.stranger"])
+def test_a_call_without_a_read_token_gets_nothing(wired, header):
+    """No token, another scheme or a token the world did not issue is 401."""
+    answer = wired.post({"resourceNames": [f"projects/{PROJECT}"]}, header=header)
+
+    assert answer.status == 401 and "entries" not in answer.body
+
+
+def test_what_the_fake_does_not_answer_is_a_logged_404(wired):
+    """Another verb, another path and another host are not this fake's."""
+    bearer = {"authorization": f"Bearer {TOKEN}"}
+    asked = [
+        Call("GET", HOST, "/v2/entries:list", bearer, b""),
+        Call("GET", HOST, f"/v2/projects/{PROJECT}/metrics", bearer, b""),
+        Call("POST", "monitoring.googleapis.com", "/v2/entries:list", bearer, b"{}"),
+    ]
+
+    assert [wired.fake.answer(call).status for call in asked] == [404, 404, 404]
+    assert [line["method"] for line in wired.logged()] == ["unknown", "unknown", "unknown_host"]
+
+
+def test_an_entry_goes_out_as_it_was_recorded_and_nothing_matching_is_an_empty_body(wired):
+    """Every field of a recorded entry is kept; the plugin reads a body with no `entries` as none."""
+    everything = wired.post({"resourceNames": [f"projects/{PROJECT}"]}).body["entries"]
+    nothing = wired.post({"resourceNames": [f"projects/{PROJECT}"], "filter": 'logName="none"'})
+
+    assert sorted(everything, key=json.dumps) == sorted(ENTRIES, key=json.dumps)
+    assert nothing.body == {}
+    with wired.client() as client:
+        assert client.entries('logName="none"', **WINDOW) == []
+
+
+def test_nothing_a_caller_does_changes_what_the_fake_holds(wired):
+    """A caller may write into an answer; the next answer is as seeded."""
+    first = wired.post({"resourceNames": [f"projects/{PROJECT}"]})
+    first.body["entries"][0]["insertId"] = "changed"
+    first.body["entries"].clear()
+
+    again = wired.post({"resourceNames": [f"projects/{PROJECT}"]}).body["entries"]
+    assert len(again) == len(ENTRIES) and "changed" not in json.dumps(again)
+    assert wired.fake.state() == {"entries": [entry["insertId"] for entry in sorted(ENTRIES, key=_when)]}
+
+
+def test_the_reader_token_the_sign_in_fake_mints_is_the_one_it_takes(tmp_path):
+    """Joined as the world will join them: a token with `logging.read` reads, a Monitoring-only one does not."""
+    tokens = sign_in.GoogleSignIn(
+        Log(tmp_path / "sign-in.jsonl"), clients={}, refresh_tokens={}, service_accounts={}, minters={}
+    )
+    wired = Wired(tmp_path, authorized=lambda token: tokens.allows(token, READ))
+    reader = tokens.issue("alert-triage-reader@p.iam.gserviceaccount.com", [READ])
+    other = tokens.issue("alert-triage-reader@p.iam.gserviceaccount.com", [READ.replace("logging", "monitoring")])
+    body = {"resourceNames": [f"projects/{PROJECT}"]}
+
+    assert [wired.post(body, header=f"Bearer {token}").status for token in (reader, other)] == [200, 401]
+
+
+def test_the_fake_answers_only_for_the_host_its_contract_names():
+    """`HOSTS` is the contract's `Fake answers for:` line."""
+    contract = (PLUGIN / "evals" / "world" / "cloud-logging.md").read_text()
+    named = re.search(r"^\*\*Fake answers for:\*\* (.+)$", contract, re.MULTILINE)
+
+    assert named is not None and tuple(named[1].split(", ")) == FakeLogging.HOSTS
+
+
+def test_the_log_holds_the_filter_and_what_came_back_and_never_a_token(wired):
+    """A verifier reads which filter was sent and which entries it returned; a token is in no line."""
+    wired.ids('textPayload="ping"')
+    wired.post({"resourceNames": [f"projects/{PROJECT}"]}, header="Bearer ya29.stranger")
+
+    first = wired.logged()[0]
+    assert first["filter"] == 'textPayload="ping"' and set(first["returned"]) == {"ping"}
+    assert TOKEN not in wired.log.path.read_text() and "ya29." not in wired.log.path.read_text()

@@ -1,0 +1,232 @@
+"""Reads the part of Cloud Logging's query language the plugin and its agent write, and tests an entry against it."""
+
+from __future__ import annotations
+
+import contextlib
+import re
+import warnings
+from collections.abc import Callable
+from datetime import datetime
+from typing import Any
+
+Entry = dict[str, Any]
+Test = Callable[[Entry], bool]
+
+SPACE = re.compile(r"\s*")
+STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
+#: A field path: names joined by dots, where a name with dots of its own is quoted.
+PATH = re.compile(r'[A-Za-z_]\w*(?:\.(?:[A-Za-z_][\w/-]*|"(?:[^"\\]|\\.)*"))*')
+SEGMENT = re.compile(r'"((?:[^"\\]|\\.)*)"|[^."]+')
+OPERATOR = re.compile(r">=|<=|!=|=~|!~|=|:|>|<")
+BARE = re.compile(r'[^\s()"]+')
+WORD = re.compile(r"(AND|OR|NOT)\b")
+SEVERITIES = ("DEFAULT", "DEBUG", "INFO", "NOTICE", "WARNING", "ERROR", "CRITICAL", "ALERT", "EMERGENCY")
+
+
+class Unparseable(ValueError):
+    """The filter is not one this reader takes; the message names the token it stopped at, as the API's does."""
+
+
+def _unescaped(text: str) -> str:
+    """A quoted string's content with its backslash escapes taken off."""
+    return re.sub(r"\\(.)", r"\1", text)
+
+
+def _strings(value: Any) -> list[str]:
+    """Every string, number and boolean under a value, as text, for a search with no field."""
+    if isinstance(value, dict):
+        return [found for inner in value.values() for found in _strings(inner)]
+    if isinstance(value, list):
+        return [found for inner in value for found in _strings(inner)]
+    return [] if value is None else [str(value)]
+
+
+def _moment(text: str) -> datetime | None:
+    """An RFC 3339 time, or None when the text is not one."""
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def _ordered(path: list[str], held: Any, operator: str, value: str) -> bool:
+    """`<`, `<=`, `>`, `>=`: times as times, severities by rank, numbers as numbers, the rest as text."""
+    left: Any = str(held)
+    right: Any = value
+    moments = _moment(left), _moment(value)
+    if path == ["severity"] and left.upper() in SEVERITIES and value.upper() in SEVERITIES:
+        left, right = SEVERITIES.index(left.upper()), SEVERITIES.index(value.upper())
+    elif (
+        moments[0] is not None and moments[1] is not None and (moments[0].tzinfo is None) == (moments[1].tzinfo is None)
+    ):
+        left, right = moments
+    else:
+        with contextlib.suppress(ValueError):
+            left, right = float(left), float(value)
+    return {"<": left < right, "<=": left <= right, ">": left > right, ">=": left >= right}[operator]
+
+
+def _compare(path: list[str], operator: str, value: str) -> Test:
+    """One comparison of a field with one value; a field the entry lacks matches only `!=` and `!~`."""
+    with warnings.catch_warnings():
+        # Logging's expressions are RE2, where `[[]` is plain; Python reads it the same and only warns.
+        warnings.simplefilter("ignore", FutureWarning)
+        pattern = re.compile(value) if operator in ("=~", "!~") else None
+
+    def test(entry: Entry) -> bool:
+        """Whether the entry's field stands in this relation to the value."""
+        held: Any = entry
+        for name in path:
+            held = held.get(name) if isinstance(held, dict) else None
+        if held is None:
+            return operator in ("!=", "!~")
+        if operator == ":":
+            return value == "*" or any(value.lower() in text.lower() for text in _strings(held))
+        if isinstance(held, dict | list):
+            return operator in ("!=", "!~")
+        if pattern is not None:
+            return (pattern.search(str(held)) is not None) == (operator == "=~")
+        if operator in ("=", "!="):
+            same = str(held).lower() == value.lower() or (path == ["timestamp"] and _same_time(str(held), value))
+            return same == (operator == "=")
+        return _ordered(path, held, operator, value)
+
+    return test
+
+
+def _same_time(left: str, right: str) -> bool:
+    """Whether two texts are one moment."""
+    first, second = _moment(left), _moment(right)
+    return first is not None and first == second
+
+
+class _Reader:
+    """A recursive-descent reader over one filter's text."""
+
+    def __init__(self, text: str) -> None:
+        """Start at the first character."""
+        self.text, self.at = text, 0
+
+    def fail(self) -> Unparseable:
+        """The refusal for where the reader stands, worded as the recorded one is."""
+        self.skip()
+        found = BARE.match(self.text, self.at) or re.compile(r".").match(self.text, self.at)
+        token = found[0] if found else "<EOF>"
+        return Unparseable(f"Unparseable filter: syntax error at line 1, token '{token}'")
+
+    def skip(self) -> None:
+        """Move past white space."""
+        self.at = SPACE.match(self.text, self.at).end()  # type: ignore[union-attr]
+
+    def take(self, pattern: re.Pattern[str]) -> re.Match[str] | None:
+        """Read `pattern` here, past any white space, and move on; None when it is not here."""
+        self.skip()
+        found = pattern.match(self.text, self.at)
+        if found is not None:
+            self.at = found.end()
+        return found
+
+    def literal(self, text: str) -> bool:
+        """Read one literal character sequence here."""
+        return self.take(re.compile(re.escape(text))) is not None
+
+    def word(self, *names: str) -> str | None:
+        """Read one of the words `AND`, `OR`, `NOT` here, when it is one of `names`."""
+        self.skip()
+        found = WORD.match(self.text, self.at)
+        if found is None or found[1] not in names:
+            return None
+        self.at = found.end()
+        return found[1]
+
+    def either(self) -> Test:
+        """Terms joined by `OR`."""
+        tests = [self.every()]
+        while self.word("OR"):
+            tests.append(self.every())
+        return lambda entry: any(test(entry) for test in tests)
+
+    def every(self) -> Test:
+        """Terms joined by `AND`, or by nothing at all."""
+        tests = [self.term()]
+        while True:
+            if self.word("AND"):
+                tests.append(self.term())
+                continue
+            self.skip()
+            ahead = WORD.match(self.text, self.at)
+            if self.at == len(self.text) or self.text[self.at] == ")" or (ahead is not None and ahead[1] == "OR"):
+                break
+            tests.append(self.term())
+        return lambda entry: all(test(entry) for test in tests)
+
+    def term(self) -> Test:
+        """A negation, a group in brackets, a comparison, or text searched for in the whole entry."""
+        if self.word("NOT") or self.literal("-"):
+            inner = self.term()
+            return lambda entry: not inner(entry)
+        if self.literal("("):
+            inner = self.either()
+            if not self.literal(")"):
+                raise self.fail()
+            return inner
+        start = self.at
+        path = self.take(PATH)
+        operator = self.take(OPERATOR) if path is not None else None
+        if path is None or operator is None:
+            self.at = start
+            text = self.value()
+            return lambda entry: any(text.lower() in found.lower() for found in _strings(entry))
+        names = [_unescaped(part[1]) if part[1] is not None else part[0] for part in SEGMENT.finditer(path[0])]
+        return self.right_side(names, operator[0])
+
+    def value(self) -> str:
+        """A quoted string or a bare run of characters."""
+        self.skip()
+        if WORD.match(self.text, self.at):
+            raise self.fail()
+        quoted = self.take(STRING)
+        if quoted is not None:
+            return _unescaped(quoted[1])
+        bare = self.take(BARE)
+        if bare is None or OPERATOR.match(bare[0]):
+            if bare is not None:
+                self.at = bare.start()
+            raise self.fail()
+        return bare[0]
+
+    def right_side(self, path: list[str], operator: str) -> Test:
+        """One value, or values in brackets joined by `OR` or `AND`, each compared with the same field."""
+        if not self.literal("("):
+            return self.comparison(path, operator, self.value())
+        tests, joins = [self.comparison(path, operator, self.value())], set()
+        while not self.literal(")"):
+            join = self.word("OR", "AND")
+            if join is None:
+                raise self.fail()
+            joins.add(join)
+            tests.append(self.comparison(path, operator, self.value()))
+        if len(joins) > 1:
+            raise self.fail()
+        gather = all if joins == {"AND"} else any
+        return lambda entry: gather(test(entry) for test in tests)
+
+    def comparison(self, path: list[str], operator: str, value: str) -> Test:
+        """A comparison, refused when its regular expression does not compile."""
+        try:
+            return _compare(path, operator, value)
+        except re.error:
+            raise Unparseable(f"Unparseable filter: syntax error at line 1, token '{value}'") from None
+
+
+def compiled(text: str) -> Test:
+    """A test of one entry against a filter; an empty filter passes every entry. Raises `Unparseable`."""
+    reader = _Reader(text)
+    reader.skip()
+    if reader.at == len(text):
+        return lambda entry: True
+    test = reader.either()
+    reader.skip()
+    if reader.at != len(text):
+        raise reader.fail()
+    return test

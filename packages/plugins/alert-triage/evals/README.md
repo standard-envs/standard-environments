@@ -86,6 +86,13 @@ holds when the run is over.
   window, and takes a token the sign-in fake issued with `monitoring.read`. Its test drives
   the plugin's own `MonitoringClient` over the recorded alerts and series
   (`world/cloud-monitoring.md`, "What the fake answers").
+  `fake_logging.py` is the tenth: one project's log entries, read-only, behind
+  `entries:list`. `logging_filter.py` reads the common part of Logging's query language
+  (comparisons, `:` and regular expressions, quoted field names, bracketed `OR` lists,
+  `AND`, `OR`, `NOT`), which covers the plugin's time window and all five log-based metric
+  filters recorded from the project. Its test drives the plugin's own `LoggingClient` and
+  its continuation merge over the recorded entries (`world/cloud-logging.md`, "What the
+  fake answers").
 
 The layout follows `packages/plugins/benchmark-builder/evals/`: cases under `generator/`, and
 later a `generate.py` that writes one Harbor task per case into `tasks/`.
