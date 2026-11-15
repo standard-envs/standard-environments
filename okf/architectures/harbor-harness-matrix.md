@@ -77,7 +77,14 @@ channel and admission blocker. Admission rederives evidence that each policy
 calls `scoped_model_kwargs`, while cold imports use the local LiteLLM cost map.
 That function also applies `GE_PROMPT_CACHE_MODELS` when the runner set it from the
 admitted route, so each of those ports, `archipelago_responses` included, sends the
-admitted model's cache markers without a per-port decision.
+admitted model's cache markers without a per-port decision. Their shared `Usage`
+tally also counts each reply's serving provider into the trial's
+`agent_result.metadata.served_by_calls` (2026-11-14, #1610; platform-gateway,
+"Serving provider"), with no per-port code. `benchmark_agents/model.py` is a common
+source path, so that edit changed every direct port's source hash. The retained
+snapshot is rebuilt when its hashes no longer match this image
+(`current_harness_registry`), and a smoke proof stays valid after an agent edit
+(ruling 2026-09-30).
 Fourteen retained real-run records bind all twelve policies to their current
 source hashes. The runner image contract covers the complete declared source
 closure. Harbor still owns execution and environments; GUI select-to-results

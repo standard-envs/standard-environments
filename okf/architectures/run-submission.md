@@ -2451,8 +2451,13 @@ still store them, and deleting the submission deletes the rows. A success
 that retries because the result file is missing commits those totals in
 their own transaction before that rollback. A missing spend read leaves
 stored rows. `cache_share_by_provider` reads
-the cache-read share. Past calls are not backfilled, and a run that never
-reached the gateway has no row.
+the cache-read share. Since 2026-11-14 (#1610, migration `5d2e8b7c1f43`), a job
+with no gateway route also gets calls-only rows from its direct-lane trials,
+with `calls` set and the token columns null. Each ingest rebuilds them from
+every stored trial's `agent_result.metadata.served_by_calls`. They never
+replace a row with token counts (platform-gateway, "Serving provider"). Past
+calls are not backfilled. A run that never reached the gateway has no row if
+its client named no provider, or if it ran through Harbor's own LiteLLM client.
 
 The same submission freezes the model's sampling (2026-10-04):
 the fields of `SelfHostedAliasFacts.sampling` that the route's protocol carries

@@ -376,7 +376,7 @@ submit -> queue -> run via JobRunner -> poll -> ingest -> ack
   gateway job is platform- or user-funded without carrying provider secret
   material. Remote runners still receive only the private, job-scoped gateway
   runtime payload.
-- **Ingest**: `ge_worker.ingest` re-exports `ge_api.services.results.ingest_job_result` / `ingest_trial_result`, which write trial and reward rows; the job is then acked terminal.
+- **Ingest**: `ge_worker.ingest` re-exports `ge_api.services.results.ingest_job_result` / `ingest_trial_result`, which write trial and reward rows; the job is then acked terminal. Since 2026-11-14 (#1610), `ingest_job_result` also ends by writing a job's calls-only serving-provider rows from its direct-lane trials (platform-gateway, "Serving provider").
 
 GCP estate for project `general-envs-poc-20260824` (buckets confirmed by listing on 2026-09-02): `-cas` (content-addressed `sha256` blobs), `-batch` (live `jobs/` scratch, and the trees of runs begun before U9 moved phase trees to `-cas` on 2026-10-02), `-evidence`, `-quarantine`, `-staging`, and `-tfstate`. Topology detail is in [two-vm-gcp-batch.md](two-vm-gcp-batch.md) and [content-addressed-storage.md](content-addressed-storage.md).
 

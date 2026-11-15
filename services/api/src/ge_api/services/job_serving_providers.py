@@ -1,16 +1,18 @@
-"""Read and replace the serving provider totals a gateway job settled."""
+"""Read and write each job's call and token totals per serving provider."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobServingProvider
+from ge_api.db.tables import JobGatewayRoute, JobServingProvider, Trial
+from ge_core.harbor.trajectory_metrics import SERVED_BY_CALLS_KEY, served_by_calls
 from ge_core.ports.gateway_route import GatewayUsage
 
 
@@ -21,7 +23,7 @@ class ProviderCacheShare:
     model: str
     provider: str
     calls: int
-    prompt_tokens: int
+    prompt_tokens: int | None
     cached_tokens: int | None
     cache_write_tokens: int | None
     read_share: float | None
@@ -35,7 +37,8 @@ async def record_job_serving_providers(
     # short read omitted would make an in-flight spend log permanent.
     if usage is None or not usage.providers:
         return
-    statement = pg_insert(JobServingProvider).values(
+    await _upsert(
+        session,
         [
             {
                 "job_id": job_id,
@@ -47,8 +50,56 @@ async def record_job_serving_providers(
                 "cache_write_tokens": item.cache_write_tokens,
             }
             for item in usage.providers
-        ]
+        ],
     )
+
+
+async def record_trial_serving_providers(session: AsyncSession, job_id: UUID) -> None:
+    """Write the calls per provider the job's trials counted, as rows with null tokens.
+    Skips a job on a gateway route, whose calls the gateway's log already counts."""
+    routed = await session.scalar(
+        sa.select(sa.exists().where(JobGatewayRoute.job_id == job_id))
+    )
+    if routed:
+        return
+    reported = await session.execute(
+        sa.select(
+            Trial.model_provider,
+            Trial.model_name,
+            Trial.harbor_payload["agent_result"]["metadata"][SERVED_BY_CALLS_KEY],
+        ).where(Trial.job_id == job_id)
+    )
+    totals: dict[tuple[str, str], int] = {}
+    for provider_route, name, value in reported:
+        counts = served_by_calls(value)
+        if not name or not counts:
+            continue
+        model = f"{provider_route}/{name}" if provider_route else name
+        for provider, calls in counts.items():
+            totals[(model, provider)] = totals.get((model, provider), 0) + calls
+    if not totals:
+        return
+    await _upsert(
+        session,
+        [
+            {
+                "job_id": job_id,
+                "model": model,
+                "provider": provider,
+                "calls": calls,
+                "prompt_tokens": None,
+                "cached_tokens": None,
+                "cache_write_tokens": None,
+            }
+            for (model, provider), calls in sorted(totals.items())
+        ],
+    )
+
+
+async def _upsert(session: AsyncSession, rows: list[dict[str, Any]]) -> None:
+    """Write provider rows keyed by job, model and provider, replacing a stored row.
+    A calls-only row (null prompt tokens) never replaces a row with token counts."""
+    statement = pg_insert(JobServingProvider).values(rows)
     await session.execute(
         statement.on_conflict_do_update(
             index_elements=[
@@ -63,13 +114,18 @@ async def record_job_serving_providers(
                 "cache_write_tokens": statement.excluded.cache_write_tokens,
                 "recorded_at": sa.func.now(),
             },
+            # Leaving a measured row unchanged keeps its calls and tokens on one set.
+            where=sa.or_(
+                statement.excluded.prompt_tokens.is_not(None),
+                JobServingProvider.prompt_tokens.is_(None),
+            ),
         )
     )
 
 
-def _share(cached: int | None, prompt: int) -> float | None:
-    """Cache-read tokens over prompt tokens, or None when the read count is unknown."""
-    if cached is None or prompt <= 0:
+def _share(cached: int | None, prompt: int | None) -> float | None:
+    """Cache-read tokens over prompt tokens, or None when either count is unknown."""
+    if cached is None or prompt is None or prompt <= 0:
         return None
     return cached / prompt
 
@@ -80,6 +136,7 @@ async def cache_share_by_provider(
     """Calls, tokens and cache-read share for each model and provider in these jobs."""
     if not job_ids:
         return ()
+    prompt_known = sa.func.bool_and(JobServingProvider.prompt_tokens.is_not(None))
     cached_known = sa.func.bool_and(JobServingProvider.cached_tokens.is_not(None))
     write_known = sa.func.bool_and(JobServingProvider.cache_write_tokens.is_not(None))
     rows = await session.execute(
@@ -87,7 +144,10 @@ async def cache_share_by_provider(
             JobServingProvider.model,
             JobServingProvider.provider,
             sa.func.sum(JobServingProvider.calls),
-            sa.func.sum(JobServingProvider.prompt_tokens),
+            sa.case(
+                (prompt_known, sa.func.sum(JobServingProvider.prompt_tokens)),
+                else_=None,
+            ),
             sa.case(
                 (cached_known, sa.func.sum(JobServingProvider.cached_tokens)),
                 else_=None,
@@ -103,7 +163,7 @@ async def cache_share_by_provider(
     )
     shares: list[ProviderCacheShare] = []
     for model, provider, calls, prompt, cached, written in rows:
-        prompt_tokens = int(prompt or 0)
+        prompt_tokens = None if prompt is None else int(prompt)
         cached_tokens = None if cached is None else int(cached)
         write_tokens = None if written is None else int(written)
         shares.append(

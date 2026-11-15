@@ -47,6 +47,7 @@ sources:
   - resource: "services/api/src/ge_api/services/job_serving_providers.py"
   - resource: "services/api/src/ge_api/db/tables/ledger.py"
   - resource: "services/api/migrations/versions/20261107_job_serving_providers.py"
+  - resource: "services/api/migrations/versions/20261114_serving_provider_calls_only.py"
 verified:
   - by: "claude/docker-auto-publish"
     at: "2026-10-12T17:00:00Z"
@@ -975,7 +976,32 @@ per group, keyed by job, model and provider, in the same transaction as the
 rest of the settle. A replay writes those totals again and does not add them.
 Deleting the job deletes the rows. `cache_share_by_provider` reads the calls,
 tokens and cache-read share. There is no UI, no backfill and no
-`provider.order`. Runs that bypass the gateway are not in this table.
+`provider.order`.
+
+Direct-lane ports (2026-11-14, #1610) call LiteLLM from the runner, so their
+calls skip the gateway. Atlas, APEX-SWE, the Archipelago family, EnterpriseBench
+and EnterpriseOps all share one tally, `Usage` in `benchmark_agents/model.py`.
+It counts each reply's `provider` and writes `{provider: calls}` into the
+trial's `agent_result.metadata.served_by_calls`. A reply that names no provider
+is not counted, the same as a spend row with no `served_by`. Every ingest
+(`ingest_job_result`, which the worker, corpus import and CLI import all call)
+then runs `record_trial_serving_providers`. It sums the job's stored trials into
+calls-only rows, which hold calls and no tokens, through the same upsert as the
+gateway path. The model is the trial's `provider/name`, `calls` is set, and the
+three token columns are null. Migration `5d2e8b7c1f43` made `prompt_tokens`
+nullable for this. The sum covers every stored trial, so a replay writes the
+same totals and a trial that lands later is added once. A job with a
+`job_gateway_routes` row is skipped, because the gateway log already counts its
+calls under the gateway's model name.
+
+On a conflict, a row with token counts wins. A calls-only row is inserted for a
+new key and replaces another calls-only row. It never changes a row that has
+token counts, so that row's calls and tokens still describe the same calls. A
+gateway row replaces a calls-only row. `cache_share_by_provider` reports a
+prompt-token total, like a cache count, only when every row in the group has
+one. Harbor's own LiteLLM client on a bring-your-own OpenRouter key (terminus-2
+and the other fork agents) still drops the provider, so those runs have no row
+until the Harbor fork reads it (#1610's later slices).
 
 Whether a model caches, and whether marking helps, is measured with the
 [prompt-cache probe](../runbooks/prompt-cache-probe.md). It is one manual command

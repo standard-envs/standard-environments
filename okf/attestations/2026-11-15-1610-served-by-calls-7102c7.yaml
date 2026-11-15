@@ -1,0 +1,70 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/1610-served-by-calls"
+  at: "2026-11-15T00:30:18Z"
+  kind: reread
+  status: pass
+  method: "Read the two new Serving provider paragraphs against job_serving_providers.py (record_trial_serving_providers, _upsert and its WHERE clause, cache_share_by_provider's bool_and), results.ingest_job_result's last call, benchmark_agents/model.py Usage (_record_known_response, as_dict, populate_context) and migration 5d2e8b7c1f43; test_job_serving_providers.py and the two served_by tests in test_corpus_ingest.py pass. The rest of the note was not re-read."
+  details: "Serving provider: direct-lane calls-only rows, the ingest that writes them, the gateway-route skip and the conflict rule (2026-11-14, #1610)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/1610-served-by-calls"
+  at: "2026-11-15T00:30:20Z"
+  kind: reread
+  status: pass
+  method: "Read the changed job_serving_providers paragraph against record_trial_serving_providers, _upsert and results.ingest_job_result; no run-file location changed, so Where run files live was not touched. The rest of the note was not re-read."
+  details: "job_serving_providers paragraph: calls-only rows from direct-lane trials since 2026-11-14 (#1610)."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/1610-served-by-calls"
+  at: "2026-11-15T00:30:22Z"
+  kind: reread
+  status: pass
+  method: "Read the changed direct-port sentences against benchmark_agents/model.py Usage, harbor/source_identity.py _COMMON_SOURCE_PATHS and current_harness_registry; test_direct_port_model.py passes. The rest of the note was not re-read."
+  details: "Direct ports: the shared Usage tally writes served_by_calls; model.py is a common source path, so every direct port's source hash changed (#1610)."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/1610-served-by-calls"
+  at: "2026-11-15T00:30:24Z"
+  kind: reread
+  status: pass
+  method: "Read only the Worker section's Ingest bullet against ge_worker.ingest's re-exports and results.ingest_job_result, which now ends with record_trial_serving_providers. Searched the body for ingest_job_result, serving and served_by; no other passage names what ingest writes. The rest of the note was not re-read."
+  details: "Worker Ingest bullet: ingest_job_result also writes calls-only serving-provider rows (#1610)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/1610-served-by-calls"
+  at: "2026-11-15T00:30:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed (its job_serving_providers paragraph now covers calls-only rows from direct-lane trials). Searched each body for job_serving_providers, serving provider, served_by and cache share: none describes the table; worker-loop's two hits are a Harbor download cache and a build no_cache option. Not otherwise re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/1610-served-by-calls"
+  at: "2026-11-15T00:30:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed (its job_serving_providers paragraph now covers calls-only rows from direct-lane trials). Searched each body for job_serving_providers, serving provider, served_by and cache share: none describes the table; worker-loop's two hits are a Harbor download cache and a build no_cache option. Not otherwise re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/1610-served-by-calls"
+  at: "2026-11-15T00:30:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed (its job_serving_providers paragraph now covers calls-only rows from direct-lane trials). Searched each body for job_serving_providers, serving provider, served_by and cache share: none describes the table; worker-loop's two hits are a Harbor download cache and a build no_cache option. Not otherwise re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/1610-served-by-calls"
+  at: "2026-11-15T00:30:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed (its job_serving_providers paragraph now covers calls-only rows from direct-lane trials). Searched each body for job_serving_providers, serving provider, served_by and cache share: none describes the table; worker-loop's two hits are a Harbor download cache and a build no_cache option. Not otherwise re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/1610-served-by-calls"
+  at: "2026-11-15T00:30:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed (its job_serving_providers paragraph now covers calls-only rows from direct-lane trials). Searched each body for job_serving_providers, serving provider, served_by and cache share: none describes the table; worker-loop's two hits are a Harbor download cache and a build no_cache option. Not otherwise re-read."
+- note: "okf/agents/qualification-2026-09-10.md"
+  by: "claude/1610-served-by-calls"
+  at: "2026-11-15T00:30:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because test_direct_port_model.py matches its covers glob test_*port*.py; this branch adds four tally tests there for served_by_calls. Searched the body for test_direct_port_model, Usage, served_by and serving provider: no hit; the smoke, probe and installed-wheel evidence it cites is untouched. Not otherwise re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1610-served-by-calls"
+  at: "2026-11-15T00:30:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because results.py is in its sources; the only change there is ingest_job_result's new last call, record_trial_serving_providers, which writes no trial, reward or outcome field. Searched the body for ingest_job_result, job_serving_providers, serving provider and served_by: no hit. Not otherwise re-read."

@@ -99,6 +99,7 @@ from ge_api.services.evaluation_config_lineage import (
     self_hosted_route_facts,
     source_agent_quantization,
 )
+from ge_api.services.job_serving_providers import record_trial_serving_providers
 from ge_api.services.retained_agent_metadata import (
     _MAX_ATIF_BYTES as _MAX_ATIF_BYTES,
 )
@@ -1527,6 +1528,8 @@ async def ingest_job_result(
         harbor_replay_costs=harbor_replay_costs,
     )
     await session.flush()
+    # Store the per-provider calls direct-lane trials counted, beside gateway rows.
+    await record_trial_serving_providers(session, job_id)
     return IngestSummary(
         job_id=job_id,
         n_trials=n_trials,
