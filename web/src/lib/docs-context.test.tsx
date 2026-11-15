@@ -935,3 +935,36 @@ it("opens a collapsed details disclosure when revealing harnesses-integration an
     expect(details).toHaveFocus();
   });
 });
+
+/** Every checked-in guide with the passages it binds to app targets. */
+function seededGuides() {
+  const seedRoot = resolve(process.cwd(), "../services/api/src/ge_api");
+  const paths = JSON.parse(readFileSync(resolve(seedRoot, "docs_seed.json"), "utf8")) as string[];
+  return paths.map(/** Load one seeded guide. */ (entry) => JSON.parse(readFileSync(resolve(seedRoot, entry), "utf8")) as {
+    slug: string;
+    blocks: Array<{ id: string; type: string }>;
+    targets?: Array<{ key: string; block_id: string | null }>;
+  });
+}
+
+it("binds every registered documentation target in the guide its row names", /** Hold the registry to the seed from its own side, so a row cannot be left with no passage to open. */ () => {
+  const bound = new Set(seededGuides().flatMap(/** List one guide's bindings. */ (guide) => (guide.targets ?? []).map(/** Pair the guide with a bound key. */ (target) => `${guide.slug}:${target.key}`)));
+  for (const target of DOCS_TARGETS) expect(bound.has(`${target.slug}:${target.key}`), target.key).toBe(true);
+});
+
+it("registers the trial page, the custom benchmark tabs and each Analyze section the guides describe", /** Cover the targets of #1658 and the routes that host them. */ () => {
+  const slugs = {
+    "trial-transcript": "read-a-trial", "trial-grades": "read-a-trial", "trial-analyze": "read-a-trial",
+    "custom-benchmark-tabs": "custom-benchmarks",
+    "analyze-cost": "analyze", "analyze-time": "analyze", "analyze-outcome": "analyze", "analyze-reliability": "analyze",
+    "analyze-significance": "analyze", "analyze-behaviour": "analyze", "analyze-judge": "analyze", "analyze-tasks": "analyze",
+  };
+  for (const [key, slug] of Object.entries(slugs)) expect(DOCS_TARGETS.find(/** Match the registered key. */ (row) => row.key === key)?.slug, key).toBe(slug);
+  expect(docsTargetHostsPath("trial-grades", "/trials/t1")).toBe(true);
+  expect(docsTargetHostsPath("trial-grades", "/runs")).toBe(false);
+  expect(docsTargetHostsPath("custom-benchmark-tabs", "/benchmarks/custom/b1")).toBe(true);
+  expect(docsTargetHostsPath("custom-benchmark-tabs", "/benchmarks/custom")).toBe(false);
+  expect(docsTargetHostsPath("custom-benchmark-tabs", "/benchmarks/b1")).toBe(false);
+  expect(docsTargetHostsPath("analyze-cost", "/benchmarks/b1")).toBe(true);
+  expect(docsTargetHostsPath("analyze-cost", "/benchmarks/custom/b1")).toBe(true);
+});

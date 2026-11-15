@@ -2199,3 +2199,13 @@ it("still opens members of an archived benchmark", async () => {
     `/tasks/${member(1).task.id}`,
   );
 });
+
+it("anchors its tab strip for the docs, so a click on any tab follows to the Tabs guide section", async () => {
+  serve([member(1)]);
+
+  renderDetail();
+  const tablist = await screen.findByRole("tablist", { name: "Benchmark views" });
+
+  expect(tablist).toHaveAttribute("data-docs-target", "custom-benchmark-tabs");
+  expect(tablist).toHaveAttribute("tabindex", "-1");
+});

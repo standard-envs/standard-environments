@@ -108,10 +108,13 @@ export function resolveOutputHref(
 export function OutputLinkBoundary({
   rows,
   className,
+  docsTarget,
   children,
 }: {
   rows: readonly TrialTrace[] | undefined;
   className?: string;
+  /** The documentation target this pane anchors; it takes focus when a guide reveals it. */
+  docsTarget?: string;
   children: ReactNode;
 }) {
   const followOutput = (event: MouseEvent<HTMLDivElement>) => {
@@ -129,7 +132,7 @@ export function OutputLinkBoundary({
     }
   };
   return (
-    <div className={className} onClickCapture={followOutput}>
+    <div className={className} onClickCapture={followOutput} data-docs-target={docsTarget} tabIndex={docsTarget ? -1 : undefined}>
       {children}
     </div>
   );

@@ -22,6 +22,7 @@
     {"id": "custom-benchmarks-share-it-note", "type": "quote", "props": {"backgroundColor": "blue"}, "content": [{"type": "text", "text": "Sharing doesn't share your provider credentials, and no one can cancel or retry another person's jobs.", "styles": {}}], "children": []}
   ],
   "targets": [
+    {"key": "custom-benchmark-tabs", "block_id": "custom-benchmarks-tabs"}
   ],
   "source_refs": ["okf/datasets/custom-benchmarks.md", "okf/architectures/prompt-workspaces.md"]
 }

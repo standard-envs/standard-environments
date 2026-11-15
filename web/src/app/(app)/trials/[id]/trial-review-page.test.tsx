@@ -156,3 +156,14 @@ it("lets the reader resize the transcript and grading panes, keeping the split p
   expect(row.className).toContain("minmax(var(--pane-floor-left),var(--pane-left,1fr))_1px_minmax(var(--pane-floor-right),1fr)");
   expect(localStorage.getItem("ge.trial-pane-share")).toBe("48");
 });
+
+it("anchors the transcript pane, the grades pane and the SE analyze control for the docs", async () => {
+  renderPage(TRIAL);
+  await screen.findByRole("button", { name: "SE analyze" });
+
+  for (const key of ["trial-transcript", "trial-grades", "trial-analyze"]) {
+    const anchor = document.querySelector(`[data-docs-target="${key}"]`);
+    expect(anchor, key).toHaveAttribute("tabindex", "-1");
+  }
+  expect(document.querySelector('[data-docs-target="trial-analyze"]')).toContainElement(screen.getByRole("button", { name: "SE analyze" }));
+});

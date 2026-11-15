@@ -876,3 +876,52 @@ async def test_update_names_a_guide_video_with_no_checked_in_file(
     response = await _update(client, publish=True)
     assert response.status_code == 422
     assert sha in response.json()["detail"]
+
+
+def _guide_text(slug: str) -> dict[str, str]:
+    """The plain text of each block of a seeded guide, tables flattened row by row."""
+    guide = next(g for g in load_seed_guides() if g["slug"] == slug)
+
+    def flat(content) -> str:
+        """Join a block's inline text, or a table's rows and cells."""
+        if isinstance(content, dict):
+            return "\n".join(
+                " | ".join(flat(cell["content"]) for cell in row["cells"])
+                for row in content["rows"]
+            )
+        return "".join(
+            item.get("text", "") or flat(item.get("content", [])) for item in content
+        )
+
+    return {block["id"]: flat(block.get("content", [])) for block in guide["blocks"]}
+
+
+def test_getting_started_defines_a_round_and_says_who_can_read_a_run():
+    """The core terms name Round, and the roles section follows the visibility rules."""
+    text = _guide_text("getting-started")
+    assert (
+        "Round | One attempt at every evaluation"
+        in text["getting-started-core-concepts-table"]
+    )
+    roles = text["getting-started-roles-table"]
+    for role in ("contributor", "dev", "admin", "lab"):
+        assert f"{role} |" in roles
+    everything = "\n".join(text.values())
+    assert "owner-only" in everything
+    assert "A signed-out visitor" in text["getting-started-run-readers-table"]
+
+
+def test_run_setup_names_both_lanes_and_the_disk_cap():
+    """Run on lists each lane, and boot disk states the platform cap."""
+    execution = _guide_text("run-setup")["run-setup-execution-table"]
+    assert "Local Docker" in execution
+    assert "GCP Batch" in execution
+    assert "30 to 2000" in execution
+    assert "500" in execution
+
+
+def test_analyze_guide_says_where_a_finished_report_opens():
+    """SE analyze names the report page and the controls that link to it."""
+    where = _guide_text("analyze")["analyze-se-analyze-where"]
+    assert "/benchmarks/analyses/" in where
+    assert "View analysis" in where

@@ -120,16 +120,16 @@ function relValue(v: View, id: string, field: string, tau: string): number | nul
   return own ? r[own] ?? null : null;
 }
 
-/** The board's sectors in reading order. A sector with a guide section sets `docsTarget`, the anchor the docs reader reveals. */
+/** The board's sectors in reading order. Each sets `docsTarget`, the anchor the docs reader reveals for its guide section. */
 export const SECTORS: { id: string; name: string; blurb: string; docsTarget?: DocsTargetKey }[] = [
-  { id: "cost", name: "Cost and tokens", blurb: "What each point of reward costs, and where the tokens go." },
-  { id: "time", name: "Time and speed", blurb: "How long a trial takes, which phase the time goes to, and how fast the agent writes." },
-  { id: "outcome", name: "Outcome and quality", blurb: "How well each run group did the work, how evenly across tasks, and how sure we can be." },
-  { id: "reliability", name: "Consistency and reruns", blurb: "Whether a run group does the same thing twice, and how its trials end. The rerun measures need reruns of the same task and show only run groups that reran one." },
-  { id: "significance", name: "Head to head and significance", blurb: "Which differences are real: one omnibus test, then Holm-adjusted paired comparisons, rank intervals and the smallest gap these tasks can detect." },
-  { id: "behaviour", name: "Behaviour", blurb: "How each run group works: turns, tools, and the mix of reading, editing and running." },
-  { id: "judge", name: "Grader agreement", blurb: "Whether two graders of the same cases agree, paired across this benchmark's groups by each task's case." },
-  { id: "tasks", name: "Tasks", blurb: "Which tasks separate run groups, which are saturated, and which duplicate each other." },
+  { id: "cost", name: "Cost and tokens", docsTarget: "analyze-cost", blurb: "What each point of reward costs, and where the tokens go." },
+  { id: "time", name: "Time and speed", docsTarget: "analyze-time", blurb: "How long a trial takes, which phase the time goes to, and how fast the agent writes." },
+  { id: "outcome", name: "Outcome and quality", docsTarget: "analyze-outcome", blurb: "How well each run group did the work, how evenly across tasks, and how sure we can be." },
+  { id: "reliability", name: "Consistency and reruns", docsTarget: "analyze-reliability", blurb: "Whether a run group does the same thing twice, and how its trials end. The rerun measures need reruns of the same task and show only run groups that reran one." },
+  { id: "significance", name: "Head to head and significance", docsTarget: "analyze-significance", blurb: "Which differences are real: one omnibus test, then Holm-adjusted paired comparisons, rank intervals and the smallest gap these tasks can detect." },
+  { id: "behaviour", name: "Behaviour", docsTarget: "analyze-behaviour", blurb: "How each run group works: turns, tools, and the mix of reading, editing and running." },
+  { id: "judge", name: "Grader agreement", docsTarget: "analyze-judge", blurb: "Whether two graders of the same cases agree, paired across this benchmark's groups by each task's case." },
+  { id: "tasks", name: "Tasks", docsTarget: "analyze-tasks", blurb: "Which tasks separate run groups, which are saturated, and which duplicate each other." },
   { id: "sectors", name: "Sector", docsTarget: "analyze-sectors", blurb: "What the benchmark is made of by each task's taxonomy sector, and where each run group is strong, weak or out of order." },
 ];
 

@@ -1,5 +1,7 @@
 const RUN_SETUP_NOTICE = "Choose a task and open its run setup to see this control.";
 const TASK_SECTION_NOTICE = "Choose a task to see this section.";
+const TRIAL_NOTICE = "Open a trial from a run to see this section.";
+const CUSTOM_TABS_EXCLUDED = [/^\/benchmarks\/custom\/?$/];
 const RUN_SETUP_EXCLUDED = [/^\/tasks\/drafts\/[^/]+\/compare(?:\/|$)/];
 
 /** The shared destinations documentation may reveal, never operational actions. */
@@ -56,6 +58,18 @@ export const DOCS_TARGETS = [
   { key: "settings-activity", label: "Settings: Activity", href: "/settings?section=activity", hostPaths: ["/settings"], slug: "settings-admin", audience: "owner" },
   { key: "task-qa", label: "Task QA conversation", href: "/benchmarks", hostExactPaths: ["/benchmarks"], hostPaths: ["/benchmarks/custom"], slug: "benchmarks", audience: "admin", contextNotice: "Choose a custom benchmark and open its Task QA conversation to see this control." },
   { key: "analyze-sectors", label: "Analyze: Sectors", href: "/benchmarks", hostPaths: ["/benchmarks"], slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Sector section." },
+  { key: "analyze-cost", label: "Analyze: Cost and tokens", href: "/benchmarks", hostPaths: ["/benchmarks"], slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Cost and tokens section." },
+  { key: "analyze-time", label: "Analyze: Time and speed", href: "/benchmarks", hostPaths: ["/benchmarks"], slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Time and speed section." },
+  { key: "analyze-outcome", label: "Analyze: Outcome and quality", href: "/benchmarks", hostPaths: ["/benchmarks"], slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Outcome and quality section." },
+  { key: "analyze-reliability", label: "Analyze: Consistency and reruns", href: "/benchmarks", hostPaths: ["/benchmarks"], slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Consistency and reruns section." },
+  { key: "analyze-significance", label: "Analyze: Head to head and significance", href: "/benchmarks", hostPaths: ["/benchmarks"], slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Head to head and significance section." },
+  { key: "analyze-behaviour", label: "Analyze: Behaviour", href: "/benchmarks", hostPaths: ["/benchmarks"], slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Behaviour section." },
+  { key: "analyze-judge", label: "Analyze: Grader agreement", href: "/benchmarks", hostPaths: ["/benchmarks"], slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Grader agreement section." },
+  { key: "analyze-tasks", label: "Analyze: Tasks", href: "/benchmarks", hostPaths: ["/benchmarks"], slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Tasks section." },
+  { key: "custom-benchmark-tabs", label: "Custom benchmark: Tabs", href: "/tasks", hostPaths: ["/benchmarks/custom"], excludedPathPatterns: CUSTOM_TABS_EXCLUDED, slug: "custom-benchmarks", contextNotice: "Open one of your benchmarks under Evaluations to see its tabs." },
+  { key: "trial-transcript", label: "Trial: Transcript and files", href: "/runs", hostPaths: ["/trials"], slug: "read-a-trial", contextNotice: TRIAL_NOTICE },
+  { key: "trial-grades", label: "Trial: Grades", href: "/runs", hostPaths: ["/trials"], slug: "read-a-trial", contextNotice: TRIAL_NOTICE },
+  { key: "trial-analyze", label: "Trial: SE analyze", href: "/runs", hostPaths: ["/trials"], slug: "read-a-trial", contextNotice: "Open a finished trial from a run to see its SE analyze control." },
   { key: "run-agent", label: "Run setup: Agent", href: "/tasks", hostPaths: ["/tasks"], excludedPaths: ["/tasks/build"], excludedPathPatterns: RUN_SETUP_EXCLUDED, slug: "run-setup", contextNotice: RUN_SETUP_NOTICE },
   { key: "run-grading", label: "Run setup: Grading", href: "/tasks", hostPaths: ["/tasks"], excludedPaths: ["/tasks/build"], excludedPathPatterns: RUN_SETUP_EXCLUDED, slug: "run-setup", contextNotice: RUN_SETUP_NOTICE },
   { key: "run-execution", label: "Run setup: Execution", href: "/tasks", hostPaths: ["/tasks"], excludedPaths: ["/tasks/build"], excludedPathPatterns: RUN_SETUP_EXCLUDED, slug: "run-setup", contextNotice: RUN_SETUP_NOTICE },

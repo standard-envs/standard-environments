@@ -102,7 +102,9 @@ export function TrialRunAnalyze({ trialId, devUserId }: { trialId: string; devUs
   // A live run re-reads when its job changes; a run never read (404) waits on nothing.
   useLiveSubjects([run.data && !TERMINAL_JOB_STATUSES.has(run.data.status) && liveSubject.job(jobId)], runKey);
   return jobId && TERMINAL_JOB_STATUSES.has(run.data?.status ?? "") ? (
-    <AnalyzeControl target={{ kind: "jobs", jobIds: [jobId] }} launchable={run.data?.submittedBy === devUserId || capabilities.isAdmin} />
+    <span data-docs-target="trial-analyze" tabIndex={-1}>
+      <AnalyzeControl target={{ kind: "jobs", jobIds: [jobId] }} launchable={run.data?.submittedBy === devUserId || capabilities.isAdmin} />
+    </span>
   ) : null;
 }
 
@@ -258,6 +260,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
       >
         <OutputLinkBoundary
           className="min-h-0 overflow-auto"
+          docsTarget="trial-transcript"
           rows={traces.data}
         >
           {transcript ? (
@@ -310,7 +313,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
           label="Resize the transcript and grading panes"
           floors={TRIAL_PANE_FLOORS}
         />
-        <div className="min-h-0 overflow-auto border-t border-border lg:border-t-0">
+        <div className="min-h-0 overflow-auto border-t border-border lg:border-t-0" data-docs-target="trial-grades" tabIndex={-1}>
           {apiTrial ? (
             <>
               {verifierData ? (
