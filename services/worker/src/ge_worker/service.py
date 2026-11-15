@@ -180,6 +180,7 @@ from ge_api.services.trial_analysis import (
 from ge_api.services.trial_policy import completed_graded_run
 from ge_api.services.trial_records import save_trial_records
 from ge_api.services.worker_wakes import WorkerWakesUnavailable, worker_wakes
+from ge_api.services.zero_grants import reconcile as reconcile_zero_grant_queue
 from ge_api.settings import get_api_settings, resolved_catalog_keys
 from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
 from ge_core.adapters.cloud_run_jobs import ExecutionListing, ExecutionState
@@ -6595,6 +6596,11 @@ class JobService:
         """One `analyze-rebuild-ask` pass: start the rebuild of every owner whose mark
         still owes a pass, so a lost start costs minutes; how many owners it asked."""
         return await ask_owed_rebuilds(self._sessionmaker)
+
+    async def reconcile_zero_grants(self) -> int:
+        """One `zero-grant-reconcile` pass: settle the grant subjects a commit left
+        queued, then log grant drift; how many grant rows it changed."""
+        return await reconcile_zero_grant_queue(self._sessionmaker)
 
     async def register_completed_rounds(self) -> int:
         """Give each newly complete community round a stored id; record changed ones."""

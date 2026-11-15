@@ -2,7 +2,8 @@
 
 import asyncio
 import contextlib
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
+from typing import Any
 
 from temporalio import activity
 
@@ -10,8 +11,9 @@ _HEARTBEAT_EVERY = 30.0
 
 
 @contextlib.asynccontextmanager
-async def heartbeating() -> AsyncIterator[None]:
-    """Heartbeat while a step runs; a dead worker's step retries on its timeout."""
+async def heartbeating(details: Callable[[], Any] | None = None) -> AsyncIterator[None]:
+    """Heartbeat while a step runs, with *details()* when given for a retry to resume
+    from; a dead worker's step retries on its timeout."""
     if not activity.in_activity():
         yield
         return
@@ -21,7 +23,7 @@ async def heartbeating() -> AsyncIterator[None]:
     async def beat() -> None:
         """Pulse until the activity step exits or is cancelled."""
         while True:
-            activity.heartbeat()
+            activity.heartbeat(*(() if details is None else (details(),)))
             await asyncio.sleep(every)
 
     task = asyncio.create_task(beat())

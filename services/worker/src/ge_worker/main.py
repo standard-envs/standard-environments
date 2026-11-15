@@ -101,6 +101,11 @@ from ge_worker.workflows.reconcile import ReconcileWorkflow
 from ge_worker.workflows.repo_import import RepoImportWorkflow
 from ge_worker.workflows.score_drain import ScoreDrainWorkflow
 from ge_worker.workflows.task_qa import TaskQaWorkflow
+from ge_worker.workflows.zero_grant_check import ZeroGrantCheckWorkflow
+from ge_worker.zero_grant_check import (
+    ZeroGrantCheckActivities,
+    ensure_zero_grant_check,
+)
 
 logger = logging.getLogger("ge_worker")
 
@@ -257,6 +262,9 @@ async def serve(settings: WorkerSettings) -> None:
                     *task_qa.all(),
                     *analyze_rebuild.all(),
                     *catalog_search.all(),
+                    *ZeroGrantCheckActivities(
+                        sessionmaker, get_settings().deployment
+                    ).all(),
                 ],
             )
             for scope, queue in queues.items()
@@ -271,6 +279,13 @@ async def serve(settings: WorkerSettings) -> None:
                 identity_sync=identity_sync_every(
                     get_api_settings(), get_settings().identity
                 ),
+            )
+            await ensure_zero_grant_check(
+                client,
+                temporal.control_task_queue,
+                sessionmaker,
+                deployment=get_settings().deployment,
+                heartbeat_seconds=settings.activity_heartbeat_seconds,
             )
             await start_dispatcher(
                 client, temporal, settings.activity_heartbeat_seconds
@@ -663,6 +678,7 @@ def _worker(
                 RepoImportWorkflow,
                 PluginRunWorkflow,
                 TaskQaWorkflow,
+                ZeroGrantCheckWorkflow,
             ],
             workflow_runner=WORKFLOW_RUNNER,
             activities=[*control, *imports, *plugin_runs],

@@ -15,6 +15,7 @@ from pydantic.alias_generators import to_camel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     Analysis,
     AnalysisFile,
@@ -228,7 +229,9 @@ def _policy_loader(
     ) -> dict[ResourceKind, set[UUID]]:
         """The ids whose row passes the predicate for this viewer."""
         found = await session.scalars(
-            sa.select(column).where(column.in_(ids), predicate(principal))
+            sa.select(column).where(
+                column == sa.any_(uuid_array(ids)), predicate(principal)
+            )
         )
         return {kind: set(found)}
 
@@ -242,7 +245,9 @@ async def _run_group_loader(
 ) -> dict[ResourceKind, set[UUID]]:
     """The run groups the viewer may read, by the run rule."""
     groups = list(
-        await session.scalars(sa.select(RunGroup).where(RunGroup.group_id.in_(ids)))
+        await session.scalars(
+            sa.select(RunGroup).where(RunGroup.group_id == sa.any_(uuid_array(ids)))
+        )
     )
     return {"run_group": await evidence_readable_group_ids(session, groups, principal)}
 
@@ -359,9 +364,11 @@ async def readable_pages(
     session: AsyncSession,
     principal: Principal,
     pages: list[PageSelection | DatasetPageSelection | ModelPageSelection],
+    *,
+    start: bool = True,
 ) -> list[dict[str, str | None]]:
     """The stored leaderboard pages the viewer may read: the id of each requested page
-    when the viewer sees everything it covers, else nothing."""
+    when the viewer sees everything it covers; *start* asks a marked page's rebuild."""
     allowed: list[dict[str, str | None]] = []
     # Review finding (PR 1382, serial reads per page) has no measurement behind it:
     # Standard's pages take this same loop, and a request names at most eight pages.
@@ -401,9 +408,10 @@ async def readable_pages(
             PageRequest(selection.group_id, selection.partition_id),
         )
         allowed.extend({**selection.key(), "page_id": str(i)} for i in ids)
-    await start_marked_pages(
-        session, [UUID(page["page_id"]) for page in allowed if page["page_id"]]
-    )
+    if start:
+        await start_marked_pages(
+            session, [UUID(page["page_id"]) for page in allowed if page["page_id"]]
+        )
     return allowed
 
 

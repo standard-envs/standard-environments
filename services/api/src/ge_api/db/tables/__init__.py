@@ -554,7 +554,11 @@ __all__ = [
     "ValidityGateResult",
     "ValidityGateRun",
     "WatchedGroup",
+    "ZeroGrantCheck",
+    "ZeroGrantDirty",
+    "ZeroGrantee",
     "ZeroPublicationRevision",
+    "ZeroReadGrant",
 ]
 
 from ge_api.db.tables.catalog_search import CatalogSearchIndexVersion
@@ -604,4 +608,10 @@ from ge_api.db.tables.task_qa import (
 )
 from ge_api.db.tables.task_run_returns import TaskRunReturn
 from ge_api.db.tables.uploads import UploadSession, UploadSessionFile
+from ge_api.db.tables.zero_grants import (
+    ZeroGrantCheck,
+    ZeroGrantDirty,
+    ZeroGrantee,
+    ZeroReadGrant,
+)
 from ge_api.db.tables.zero_publication import ZeroPublicationRevision

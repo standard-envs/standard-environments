@@ -64,6 +64,9 @@ def housekeeping(
         Sweep("score-drain-ask", timedelta(minutes=5), "ask_for_score_drain"),
         # One timer over Analyze marks: it retries a rebuild start lost after a commit.
         Sweep("analyze-rebuild-ask", timedelta(minutes=5), "ask_for_analyze_rebuilds"),
+        # One timer over Zero's grant queue: it settles subjects no async commit did,
+        # then checks the stored grants against what the projector writes now.
+        Sweep("zero-grant-reconcile", timedelta(minutes=5), "reconcile_zero_grants"),
         Sweep("campaign-reconcile", timedelta(minutes=5), "reconcile_campaigns"),
         Sweep(
             "image-build-progress", timedelta(minutes=1), "recover_image_build_progress"

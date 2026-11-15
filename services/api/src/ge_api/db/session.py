@@ -151,6 +151,14 @@ def _project_scores(session: Session) -> None:
     project_on_commit(session)
 
 
+@event.listens_for(Session, "before_commit")
+def _settle_zero_grants(session: Session) -> None:
+    """Settle the read grants this transaction's writes changed, to commit with it."""
+    from ge_api.services.zero_grants import settle_on_commit
+
+    settle_on_commit(session)
+
+
 @event.listens_for(Session, "after_commit")
 def _log_job_failures(session: Session) -> None:
     """The production job-failure alert counts these lines (infra/control-plane/dev)."""
