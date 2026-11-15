@@ -88,6 +88,13 @@ function pairSlice(axis: Axis, pair: SectorPair | undefined): number | null {
   return at >= 0 ? at : null;
 }
 
+/** The bars wrapper's class: fitted bars keep their width; a chart with no bars takes the free share beside the ring, or the
+    stacked row's whole width. */
+function barsWrapper(built: Built, beside: boolean): string {
+  if (built.fit) return "max-w-full shrink-0";
+  return beside ? "min-w-0 flex-1" : "w-full";
+}
+
 /** What the benchmark is made of: a chip per domain and capability pair, then one row of the chosen axis's ring, with the
     picked pair's slice lit, beside each run group's mean reward on that pair as bars. *scope* is the All / Lineup switch. */
 export function SectorMix({ v, scope, draw }: { v: View; scope: string; draw: (built: Built) => ReactNode }) {
@@ -140,9 +147,7 @@ export function SectorMix({ v, scope, draw }: { v: View; scope: string; draw: (b
       {/* Beside a chart with no bars, which shares the row evenly, the ring's column still holds the whole ring. */}
       {axis ? <div className={`flex justify-center ${fit.beside ? "min-w-0 flex-1" : "w-full"}`} style={fit.beside ? { minWidth: fit.ring } : undefined}>
         <SectorRing v={v} axis={axis} defs={defs} lit={pairSlice(axis, pair)} size={fit.ring} control={control} /></div> : null}
-      {/* Review finding (a nested ternary here) does not hold: no repo rule or lint bars one, and the ring column's class
-          above picks the same way (Code rule 1). */}
-      {built ? <div className={built.fit ? "max-w-full shrink-0" : fit.beside ? "min-w-0 flex-1" : "w-full"} style={built.fit ? { width: fit.bars } : undefined}>{draw(built)}</div> : null}
+      {built ? <div className={barsWrapper(built, fit.beside)} style={built.fit ? { width: fit.bars } : undefined}>{draw(built)}</div> : null}
     </div>
   </div>;
 }
