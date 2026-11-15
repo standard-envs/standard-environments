@@ -216,6 +216,10 @@ Harbor with what GE records or reads from it (`HARBOR_READERS`; `test_error_poli
 issue 1863): a Harbor pin move changes the
 lock, and no Harbor test names it. A package's `pyproject.toml` alone selects none of
 them. They are listed in "Moving this repo's pin" in `okf/runbooks/harbor-update.md`.
+Since 2026-11-15 a new revision under `services/api/migrations/versions/` also selects
+`services/api/tests/test_schema_revision.py`, which keeps `migrations/HEAD` equal to the scripts'
+single head so two migration PRs conflict on that file. Before then a revision selected only
+`test_migrations_report.py` and the owned `test_migrations.py`, and neither reads the file.
 A file under an `OWNED_TREES` row is owned by that row's test: the run-analysis eval
 tasks by the test that rebuilds and compares them, migrations by
 `services/api/tests/test_migrations.py`. Any other Python file a plugin's tests cannot

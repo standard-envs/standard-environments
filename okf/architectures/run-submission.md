@@ -441,6 +441,11 @@ Alembic's `RevisionMap` names the head. The control-plane image stages those scr
 More than one head refuses to start. `services/api/migrations/HEAD` repeats the head, and
 `test_the_head_file_names_the_scripts_head` keeps it equal, so two migration PRs made off
 one head conflict on that line instead of both merging (2026-11-07, Q3); the code never reads it.
+Since 2026-11-15 the pre-push hook runs that test for every new or changed file under
+`migrations/versions/` (`SHARED_GUARD_INPUTS`). Before then the hook never selected it for a
+revision, because no test names one. #1907 added `c7d2e5a19f43` without moving the file and
+merged beside #1896's `b5e81d0c4a37`; both revise `e9cb8dc66a24`. Main's migrate (run
+43753669719) then refused the two heads until merge revision `5de587441ffc` joined them.
 
 ## Inline launch presentation
 
