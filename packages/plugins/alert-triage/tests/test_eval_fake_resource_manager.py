@@ -204,4 +204,6 @@ def test_the_log_never_holds_a_token_or_a_member(wired):
     wired.post(header="Bearer ya29.stranger")
 
     text = wired.log.path.read_text()
-    assert TOKEN not in text and "ya29." not in text and "serviceAccount:" not in text
+    members = {member for row in POLICY["bindings"] for member in row["members"]}
+    assert TOKEN not in text and "ya29." not in text and not any(member in text for member in members)
+    assert "serviceAccount:" not in text and "user:" not in text
