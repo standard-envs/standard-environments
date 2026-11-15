@@ -1865,7 +1865,7 @@ file are resolved first, and one that a symlink leads out of the bundle root or 
 is not read. `task_bundle_root` defaults to `None`, so a caller that names no root reads only
 the stored tasks. A missing task yields criteria without descriptions, never a failure.
 
-Across local and stored trial artifacts, each grading-details request selects at most 32 reports and reserves at most 32 MiB for report and companion payloads before fetching. Root reports take priority over steps, and four companion reads may run concurrently. Omitted reports or rubrics produce an incomplete diagnostic; raw artifact access remains available.
+Across local and stored trial artifacts, each grading-details request selects at most 32 reports and reserves at most 32 MiB for report and companion payloads before fetching. Root reports take priority over steps, and four companion reads may run concurrently. The route releases its pooled database connection after the authorizing task query and before it reads the task manifest and companions, so a slow store holds no connection (2026-11-15). Omitted reports or rubrics produce an incomplete diagnostic; raw artifact access remains available.
 Retained reads stop at the first present report in each verifier directory, including malformed or oversized reports, matching ingestion precedence. Criterion text uses the shared bounded ingestion representation; blank errors do not mark scored criteria as errored.
 Registered reports over 8 MiB remain available as truncated raw artifact previews; grading interpretation marks them incomplete. Nonfinite values are refused before normalized report JSON is returned.
 The verifier panel reads the registered retained report through `grading-details` and merges

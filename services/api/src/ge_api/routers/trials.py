@@ -861,7 +861,10 @@ async def get_trial(
     trial_id: UUID,
 ) -> TrialDetail:
     """Return the shared authorized trial projection."""
-    return await load_trial_detail(session, principal, services, trial_id)
+    # The connection is released before the regrade choices' bundle reads.
+    return await load_trial_detail(
+        session, principal, services, trial_id, before_io=session.close
+    )
 
 
 @router.post(
@@ -1359,7 +1362,9 @@ async def get_trial_grading_details(
             )
         try:
             entries = (
-                await read_visible_task_manifest(session, storage, principal, task_id)
+                await read_visible_task_manifest(
+                    session, storage, principal, task_id, before_io=session.close
+                )
                 if paths and task_id is not None
                 else ()
             )
