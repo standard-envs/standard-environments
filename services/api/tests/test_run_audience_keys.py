@@ -435,8 +435,8 @@ async def test_the_key_walk_starts_only_from_jobs_naming_a_parent(session, users
 
 
 async def test_each_audience_holds_the_narrower_ones(session, users):
-    """`AUDIENCES` runs narrowest first: a run an audience reaches, each wider one
-    reaches too, so a run's first audience and a viewer's narrower ones suffice."""
+    """`AUDIENCES` runs narrowest first: each wider audience reaches every run a
+    narrower one does, so keying a run by its first audience loses no viewer."""
     jobs, _, _ = await _corpus(session)
     reached = [await _visible(session, jobs, build()) for build in AUDIENCES.values()]
     for narrow, wide in zip(reached, reached[1:], strict=False):

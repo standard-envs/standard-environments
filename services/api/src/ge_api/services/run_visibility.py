@@ -149,7 +149,7 @@ def run_audience() -> sa.ColumnElement[str]:
 
 def run_lineage() -> sa.CTE:
     """Each job naming a parent and every job its lineage reaches (`lineage_parent`),
-    with `changed` once a step leaves the task: a share past it rests on the reader."""
+    with `changed` set once a step leaves the task, after which shares are live."""
     first, parent = aliased(JobSubmission), aliased(JobSubmission)
     source_trial = aliased(Trial)
     # As in `shared_job`, only a job naming a parent starts a walk (532 jobs on
