@@ -15,15 +15,13 @@ Test = Callable[[Entry], bool]
 SPACE = re.compile(r"\s*")
 STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
 #: A field path: names joined by dots, where a name with dots of its own is quoted.
-PATH = re.compile(r'[A-Za-z_]\w*(?:\.(?:[A-Za-z_][\w/-]*|"(?:[^"\\]|\\.)*"))*')
+PATH = re.compile(r'[A-Za-z_]\w*(?:\.(?:[A-Za-z_][\w-]*|"(?:[^"\\]|\\.)*"))*')
 SEGMENT = re.compile(r'"((?:[^"\\]|\\.)*)"|[^."]+')
 OPERATOR = re.compile(r">=|<=|!=|=~|!~|=|:|>|<")
 BARE = re.compile(r'[^\s()"]+')
 WORD = re.compile(r"(AND|OR|NOT)\b")
 #: The fraction of a second in a time; Logging keeps nine digits and `datetime` only six.
 FRACTION = re.compile(r"(?<=:\d\d)\.(\d+)")
-#: A field the entry does not carry, as apart from one it carries as null.
-ABSENT: Any = object()
 #: The paths of an entry that hold a time; a payload's own `timestamp` is text, as Logging stores it.
 TIMES = (["timestamp"], ["receiveTimestamp"])
 SEVERITIES = ("DEFAULT", "DEBUG", "INFO", "NOTICE", "WARNING", "ERROR", "CRITICAL", "ALERT", "EMERGENCY")
@@ -82,10 +80,10 @@ def _ordered(path: list[str], held: Any, operator: str, value: str) -> bool:
     ):
         left, right = moments
     elif isinstance(held, int | float) and not isinstance(held, bool):
-        try:
-            left, right = held, float(value)
-        except ValueError:
+        number = _number(value)
+        if number is None:
             return False
+        left, right = held, number
     return {"<": left < right, "<=": left <= right, ">": left > right, ">=": left >= right}[operator]
 
 
@@ -102,17 +100,17 @@ def _compare(path: list[str], operator: str, value: str, bare: bool = False) -> 
 
     def test(entry: Entry) -> bool:
         """Whether the entry's field stands in this relation to the value."""
-        held: Any = entry
-        for name in path:
-            held = held.get(name, ABSENT) if isinstance(held, dict) else ABSENT
+        reached = _reached(entry, path)
         if exists:  # explicitly there, a null included; a default the entry leaves out is not
-            return held is not ABSENT
+            return bool(reached)
         # Review (bot, 2026-11-15), not changed: only `severity` gets its default. Logging gives every
         # omitted `LogEntry` field one (`httpRequest.remoteIp`); the fake holds no schema, and the contract says so.
-        if held is ABSENT and path == ["severity"]:
-            held = "DEFAULT"  # Logging leaves the lowest severity out of an entry's JSON
-        if held is ABSENT:
-            return False
+        if not reached and path == ["severity"]:
+            reached = ["DEFAULT"]  # Logging leaves the lowest severity out of an entry's JSON
+        return any(found(held) for held in reached)
+
+    def found(held: Any) -> bool:
+        """Whether one value the path leads to passes: a list by any member, an object never."""
         if operator == ":":
             return any(_folded(value) in _folded(text) for text in _strings(held))
         if isinstance(held, list):  # Logging compares each member and takes any that passes
@@ -123,8 +121,10 @@ def _compare(path: list[str], operator: str, value: str, bare: bool = False) -> 
         """Whether one string, number, boolean or null stands in this relation to the value."""
         if held is None or null:  # `=NULL_VALUE` finds a null and nothing else; `!=NULL_VALUE` finds the rest
             return null and operator in ("=", "!=") and (held is None) == (operator == "=")
-        if pattern is not None:
-            return (pattern.search(str(held)) is not None) == (operator == "=~")
+        if pattern is not None:  # Logging matches an expression against text and nothing else
+            return isinstance(held, str) and (pattern.search(held) is not None) == (operator == "=~")
+        if not _converts(path, held, value):
+            return False
         if operator in ("=", "!="):
             if isinstance(held, int | float) and not isinstance(held, bool):
                 number = _number(value)
@@ -134,6 +134,25 @@ def _compare(path: list[str], operator: str, value: str, bare: bool = False) -> 
         return _ordered(path, held, operator, value)
 
     return test
+
+
+def _converts(path: list[str], held: Any, value: str) -> bool:
+    """Whether a value can be read as what the field holds, where that is a time, a severity or a boolean.
+    Logging fails the comparison, whatever its operator, when the value does not convert."""
+    if path in TIMES:
+        return instant(value) is not None
+    if path == ["severity"]:
+        return value.upper() in SEVERITIES
+    return not isinstance(held, bool) or _folded(value) in ("true", "false")
+
+
+def _reached(held: Any, path: list[str]) -> list[Any]:
+    """Every value a path leads to in an entry; a list on the way is followed through each of its members."""
+    if not path:
+        return [held]
+    if isinstance(held, list):
+        return [found for member in held for found in _reached(member, path)]
+    return _reached(held[path[0]], path[1:]) if isinstance(held, dict) and path[0] in held else []
 
 
 def _number(value: str) -> float | None:
@@ -282,6 +301,8 @@ def compiled(text: str) -> Test:
     reader.skip()
     if reader.at == len(text):
         return lambda entry: True
+    # Review (bot, 2026-11-15), not changed: this is no cap of the fake's. The reader recurses, Python
+    # stops it at the interpreter's own depth, and without this the call would end unanswered and unlogged.
     try:
         test = reader.every()
     except RecursionError:
