@@ -20,6 +20,8 @@ TERM = re.compile(
     r'\s*((?:metric|resource)\.(?:type|labels?\.[A-Za-z_][A-Za-z0-9_]*))\s*(!?=)\s*"([^"]*)"\s*', re.ASCII
 )
 JOIN = re.compile(r"AND\b\s*", re.IGNORECASE)
+#: The shape of an RFC 3339 time: a `T`, an optional fraction, and a zone.
+RFC3339 = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)", re.ASCII)
 
 #: The words of the real API's refusal of a fractional cutoff; the fake uses them for every request it cannot read.
 INVALID = google_refusal(400, "INVALID_ARGUMENT", "Request contains an invalid argument.")
@@ -27,11 +29,12 @@ INVALID = google_refusal(400, "INVALID_ARGUMENT", "Request contains an invalid a
 
 def _moment(text: str | None) -> datetime | None:
     """An RFC 3339 time with a zone, or None when the text is not one."""
+    if not RFC3339.fullmatch(text or ""):
+        return None
     try:
-        moment = datetime.fromisoformat(text or "")
+        return datetime.fromisoformat(text or "")
     except ValueError:
         return None
-    return moment if moment.tzinfo is not None else None
 
 
 def _terms(text: str) -> list[tuple[str, str, str]] | None:
@@ -75,8 +78,11 @@ class Monitoring:
         self._log = log
         self._project = project
         self._authorized = authorized
-        self._alerts = sorted(copy.deepcopy(list(alerts)), key=lambda alert: _opened(alert), reverse=True)
+        self._alerts = sorted(copy.deepcopy(list(alerts)), key=_opened, reverse=True)
         self._series = copy.deepcopy(list(series))
+        for series_ in self._series:
+            for point in series_.get("points", []):
+                _ended(point)
         self._lock = threading.Lock()
 
     def state(self) -> dict[str, Any]:
@@ -118,6 +124,10 @@ class Monitoring:
         if text is not None and cutoff is None:
             return entry, INVALID
         since = _moment(cutoff[1]) if cutoff else None
+        if cutoff is not None and since is None:
+            return entry, INVALID
+        # Review (headless, 2026-11-15), not changed: a blank `filter=` lists every alert, as no filter does.
+        # The API reads an empty filter as none; a time series request differs because it needs a metric type.
         found = [alert for alert in self._alerts if since is None or _opened(alert) >= since]
         body = {"alerts": found, "totalSize": len(found)} if found else {}
         return {**entry, "returned": len(found)}, Answer(200, body)
@@ -128,23 +138,34 @@ class Monitoring:
         entry: dict[str, Any] = {"method": "timeSeries.list", "filter": text, "start": start, "end": end}
         terms, until = _terms(text), _moment(end)
         since = _moment(start) if start is not None else until
+        # Review (headless, 2026-11-15), not changed: `_terms` already refuses a filter that ends in `AND`.
+        # The join is taken off and no term follows it, so the reader returns None (held by a test).
         named = [term for term in terms or [] if term[:2] == ("metric.type", "=")]
         if terms is None or len(named) != 1 or since is None or until is None or since > until:
             return entry, INVALID
         found = []
         for series in self._series:
             if all((_field(series, selector) == value) == (operator == "=") for selector, operator, value in terms):
-                points = [point for point in series.get("points", []) if since < _ended(point) <= until]
+                held = series.get("points", [])
+                points = [point for point in held if since < _ended(point) <= until or _ended(point) == since == until]
                 if points:
                     found.append({**series, "points": points})
         return {**entry, "returned": len(found)}, Answer(200, {"timeSeries": found} if found else {})
 
 
 def _opened(alert: dict[str, Any]) -> datetime:
-    """When an alert opened."""
-    return datetime.fromisoformat(alert["openTime"])
+    """When an alert opened; a seed with no zone is the scenario's mistake."""
+    return _zoned(alert["openTime"])
 
 
 def _ended(point: dict[str, Any]) -> datetime:
     """The end of a point's interval, the time the plugin reads."""
-    return datetime.fromisoformat(point["interval"]["endTime"])
+    return _zoned(point["interval"]["endTime"])
+
+
+def _zoned(text: str) -> datetime:
+    """A seeded time, which must carry a zone to be compared with a request's."""
+    moment = datetime.fromisoformat(text)
+    if moment.tzinfo is None:
+        raise ValueError(f"the seeded time {text} has no zone")
+    return moment

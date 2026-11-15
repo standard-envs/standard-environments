@@ -37,6 +37,7 @@ vi.mock("@/app/(app)/runs/benchmark-run-launcher", () => ({
   /** Like the real launcher: report the start, await the model save, then submit unless the selection moved. */
   BenchmarkRunLauncher: ({ campaign, selectedTaskCount, totalTaskCount, resultKey, onLaunchingChange }: { campaign: { action: string; notice: ReactNode; submit: (run: unknown, key: string) => Promise<void> }; selectedTaskCount: number; totalTaskCount: number; resultKey: string; onLaunchingChange: (launching: boolean) => void }) => {
     const current = useRef(resultKey);
+    /** Track the key this launcher was last rendered with. */
     useEffect(() => {
       current.current = resultKey;
     });
@@ -197,6 +198,15 @@ function tileAt(ordinal: number): HTMLElement {
   const element = document.querySelector<HTMLElement>(`[data-ordinal="${ordinal}"]`);
   if (!element) throw new Error(`no tile ${ordinal}`);
   return element;
+}
+
+/** A promise with the function that settles it, so a test decides when a step ends. */
+function deferred<T = void>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve: (value: T) => void = () => undefined;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
 }
 
 beforeEach(() => {
@@ -937,6 +947,59 @@ describe("joining", () => {
 
     expect(screen.getByRole("spinbutton", { name: "From" })).toHaveValue(1);
     expect(screen.getByRole("spinbutton", { name: "To" })).toHaveValue(10);
+  });
+
+  /** A rerun ends while the join is saving: the join stays held and submits the range it was clicked on. */
+  it("keeps a running join's range and form held when a Use latest version rerun finishes under it", async () => {
+    const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: ID, claimed: 9 });
+    vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockResolvedValue(retryState(["t2"]));
+    const rerun = deferred<never>();
+    vi.spyOn(runGroupsApi, "rerunRunGroup").mockReturnValue(rerun.promise);
+    const save = deferred();
+    zero.saving = save.promise;
+    const { rerender, client } = renderBoard(campaign({ viewerGroupIds: ["g1"] }), [tile(0), OPEN_TILE]);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Set up my run" }));
+    await user.click(screen.getByRole("button", { name: "Use latest version" }));
+    await screen.findByRole("button", { name: "Starting…" });
+    await user.click(screen.getByRole("button", { name: "Join campaign" }));
+    rerun.resolve({} as never);
+    await screen.findByRole("button", { name: "Use latest version" });
+
+    expect(screen.getByRole("spinbutton", { name: "To" })).toBeDisabled();
+    zero.tiles = Array.from({ length: 10 }, (_unused, ordinal) =>
+      tile(ordinal, { contributorRef: "other-ref", contributorLabel: "Bo" }),
+    );
+    rerender(
+      <QueryClientProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </QueryClientProvider>,
+    );
+    save.resolve();
+
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    expect(launch.mock.calls[0]?.[0]).toMatchObject({ fromOrdinal: 1, toOrdinal: 9, maxTasks: 9 });
+  });
+
+  /** The join settles first: the rerun alone holds the form until it ends. */
+  it("keeps the form held by a rerun after the join settles, and frees it when both are done", async () => {
+    vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: ID, claimed: 9 });
+    vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockResolvedValue(retryState(["t2"]));
+    const rerun = deferred<never>();
+    vi.spyOn(runGroupsApi, "rerunRunGroup").mockReturnValue(rerun.promise);
+    renderBoard(campaign({ viewerGroupIds: ["g1"] }), [tile(0), OPEN_TILE]);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Set up my run" }));
+    await user.click(screen.getByRole("button", { name: "Use latest version" }));
+    await screen.findByRole("button", { name: "Starting…" });
+    await user.click(screen.getByRole("button", { name: "Join campaign" }));
+    await screen.findByText("9 tasks claimed.");
+
+    expect(screen.getByRole("spinbutton", { name: "To" })).toBeDisabled();
+    rerun.resolve({} as never);
+    await waitFor(() => expect(screen.getByRole("spinbutton", { name: "To" })).toBeEnabled());
   });
 
   it("submits the range it was clicked on when other claims land during its model save", async () => {

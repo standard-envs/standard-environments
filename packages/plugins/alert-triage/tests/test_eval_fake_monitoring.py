@@ -108,6 +108,7 @@ def test_a_window_with_no_alert_is_the_recorded_empty_body(wired):
         'open_time >= "2026-11-05T00:00:00.5Z"',
         'open_time >= "2026-11-05T00:00:00+00:00"',
         'open_time > "2026-11-05T00:00:00Z"',
+        'open_time >= "2026-13-45T25:61:61Z"',
         'policy.displayName : "WAL"',
         'open_time >= "٢٠٢٦-11-05T00:00:00Z"',
     ],
@@ -166,6 +167,8 @@ def test_each_recorded_value_type_reaches_the_plugin_typed(wired):
         {"filter": ""},
         {"interval.endTime": "yesterday"},
         {"interval.endTime": "2026-11-04T00:00:00"},
+        {"interval.endTime": "20261104T000000Z"},
+        {"interval.endTime": "2026-11-04 00:00:00Z"},
         {"interval.endTime": None},
         {"interval.startTime": "2026-11-05T00:00:00Z"},
         {"interval.startTime": "soon"},
@@ -180,11 +183,30 @@ def test_a_series_request_the_fake_cannot_read_is_400(wired, query):
 
 
 def test_a_series_request_with_no_start_reads_the_point_at_its_end(wired):
-    """The API takes an interval with only an end as that one moment."""
-    end = SERIES[0]["points"][0]["interval"]["endTime"]
-    answer = wired.get("timeSeries", {"filter": f'metric.type = "{WAL}"', "interval.endTime": end})
+    """An interval with only an end is that one moment: the point ending then comes back, and no other."""
+    point = SERIES[0]["points"][0]
+    asked = {"filter": f'metric.type = "{WAL}"', "interval.endTime": point["interval"]["endTime"]}
+    answer = wired.get("timeSeries", asked)
+    between = wired.get("timeSeries", {**asked, "interval.endTime": "2026-11-03T18:00:30Z"})
 
-    assert answer.status == 200 and "timeSeries" not in answer.body
+    assert [series["points"] for series in answer.body["timeSeries"]] == [[point]]
+    assert (between.status, between.body) == (200, {})
+
+
+@pytest.mark.parametrize("field", ["alerts", "series"])
+def test_a_seed_time_with_no_zone_is_refused_when_the_world_is_built(tmp_path, field):
+    """A time with no zone cannot be compared with a request's, so the scenario is refused before any call."""
+    alert = {**ALERTS[0], "openTime": "2026-11-05T19:05:28"}
+    point = {"interval": {"endTime": "2026-11-03T18:00:00"}, "value": {"int64Value": "1"}}
+    seeds = (
+        {"alerts": [alert], "series": []}
+        if field == "alerts"
+        else {"alerts": [], "series": [{**SERIES[0], "points": [point]}]}
+    )
+    log = Log(tmp_path / "calls.jsonl")
+
+    with pytest.raises(ValueError, match="no zone"):
+        FakeMonitoring(log, project=PROJECT, authorized=lambda _: True, **seeds)
 
 
 @pytest.mark.parametrize("header", [None, TOKEN, f"Basic {TOKEN}", "Bearer ya29.stranger"])
