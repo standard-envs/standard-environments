@@ -21,6 +21,10 @@ BARE = re.compile(r'[^\s()"]+')
 WORD = re.compile(r"(AND|OR|NOT)\b")
 #: The fraction of a second in a time; Logging keeps nine digits and `datetime` only six.
 FRACTION = re.compile(r"(?<=:\d\d)\.(\d+)")
+#: A field the entry does not carry, as apart from one it carries as null.
+ABSENT: Any = object()
+#: `:*` with the star not in quotes: whether the field is there at all.
+EXISTS = ":*"
 #: The fields of an entry that hold a time.
 TIMES = ("timestamp", "receiveTimestamp")
 SEVERITIES = ("DEFAULT", "DEBUG", "INFO", "NOTICE", "WARNING", "ERROR", "CRITICAL", "ALERT", "EMERGENCY")
@@ -85,6 +89,8 @@ def _compare(path: list[str], operator: str, value: str) -> Test:
     """One comparison of a field with one value; a field the entry lacks matches nothing, `!=` and `!~` included."""
     with warnings.catch_warnings():
         # Logging's expressions are RE2, where `[[]` is plain; Python reads it the same and only warns.
+        # Review (bot, 2026-11-15), not changed: Python's engine stays. RE2 would be a new dependency for
+        # forms no recorded filter uses; the contract says a pattern only RE2 or only Python takes can differ.
         warnings.simplefilter("ignore", FutureWarning)
         pattern = re.compile(value) if operator in ("=~", "!~") else None
 
@@ -92,24 +98,33 @@ def _compare(path: list[str], operator: str, value: str) -> Test:
         """Whether the entry's field stands in this relation to the value."""
         held: Any = entry
         for name in path:
-            held = held.get(name) if isinstance(held, dict) else None
+            held = held.get(name, ABSENT) if isinstance(held, dict) else ABSENT
+        if held is None:  # an explicit null, which only `=NULL_VALUE` finds
+            return operator == "=" and value == "NULL_VALUE"
+        held = None if held is ABSENT else held
         # Review (bot, 2026-11-15), not changed: `severity:*` passes an entry with no severity. Whether
         # Logging counts its default as present is not recorded; the contract lists it under "Not known yet".
         if held is None and path == ["severity"]:
             held = "DEFAULT"  # Logging leaves the lowest severity out of an entry's JSON
         if held is None:
             return False
+        if operator == EXISTS:
+            return True
         if operator == ":":
-            return value == "*" or any(value.lower() in text.lower() for text in _strings(held))
-        if isinstance(held, dict | list):
-            return operator in ("!=", "!~")
+            return any(value.lower() in text.lower() for text in _strings(held))
+        if isinstance(held, list):  # Logging compares each member and takes any that passes
+            return any(one(member) for member in held if not isinstance(member, dict | list))
+        return False if isinstance(held, dict) else one(held)
+
+    def one(held: Any) -> bool:
+        """Whether one string, number or boolean stands in this relation to the value."""
         if pattern is not None:
             return (pattern.search(str(held)) is not None) == (operator == "=~")
         if operator in ("=", "!="):
             same = (
                 _same_number(held, value)
                 if isinstance(held, int | float) and not isinstance(held, bool)
-                else str(held).lower() == value.lower() or (path == ["timestamp"] and _same_time(str(held), value))
+                else str(held).lower() == value.lower() or (path[-1] in TIMES and _same_time(str(held), value))
             )
             return same == (operator == "=")
         return _ordered(path, held, operator, value)
@@ -137,6 +152,8 @@ class _Reader:
     def __init__(self, text: str) -> None:
         """Start at the first character."""
         self.text, self.at = text, 0
+        #: Whether the value read last stood in quotes, which makes a `*` a character to search for.
+        self.quoted = False
 
     def fail(self) -> Unparseable:
         """The refusal for where the reader stands, worded as the recorded one is."""
@@ -219,6 +236,7 @@ class _Reader:
         if WORD.match(self.text, self.at):
             raise self.fail()
         quoted = self.take(STRING)
+        self.quoted = quoted is not None
         if quoted is not None:
             return _unescaped(quoted[1])
         bare = self.take(BARE)
@@ -245,7 +263,9 @@ class _Reader:
         return lambda entry: gather(test(entry) for test in tests)
 
     def comparison(self, path: list[str], operator: str, value: str) -> Test:
-        """A comparison, refused when its regular expression does not compile."""
+        """A comparison of the value just read, refused when its regular expression does not compile."""
+        if operator == ":" and value == "*" and not self.quoted:
+            operator = EXISTS
         try:
             return _compare(path, operator, value)
         except re.error:

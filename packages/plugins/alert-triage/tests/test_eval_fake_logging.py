@@ -372,8 +372,19 @@ SMALL = [
         "textPayload": "boom",
         "jsonPayload": {"n": 5, "v": "10", "w": "Beta", "m": "tab\there"},
     },
-    {"insertId": "b", "severity": "INFO", "textPayload": "boom", "jsonPayload": {"n": 7}},
-    {"insertId": "c", "textPayload": "calm", "jsonPayload": {"n": 5.5}, "timestamp": "2026-11-05T19:00:00.123456789Z"},
+    {
+        "insertId": "b",
+        "severity": "INFO",
+        "textPayload": "boom",
+        "jsonPayload": {"n": 7, "tags": ["prod", "web"], "gone": None},
+    },
+    {
+        "insertId": "c",
+        "textPayload": "calm * sea",
+        "jsonPayload": {"n": 5.5},
+        "timestamp": "2026-11-05T19:00:00.123456789Z",
+        "receiveTimestamp": "2026-11-05T19:00:01.5Z",
+    },
 ]
 
 
@@ -405,6 +416,19 @@ SMALL = [
         ('jsonPayload.m:"\\t"', ["a"]),
         ('jsonPayload.m:"tab\\there"', ["a"]),
         ('jsonPayload.m:"\\n"', []),
+        ('receiveTimestamp="2026-11-05T19:00:01.500+00:00"', ["c"]),
+        ('receiveTimestamp!="2026-11-05T19:00:01.500+00:00"', []),
+        ('textPayload:"*"', ["c"]),
+        ("textPayload:*", ["a", "b", "c"]),
+        ("jsonPayload.tags=prod", ["b"]),
+        ("jsonPayload.tags=web", ["b"]),
+        ("jsonPayload.tags=pro", []),
+        ("jsonPayload.tags!=prod", ["b"]),
+        ("jsonPayload.tags=~^we", ["b"]),
+        ("jsonPayload.gone=NULL_VALUE", ["b"]),
+        ("jsonPayload.gone=x", []),
+        ("jsonPayload.gone:*", []),
+        ("jsonPayload.n=NULL_VALUE", []),
     ],
 )
 def test_the_reader_follows_loggings_own_rules_where_the_recordings_are_silent(text, expected):
