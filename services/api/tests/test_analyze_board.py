@@ -2988,6 +2988,43 @@ async def test_the_batched_sweep_restarts_a_rebuild_whose_start_was_lost(
     assert await analyze_rebuild.ask_owed_rebuilds(worker_sessions(session)) == 0
 
 
+async def test_the_batched_sweep_restarts_a_setup_only_owner_whose_start_was_lost(
+    session, users, starts
+):
+    """A dirty model setup whose owner has no marked board is found by its own path in
+    `marked_owners`; the sweep starts that owner, and once built asks nothing more."""
+    from test_analyze_board_public import _dataset
+
+    from ge_api.db.tables import AnalyzeBoardPart, LeaderboardModelSettings
+    from ge_api.services import analyze_parts, analyze_rebuild
+
+    dataset, _, _ = await _dataset(session, tasks=1)
+    session.add(
+        LeaderboardModelSettings(
+            dataset_id=dataset,
+            kind="custom",
+            created_by=OWNER,
+            definition={"task_ids": [], "task_families": {}},
+            dirty=True,
+        )
+    )
+    await session.commit()
+    await asyncio.sleep(0)
+    # The commit's own start never reached Temporal.
+    starts.clear()
+    marked = await session.scalar(
+        sa.select(sa.func.count()).where(AnalyzeBoardPart.part == analyze_parts.MARK)
+    )
+    assert marked == 0
+
+    asked = await analyze_rebuild.ask_owed_rebuilds(worker_sessions(session))
+    await asyncio.sleep(0)
+    assert (asked, starts) == (1, [("dataset", dataset)])
+
+    await rebuild_all_marked(worker_sessions(session))
+    assert await analyze_rebuild.ask_owed_rebuilds(worker_sessions(session)) == 0
+
+
 async def test_an_unmarked_board_starts_nothing(client, session, users, starts):
     """Reading a current board asks for no rebuild."""
     benchmark, _, _ = await _scored(session)
