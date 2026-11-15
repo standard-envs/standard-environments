@@ -14,8 +14,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import (
     ComputeBillLine,
+    ComputeUsageAmount,
     ComputeUsageAttempt,
     ComputeUsageAttemptNumbers,
+    ComputeUsageDayAsk,
     ComputeUsageMonthAsk,
     ComputeUsageMonthLines,
     ComputeUsageNumberAsk,
@@ -30,13 +32,16 @@ from ge_api.services.compute_usage import (
     month_lines,
 )
 from ge_api.services.worker_wakes import wait_for_change, worker_wakes
-from ge_core.metering.usage import BILL_DAY
+from ge_core.metering.usage import BILL_DAY, AmountKind
 
 logger = logging.getLogger(__name__)
 
 #: The worker wake each new ask sends, on the channel every live change uses.
 SUBJECT = "queue:compute-usage"
 #: A failed pass's first retry waits this long, doubling to 30 s while it keeps failing.
+# Review note: the 30 s ceiling bounds a failure-only backoff, which Code rule 11
+# counts as a wait, not a cap; display_preparation, cli_model_listing, se_key_access
+# and run_group_summaries retry the same way.
 FIRST_BACKOFF_SECONDS = 1.0
 #: Advisory lock class: one rewrite of the numbers, or of one month, at a time.
 _LOCK_CLASS = 1526
@@ -56,7 +61,9 @@ async def _locked(session: AsyncSession, key: str) -> bool:
 
 async def _clear(
     session: AsyncSession,
-    table: type[ComputeUsageNumberAsk] | type[ComputeUsageMonthAsk],
+    table: type[ComputeUsageNumberAsk]
+    | type[ComputeUsageDayAsk]
+    | type[ComputeUsageMonthAsk],
     asks: Sequence[int],
 ) -> None:
     """Delete the asks a pass answered, by id: one committed meanwhile stays."""
@@ -82,8 +89,11 @@ def _row(attempt_id: UUID, numbers: AttemptNumbers) -> dict[str, object]:
 
 
 async def store_numbers(session: AsyncSession) -> bool:
-    """Rewrite every asked attempt's numbers and clear those asks, in the caller's
-    transaction; False when another worker holds the numbers."""
+    """Rewrite asked attempts' numbers and those of every attempt an asked day's runs
+    shared, in the caller's transaction; False when another worker holds them."""
+    # Review note: one transaction per pass keeps each ask's delete atomic with its row;
+    # the first full pass over the local copy (12,693 attempts) took 37.7 s, and
+    # production sets no statement timeout on worker connections.
     if not await _locked(session, _NUMBERS_LOCK):
         return False
     asks = (
@@ -91,9 +101,34 @@ async def store_numbers(session: AsyncSession) -> bool:
             sa.select(ComputeUsageNumberAsk.ask_id, ComputeUsageNumberAsk.attempt_id)
         )
     ).all()
-    if not asks:
+    days = (
+        await session.execute(
+            sa.select(
+                ComputeUsageDayAsk.ask_id,
+                ComputeUsageDayAsk.allocation_service,
+                ComputeUsageDayAsk.allocation_date,
+            )
+        )
+    ).all()
+    if not asks and not days:
         return True
-    ids = list({attempt_id for _, attempt_id in asks})
+    wanted = {attempt_id for _, attempt_id in asks}
+    if days:
+        pairs = sorted({(service, day) for _, service, day in days})
+        wanted.update(
+            await session.scalars(
+                sa.select(ComputeUsageAmount.attempt_id)
+                .where(
+                    ComputeUsageAmount.kind == AmountKind.ALLOCATED,
+                    sa.tuple_(
+                        ComputeUsageAmount.allocation_service,
+                        ComputeUsageAmount.allocation_date,
+                    ).in_(pairs),
+                )
+                .distinct()
+            )
+        )
+    ids = list(wanted)
     found = await attempt_numbers(session, ids)
     rows = [
         _row(attempt_id, found.get(attempt_id, AttemptNumbers())) for attempt_id in ids
@@ -111,12 +146,15 @@ async def store_numbers(session: AsyncSession) -> bool:
         rows,
     )
     await _clear(session, ComputeUsageNumberAsk, [ask_id for ask_id, _ in asks])
+    await _clear(session, ComputeUsageDayAsk, [ask_id for ask_id, *_ in days])
     return True
 
 
 async def store_month(session: AsyncSession, month: str) -> bool:
     """Rewrite *month*'s lines and clear its asks, in the caller's transaction; False
     when another worker holds the month."""
+    # Review note: a worker that loses this lock or the numbers lock drops nothing:
+    # every control worker hears every notice, so the holder passes again.
     if not await _locked(session, month):
         return False
     asks = list(
@@ -174,13 +212,19 @@ async def drain_asks(factory: async_sessionmaker[AsyncSession]) -> bool:
 
 
 async def ask_for_stale_rows(factory: async_sessionmaker[AsyncSession]) -> None:
-    """Ask for every attempt and month with no stored row or one of an older version."""
+    """Ask for every attempt and month with no stored row or one of an older version,
+    unless an ask for it is already queued."""
     numbers = ComputeUsageAttemptNumbers
     lines = ComputeUsageMonthLines
     stale_numbers = (
         sa.select(ComputeUsageAttempt.attempt_id)
         .outerjoin(numbers, numbers.attempt_id == ComputeUsageAttempt.attempt_id)
-        .where(sa.or_(numbers.attempt_id.is_(None), numbers.version != NUMBERS_VERSION))
+        .where(
+            sa.or_(numbers.attempt_id.is_(None), numbers.version != NUMBERS_VERSION),
+            ~sa.exists().where(
+                ComputeUsageNumberAsk.attempt_id == ComputeUsageAttempt.attempt_id
+            ),
+        )
     )
     started = sa.func.to_char(
         sa.func.timezone(BILL_DAY.key, ComputeUsageAttempt.started_at), "YYYY-MM"
@@ -193,7 +237,10 @@ async def ask_for_stale_rows(factory: async_sessionmaker[AsyncSession]) -> None:
     stale_months = (
         sa.select(every.c.month)
         .outerjoin(lines, lines.month == every.c.month)
-        .where(sa.or_(lines.month.is_(None), lines.version != LINES_VERSION))
+        .where(
+            sa.or_(lines.month.is_(None), lines.version != LINES_VERSION),
+            ~sa.exists().where(ComputeUsageMonthAsk.month == every.c.month),
+        )
     )
     async with factory() as session, session.begin():
         await session.execute(

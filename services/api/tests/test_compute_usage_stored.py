@@ -21,6 +21,7 @@ from ge_api.db.tables import (
     ComputeUsageAttempt,
     ComputeUsageAttemptNumbers,
     ComputeUsageClose,
+    ComputeUsageDayAsk,
     ComputeUsageMonthAsk,
     ComputeUsageMonthLines,
     ComputeUsageNumberAsk,
@@ -342,8 +343,8 @@ async def test_a_stored_month_reads_no_amount_and_sums_no_bill_line(
 async def test_a_new_allocation_run_restores_numbers_its_attempts_lost(
     session,
 ) -> None:
-    """A run that supersedes the day's split asks for the attempts of earlier runs too,
-    so an attempt dropped from the new run loses its allocation."""
+    """A run that supersedes the day's split asks for its day; the pass rewrites earlier
+    runs' attempts too, so one dropped from the new run loses its share."""
     kept = await _attempt(session)
     dropped = await _attempt(session, started=T0 + timedelta(minutes=5))
     await _allocation_run(
@@ -353,9 +354,11 @@ async def test_a_new_allocation_run_restores_numbers_its_attempts_lost(
 
     await _allocation_run(session, "Compute Engine", [(kept, "cpu", 10)], hour=2)
     asked = set(await session.scalars(sa.select(ComputeUsageNumberAsk.attempt_id)))
+    days = (await session.execute(_DAYS)).all()
     await drain_usage_asks(session)
 
-    assert asked == {kept.attempt_id, dropped.attempt_id}
+    assert asked == {kept.attempt_id}
+    assert days == [("Compute Engine", DAY)]
     rows = {
         row.attempt_id: row.allocated_cents
         for row in await session.scalars(
@@ -365,6 +368,75 @@ async def test_a_new_allocation_run_restores_numbers_its_attempts_lost(
         )
     }
     assert rows == {kept.attempt_id: 10, dropped.attempt_id: None}
+
+
+_DAYS = sa.select(
+    ComputeUsageDayAsk.allocation_service, ComputeUsageDayAsk.allocation_date
+)
+
+
+async def test_a_run_inserted_row_by_row_asks_only_for_its_own_rows(session) -> None:
+    """`allocate_day` inserts a row per statement; on a day whose earlier runs shared
+    with 30 attempts, a 2-row run asks 2 numbers and 2 days, not the day's history."""
+    earlier = [
+        await _attempt(session, started=T0 + timedelta(minutes=i)) for i in range(30)
+    ]
+    for hour in (1, 2, 3):
+        await _allocation_run(
+            session, "Compute Engine", [(a, "cpu", 1) for a in earlier], hour=hour
+        )
+    await drain_usage_asks(session)
+
+    for attempt in earlier[:2]:
+        await _allocation_run(session, "Compute Engine", [(attempt, "cpu", 15)], hour=4)
+
+    numbers = await session.scalar(
+        sa.select(sa.func.count()).select_from(ComputeUsageNumberAsk)
+    )
+    assert numbers == 2
+    assert (await session.execute(_DAYS)).all() == [("Compute Engine", DAY)] * 2
+
+
+async def test_a_stored_month_keeps_always_on_services_ranked_by_cost(
+    client, session, users
+) -> None:
+    """The month lists always-on services by cost, highest first, once stored too:
+    JSONB would put the shorter name first."""
+    session.add_all(
+        [
+            _line(
+                "Cloud SQL for PostgreSQL",
+                1_000_000,
+                service="Cloud SQL",
+                cost_class=CostClass.ALWAYS_ON,
+            ),
+            _line("Compute Engine disk", 3_000_000, cost_class=CostClass.ALWAYS_ON),
+        ]
+    )
+    await _attempt(session)
+    await drain_usage_asks(session)
+
+    response = await client.get(f"{BASE}/months/{NOV}", headers=as_user(OWNER))
+
+    assert response.status_code == 200
+    services = response.json()["lines"]["always_on_by_service"]
+    assert list(services) == ["Compute Engine", "Cloud SQL"]
+
+
+async def test_worker_start_does_not_ask_again_for_what_is_queued(session) -> None:
+    """A second start before any pass adds no ask: one per attempt, one per month."""
+    attempt = await _attempt(session)
+    await session.execute(sa.delete(ComputeUsageNumberAsk))
+    await session.execute(sa.delete(ComputeUsageMonthAsk))
+    await session.flush()
+
+    for _ in range(2):
+        await stored.ask_for_stale_rows(worker_sessions(session))
+
+    asked = list(await session.scalars(sa.select(ComputeUsageNumberAsk.attempt_id)))
+    months = list(await session.scalars(sa.select(ComputeUsageMonthAsk.month)))
+    assert asked == [attempt.attempt_id]
+    assert months == [NOV]
 
 
 async def test_each_books_insert_asks_for_what_it_changes(session) -> None:

@@ -376,6 +376,19 @@ class ComputeUsageNumberAsk(Base):
     attempt_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False, index=True)
 
 
+class ComputeUsageDayAsk(Base):
+    """A new allocation run's (service, day): the worker rewrites every attempt any run
+    of that day gave a share to."""
+
+    __tablename__ = "compute_usage_day_asks"
+
+    ask_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.Identity(always=True), primary_key=True
+    )
+    allocation_service: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    allocation_date: Mapped[date] = mapped_column(sa.Date, nullable=False)
+
+
 class ComputeUsageMonthLines(Base):
     """One month's lines and Cloud Run pools, rewritten when a bill line or an
     allocation lands in it."""

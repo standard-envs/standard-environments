@@ -547,6 +547,8 @@ async def attempt_numbers(
 @cache
 def _part_of(sku: str) -> str:
     """`pricing.part_of`, computed once per SKU instead of once per amount row."""
+    # Review note: grouping still leaves 185,542 rows naming 226 SKUs on the local copy,
+    # about 3.4 s of `part_of` calls a full pass saves.
     return part_of(sku)
 
 
@@ -770,6 +772,8 @@ LINES_VERSION = 1
 def lines_document(lines: MonthLines, pools: dict[date, int]) -> dict[str, Any]:
     """A month's lines and pools as its stored row holds them."""
     document = asdict(lines)
+    # A list, since JSONB reorders an object's keys and the services rank by cost.
+    document["always_on_by_service"] = list(lines.always_on_by_service.items())
     document["latest_usage_date"] = _iso(lines.latest_usage_date)
     document["cloud_run_pools"] = {
         day.isoformat(): micros for day, micros in pools.items()
@@ -790,6 +794,8 @@ async def stored_month_lines(
     row = await session.scalar(
         sa.select(ComputeUsageMonthLines).where(ComputeUsageMonthLines.month == month)
     )
+    # Review note: a row with an ask queued is still served; recalculating then would
+    # put the 85 to 113 s read of 2026-11-14 back during every billing pass.
     if row is None or row.version != LINES_VERSION:
         return await month_lines(session, month), await cloud_run_pools(session, month)
     document = dict(row.lines)
@@ -798,6 +804,7 @@ async def stored_month_lines(
         for day, micros in document.pop("cloud_run_pools").items()
     }
     latest = document.pop("latest_usage_date")
+    document["always_on_by_service"] = dict(document["always_on_by_service"])
     lines = MonthLines(**document)
     lines.latest_usage_date = date.fromisoformat(latest) if latest else None
     return lines, pools

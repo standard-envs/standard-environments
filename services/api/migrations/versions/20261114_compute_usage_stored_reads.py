@@ -14,6 +14,12 @@ depends_on = None
 #: The bill's day (`ge_core.metering.usage.BILL_DAY`), written out as of today.
 _MONTH = "to_char({at} AT TIME ZONE 'America/Los_Angeles', 'YYYY-MM')"
 
+#: The queues the worker drains; an insert on any of them wakes it.
+ASK_TABLES = (
+    "compute_usage_number_asks",
+    "compute_usage_day_asks",
+    "compute_usage_month_asks",
+)
 #: Per books table: what its new rows `r` ask. The books only ever insert.
 ASKS: dict[str, str] = {
     # A new attempt has numbers (none yet), and its month needs lines to list.
@@ -25,17 +31,14 @@ ASKS: dict[str, str] = {
         CROSS JOIN LATERAL (SELECT {_MONTH.format(at="r.started_at")} AS month) m
         WHERE NOT EXISTS (
             SELECT 1 FROM compute_usage_month_lines l WHERE l.month = m.month);""",
-    # An allocation run supersedes the day's earlier runs, so their attempts move too.
+    # An allocation run supersedes the day's earlier runs, so the day is asked and the
+    # worker finds their attempts: `allocate_day` inserts one row per statement.
     "compute_usage_amounts": """
         INSERT INTO compute_usage_number_asks (attempt_id)
-        SELECT r.attempt_id FROM ask_new_rows r
-        UNION
-        SELECT a.attempt_id FROM compute_usage_amounts a
-        JOIN (SELECT DISTINCT r.allocation_service, r.allocation_date
-              FROM ask_new_rows r WHERE r.kind = 'allocated') d
-          ON a.allocation_service = d.allocation_service
-         AND a.allocation_date = d.allocation_date
-        WHERE a.kind = 'allocated';
+        SELECT DISTINCT r.attempt_id FROM ask_new_rows r;
+        INSERT INTO compute_usage_day_asks (allocation_service, allocation_date)
+        SELECT DISTINCT r.allocation_service, r.allocation_date FROM ask_new_rows r
+        WHERE r.kind = 'allocated';
         INSERT INTO compute_usage_month_asks (month)
         SELECT DISTINCT r.booked_month FROM ask_new_rows r
         WHERE r.kind = 'allocated';""",
@@ -89,6 +92,14 @@ def upgrade() -> None:
         ),
         ("compute_usage_month_asks", sa.Column("month", sa.Text(), nullable=False)),
     )
+    op.create_table(
+        "compute_usage_day_asks",
+        sa.Column(
+            "ask_id", sa.BigInteger(), sa.Identity(always=True), primary_key=True
+        ),
+        sa.Column("allocation_service", sa.Text(), nullable=False),
+        sa.Column("allocation_date", sa.Date(), nullable=False),
+    )
     for table, column in queues:
         op.create_table(
             table,
@@ -98,7 +109,7 @@ def upgrade() -> None:
             column,
         )
         op.create_index(f"ix_{table}_{column.name}", table, [column.name])
-    # The amounts trigger finds a superseded run's attempts by service and day.
+    # The worker finds the attempts of an asked day's earlier runs by service and day.
     op.create_index(
         "ix_compute_usage_amounts_allocation_day",
         "compute_usage_amounts",
@@ -113,7 +124,7 @@ def upgrade() -> None:
         END;
         $$;
     """)
-    for table in ("compute_usage_number_asks", "compute_usage_month_asks"):
+    for table in ASK_TABLES:
         op.execute(f"""
             CREATE TRIGGER compute_usage_wake AFTER INSERT ON {table}
             FOR EACH STATEMENT EXECUTE FUNCTION wake_compute_usage()
@@ -153,13 +164,14 @@ def downgrade() -> None:
     for table in ASKS:
         op.execute(f"DROP TRIGGER compute_usage_ask ON {table}")
         op.execute(f"DROP FUNCTION compute_usage_ask_{table}()")
-    for table in ("compute_usage_number_asks", "compute_usage_month_asks"):
+    for table in ASK_TABLES:
         op.execute(f"DROP TRIGGER compute_usage_wake ON {table}")
     op.execute("DROP FUNCTION wake_compute_usage()")
     op.drop_index(
         "ix_compute_usage_amounts_allocation_day", table_name="compute_usage_amounts"
     )
     for table in (
+        "compute_usage_day_asks",
         "compute_usage_month_asks",
         "compute_usage_number_asks",
         "compute_usage_month_lines",
