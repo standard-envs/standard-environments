@@ -90,7 +90,14 @@ provider-tagged operator registrations read from LiteLLM's control-plane
 `/model/info`. CheaperInference rows keep ids such as
 `cheaperinference/gpt-4.1-nano`; the prefix is part of route identity. **460:**
 `GET /agents` probes every non-OpenRouter `PLATFORM_GATEWAY_PROVIDERS` row
-generically (`routers/agents.py`); adding the `deepseek` row was the entire
+generically (`routers/agents.py`). `LiteLlmProxyClient.platform_models` keeps each
+provider's listing 30 s; past that a read is served the held listing while one
+refresh runs beside it, a failed refresh keeps the listing (each read re-checks its
+price dates, so a row priced past freshness reads `cache_expired`) and is not
+retried for 30 s, and only a process that has never listed the provider waits on `/model/info`;
+a refresh whose rows differ sends the `platform_models` live subject, so an open roster
+or judge picker re-reads instead of keeping the old rows (PR 1906)
+(2026-11-14; `GET /judges/models` reads the same listing); adding the `deepseek` row was the entire
 roster-side change -- once synced, `deepseek/<model>` rows appear in
 `model_catalog`/`gateway_models` the same way CheaperInference's do, with no
 schema or route change. Only when
@@ -199,9 +206,11 @@ It reads the roster twice, both through `GET /agents` and one assembly
   read omits the field. This read fetches only the OpenRouter catalog, because
   OpenRouter-path verdicts depend on it. It skips every stored CLI list, the
   per-credential account catalogs, the BYOK catalogs and the platform gateway
-  probe. The stale-endpoint re-probe still runs: a public self-hosted endpoint
-  counts as live only while its probe is under 30 minutes old, and that
-  liveness decides some rows' `state`.
+  probe. The stale-endpoint re-probe is still started beside the read, which
+  never waits on it: a public self-hosted endpoint counts as live only while
+  its probe is under 30 minutes old, and that liveness decides some rows'
+  `state`. The roster and judge-catalog queries re-read on the owner's
+  `endpoints:` live event when the probe's result is stored.
 - `agent=<name>` returns a one-row page for that agent, identical to its row
   in the full roster. It skips other agents' CLI catalogs (provider rows whose
   `harness` names another agent). An unknown name is a 404. With `version=`, a

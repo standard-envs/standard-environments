@@ -23,6 +23,12 @@ def run_beside(start: Callable[[], Awaitable[None]], what: str) -> None:
     task.add_done_callback(_running.discard)
 
 
+async def start_beside(start: Callable[[], Awaitable[None]], what: str) -> None:
+    """`run_beside` as a response background task: Starlette runs a sync task in a
+    thread with no event loop, where `run_beside` would skip the work."""
+    run_beside(start, what)
+
+
 async def drain_beside() -> None:
     """Wait for the background starts still running, before a short process ends."""
     await asyncio.gather(*_running, return_exceptions=True)
