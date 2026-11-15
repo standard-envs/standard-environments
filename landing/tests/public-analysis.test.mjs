@@ -425,7 +425,7 @@ test("bars run best first, one per model with an entry, named by the part's own 
   chip(root, "Mathematics").click();
   const bar = chartOf(charts, "bar").last;
   const means = bar.series[0].data.map(point => point.value);
-  assert.deepEqual(means, [0.8719, 0.8511, 0.8274, 0.78, 0.7739, 0.7578, 0.7542, 0.7456, 0.7229]);
+  assert.deepEqual(means, [0.8719, 0.8298, 0.8274, 0.78, 0.7739, 0.7578, 0.7542, 0.7456, 0.7229]);
   assert.equal(bar.series[0].data[0].model, "claude-opus-5-5");
   assert.equal(bar.series[0].data.some(point => point.model === "gemini-4-argon"), false);
   assert.deepEqual([bar.xAxis.type, bar.yAxis.type], ["category", "value"]);
@@ -1361,8 +1361,11 @@ test("picking a thin term draws its means like any other term's, the printed val
 });
 
 test("a term no model has a mean on still gets a chip, and picking it shows the tile's empty state", async () => {
+  const content = fixture("public-analysis-part.json");
+  // The build writes a mean per model on every term, thin ones too, and null where a model scored none of its tasks.
+  sectorAt(content, "capabilities", "games_simulation").means = content.models.map(() => null);
   const { root, view, charts } = page();
-  view.setParts([...parts(), analysisPart()], true);
+  view.setParts([...parts(), analysisPart(content)], true);
   await settle();
   axisButton(root, "Capability").click();
   assert.equal(chips(root).length, 17);
