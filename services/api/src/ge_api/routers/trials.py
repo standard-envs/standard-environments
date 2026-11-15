@@ -863,8 +863,8 @@ async def get_trial(
     services: CoreServices,
     trial_id: UUID,
 ) -> TrialDetail:
-    """Return the shared authorized trial projection, releasing the connection before
-    the regrade choices' bundle reads; the queries after them reconnect."""
+    """Return the shared authorized trial projection."""
+    # The connection is released before the regrade choices' bundle reads.
     return await load_trial_detail(
         session, principal, services, trial_id, before_io=session.close
     )
