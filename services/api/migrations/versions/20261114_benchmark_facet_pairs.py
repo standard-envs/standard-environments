@@ -206,9 +206,10 @@ def upgrade() -> None:
     op.create_index(
         "ix_benchmark_facet_stale_dataset_id", "benchmark_facet_stale", ["dataset_id"]
     )
-    op.add_column("site_counts", sa.Column("facets_taxonomy_version", sa.Text))
     op.execute(_MARK)
     op.execute(_TRIGGERS)
+    # Last, so the lock that blocks readers of site_counts is held only until commit.
+    op.add_column("site_counts", sa.Column("facets_taxonomy_version", sa.Text))
 
 
 def downgrade() -> None:
