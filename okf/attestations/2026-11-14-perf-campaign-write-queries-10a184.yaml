@@ -61,3 +61,10 @@
   status: pass
   method: "Re-read the ModelAdmission sentence against ModelAdmission.stored, ModelAdmission.digests and submit_task_job's exact-target and release-digest calls, with the two new scaling cases; the rest of the note was not re-read."
   details: "Exact-target credential lists and pinned release digests are read once per request."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/perf-campaign-write-queries"
+  at: "2026-11-15T15:53:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read the _claim_launch_bind paragraph against submit_task_job's flush rule (prepared_route forces a flush) and test_an_exact_target_launch_lists_credentials_once; the rest of the note was not re-read."
+  details: "Names the exact-target exception to a launch's constant statement count."

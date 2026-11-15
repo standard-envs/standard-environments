@@ -196,8 +196,8 @@ class _PricedOpenRouter:
 async def test_an_exact_target_launch_lists_credentials_once(
     client, session, users, monkeypatch, fake_catalogs, drain_starter
 ):
-    """An exact-target launch naming no credential picks the user's OpenRouter key
-    once, not once per task."""
+    """An exact-target launch reads the user's OpenRouter key once, not once per task:
+    picked from the stored list when unnamed, and held across the fan-out when named."""
     del fake_catalogs
     dataset_id, tasks = await _benchmark(session, count=8)
     key = await client.post(
@@ -224,8 +224,8 @@ async def test_an_exact_target_launch_lists_credentials_once(
         "ge_api.routers.run_groups.resolve_run_group_sandboxes", resolved_sandboxes
     )
 
-    async def launch(count: int) -> tuple[int, list]:
-        """Launch the first *count* tasks; return its credential lists and bindings."""
+    async def launch(count: int, named: bool) -> tuple[int, int, list]:
+        """Launch *count* tasks; return its list and by-id key reads and bindings."""
         await session.execute(sa.delete(ScoreRefreshQueue))
         await session.execute(sa.delete(RunGroupSummaryAsk))
         body = {
@@ -234,13 +234,14 @@ async def test_an_exact_target_launch_lists_credentials_once(
                 "mode": "subset",
                 "task_ids": [str(task.task_id) for task in tasks[:count]],
             },
-            "idempotency_key": f"targets-{count}",
+            "idempotency_key": f"targets-{count}-{named}",
             "run": {
                 "agents": [],
                 "targets": [
                     {"harness": "goose", "provider_model_id": "openai/gpt-4.1"}
                 ],
                 "agent_options": {"reasoning_effort": "medium"},
+                **({"credential_id": key.json()["credential_id"]} if named else {}),
                 "n_attempts": 1,
                 "sandbox": {"provider": "gcpbatch"},
             },
@@ -255,21 +256,29 @@ async def test_an_exact_target_launch_lists_credentials_once(
         finally:
             gc.set_threshold(*thresholds)
         assert response.status_code == 202, response.text
-        listed = [
-            s
-            for s in statements
-            if "FROM user_credentials" in s
-            and "ORDER BY user_credentials.created_at" in s
-        ]
-        return len(listed), await _bindings(session, response)
+        keys = [s for s in statements if "FROM user_credentials" in s]
+        listed = [s for s in keys if "ORDER BY user_credentials.created_at" in s]
+        by_id = [s for s in keys if "user_credentials.credential_id = " in s]
+        return len(listed), len(by_id), await _bindings(session, response)
 
-    # Each priced route still refreshes its key and inserts its rows per task, by
-    # design, so only the list of stored credentials is held to one read.
-    await launch(1)
-    (two, _), (eight, bound) = await launch(2), await launch(8)
+    # Each priced route still refreshes its key per task, by design, so the named
+    # launch must add no read per task beyond what the unnamed one does.
+    expected = [{CredentialRole.AGENT: UUID(key.json()["credential_id"])}] * 8
+    for named in (False, True):
+        await launch(1, named)
+    (lists_two, picked_two, _), (lists_eight, picked_eight, picked) = (
+        await launch(2, False),
+        await launch(8, False),
+    )
+    (_, held_two, _), (_, held_eight, held) = (
+        await launch(2, True),
+        await launch(8, True),
+    )
 
-    assert eight == two
-    assert bound == [{CredentialRole.AGENT: UUID(key.json()["credential_id"])}] * 8
+    assert lists_eight == lists_two
+    assert held_eight - held_two == picked_eight - picked_two
+    assert picked == expected
+    assert held == expected
 
 
 async def test_a_pinned_launch_reads_its_release_digests_once(
