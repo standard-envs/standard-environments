@@ -115,8 +115,8 @@ def _compare(path: list[str], operator: str, value: str, bare: bool = False) -> 
 
     def one(held: Any) -> bool:
         """Whether one string, number, boolean or null stands in this relation to the value."""
-        if held is None or null:  # a null is found by `=NULL_VALUE` alone, and that finds nothing else
-            return held is None and null and operator == "="
+        if held is None or null:  # `=NULL_VALUE` finds a null and nothing else; `!=NULL_VALUE` finds the rest
+            return null and operator in ("=", "!=") and (held is None) == (operator == "=")
         if pattern is not None:
             return (pattern.search(str(held)) is not None) == (operator == "=~")
         if operator in ("=", "!="):
