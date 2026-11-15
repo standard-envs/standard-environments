@@ -15,6 +15,7 @@ from test_custom_benchmark_rounds_api import (
     _benchmark,
     _digest,
     _group,
+    _slot_revision,
     _trial,
 )
 from test_shared_job_walk_up import _lineage, _walked
@@ -25,6 +26,7 @@ from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
     RunGroupJob,
+    RunGroupTaskRevision,
     Skill2EnvGeneration,
     Skill2EnvSource,
     Skill2EnvTaskOrigin,
@@ -217,7 +219,8 @@ async def _ran_a_draft(session, job: JobSubmission, task: Task) -> None:
 
 async def _corpus(session):
     """`_lineage`'s shared runs beside one run for each audience rule: graded or not,
-    purged, private, a draft, generated, a returned fork and an unapproved group."""
+    purged, private, a draft, generated, a returned fork, and unapproved, owner-only
+    and draft-slot groups."""
     jobs, benchmark, successor = await _lineage(session)
     shared = await session.scalar(
         sa.select(RunGroup)
@@ -277,8 +280,32 @@ async def _corpus(session):
     }
     unapproved = await _group(session, benchmark, [old, gate])
     await run("unapproved group run", old, group=unapproved, submitted_by=ADMIN)
+    # A group launch records owner-only when any child is private, so a sibling isn't.
+    private = await _group(session, benchmark, [old])
+    private.owner_only = True
+    (await run("private group's private run", old, group=private)).harbor_job_config = {
+        "owner_only": True
+    }
+    await run("owner-only group run", old, group=private)
+    await _draft_slot_run(session, run, await _group(session, benchmark, [old]), old)
     await session.flush()
     return jobs, benchmark, successor
+
+
+async def _draft_slot_run(session, run, group: RunGroup, task: Task) -> None:
+    """A run of *group*'s draft slot for *task*, bound to the revision as a group
+    launch binds each child job of that slot."""
+    digest = await _slot_revision(session, group, task)
+    revision_id = await session.scalar(
+        sa.select(RunGroupTaskRevision.revision_id).where(
+            RunGroupTaskRevision.group_id == group.group_id
+        )
+    )
+    job = await run("draft slot run", task, group=group, digest=digest)
+    session.add(
+        DraftRevisionRun(job_id=job.job_id, revision_id=revision_id, digest=digest)
+    )
+    await session.flush()
 
 
 async def _grant_state(session, benchmark, successor, state: str) -> None:
@@ -347,23 +374,27 @@ SEEN = {
     ("benchmark grantee", "view"): (
         {"launched", "replacement", "grantee's own", "grantee's own private"},
         {"unapproved group run", "private in shared run", "changed version"}
-        | {"retry of legacy parent"},
+        | {"retry of legacy parent", "owner-only group run", "draft slot run"},
     ),
     ("benchmark grantee", "successor readable"): (
         {"changed version", "under changed version", "retry of legacy parent"},
         {"unapproved group run"},
     ),
     ("benchmark owner", "view"): (
-        {"unapproved group run", "launched", "draft", "owner-only evidence"},
+        {"unapproved group run", "launched", "draft", "owner-only evidence"}
+        | {"owner-only group run", "draft slot run"},
         {"grantee's own private"},
     ),
     ("published-benchmark reader", "published"): (
         {"launched", "regrade"},
-        {"unapproved group run", "private in shared run", "changed version"},
+        {"unapproved group run", "private in shared run", "changed version"}
+        | {"owner-only group run", "draft slot run"},
     ),
     ("operator", "view"): (
-        {"unapproved group run", "draft", "generated", "accepted, not listed"},
-        {"owner-only evidence", "private in shared run", "grantee's own private"},
+        {"unapproved group run", "draft", "generated", "accepted, not listed"}
+        | {"owner-only group run", "draft slot run"},
+        {"owner-only evidence", "private in shared run", "grantee's own private"}
+        | {"private group's private run"},
     ),
 }
 
