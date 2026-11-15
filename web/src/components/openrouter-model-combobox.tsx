@@ -10,10 +10,11 @@ import {
 } from "@/data/client";
 import { providerLabel } from "@/lib/credential-catalog";
 import {
-  PLATFORM_KEY_PROVIDER,
+  OWNER_KEYS_PROVIDER,
   catalogUnavailableReasonLabel,
   gatewayModelId,
-  platformProviderLabel,
+  isByokRoute,
+  ownerKeysProviderLabel,
 } from "@/lib/harness-routing";
 import { modelTokenPriceLabel } from "@/lib/model-pricing";
 import {
@@ -22,7 +23,7 @@ import {
   directModelOptions,
   idOnlyOption,
   mergeModelOptions,
-  platformModelOptions,
+  ownerKeysModelOptions,
   rankAndFilterModelOptions,
   type ModelRoute,
   type OpenRouterModelOption,
@@ -59,9 +60,9 @@ function routeLabel(
   option: OpenRouterModelOption | undefined,
   endpoints: readonly ModelEndpoint[] | undefined,
 ): string {
-  if (route === "platform") {
+  if (route === "owner_keys") {
     if (option?.selfHosted) return selfHostedSourceLabel(endpoints, option.providerModelId);
-    return platformProviderLabel(option?.provider);
+    return ownerKeysProviderLabel(option?.provider);
   }
   if (route === "byo_api_key") {
     const key = option?.credentialLabel ?? "Your API key";
@@ -326,14 +327,14 @@ export function OpenRouterModelCombobox({
       });
   }, [fetcher, isLoadingMore, liveItemsCurrent, currentLiveKey, query, freeOnly, liveItems.length]);
 
-  // 193: a gateway-only row's live page overlays as "platform", never
+  // 193: a gateway-only row's live page overlays as "owner_keys", never
   // mislabeled "direct"; only a native OpenRouter credential path is direct.
   const liveRoute: ModelRoute =
-    agent.credentialProvider === "openrouter" ? "direct" : "platform";
+    agent.credentialProvider === "openrouter" ? "direct" : "owner_keys";
   // A dual-route agent's live rows ride both routes; the wildcard accepts any id.
   const liveRoutes = useMemo<readonly ModelRoute[]>(
     () =>
-      liveRoute === "direct" && agent.gatewayModels ? ["direct", "platform"] : [liveRoute],
+      liveRoute === "direct" && agent.gatewayModels ? ["direct", "owner_keys"] : [liveRoute],
     [liveRoute, agent.gatewayModels],
   );
 
@@ -360,11 +361,11 @@ export function OpenRouterModelCombobox({
     return mergeModelOptions(embedded, overlay);
   }, [fetcher, liveItems, liveError, liveResult, agent, liveRoute, liveRoutes]);
 
-  const independentPlatformRegistrations = useMemo(
+  const independentOwnerKeysRegistrations = useMemo(
     () =>
       new Set(
         (agent.gatewayModels?.models ?? [])
-          .filter((model) => model.provider !== PLATFORM_KEY_PROVIDER)
+          .filter((model) => model.provider !== OWNER_KEYS_PROVIDER)
           .map((model) => model.providerModelId),
       ),
     [agent.gatewayModels],
@@ -373,7 +374,7 @@ export function OpenRouterModelCombobox({
   const merged = useMemo(() => {
     const base = mergeModelOptions(
       directOptions,
-      platformModelOptions(agent),
+      ownerKeysModelOptions(agent),
       byokModelOptionsWithListings(agent, byokListings),
     );
     if (liveResult?.freshness !== "unavailable" && liveResult?.freshness !== "stale") {
@@ -381,12 +382,12 @@ export function OpenRouterModelCombobox({
     }
     // 193: a platform verdict disables embedded platform rows, except the
     // retained smoke model, whose proof is the route's, not the live list's.
-    if (liveRoute === "platform") {
+    if (liveRoute === "owner_keys") {
       const smoke = gatewayModelId(agent);
       return base.map((option) =>
-        option.routes.includes("platform") &&
+        option.routes.includes("owner_keys") &&
         option.providerModelId !== smoke &&
-        !independentPlatformRegistrations.has(option.providerModelId)
+        !independentOwnerKeysRegistrations.has(option.providerModelId)
           ? {
               ...option,
               available: false,
@@ -399,7 +400,7 @@ export function OpenRouterModelCombobox({
     // A live-reported stale or unavailable direct route never survives in a
     // route badge or a launch target (PR 236, Codex P2) -- platform still can.
     return base.map((option) =>
-      option.routes.includes("direct") && option.routes.includes("platform")
+      option.routes.includes("direct") && option.routes.includes("owner_keys")
         ? { ...option, routes: option.routes.filter((route) => route !== "direct") }
         : option,
     );
@@ -407,7 +408,7 @@ export function OpenRouterModelCombobox({
     directOptions,
     agent,
     byokListings,
-    independentPlatformRegistrations,
+    independentOwnerKeysRegistrations,
     liveResult,
     liveRoute,
   ]);
@@ -431,7 +432,7 @@ export function OpenRouterModelCombobox({
       ...(model.availabilityReason
         ? { availabilityReason: model.availabilityReason }
         : {}),
-      routes: ["platform"] as ModelRoute[],
+      routes: ["owner_keys"] as ModelRoute[],
     }));
   }, [agent.selfHostedModels]);
   const selfHostedOptions = useMemo(
@@ -466,7 +467,7 @@ export function OpenRouterModelCombobox({
   // keeps that provider for its group and badge (Codex, PR 412 r2).
   const livePin = (): OpenRouterModelOption => ({
     ...idOnlyOption(value, liveRoute),
-    provider: PLATFORM_KEY_PROVIDER,
+    provider: OWNER_KEYS_PROVIDER,
   });
   const pinnedOpenRouter =
     pinnedFromMerged ??
@@ -548,13 +549,13 @@ export function OpenRouterModelCombobox({
     catalogGroups.push({ key: DIRECT_SOURCE, label: routeLabel("direct", agent, undefined, endpoints), rank: 2 });
   }
   for (const gatewayModel of agent.gatewayModels?.models ?? []) {
-    const provider = gatewayModel.provider ?? PLATFORM_KEY_PROVIDER;
+    const provider = gatewayModel.provider ?? OWNER_KEYS_PROVIDER;
     const key = `provider:${provider}`;
     if (catalogGroups.some((group) => group.key === key)) continue;
     catalogGroups.push({ key, label: providerLabel(provider), rank: 2 });
   }
   for (const route of agent.modelRoutes ?? []) {
-    if (route.fundingRoute !== "byo_api_key" || !route.credentialId) continue;
+    if (!isByokRoute(route)) continue;
     const key = `byok:${route.credentialId}`;
     if (catalogGroups.some((group) => group.key === key)) continue;
     const credentialLabel = route.credentialLabel ?? "Your API key";
@@ -569,7 +570,7 @@ export function OpenRouterModelCombobox({
       return !option.selfHosted && !option.credentialId && option.routes.includes("direct");
     }
     if (rowGroup(option, agent, endpoints).key !== key) return false;
-    return !key.startsWith("provider:") || option.routes.includes("platform");
+    return !key.startsWith("provider:") || option.routes.includes("owner_keys");
   }
   const activeSource = catalogGroups.some((group) => group.key === source) ? source : null;
   const activeGroup = catalogGroups.find((group) => group.key === activeSource);
@@ -621,8 +622,7 @@ export function OpenRouterModelCombobox({
   const activeByokRoute = activeSource?.startsWith("byok:")
     ? (agent.modelRoutes ?? []).find(
         (route) =>
-          route.fundingRoute === "byo_api_key" &&
-          `byok:${route.credentialId}` === activeSource,
+          isByokRoute(route) && `byok:${route.credentialId}` === activeSource,
       )
     : undefined;
   // A live result speaks for itself once it exists: its own freshness and
@@ -643,12 +643,12 @@ export function OpenRouterModelCombobox({
       : agent.modelCatalog.reason;
   // The group the catalog total speaks for: a live transport always searches
   // OpenRouter; without one it is the agent's own embedded catalog (Codex, PR 413 r12).
-  const catalogGroupKey = `provider:${fetcher ? PLATFORM_KEY_PROVIDER : (agent.credentialProvider ?? "")}`;
+  const catalogGroupKey = `provider:${fetcher ? OWNER_KEYS_PROVIDER : (agent.credentialProvider ?? "")}`;
   const catalogSourceActive =
     activeSource === null ||
     activeSource === catalogGroupKey ||
     (activeSource === DIRECT_SOURCE &&
-      (!fetcher || agent.credentialProvider === PLATFORM_KEY_PROVIDER));
+      (!fetcher || agent.credentialProvider === OWNER_KEYS_PROVIDER));
   // An OpenRouter outage only speaks for the OpenRouter source (Codex P2, PR 413 r3);
   // a BYOK source's own unavailable verdict speaks only for itself.
   const liveUnavailable =

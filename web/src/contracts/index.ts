@@ -708,8 +708,8 @@ export interface ListingWait {
   readonly stalled: boolean;
 }
 
+/** One gateway route; it runs on a saved key of the caller's exactly when it names a credential. */
 export interface AgentModelRoute {
-  readonly fundingRoute: "platform" | "byo_api_key";
   readonly provider?: CredentialProvider;
   readonly credentialId?: string;
   readonly credentialLabel?: string;

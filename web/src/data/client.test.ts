@@ -775,36 +775,66 @@ describe("fetchAgentModels", () => {
     expect(queued).toEqual([{ harness: "codex", version: "0.159.3" }]);
   });
 
-  it("maps credential-scoped BYOK routes without exposing a deployment alias", async () => {
-    const credentialId = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
-    const row = {
-      name: "goose",
-      state: "available",
-      credential_provider: null,
-      credential_kinds: [],
-      satisfying_credential_id: null,
-      satisfying_credential_source: null,
-      reason: null,
-      routing: {
-        classification: "shared-routing",
-        routing_mechanism: "resolved_model_connection",
-        accepted_providers: ["openai"],
-        model_name_separator: "/",
-        credential_channel: "model_connection",
-        source_sha256: "proof",
-        gateway_blocker: null,
-        gateway_smoke_proven: true,
-        gateway_smoke_model: "openrouter/acme/platform",
-        evidence_freshness: "fresh",
-        evidence_error: null,
-      },
-      model_catalog: { state: "gateway_proven", choices: ["acme/platform"] },
-      model_routes: [
+  it.each([
+    ["sent", { funding_route: "byo_api_key" }],
+    ["omitted", {}],
+  ])(
+    "maps credential-scoped BYOK routes without exposing a deployment alias (funding_route %s)",
+    async (_case, funding) => {
+      const credentialId = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
+      const row = {
+        name: "goose",
+        state: "available",
+        credential_provider: null,
+        credential_kinds: [],
+        satisfying_credential_id: null,
+        satisfying_credential_source: null,
+        reason: null,
+        routing: {
+          classification: "shared-routing",
+          routing_mechanism: "resolved_model_connection",
+          accepted_providers: ["openai"],
+          model_name_separator: "/",
+          credential_channel: "model_connection",
+          source_sha256: "proof",
+          gateway_blocker: null,
+          gateway_smoke_proven: true,
+          gateway_smoke_model: "openrouter/acme/platform",
+          evidence_freshness: "fresh",
+          evidence_error: null,
+        },
+        model_catalog: { state: "gateway_proven", choices: ["acme/platform"] },
+        model_routes: [
+          {
+            ...funding,
+            provider: "cheaperinference",
+            credential_id: credentialId,
+            credential_label: "Personal CI",
+            gateway: "litellm",
+            catalog: {
+              state: "gateway_proven",
+              choices: ["cheaperinference/acme/model"],
+              freshness: "fresh",
+            },
+          },
+        ],
+      };
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(
+          new Response(
+            JSON.stringify({ items: [row], total: 1, limit: 50, offset: 0 }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        ),
+      );
+
+      const item = await client.fetchAgentModels("goose");
+      expect(item.modelRoutes).toEqual([
         {
-          funding_route: "byo_api_key",
           provider: "cheaperinference",
-          credential_id: credentialId,
-          credential_label: "Personal CI",
+          credentialId,
+          credentialLabel: "Personal CI",
           gateway: "litellm",
           catalog: {
             state: "gateway_proven",
@@ -812,35 +842,10 @@ describe("fetchAgentModels", () => {
             freshness: "fresh",
           },
         },
-      ],
-    };
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(
-        new Response(
-          JSON.stringify({ items: [row], total: 1, limit: 50, offset: 0 }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        ),
-      ),
-    );
-
-    const item = await client.fetchAgentModels("goose");
-    expect(item.modelRoutes).toEqual([
-      {
-        fundingRoute: "byo_api_key",
-        provider: "cheaperinference",
-        credentialId,
-        credentialLabel: "Personal CI",
-        gateway: "litellm",
-        catalog: {
-          state: "gateway_proven",
-          choices: ["cheaperinference/acme/model"],
-          freshness: "fresh",
-        },
-      },
-    ]);
-    expect(JSON.stringify(item)).not.toContain("deployment");
-  });
+      ]);
+      expect(JSON.stringify(item)).not.toContain("deployment");
+    },
+  );
 
   it("maps a pickable harness's release list and omits it when absent", async () => {
     const base = {

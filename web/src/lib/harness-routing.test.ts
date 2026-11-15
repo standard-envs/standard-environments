@@ -19,7 +19,8 @@ import {
   catalogModelProvider,
   catalogUnavailableReasonLabel,
   harnessOptionLabel,
-  platformRouteLabel,
+  isByokRoute,
+  ownerKeysRouteLabel,
   nativeRouteLabel,
   rosterWithListings,
   studioLoadNoticeText,
@@ -644,21 +645,20 @@ describe("route labels name the provider, not the gateway (principal, 2026-09-16
         models: [registered],
       },
     });
-    expect(platformRouteLabel(withRows, "cheaperinference/gpt-4.1-nano")).toBe(
+    expect(ownerKeysRouteLabel(withRows, "cheaperinference/gpt-4.1-nano")).toBe(
       "CheaperInference · owner's key",
     );
-    expect(platformRouteLabel(withRows, "inclusionai/ling-3.0-flash-fin:free")).toBe(
+    expect(ownerKeysRouteLabel(withRows, "inclusionai/ling-3.0-flash-fin:free")).toBe(
       "OpenRouter · owner's key",
     );
-    expect(platformRouteLabel(withRows, "cheaperinference/typed-in")).toBe("Owner's key");
-    expect(platformRouteLabel(undefined, undefined)).toBe("Owner's key");
+    expect(ownerKeysRouteLabel(withRows, "cheaperinference/typed-in")).toBe("Owner's key");
+    expect(ownerKeysRouteLabel(undefined, undefined)).toBe("Owner's key");
   });
 
   it("labels a user-funded route by provider and credential, with no gateway suffix", () => {
     const catalog = { state: "gateway_proven", choices: [], freshness: "fresh" } as const;
     expect(
       byokRouteLabel({
-        fundingRoute: "byo_api_key",
         provider: "cheaperinference",
         credentialId: "c1",
         credentialLabel: "main key",
@@ -667,8 +667,14 @@ describe("route labels name the provider, not the gateway (principal, 2026-09-16
       }),
     ).toBe("CheaperInference · main key");
     expect(
-      byokRouteLabel({ fundingRoute: "byo_api_key", credentialId: "c1", gateway: "litellm", catalog }),
+      byokRouteLabel({ credentialId: "c1", gateway: "litellm", catalog }),
     ).toBe("BYO key");
+  });
+
+  it("takes a route as the caller's own key exactly when it names a credential", () => {
+    const catalog = { state: "gateway_proven", choices: [], freshness: "fresh" } as const;
+    expect(isByokRoute({ credentialId: "c1", gateway: "litellm", catalog })).toBe(true);
+    expect(isByokRoute({ gateway: "litellm", catalog })).toBe(false);
   });
 });
 
@@ -784,7 +790,6 @@ describe("credentialListingRefusal (ticket 424, Codex r2)", () => {
       modelCatalog: { state: "gateway_proven", choices: [] },
       modelRoutes: [
         {
-          fundingRoute: "byo_api_key",
           provider: "cheaperinference",
           credentialId,
           credentialLabel: "Personal CI",

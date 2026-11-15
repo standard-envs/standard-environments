@@ -30,9 +30,10 @@ import {
   credentialChoicesCap,
   firstSelectableNativeModel,
   byokRouteLabel,
-  PLATFORM_KEY_PROVIDER,
-  platformProviderLabel,
-  platformRouteLabel,
+  isByokRoute,
+  OWNER_KEYS_PROVIDER,
+  ownerKeysProviderLabel,
+  ownerKeysRouteLabel,
   withSatisfyingCredential,
 } from "@/lib/harness-routing";
 import {
@@ -114,7 +115,7 @@ function firstSelectableRoute(
     if (id) return { providerModelId: id, gateway: "litellm" };
   }
   for (const route of agent.modelRoutes ?? []) {
-    if (route.fundingRoute !== "byo_api_key" || !route.credentialId) continue;
+    if (!isByokRoute(route)) continue;
     if (route.catalog.freshness === "unavailable") continue;
     const id = route.catalog.models
       ? route.catalog.models.find((model) => model.available)?.providerModelId
@@ -463,10 +464,10 @@ function targetForSelectedOption(
   const providerModelId = option.providerModelId;
   const gatewayModel = gatewayModelId(agent);
   const hasDirect = option.routes.includes("direct");
-  const hasPlatform = option.routes.includes("platform");
+  const hasOwnerKeys = option.routes.includes("owner_keys");
   const gatewayRouted =
     agentOffersSelfHostedModel(agent, providerModelId) ||
-    (hasPlatform && (!hasDirect || target.gateway === "litellm")) ||
+    (hasOwnerKeys && (!hasDirect || target.gateway === "litellm")) ||
     (gatewayModel === providerModelId && (!hasDirect || target.gateway === "litellm"));
   return carryLaunchOptions(agent, target, {
     harness: agent.name,
@@ -719,7 +720,7 @@ export function AgentSelector({
         active.add(target.credentialId);
       }
       for (const route of rows.get(target.harness)?.modelRoutes ?? []) {
-        if (route.fundingRoute === "byo_api_key" && route.credentialId) {
+        if (isByokRoute(route)) {
           ids.add(route.credentialId);
         }
       }
@@ -1171,9 +1172,7 @@ export function AgentSelector({
             (agent.credentialChoices?.length ?? 0) > 0;
           // The roster row, not the picked view: the route list spans every provider.
           const routeChoices = routeCredentials(rosterAgent, credentials);
-          const byokRoutes = (agent.modelRoutes ?? []).filter(
-            (route) => route.fundingRoute === "byo_api_key" && route.credentialId,
-          );
+          const byokRoutes = (agent.modelRoutes ?? []).filter(isByokRoute);
           const choiceMissing =
             Boolean(agent.credentialChoiceRequired) &&
             !target.gateway &&
@@ -1224,12 +1223,12 @@ export function AgentSelector({
           );
           // Route entries are sources (Dave, 2026-09-16): one per platform
           // provider and per self-hosted server; LiteLLM itself is never listed.
-          const platformProviders = [
+          const ownerKeysProviders = [
             ...new Set([
               ...(agent.gatewayModels?.models ?? []).map(
-                (model) => model.provider ?? PLATFORM_KEY_PROVIDER,
+                (model) => model.provider ?? OWNER_KEYS_PROVIDER,
               ),
-              ...(gatewayModel ? [PLATFORM_KEY_PROVIDER] : []),
+              ...(gatewayModel ? [OWNER_KEYS_PROVIDER] : []),
             ]),
           ].sort((left, right) => providerLabel(left).localeCompare(providerLabel(right)));
           const selfHostedSources = uniqueSelfHostedSources(agent, endpoints);
@@ -1276,14 +1275,14 @@ export function AgentSelector({
           const embeddedRow = (agent.gatewayModels?.models ?? []).find(
             (model) => model.providerModelId === target.providerModelId,
           );
-          // An unstamped embedded row is the platform key's (PR 413 r14).
+          // An unstamped embedded row is the owner's key's (PR 413 r14).
           const targetProvider =
-            (embeddedRow ? (embeddedRow.provider ?? PLATFORM_KEY_PROVIDER) : undefined) ??
+            (embeddedRow ? (embeddedRow.provider ?? OWNER_KEYS_PROVIDER) : undefined) ??
             liveModels[target.providerModelId ?? ""]?.provider ??
             (target.providerModelId &&
             target.gateway === "litellm" &&
-            platformProviders.includes(PLATFORM_KEY_PROVIDER)
-              ? PLATFORM_KEY_PROVIDER
+            ownerKeysProviders.includes(OWNER_KEYS_PROVIDER)
+              ? OWNER_KEYS_PROVIDER
               : undefined);
           // The model a provider entry selects: the current one if it is that
           // provider's, else its first available row, else OpenRouter's smoke model.
@@ -1295,17 +1294,17 @@ export function AgentSelector({
           const currentUsable = currentRow
             ? currentRow.available
             : target.providerModelId === gatewayModel;
-          const platformPickFor = (provider: string): string | undefined =>
+          const ownerKeysPickFor = (provider: string): string | undefined =>
             (targetProvider === provider && currentUsable ? target.providerModelId : undefined) ??
             (agent.gatewayModels?.models ?? []).find(
               (model) =>
-                (model.provider ?? PLATFORM_KEY_PROVIDER) === provider && model.available,
+                (model.provider ?? OWNER_KEYS_PROVIDER) === provider && model.available,
             )?.providerModelId ??
-            (provider === PLATFORM_KEY_PROVIDER ? gatewayModel : undefined);
+            (provider === OWNER_KEYS_PROVIDER ? gatewayModel : undefined);
           // Every ordered target moves to that model, so a peer that cannot run
           // it disables the entry (Codex P1/P2, PR 413 r3).
-          const platformRefusalFor = (provider: string): string | undefined => {
-            const pick = platformPickFor(provider);
+          const ownerKeysRefusalFor = (provider: string): string | undefined => {
+            const pick = ownerKeysPickFor(provider);
             if (!pick) return "no selectable model";
             const blocked = targets.find((item, itemIndex) => {
               if (itemIndex === index) return false;
@@ -1322,7 +1321,7 @@ export function AgentSelector({
               : selfHostedListed
                 ? `self-hosted:${selfHostedSource(endpoints, target.providerModelId).key}`
                 : target.gateway === "litellm"
-                  ? `platform:${targetProvider ?? platformProviders[0] ?? PLATFORM_KEY_PROVIDER}`
+                  ? `owner_keys:${targetProvider ?? ownerKeysProviders[0] ?? OWNER_KEYS_PROVIDER}`
                   : routeChoices.some((c) => c.id === target.credentialId)
                     ? (target.credentialId ?? "credential")
                     : "credential";
@@ -1330,8 +1329,8 @@ export function AgentSelector({
             ? routeValue
             : routeValue.startsWith("self-hosted:")
               ? routeValue
-              : routeValue.startsWith("platform:")
-                ? `provider:${routeValue.slice("platform:".length)}`
+              : routeValue.startsWith("owner_keys:")
+                ? `provider:${routeValue.slice("owner_keys:".length)}`
                 : offersNativeRoute
                   ? DIRECT_SOURCE
                   : null;
@@ -1341,14 +1340,14 @@ export function AgentSelector({
             ownRoutesOnly || !refusal || value === routeValue;
           // The fallback selects follow the route dropdown too (Codex P2, PR 413 r8).
           const showNativeRows = pickerSource === null || pickerSource === DIRECT_SOURCE;
-          const showPlatformRows = pickerSource === null || pickerSource.startsWith("provider:");
+          const showOwnerKeysRows = pickerSource === null || pickerSource.startsWith("provider:");
           const selfHostedOnly = pickerSource?.startsWith("self-hosted:")
             ? pickerSource.slice("self-hosted:".length)
             : pickerSource === null
               ? undefined
               : "";
           const sourceCount =
-            (ownRoutesOnly ? 0 : platformProviders.length) +
+            (ownRoutesOnly ? 0 : ownerKeysProviders.length) +
             selfHostedSources.length +
             byokRoutes.length +
             (offersNativeRoute ? 1 : 0);
@@ -1357,7 +1356,7 @@ export function AgentSelector({
           const activeByokRoute = pickerSource?.startsWith("byok:")
             ? byokRoutes.find((route) => `byok:${route.credentialId}` === pickerSource)
             : undefined;
-          const platformNoteActive =
+          const ownerKeysNoteActive =
             pickerSource === null ||
             pickerSource === DIRECT_SOURCE ||
             Boolean(pickerSource?.startsWith("provider:"));
@@ -1376,7 +1375,7 @@ export function AgentSelector({
                       activeByokRoute.provider,
                     ) ?? activeByokRoute.catalog.reason)
                   : undefined
-                : platformNoteActive &&
+                : ownerKeysNoteActive &&
                     agent.modelCatalog.freshness &&
                     agent.modelCatalog.freshness !== "fresh"
                   ? (catalogUnavailableReasonLabel(
@@ -1508,17 +1507,17 @@ export function AgentSelector({
                           );
                           return;
                         }
-                        const platformPick = event.target.value.startsWith("platform:")
-                          ? event.target.value.slice("platform:".length)
+                        const ownerKeysPick = event.target.value.startsWith("owner_keys:")
+                          ? event.target.value.slice("owner_keys:".length)
                           : undefined;
                         const chosen = routeChoices.find(
                           (c) => c.id === event.target.value,
                         );
-                        if (platformPick && platformRefusalFor(platformPick)) {
+                        if (ownerKeysPick && ownerKeysRefusalFor(ownerKeysPick)) {
                           return;
                         }
-                        const platformNext = platformPick
-                          ? platformPickFor(platformPick)
+                        const ownerKeysNext = ownerKeysPick
+                          ? ownerKeysPickFor(ownerKeysPick)
                           : undefined;
                         if (
                           chosen &&
@@ -1532,13 +1531,13 @@ export function AgentSelector({
                         }
                         onTargetsChange(
                           targets.map((item, itemIndex) => {
-                            if (platformPick) {
+                            if (ownerKeysPick) {
                               // One exact model across platform-gateway targets
                               // (runTargetRefusal), so every target takes the pick.
                               return {
                                 harness: item.harness,
-                                ...(platformNext
-                                  ? { providerModelId: platformNext }
+                                ...(ownerKeysNext
+                                  ? { providerModelId: ownerKeysNext }
                                   : {}),
                                 gateway: "litellm" as const,
                               };
@@ -1606,16 +1605,16 @@ export function AgentSelector({
                           </option>
                         );
                       })}
-                      {(ownRoutesOnly ? [] : platformProviders).map((provider) => {
-                        const refusal = platformRefusalFor(provider);
-                        if (!offered(`platform:${provider}`, refusal)) return null;
+                      {(ownRoutesOnly ? [] : ownerKeysProviders).map((provider) => {
+                        const refusal = ownerKeysRefusalFor(provider);
+                        if (!offered(`owner_keys:${provider}`, refusal)) return null;
                         return (
                           <option
-                            key={`platform:${provider}`}
-                            value={`platform:${provider}`}
+                            key={`owner_keys:${provider}`}
+                            value={`owner_keys:${provider}`}
                             disabled={Boolean(refusal)}
                           >
-                            {platformProviderLabel(provider)}
+                            {ownerKeysProviderLabel(provider)}
                             {refusal ? ` (${refusal})` : ""}
                           </option>
                         );
@@ -1767,7 +1766,7 @@ export function AgentSelector({
                             </option>
                           ))
                         : null}
-                      {showPlatformRows
+                      {showOwnerKeysRows
                         ? gatewayModels?.map((model) => (
                             <option
                               key={`gateway-${model.providerModelId}`}
@@ -1776,20 +1775,20 @@ export function AgentSelector({
                               title={modelUnavailableReason(model, agent)}
                             >
                               {modelLabel(model, agent, target)} —{" "}
-                              {platformRouteLabel(agent, model.providerModelId)}
+                              {ownerKeysRouteLabel(agent, model.providerModelId)}
                             </option>
                           ))
                         : null}
-                      {showPlatformRows
+                      {showOwnerKeysRows
                         ? gatewayChoices?.map((choice) => (
                             <option key={`gateway-${choice}`} value={choice}>
-                              {choice} — {platformRouteLabel(agent, choice)}
+                              {choice} — {ownerKeysRouteLabel(agent, choice)}
                             </option>
                           ))
                         : null}
-                      {showPlatformRows && gatewayModel && !gatewayModelIsListed ? (
+                      {showOwnerKeysRows && gatewayModel && !gatewayModelIsListed ? (
                         <option value={gatewayModel}>
-                          {gatewayModel} — {platformRouteLabel(agent, gatewayModel)}
+                          {gatewayModel} — {ownerKeysRouteLabel(agent, gatewayModel)}
                         </option>
                       ) : null}
                       {selfHostedOnly === "" ? null : (
@@ -1862,16 +1861,16 @@ export function AgentSelector({
                             </option>
                           ))
                         : null}
-                      {showPlatformRows
+                      {showOwnerKeysRows
                         ? gatewayChoices?.map((choice) => (
                             <option key={`gateway-${choice}`} value={choice}>
-                              {choice} — {platformRouteLabel(agent, choice)}
+                              {choice} — {ownerKeysRouteLabel(agent, choice)}
                             </option>
                           ))
                         : null}
-                      {showPlatformRows && gatewayModel && !gatewayModelIsListed ? (
+                      {showOwnerKeysRows && gatewayModel && !gatewayModelIsListed ? (
                         <option value={gatewayModel}>
-                          {gatewayModel} — {platformRouteLabel(agent, gatewayModel)}
+                          {gatewayModel} — {ownerKeysRouteLabel(agent, gatewayModel)}
                         </option>
                       ) : null}
                       {selfHostedOnly === "" ? null : (

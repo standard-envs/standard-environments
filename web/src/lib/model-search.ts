@@ -1,12 +1,13 @@
 import type { AgentCatalogModel, AgentRosterEntry, CatalogFreshness } from "@/contracts";
 import type { CredentialModelListing } from "@/data/client";
 import {
-  PLATFORM_KEY_PROVIDER,
+  OWNER_KEYS_PROVIDER,
   catalogModelProvider,
   gatewayModelId,
+  isByokRoute,
 } from "@/lib/harness-routing";
 
-export type ModelRoute = "direct" | "platform" | "byo_api_key";
+export type ModelRoute = "direct" | "owner_keys" | "byo_api_key";
 
 /** One OpenRouter model id, deduplicated across every route that offers it
  *  (ticket 169 §4) — never a separate row per route. */
@@ -137,9 +138,9 @@ export function directModelOptions(
   return agent.modelCatalog.choices.map((id) => idOnlyOption(id, "direct"));
 }
 
-/** Platform-key gateway routes, gated like `agentOffersGatewayModel` -- "stale"
+/** Owner's-key gateway routes, gated like `agentOffersGatewayModel` -- "stale"
  *  still offers, only "unavailable" empties the proxy catalog rows. */
-export function platformModelOptions(
+export function ownerKeysModelOptions(
   agent: AgentRosterEntry,
 ): readonly OpenRouterModelOption[] {
   if (agent.state !== "available") return [];
@@ -149,23 +150,23 @@ export function platformModelOptions(
     if (catalog.models) {
       options.push(
         ...catalog.models.map((model) =>
-          catalogModelToOption(model, "platform", catalog.freshness),
+          catalogModelToOption(model, "owner_keys", catalog.freshness),
         ),
       );
     } else if (catalog.choices) {
       options.push(
-        ...catalog.choices.map((id) => idOnlyOption(id, "platform")),
+        ...catalog.choices.map((id) => idOnlyOption(id, "owner_keys")),
       );
     }
   }
-  // An unstamped platform row (choices-only catalog, retained smoke model) is
-  // the platform key's provider (Codex, PR 412 r2; PR 413 r14).
+  // An unstamped owner's-key row (choices-only catalog, retained smoke model) is
+  // the owner's key's provider (Codex, PR 412 r2; PR 413 r14).
   const smoke = gatewayModelId(agent);
   const stamped = options.map((option) =>
-    option.provider ? option : { ...option, provider: PLATFORM_KEY_PROVIDER },
+    option.provider ? option : { ...option, provider: OWNER_KEYS_PROVIDER },
   );
   if (smoke && !stamped.some((option) => option.providerModelId === smoke)) {
-    stamped.push({ ...idOnlyOption(smoke, "platform"), provider: PLATFORM_KEY_PROVIDER });
+    stamped.push({ ...idOnlyOption(smoke, "owner_keys"), provider: OWNER_KEYS_PROVIDER });
   }
   return stamped;
 }
@@ -176,11 +177,7 @@ export function byokModelOptions(
 ): readonly OpenRouterModelOption[] {
   if (agent.state !== "available") return [];
   return (agent.modelRoutes ?? []).flatMap((route) => {
-    if (
-      route.fundingRoute !== "byo_api_key" ||
-      !route.credentialId ||
-      route.catalog.freshness === "unavailable"
-    ) {
+    if (!isByokRoute(route) || route.catalog.freshness === "unavailable") {
       return [];
     }
     const options = route.catalog.models
@@ -244,7 +241,7 @@ export function byokModelOptionsWithListings(
     fromRoster.map((option) => `${option.credentialId}\u0000${option.providerModelId}`),
   );
   const fromListings = (agent.modelRoutes ?? []).flatMap((route) => {
-    if (route.fundingRoute !== "byo_api_key" || !route.credentialId) return [];
+    if (!isByokRoute(route)) return [];
     const listing = listings.get(route.credentialId);
     if (listing?.freshness !== "fresh") return [];
     const credentialId = route.credentialId;

@@ -470,10 +470,11 @@ const agentRosterWireSchema = agentVerdictWireSchema.extend({
   model_catalog: agentModelCatalogWireSchema,
   gateway_models: agentModelCatalogWireSchema.nullable().optional(),
   self_hosted_models: agentModelCatalogWireSchema.nullable().optional(),
+  // `funding_route` still arrives and is ignored: a route is on the caller's own key
+  // exactly when it names a credential.
   model_routes: z
     .array(
       z.object({
-        funding_route: z.enum(["platform", "byo_api_key"]),
         provider: credentialProviderWireSchema.nullable().optional(),
         credential_id: z.string().uuid().nullable().optional(),
         credential_label: z.string().min(1).nullable().optional(),
@@ -1356,7 +1357,6 @@ function agentRosterEntryFromWire(
     ...(agent.model_routes.length > 0
       ? {
           modelRoutes: agent.model_routes.map((route) => ({
-            fundingRoute: route.funding_route,
             ...(route.provider ? { provider: route.provider } : {}),
             ...(route.credential_id ? { credentialId: route.credential_id } : {}),
             ...(route.credential_label ? { credentialLabel: route.credential_label } : {}),

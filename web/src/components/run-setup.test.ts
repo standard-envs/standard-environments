@@ -440,7 +440,6 @@ describe("runTargetRefusal with CheaperInference funding routes", () => {
       satisfyingCredentialId: undefined,
       satisfyingCredentialSource: undefined,
       modelRoutes: ["ci-1", "ci-2"].map((credentialId) => ({
-        fundingRoute: "byo_api_key" as const,
         provider: "cheaperinference" as const,
         credentialId,
         credentialLabel: credentialId,
@@ -922,7 +921,6 @@ describe("runTargetRefusal for an own-key OpenRouter pick the gateway page does 
     },
     modelRoutes: [
       {
-        fundingRoute: "byo_api_key",
         provider: "openrouter",
         credentialId: "cred-or",
         gateway: "litellm",

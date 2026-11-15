@@ -26,7 +26,6 @@ import {
 describe("AgentSelector own-key route picks", () => {
   /** An own key's route as the API sends it; a key the read did not list has no `freshness`. */
   const ownKey = (credentialId: string, label: string, choices: string[]) => ({
-    fundingRoute: "byo_api_key" as const,
     provider: "cheaperinference" as const,
     credentialId,
     credentialLabel: label,

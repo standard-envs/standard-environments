@@ -465,7 +465,6 @@ const LANGGRAPH_ROSTER: AgentRosterEntry = {
   modelCatalog: { state: "unknown", choices: [] },
   modelRoutes: [
     {
-      fundingRoute: "byo_api_key",
       provider: "anthropic",
       credentialId: ANTHROPIC_KEY_ID,
       credentialLabel: "anthropic_api_key_main",
