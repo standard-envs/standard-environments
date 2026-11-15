@@ -4443,8 +4443,8 @@ class JobService:
     async def _promote_graded_agent_errors(
         self, session: AsyncSession, job: JobSubmission, current: RunHandle
     ) -> RunHandle:
-        """Harbor exits non-zero when an agent error it grades left no reward; once
-        ingestion scored every trial (that error's 0 too), it finished as graded."""
+        """Harbor exits non-zero when a timeout left no reward; once ingestion scored
+        every trial (the timeout's 0 too), the job finished as graded (issue 1863)."""
         if (
             current.status is not RunStatus.FAILED
             or current.failure_reason is not None

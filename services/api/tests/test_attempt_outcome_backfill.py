@@ -867,9 +867,8 @@ async def test_a_stored_failed_split_refusal_is_rescored(
 async def test_a_stored_one_machine_agent_error_is_cleared_as_harbor_counts(
     session, users, error, cleared
 ):
-    """A one-machine run keeps Harbor's error in the trial column (aime_2026/12,
-    2026-08-30): a graded refusal is cleared as a timeout is, a non-zero exit is left,
-    and the job's stored runner error keeps the job failed (issue 1863)."""
+    """A graded refusal in the trial column (aime_2026/12) is cleared like a timeout,
+    an exit is left, and the job's stored runner error keeps it failed (issue 1863)."""
     from ge_api.db.tables import Job, JobSubmission
     from ge_core.ports.runner import RunStatus
 
