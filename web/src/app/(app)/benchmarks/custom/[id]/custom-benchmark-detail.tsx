@@ -343,7 +343,15 @@ function CustomBenchmarkDetailView({
                     : []),
                   ...(mayShare ? [{ label: "Share…", onSelect: () => setSharing(true) }] : []),
                   ...(behindForks.length > 0
-                    ? [{ label: "Update all to latest version", onSelect: () => setUpdatingAll(true) }]
+                    ? [
+                        {
+                          label: orderDirty
+                            ? "Update all to latest version (save or discard the order first)"
+                            : "Update all to latest version",
+                          disabled: orderDirty,
+                          onSelect: () => setUpdatingAll(true),
+                        },
+                      ]
                     : []),
                   ...(editable
                     ? [
@@ -1026,8 +1034,18 @@ function MemberTable({
                             disabled: index === order.length - 1,
                             onSelect: () => moveRow(task.id, order.length - 1),
                           },
-                          ...(task.forkOrigin?.canUpdate && capabilities.canWrite
-                            ? [{ label: "Update to latest version", onSelect: () => setUpdating(task.id) }]
+                          // As Update all: `repoint_members` moves members only on the owner's benchmark,
+                          // and a new version would leave an unsaved order holding the old id.
+                          ...(task.forkOrigin?.canUpdate && capabilities.canWrite && benchmark.ownerId === devUserId
+                            ? [
+                                {
+                                  label: dirty
+                                    ? "Update to latest version (save or discard the order first)"
+                                    : "Update to latest version",
+                                  disabled: dirty,
+                                  onSelect: () => setUpdating(task.id),
+                                },
+                              ]
                             : []),
                           { label: "Remove from benchmark", onSelect: () => setConfirmRemove(task.id) },
                           // Task delete is the version's owner's alone, admin or not.

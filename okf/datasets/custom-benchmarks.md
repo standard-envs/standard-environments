@@ -1038,12 +1038,16 @@ row shows its conflict count, with the paths on hover, or the preview's refusal.
 posts each previewed member in turn with `keep_fork` empty, so the origin's copy wins every
 conflict, and each row shows its new version and state or its refusal; one refusal does not stop
 the rest. Each request starts when the previous one answers, with no timer or concurrency setting,
-and closing the dialog stops after the save in flight. One refresh at the end rereads the task
+and closing the dialog stops after the save in flight. One refresh at the end (`refreshAfterUpdate`,
+which the single dialog's save also calls) rereads each saved or refused member's task page, the task
 lists, the benchmark's queries (members and the behind list) and the run groups, whose Use latest
 version (`run_group_retries.newer_version_task_ids`) then offers the moved members' new versions on
 a run that failed them. A behind row's menu on the Tasks tab ("Update to latest version", rows whose
-`fork_origin.can_update` is true) opens the single-fork dialog with `onSaved`, which closes it and
-stays on the benchmark instead of opening the new version.
+`fork_origin.can_update` is true on a benchmark the caller owns and may edit, the header item's
+conditions) opens the single-fork dialog with `onSaved`, which closes it and stays on the benchmark
+instead of opening the new version. While the Tasks tab holds an unsaved order both items are
+disabled with "(save or discard the order first)", as Archive is: a new version would leave the
+order holding the old id, which Save order would post back.
 
 - **Benchmark tasks**: the rows come from the shared `TaskSetTable` (see
   `okf/architectures/ui-lab-consoles.md`); every row has Fork, and "Fork selected (n)" sits with the

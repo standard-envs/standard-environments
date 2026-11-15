@@ -52,9 +52,12 @@ export function ForkUpdateButton({
   );
 }
 
-/** Rereads what a saved update changes: task lists and chips, benchmark members and the
- *  behind list, and run groups, whose Use latest version follows moved members. */
-function refreshAfterUpdate(queryClient: QueryClient, userId: string): void {
+/** Rereads what a saved update changes: each updated version's page, task lists, benchmark
+ *  members and the behind list, and run groups, whose Use latest version follows moves. */
+function refreshAfterUpdate(queryClient: QueryClient, userId: string, taskIds: readonly string[]): void {
+  for (const taskId of taskIds) {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.previewWorkspace(taskId, userId) });
+  }
   void queryClient.invalidateQueries({ queryKey: ["tasks", userId] });
   void queryClient.invalidateQueries({ queryKey: ["custom-benchmarks", userId] });
   void queryClient.invalidateQueries({ queryKey: ["run-groups", userId] });
@@ -161,10 +164,7 @@ export function ForkUpdateDialog({
     mutationFn: (plan: ForkUpdatePlan) => updateFork(taskId, plan.toVersion, [...keep]),
     onSuccess: (updated) => {
       // Refresh what a saved version refreshes, since this version is now superseded.
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.previewWorkspace(taskId, identity.userId),
-      });
-      refreshAfterUpdate(queryClient, identity.userId);
+      refreshAfterUpdate(queryClient, identity.userId, [taskId]);
       if (!mounted.current) return;
       if (onSaved) onSaved();
       else router.push(taskPageHref(updated.id));
@@ -287,13 +287,16 @@ export function UpdateAllDialog({
   const [members] = useState(forks);
   const [states, setStates] = useState<ReadonlyMap<string, MemberState>>(new Map());
   const [phase, setPhase] = useState<"preview" | "saving" | "done">("preview");
+  /** Records one member's new state. */
   const mark = (taskId: string, state: MemberState) =>
     setStates((current) => new Map(current).set(taskId, state));
 
   useEffect(() => {
     const controller = new AbortController();
     void (async () => {
-      // One request at a time, each started by the previous answer.
+      // Review note (#1841 slice 3): one request at a time, each started by the previous
+      // answer, on purpose: no timer or concurrency setting (Code rules 10, 12); the walk's
+      // timing decides whether planning moves into the behind-forks route.
       for (const fork of members) {
         try {
           const plan = await fetchForkUpdatePlan(fork.taskId, controller.signal);
@@ -326,17 +329,24 @@ export function UpdateAllDialog({
   /** Saves each ready member in turn; closing the dialog stops after the one in flight. */
   async function updateAll() {
     setPhase("saving");
+    const tried: string[] = [];
     for (const { fork, toVersion } of ready) {
+      // Review note (#1841 slice 3): closing stops here on purpose, after the save in flight;
+      // the refresh below still runs once it settles, and reopening lists what is still behind.
       if (!mounted.current) break;
       mark(fork.taskId, { kind: "saving" });
+      tried.push(fork.taskId);
       try {
+        // Review note (#1841 slice 3): no per-file choice and no re-preview, on purpose: the
+        // spec has no checkboxes and the chip says the origin's copy wins; the server refuses
+        // a target that moved ("review the update again"), shown on the row.
         const saved = await updateFork(fork.taskId, toVersion, []);
         mark(fork.taskId, { kind: "saved", version: saved.version, state: saved.state });
       } catch (error) {
         mark(fork.taskId, { kind: "failed", message: messageOf(error) });
       }
     }
-    refreshAfterUpdate(queryClient, identity.userId);
+    refreshAfterUpdate(queryClient, identity.userId, tried);
     if (mounted.current) setPhase("done");
   }
 

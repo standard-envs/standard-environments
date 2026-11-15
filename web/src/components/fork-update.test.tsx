@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import type { BehindFork, ForkUpdatePlan } from "@/contracts";
 import * as forkApi from "@/data/custom-benchmarks-client";
+import { queryKeys } from "@/data/hooks";
 import { taskPageHref } from "@/lib/task-links";
 
 import { ForkUpdateButton, ForkUpdateDialog, UpdateAllDialog } from "./fork-update";
@@ -244,6 +245,12 @@ it("previews every behind member, then updates each with the origin's copy of ea
   await waitFor(() =>
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["run-groups", expect.any(String)] }),
   );
+  // Each version it saved or tried rereads its page, as the single dialog's save and refusal do.
+  for (const taskId of [A, C]) {
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: [queryKeys.previewWorkspace("", "")[0], taskId, expect.any(String)],
+    });
+  }
 });
 
 it("stops after the member in flight when the dialog closes", async () => {

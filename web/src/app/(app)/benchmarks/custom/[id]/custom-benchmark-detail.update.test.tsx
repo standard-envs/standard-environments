@@ -100,3 +100,39 @@ it("offers Update to latest version on behind rows only and stays on the benchma
   expect(update).toHaveBeenCalledWith(member(1).task.id, 2, []);
   expect(push).not.toHaveBeenCalled();
 });
+
+// Code review, #1841 slice 3: a shared editor's row update saved a version that
+// `repoint_members` would not move here, since it moves only the owner's benchmarks.
+it("leaves the row update out on a benchmark the reader may edit but does not own", async () => {
+  serve([behindMember(1)]);
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockResolvedValue(
+    customBenchmark({ taskCount: 1, ownerId: "dev-reviewer", canEdit: true }),
+  );
+  vi.spyOn(customBenchmarksApi, "fetchBehindForks").mockResolvedValue([behindFork(1)]);
+  const user = userEvent.setup();
+  renderDetail();
+
+  await user.click(await screen.findByRole("button", { name: "Actions for task-1-fork" }));
+  expect(screen.getByRole("menuitem", { name: "Move to top" })).toBeInTheDocument();
+  expect(screen.queryByRole("menuitem", { name: /Update to latest version/ })).toBeNull();
+});
+
+// Code review, #1841 slice 3: an update repoints a member to its new version while an
+// unsaved order still holds the old id, which Save order would then post back.
+it("holds both updates while the order is unsaved, as Archive is held", async () => {
+  serve([behindMember(1), member(2)]);
+  vi.spyOn(customBenchmarksApi, "fetchBehindForks").mockResolvedValue([behindFork(1)]);
+  const user = userEvent.setup();
+  renderDetail();
+
+  await user.click(await screen.findByRole("button", { name: "Move task-1-fork down" }));
+  await user.click(screen.getByRole("button", { name: "Benchmark actions" }));
+  expect(
+    await screen.findByRole("menuitem", { name: "Update all to latest version (save or discard the order first)" }),
+  ).toBeDisabled();
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("button", { name: "Actions for task-1-fork" }));
+  expect(
+    screen.getByRole("menuitem", { name: "Update to latest version (save or discard the order first)" }),
+  ).toBeDisabled();
+});
