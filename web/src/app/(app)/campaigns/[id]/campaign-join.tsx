@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { BenchmarkRunLauncher } from "@/app/(app)/runs/benchmark-run-launcher";
 import { CampaignRangeFields } from "@/components/campaign-board/range-fields";
@@ -32,7 +32,7 @@ export function CampaignJoin({
   /** A launch is running: the board holds it, because its grid can move the range too. */
   inFlight: boolean;
   onInFlightChange: (inFlight: boolean) => void;
-  /** A launch starts on this range: its own claims move the automatic one, so the board holds it. */
+  /** A launch began on this range: other claims move the automatic one, so the board holds it. */
   onLaunchRange: (range: CampaignRange) => void;
 }) {
   const queryClient = useQueryClient();
@@ -46,6 +46,18 @@ export function CampaignJoin({
   const open = openInRange(tiles, range);
   // A retry replays its claimed pieces under their keys, so it keeps the count first shown.
   const approved = useRef({ key: "", tasks: 0 });
+  const rangeNow = useRef(range);
+  useEffect(() => {
+    rangeNow.current = range;
+  });
+  /** Hold the range at the launcher's start report, before its model save can let the claims move it. */
+  const changeLaunching = useCallback(
+    (running: boolean) => {
+      if (running) onLaunchRange(rangeNow.current);
+      onInFlightChange(running);
+    },
+    [onLaunchRange, onInFlightChange],
+  );
   const [movingToLatest, setMovingToLatest] = useState(false);
   const [latestError, setLatestError] = useState<string | null>(null);
   // Review finding shown invalid: a group's key is kept until its rerun lands, for the newer
@@ -169,13 +181,12 @@ export function CampaignJoin({
             selectedTaskCount={open}
             totalTaskCount={taskTotal}
             resultKey={`${range.first}-${range.last}`}
-            onLaunchingChange={onInFlightChange}
+            onLaunchingChange={changeLaunching}
             campaign={{
               setup,
               action: filling ? "Pledge tasks" : "Join campaign",
               intent: `join:${campaignId}:${range.first}-${range.last}`,
               submit: async (run, key) => {
-                onLaunchRange(range);
                 if (approved.current.key !== key) approved.current = { key, tasks: open };
                 try {
                   const result = await launchCampaignRange({

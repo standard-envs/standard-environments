@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CampaignTaskGrid, sameTile } from "@/components/campaign-board/task-grid";
@@ -20,7 +20,12 @@ const ME = "my-ref";
 const RUN = { agents: ["codex"], nAttempts: 1, sandbox: "docker" };
 
 const push = vi.hoisted(() => vi.fn());
-const zero = vi.hoisted(() => ({ client: {} as object | undefined, campaign: undefined as unknown, tiles: undefined as unknown }));
+const zero = vi.hoisted(() => ({
+  client: {} as object | undefined,
+  campaign: undefined as unknown,
+  tiles: undefined as unknown,
+  saving: undefined as Promise<void> | undefined,
+}));
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 vi.mock("@/lib/zero-reads", () => ({
@@ -29,21 +34,32 @@ vi.mock("@/lib/zero-reads", () => ({
   useZeroCampaignTasks: () => zero.tiles,
 }));
 vi.mock("@/app/(app)/runs/benchmark-run-launcher", () => ({
-  BenchmarkRunLauncher: ({ campaign, selectedTaskCount, totalTaskCount, onLaunchingChange }: { campaign: { action: string; notice: ReactNode; submit: (run: unknown, key: string) => Promise<void> }; selectedTaskCount: number; totalTaskCount: number; onLaunchingChange: (launching: boolean) => void }) => (
-    <div>
-      <p>launching {selectedTaskCount} of {totalTaskCount}</p>
-      <p>{campaign.notice}</p>
-      <button
-        type="button"
-        onClick={() => {
-          onLaunchingChange(true);
-          void campaign.submit(RUN, "key").catch(() => undefined).finally(() => onLaunchingChange(false));
-        }}
-      >
-        {campaign.action}
-      </button>
-    </div>
-  ),
+  /** Like the real launcher: report the start, await the model save, then submit unless the selection moved. */
+  BenchmarkRunLauncher: ({ campaign, selectedTaskCount, totalTaskCount, resultKey, onLaunchingChange }: { campaign: { action: string; notice: ReactNode; submit: (run: unknown, key: string) => Promise<void> }; selectedTaskCount: number; totalTaskCount: number; resultKey: string; onLaunchingChange: (launching: boolean) => void }) => {
+    const current = useRef(resultKey);
+    useEffect(() => {
+      current.current = resultKey;
+    });
+    return (
+      <div>
+        <p>launching {selectedTaskCount} of {totalTaskCount}</p>
+        <p>{campaign.notice}</p>
+        <button
+          type="button"
+          onClick={() => {
+            const launchedFor = resultKey;
+            onLaunchingChange(true);
+            void Promise.resolve(zero.saving)
+              .then(() => (current.current === launchedFor ? campaign.submit(RUN, "key") : undefined))
+              .catch(() => undefined)
+              .finally(() => onLaunchingChange(false));
+          }}
+        >
+          {campaign.action}
+        </button>
+      </div>
+    );
+  },
 }));
 
 /** An open campaign as a single read returns it. */
@@ -189,6 +205,7 @@ beforeEach(() => {
   zero.client = {};
   zero.campaign = undefined;
   zero.tiles = undefined;
+  zero.saving = undefined;
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -920,6 +937,31 @@ describe("joining", () => {
 
     expect(screen.getByRole("spinbutton", { name: "From" })).toHaveValue(1);
     expect(screen.getByRole("spinbutton", { name: "To" })).toHaveValue(10);
+  });
+
+  it("submits the range it was clicked on when other claims land during its model save", async () => {
+    const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: ID, claimed: 10 });
+    let finishSave = () => {};
+    zero.saving = new Promise<void>((resolve) => {
+      finishSave = resolve;
+    });
+    const { rerender, client } = renderBoard(campaign({ taskTotal: 20 }), []);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Set up my run" }));
+    await user.click(screen.getByRole("button", { name: "Join campaign" }));
+    zero.tiles = Array.from({ length: 10 }, (_unused, ordinal) =>
+      tile(ordinal, { contributorRef: "other-ref", contributorLabel: "Bo" }),
+    );
+    rerender(
+      <QueryClientProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </QueryClientProvider>,
+    );
+    finishSave();
+
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    expect(launch.mock.calls[0]?.[0]).toMatchObject({ fromOrdinal: 0, toOrdinal: 9 });
   });
 
   it("shows no notice under a running campaign's join, and no note on keys or what is public", async () => {
