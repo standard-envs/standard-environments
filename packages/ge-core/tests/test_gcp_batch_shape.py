@@ -377,23 +377,22 @@ async def test_a_named_highmem_type_may_size_up_to_a_standard_one(
     assert request.machine_type == "n2d-standard-224"
 
 
+@pytest.mark.parametrize("named", ["e2-standard-16", "c2-standard-16"])
 async def test_a_named_type_that_holds_the_task_floors_its_fallbacks(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, named
 ):
-    """PR 1890 review: e2-standard-16 named for an 8-CPU task was not resized, so its
-    e2-standard-4 fallback stayed in the try list and could run the task on 4 vCPUs."""
+    """PR 1890 review: a named type that holds an 8-CPU task, from a sized family or
+    one with no sizing row (c2), was not marked sized, so a 4-vCPU fallback stayed."""
     from ge_core.adapters.gcp_batch_runner import _chosen
     from ge_core.gcp_batch.handle import GcpBatchHandle
-    from ge_core.gcp_batch.placement import machine_vcpus
+    from ge_core.metering.shapes import machine_shape
 
-    _, handle = await _launched(
-        tmp_path, monkeypatch, REMOTION, machine_type="e2-standard-16"
-    )
+    _, handle = await _launched(tmp_path, monkeypatch, REMOTION, machine_type=named)
     assert handle.external_ref is not None
     typed = GcpBatchHandle.model_validate_json(handle.external_ref)
     override, derived = _chosen(typed)
     candidate = PlacementCandidate(
-        region="us-east1", machine_types=["e2-standard-16", "e2-standard-4"]
+        region="us-east1", machine_types=[named, "e2-standard-4"]
     )
     tried = GcpBatchRunner._try_list(
         None,  # type: ignore[arg-type]
@@ -402,7 +401,12 @@ async def test_a_named_type_that_holds_the_task_floors_its_fallbacks(
         override=override,
         derived=derived,
     )
-    assert tried and all(machine_vcpus(m) >= 16 for m in tried)
+    floor = machine_shape(named)
+    assert tried and floor is not None
+    for machine_type in tried:
+        shape = machine_shape(machine_type)
+        assert shape is not None and shape.vcpus >= floor.vcpus
+        assert shape.memory_mib >= floor.memory_mib
 
 
 async def test_a_named_type_without_sizing_data_that_holds_the_task_is_kept(
@@ -568,6 +572,55 @@ async def test_declared_storage_alone_sizes_the_boot_disk(tmp_path, monkeypatch)
     100 GiB of storage; it now gets 100 + 20 GB."""
     big = PAYMENTS.replace(b"storage_mb = 10240", b"storage_mb = 102400")
     assert await _derived_disk(tmp_path, monkeypatch, big, 0) == 120
+
+
+async def test_a_quota_check_reads_the_disk_the_launch_gives(tmp_path, monkeypatch):
+    """PR 1890 review: a group's quota check counted the 50 GB default for a task
+    declaring 100 GiB of storage; the runner reports 120 GB before and after submit."""
+    from ge_core.gcp_batch.handle import GcpBatchHandle
+    from ge_core.gcp_batch.testing import Harness
+
+    big = PAYMENTS.replace(b"storage_mb = 10240", b"storage_mb = 102400")
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files", _reading(big)
+    )
+    h = Harness(tmp_path)
+    spec = h.spec()
+    assert await h.runner.handle_boot_disk(spec.job_id) is None
+    disk = await h.runner.launch_boot_disk(spec)
+    handle = await h.launch(spec)
+    assert handle.external_ref is not None
+    typed = GcpBatchHandle.model_validate_json(handle.external_ref)
+    assert disk == typed.boot_disk_gb == 120
+    assert await h.runner.handle_boot_disk(spec.job_id) == 120
+
+
+async def test_a_refused_shape_leaves_the_quota_check_its_own_disk(
+    tmp_path, monkeypatch
+):
+    """A task no e2 type holds has no launch disk to report; `submit` refuses it."""
+    from ge_core.adapters.gcp_batch_runner import GcpBatchRefused
+    from ge_core.gcp_batch.testing import Harness
+
+    huge = REMOTION.replace(b"cpus = 8", b"cpus = 512")
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files", _reading(huge)
+    )
+    h = Harness(tmp_path)
+    spec = h.spec()
+    assert await h.runner.launch_boot_disk(spec) is None
+    with pytest.raises(GcpBatchRefused):
+        await h.runner.submit(spec)
+
+
+def _reading(toml: bytes):
+    """A `read_bundle_files` stand-in answering *toml* as every task's task.toml."""
+
+    async def fake_read(_storage, _digest, _patterns):
+        """*toml* as the task.toml of every digest."""
+        return {"task.toml": toml}
+
+    return fake_read
 
 
 def test_highmem_stops_where_the_family_sells_it():
@@ -1312,6 +1365,25 @@ async def test_a_grader_that_peaked_low_gets_a_smaller_vm_and_matching_limits(
     assert _limit_env(h2.batch.requests[1]) == {}
     unlowered = PhaseManifest.model_validate_json(declared[BatchPhase.GRADER])
     assert grader.harbor_job_config == unlowered.harbor_job_config
+
+
+async def test_a_named_cpu_type_floors_a_grader_that_peaked_low(tmp_path, monkeypatch):
+    """PR 1890 review: the floor test checked the agent only; a separately sized grader
+    that peaked low keeps the named type's vCPUs and memory, with no lowered limits."""
+    from ge_core.gcp_batch.manifest import GRADER_PEAK
+    from ge_core.metering.shapes import machine_shape
+
+    peak = {GRADER_PEAK: {"cores": 0.9, "memory_mib": 1800}}
+    named = "e2-standard-8"
+    h, typed, _ = await _graded_with(
+        tmp_path, monkeypatch, FOUR, machine_type=named, **peak
+    )
+    _agent, graded = h.batch.requests
+    floor, grader = machine_shape(named), machine_shape(graded.machine_type)
+    assert floor is not None and grader is not None
+    assert grader.vcpus >= floor.vcpus
+    assert grader.memory_mib >= floor.memory_mib
+    assert typed.grader_limits is None
 
 
 def _limit_env(request) -> dict[str, str]:

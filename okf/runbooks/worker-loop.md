@@ -491,6 +491,15 @@ since 2026-11-01 one running a single trial that needs less gets a smaller one
 measured peak (`grader_peak`, from `ge_worker.metering.measured_grader_peak`) for
 the runner to size the grader from.
 
+The `SSD_TOTAL_GB` part of that fit counts each VM at the disk its launch gets
+(2026-11-14, #1890). The seeding sibling asks the runner's
+`launch_boot_disk(spec)` for the disk `submit` derives from the task's images and
+declared storage. When the runner has no such method or refuses the shape, the seed
+counts the job's own `disk_gb`, else the 50 GB default. The observer's
+re-pick reads the deciding job's stored handle through `handle_boot_disk`. Both
+count every sibling at that one job's disk; siblings whose launches derive bigger
+disks are not counted at their own size (#1898).
+
 Candidates are ranked by that live `available_vm_count`, descending, with
 declared order only as the tie-break (ticket 183, reversing 164's KD1 "eligibility
 is a filter, never a ranking"): a region offering a full fit always outranks one

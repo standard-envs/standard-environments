@@ -83,3 +83,17 @@
   status: pass
   method: "#1890 review threads (2026-11-15): re-read the named-type sentences (lines 158-170) against shape.sized_like/sized_for (floor), gcp_batch_runner.py phase_type, _fit_to and the 'agent != base or floor' marking that _chosen, _try_list and _SizedSiblingObserver read; nothing else in the note re-read."
   details: "A named CPU type is a floor in sized_like (named type a candidate, highcpu parsed, highmem may step to standard); it counts as sized so fallbacks and group shapes fit it; _at_least removed."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/1785-task-sizing"
+  at: "2026-11-15T01:06:48Z"
+  kind: reread
+  status: pass
+  method: "#1890 thread kmMq (2026-11-15): re-read the VM Provisioning paragraph (line 137, boot disk) against gcp_batch_runner.py _derived_shape's derive_boot_disk_gb call, _submit_shape, _boot_disk_of, the new launch_boot_disk and handle_boot_disk, and service.py _with_placement_candidate and _group_eligible_from; nothing else in the note re-read."
+  details: "The worker's group-sizing path now counts the runner's disk: the seed asks launch_boot_disk(spec) (job disk_gb when the shape is refused), the observer re-pick reads the deciding job's handle via handle_boot_disk; the old claim that the worker already did so is corrected, and the one-disk-per-group gap names #1898."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/1785-task-sizing"
+  at: "2026-11-15T01:06:50Z"
+  kind: reread
+  status: pass
+  method: "#1890 thread kmMq (2026-11-15): re-read 'Run-group placement waves (ticket 180)' against service.py _with_placement_candidate, _first_eligible_placement, _group_eligible_from's pick, _launch_boot_disk, _handle_boot_disk and placement_observer.py _decide; the rest of the runbook not re-read."
+  details: "Added the SSD_TOTAL_GB disk paragraph: the seed counts launch_boot_disk(spec), falling back to the job's disk_gb or the 50 GB default; the re-pick reads handle_boot_disk; both count every sibling at one job's disk (#1898)."

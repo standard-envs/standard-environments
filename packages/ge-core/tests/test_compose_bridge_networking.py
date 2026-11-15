@@ -408,10 +408,26 @@ def test_bridge_safe_compose_is_admitted(tmp_path, role, compose):
     "name", ["dealbench", "dolphinbench", "apex_swe", "arc_crm_verifier"]
 )
 def test_bridge_safe_compose_sizes_for_a_vm_lane(name):
-    """VM-lane sizing reads the same files without refusing them."""
+    """VM-lane sizing reads the same files without refusing them; none sets a limit,
+    so the runtime's unlimited sidecars add nothing to the task's own ask."""
     _role, compose = ALLOWED[name]
     document = resolved_bounded_compose(compose, name="docker-compose.yaml")
-    assert compose_demand(document, 2, 4096) >= (2, 4096)
+    cpus, memory = compose_demand(document, 2, 4096, unlimited=(0.0, 0))
+    assert cpus == 2
+    assert memory == 4096
+
+
+def test_a_limited_sidecar_adds_its_own_cpus_and_memory():
+    """PR 1890 review: a tuple comparison passed with the wrong memory; a 10-CPU, 16 GiB
+    sidecar beside a 2-CPU, 4 GiB main needs 12 CPUs and 20 GiB, each counted."""
+    limited = DEALBENCH.replace(
+        "    networks: [dealbench]\n",
+        "    networks: [dealbench]\n    cpus: 10\n    mem_limit: 16g\n",
+    )
+    document = resolved_bounded_compose(limited, name="docker-compose.yaml")
+    cpus, memory = compose_demand(document, 2, 4096, unlimited=(0.0, 0))
+    assert cpus == 12
+    assert memory == 4096 + 16384
 
 
 @pytest.mark.parametrize("name", ["tb4_nextjs_performance", "dealbench"])

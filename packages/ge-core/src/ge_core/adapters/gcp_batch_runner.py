@@ -2503,23 +2503,7 @@ class GcpBatchRunner:
         agent_config = self._agent_config(
             spec, digests, graded_in_place=graded_in_place
         )
-        images = kwargs.get("images") or {}
-        if not isinstance(images, dict) or not all(
-            isinstance(k, str) and isinstance(v, str) for k, v in images.items()
-        ):
-            raise GcpBatchRefused("sandbox kwargs images must map str -> str")
-        platform_images = await self._platform_images()
-        reserved = {sidecar_local_name(), *platform_images}
-        canonical_reserved = {canonical_image_name(r) for r in reserved}
-        collisions = sorted(
-            k for k in images if canonical_image_name(k) in canonical_reserved
-        )
-        if collisions:
-            raise GcpBatchRefused(
-                "sandbox kwargs images may not override platform image(s): "
-                + ", ".join(collisions)
-            )
-        images = {**platform_images, **images}
+        images = await self._launch_images(kwargs)
         # Refused before anything durable is written, so nothing needs cleaning.
         shape = await self._submit_shape(spec, digests, images, kwargs)
         route = (
@@ -2624,25 +2608,9 @@ class GcpBatchRunner:
             {"action": "regrade", "type": "local", "path": SOURCE_PATH_PLACEHOLDER}
         ]
         config.setdefault("debug", True)
-        images = kwargs.get("images") or {}
-        if not isinstance(images, dict) or not all(
-            isinstance(k, str) and isinstance(v, str) for k, v in images.items()
-        ):
-            raise GcpBatchRefused("sandbox kwargs images must map str -> str")
         # 182: a regrade may not replace the egress sidecar or a platform
         # image, same as a normal submit (Macroscope PR 244 review).
-        platform_images = await self._platform_images()
-        reserved = {sidecar_local_name(), *platform_images}
-        canonical_reserved = {canonical_image_name(r) for r in reserved}
-        collisions = sorted(
-            k for k in images if canonical_image_name(k) in canonical_reserved
-        )
-        if collisions:
-            raise GcpBatchRefused(
-                "sandbox kwargs images may not override platform image(s): "
-                + ", ".join(collisions)
-            )
-        images = {**platform_images, **images}
+        images = await self._launch_images(kwargs)
         # Refused before anything durable is written, so nothing needs cleaning.
         shape = await self._submit_shape(
             spec, digests, images, kwargs, agent_runs=False
@@ -2779,6 +2747,49 @@ class GcpBatchRunner:
         The worker no longer holds the payload and cannot re-add it.
         """
         return f"projects/{typed.project}/secrets/{typed.secret_id}/versions/latest"
+
+    async def _launch_images(self, kwargs: Mapping[str, Any]) -> dict[str, str]:
+        """The job's sandbox images over the platform's; a map that is not str -> str,
+        or that replaces the sidecar or a platform image, is refused."""
+        images = kwargs.get("images") or {}
+        if not isinstance(images, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in images.items()
+        ):
+            raise GcpBatchRefused("sandbox kwargs images must map str -> str")
+        platform_images = await self._platform_images()
+        reserved = {sidecar_local_name(), *platform_images}
+        canonical_reserved = {canonical_image_name(r) for r in reserved}
+        collisions = sorted(
+            k for k in images if canonical_image_name(k) in canonical_reserved
+        )
+        if collisions:
+            raise GcpBatchRefused(
+                "sandbox kwargs images may not override platform image(s): "
+                + ", ".join(collisions)
+            )
+        return {**platform_images, **images}
+
+    async def launch_boot_disk(self, spec: JobSpec) -> int | None:
+        """The boot disk `submit` gives *spec*, for a group's quota check; None when
+        its shape is refused here, as `submit` then refuses it with the reason."""
+        kwargs = dict(spec.environment_kwargs)
+        regrade = _foreign_regrade_reference(spec.harbor_job_config) is not None
+        try:
+            shape = await self._submit_shape(
+                spec,
+                self._task_digests(spec.harbor_job_config),
+                await self._launch_images(kwargs),
+                kwargs,
+                agent_runs=not regrade,
+            )
+        except GcpBatchRefused:
+            return None
+        return shape.boot_disk_gb
+
+    async def handle_boot_disk(self, job_id: UUID) -> int | None:
+        """The boot disk *job_id*'s handle launches with; None before it has one."""
+        typed = await self.read_typed_handle(job_id)
+        return None if typed is None else self._boot_disk_of(typed)
 
     async def _submit_shape(
         self,
