@@ -23,7 +23,7 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from temporalio.client import Client
 from temporalio.worker import Worker
 
@@ -121,7 +121,8 @@ async def run() -> None:
 
 
 async def _ask_unsourced_listings(
-    sessionmaker: Any, sleep: Callable[[float], Awaitable[object]] = asyncio.sleep
+    sessionmaker: async_sessionmaker[AsyncSession],
+    sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
 ) -> None:
     """Ask each listing pass a part or shape owes; a failure is logged and asked again
     after `_backoff_delay` while the worker serves on, until it succeeds or stops."""

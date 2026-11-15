@@ -11,6 +11,7 @@ from typing import Any, NamedTuple, cast
 from uuid import UUID
 
 import sqlalchemy as sa
+from pydantic import JsonValue
 from sqlalchemy.dialects.postgresql import array, insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import InstrumentedAttribute
@@ -138,18 +139,20 @@ def _digest(value: Any) -> str:
     return Part("", value).digest
 
 
-def _bare(schema: Any) -> Any:
+def _bare(schema: JsonValue) -> JsonValue:
     """A JSON schema without the titles and descriptions pydantic copies from names
     and docstrings, so only a field or type change moves the shape."""
     if not isinstance(schema, dict):
         return schema
-    bare: dict[str, Any] = {}
+    bare: dict[str, JsonValue] = {}
     for key, value in schema.items():
         if key in ("title", "description"):
             continue
-        if key in ("properties", "$defs"):
+        if key in ("properties", "$defs") and isinstance(value, dict):
             value = {name: _bare(item) for name, item in value.items()}
-        elif key in ("anyOf", "allOf", "oneOf", "prefixItems"):
+        elif key in ("anyOf", "allOf", "oneOf", "prefixItems") and isinstance(
+            value, list
+        ):
             value = [_bare(item) for item in value]
         elif key in ("items", "additionalProperties"):
             value = _bare(value)

@@ -457,10 +457,19 @@ async def test_unsourced_listings_are_asked_once_by_the_process_serving_control(
     """Only the process running listing passes asks them as it starts, so no runner of
     an older release, which drops the shape, can take a pass this release asked."""
     lifecycle.settings.serves = serves
+    ran = asyncio.Event()
+
+    def mark(*_args: object) -> int:
+        """Note that the start-up step this case waits on ran."""
+        ran.set()
+        return 0
+
+    # The score queue's pass is scheduled before the ask would be, in the same step,
+    # so once it ran, an ask scheduled with it has run too.
+    (lifecycle.listing_asks if asks else lifecycle.project_queued).side_effect = mark
     running = asyncio.create_task(main.run())
     try:
-        await asyncio.wait_for(lifecycle.entered.wait(), 2)
-        await asyncio.sleep(0.05)
+        await asyncio.wait_for(ran.wait(), 2)
         if asks:
             lifecycle.listing_asks.assert_awaited_once_with(lifecycle.sessionmaker)
         else:
@@ -479,12 +488,18 @@ async def test_a_failed_listing_ask_is_logged_and_the_worker_serves_on(
     """A start whose listing ask raises logs it and keeps serving, and a stop during the
     retry's backoff ends the worker cleanly."""
     lifecycle.settings.serves = ["control"]
-    lifecycle.listing_asks.side_effect = RuntimeError("database gone")
+    asked = asyncio.Event()
+
+    def fail(*_args: object) -> None:
+        """Fail the ask once it is made, after noting that it was."""
+        asked.set()
+        raise RuntimeError("database gone")
+
+    lifecycle.listing_asks.side_effect = fail
     caplog.set_level(logging.WARNING, logger="ge_worker")
     running = asyncio.create_task(main.run())
     try:
-        await asyncio.wait_for(lifecycle.entered.wait(), 2)
-        await asyncio.sleep(0.05)
+        await asyncio.wait_for(asked.wait(), 2)
         lifecycle.listing_asks.assert_awaited_once()
         assert not running.done()
         assert "unsourced listing ask failed type=RuntimeError" in caplog.text
