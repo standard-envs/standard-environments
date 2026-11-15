@@ -26,8 +26,7 @@ _LONG = timedelta(days=16)
 #: Waits hold no timer: a due time is the row's `due_at`, and the dispatcher wakes it.
 #: Runs that carry this marker replay; none older is open (see `deprecate_patch`).
 TIMERLESS_WAITS = "timerless-waits-v1"
-#: A run continues as new once a wait ends, so a cold worker replays one wait, not all
-#: (2026-11-14: a queued job held 1,053 events after 36 wakes; 414 deadlocks in 7 days).
+#: A run continues as new once a wait ends, so a cold worker replays one wait, not all.
 CONTINUE_AFTER_WAIT = "continue-after-wait-v1"
 
 
@@ -80,10 +79,8 @@ class JobWorkflow:
     def _continue_after_wait(self) -> bool:
         """True once a wait has ended; a new patch id per wait lets a run opened before
         the change, whose replayed waits answered False, continue at its next wait."""
-        # One worker process serves this queue and drains before its successor starts,
-        # so no old worker replays a new run. A new run's job_bind is a no-op read that
-        # re-checks the fence; a wake writes a 31-event run instead of adding ~15 events
-        # to one history that is replayed whole.
+        # One worker drains before its successor starts, so no old worker replays a new
+        # run; each new run's job_bind is a no-op read that re-checks the fence.
         return self._waits > 0 and workflow.patched(
             f"{CONTINUE_AFTER_WAIT}/{self._waits}"
         )
