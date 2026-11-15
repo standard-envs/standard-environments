@@ -355,6 +355,7 @@ async def test_the_outcome_backfill_command_opens_stored_trees(monkeypatch) -> N
         "storage": "storage",
         "original_storage": "original",
         "lane_output_storage": "lanes",
+        "secrets": None,
     }
     # Resolving closes its session before object I/O, so it never shares the backfill's.
     assert seen["resolve"] is not seen["backfill"]

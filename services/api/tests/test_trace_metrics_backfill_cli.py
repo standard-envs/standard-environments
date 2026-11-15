@@ -158,7 +158,7 @@ async def test_the_records_refresh_finishes_what_a_copy_left(
     monkeypatch.setattr(trial_records, "save_trial_records", save)
 
     outcomes = await trial_records.refresh_stale_records(
-        _sessions(session), storage=None, lane_output_storage=None
+        _sessions(session), storage=None, lane_output_storage=None, secrets=None
     )
 
     assert missing.await_args.kwargs == {"stored_only": True}
@@ -174,7 +174,7 @@ async def test_a_version_bump_copies_two_trials_at_a_time(monkeypatch):
     monkeypatch.setattr(trial_records, "refresh_stale", refresh)
 
     await trial_records.refresh_stale_records(
-        None, storage=None, lane_output_storage=None
+        None, storage=None, lane_output_storage=None, secrets=None
     )
 
     assert refresh.await_args.kwargs["concurrency"] == 2
