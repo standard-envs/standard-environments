@@ -118,10 +118,8 @@ def _ask_on(table: str, columns: Sequence[str]) -> None:
 
 
 def upgrade() -> None:
-    """Widen the `job_submissions` ask, install each added table's insert, delete and
-    column-update asks, and ask for the groups their rows already feed."""
-    for table, widened in ASK_COLUMNS.items():
-        _ask_on(table, widened)
+    """Add each table's asks and ask for the groups its rows feed, then widen the
+    `job_submissions` ask: its trigger swap blocks reads to commit, so it comes last."""
     for table, groups, columns in ASK_TABLES:
         op.execute(_function(table, groups))
         op.execute(
@@ -153,6 +151,8 @@ def upgrade() -> None:
                 AND ({", ".join(f"r.{column}" for column in columns)})
                     IS DISTINCT FROM ({unset})"""
         )
+    for table, widened in ASK_COLUMNS.items():
+        _ask_on(table, widened)
 
 
 def downgrade() -> None:

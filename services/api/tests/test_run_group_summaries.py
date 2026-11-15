@@ -8,6 +8,7 @@ import logging
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -438,6 +439,28 @@ def test_the_ship_ask_names_the_phase_the_regrade_check_reads() -> None:
         if table == "job_provider_phases"
     ][-1]
     assert re.findall(r"r\.phase = '([^']*)'", groups) == [LOCAL_SHIP_PHASE]
+
+
+def test_the_ship_ask_backfill_runs_before_job_submissions_is_locked(
+    monkeypatch,
+) -> None:
+    """The ship ask revision asks for stale groups before it swaps the `job_submissions`
+    trigger, whose lock holds that table's reads until the migration commits."""
+    module = _migration(ASK_TABLE_ADDITIONS[0])
+    sent: list[str] = []
+    monkeypatch.setattr(module, "op", SimpleNamespace(execute=sent.append))
+    module.upgrade()
+    [backfill] = [
+        index
+        for index, statement in enumerate(sent)
+        if statement.lstrip().startswith("INSERT INTO run_group_summary_asks")
+    ]
+    locking = [
+        index
+        for index, statement in enumerate(sent)
+        if re.search(r"\bON job_submissions\b", statement)
+    ]
+    assert locking and backfill < locking[0]
 
 
 def _regrade(row: RunGroupSummary, trial: Trial) -> bool:
