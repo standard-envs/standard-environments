@@ -3,12 +3,12 @@ import { useEffect } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { ZERO_PENDING } from "./zero-connection";
-import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroAnalysisFiles, useZeroBoardParts, useZeroCampaignCards, useZeroImprovementIssues, useZeroCampaignTasks, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay } from "./zero-reads";
+import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroAnalysisFiles, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts,useZeroCampaignCards, useZeroImprovementIssues, useZeroCampaignTasks, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay } from "./zero-reads";
 
 const sync = vi.hoisted(() => ({ userId: "alice", options: [] as Record<string, unknown>[], close: vi.fn(), connect: vi.fn(), listeners: [] as ((...args: unknown[]) => void)[], queries: [] as unknown[], unsubscribe: vi.fn(), destroy: vi.fn(), connection: "connected", reason: undefined as string | undefined, connectionListeners: new Set<(state: { name: string; reason?: string }) => void>() }));
 vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: sync.userId } }) }));
 vi.mock("../../../services/zero/src/schema", () => ({ schema: {} }));
-vi.mock("../../../services/zero/src/queries", () => ({ ANALYSIS_FILE_PAGE: 2, queries: { improvementIssues: { viewport: vi.fn((args) => args) }, campaigns: { tasks: vi.fn((args) => args), viewport: vi.fn((args) => args) }, analyses: { files: vi.fn((args) => args) }, analyzeBoards: { parts: vi.fn((args) => args) }, tasks: { display: vi.fn((args) => args) }, trials: { display: vi.fn((args) => args) } } }));
+vi.mock("../../../services/zero/src/queries", () => ({ ANALYSIS_FILE_PAGE: 2, queries: { improvementIssues: { viewport: vi.fn((args) => args) }, campaigns: { tasks: vi.fn((args) => args), viewport: vi.fn((args) => args) }, analyses: { files: vi.fn((args) => args) }, analyzeBoards: { parts: vi.fn((args) => args) }, tasks: { display: vi.fn((args) => args) }, trials: { display: vi.fn((args) => args) }, runs: { list: vi.fn((args) => args), active: vi.fn((args) => args), byIds: vi.fn((args) => args) } } }));
 vi.mock("@rocicorp/zero", () => ({
   Zero: class {
     connection = { connect: sync.connect, state: { get current() { return { name: sync.connection, reason: sync.reason }; },
@@ -278,6 +278,146 @@ it("keeps a list's rows through a disconnect and the reconnect's re-sync, until 
   expect(screen.getByTestId("cards")).toHaveTextContent("c1");
   act(() => sync.listeners[1]([{ campaignId: "c1" }, { campaignId: "c3" }], "complete"));
   expect(screen.getByTestId("cards")).toHaveTextContent("c1,c3");
+});
+
+/** The opener the hook takes, so a module-level one keeps the hook's effect from restarting. */
+type OpenRows = Parameters<typeof useZeroRows<{ jobId: string }>>[1];
+/** Open one id's view on the fake replica. */
+const openRows: OpenRows = (zero, id) => zero.materialize({ id } as never, { ttl: 60 }) as ReturnType<OpenRows>;
+/** A row as it is. */
+const pickRow = <Row,>(row: Row): Row => row;
+
+it.each([[true, "a1"], [false, "pending"]])("with keepWhilePending %s, a new id reads %s until its own first complete answer", async (keep, between) => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  /** Show what the hook returns for one id. */
+  function Probe({ id }: { id: string }) {
+    const rows = useZeroRows<{ jobId: string }>(id, openRows, pickRow, true, { keepWhilePending: keep });
+    return <span data-testid="rows">{rows === ZERO_PENDING ? "pending" : Array.isArray(rows) ? rows.map((row) => row.jobId).join(",") : "rest"}</span>;
+  }
+  const view = render(<ZeroReadProvider><Probe id="a" /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  act(() => sync.listeners[0]([{ jobId: "a1" }], "complete"));
+  expect(screen.getByTestId("rows")).toHaveTextContent("a1");
+  view.rerender(<ZeroReadProvider><Probe id="b" /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(2));
+  expect(screen.getByTestId("rows")).toHaveTextContent(between);
+  // A partial answer for the new id proves nothing yet.
+  act(() => sync.listeners[1]([], "unknown"));
+  expect(screen.getByTestId("rows")).toHaveTextContent(between);
+  act(() => sync.listeners[1]([{ jobId: "b1" }], "complete"));
+  expect(screen.getByTestId("rows")).toHaveTextContent("b1");
+});
+
+it.each([[true, "empty", "empty"], [false, "rest", "revoked"]])("with emptyIsAnswer %s, a complete empty answer reads %s first and %s after rows", async (answer, first, after) => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  /** Show what the hook returns for one id. */
+  function Probe() {
+    const rows = useZeroRows<{ jobId: string }>("a", openRows, pickRow, true, { emptyIsAnswer: answer });
+    return <span data-testid="rows">{rows === ZERO_PENDING ? "pending" : rows === undefined ? "rest" : Array.isArray(rows) ? rows.map((row) => row.jobId).join(",") || "empty" : "revoked"}</span>;
+  }
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  act(() => sync.listeners[0]([], "complete"));
+  expect(screen.getByTestId("rows")).toHaveTextContent(first);
+  act(() => sync.listeners[0]([{ jobId: "a1" }], "complete"));
+  expect(screen.getByTestId("rows")).toHaveTextContent("a1");
+  // The last row going is an answer for a list, and a revocation for a read of something granted.
+  act(() => sync.listeners[0]([], "complete"));
+  expect(screen.getByTestId("rows")).toHaveTextContent(after);
+});
+
+/** A stored run row with only the columns a cursor reads. */
+const runRow = (jobId: string) => ({ jobId, row: {}, submittedAt: 1, statusRank: 0, hasReward: false, bestReward: undefined });
+/** Show a hook's answer as the ids it holds or the word for what it returned instead. */
+const shownRuns = (rows: unknown) => (rows === ZERO_PENDING ? "pending" : rows === undefined ? "rest" : Array.isArray(rows) ? rows.map((row) => row.jobId).join(",") || "empty" : "revoked");
+
+it("opens the runs list by its args, answers an empty window, and holds the last window until a cursor's first answer", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  const cursor = { jobId: "a2", submittedAt: 1, statusRank: 0, hasReward: false, bestReward: null };
+  /** Show what the hook returns for the first window or the one after a cursor. */
+  function Probe({ after }: { after?: boolean }) {
+    return <span data-testid="runs">{shownRuns(useZeroRunList(after ? { scope: {}, start: cursor } : { scope: {} }, true))}</span>;
+  }
+  const view = render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  expect(sync.queries[0]).toEqual({ scope: {} });
+  expect(screen.getByTestId("runs")).toHaveTextContent("pending");
+  act(() => sync.listeners[0]([runRow("a1"), runRow("a2")], "complete"));
+  expect(screen.getByTestId("runs")).toHaveTextContent("a1,a2");
+  view.rerender(<ZeroReadProvider><Probe after /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(2));
+  expect(sync.queries[1]).toEqual({ scope: {}, start: cursor });
+  expect(screen.getByTestId("runs")).toHaveTextContent("a1,a2");
+  act(() => sync.listeners[1]([runRow("b1")], "complete"));
+  expect(screen.getByTestId("runs")).toHaveTextContent("b1");
+  act(() => sync.listeners[1]([], "complete"));
+  expect(screen.getByTestId("runs")).toHaveTextContent("empty");
+});
+
+it("answers an empty first window as no runs, where a read of one granted row would wait", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  /** Show what the hook returns for a list that holds nothing. */
+  function Probe() {
+    return <span data-testid="runs">{shownRuns(useZeroRunList({ scope: {}, statuses: ["failed"] }, true))}</span>;
+  }
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  act(() => sync.listeners[0]([], "complete"));
+  expect(screen.getByTestId("runs")).toHaveTextContent("empty");
+});
+
+it("opens the in-flight runs by their args and leaves REST the answer when it is given none", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  /** Show what the hook returns for one scope, or for none a replica can take. */
+  function Probe({ args }: { args?: { scope: { taskId: string } } }) {
+    return <span data-testid="runs">{shownRuns(useZeroActiveRuns(args, true))}</span>;
+  }
+  const view = render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  expect(screen.getByTestId("runs")).toHaveTextContent("rest");
+  expect(sync.queries).toHaveLength(0);
+  view.rerender(<ZeroReadProvider><Probe args={{ scope: { taskId: "t1" } }} /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  expect(sync.queries[0]).toEqual({ scope: { taskId: "t1" } });
+  act(() => sync.listeners[0]([runRow("r1"), runRow("r2")], "complete"));
+  expect(screen.getByTestId("runs")).toHaveTextContent("r1,r2");
+  act(() => sync.listeners[0]([], "complete"));
+  expect(screen.getByTestId("runs")).toHaveTextContent("empty");
+});
+
+it("opens the searched runs by id, and opens nothing for none", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  /** Show what the hook returns for the ids a search names. */
+  function Probe({ ids }: { ids: string[] }) {
+    return <span data-testid="runs">{shownRuns(useZeroRunsByIds(ids, true))}</span>;
+  }
+  const view = render(<ZeroReadProvider><Probe ids={[]} /></ZeroReadProvider>);
+  expect(screen.getByTestId("runs")).toHaveTextContent("rest");
+  expect(sync.queries).toHaveLength(0);
+  view.rerender(<ZeroReadProvider><Probe ids={["r1", "r2"]} /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  expect(sync.queries[0]).toEqual({ jobIds: ["r1", "r2"] });
+  act(() => sync.listeners[0]([runRow("r2"), runRow("r1")], "complete"));
+  expect(screen.getByTestId("runs")).toHaveTextContent("r2,r1");
+});
+
+it("copies a stored run row's reward as null when the column is empty", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  /** Show the reward the hook returns for one run. */
+  function Probe() {
+    const rows = useZeroRunsByIds(["r1"], true);
+    return <span data-testid="reward">{Array.isArray(rows) ? String(rows[0].bestReward) : "pending"}</span>;
+  }
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  act(() => sync.listeners[0]([runRow("r1")], "complete"));
+  expect(screen.getByTestId("reward")).toHaveTextContent("null");
 });
 
 it("asks for the issues on screen by id", async () => {

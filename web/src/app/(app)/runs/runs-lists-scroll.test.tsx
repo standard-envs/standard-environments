@@ -90,12 +90,78 @@ it.each([undefined, { dataset: "example/bench-1" }])("shows four complete archiv
   expect(viewport).not.toContainElement(screen.getByRole("navigation", { name: "Run pages" }));
   viewport.scrollTop = 125;
   fireEvent.click(screen.getByRole("button", { name: "Next page" }));
-  expect(hooks.useRuns).toHaveBeenLastCalledWith("viewer", expect.objectContaining({ offset: 50, limit: 50, ...scope }));
+  // The page before came from REST, which has no cursor row to start the next page after.
+  expect(hooks.useRuns).toHaveBeenLastCalledWith("viewer", expect.objectContaining({ offset: 50, limit: 50, ...scope }), { start: null });
   expect(viewport.scrollTop).toBe(0);
   viewport.scrollTop = 125;
   fireEvent.change(screen.getByLabelText("Status"), { target: { value: "failed" } });
-  expect(hooks.useRuns).toHaveBeenLastCalledWith("viewer", expect.objectContaining({ offset: 0, status: "failed", ...scope }));
+  expect(hooks.useRuns).toHaveBeenLastCalledWith("viewer", expect.objectContaining({ offset: 0, status: "failed", ...scope }), { start: undefined });
   expect(viewport.scrollTop).toBe(0);
+});
+
+/** The cursor row a window read from Zero hands the page after it. */
+const NEXT_CURSOR = { jobId: "00000000-0000-4000-8000-000000000050", submittedAt: 1, statusRank: 4, hasReward: true, bestReward: 1 };
+
+/** Answer every request with a full page at the offset it asked for, as REST does, carrying the next cursor or not. */
+function answerWindowOfFifty(withNext = true, total = 500) {
+  const items = Array.from({ length: 50 }, (_, index) => run(index + 1));
+  vi.mocked(hooks.useRuns).mockImplementation((_user, query) => ({ data: { ...page(items, query?.offset ?? 0), total, ...(withNext ? { next: NEXT_CURSOR } : {}) }, error: null }) as ReturnType<typeof hooks.useRuns>);
+}
+
+/** Each Next pushes a page start and each Previous gives one back, so the page asked for follows the stack. */
+it("asks for one page further per Next and one page back per Previous", () => {
+  answerWindowOfFifty();
+  render(<RunsTable devUserId="viewer" {...MINE} />);
+  const previous = screen.getByRole("button", { name: "Previous page" });
+  const next = screen.getByRole("button", { name: "Next page" });
+  expect(screen.getByText("1–50 of 500")).toBeInTheDocument();
+  expect(previous).toBeDisabled();
+  fireEvent.click(next);
+  fireEvent.click(next);
+  expect(screen.getByText("101–150 of 500")).toBeInTheDocument();
+  expect(hooks.useRuns).toHaveBeenLastCalledWith("viewer", expect.objectContaining({ offset: 100 }), { start: NEXT_CURSOR });
+  fireEvent.click(previous);
+  expect(screen.getByText("51–100 of 500")).toBeInTheDocument();
+  expect(hooks.useRuns).toHaveBeenLastCalledWith("viewer", expect.objectContaining({ offset: 50 }), { start: NEXT_CURSOR });
+  fireEvent.click(previous);
+  expect(screen.getByText("1–50 of 500")).toBeInTheDocument();
+  expect(previous).toBeDisabled();
+});
+
+/** A page that carries its next cursor has a next page; the total, which is counted apart, does not decide it. */
+it.each([[true, 50, true], [false, 50, false], [false, 120, true]])("with a next cursor %s and total %d, Next is enabled: %s", (withNext, total, enabled) => {
+  answerWindowOfFifty(withNext, total);
+  render(<RunsTable devUserId="viewer" {...MINE} />);
+  const button = screen.getByRole("button", { name: "Next page" });
+  if (enabled) expect(button).toBeEnabled();
+  else expect(button).toBeDisabled();
+});
+
+/** A total the count has not answered is the least the list holds, and the label says so. */
+it("marks a total that is only a lower bound", () => {
+  const items = Array.from({ length: 50 }, (_, index) => run(index + 1));
+  vi.mocked(hooks.useRuns).mockReturnValue({ data: { ...page(items), total: 51, totalIsLowerBound: true, next: NEXT_CURSOR }, error: null } as ReturnType<typeof hooks.useRuns>);
+  render(<RunsTable devUserId="viewer" {...MINE} />);
+  expect(screen.getByText("1–50 of 51+")).toBeInTheDocument();
+});
+
+/** Every narrowing returns to the first page and drops the starts walked so far. */
+it.each([
+  ["a search", () => fireEvent.change(screen.getByLabelText("Search"), { target: { value: "gpt" } })],
+  ["a status", () => fireEvent.change(screen.getByLabelText("Status"), { target: { value: "failed" } })],
+  ["a time window", () => fireEvent.change(screen.getByLabelText("Since"), { target: { value: "24" } })],
+  ["Only mine", () => fireEvent.click(screen.getByLabelText("Only mine"))],
+  ["a sort", () => fireEvent.click(screen.getByRole("button", { name: "Reward" }))],
+])("returns to the first page and an empty stack on %s", (_name, narrow) => {
+  answerWindowOfFifty();
+  render(<RunsTable devUserId="viewer" {...MINE} />);
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  expect(screen.getByText("101–150 of 500")).toBeInTheDocument();
+  narrow();
+  expect(screen.getByText("1–50 of 500")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Previous page" })).toBeDisabled();
+  expect(hooks.useRuns).toHaveBeenLastCalledWith("viewer", expect.objectContaining({ offset: 0 }), { start: undefined });
 });
 
 /** A run of the caller's own fork names the task by its org, an account id, until the names are read. */
