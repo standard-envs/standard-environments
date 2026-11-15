@@ -43,6 +43,8 @@ from ge_api.db.tables import (
     Trial,
     User,
 )
+from ge_api.public_benchmark_schemas import PublicLeaderboard
+from ge_api.schemas import LeaderboardRoundUsage
 from ge_api.services import public_benchmarks
 from ge_api.services.analyze_rebuild import REBUILD_KEY
 from ge_api.services.benchmark_publishing import set_published
@@ -114,6 +116,55 @@ async def _refresh(session, listing) -> int:
     return await refresh_listing(session, listing)
 
 
+def test_the_public_shape_digest_is_pinned():
+    """Moves with the leaderboard or analysis models or pydantic's schema output, and
+    each move asks every listing one pass at deployment: update it only on purpose."""
+    assert public_benchmarks._SHAPE_DIGEST == (
+        "d3599dba1ce96e2172c7f802069355c7a71b9351a7cb7157a29c0ae3ad216308"
+    )
+
+
+def test_the_shape_strips_metadata_but_keeps_value_data():
+    """Titles and descriptions go, a field named `title` stays, and so does a default
+    whose own keys happen to be named like them."""
+    field = {"title": "Title", "type": "string", "default": {"title": "x"}}
+    assert public_benchmarks._bare(
+        {"title": "Row", "properties": {"title": field}}
+    ) == {"properties": {"title": {"type": "string", "default": {"title": "x"}}}}
+
+
+@pytest.mark.parametrize(
+    ("per_round", "split"),
+    [
+        (None, (None, None, None)),
+        (
+            LeaderboardRoundUsage(
+                input_tokens=2000, output_tokens=400, total_tokens=2400
+            ),
+            (2000, None, 400),
+        ),
+    ],
+)
+async def test_a_row_short_of_round_usage_stores_its_missing_split_as_null(
+    session, users, per_round, split
+):
+    """A row with no per-round usage, or one token kind unknown, still stores, and each
+    split field it lacks is null, never zero."""
+    listing, benchmark, *_ = await _listed(session)
+    items = list(await public_benchmarks._stranger_items(session, listing))
+    usage = items[0].usage.model_copy(update={"per_round": per_round})
+    items[0] = items[0].model_copy(update={"usage": usage})
+    board = public_benchmarks._leaderboard(items, benchmark.name, 2)
+    stored = PublicLeaderboard.model_validate(board.model_dump(mode="json"))
+    assert len(stored.rows) == len(items)
+    row = stored.rows[0]
+    assert (
+        row.input_tokens_per_round,
+        row.cached_tokens_per_round,
+        row.output_tokens_per_round,
+    ) == split
+
+
 async def test_a_listing_stores_every_column_the_page_shows(session, users):
     """A benchmark with two tasks and a ranked row writes all of its parts."""
     listing, benchmark, tasks, _ = await _listed(session)
@@ -136,6 +187,12 @@ async def test_a_listing_stores_every_column_the_page_shows(session, users):
     assert row["mean_score"] == pytest.approx(0.75)
     assert (row["rounds"], row["covered_tasks"], row["task_count"]) == (1, 2, 2)
     assert row["tokens_per_round"] == pytest.approx(2400)
+    # Each trial recorded 1,000 input, 400 cached and 200 output tokens, over two tasks.
+    assert (
+        row["input_tokens_per_round"],
+        row["cached_tokens_per_round"],
+        row["output_tokens_per_round"],
+    ) == (pytest.approx(2000), pytest.approx(800), pytest.approx(400))
     assert row["cost_per_round"] == pytest.approx(0.5)
     assert row["completion_seconds_per_round"] == pytest.approx(120)
     assert set(board["orders"]) >= {"rank:asc", "mean_score:desc", "cost:asc"}

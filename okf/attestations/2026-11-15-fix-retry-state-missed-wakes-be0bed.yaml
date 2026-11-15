@@ -1,0 +1,84 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/retry-state-missed-wakes"
+  at: "2026-11-15T02:15:33Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Re-read the run_group_retry paragraph and covers against 20261115_retry_state_missed_wakes (RETRY_TABLES: grader-phase job_provider_phases, run_groups launch_request with rerun_of, custom_benchmark_tasks, campaign_tasks state = 'open' and task_id, campaigns status; PREVIOUS_TABLES equal to f0d2dd002eee's registry), read_run_group_operator_retry_state (run_group_retries.py:1113-1210, tile reads at :528 and :1071-1075), trial_policy._run_tree_kept, store.record_handle, cli_run_import.py:1298 and the RETRY_FIXED/RETRY_ACCESS placements in test_live_run_group_retry.py."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/retry-state-missed-wakes"
+  at: "2026-11-15T03:11:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for run-groups-hooks, retry state and subscription: it names run-groups-hooks.ts only in covers and states nothing about the retry-state subscription comment; the rest of the note was not re-read."
+  details: "Named only because run-groups-hooks.ts changed one comment line (the per-group subscription rule); no claim in this note moves."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/retry-state-missed-wakes"
+  at: "2026-11-15T03:11:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for live-events and run_group_retry: it depends on live-events.md as a resource and states nothing about retry-state wakes; the rest of the note was not re-read."
+  details: "Named only because live-events.md's run_group_retry paragraph changed; no claim in this note moves."
+- note: "okf/architectures/live-events.md"
+  by: "claude/retry-state-missed-wakes"
+  at: "2026-11-15T03:49:14Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Re-read the run_group_retry section, now split into what the registry watches, which groups a write names, unwatched columns, who may read the stream and where the tests live, against 20261115_retry_state_missed_wakes at 4fb7904ccd (campaign_tasks subject _GROUPS_HOLDING_TILE: groups with a slot for the tile's task or an older version; member and campaign writes still name every group; row triggers kept), _runnable_retry_task (run_group_retries.py:1057-1076, a pinned tile in any state), newer_version_task_ids (:403-535, the open check at :528) and follow_new_versions (campaign_cells.py:208-248, a tile moves only to a newer version of its task); the reorder figures are the measurement of 2026-11-15 (330 members, 127 groups, 61 ms against 22 ms, one run each)."
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix/retry-state-missed-wakes"
+  at: "2026-11-15T04:18:20Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Re-read the run_group_retry tests paragraph and covers after splitting the tests: test_live_run_group_retry.py holds RETRY_READ, RETRY_FIXED, RETRY_ACCESS, the head and downgrade trigger tests and the subject read rule; test_live_run_group_retry_writes.py holds _retry_group, _retry_writes, test_each_watched_write_wakes_its_groups_retry_state_alone and the member, tile, campaign and rerun tests. Bodies moved verbatim; no code under test changed."
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix/retry-state-missed-wakes"
+  at: "2026-11-15T06:51:37Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Re-read the retry tests paragraph against test_live_run_group_retry_writes.py at 55e6458336: test_a_watched_column_set_to_its_own_value_wakes_nothing sets each RETRY_READ column of every watched table to its own value and expects no run_group_retry subject, which the update trigger's WHEN (OLD IS DISTINCT FROM NEW) in 20261115_retry_state_missed_wakes provides; red with that WHEN removed on trials."
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix/retry-state-missed-wakes"
+  at: "2026-11-15T07:04:34Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Re-read the run_group_retry registry paragraph against 20261115_retry_state_missed_wakes, which now watches run_groups.campaign_id: its FK (db/tables/run_groups.py:148, ondelete SET NULL) nulls it when a campaign is deleted (campaigns.py:1246 after a start whose final commit landed with a lost acknowledgement; campaign_reconcile.py:337 for stale starting campaigns). test_a_campaign_delete_wakes_the_group_its_key_unpins wakes the group alone, and wakes none without the column."
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix/retry-state-missed-wakes"
+  at: "2026-11-15T08:24:50Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Re-read the run_group_retry registry paragraph against 20261115_retry_state_missed_wakes, which watches run_groups.campaign_id (its ON DELETE SET NULL key, campaigns.py:1246 and campaign_reconcile.py:337) and now trials.task_id (the ingest upsert at results.py:2444-2457 sets it from the digest lookup at :1790-1795; the Regrade join at run_group_retries.py:601 and recorded_version_refusal at :618 read it). test_a_trial_given_its_task_wakes_its_group_alone wakes the trial's group alone and wakes none with task_id dropped from the trials entry."
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix/retry-state-missed-wakes"
+  at: "2026-11-15T08:27:34Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Re-read the run_group_retry tests paragraph against test_live_run_group_retry.py and test_live_run_group_retry_writes.py: RETRY_LOADED holds job_credentials, job_env, job_sandbox_gpus and job_sandbox_images (selectin loads of each job); test_the_retry_read_uses_no_column_without_a_place captures statements via statement_columns.py (before_cursor_execute), requires every named table and every joined, filtered or ordered column in RETRY_READ, RETRY_FIXED, RETRY_ACCESS or RETRY_LOADED, and fails with trials.task_id dropped from RETRY_READ."
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix/retry-state-missed-wakes"
+  at: "2026-11-15T10:13:21Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Re-read the run_group_retry registry, write-naming and tests paragraphs against 20261115_retry_state_missed_wakes after the triggers moved to per statement: _create builds insert, delete and (where a column is watched) update triggers FOR EACH STATEMENT with transition tables retry_new/retry_old; _function pairs an update's rows by each table's primary key (held by test_every_retry_table_names_real_columns_and_has_its_triggers) and wakes only rows whose watched entries changed; _notify reduces rows to the r.<col> fields a subject reads before the lateral. Figures are the 2026-11-15 measurements: per row 16-27 s with against 4-10 s without at 100,000 members and 127 groups; per statement the trigger's own time 118-230 ms (EXPLAIN ANALYZE, three runs); 1,000 single-row trials updates within 10% either way, five rounds."
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix/retry-state-missed-wakes"
+  at: "2026-11-15T11:47:32Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the retry tests paragraph against statement_columns.py (projection rule, raising_unplaced) and the guard in test_live_run_group_retry_writes.py."
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix/retry-state-missed-wakes"
+  at: "2026-11-15T13:38:21Z"
+  kind: reread
+  status: pass
+  method: "Reread the run_group_retry tests paragraph against RETRY_LOADED in test_live_run_group_retry.py (each of the four tables places only job_id), _defers and raising_unplaced in statement_columns.py (defaultload chains defer the unplaced columns of rows a selectin or joined relationship loads) and the guard in test_live_run_group_retry_writes.py (one row of each loaded table on j1 and j3); the rest of the note was not re-read."
+  details: "RETRY_LOADED places job_id, not row; the raising pass defers eagerly loaded rows' columns and the guard seeds those rows. Red with job_env.value read off a loaded job: read job_env.value; green with the placement as row."

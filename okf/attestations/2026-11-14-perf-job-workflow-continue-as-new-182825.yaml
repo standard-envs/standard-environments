@@ -1,0 +1,49 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/perf-job-workflow-continue-as-new"
+  at: "2026-11-14T23:11:47Z"
+  kind: reread
+  status: pass
+  method: "Read the JobWorkflow loop passage (first_execution_run_id stable across continue-as-new) and the timerless-wait passage against job_workflow.py run/_wait/_continue_after_wait and test_job_workflow.py; the rest of the note was not re-read."
+  details: "JobWorkflow continues as new after each wait (patch continue-after-wait-v1/<n>), carrying last_phase; why the wait count is in the patch id."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/perf-job-workflow-continue-as-new"
+  at: "2026-11-14T23:11:52Z"
+  kind: reread
+  status: pass
+  method: "Read the Workflow sandbox (2026-10-19) section against temporal_client.py WORKFLOW_RUNNER and the new tests; added the 2026-11-14 TMPRL1101 paragraph from the measured incident data; other sections not re-read."
+  details: "Records the replay-storm cause of the 2026-11-07..14 deadlocks and the continue-as-new fix with its tests."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/perf-job-workflow-continue-as-new"
+  at: "2026-11-14T23:11:57Z"
+  kind: reread
+  status: pass
+  method: "Searched the note for JobWorkflow, continue-as-new, wake, replay and history; read the parameter table rows s and e and the Refreshing the numbers list; the rest of the note was not read."
+  details: "The s/e refresh method now sums every run of a job's continue-as-new chain; measured values unchanged and marked as pre-change."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/perf-job-workflow-continue-as-new"
+  at: "2026-11-15T02:01:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 2026-11-14 TMPRL1101 paragraph against services/worker/tests/test_job_workflow_continue_as_new.py after the tests moved there; other sections not re-read."
+  details: "The paragraph now names the module the continue-as-new tests live in."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/perf-job-workflow-continue-as-new"
+  at: "2026-11-15T02:28:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 2026-11-14 TMPRL1101 paragraph against test_job_workflow_continue_as_new.py after the wake test began measuring every run in the chain; other sections not re-read."
+  details: "The paragraph says 40 wakes leave no run in the chain longer than one wake does."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/perf-job-workflow-continue-as-new"
+  at: "2026-11-15T03:01:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the whole Workflow sandbox section after merging origin/main: #1909's runner-list paragraph against temporal_client.py on main, and the 2026-11-07..14 replay paragraph against job_workflow.py and test_job_workflow_continue_as_new.py; other sections not re-read."
+  details: "Merge keeps #1909's section text and this PR's replay paragraph after it, now opening 'came from replays rather than imports'."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/perf-job-workflow-continue-as-new"
+  at: "2026-11-15T03:01:45Z"
+  kind: reread
+  status: pass
+  method: "Read the auto-merged WORKFLOW_RUNNER sentence from #1909 (lines 590-593) beside this PR's timerless-wait passage; both describe current code; other passages not re-read."
+  details: "No text change from this PR in the merge; #1909's runner list and this PR's continue-as-new passage coexist."

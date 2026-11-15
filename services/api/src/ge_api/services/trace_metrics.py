@@ -631,6 +631,9 @@ async def _read_metrics_locked(
             storage=artifact_storage,
             original_storage=original_artifact_storage,
             lane_output_storage=lane_outputs,
+            # These labels (model and tool names, stop reasons) are pattern-masked only:
+            # exact masking needs the secret store in every builder of the saved copy.
+            secrets=None,
         ),
     )
 

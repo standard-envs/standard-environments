@@ -62,6 +62,8 @@ def housekeeping(
         Sweep("round-registry", timedelta(minutes=5), "register_completed_rounds"),
         # The one timer over the score queue: a lost drain start waits for it.
         Sweep("score-drain-ask", timedelta(minutes=5), "ask_for_score_drain"),
+        # One timer over Analyze marks: it retries a rebuild start lost after a commit.
+        Sweep("analyze-rebuild-ask", timedelta(minutes=5), "ask_for_analyze_rebuilds"),
         Sweep("campaign-reconcile", timedelta(minutes=5), "reconcile_campaigns"),
         Sweep(
             "image-build-progress", timedelta(minutes=1), "recover_image_build_progress"

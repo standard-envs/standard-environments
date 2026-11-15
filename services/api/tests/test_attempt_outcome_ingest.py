@@ -1844,6 +1844,66 @@ async def test_a_refusal_with_unknown_usage_keeps_its_grade(
     assert await _rows(session, trial_id) == [("reward", 0.0, "scored", None)]
 
 
+#: Claude Code's usage for a reply it refused (trial f8adda3f): billed, no tokens.
+_BILLED_WITHOUT_TOKENS = {
+    "n_input_tokens": 0,
+    "n_cache_tokens": 0,
+    "n_output_tokens": 0,
+    "model_usage": {
+        "<synthetic>": {
+            "cost_usd": None,
+            "n_cache_tokens": 0,
+            "n_input_tokens": 0,
+            "n_output_tokens": 0,
+        }
+    },
+}
+
+
+@pytest.mark.parametrize("split_batch", [False, True])
+async def test_a_refusal_billed_with_zero_tokens_keeps_its_grade(
+    session, users, split_batch
+):
+    """A recorded cost is a model call whatever the token counters say, so a refusal
+    Claude Code metered as zero tokens (trial f8adda3f) keeps the grader's 0.0."""
+    trial_id = uuid4()
+    refused = {"exception_type": "AgentSafetyRefusalError", "exception_message": "no"}
+    result, evidence = _ingest_agent_error(
+        trial_id,
+        refused,
+        split_batch=split_batch,
+        **_BILLED_WITHOUT_TOKENS,
+        cost_usd=0.039318,
+    )
+    await ingest_trial_result(
+        session, result, submitted_by="dev-admin", _evidence=evidence
+    )
+    trial = await session.get(Trial, trial_id)
+    assert trial.exception_type is None
+    assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
+    assert await _rows(session, trial_id) == [("reward", 0.0, "scored", None)]
+
+
+@pytest.mark.parametrize("cost", [None, 0.0])
+async def test_a_refusal_with_zero_tokens_and_no_cost_made_no_model_calls(
+    session, users, cost
+):
+    """Zero counters with nothing billed still prove no model call: the attempt fails
+    as `agent_no_model_calls`, as it did before the cost rule."""
+    trial_id = uuid4()
+    refused = {"exception_type": "AgentSafetyRefusalError", "exception_message": "no"}
+    result, evidence = _ingest_agent_error(
+        trial_id, refused, split_batch=False, **_BILLED_WITHOUT_TOKENS, cost_usd=cost
+    )
+    await ingest_trial_result(
+        session, result, submitted_by="dev-admin", _evidence=evidence
+    )
+    trial = await session.get(Trial, trial_id)
+    failure = trial.harbor_payload[ATTEMPT_FAILURE_KEY]
+    assert trial.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"
+    assert failure["code"] == "agent_no_model_calls"
+
+
 @pytest.mark.parametrize(
     "exception_type", ["VerifierTimeoutError", "RuntimeError", "CancelledError"]
 )

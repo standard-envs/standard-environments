@@ -1,0 +1,99 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/1785-task-sizing"
+  at: "2026-11-14T23:22:53Z"
+  kind: reread
+  status: pass
+  method: "#1785 (2026-11-14): re-read the VM Provisioning point 1 boot-disk sentence, the shape.py derivation paragraph (disk, machine type, trials at once, named type) and the Compose sizing paragraph against gcp_batch_runner.py _derived_shape/phase_type/_with_derived/_with_compose and shape.py sized_for/boot_disk_gb; did not re-read the regrade, placement or transcript sections, which this diff does not touch."
+  details: "A named disk is the floor of the derived disk; storage alone derives the disk; trials at once share one VM and do not each get their declared size; a named CPU type is a family and floor, refused when its family holds nothing big enough; a named GPU shape no longer leaves CPU phases unsized; task_resources() references removed."
+- note: "okf/architectures/aws-batch.md"
+  by: "claude/1785-task-sizing"
+  at: "2026-11-14T23:22:55Z"
+  kind: reread
+  status: pass
+  method: "#1785 (2026-11-14): re-read the 'Kept for the next VM lane' paragraph against the tree: task_resources() had no non-test caller (rg over packages, services, cli, scripts, plugins) and is removed, compose_demand stays (gcp_batch_runner.py imports it), source_token_channel untouched."
+  details: "Records the removal of task_resources() and why."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/1785-task-sizing"
+  at: "2026-11-14T23:22:56Z"
+  kind: reread
+  status: pass
+  method: "#1785 (2026-11-14): re-read the sandbox.disk_gb sentence (ticket 415) against gcp_batch_runner.py _derived_shape, where disk_gb is now the default passed to boot_disk_gb; storage, fingerprint and retry clauses unchanged and not re-verified beyond that sentence."
+  details: "disk_gb is the boot disk's floor, raised to what the task needs."
+- note: "okf/schemas/task-toml.md"
+  by: "claude/1785-task-sizing"
+  at: "2026-11-14T23:22:58Z"
+  kind: reread
+  status: pass
+  method: "#1785 (2026-11-14): re-read the Resources bullet against shape.py declared_task and gcp_batch_runner.py _derived_shape; the rest of the schema note is not touched."
+  details: "Resources size the gcpbatch VM and disk, which a launch can raise but not lower."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/1785-task-sizing"
+  at: "2026-11-14T23:23:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: #1785 (2026-11-14): named only because run-submission.md changed (one sentence: sandbox.disk_gb is now the boot disk's floor). Searched each body for disk_gb, boot disk, machine_type, machine type and storage_mb; none describes gcpbatch disk or type sizing (campaigns.md's one hit is a launcher 'notice' prop). Bodies not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/1785-task-sizing"
+  at: "2026-11-14T23:23:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: #1785 (2026-11-14): named only because run-submission.md changed (one sentence: sandbox.disk_gb is now the boot disk's floor). Searched each body for disk_gb, boot disk, machine_type, machine type and storage_mb; none describes gcpbatch disk or type sizing (campaigns.md's one hit is a launcher 'notice' prop). Bodies not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/1785-task-sizing"
+  at: "2026-11-14T23:23:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: #1785 (2026-11-14): named only because run-submission.md changed (one sentence: sandbox.disk_gb is now the boot disk's floor). Searched each body for disk_gb, boot disk, machine_type, machine type and storage_mb; none describes gcpbatch disk or type sizing (campaigns.md's one hit is a launcher 'notice' prop). Bodies not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/1785-task-sizing"
+  at: "2026-11-14T23:23:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: #1785 (2026-11-14): named only because run-submission.md changed (one sentence: sandbox.disk_gb is now the boot disk's floor). Searched each body for disk_gb, boot disk, machine_type, machine type and storage_mb; none describes gcpbatch disk or type sizing (campaigns.md's one hit is a launcher 'notice' prop). Bodies not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/1785-task-sizing"
+  at: "2026-11-14T23:23:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: #1785 (2026-11-14): named only because run-submission.md changed. Searched for disk_gb, boot disk, machine_type and storage_mb; its machine-type passages (placement_machine_type, stock-out marks, GPU group sizing) cover run-group placement, which this diff leaves unchanged. Body not otherwise re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1785-task-sizing"
+  at: "2026-11-14T23:23:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: #1785 (2026-11-14): named because the run-setup and task-format seed guides changed one table cell each (text only, no block, slug or binding change). Searched for run-setup, task-format and table; the note covers the seed import and bindings, which these edits do not touch. Body not re-read."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/1785-task-sizing"
+  at: "2026-11-14T23:32:21Z"
+  kind: reread
+  status: pass
+  method: "#1785 review round (2026-11-14): re-read the named-type sentences and the grader-peak paragraph against gcp_batch_runner.py phase_type, _at_least and the GRADER_PEAK guard (now 'in_place or floor'); nothing else in the note re-read."
+  details: "A named CPU type floors both vCPUs and memory (_at_least); a named GPU shape's CPU grader takes its measured peak like an unnamed GPU job's."
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "claude/1785-task-sizing"
+  at: "2026-11-14T23:35:37Z"
+  kind: reread
+  status: pass
+  method: "#1785 (2026-11-14): read the whole ADR (Context, Decision, Consequences, ticket 182, runner preparation) against this PR's gcp_batch_runner.py diff. The diff changes only how each phase VM's machine type and boot disk are sized (named type and disk as floors, storage-only disk, named GPU shape's CPU grader); separate agent and grader VMs, credential split, artifact collection, batch attestation and the grader-only regrade are untouched, and 'independent scaling and resource allocation' still holds."
+  details: "No body change: the ADR states the isolation topology, which this PR leaves as it was."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/1785-task-sizing"
+  at: "2026-11-15T00:33:47Z"
+  kind: reread
+  status: pass
+  method: "#1890 review threads (2026-11-15): re-read the named-type sentences (lines 158-170) against shape.sized_like/sized_for (floor), gcp_batch_runner.py phase_type, _fit_to and the 'agent != base or floor' marking that _chosen, _try_list and _SizedSiblingObserver read; nothing else in the note re-read."
+  details: "A named CPU type is a floor in sized_like (named type a candidate, highcpu parsed, highmem may step to standard); it counts as sized so fallbacks and group shapes fit it; _at_least removed."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/1785-task-sizing"
+  at: "2026-11-15T01:06:48Z"
+  kind: reread
+  status: pass
+  method: "#1890 thread kmMq (2026-11-15): re-read the VM Provisioning paragraph (line 137, boot disk) against gcp_batch_runner.py _derived_shape's derive_boot_disk_gb call, _submit_shape, _boot_disk_of, the new launch_boot_disk and handle_boot_disk, and service.py _with_placement_candidate and _group_eligible_from; nothing else in the note re-read."
+  details: "The worker's group-sizing path now counts the runner's disk: the seed asks launch_boot_disk(spec) (job disk_gb when the shape is refused), the observer re-pick reads the deciding job's handle via handle_boot_disk; the old claim that the worker already did so is corrected, and the one-disk-per-group gap names #1898."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/1785-task-sizing"
+  at: "2026-11-15T01:06:50Z"
+  kind: reread
+  status: pass
+  method: "#1890 thread kmMq (2026-11-15): re-read 'Run-group placement waves (ticket 180)' against service.py _with_placement_candidate, _first_eligible_placement, _group_eligible_from's pick, _launch_boot_disk, _handle_boot_disk and placement_observer.py _decide; the rest of the runbook not re-read."
+  details: "Added the SSD_TOTAL_GB disk paragraph: the seed counts launch_boot_disk(spec), falling back to the job's disk_gb or the 50 GB default; the re-pick reads handle_boot_disk; both count every sibling at one job's disk (#1898)."

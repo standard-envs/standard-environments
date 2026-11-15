@@ -301,7 +301,7 @@ failed it or Harbor's error policy row for the exception says a retry can help
 while `AddTestsDirError`, `DownloadVerifierDirError` and any exception the table does not
 name, such as `JudgeCliStaleError`, are. The job's `last_error` carries `<type>: <message>`, so the runs page
 shows Harbor's own words under the label. Like any `last_error`, that text is public
-wherever the run row is (`run_read`), though it can name the operator's checkout paths or a
+wherever the run row is (`run_public_read`, the part of `run_read` every viewer gets), though it can name the operator's checkout paths or a
 command's output: the principal ruled on 2026-10-27 that a public run's error is meant to be
 read. Trial pages and the trial stream still blank attempt messages for non-owners on every lane (`trial_read`, `_attempt_failure` in `trial_stream.py`): a reader through a share sees the code and phase. Only a failure with no recorded exception keeps
 `grader_transport` ("its connection failed"). Before 2026-10-27 every grader failure got it;
@@ -406,7 +406,9 @@ as `criteria_failed` and exits 1. Re-running the outcome command finds nothing l
 so a run that stopped after its repair commits is finished with `verifier-details-backfill`,
 which selects every attested, scored trial still lacking criteria. A dry run restores none: its trials
 are still failed. Other split Batch agent failures still need retained source evidence and
-re-ingestion.
+re-ingestion. Since 2026-11-15 the verifier-details backfill stores criteria masked by the
+run's exact credentials, as live ingest does, and a run whose credentials cannot be masked
+is reported as failed and stores nothing.
 
 Rules that keep it honest:
 
@@ -414,6 +416,14 @@ Rules that keep it honest:
   only when every counter is present and zero, or when the gateway's own
   count of *answered* requests for the job is zero. A request the provider
   refused (`failed_requests`) reached no model and is not evidence.
+- **A recorded cost is a model call.** A provider bills only a call it answered, so
+  `classify_agent_phase` names no agent failure when an agent record holds a positive,
+  finite `cost_usd`, as its total or under one model in `model_usage`, whatever its
+  token counters or a trajectory with no model step say. Claude Code meters a reply it refused
+  under the model `<synthetic>` with every counter zero (trial f8adda3f, 2026-11-14,
+  $0.039); that refusal keeps its grade like any other, live and in
+  `attempt-outcome-backfill`, on every lane. A gateway count of zero answered
+  requests still outranks the cost, and zero counters with no cost still fail.
 - **A step that started no agent is not a missing agent.** Harbor sets
   `agent_skipped` on a step whose `setup.sh` exits 78, and
   `ge_core.harbor.step_agents` states that rule once. `classify_agent_phase`
@@ -716,6 +726,12 @@ from the judge selectors in its grader env; an empty selector there means unset,
 a direct judge whose provider has one sign-in kind (agy) is read as signed in with it,
 except on a GCP agent run before 2026-09-22 (`predates_gcp_role_isolation`), where
 a missing judge binding stays unproven and the run unresolved.
+A grader env's `REWARDKIT_MODEL` equal to an API judge's selector, on a job that named
+no judge model, is the runner's fill (`api_judge_model_fill`; see the verifier handoff
+in run-submission) and leaves the record and round as they were before the fill; a job
+with no judge rows reads its judge from the grader env with that fill left out. Any
+other judge selector the job never named leaves the trial unrecorded as
+`agent_option_not_accepted`, on the local Docker lane and the GCP Batch lane alike.
 Distinct agent and judge credentials remain comparable because the runner delivers
 them through separate role channels, so the judge credential never reaches the
 contributed agent container. Historical GCP runs submitted before 2026-09-22 remain
@@ -1042,7 +1058,10 @@ criterion row is a candidate; its retained grader files, read through the
 details registry and re-attested as the criteria backfill reads them, decide.
 A refusal it reclassifies gets the same rewrite live ingest does
 (`fail_stored_attempt`): errored `agent_failed` rewards, the failure on the
-payload, criterion rows cleared, and the message scrubbed as ingest scrubs it. It
+payload, criterion rows cleared, and the message scrubbed as ingest scrubs it. The
+reason is first masked with the run's exact credential scrubber, which the command's
+resolver builds from the secret store; a run whose scrubber cannot be built is
+reported failed like any trial whose files cannot be read. It
 re-reads each trial under a row lock before writing and keeps an outcome another
 writer set meanwhile. Each trial commits on its own, dry run included, so no lock
 is held across the next trial's tree read. An error on a later trial leaves earlier

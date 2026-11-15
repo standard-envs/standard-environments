@@ -1,0 +1,26 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/refactor-runs-read-split"
+  at: "2026-11-15T03:32:04Z"
+  kind: reread
+  status: pass
+  method: "Read the published-columns sentence against services/zero/src/schema.ts (the jobs table publishes neither external_ref nor last_error) and against runs.py run_read, run_public_read and RunOwnerPart (external_ref only in the owner part). The rest of the note was not re-read."
+  details: "The reason now names RunOwnerPart for external_ref and no longer says run_read withholds last_error, which the public read carries."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/refactor-runs-read-split"
+  at: "2026-11-15T03:32:05Z"
+  kind: reread
+  status: pass
+  method: "Read the last_error publicity sentence against runs.py run_public_read (last_error=job.last_error, every viewer) and run_read. The rest of the note was not re-read."
+  details: "Names run_public_read, the part of run_read every viewer gets, as where last_error is public."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/refactor-runs-read-split"
+  at: "2026-11-15T03:32:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because live-events.md, which it depends on, changed one sentence about run_read's owner part; searched in-app-docs.md for run_read, RunOwnerPart, external_ref and last_error and found none. Not read otherwise."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/refactor-runs-read-split"
+  at: "2026-11-15T03:32:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-outcome-classification.md changed one sentence naming run_public_read; searched the survey for run_read, run_public_read and last_error and found none. Not read otherwise."

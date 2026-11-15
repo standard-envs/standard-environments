@@ -20,6 +20,7 @@ from ge_core.config import TemporalSettings
 from ge_worker import main as worker_main
 from ge_worker import score_drain
 from ge_worker import service as worker_service
+from ge_worker.schedules import housekeeping
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
 from ge_worker.workflows.score_drain import (
@@ -159,6 +160,19 @@ async def test_the_batched_sweep_asks_only_while_a_change_waits(monkeypatch) -> 
     waits.return_value = True
     assert await JobService.ask_for_score_drain(service) == 1  # type: ignore[arg-type]
     ask.assert_awaited_once()
+
+
+async def test_the_batched_sweep_asks_for_owed_analyze_rebuilds(monkeypatch) -> None:
+    """One timer over Analyze marks picks up a rebuild start lost after its commit."""
+    asked = AsyncMock(return_value=2)
+    monkeypatch.setattr(worker_service, "ask_owed_rebuilds", asked)
+    service = SimpleNamespace(_sessionmaker=object())
+
+    assert await JobService.ask_for_analyze_rebuilds(service) == 2  # type: ignore[arg-type]
+    asked.assert_awaited_once_with(service._sessionmaker)
+    rows = {row.schedule_id: row for row in housekeeping(WorkerSettings())}
+    assert rows["analyze-rebuild-ask"].method == "ask_for_analyze_rebuilds"
+    assert rows["analyze-rebuild-ask"].every == timedelta(minutes=5)
 
 
 async def test_a_process_serving_only_scores_builds_no_job_machinery(

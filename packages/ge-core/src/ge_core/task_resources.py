@@ -1,34 +1,11 @@
-"""Freeze a task's CPU, memory and disk before a VM lane picks a machine size."""
+"""Sum a task Compose's service limits into the CPUs and memory a VM must hold."""
 
 from __future__ import annotations
 
 import contextlib
 import math
 import re
-import tomllib
 from collections.abc import Callable, Iterator
-from typing import Literal
-
-from harbor.models.task.config import TaskConfig, TaskOS
-from pydantic import BaseModel, ConfigDict, Field
-
-from ge_core.harbor.compose_networks import (
-    dedicated_verifier_phases,
-    egress_controlled_phases,
-    privileged_environment_unlocked,
-    validate_compose_networks,
-)
-from ge_core.task_tree import TaskPath
-
-
-class Resources(BaseModel):
-    """A task's frozen size: the largest phase's CPU, memory and disk."""
-
-    model_config = ConfigDict(frozen=True)
-    vcpus: int = Field(ge=1)
-    memory_mib: int = Field(ge=512)
-    disk_gib: int = Field(default=100, ge=100)
-    architecture: Literal["x86_64"] = "x86_64"
 
 
 def _memory_mib(value: object) -> int:
@@ -116,64 +93,3 @@ def compose_demand(
         total_cpus += cpu * replicas
         total_memory += mem * replicas
     return max(cpus, math.ceil(total_cpus)), max(memory, total_memory)
-
-
-def _compose_resources(
-    root: TaskPath, phase: str, cpus: int, memory: int
-) -> tuple[int, int]:
-    """Sum one phase's Compose services into (CPUs, MiB), floored at the task's ask."""
-    for name in ("docker-compose.yaml", "docker-compose.yml"):
-        path = root / phase / name
-        if not path.is_file():
-            continue
-        # Review (Gitar, PR 1256): stored bundle views keep fetched task.toml
-        # bytes in ManifestTree.files; Docker start checks use local Paths,
-        # so resolving each Compose role does not repeat remote downloads.
-        egress = phase in egress_controlled_phases(root)
-        document = validate_compose_networks(
-            path,
-            dedicated_verifier=phase in dedicated_verifier_phases(root),
-            egress_controlled=name.endswith(".yaml") and egress,
-            privileged_environment=name.endswith(".yaml")
-            and privileged_environment_unlocked(root, phase, egress_controlled=egress),
-        )
-        cpus, memory = compose_demand(document, cpus, memory)
-    return cpus, memory
-
-
-def task_resources(root: TaskPath, *, image_bytes: int = 0) -> Resources:
-    """Freeze the bundle at `root` into one VM size; ValueError when unsupported."""
-    task = TaskConfig.model_validate(tomllib.loads((root / "task.toml").read_text()))
-    environments = [task.environment]
-    if task.verifier.environment is not None:
-        environments.append(task.verifier.environment)
-    if any(env.gpus or env.tpu or env.os != TaskOS.LINUX for env in environments):
-        raise ValueError("VM lanes support CPU Linux tasks only")
-    if any(
-        (env.cpus is not None and env.cpus <= 0)
-        or (env.memory_mb is not None and env.memory_mb <= 0)
-        or (env.storage_mb is not None and env.storage_mb < 0)
-        for env in environments
-    ):
-        raise ValueError("task resources must be positive")
-    # Unspecified Harbor Docker resources are unlimited; GE freezes bounded defaults.
-    phase_sizes = [
-        _compose_resources(
-            root,
-            phase,
-            env.cpus if env.cpus is not None else 2,
-            env.memory_mb if env.memory_mb is not None else 4096,
-        )
-        for phase, env in (
-            ("environment", task.environment),
-            ("tests", task.verifier.environment or task.environment),
-        )
-    ]
-    cpus = max(c for c, _ in phase_sizes)
-    memory = max(m for _, m in phase_sizes)
-    scratch = max(env.storage_mb or 0 for env in environments)
-    # Reserve one CPU and 2 GiB for the host and its Docker daemon.
-    host_cpus = 1 << math.ceil(math.log2(max(cpus + 1, (memory + 2048) / 8192)))
-    host_memory = memory + 2048
-    disk = max(100, math.ceil((scratch * 1024**2 + image_bytes * 2) / 1024**3) + 20)
-    return Resources(vcpus=host_cpus, memory_mib=host_memory, disk_gib=disk)

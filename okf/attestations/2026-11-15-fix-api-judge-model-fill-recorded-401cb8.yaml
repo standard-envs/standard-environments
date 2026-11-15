@@ -1,0 +1,81 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix/api-judge-model-fill-recorded"
+  at: "2026-11-15T08:29:19Z"
+  kind: reread
+  status: pass
+  method: "API judge model fill (2026-11-15): read the new sentence in run-outcome-classification and the extended API-judge bullet in run-submission against evaluation_config._grader_judge_env, job_env.api_judge_model_fill and LocalHarborRunner's verifier env fill; the two new tests in test_evaluation_config.py (one fails before the fix) and test_task_env_fill.py pass, and a dry run of evaluation-config-backfill on job 333ce205 moved from unresolved=1 to would project=1. The rest of both notes was not re-read."
+  details: "The settings check reads an API judge's filled REWARDKIT_MODEL as the runner's own, so those trials keep their leaderboard record."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix/api-judge-model-fill-recorded"
+  at: "2026-11-15T08:29:19Z"
+  kind: reread
+  status: pass
+  method: "API judge model fill (2026-11-15): read the new sentence in run-outcome-classification and the extended API-judge bullet in run-submission against evaluation_config._grader_judge_env, job_env.api_judge_model_fill and LocalHarborRunner's verifier env fill; the two new tests in test_evaluation_config.py (one fails before the fix) and test_task_env_fill.py pass, and a dry run of evaluation-config-backfill on job 333ce205 moved from unresolved=1 to would project=1. The rest of both notes was not re-read."
+  details: "The settings check reads an API judge's filled REWARDKIT_MODEL as the runner's own, so those trials keep their leaderboard record."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix/api-judge-model-fill-recorded"
+  at: "2026-11-15T08:29:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: API judge model fill (2026-11-15): named because run-submission.md and local_runner.py changed. Searched each body for REWARDKIT_MODEL, api_judge_model_fill, judge_provider_for_selector, _grader_judge_env and agent_option_not_accepted: no hits in any of the nine. The runner change moves its existing fill into one shared function with the same result. None of these notes was re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/fix/api-judge-model-fill-recorded"
+  at: "2026-11-15T08:29:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: API judge model fill (2026-11-15): named because run-submission.md and local_runner.py changed. Searched each body for REWARDKIT_MODEL, api_judge_model_fill, judge_provider_for_selector, _grader_judge_env and agent_option_not_accepted: no hits in any of the nine. The runner change moves its existing fill into one shared function with the same result. None of these notes was re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix/api-judge-model-fill-recorded"
+  at: "2026-11-15T08:29:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: API judge model fill (2026-11-15): named because run-submission.md and local_runner.py changed. Searched each body for REWARDKIT_MODEL, api_judge_model_fill, judge_provider_for_selector, _grader_judge_env and agent_option_not_accepted: no hits in any of the nine. The runner change moves its existing fill into one shared function with the same result. None of these notes was re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix/api-judge-model-fill-recorded"
+  at: "2026-11-15T08:29:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: API judge model fill (2026-11-15): named because run-submission.md and local_runner.py changed. Searched each body for REWARDKIT_MODEL, api_judge_model_fill, judge_provider_for_selector, _grader_judge_env and agent_option_not_accepted: no hits in any of the nine. The runner change moves its existing fill into one shared function with the same result. None of these notes was re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix/api-judge-model-fill-recorded"
+  at: "2026-11-15T08:29:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: API judge model fill (2026-11-15): named because run-submission.md and local_runner.py changed. Searched each body for REWARDKIT_MODEL, api_judge_model_fill, judge_provider_for_selector, _grader_judge_env and agent_option_not_accepted: no hits in any of the nine. The runner change moves its existing fill into one shared function with the same result. None of these notes was re-read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix/api-judge-model-fill-recorded"
+  at: "2026-11-15T08:29:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: API judge model fill (2026-11-15): named because run-submission.md and local_runner.py changed. Searched each body for REWARDKIT_MODEL, api_judge_model_fill, judge_provider_for_selector, _grader_judge_env and agent_option_not_accepted: no hits in any of the nine. The runner change moves its existing fill into one shared function with the same result. None of these notes was re-read."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/fix/api-judge-model-fill-recorded"
+  at: "2026-11-15T08:29:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: API judge model fill (2026-11-15): named because run-submission.md and local_runner.py changed. Searched each body for REWARDKIT_MODEL, api_judge_model_fill, judge_provider_for_selector, _grader_judge_env and agent_option_not_accepted: no hits in any of the nine. The runner change moves its existing fill into one shared function with the same result. None of these notes was re-read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/fix/api-judge-model-fill-recorded"
+  at: "2026-11-15T08:29:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: API judge model fill (2026-11-15): named because run-submission.md and local_runner.py changed. Searched each body for REWARDKIT_MODEL, api_judge_model_fill, judge_provider_for_selector, _grader_judge_env and agent_option_not_accepted: no hits in any of the nine. The runner change moves its existing fill into one shared function with the same result. None of these notes was re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix/api-judge-model-fill-recorded"
+  at: "2026-11-15T08:29:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: API judge model fill (2026-11-15): named because run-submission.md and local_runner.py changed. Searched each body for REWARDKIT_MODEL, api_judge_model_fill, judge_provider_for_selector, _grader_judge_env and agent_option_not_accepted: no hits in any of the nine. The runner change moves its existing fill into one shared function with the same result. None of these notes was re-read."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/fix/api-judge-model-fill-recorded"
+  at: "2026-11-15T08:30:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: API judge model fill (2026-11-15): named because run-outcome-classification.md gained one sentence on the runner's judge model fill. Searched the body for REWARDKIT_MODEL, api_judge_model_fill, _grader_judge_env, agent_option_not_accepted and unrecorded. The note was not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix/api-judge-model-fill-recorded"
+  at: "2026-11-15T08:40:27Z"
+  kind: reread
+  status: pass
+  method: "Review round (2026-11-15): read the added clause on a job with no judge rows against evaluation_config._recorded_judge_env, which drops the runner's fill before the grader env stands in for the job's rows; the no-rows case of test_an_api_judge_keeps_its_record_when_the_runner_fills_its_model fails before that change and passes after. The rest of the note was not re-read."
+  details: "A job with no judge rows reads its judge from the grader env without the runner's model fill."

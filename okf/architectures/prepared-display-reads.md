@@ -114,6 +114,12 @@ change detected during active preparation requeues only that trial; expired fina
 leases retain their visible failure and explicit Retry contract. Job-specific
 scrub-context changes still invalidate that job's scopes and queue generation.
 This rule applies to all retained trajectory scopes, harnesses and execution lanes.
+
+`trial_display.SCRUB_VERSION` is 2 since PR 1899 (2026-11-15). Exact matching now masks a
+saved key's ASCII-escaped and more deeply nested JSON-encoded forms, so a projection
+stamped 1 stays hidden and is prepared again on its first read, in every scope,
+harness and lane. Zero's `trials.display` query names the same version
+(`services/zero/src/queries.ts`), held equal by `test_display_projections.py`.
 The optional replica joins each captured owner generation to the same current user
 generation, so a replicated credential mutation removes stale metadata rows.
 Previously downloaded content remains subject to the browser revocation boundary.

@@ -45,9 +45,10 @@ import stat
 import tarfile
 import threading
 import zlib
+from collections import deque
 from collections.abc import Awaitable, Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path, PurePath, PurePosixPath
@@ -60,6 +61,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobSubmission, Trial
 from ge_api.services.display_limits import bounded_json_size
+from ge_api.services.job_logs import run_scrubber
 from ge_api.services.run_outputs import (
     JobOutputReference,
     LaneOutputStorage,
@@ -115,6 +117,7 @@ from ge_core.native_projection_registry import (
     incremental_projector_for,
 )
 from ge_core.ports.identity import Principal
+from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import (
     credential_key_name,
@@ -253,6 +256,10 @@ class ArtifactDownload:
     deadline: bool = False
 
 
+class RunCredentialsUnmaskable(RuntimeError):
+    """The run's credentials cannot be masked by value, so its files are withheld."""
+
+
 @dataclass(frozen=True, slots=True)
 class ResolvedTrialArtifacts:
     """Where one trial's files are read: this host's tree, or (`tree` set) its
@@ -265,6 +272,9 @@ class ResolvedTrialArtifacts:
     tree: StoredTree | None = None
     #: The lane bucket client the resolve opened; `aclose` releases it.
     reference: JobOutputReference | None = None
+    #: Masks what is served: the run's exact credential scrubber when resolved with a
+    #: secret store (TM-03), else the shape-only `scrub`.
+    scrubber: Callable[[str], str] = scrub
 
     async def aclose(self) -> None:
         """Release the bucket client once every read of this trial is done."""
@@ -566,9 +576,10 @@ async def resolve_trial_artifacts(
     storage: ObjectStorage | None = None,
     original_storage: ObjectStorage | None = None,
     lane_output_storage: LaneOutputStorage | None = None,
+    secrets: SecretStore | None,
 ) -> ResolvedTrialArtifacts | None:
-    """Authorize *trial_id* and locate its traces' tree; None for "no such trial" and
-    "not yours" alike, as `_get_visible_trial` does, so existence cannot be probed."""
+    """Authorize *trial_id* and locate its traces' tree, masked by the run's exact
+    credentials when *secrets* is given (TM-03); None for no such trial or not yours."""
     trial = await session.scalar(
         sa.select(Trial).where(
             Trial.trial_id == trial_id, trial_traces_visible_to(principal)
@@ -576,13 +587,38 @@ async def resolve_trial_artifacts(
     )
     if trial is None:
         return None
-    return await locate_trial_artifacts(
+    job_id = trial.job_id
+    resolved = await locate_trial_artifacts(
         session,
         trial,
         storage=storage,
         original_storage=original_storage,
         lane_output_storage=lane_output_storage,
     )
+    if resolved is None or secrets is None:
+        return resolved
+    try:
+        scrubber = await run_scrubber(session, secrets, job_id)
+        # Review (PR 1899), shown invalid: a local tree keeps the session, as on `main`,
+        # where `open_job_trial` releases it only before object I/O. No production lane
+        # keeps a trial on this host (`okf/architectures/lane-contract.md`).
+        if scrubber is not None and resolved.tree is not None:
+            # The locate released the connection before object I/O; the scrubber's
+            # queries took one again, and the stored tree's reads come next.
+            await session.close()
+    except BaseException:
+        # A cancelled request leaves here too, and the tree's store is already open.
+        await resolved.aclose()
+        raise
+    if scrubber is None:
+        # Review (2026-11-15), shown invalid: withholding a run whose keys were revoked
+        # is the rule the log and transcript routes already keep; pattern-only text
+        # would serve a revoked key with no known prefix as written.
+        await resolved.aclose()
+        raise RunCredentialsUnmaskable(
+            "files withheld: the run's credentials cannot be masked"
+        )
+    return replace(resolved, scrubber=scrubber)
 
 
 async def locate_trial_artifacts(
@@ -1019,7 +1055,9 @@ def _output_archive(
         (
             entry
             for entry in _output_catalog(resolved)
-            if entry.name == archive_name and entry.kind == "output-archive"
+            if entry.name == archive_name
+            and entry.kind == "output-archive"
+            and _unmasked(resolved, archive_name)
         ),
         None,
     )
@@ -1027,7 +1065,9 @@ def _output_archive(
 
 def _servable_entry(resolved: ResolvedTrialArtifacts, name: str) -> _Entry | None:
     """The trace or output file named *name*; only an `artifacts/` name reads the
-    output manifest."""
+    output manifest. None for a name the run's scrubber masks."""
+    if not _unmasked(resolved, name):
+        return None
     trace = next((entry for entry in _catalog(resolved) if entry.name == name), None)
     if trace is not None or not name.startswith("artifacts/"):
         return trace
@@ -1046,7 +1086,7 @@ def _read_output_member_bytes(
 ) -> tuple[TrialArtifactMemberRead, bytes] | None:
     """One archive member's metadata and bytes, or None."""
     entry = _output_archive(resolved, archive_name)
-    if entry is None:
+    if entry is None or not _unmasked(resolved, member_name):
         return None
     scanned = _scan_archive(entry, member_name)
     if scanned is None:
@@ -1073,13 +1113,33 @@ def read_output_member(
         media_type=metadata.media_type,
         size_bytes=metadata.size_bytes,
         truncated=truncated,
-        text=_scrubbed_output_head(payload),
+        text=_scrubbed_output_head(payload, resolved.scrubber),
     )
 
 
-def _scrubbed_output_head(payload: bytes) -> str:
+#: The bytes that only ever continue a UTF-8 character.
+_UTF8_CONTINUATION_BYTES = bytes(range(0x80, 0xC0))
+
+
+def _scrubbed_tail(
+    payload: bytes, truncated: bool, scrubber: Callable[[str], str]
+) -> str:
+    """A tail window's text, scrubbed; a cut one first drops the end of a registered
+    secret it opens on, which no exact match would see."""
+    if truncated:
+        # A cut inside a character leaves its last bytes, which decode to no part of
+        # a key and would hide the key's end from the match below.
+        payload = payload.lstrip(_UTF8_CONTINUATION_BYTES)
+    text = payload.decode("utf-8", errors="replace")
+    cut_head = getattr(scrubber, "cut_head", None)
+    if truncated and callable(cut_head):
+        text = text[cut_head(text) :]
+    return scrubber(text)
+
+
+def _scrubbed_output_head(payload: bytes, scrubber: Callable[[str], str]) -> str:
     """Scrub the whole bounded output, then take its head (137.5)."""
-    scrubbed = scrub(payload.decode("utf-8", errors="replace")).encode("utf-8")
+    scrubbed = scrubber(payload.decode("utf-8", errors="replace")).encode("utf-8")
     head = scrubbed[:MAX_ARTIFACT_BYTES]
     decoder = codecs.getincrementaldecoder("utf-8")("replace")
     text = decoder.decode(head, final=len(scrubbed) <= MAX_ARTIFACT_BYTES)
@@ -1103,9 +1163,11 @@ def open_output_member_download(
         return None
     metadata, payload = result
     if _readable_output(metadata.media_type):
-        scrubbed: str | bytes = scrub(payload.decode("utf-8", errors="replace"))
+        scrubbed: str | bytes = resolved.scrubber(
+            payload.decode("utf-8", errors="replace")
+        )
     else:
-        scrubbed = scrub(payload.decode("latin-1")).encode("latin-1")
+        scrubbed = resolved.scrubber(payload.decode("latin-1")).encode("latin-1")
     return ArtifactDownload(
         name=metadata.name,
         kind="output-member",
@@ -1120,7 +1182,9 @@ def list_grading_reports(resolved: ResolvedTrialArtifacts) -> dict[str, int]:
     return {
         entry.name: found[0]
         for entry in _catalog(resolved)
-        if entry.kind == "reward-details" and (found := _stat_entry(entry)) is not None
+        if entry.kind == "reward-details"
+        and _unmasked(resolved, entry.name)
+        and (found := _stat_entry(entry)) is not None
     }
 
 
@@ -1128,7 +1192,7 @@ def list_artifacts(resolved: ResolvedTrialArtifacts) -> list[TrialArtifactRead]:
     """The trace and output entries that exist and are safe. Blocking."""
     rows: list[TrialArtifactRead] = []
     for entry in _catalog(resolved):
-        found = _stat_entry(entry)
+        found = _stat_entry(entry) if _unmasked(resolved, entry.name) else None
         if found is None:
             continue
         size, modified_at = found
@@ -1148,7 +1212,7 @@ def list_artifacts(resolved: ResolvedTrialArtifacts) -> list[TrialArtifactRead]:
             )
         )
     for entry in _output_catalog(resolved):
-        found = _stat_entry(entry)
+        found = _stat_entry(entry) if _unmasked(resolved, entry.name) else None
         if found is None or (
             entry.kind == "output-file" and found[0] > MAX_OUTPUT_MEMBER_BYTES
         ):
@@ -1159,7 +1223,9 @@ def list_artifacts(resolved: ResolvedTrialArtifacts) -> list[TrialArtifactRead]:
             discovered = _archive_members(entry)
             if discovered is None:
                 continue
-            members = discovered
+            members = tuple(
+                member for member in discovered if _unmasked(resolved, member.name)
+            )
         rows.append(
             TrialArtifactRead(
                 name=entry.name,
@@ -1193,7 +1259,7 @@ def read_artifact(
         # reads a cut trace whole through the streaming `/download` route.
         tail = b""
         size = 0
-        for chunk in _scrubbed_json_chunks(document):
+        for chunk in _scrubbed_json_chunks(document, resolved.scrubber):
             encoded = chunk.encode("utf-8")
             size += len(encoded)
             tail = (tail + encoded)[-MAX_ARTIFACT_BYTES:]
@@ -1245,9 +1311,9 @@ def read_artifact(
         # Every byte, without exception. The raw transcript is whatever the
         # agent printed, and agents print their environment.
         text=(
-            _scrubbed_output_head(payload)
+            _scrubbed_output_head(payload, resolved.scrubber)
             if entry.kind == "output-file"
-            else scrub(payload.decode("utf-8", errors="replace"))
+            else _scrubbed_tail(payload, truncated, resolved.scrubber)
         ),
     )
 
@@ -1872,14 +1938,16 @@ def open_artifact_download(
     if opened is None:
         return None
     if entry.kind == "agent-trajectory":
-        # No slot or deadline by design: it holds one JSON value at a time, the file
-        # stops at MAX_SOURCE_BYTES, and a limit here would cut messages again.
+        # No slot or deadline: it holds one JSON value or a container as big as a saved
+        # JSON login, the file stops at MAX_SOURCE_BYTES, a limit would cut messages.
         return ArtifactDownload(
             name=entry.name,
             kind=entry.kind,
             media_type="application/json",
             filename=download_filename(resolved.trial_id, entry.name),
-            chunks=_FileChunks(opened, _scrubbed_json_file_chunks(opened)),
+            chunks=_FileChunks(
+                opened, _scrubbed_json_file_chunks(opened, resolved.scrubber)
+            ),
         )
     if entry.kind == "output-file":
         with opened:
@@ -1890,9 +1958,11 @@ def open_artifact_download(
             return None
         media_type = _media_type(entry.name, entry.kind)
         if _readable_output(media_type):
-            scrubbed: str | bytes = scrub(payload.decode("utf-8", errors="replace"))
+            scrubbed: str | bytes = resolved.scrubber(
+                payload.decode("utf-8", errors="replace")
+            )
         else:
-            scrubbed = scrub(payload.decode("latin-1")).encode("latin-1")
+            scrubbed = resolved.scrubber(payload.decode("latin-1")).encode("latin-1")
         return ArtifactDownload(
             name=entry.name,
             kind=entry.kind,
@@ -1905,17 +1975,19 @@ def open_artifact_download(
         kind=entry.kind,
         media_type=_media_type(entry.name, entry.kind),
         filename=download_filename(resolved.trial_id, entry.name),
-        chunks=_FileChunks(opened, _scrubbed_chunks(opened)),
+        chunks=_FileChunks(opened, _scrubbed_chunks(opened, resolved.scrubber)),
     )
 
 
 class _TrajectoryDownloadChunks(Iterator[str]):
     """Own one parsed trajectory and its admission slot until closed or exhausted."""
 
-    def __init__(self, document: dict[str, Any]) -> None:
+    def __init__(
+        self, document: dict[str, Any], scrubber: Callable[[str], str]
+    ) -> None:
         """Transfer an already acquired download slot to this iterator."""
         self._chunks: Generator[str, None, None] | None = _scrubbed_json_chunks(
-            document
+            document, scrubber
         )
         self._slots = _TRAJECTORY_DOWNLOAD_SLOTS
         self._lock = threading.RLock()
@@ -1957,7 +2029,7 @@ def _open_trajectory_download(
         document = read_sealed_trajectory(resolved)
         if document is None:
             return None
-        chunks = _TrajectoryDownloadChunks(document)
+        chunks = _TrajectoryDownloadChunks(document, resolved.scrubber)
         transferred = True
         return ArtifactDownload(
             name=name,
@@ -2275,6 +2347,10 @@ def _run_file_read(entry: _Entry) -> tuple[_Opened, TrialFileRead] | None:
 
 
 def _run_entry(resolved: ResolvedTrialArtifacts, path: str) -> _Entry | None:
+    """The run-folder entry at *path*; None for a name the run's scrubber masks,
+    which the listing leaves out too."""
+    if not _unmasked(resolved, path):
+        return None
     return _run_entry_at(resolved, tuple(path.split("/")))
 
 
@@ -2356,7 +2432,30 @@ def list_run_files(
             continue
         read[0].close()
         listed.append(read[1])
-    return TrialFileListing(files=listed, truncated=truncated, directories=children)
+    listing = TrialFileListing(files=listed, truncated=truncated, directories=children)
+    return _without_masked_names(resolved, listing)
+
+
+def _unmasked(resolved: ResolvedTrialArtifacts, name: str) -> bool:
+    """Whether *name*, served verbatim, holds none of the run's credentials."""
+    return resolved.scrubber(name) == name
+
+
+# Review (PR 1899), shown invalid: the masking helpers stay in this module. `CLAUDE.md`
+# sets no file length, the module was 3,270 lines before this PR, and each helper
+# reads this module's own resolve and catalog types.
+def _without_masked_names(
+    resolved: ResolvedTrialArtifacts, listing: TrialFileListing
+) -> TrialFileListing:
+    """*listing* without the files and folders whose names the run's scrubber masks."""
+    return listing.model_copy(
+        update={
+            "files": [row for row in listing.files if _unmasked(resolved, row.path)],
+            "directories": [
+                path for path in listing.directories if _unmasked(resolved, path)
+            ],
+        }
+    )
 
 
 #: 452: suffixes the manifest listing calls text without opening the file. The
@@ -2432,11 +2531,17 @@ def _manifest_run_rows(
         if len(listed) > _MAX_RUN_DEPTH + 2 or not all(map(_encodable, listed)):
             cuts.append("/".join(listed))
             continue
-        if not all(map(_listable, listed)):
-            continue
         path = "/".join(listed)
+        # Every reader of these rows serves or records the path, so one named after
+        # a saved key is left out here, for the route and the paged lister alike.
+        if not all(map(_listable, listed)) or not _unmasked(resolved, path):
+            continue
         rows[path] = _manifest_row(entry, path, tree.select)
-    if "harbor.log" not in rows and root_log is not None:
+    if (
+        "harbor.log" not in rows
+        and root_log is not None
+        and _unmasked(resolved, "harbor.log")
+    ):
         rows["harbor.log"] = _manifest_row(root_log, "harbor.log", tree.select)
     return [rows[path] for path in sorted(rows)], cuts
 
@@ -2462,19 +2567,19 @@ def read_run_file(
     return TrialFileContent(
         **row.model_dump(),
         truncated=truncated,
-        text=scrub(payload.decode("utf-8", errors="replace")),
+        text=_scrubbed_tail(payload, truncated, resolved.scrubber),
     )
 
 
 def _scrubbed_run_file(
-    opened: _Opened, row: TrialFileRead
+    opened: _Opened, row: TrialFileRead, scrubber: Callable[[str], str]
 ) -> Iterator[str | bytes] | None:
     """Scrubbed chunks that own *opened*; None for a file that is not served."""
     if not row.downloadable:
         opened.close()
         return None
     if row.previewable:
-        return _FileChunks(opened, _scrubbed_chunks(opened))
+        return _FileChunks(opened, _scrubbed_chunks(opened, scrubber))
     with opened:
         try:
             payload = opened.read_exact()
@@ -2482,7 +2587,7 @@ def _scrubbed_run_file(
             return None
     if payload is None:
         return None
-    return iter((scrub(payload.decode("latin-1")).encode("latin-1"),))
+    return iter((scrubber(payload.decode("latin-1")).encode("latin-1"),))
 
 
 def open_run_file_download(
@@ -2494,7 +2599,7 @@ def open_run_file_download(
     if read is None:
         return None
     opened, row = read
-    chunks = _scrubbed_run_file(opened, row)
+    chunks = _scrubbed_run_file(opened, row, resolved.scrubber)
     if chunks is None:
         return None
     return ArtifactDownload(
@@ -2529,7 +2634,7 @@ def _encoded(chunks: Iterator[str | bytes]) -> Iterator[bytes]:
 
 
 def _scrubbed_size(
-    entry: _Entry, budget: int
+    entry: _Entry, budget: int, scrubber: Callable[[str], str]
 ) -> tuple[str, int, float, TrialFileRead] | None:
     """A member's path, scrubbed size, mtime and row from one pass that discards
     the output; None for a file that is not packed. Refuses past *budget*."""
@@ -2537,7 +2642,7 @@ def _scrubbed_size(
     if read is None:
         return None
     opened, row = read
-    chunks = _scrubbed_run_file(opened, row)
+    chunks = _scrubbed_run_file(opened, row, scrubber)
     if chunks is None:
         return None
     size = 0
@@ -2559,12 +2664,14 @@ class _Packed:
         entry: _Entry | None,
         note: bytes = b"",
         row: TrialFileRead | None = None,
+        scrubber: Callable[[str], str] = scrub,
     ):
         """Pack *entry* as classified by *row*, or the literal *note*."""
         self.info = info
         self.entry = entry
         self.note = note
         self.row = row
+        self.scrubber = scrubber
 
     def chunks(self) -> Iterator[bytes]:
         """The member's scrubbed bytes, read again from the tree."""
@@ -2573,7 +2680,11 @@ class _Packed:
             return
         assert self.row is not None
         opened = _open_entry(self.entry)
-        chunks = None if opened is None else _scrubbed_run_file(opened, self.row)
+        chunks = (
+            None
+            if opened is None
+            else _scrubbed_run_file(opened, self.row, self.scrubber)
+        )
         if chunks is None:
             raise OSError("run folder changed while it was packed")
         yield from _encoded(chunks)
@@ -2616,16 +2727,24 @@ def open_run_folder_archive(resolved: ResolvedTrialArtifacts) -> ArtifactDownloa
     total = 0
     omitted: list[str] = []
     members: list[_Packed] = []
+    # Review (PR 1899), shown invalid as a cap request: a scrub is linear in saved keys
+    # (0.07 s/MiB at 200, 0.54 s/MiB at 5,000, measured 2026-11-15) and no account or
+    # incident is near that, so no archive gate or key limit is added (Code rule 12).
     for entry, _file_stat in entries:
-        sized = _scrubbed_size(entry, MAX_RUN_ARCHIVE_BYTES - total)
+        named = _unmasked(resolved, entry.name)
+        sized = (
+            _scrubbed_size(entry, MAX_RUN_ARCHIVE_BYTES - total, resolved.scrubber)
+            if named
+            else None
+        )
         if sized is None:
-            omitted.append(entry.name)
+            omitted.append(resolved.scrubber(entry.name))
             continue
         path, size, mtime, row = sized
         total += size
         info = tarfile.TarInfo(f"{folder}/{path}")
         info.size, info.mtime, info.mode = size, int(mtime), 0o644
-        members.append(_Packed(info, entry, row=row))
+        members.append(_Packed(info, entry, row=row, scrubber=resolved.scrubber))
     if omitted or truncated:
         # Never a silent gap: the archive says what it does not hold.
         note = _omission_note(omitted, truncated).encode("utf-8")
@@ -2665,13 +2784,17 @@ class _FileChunks(Iterator[str]):
             self._opened.close()
 
 
-def _scrubbed_chunks(opened: _Opened) -> Generator[str, None, None]:
+def _scrubbed_chunks(
+    opened: _Opened, scrubber: Callable[[str], str]
+) -> Generator[str, None, None]:
     """Read the file forwards, scrubbing each buffered window before it leaves.
 
     Blocking; `StreamingResponse` iterates a sync generator in a threadpool.
     """
     try:
-        yield from _scrubbed_text_chunks(_decoded_chunks(opened, document=False))
+        yield from _scrubbed_text_chunks(
+            _decoded_chunks(opened, document=False), scrubber
+        )
     finally:
         opened.close()
 
@@ -2687,14 +2810,17 @@ def _decoded_chunks(opened: _Opened, *, document: bool = True) -> Iterator[str]:
     yield decoder.decode(b"", final=True)
 
 
-def _scrubbed_json_file_chunks(opened: _Opened) -> Generator[str, None, None]:
+def _scrubbed_json_file_chunks(
+    opened: _Opened, scrubber: Callable[[str], str]
+) -> Generator[str, None, None]:
     """Stream one JSON file through the structured scrub, holding one value at a time.
 
     Blocking; a malformed document ends the stream with ``ValueError``."""
     try:
         pending: list[str] = []
         size = 0
-        for piece in _scrubbed_json_tokens(_JsonTokens(_decoded_chunks(opened))):
+        tokens = _JsonTokens(_decoded_chunks(opened))
+        for piece in _scrubbed_json_tokens(tokens, scrubber):
             pending.append(piece)
             size += len(piece)
             if size >= _FLUSH_CHARS:
@@ -2843,7 +2969,68 @@ class _ScrubFrame:
     next_rank: int = 1  # the first collision name not yet tried in this object
 
 
-def _scrubbed_json_tokens(tokens: Iterable[str]) -> Iterator[str]:
+def _composite_events(
+    events: Iterator[tuple[str, str, Any]], scrubber: Callable[[str], str]
+) -> Iterator[tuple[str, str, Any]]:
+    """*events*, with each container equal to a registered JSON credential as one
+    ``masked`` event; at most that credential's size is held while one may match."""
+    span_of = getattr(scrubber, "composite_span", None)
+    match = getattr(scrubber, "scrub_composite", None)
+    if not callable(span_of) or not callable(match) or not (span := span_of()):
+        yield from events
+        return
+    replay: deque[tuple[str, str, Any]] = deque()
+    while (event := replay.popleft() if replay else next(events, None)) is not None:
+        if event[0] != "open":
+            yield event
+            continue
+        held, depth, weight = [event], 1, 1
+        while depth and weight <= span:
+            following = replay.popleft() if replay else next(events, None)
+            if following is None:
+                break
+            role, token, value = following
+            # Kept without its raw text, which can be any length for the same value.
+            held.append((role, token if role in ("open", "close") else "", value))
+            depth += (role == "open") - (role == "close")
+            # No canonical text is shorter than this: a string's is its length quoted.
+            weight += len(value) + 2 if isinstance(value, str) else 1
+        closed = not depth and weight <= span
+        marker = match(_held_value(held)) if closed else None
+        if marker is None:
+            # Not this container: its contents are read again, each one a candidate.
+            yield held[0]
+            replay.extendleft(reversed(held[1:]))
+        else:
+            yield "masked", "", marker
+
+
+def _held_value(held: list[tuple[str, str, Any]]) -> Any:
+    """The container a closed run of events spells, as `json.loads` reads it."""
+    open_containers: list[Any] = []
+    keys: list[str | None] = []
+    closed: Any = None
+    for role, token, value in held:
+        if role == "key":
+            keys[-1] = value
+        elif role == "close":
+            closed = open_containers.pop()
+            keys.pop()
+        elif role in ("open", "value"):
+            node = ({} if token == "{" else []) if role == "open" else value
+            if open_containers and isinstance(open_containers[-1], dict):
+                open_containers[-1][keys[-1]] = node
+            elif open_containers:
+                open_containers[-1].append(node)
+            if role == "open":
+                open_containers.append(node)
+                keys.append(None)
+    return closed
+
+
+def _scrubbed_json_tokens(
+    tokens: Iterable[str], scrubber: Callable[[str], str]
+) -> Iterator[str]:
     """Re-emit JSON tokens under `scrub_structure`'s key context, a scalar at a time.
 
     A token out of JSON grammar raises ``ValueError``; no value is read as a key."""
@@ -2860,8 +3047,11 @@ def _scrubbed_json_tokens(tokens: Iterable[str]) -> Iterator[str]:
             return frame.containing
         return frame.key
 
-    for role, token, value in _json_events(tokens):
-        if role == "open":
+    for role, token, value in _composite_events(_json_events(tokens), scrubber):
+        if role == "masked":
+            # A registered JSON credential matches whole first, as in the parsed path.
+            yield json.dumps(value, ensure_ascii=False)
+        elif role == "open":
             stack.append(_ScrubFrame(token == "{", context()))
             yield token
         elif role == "close":
@@ -2871,7 +3061,7 @@ def _scrubbed_json_tokens(tokens: Iterable[str]) -> Iterator[str]:
             yield f"{role} "
         elif role == "key":
             frame = stack[-1]
-            safe_key = scrub(value)
+            safe_key = scrubber(value)
             # Named in arrival order: the first collider keeps its marker (the parsed
             # path renames all; matching needs a second read), as both mask every key.
             # Only marker-holding keys can collide, so only they are kept, literal
@@ -2884,24 +3074,28 @@ def _scrubbed_json_tokens(tokens: Iterable[str]) -> Iterator[str]:
             frame.key = value
             yield json.dumps(safe_key, ensure_ascii=False)
         else:
-            # Downloads scrub with the shape-only `scrub`, which registers no credential
-            # objects (no `scrub_composite`), so no enclosing container has a composite
-            # to match; the parsed path before streaming used the same scrubber.
-            safe = scrub_structure(value, scrub, containing_key=context())
+            safe = scrub_structure(value, scrubber, containing_key=context())
             yield from json.JSONEncoder(ensure_ascii=False).iterencode(safe)
 
 
-def _scrubbed_json_chunks(document: dict[str, Any]) -> Generator[str, None, None]:
+def _scrubbed_json_chunks(
+    document: dict[str, Any], scrubber: Callable[[str], str]
+) -> Generator[str, None, None]:
     """Scrub complete values before serialization to preserve credential boundaries."""
-    yield from _scrubbed_json_value(document)
+    yield from _scrubbed_json_value(document, scrubber)
 
 
 def _scrubbed_json_value(
-    value: Any, containing_key: str | None = None
+    value: Any, scrubber: Callable[[str], str], containing_key: str | None = None
 ) -> Iterator[str]:
     """Serialize one value at a time with the shared structured-secret policy."""
-    if isinstance(value, dict):
-        safe_keys = scrub_structure(dict.fromkeys(value), scrub)
+    composite = getattr(scrubber, "scrub_composite", None)
+    marker = composite(value) if callable(composite) else None
+    if marker is not None:
+        # A registered JSON credential matches whole first, as in `scrub_structure`.
+        yield json.dumps(marker, ensure_ascii=False)
+    elif isinstance(value, dict):
+        safe_keys = scrub_structure(dict.fromkeys(value), scrubber)
         yield "{"
         for index, ((key, child), safe_key) in enumerate(
             zip(value.items(), safe_keys, strict=True)
@@ -2914,24 +3108,27 @@ def _scrubbed_json_value(
                 if containing_key and is_sensitive_key(containing_key)
                 else key
             )
-            yield from _scrubbed_json_value(child, context)
+            yield from _scrubbed_json_value(child, scrubber, context)
         yield "}"
     elif isinstance(value, list):
         yield "["
         for index, child in enumerate(value):
             if index:
                 yield ", "
-            yield from _scrubbed_json_value(child, containing_key)
+            yield from _scrubbed_json_value(child, scrubber, containing_key)
         yield "]"
     else:
-        safe = scrub_structure(value, scrub, containing_key=containing_key)
+        safe = scrub_structure(value, scrubber, containing_key=containing_key)
         yield from json.JSONEncoder(ensure_ascii=False).iterencode(safe)
 
 
-def _scrubbed_text_chunks(chunks: Iterable[str]) -> Iterator[str]:
+def _scrubbed_text_chunks(
+    chunks: Iterable[str], scrubber: Callable[[str], str]
+) -> Iterator[str]:
     """Scrub *chunks* in this module's windows."""
     return scrubbed_text_chunks(
         chunks,
+        scrubber=scrubber,
         read_bytes=_DOWNLOAD_READ_BYTES,
         flush_chars=_FLUSH_CHARS,
         max_buffer_chars=_MAX_BUFFER_CHARS,

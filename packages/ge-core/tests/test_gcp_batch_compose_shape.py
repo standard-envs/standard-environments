@@ -95,19 +95,12 @@ async def test_the_vm_has_at_least_a_services_cpu_limit(tmp_path, monkeypatch, l
     assert machine_vcpus(request.machine_type) >= wanted
 
 
-def test_the_runner_counts_the_services_task_resources_counts(tmp_path):
-    """Admission's frozen size is the runner's need plus the host's 1 CPU and 2 GiB."""
+def test_the_runner_counts_every_services_limit():
+    """tau-indian-banking: `main`'s 2 CPUs and 6 GiB plus the 8-CPU, 16 GiB sidecar."""
     from ge_core.adapters.gcp_batch_runner import _with_compose
-    from ge_core.task_resources import task_resources
 
-    (tmp_path / "task.toml").write_bytes(TAU)
-    (tmp_path / "environment").mkdir()
-    (tmp_path / COMPOSE).write_bytes(TAU_COMPOSE)
     need = _with_compose(declared_task(TAU), {COMPOSE: TAU_COMPOSE})
-    frozen = task_resources(tmp_path)
     assert (need.compose_cpus, need.compose_memory_mib) == (10, 6144 + 16384)
-    assert frozen.vcpus >= need.compose_cpus + 1
-    assert frozen.memory_mib == need.compose_memory_mib + 2048
 
 
 async def test_a_task_without_a_compose_keeps_its_machine(tmp_path, monkeypatch):
@@ -131,8 +124,8 @@ ROOMY = TAU.replace(b"cpus = 2\nmemory_mb = 6144", b"cpus = 4\nmemory_mb = 12288
 async def test_a_compose_adding_no_cpu_or_memory_keeps_the_machine(
     tmp_path, monkeypatch, toml, compose
 ):
-    """An unlimited sidecar runs unbounded, so it adds nothing (task_resources charges
-    it 2 CPUs and 4 GiB), and a memory limit alone adds no CPUs."""
+    """An unlimited sidecar runs unbounded, so it adds nothing, and a memory limit
+    alone adds no CPUs."""
     h, _ = await _launched(tmp_path, monkeypatch, toml, files={COMPOSE: compose})
     assert [r.machine_type for r in h.batch.requests] == ["e2-standard-4"]
 

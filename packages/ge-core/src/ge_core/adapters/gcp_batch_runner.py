@@ -129,6 +129,7 @@ from ge_core.harbor.compose_networks import resolved_bounded_compose
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR, EvidenceCleanupResult
 from ge_core.harbor.guarded_environment import CONTAINER_CPUS_ENV, CONTAINER_MEMORY_ENV
 from ge_core.harbor.image_sources import EXECUTED_COMPOSE_FILE
+from ge_core.metering.shapes import machine_shape
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import (
     JobSpec,
@@ -2502,23 +2503,7 @@ class GcpBatchRunner:
         agent_config = self._agent_config(
             spec, digests, graded_in_place=graded_in_place
         )
-        images = kwargs.get("images") or {}
-        if not isinstance(images, dict) or not all(
-            isinstance(k, str) and isinstance(v, str) for k, v in images.items()
-        ):
-            raise GcpBatchRefused("sandbox kwargs images must map str -> str")
-        platform_images = await self._platform_images()
-        reserved = {sidecar_local_name(), *platform_images}
-        canonical_reserved = {canonical_image_name(r) for r in reserved}
-        collisions = sorted(
-            k for k in images if canonical_image_name(k) in canonical_reserved
-        )
-        if collisions:
-            raise GcpBatchRefused(
-                "sandbox kwargs images may not override platform image(s): "
-                + ", ".join(collisions)
-            )
-        images = {**platform_images, **images}
+        images = await self._launch_images(kwargs)
         # Refused before anything durable is written, so nothing needs cleaning.
         shape = await self._submit_shape(spec, digests, images, kwargs)
         route = (
@@ -2623,25 +2608,9 @@ class GcpBatchRunner:
             {"action": "regrade", "type": "local", "path": SOURCE_PATH_PLACEHOLDER}
         ]
         config.setdefault("debug", True)
-        images = kwargs.get("images") or {}
-        if not isinstance(images, dict) or not all(
-            isinstance(k, str) and isinstance(v, str) for k, v in images.items()
-        ):
-            raise GcpBatchRefused("sandbox kwargs images must map str -> str")
         # 182: a regrade may not replace the egress sidecar or a platform
         # image, same as a normal submit (Macroscope PR 244 review).
-        platform_images = await self._platform_images()
-        reserved = {sidecar_local_name(), *platform_images}
-        canonical_reserved = {canonical_image_name(r) for r in reserved}
-        collisions = sorted(
-            k for k in images if canonical_image_name(k) in canonical_reserved
-        )
-        if collisions:
-            raise GcpBatchRefused(
-                "sandbox kwargs images may not override platform image(s): "
-                + ", ".join(collisions)
-            )
-        images = {**platform_images, **images}
+        images = await self._launch_images(kwargs)
         # Refused before anything durable is written, so nothing needs cleaning.
         shape = await self._submit_shape(
             spec, digests, images, kwargs, agent_runs=False
@@ -2779,6 +2748,49 @@ class GcpBatchRunner:
         """
         return f"projects/{typed.project}/secrets/{typed.secret_id}/versions/latest"
 
+    async def _launch_images(self, kwargs: Mapping[str, Any]) -> dict[str, str]:
+        """The job's sandbox images over the platform's; a map that is not str -> str,
+        or that replaces the sidecar or a platform image, is refused."""
+        images = kwargs.get("images") or {}
+        if not isinstance(images, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in images.items()
+        ):
+            raise GcpBatchRefused("sandbox kwargs images must map str -> str")
+        platform_images = await self._platform_images()
+        reserved = {sidecar_local_name(), *platform_images}
+        canonical_reserved = {canonical_image_name(r) for r in reserved}
+        collisions = sorted(
+            k for k in images if canonical_image_name(k) in canonical_reserved
+        )
+        if collisions:
+            raise GcpBatchRefused(
+                "sandbox kwargs images may not override platform image(s): "
+                + ", ".join(collisions)
+            )
+        return {**platform_images, **images}
+
+    async def launch_boot_disk(self, spec: JobSpec) -> int | None:
+        """The boot disk `submit` gives *spec*, for a group's quota check; None when
+        its shape is refused here, as `submit` then refuses it with the reason."""
+        kwargs = dict(spec.environment_kwargs)
+        regrade = _foreign_regrade_reference(spec.harbor_job_config) is not None
+        try:
+            shape = await self._submit_shape(
+                spec,
+                self._task_digests(spec.harbor_job_config),
+                await self._launch_images(kwargs),
+                kwargs,
+                agent_runs=not regrade,
+            )
+        except GcpBatchRefused:
+            return None
+        return shape.boot_disk_gb
+
+    async def handle_boot_disk(self, job_id: UUID) -> int | None:
+        """The boot disk *job_id*'s handle launches with; None before it has one."""
+        typed = await self.read_typed_handle(job_id)
+        return None if typed is None else self._boot_disk_of(typed)
+
     async def _submit_shape(
         self,
         spec: JobSpec,
@@ -2809,10 +2821,8 @@ class GcpBatchRunner:
             derived,
             machine_type,
             requested,
-            named=_job_named_machine_type(kwargs),
             gpu=frozenset(gpu_shapes),
             boot_disk_gb=int(kwargs.get("disk_gb") or s.boot_disk_gb),
-            disk_named=bool(kwargs.get("disk_gb")),
         )
         return _SubmitShape(
             machine_type=machine_type,
@@ -2890,6 +2900,8 @@ class GcpBatchRunner:
                 )
         # A run group's shared type, else the configured one, names the family.
         base = _cpu_machine_type(kwargs) or s.machine_type
+        # A CPU type the launch names is also the floor: tasks raise it, never lower it.
+        floor = _cpu_machine_type(kwargs) if _job_named_machine_type(kwargs) else None
         in_place = bool(kwargs.get(GRADED_IN_PLACE))
         at_once = trials_at_once(spec.harbor_job_config, self._n_concurrent_trials)
 
@@ -2901,11 +2913,11 @@ class GcpBatchRunner:
             # declared, so a sidecar cannot turn an unsized `main` into a smaller VM.
             need_cpus, need_mib = max(cpus, compose[0]), max(memory_mib, compose[1])
             # A GPU phase runs on its GPU shape, never on the family sized here.
-            if (
-                phase in gpu_phases
-                or _job_named_machine_type(kwargs)
-                or not (need_cpus or need_mib)
-            ):
+            # Finding shown invalid (headless review, 2026-11-14): a named CPU type
+            # is a resource floor, never an override (#1785); a regrade re-reads the
+            # same digest, and a family that cannot hold it could not run the
+            # task's declared limits either.
+            if phase in gpu_phases or not (need_cpus or need_mib):
                 return base
             sized = sized_for(
                 base,
@@ -2914,13 +2926,25 @@ class GcpBatchRunner:
                 at_once=at_once,
                 declared=bool(cpus and memory_mib),
                 reserve=compose[1] > memory_mib,
+                floor=bool(floor),
             )
             # A family with no sizing row keeps the configured default.
             if sized is None and sizes(base):
+                named = f" (the launch named {floor})" if floor else ""
                 raise GcpBatchRefused(
                     f"the task needs {need_cpus} vCPUs, {need_mib} MiB; "
-                    f"no {base.split('-')[0]} machine type holds that"
+                    f"no {base.split('-')[0]} machine type holds that{named}"
                 )
+            # A named type no family row sizes runs only when it holds the need itself.
+            if floor and sized is None:
+                shape = machine_shape(floor)
+                if shape is None or (
+                    shape.vcpus < need_cpus or shape.memory_mib < need_mib
+                ):
+                    raise GcpBatchRefused(
+                        f"the task needs {need_cpus} vCPUs, {need_mib} MiB; the named "
+                        f"{floor} {'is smaller' if shape else 'has no known size'}"
+                    )
             return sized or base
 
         compose = (declared.compose_cpus, declared.compose_memory_mib)
@@ -2937,9 +2961,7 @@ class GcpBatchRunner:
         # Only the grader drops to what it measured: an agent's run is what scores
         # compare, so it keeps its declared size and limits.
         peak = kwargs.get(GRADER_PEAK)
-        if isinstance(peak, Mapping) and not (
-            in_place or _job_named_machine_type(kwargs)
-        ):
+        if isinstance(peak, Mapping) and not (in_place or floor):
             measured = sized_from_peak(
                 base,
                 declared.grader_cpus,
@@ -2956,7 +2978,8 @@ class GcpBatchRunner:
             ):
                 grader, cpus, memory_mib = measured
                 limits = ContainerLimits(cpus=cpus, memory_mib=memory_mib)
-        machine = agent if agent != base else None
+        # A named type counts as sized too, so fallbacks and group shapes must hold it.
+        machine = agent if agent != base or floor else None
         image_bytes = 0
         # One remote behind several local aliases (`frozen_images`) is stored once.
         # Shared base layers count per image: that only adds disk, and a refusal waits
@@ -2986,17 +3009,19 @@ class GcpBatchRunner:
                 )
                 for phase in BatchPhase
             }
-            # Derived even when `disk_gb` is named, which no job does (0 of 8,168); with
-            # no image bytes the default stays, since declared storage peaks at 30 GiB
-            # (258 run-group tasks) and the 50 GB default holds it (checked 2026-10-29).
+            # A disk the launch names replaces the default as the floor, raised to what
+            # the task needs; with no images and no declared storage nothing is derived.
+            # Finding shown invalid (headless review, 2026-11-14): storage alone, an
+            # image size unread, never shrinks the disk, since `boot_disk_gb` returns at
+            # least its floor (the default or the named disk), the old answer or more.
             disk = (
                 derive_boot_disk_gb(
                     declared,
                     image_bytes,
-                    default=s.boot_disk_gb,
+                    default=int(kwargs.get("disk_gb") or s.boot_disk_gb),
                     cap=s.boot_disk_gb_max,
                 )
-                if image_bytes
+                if image_bytes or declared.storage_mib
                 else None
             )
         except ValueError as exc:
@@ -3866,10 +3891,16 @@ def _from_settled(
 
 def _fit_to(shape: str, derived: str) -> str | None:
     """The smallest type of *shape*'s family holding the *derived* type, up or down;
-    a family with no sizing row keeps *shape* when it has the vCPUs."""
-    if sizes(shape):
-        return sized_like(shape, machine_vcpus(derived), type_memory_mib(derived))
-    return shape if machine_vcpus(shape) >= machine_vcpus(derived) else None
+    a family with no sizing row keeps *shape* only when it holds vCPUs and memory."""
+    # `machine_shape` reads custom and c2 memory; `type_memory_mib` reads it as 0.
+    need = machine_shape(derived)
+    cpus, mib = (need.vcpus, need.memory_mib) if need else (machine_vcpus(derived), 0)
+    # Highcpu types are not sizing steps, so a shape equal to the sized type is kept.
+    if sizes(shape) and shape != derived:
+        return sized_like(shape, cpus, mib)
+    held = machine_shape(shape)
+    holds = held is not None and held.vcpus >= cpus and held.memory_mib >= mib
+    return shape if holds else None
 
 
 class _SizedSiblingObserver:
@@ -3972,8 +4003,8 @@ def _skipped_limit(service: str, field: str) -> None:
 
 
 def _with_compose(task: DeclaredTask, files: Mapping[str, bytes]) -> DeclaredTask:
-    """*task* with its environment Compose's services counted as `task_resources` counts
-    them; an unlimited sidecar adds none, and an unreadable file changes nothing."""
+    """*task* with its environment Compose's limits summed by `compose_demand`; an
+    unlimited sidecar adds none, and an unreadable file changes nothing."""
     if (data := files.get(_ENVIRONMENT_COMPOSE)) is None:
         return task
     try:
@@ -4046,29 +4077,30 @@ def _with_derived(
     machine_type: str,
     requested: bool,
     *,
-    named: bool,
     gpu: frozenset[str],
     boot_disk_gb: int,
-    disk_named: bool,
 ) -> tuple[str, bool, bool, str | None, int]:
     """The handle's machine type, requested and derived flags, the grader's own type
-    and the boot disk; a job-named type, a phase's GPU shape or a named disk wins."""
+    and the boot disk; a phase's GPU shape wins, a named type or disk is a floor."""
     is_derived, grader = False, None
     # A GPU shape keeps its own vCPUs: the run group's one GPU task (T4 or L4)
     # declares 2 CPUs, under every GPU shape's count (checked 2026-10-29).
-    if not named:
-        # Each CPU phase is sized as in a CPU job; all 21 GPU jobs to 2026-11-01
-        # put the GPU on the agent alone, leaving a CPU grader.
-        if derived.machine_type and "agent" not in gpu:
-            machine_type, requested, is_derived = derived.machine_type, True, True
-        if "grader" not in gpu and derived.grader_machine_type not in (
-            None,
-            machine_type,
-        ):
-            grader = derived.grader_machine_type
-    if not disk_named:
-        boot_disk_gb = derived.boot_disk_gb or boot_disk_gb
-    return machine_type, requested, is_derived, grader, boot_disk_gb
+    # Each CPU phase is sized as in a CPU job; all 21 GPU jobs to 2026-11-01
+    # put the GPU on the agent alone, leaving a CPU grader.
+    if derived.machine_type and "agent" not in gpu:
+        machine_type, requested, is_derived = derived.machine_type, True, True
+    if "grader" not in gpu and derived.grader_machine_type not in (
+        None,
+        machine_type,
+    ):
+        grader = derived.grader_machine_type
+    return (
+        machine_type,
+        requested,
+        is_derived,
+        grader,
+        derived.boot_disk_gb or boot_disk_gb,
+    )
 
 
 @dataclass(frozen=True)

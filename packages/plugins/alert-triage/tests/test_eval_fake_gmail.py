@@ -278,10 +278,12 @@ def test_history_asked_for_without_a_label_is_the_inboxes(wired):
         ("/history", "startHistoryId=%C2%B2&historyTypes=messageAdded"),
         ("/history", "startHistoryId=%D9%A3&historyTypes=messageAdded"),
         ("/messages", "labelIds=INBOX&q=after%3A%D9%A3"),
+        ("/history", f"startHistoryId={'9' * 5000}&historyTypes=messageAdded"),
+        ("/messages", f"labelIds=INBOX&q=after%3A{'9' * 5000}"),
     ],
 )
 def test_a_number_not_written_in_ascii_digits_is_a_logged_400(wired, path, query):
-    """Python reads `²` and `٣` as digits; Gmail's ids and epoch seconds are ASCII, so these are malformed."""
+    """`²`, `٣` and a run of digits too long for `int()` are not a history id or epoch seconds."""
     bearer = {"authorization": f"Bearer {TOKEN}"}
     answer = wired.fake.answer(Call("GET", "gmail.googleapis.com", f"{client._ME}{path}", bearer, b"", query))
 

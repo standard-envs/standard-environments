@@ -707,8 +707,9 @@ async def test_a_listing_never_built_builds_during_a_run(session, users):
     assert ANALYSIS in await _parts(session, listing)
 
 
-async def _startup(session, monkeypatch) -> set:
-    """The owners a deployment's start-up step asks a listing pass for."""
+async def _startup(session, monkeypatch, step=None) -> set:
+    """The owners a start-up step asks a listing pass for, by default the control
+    worker's (`ask_unsourced_listings`)."""
     asked: set = set()
     real = public_benchmarks.request_rebuilds
 
@@ -719,7 +720,7 @@ async def _startup(session, monkeypatch) -> set:
         real(target, owners, **kwargs)
 
     monkeypatch.setattr(public_benchmarks, "request_rebuilds", record)
-    await analyze_stats.backfill_board_sections(_sessions(session))
+    await (step or public_benchmarks.ask_unsourced_listings)(_sessions(session))
     return asked
 
 

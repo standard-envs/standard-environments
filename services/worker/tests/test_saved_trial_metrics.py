@@ -24,7 +24,7 @@ def _service(trial_ids):
     factory.return_value.__aenter__.return_value = session
     worker = SimpleNamespace(
         _sessionmaker=factory,
-        _services=SimpleNamespace(storage=object()),
+        _services=SimpleNamespace(storage=object(), secrets=object()),
         _lane_output_storage=object(),
     )
     return worker, session
@@ -39,12 +39,14 @@ async def test_harbor_run_saves_each_finished_trial(monkeypatch):
     monkeypatch.setattr(service, "save_trial_metrics", save)
     monkeypatch.setattr(service, "save_trial_records", record)
     await JobService._save_trial_copies(worker, uuid4())
-    for saver in (save, record):
+    stores = {
+        "storage": worker._services.storage,
+        "lane_output_storage": worker._lane_output_storage,
+    }
+    masked = {**stores, "secrets": worker._services.secrets}
+    for saver, kwargs in ((save, stores), (record, masked)):
         assert [call.args[1] for call in saver.await_args_list] == ids
-        assert saver.await_args_list[0].kwargs == {
-            "storage": worker._services.storage,
-            "lane_output_storage": worker._lane_output_storage,
-        }
+        assert saver.await_args_list[0].kwargs == kwargs
 
 
 async def test_failed_save_is_logged_and_the_next_trial_still_saves(

@@ -222,7 +222,9 @@ connection while it waits. Cloud SQL latency will differ from these local runs.
 
 - `A` comes from `job_provider_phases`: `capacity_acquired_at` to `ended_at`, summed per job and
   divided by every admitted job. Trials per job and the credential mix come from `trials`.
-- `s` and `e` come from `temporal workflow show` on closed `JobWorkflow` runs.
+- `s` and `e` come from `temporal workflow show` on closed `JobWorkflow` runs. Since 2026-11-14 a job's
+  workflow continues as new after each wait, so sum every run of the chain: each run's first event names the
+  run before it (`continuedExecutionRunId`). The 41 and 134 above were measured before that change.
 - `Q` comes from the Cloud Quotas API; `B` and peak use come from the Monitoring metric
   `serviceruntime.googleapis.com/quota/allocation/usage`.
 - `R` comes from `gcloud compute regions describe` for each region in `infra/gcpbatch/poc.auto.tfvars`.

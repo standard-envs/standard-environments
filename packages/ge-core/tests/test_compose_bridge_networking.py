@@ -12,10 +12,11 @@ from test_task_resources import BASE
 from ge_core.harbor.compose_networks import (
     _check_namespace_chains,
     egress_controlled_phases,
+    resolved_bounded_compose,
     validate_compose_networks,
 )
 from ge_core.harbor.source_environment import SourceDockerEnvironment
-from ge_core.task_resources import task_resources
+from ge_core.task_resources import compose_demand
 
 # dealbench-100-suite, sha256:479edc1e...: an empty network plus an internal one.
 DEALBENCH = """services:
@@ -406,11 +407,27 @@ def test_bridge_safe_compose_is_admitted(tmp_path, role, compose):
 @pytest.mark.parametrize(
     "name", ["dealbench", "dolphinbench", "apex_swe", "arc_crm_verifier"]
 )
-def test_bridge_safe_compose_sizes_for_a_vm_lane(tmp_path, name):
-    """VM-lane sizing reads the same files without refusing them."""
-    role, compose = ALLOWED[name]
-    bundle(tmp_path, compose, role)
-    assert task_resources(tmp_path).vcpus >= 4
+def test_bridge_safe_compose_sizes_for_a_vm_lane(name):
+    """VM-lane sizing reads the same files without refusing them; none sets a limit,
+    so the runtime's unlimited sidecars add nothing to the task's own ask."""
+    _role, compose = ALLOWED[name]
+    document = resolved_bounded_compose(compose, name="docker-compose.yaml")
+    cpus, memory = compose_demand(document, 2, 4096, unlimited=(0.0, 0))
+    assert cpus == 2
+    assert memory == 4096
+
+
+def test_a_limited_sidecar_adds_its_own_cpus_and_memory():
+    """PR 1890 review: a tuple comparison passed with the wrong memory; a 10-CPU, 16 GiB
+    sidecar beside a 2-CPU, 4 GiB main needs 12 CPUs and 20 GiB, each counted."""
+    limited = DEALBENCH.replace(
+        "    networks: [dealbench]\n",
+        "    networks: [dealbench]\n    cpus: 10\n    mem_limit: 16g\n",
+    )
+    document = resolved_bounded_compose(limited, name="docker-compose.yaml")
+    cpus, memory = compose_demand(document, 2, 4096, unlimited=(0.0, 0))
+    assert cpus == 12
+    assert memory == 4096 + 16384
 
 
 @pytest.mark.parametrize("name", ["tb4_nextjs_performance", "dealbench"])

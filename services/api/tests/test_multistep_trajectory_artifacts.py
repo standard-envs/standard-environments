@@ -360,7 +360,6 @@ def test_combined_download_scrubs_complete_values_lazily(tmp_path, monkeypatch):
         document = json.loads(path.read_text())
         document["steps"][0]["message"] = "visible " * 500
         path.write_text(json.dumps(document))
-    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
     calls = []
 
     def observe_scrub(text):
@@ -368,7 +367,9 @@ def test_combined_download_scrubs_complete_values_lazily(tmp_path, monkeypatch):
         calls.append(len(text))
         return text
 
-    monkeypatch.setattr(trial_artifacts, "scrub", observe_scrub)
+    resolved = ResolvedTrialArtifacts(
+        uuid4(), tmp_path / "trial", tmp_path, "codex", scrubber=observe_scrub
+    )
     monkeypatch.setattr(trial_artifacts, "_DOWNLOAD_READ_BYTES", 64)
     monkeypatch.setattr(trial_artifacts, "_FLUSH_CHARS", 128)
     monkeypatch.setattr(trial_artifacts, "_MAX_BUFFER_CHARS", 256)
@@ -420,7 +421,7 @@ def test_combined_json_masks_credentials_across_old_chunk_boundaries(
     monkeypatch.setattr(trial_artifacts, "_DOWNLOAD_READ_BYTES", 64)
     monkeypatch.setattr(trial_artifacts, "_FLUSH_CHARS", 128)
     monkeypatch.setattr(trial_artifacts, "_MAX_BUFFER_CHARS", 256)
-    rendered = "".join(trial_artifacts._scrubbed_json_chunks(document))
+    rendered = "".join(trial_artifacts._scrubbed_json_chunks(document, scrub))
     assert secret not in rendered
     assert "opaque credential" not in rendered
     assert json.loads(rendered) == scrub_structure(document, scrub)
@@ -573,7 +574,7 @@ def test_streamed_scrub_refuses_json_out_of_grammar(malformed, monkeypatch):
     tokens = trial_artifacts._JsonTokens([malformed])
     emitted = []
     with pytest.raises(ValueError):
-        for piece in trial_artifacts._scrubbed_json_tokens(tokens):
+        for piece in trial_artifacts._scrubbed_json_tokens(tokens, scrub):
             emitted.append(piece)
     assert "SECRET" not in "".join(emitted)
 
@@ -792,7 +793,7 @@ async def test_trajectory_close_waits_for_inflight_scrubbing(monkeypatch):
     monkeypatch.setattr(trial_artifacts, "_TRAJECTORY_DOWNLOAD_SLOTS", slots)
     entered, release, closing = threading.Event(), threading.Event(), threading.Event()
 
-    def delayed_chunks(document):
+    def delayed_chunks(document, scrubber):
         """Hold a parsed document while simulating in-flight scalar scrubbing."""
         entered.set()
         assert release.wait(timeout=2)
@@ -800,7 +801,7 @@ async def test_trajectory_close_waits_for_inflight_scrubbing(monkeypatch):
 
     monkeypatch.setattr(trial_artifacts, "_scrubbed_json_chunks", delayed_chunks)
     slots.acquire()
-    chunks = trial_artifacts._TrajectoryDownloadChunks({"message": "held"})
+    chunks = trial_artifacts._TrajectoryDownloadChunks({"message": "held"}, scrub)
 
     def close_chunks():
         """Signal that response cleanup has started in another worker."""
@@ -954,7 +955,7 @@ def test_streamed_json_reads_nesting_as_deep_as_json_loads_and_no_deeper():
         """The streamed scrub of an array nested *depth* deep."""
         text = "[" * depth + "]" * depth
         tokens = trial_artifacts._JsonTokens([text])
-        return "".join(trial_artifacts._scrubbed_json_tokens(tokens))
+        return "".join(trial_artifacts._scrubbed_json_tokens(tokens, scrub))
 
     depth = trial_artifacts.MAX_JSON_DEPTH
     assert scrubbed(depth) == "[" * depth + "]" * depth
@@ -994,7 +995,9 @@ def test_whitespace_json_does_not_allow_is_refused_as_json_loads_did(tmp_path, s
         json.loads(body)
     with pytest.raises(ValueError):
         "".join(
-            trial_artifacts._scrubbed_json_tokens(trial_artifacts._JsonTokens([body]))
+            trial_artifacts._scrubbed_json_tokens(
+                trial_artifacts._JsonTokens([body]), scrub
+            )
         )
     trial = tmp_path / "trial"
     (trial / "agent").mkdir(parents=True)
@@ -1012,7 +1015,114 @@ def test_a_wide_object_of_plain_keys_is_streamed_without_holding_its_keys():
     tokens = trial_artifacts._JsonTokens([document])
     tracemalloc.start()
     try:
-        for _ in trial_artifacts._scrubbed_json_tokens(tokens):
+        for _ in trial_artifacts._scrubbed_json_tokens(tokens, scrub):
+            pass
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 3 * 1024 * 1024
+
+
+#: The session file a trial gets from `grok login` (grok 1.0.62), no refresh token.
+SAVED_LOGIN = {
+    "https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828": {
+        "key": "eyJhbGciOiJSUzI1NiJ9.eyJleHAiOjE3OTAwMDAwMDB9.c2lnbmF0dXJlc2lnbmF0dXJl",
+        "auth_mode": "oidc",
+        "create_time": "2026-10-18T23:02:20.040311Z",
+        "user_id": "41fa0659-a97e-433f-b31c-892af80ce3c2",
+        "email": "someone@example.com",
+        "first_name": "Someone",
+        "profile_image_asset_id": "users/41fa0659/profile-picture.webp",
+        "principal_type": "User",
+        "principal_id": "41fa0659-a97e-433f-b31c-892af80ce3c2",
+        "team_id": "dd267197-2536-41a4-8d27-4850fa70c302",
+        "coding_data_retention_opt_out": True,
+        "expires_at": "2026-10-19T05:02:20.040311Z",
+        "oidc_issuer": "https://auth.x.ai",
+        "oidc_client_id": "b1a00492-073a-47ea-816f-4c329264a828",
+    }
+}
+
+
+def test_a_streamed_trajectory_masks_a_saved_json_login_whole():
+    """A saved JSON login standing as an object in a streamed trajectory is one marker,
+    whatever its key order, spacing or depth, as the parsed path makes it."""
+    from ge_api.services import trial_artifacts
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    run, _ = scrubber_for_materials([json.dumps(SAVED_LOGIN, indent=2)])
+    ((scope, entry),) = SAVED_LOGIN.items()
+    reordered = {scope: dict(reversed(entry.items()))}
+    documents = [
+        SAVED_LOGIN,
+        {"steps": [{"observation": {"parsed": reordered}}, {"n": 2}]},
+        {
+            "steps": [
+                {"message": "m" * 5000, "seen": [1, [SAVED_LOGIN], {"a": reordered}]}
+            ]
+        },
+    ]
+    for document in documents:
+        for indent in (None, 2):
+            text = json.dumps(document, indent=indent)
+            chunks = [text[start : start + 64] for start in range(0, len(text), 64)]
+            tokens = trial_artifacts._JsonTokens(chunks)
+            streamed = "".join(trial_artifacts._scrubbed_json_tokens(tokens, run))
+            parsed = "".join(trial_artifacts._scrubbed_json_chunks(document, run))
+            assert json.loads(streamed) == json.loads(parsed)
+            assert "someone@example.com" not in streamed
+            assert "41fa0659" not in streamed and "[redacted:" in streamed
+
+
+def test_a_streamed_trajectory_nested_past_the_stack_still_streams():
+    """With a JSON login saved, a trajectory nested deeper than Python recurses streams
+    as it does with none saved, and a login at the bottom of it is still one marker."""
+    from ge_api.services import trial_artifacts
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    ((scope, entry),) = SAVED_LOGIN.items()
+    # A signed session token as issued runs past a kilobyte, so 600 levels fit its size.
+    login = {scope: {**entry, "key": entry["key"] + "c2lnbmF0dXJl" * 60}}
+    run, _ = scrubber_for_materials([json.dumps(login, indent=2)])
+
+    def streamed(text: str, scrubber) -> str:
+        """*text* through the streamed scrub, in 64-character chunks."""
+        chunks = [text[start : start + 64] for start in range(0, len(text), 64)]
+        tokens = trial_artifacts._JsonTokens(chunks)
+        return "".join(trial_artifacts._scrubbed_json_tokens(tokens, scrubber))
+
+    for depth in (600, 3000):
+        opened, closed = '{"steps":[{"observation":' + "[" * depth, "]" * depth + "}]}"
+        assert streamed(f"{opened}0{closed}", run) == streamed(
+            f"{opened}0{closed}", lambda text: text
+        )
+        masked = streamed(opened + json.dumps(login) + closed, run)
+        assert "someone@example.com" not in masked and "[redacted:" in masked
+
+
+def test_a_streamed_scrub_holds_no_more_than_a_saved_json_login():
+    """With a JSON login saved, a large trajectory still streams in bounded memory: a
+    container is held only while it is no larger than that login."""
+    import tracemalloc
+
+    from ge_api.services import trial_artifacts
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    run, _ = scrubber_for_materials([json.dumps(SAVED_LOGIN, indent=2)])
+
+    def chunks():
+        """A 20 MB trajectory, one step at a time, never whole in the test."""
+        yield '{"steps": ['
+        for index in range(20_000):
+            step = {"step_id": index, "message": "ordinary agent text " * 50}
+            step["calls"] = [{"arguments": {"cmd": ["ls", "-la"], "n": [index]}}]
+            yield ("," if index else "") + json.dumps(step)
+        yield "]}"
+
+    tokens = trial_artifacts._JsonTokens(chunks())
+    tracemalloc.start()
+    try:
+        for _ in trial_artifacts._scrubbed_json_tokens(tokens, run):
             pass
         _, peak = tracemalloc.get_traced_memory()
     finally:
@@ -1038,7 +1148,7 @@ def test_streamed_collision_names_are_found_in_linear_work(monkeypatch):
     rendered = json.loads(
         "".join(
             trial_artifacts._scrubbed_json_tokens(
-                trial_artifacts._JsonTokens([json.dumps(document)])
+                trial_artifacts._JsonTokens([json.dumps(document)]), scrub
             )
         )
     )
@@ -1056,11 +1166,11 @@ def test_streamed_scrub_masks_colliding_credential_keys_like_the_parsed_path():
     streamed = json.loads(
         "".join(
             trial_artifacts._scrubbed_json_tokens(
-                trial_artifacts._JsonTokens([json.dumps(document)])
+                trial_artifacts._JsonTokens([json.dumps(document)]), scrub
             )
         )
     )
-    parsed = json.loads("".join(trial_artifacts._scrubbed_json_chunks(document)))
+    parsed = json.loads("".join(trial_artifacts._scrubbed_json_chunks(document, scrub)))
     for rendered in (streamed, parsed):
         keys = rendered["outer"]
         assert first not in json.dumps(rendered) and second not in json.dumps(rendered)
@@ -1235,3 +1345,21 @@ def test_prepared_step_scopes_reuse_general_reader(tmp_path, scope, count):
     assert len(chunks) == count
     assert total > 0
     assert all(json.loads(chunk["content"])["source"] == "agent" for chunk in chunks)
+
+
+def test_combined_download_masks_a_registered_json_credential_whole():
+    """TM-03: a saved JSON credential held as an object in a parsed trace is masked
+    whole, as `scrub_structure` masks it, so its non-secret leaves go with it."""
+    from ge_api.services import trial_artifacts
+    from ge_core.scrubber import Scrubber
+
+    credential = {"access_token": "Qx7vR2mT9pLw4ZbN8cYh3KdF", "account_id": "acct-77"}
+    document = {"steps": [{"observation": credential}]}
+    scrubber = Scrubber([json.dumps(credential)])
+
+    parsed = json.loads(
+        "".join(trial_artifacts._scrubbed_json_chunks(document, scrubber))
+    )
+
+    assert parsed == scrub_structure(document, scrubber)
+    assert "acct-77" not in json.dumps(parsed)

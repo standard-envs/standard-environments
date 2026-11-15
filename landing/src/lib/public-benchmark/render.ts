@@ -2,8 +2,9 @@
 // documents hold and how the app shows each value.
 // Every value goes in as a text node, so a task name holding markup stays text.
 import { fitFrame, markEdges, watchFrame } from "../data-table.ts";
-import { loadECharts, mountAnalysis, type ChartLoader, type PublicAnalysis } from "./analysis.ts";
+import { loadECharts, loadMoreCharts, mountAnalysis, type ChartLoader, type MoreLoader, type PublicAnalysis } from "./analysis.ts";
 import { button, el, redraw } from "./dom.ts";
+import { costText, wholeTokens, type LeaderboardRow } from "./leaderboard.ts";
 
 const DASH = "—";
 const NOT_RECORDED = "Not recorded";
@@ -32,13 +33,9 @@ const HEADINGS: SortId[][] = [["rank"], ["model", "harness", "reasoning"], ["mea
 const BOARD_ROWS = 5;
 /** Token counts as `454.7M` or `1.477B`, four significant digits at any scale; the exact count goes beside it. */
 const compactTokens = new Intl.NumberFormat("en-US", { notation: "compact", maximumSignificantDigits: 4 });
+/** A token count as the leaderboard prints it, compact. */
+const tokensText = (tokens: number) => compactTokens.format(Math.round(tokens));
 
-export interface LeaderboardRow {
-  rank: number | null; model: string; harness: string; reasoning: string; mean_score: number | null;
-  rounds: number; covered_tasks: number; task_count: number; tokens_per_round: number | null;
-  completion_seconds_per_round: number | null; cost_per_round: number | null; cost_estimated: boolean;
-  pass_at_1: number | null; unfinished: boolean;
-}
 export interface Leaderboard { name: string; task_count: number; rows: LeaderboardRow[]; orders: Record<string, number[]>; }
 export interface PublicTask {
   ordinal: number; org: string; name: string; version: number; title: string; benchmark: string | null;
@@ -100,10 +97,10 @@ export function usageCells(row: LeaderboardRow): { tokens: string; exactTokens: 
   const { tokens_per_round: tokens, completion_seconds_per_round: seconds, cost_per_round: cost } = row;
   if (!row.rounds && !summedUsage(row)) return { tokens: DASH, exactTokens: null, duration: DASH, cost: DASH };
   return {
-    tokens: tokens === null ? NOT_RECORDED : compactTokens.format(Math.round(tokens)),
-    exactTokens: tokens === null ? null : Math.round(tokens).toLocaleString("en-US"),
+    tokens: tokens === null ? NOT_RECORDED : tokensText(tokens),
+    exactTokens: tokens === null ? null : wholeTokens(tokens),
     duration: seconds === null ? NOT_RECORDED : formatDuration(seconds * 1000),
-    cost: cost === null ? NOT_RECORDED : `$${cost.toFixed(cost >= 0.01 ? 2 : 4)}`,
+    cost: cost === null ? NOT_RECORDED : costText(cost),
   };
 }
 
@@ -258,8 +255,13 @@ function boardTable(doc: Document, board: Leaderboard, sort: string | null, onSo
   return table;
 }
 
-/** One task's graded runs, with pass rates ten columns at a time as the app shows them. */
-function runsTable(doc: Document, task: PublicTask, rows: PublicRun[], start: number, onStart: (start: number) => void): HTMLElement {
+/** A runs table's inputs: its *task*, the names other orgs *shared*, its *rows*, and its first pass-rate column *start*,
+ *  which *onStart* moves. */
+interface RunsInput { task: PublicTask; shared: Set<string>; rows: PublicRun[]; start: number; onStart: (start: number) => void }
+
+/** One task's graded runs, named as its cell reads, version too, with pass rates ten columns at a time as the app shows them. */
+function runsTable(doc: Document, { task, shared, rows, start, onStart }: RunsInput): HTMLElement {
+  const label = `${taskLabel(task, shared)} v${task.version}`;
   const ladder = [...new Set(rows.flatMap(row => Object.keys(row.pass_at_k)))].sort((a, b) => Number(a) - Number(b));
   const rateStart = Math.min(start, Math.max(0, Math.floor((ladder.length - 1) / PASS_RATE_COLUMNS) * PASS_RATE_COLUMNS));
   const ks = ladder.slice(rateStart, rateStart + PASS_RATE_COLUMNS);
@@ -274,8 +276,8 @@ function runsTable(doc: Document, task: PublicTask, rows: PublicRun[], start: nu
       ...ks.map(k => rateLabel(row.pass_at_k[k])),
       String(row.trials), row.tokens, row.cost,
     ]))));
-  table.setAttribute("aria-label", `Graded runs of ${task.name}`);
-  const { frame, host } = tableFrame(doc, `Graded runs table of ${task.name}`, table);
+  table.setAttribute("aria-label", `Graded runs of ${label}`);
+  const { frame, host } = tableFrame(doc, `Graded runs table of ${label}`, table);
   frame.dataset.scroll = `runs:${task.ordinal}`;
   host.classList.add("runsFade");
   if (ladder.length <= PASS_RATE_COLUMNS) return host;
@@ -288,10 +290,23 @@ function runsTable(doc: Document, task: PublicTask, rows: PublicRun[], start: nu
   return el(doc, "div", "", el(doc, "div", "passPager", previous, next), host);
 }
 
-/** The task cell: org, name and version, with the title beneath when it differs from the name. */
-function taskCell(doc: Document, task: PublicTask): HTMLTableCellElement {
+/** The names more than one org in *tasks* uses; only those tasks show their org, as the app's Analyze board does. */
+function sharedNames(tasks: PublicTask[]): Set<string> {
+  const orgs = new Map<string, Set<string>>();
+  for (const task of tasks) orgs.set(task.name, (orgs.get(task.name) ?? new Set<string>()).add(task.org));
+  const shared = new Set<string>();
+  for (const [name, owners] of orgs) if (owners.size > 1) shared.add(name);
+  return shared;
+}
+
+/** A task as the page names it: its name, after its org only where another org uses the same name. */
+const taskLabel = (task: PublicTask, shared: Set<string>) => (shared.has(task.name) ? `${task.org}/${task.name}` : task.name);
+
+/** The task cell: name and version, its org before them only on a *shared* name, and the title beneath when it differs. */
+function taskCell(doc: Document, task: PublicTask, shared: Set<string>): HTMLTableCellElement {
+  const org = shared.has(task.name) ? [el(doc, "span", "taskOrg", `${task.org}/`), el(doc, "wbr", "")] : [];
   return el(doc, "td", "taskCell",
-    el(doc, "span", "taskOrg", `${task.org}/`), el(doc, "wbr", ""), el(doc, "span", "taskName", task.name), el(doc, "span", "taskVersion", `v${task.version}`),
+    ...org, el(doc, "span", "taskName", task.name), el(doc, "span", "taskVersion", `v${task.version}`),
     ...(task.title && task.title !== task.name ? [el(doc, "div", "taskTitle", task.title)] : []));
 }
 
@@ -339,11 +354,14 @@ export function mountCards(root: HTMLElement) {
 }
 
 /** Build one benchmark's results inside *root*; `showRuns` is told which `runs` parts it needs, and an empty set drops them.
- *  `loadCharts` loads the chart module; tests pass a stand-in. */
-export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => void, loadCharts: ChartLoader = loadECharts) {
+ *  `loadCharts` loads the chart module and `loadMore` See more's charts; tests pass stand-ins. */
+export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => void, loadCharts: ChartLoader = loadECharts,
+  loadMore: MoreLoader = loadMoreCharts) {
   const doc = root.ownerDocument;
   let leaderboard: Leaderboard | null = null;
   let tasks: ShownTask[] = [];
+  // Names two orgs use, from the last complete read; a partial read during a reconnect only adds to them.
+  let shared = new Set<string>();
   let listed: boolean | null = null;
   let updating = false;
   let stale = false;
@@ -380,7 +398,7 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
   sizes.addEventListener("change", () => { pageSize = Number(sizes.value); page = 0; renderTasks(); });
   const pager = el(doc, "nav", "taskPager", position, sizes, previous, next);
   pager.setAttribute("aria-label", "Benchmark task pages");
-  const analysis = mountAnalysis(doc, loadCharts);
+  const analysis = mountAnalysis(doc, loadCharts, loadMore);
   const results = el(doc, "div", "benchmarkResults", el(doc, "h2", "", "Leaderboard"), boardHost, analysis.section, el(doc, "h2", "", "Tasks"),
     el(doc, "div", "taskToolbar", toggle, pager), taskHost);
   const back = el(doc, "a", "benchmarkBack", "All benchmarks");
@@ -423,13 +441,16 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
     toggle.textContent = showing ? "Hide all graded runs" : "Show all graded runs";
     toggle.hidden = runChunks(visible).size === 0;
     const rows = visible.flatMap((task, offset) => {
-      const row = el(doc, "tr", "", el(doc, "td", "", String(start + offset + 1)), taskCell(doc, task),
+      const row = el(doc, "tr", "", el(doc, "td", "", String(start + offset + 1)), taskCell(doc, task, shared),
         ...[task.benchmark, task.domain, task.capability, task.graded_trials].map(value => el(doc, "td", "", String(value ?? DASH))));
       if (!showing || task.graded_trials === 0) return [row];
       const held = runs.get(task.chunk)?.filter(run => run.ordinal === task.ordinal);
-      const cell = el(doc, "td", "runsCell", held ? runsTable(doc, task, held, passStarts.get(task.ordinal) ?? 0, at => {
-        passStarts.set(task.ordinal, at);
-        renderTasks();
+      const cell = el(doc, "td", "runsCell", held ? runsTable(doc, {
+        task, shared, rows: held, start: passStarts.get(task.ordinal) ?? 0,
+        onStart: /** Keep the pass-rate columns from *at* and redraw. */ at => {
+          passStarts.set(task.ordinal, at);
+          renderTasks();
+        },
       }) : "Loading graded runs…");
       cell.colSpan = 6;
       return [row, el(doc, "tr", "", cell)];
@@ -447,11 +468,12 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
     setParts(parts: StoredPart[], complete: boolean): void {
       const read = readParts(parts);
       ({ leaderboard, updating, stale, tasks } = read);
+      shared = complete ? sharedNames(tasks) : new Set([...shared, ...sharedNames(tasks)]);
       listed = parts.length > 0 ? true : complete ? false : listed;
       renderStatus();
       renderBoard();
       renderTasks();
-      analysis.set(read.analysis);
+      analysis.set(read.analysis, leaderboard?.rows ?? []);
     },
     /** Take one `runs` part. */
     setRuns(chunk: number, rows: PublicRun[]): void {

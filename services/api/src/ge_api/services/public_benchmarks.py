@@ -11,6 +11,7 @@ from typing import Any, NamedTuple, cast
 from uuid import UUID
 
 import sqlalchemy as sa
+from pydantic import JsonValue
 from sqlalchemy.dialects.postgresql import array, insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import InstrumentedAttribute
@@ -136,6 +137,39 @@ class _RunGroup:
 def _digest(value: Any) -> str:
     """The hash `analyze_parts` gives a stored document."""
     return Part("", value).digest
+
+
+def _bare(schema: JsonValue) -> JsonValue:
+    """A JSON schema without the titles and descriptions pydantic copies from names
+    and docstrings, so only a field or type change moves the shape."""
+    if not isinstance(schema, dict):
+        return schema
+    bare: dict[str, JsonValue] = {}
+    for key, value in schema.items():
+        if key in ("title", "description"):
+            continue
+        if key in ("properties", "$defs") and isinstance(value, dict):
+            value = {name: _bare(item) for name, item in value.items()}
+        elif key in ("anyOf", "allOf", "oneOf", "prefixItems") and isinstance(
+            value, list
+        ):
+            value = [_bare(item) for item in value]
+        elif key in ("items", "additionalProperties"):
+            value = _bare(value)
+        bare[key] = value
+    return bare
+
+
+#: The `source_digests` key holding the shape of the `SOURCED` parts a pass built.
+SHAPE = "shape"
+#: The `SOURCED` parts' current shape; a listing under another is asked at each control
+#: worker start until a pass stores this one, which a run's held analysis delays.
+_SHAPE_DIGEST = _digest(
+    [
+        _bare(model.model_json_schema(mode="serialization"))
+        for model in (PublicLeaderboard, PublicAnalysis)
+    ]
+)
 
 
 def _part(kind: str, chunk: int) -> str:
@@ -480,6 +514,9 @@ def _public_row(row: BenchmarkLeaderboardRow) -> PublicLeaderboardRow:
         covered_tasks=row.covered_tasks,
         task_count=row.task_count,
         tokens_per_round=per_round.total_tokens if per_round else None,
+        input_tokens_per_round=per_round.input_tokens if per_round else None,
+        cached_tokens_per_round=per_round.cached_input_tokens if per_round else None,
+        output_tokens_per_round=per_round.output_tokens if per_round else None,
         completion_seconds_per_round=per_round.completion_seconds
         if per_round
         else None,
@@ -738,12 +775,18 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
     # it once; a listing with no part yet builds from the scores so far, then holds.
     # A held part keeps its own `models`, which can differ from the live leaderboard's
     # rows; `means` index those `models`, never leaderboard rows.
-    held = kept not in (None, wanted, absent) and await run_going_on(
-        session, families, counted_trials(STRANGER)
+
+    # A part stored under an older shape lacks the new fields, so it is rebuilt; a held
+    # analysis still waits for the run's end, and the shape is recorded only after it.
+    moved = listing.source_digests.get(SHAPE) != _SHAPE_DIGEST
+    held = (
+        kept not in (None, absent)
+        and (moved or kept != wanted)
+        and await run_going_on(session, families, counted_trials(STRANGER))
     )
     stale = {
-        LEADERBOARD: sources.get(LEADERBOARD) != source,
-        ANALYSIS: kept not in (wanted, absent) and not held,
+        LEADERBOARD: moved or sources.get(LEADERBOARD) != source,
+        ANALYSIS: (moved or kept not in (wanted, absent)) and not held,
     }
     items = await _stranger_items(session, listing) if any(stale.values()) else []
     if stale[LEADERBOARD]:
@@ -773,7 +816,11 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
     written = await _store(
         session, listing.listing_id, documents, set(stored) - named, stored
     )
-    listing.source_digests = _remembered(sources, named)
+    digests = _remembered(sources, named)
+    # `_remembered` keeps source digests only; the shape is set once nothing is held.
+    if not (moved and held):
+        digests[SHAPE] = _SHAPE_DIGEST
+    listing.source_digests = digests
     listing.refreshed_at = datetime.now(UTC)
     await session.flush()
     return written
@@ -797,8 +844,8 @@ async def refresh_listed(
 
 
 async def ask_unsourced_listings(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Ask a pass, marking no board, for each listing missing a `SOURCED` digest, so an
-    existing listing gets a new part on the first deployment that writes it; a count."""
+    """Ask a pass, marking no board, for each listing missing a `SOURCED` digest or on
+    an older `SHAPE`, so a deployment adding a part or field reaches it; a count."""
     # A pass that raises keeps no digest, so its listing is asked again each deployment,
     # as a board whose build fails is; a pass that commits keeps them all (`SOURCED`).
     async with sessions() as session, session.begin():
@@ -806,6 +853,9 @@ async def ask_unsourced_listings(sessions: async_sessionmaker[AsyncSession]) -> 
             await session.scalars(
                 sa.select(PublicBenchmark.benchmark_id).where(
                     ~PublicBenchmark.source_digests.has_all(array(SOURCED))
+                    | PublicBenchmark.source_digests[SHAPE].astext.is_distinct_from(
+                        _SHAPE_DIGEST
+                    )
                 )
             )
         )

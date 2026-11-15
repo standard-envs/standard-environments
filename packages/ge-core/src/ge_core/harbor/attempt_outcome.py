@@ -132,6 +132,26 @@ def grading_exception_reason(kind: str | None) -> str:
     return GRADER_EXCEPTION
 
 
+def _amount(value: object) -> float | None:
+    """*value* as a finite number, else None: a usage count or cost Harbor recorded."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        return float(value) if math.isfinite(value) else None
+    except OverflowError:
+        return None
+
+
+def _recorded_costs(agent_result: Mapping[str, Any]) -> list[object]:
+    """Every cost one agent record holds: its total, and each model's own."""
+    usage = agent_result.get("model_usage")
+    models = usage.values() if isinstance(usage, Mapping) else ()
+    return [
+        agent_result.get("cost_usd"),
+        *(model.get("cost_usd") for model in models if isinstance(model, Mapping)),
+    ]
+
+
 def classify_agent_phase(
     trial_result: Mapping[str, Any],
     *,
@@ -142,7 +162,7 @@ def classify_agent_phase(
     graded_error: bool = False,
 ) -> AttemptFailure | None:
     """Prefer gateway/ATIF calls over usage across the completed execution records.
-    Unknown usage cannot establish an agent failure."""
+    Unknown usage, or a recorded cost, cannot establish an agent failure."""
     info = trial_result.get("exception_info")
     if info and not (
         graded_error
@@ -159,6 +179,7 @@ def classify_agent_phase(
     if not records:  # No agent started, so no usage can name an agent failure.
         return None
     counts: list[Any] = []
+    costs: list[Any] = []
     for record in records:
         if not isinstance(record, Mapping):
             return None
@@ -169,6 +190,7 @@ def classify_agent_phase(
         if execution.get("finished_at") is None:
             return None
         counts.extend(agent_result.get(field) for field in USAGE_FIELDS)
+        costs.extend(_recorded_costs(agent_result))
     if graded_error and gateway_requests_scope == "job" and gateway_requests != 0:
         gateway_requests = None
     if gateway_requests is not None:
@@ -177,10 +199,13 @@ def classify_agent_phase(
         return AttemptFailure("agent", AGENT_NO_MODEL_CALLS, final_message, True)
     if trajectory_model_calls is not None and trajectory_model_calls > 0:
         return None
-    if any(
-        count is None or isinstance(count, bool) or not isinstance(count, (int, float))
-        for count in counts
-    ):
+    # A provider bills only a call it answered, so a recorded cost is a model call:
+    # Claude Code meters a reply it refused as zero tokens (trial f8adda3f).
+    # Review (2026-11-15): a trajectory with no model step never failed an attempt,
+    # and no stored trial has an estimated cost (1 of 10,718 is the refusal above).
+    if any((_amount(cost) or 0) > 0 for cost in costs):
+        return None
+    if any(_amount(count) is None for count in counts):
         return None
     if any(count != 0 for count in counts):
         return None

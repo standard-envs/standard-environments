@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -156,6 +157,49 @@ async def test_prepared_trial_hot_pages_auth_revision_and_purge(
             )
         )
     )
+
+
+async def test_a_display_prepared_under_the_earlier_scrub_rules_is_prepared_again(
+    client, session, users, tmp_path, monkeypatch
+):
+    """A projection stamped with the scrub rules from before exact matching learned a
+    key's encoded forms is withheld, as a record copy of that age is."""
+    task = await _task(session, name="old-scrub", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial.finished_at = datetime.now(UTC)
+    root = Path(trial.trial_uri.removeprefix("file://"))
+    step = {"step_id": 0, "source": "agent", "message": "message 0"}
+    document = {"schema_version": "ATIF-v1.7", "agent": {"name": "a"}, "steps": [step]}
+    (root / "agent/trajectory.json").write_text(json.dumps(document))
+    await session.flush()
+    monkeypatch.setattr(session, "close", AsyncMock())
+    monkeypatch.setattr(
+        trial_display,
+        "credential_scrubber",
+        AsyncMock(return_value=(Scrubber(), "fingerprint")),
+    )
+    await trial_display.save_trial_display(session, trial.trial_id, object())
+    url = f"/trials/{trial.trial_id}/display"
+    assert (await client.get(url, headers=as_user(RUNNER))).json()["state"] == "ready"
+
+    rows = await session.scalars(
+        sa.select(TrialDisplayProjection).where(
+            TrialDisplayProjection.trial_id == trial.trial_id
+        )
+    )
+    for row in rows:
+        row.scrub_version = 1
+    await session.flush()
+    stale = await client.get(url, headers=as_user(RUNNER))
+    assert stale.json()["state"] == "pending" and stale.json()["metadata"] is None
+
+
+def test_the_synced_display_query_reads_the_current_scrub_version():
+    """Zero's trial display query names the same scrub version the API stamps, so the
+    synced read never serves a projection the REST read withholds."""
+    queries = Path(__file__).parents[2] / "zero" / "src" / "queries.ts"
+    wheres = re.findall(r"where\('scrubVersion', (\d+)\)", queries.read_text())
+    assert wheres == [str(trial_display.SCRUB_VERSION)]
 
 
 async def test_trial_display_releases_its_connection_before_waiting_for_a_slot(

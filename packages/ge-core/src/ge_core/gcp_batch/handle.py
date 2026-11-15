@@ -116,7 +116,7 @@ class GcpBatchHandle(BaseModel):
     machine_type: str | None = None
     #: The job named a machine type; otherwise each candidate's own order is tried.
     machine_type_requested: bool = False
-    #: Sized from the task's declared CPUs and memory, so fallbacks resize too.
+    #: Sized from the task or named as its floor, so fallbacks and group shapes fit it.
     machine_type_derived: bool = False
     #: The grader's own type when it differs from `machine_type`, sized like it.
     # Review note (PR 1374): no schema bump, as for `run_seconds` (2026-10-29): only a

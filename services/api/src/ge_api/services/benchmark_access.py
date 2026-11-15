@@ -193,6 +193,22 @@ def lineage_parent(
     )
 
 
+def same_task_step(
+    child: Any, parent: Any, source_trial: Any
+) -> sa.ColumnElement[bool]:
+    """Whether the lineage step from *child* to *parent* stays on *child*'s task, so a
+    share of *parent* reaches *child* whoever reads it."""
+    return sa.or_(
+        child.task_id.is_not_distinct_from(parent.task_id),
+        # Legacy aggregate jobs identify an exact source version by trial.
+        sa.and_(
+            parent.task_id.is_(None),
+            source_trial.job_id == parent.job_id,
+            child.task_id == source_trial.task_id,
+        ),
+    )
+
+
 def _in_shared_run(shared: Any, job_id: Any) -> sa.ColumnElement[bool]:
     """Whether a run in `shared` launched this job or holds it as a replacement."""
     member, execution = aliased(RunGroupJob), aliased(RunGroupAttemptExecution)
@@ -250,18 +266,7 @@ def shared_job(principal: Principal, job_id: Any) -> sa.ColumnElement[bool]:
         .select_from(chain)
         .outerjoin(source_trial, source_trial.trial_id == chain.c.retry_of_trial_id)
         .join(parent, lineage_parent(chain.c, parent, source_trial))
-        .where(
-            sa.or_(
-                chain.c.task_id.is_not_distinct_from(parent.task_id),
-                # Legacy aggregate jobs identify an exact source version by trial.
-                sa.and_(
-                    parent.task_id.is_(None),
-                    source_trial.job_id == parent.job_id,
-                    chain.c.task_id == source_trial.task_id,
-                ),
-                readable_task,
-            )
-        )
+        .where(sa.or_(same_task_step(chain.c, parent, source_trial), readable_task))
     )
     # `start` is a separate row so Postgres can answer one job by its key, or many
     # jobs from one set built from the few jobs that name a parent.

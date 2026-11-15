@@ -9,7 +9,7 @@
 - `src/graph/alert_triage/triage_run.py:93` (builds the client with the real host and no override)
 - `src/graph/skills/gcp-alert/SKILL.md:8-17` (tells the agent when to call each tool)
 
-The bearer token is minted before the run in `src/step/reader_token.py:21-27` and handed to triage in a run file. The fake only needs to accept any bearer value.
+The bearer token is minted before the run in `src/step/reader_token.py:21-27` and handed to triage in a run file. The fake takes a token the world's check accepts (see "What the fake answers").
 
 ## Calls the plugin makes
 
@@ -33,6 +33,16 @@ Evidence file: `gcp_alerts` merges every alert it lists into `evidence/gcp-alert
 - Time series for the alert's `metric.type` over the alert window, with typed values: BOOL for uptime checks (include `false` samples for an outage), INT64 as strings, DOUBLE for ratios. Each point needs `interval.endTime`.
 - Paging is optional. If used, `nextPageToken` on every page but the last.
 
+## What the fake answers
+`generator/world/fake_monitoring.py` holds one project's alerts and time series as Monitoring's own JSON and changes nothing.
+- Answered: GET `/v3/projects/{project}/alerts` and GET `/v3/projects/{project}/timeSeries`, each in one page with no `nextPageToken`.
+- A token is checked by a function the world passes in (the sign-in fake's `allows` with `monitoring.read`). Without one the call is 401. Another project is 403; a write, another path or another host is a logged 404.
+- Alerts: no `filter` lists every alert; `open_time >= "<whole seconds>Z"` lists those opened at or after it. Any other filter, a fractional second or an impossible date included, is the 400 the real API gave on 2026-11-05. Alerts go out newest first with `totalSize`; a window with none is `{}`, as recorded.
+- Time series: the filter is terms joined by `AND` or a space, each `metric.type`, `resource.type`, `metric.labels.<key>` or `resource.labels.<key>` (`label` is read as `labels`), then `=`, then a quoted value. It must hold exactly one `metric.type =`. Anything else (`!=`, which Monitoring's filter grammar gives a selector only in a group definition, `:`, `OR`, `and` in small letters, a function such as `starts_with`) is 400.
+- The interval needs an `interval.endTime` with a zone; both times are RFC 3339 and nothing looser. A series keeps its points with `start < endTime <= end` and is left out when none remain; with no `interval.startTime` the interval is the one moment `endTime`, and only a point ending then is kept; a start sent equal to the end is an empty window. No answer carries the recorded top-level `unit`, which the plugin does not read.
+- The log names each request's filter, window and how many entries it returned, and never a token.
+- Not recorded, so the fake's own reading: the 401, 403 and 404 bodies, the order of alerts, every 400 for a time series request, and which filters the real API takes beyond these.
+
 ## What a verifier can read back
 - The alerts list request carries a cutoff at or before the email alert's `openTime`. This is the SKILL.md step 1 fact, "looked up the alert named in the email".
 - A `timeSeries` request whose filter names the alert's metric type and resource labels, with a window that starts before the alert opened (SKILL.md:15-17).
@@ -52,7 +62,7 @@ All under `tests/data/monitoring/`.
 - `alert-policies.json`: an `alertPolicies` list (9 policies). No plugin code calls that endpoint, so no call here answers with it.
 
 ## Not known yet
-- The `filter` strings the agent sends to `timeSeries`. SKILL.md says "the alert's metric type and resource labels"; the tests use `metric.type = "..."`. How much of the filter language the fake must parse is not settled.
+- The `filter` strings the agent sends to `timeSeries`. SKILL.md says "the alert's metric type and resource labels"; the tests use `metric.type = "..."`. The fake reads the terms listed under "What the fake answers"; an agent that writes another form gets a 400 it may not get from Google.
 - How the fake gets requests. `triage_run.py:93` passes no `base_url`, and no environment variable overrides it, so the fake must be reached by the real hostname. The code comment "points at a fake in evals" (client.py:99) names no mechanism. `layout.py:3-4` passes `SSL_CERT_FILE` to child processes, which suggests a world CA, but that is an inference.
 - Whether `alerts` returns newest first or oldest first on the real API. The code does not depend on order, but `proof.py` compares `opened` times.
 - Real behavior for an unknown project or a revoked token (no recorded body).

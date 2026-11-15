@@ -114,6 +114,49 @@ def test_unknown_usage_proves_nothing() -> None:
     )
 
 
+def test_a_count_too_large_for_a_float_proves_nothing() -> None:
+    """A counter no float can hold is unknown usage, never a crash."""
+    assert classify_agent_phase(_result(n_output_tokens=10**1000)) is None
+
+
+def test_a_recorded_cost_is_a_model_call_whatever_the_counters_say() -> None:
+    """Claude Code billed a refused reply and counted no tokens (trial f8adda3f); the
+    cost is the agent's total or one model's, and an empty trajectory adds nothing."""
+    assert classify_agent_phase(_result(cost_usd=0.039318)) is None
+    per_model = _result(model_usage={"claude-sonnet-5-5": {"cost_usd": 0.02}})
+    assert classify_agent_phase(per_model) is None
+    billed = _result(cost_usd=0.039318)
+    assert classify_agent_phase(billed, trajectory_model_calls=0) is None
+    failure = classify_agent_phase(billed, gateway_requests=0)
+    assert failure is not None and failure.code == AGENT_NO_MODEL_CALLS
+
+
+@pytest.mark.parametrize(
+    "cost",
+    [None, 0, 0.0, -0.01, True, "0.04", float("inf"), float("nan"), 10**1000],
+)
+def test_only_a_positive_finite_cost_is_a_model_call(cost: object) -> None:
+    """Nothing billed, or a cost that is no amount, leaves zero counters a failure."""
+    for result in (
+        _result(cost_usd=cost),
+        _result(model_usage={"<synthetic>": {"cost_usd": cost}}),
+    ):
+        failure = classify_agent_phase(result)
+        assert failure is not None and failure.code == AGENT_NO_MODEL_CALLS
+
+
+def test_a_cost_on_one_step_of_a_refused_trial_is_a_model_call() -> None:
+    """A multi-step trial's refusal reads every step's record, so one billed step
+    is a model call for the attempt."""
+    refused = {"exception_type": "AgentSafetyRefusalError"}
+    steps = [_result(), _result(cost_usd=0.01)]
+    trial = {"exception_info": refused, "step_results": steps}
+    assert classify_agent_phase(trial, graded_error=True) is None
+    unbilled = {"exception_info": refused, "step_results": [_result(), _result()]}
+    failure = classify_agent_phase(unbilled, graded_error=True)
+    assert failure is not None and failure.code == AGENT_NO_MODEL_CALLS
+
+
 def test_an_unfinished_phase_or_a_harbor_exception_is_left_to_its_own_path() -> None:
     running = _result()
     running["agent_execution"] = {

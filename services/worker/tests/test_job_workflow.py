@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -149,7 +150,8 @@ class FakeRow:
         self.calls.append("finish")
         self.finish_timeout = activity.info().start_to_close_timeout
 
-    def all(self) -> list[object]:
+    def all(self) -> list[Callable[..., Any]]:
+        """The fakes a test worker registers in place of the real `job_*` activities."""
         return [
             self.bind,
             self.state,
@@ -177,8 +179,30 @@ async def _due_waker(env: WorkflowEnvironment, handle: Any, row: FakeRow) -> Non
         await handle.signal("wake")
 
 
-async def _run(row: FakeRow, request: JobInput | None = None) -> tuple[str, str]:
-    """The workflow's result and its history as JSON."""
+async def _chain(client: Any, workflow_id: str) -> list[str]:
+    """Each run's history as JSON, oldest first, following continue-as-new back."""
+    histories: list[str] = []
+    run_id: str | None = None
+    while True:
+        history = await client.get_workflow_handle(
+            workflow_id, run_id=run_id
+        ).fetch_history()
+        histories.insert(0, history.to_json())
+        started = history.events[0].workflow_execution_started_event_attributes
+        if not started.continued_execution_run_id:
+            return histories
+        run_id = started.continued_execution_run_id
+
+
+def _events(histories: list[str]) -> list[dict[str, Any]]:
+    """Every event of every run in *histories*, in order."""
+    import json
+
+    return [event for text in histories for event in json.loads(text)["events"]]
+
+
+async def _run(row: FakeRow, request: JobInput | None = None) -> tuple[str, list[str]]:
+    """The workflow's result and each of its runs' histories as JSON, oldest first."""
     async with await WorkflowEnvironment.start_time_skipping() as env:
         queue = f"jobs-test-{uuid4()}"
         async with Worker(
@@ -199,8 +223,7 @@ async def _run(row: FakeRow, request: JobInput | None = None) -> tuple[str, str]
                     result = await asyncio.wait_for(handle.result(), timeout=60)
             finally:
                 waker.cancel()
-            history = await handle.fetch_history()
-            return result, history.to_json()
+            return result, await _chain(env.client, handle.id)
 
 
 async def test_a_pending_row_is_admitted_launched_polled_and_terminalized() -> None:
@@ -210,6 +233,7 @@ async def test_a_pending_row_is_admitted_launched_polled_and_terminalized() -> N
     assert row.calls == [
         "bind",
         "mark_waiting",
+        "bind",
         "launch",
         "poll_once",
         "terminalize",
@@ -234,7 +258,7 @@ async def test_a_reservation_this_run_did_not_admit_is_recovered_not_relaunched(
     await _run(row)
     assert row.calls[:3] == ["bind", "recover_launch", "mark_waiting"]
     assert row.calls.count("launch") == 1
-    assert row.calls[3] == "launch"
+    assert row.calls[3:5] == ["bind", "launch"]
 
 
 async def test_an_admission_carried_through_continue_as_new_still_launches() -> None:
@@ -263,7 +287,14 @@ async def test_a_failed_launch_goes_through_recovery_and_is_never_retried_blind(
     result, _ = await _run(row)
     assert result == "done"
     # The failed launch left the row in LAUNCH: a retry due time, then recovery.
-    assert calls_before_second_admit == ["bind", "mark_waiting", "launch", "look_later"]
+    assert calls_before_second_admit == [
+        "bind",
+        "mark_waiting",
+        "bind",
+        "launch",
+        "look_later",
+        "bind",
+    ]
     assert row.calls.count("launch") == 2
 
 
@@ -292,11 +323,11 @@ async def test_a_backoff_row_arms_not_before_then_waits_for_capacity() -> None:
         return JobState(row.phase, row.not_before)
 
     row.state = state  # type: ignore[method-assign]
-    result, history = await _run(row)
+    result, histories = await _run(row)
     assert result == "done"
-    assert row.calls[:3] == ["bind", "look_later", "mark_waiting"]
+    assert row.calls[:4] == ["bind", "look_later", "bind", "mark_waiting"]
     assert row.dues[0] == row.not_before
-    assert "timerStartedEventAttributes" not in history
+    assert not any("timerStartedEventAttributes" in text for text in histories)
 
 
 async def test_a_step_that_leaves_the_row_unchanged_is_retried_after_a_pause() -> None:
@@ -308,8 +339,10 @@ async def test_a_step_that_leaves_the_row_unchanged_is_retried_after_a_pause() -
         "bind",
         "terminalize",
         "look_later",
+        "bind",
         "terminalize",
         "look_later",
+        "bind",
         "terminalize",
         "finish",
     ]
@@ -411,7 +444,7 @@ async def test_another_writers_wake_rearms_a_wait_rows_backoff() -> None:
                 assert await handle.result() == "done"
             finally:
                 waker.cancel()
-    assert row.calls[:3] == ["bind", "look_later", "look_later"]
+    assert row.calls[:4] == ["bind", "look_later", "bind", "look_later"]
     assert row.dues[0] == row.dues[1] == row.not_before
     assert timedelta(seconds=90) <= acted[0] - started[0] < timedelta(seconds=92)
 
@@ -431,9 +464,10 @@ async def test_a_launch_left_unchanged_arms_its_retry_then_recovers() -> None:
     row.recover_launch = recover_then_succeed  # type: ignore[method-assign]
     await _run(row, JobInput(job_id=str(uuid4()), retry_seconds=30))
     retry = row.calls.index("look_later")
-    assert row.calls[retry - 1 : retry + 2] == [
+    assert row.calls[retry - 1 : retry + 3] == [
         "launch",
         "look_later",
+        "bind",
         "recover_launch",
     ]
 
@@ -557,9 +591,9 @@ async def test_a_launch_failure_carrying_a_credential_never_reaches_history() ->
         await original(step)
 
     row.recover_launch = recover_then_succeed  # type: ignore[method-assign]
-    _, history = await _run(row)
-    assert "provider said: bad key" in history
-    assert CANARY not in history
+    _, histories = await _run(row)
+    assert any("provider said: bad key" in text for text in histories)
+    assert not any(CANARY in text for text in histories)
 
 
 async def test_the_boundary_scrubs_the_message_and_drops_the_cause() -> None:
@@ -875,13 +909,11 @@ async def test_every_step_uses_the_heartbeat_its_input_names() -> None:
     """The live proof's launch waited 2 minutes, not the configured 20 seconds,
     before a dead worker's step moved: the input's heartbeat was never read."""
     row = FakeRow(Phase.ADMIT)
-    _, history = await _run(row, JobInput(job_id=str(uuid4()), heartbeat_seconds=7))
-
-    import json
+    _, histories = await _run(row, JobInput(job_id=str(uuid4()), heartbeat_seconds=7))
 
     timeouts = {
         event["activityTaskScheduledEventAttributes"]["heartbeatTimeout"]
-        for event in json.loads(history)["events"]
+        for event in _events(histories)
         if "activityTaskScheduledEventAttributes" in event
     }
     assert timeouts == {"7s"}
@@ -992,8 +1024,6 @@ def test_a_new_job_activity_is_served_on_the_job_queue_by_its_name() -> None:
 async def test_preparation_waits_arm_a_due_time_and_release_activity_slots():
     """Repeated preparation looks leave no sleeping activity and no timer in history:
     the next look is the row's due time."""
-    import json
-
     from temporalio.client import WorkflowHistory
     from temporalio.worker import Replayer
 
@@ -1012,10 +1042,10 @@ async def test_preparation_waits_arm_a_due_time_and_release_activity_slots():
         return False
 
     row.prepare_wait = prepare_wait  # type: ignore[method-assign]
-    result, text = await _run(row)
+    result, histories = await _run(row)
     assert result == "done"
     assert len(looks) == 2
-    events = json.loads(text)["events"]
+    events = _events(histories)
     names = [
         event["activityTaskScheduledEventAttributes"]["activityType"]["name"]
         for event in events
@@ -1025,9 +1055,10 @@ async def test_preparation_waits_arm_a_due_time_and_release_activity_slots():
     assert "job_prepare" not in names
     assert "job_prepare_once" not in names
     assert not any("timerStartedEventAttributes" in event for event in events)
-    await Replayer(workflows=[JobWorkflow]).replay_workflow(
-        WorkflowHistory.from_json("prepared", text)
-    )
+    for text in histories:
+        await Replayer(workflows=[JobWorkflow]).replay_workflow(
+            WorkflowHistory.from_json("prepared", text)
+        )
 
 
 def test_the_long_step_timeout_outlasts_batchs_longest_job():

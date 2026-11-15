@@ -24,6 +24,9 @@ class PublicLeaderboardRow(_Closed):
     covered_tasks: int
     task_count: int
     tokens_per_round: float | None
+    input_tokens_per_round: float | None
+    cached_tokens_per_round: float | None
+    output_tokens_per_round: float | None
     completion_seconds_per_round: float | None
     cost_per_round: float | None
     cost_estimated: bool

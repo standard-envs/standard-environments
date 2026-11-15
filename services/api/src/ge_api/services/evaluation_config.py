@@ -43,6 +43,7 @@ from ge_core.models.credential import (
 )
 from ge_core.models.job_env import (
     JOB_ENV_SELECTOR_NAMES,
+    api_judge_model_fill,
     effort_selector,
     judge_provider_for_selector,
     safe_job_env_selectors,
@@ -1182,31 +1183,44 @@ def _skill_overlay(skills: object) -> str | None:
 
 
 def _recorded_judge_env(config: Mapping[str, Any]) -> dict[str, str]:
-    """The judge selectors a trial's grader env carries, empty ones (unset) left out."""
+    """The judge selectors a trial's grader env carries; empty ones (unset) and the
+    model the runner filled for an API judge are left out, as no job named them."""
     verifier = config.get("verifier")
     env = verifier.get("env") if isinstance(verifier, Mapping) else None
     if not isinstance(env, Mapping):
         return {}
-    return {
+    recorded = {
         name: value
         for name, value in env.items()
         if name in JUDGE_ENV_NAMES and isinstance(value, str) and value
     }
+    fill = api_judge_model_fill(recorded.get("REWARDKIT_JUDGE"), None)
+    if fill is not None and recorded.get("REWARDKIT_MODEL") == fill:
+        del recorded["REWARDKIT_MODEL"]
+    return recorded
 
 
 def _grader_judge_env(
     config: Mapping[str, Any], judge_env: Mapping[str, str]
 ) -> dict[str, str]:
-    """Grader env judge selectors that agree with the judge identity, or are unset in
-    both: an empty one beside a job row naming a value means the grader lacked it."""
+    """Grader env judge selectors that agree with the judge identity, are unset in both,
+    or are the model the runner fills for an API judge whose job named none."""
     verifier = config.get("verifier")
     env = verifier.get("env") if isinstance(verifier, Mapping) else None
     if not isinstance(env, Mapping):
         return {}
+    fill = api_judge_model_fill(
+        judge_env.get("REWARDKIT_JUDGE"), judge_env.get("REWARDKIT_MODEL")
+    )
+    # An empty selector beside a job row naming a value means the grader lacked it.
     return {
         name: value
         for name, value in env.items()
-        if name in JUDGE_ENV_NAMES and judge_env.get(name, "") == value
+        if name in JUDGE_ENV_NAMES
+        and (
+            judge_env.get(name, "") == value
+            or (name == "REWARDKIT_MODEL" and fill is not None and value == fill)
+        )
     }
 
 

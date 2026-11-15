@@ -60,7 +60,7 @@
 /* Disabled reads as unfilled, in `muted` text: `mark-muted` is under 4.5:1 for text. */
 .pageButton:disabled { background: transparent; color: var(--muted); cursor: default; }
 .pageButton:focus-visible, .taskPager select:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
-/* The owner never breaks inside itself; the <wbr> after its slash is where a long task name leaves it. */
+/* An org shows only on a name two orgs share; it never breaks inside itself, and the <wbr> after its slash is where a long task name leaves it. */
 .taskOrg { white-space: nowrap; color: var(--muted); font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
 .taskName { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; font-weight: 600; overflow-wrap: anywhere; }
 .taskVersion { margin-left: 8px; color: var(--muted); font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 11px; }
@@ -83,7 +83,8 @@
 /* Analysis: one tile between the leaderboard and the tasks: every pair's chip, then the domain ring beside the picked
    pair's bars, stacked as chips, ring, bars on a row too narrow for both. */
 .analysisSection[hidden] { display: none; }
-.analysisTile { min-width: 0; margin-top: 12px; padding: 18px 20px 20px; border: 1px solid var(--rule); border-radius: 10px; background: var(--raised); }
+.analysisTile, .moreTile { min-width: 0; padding: 18px 20px 20px; border: 1px solid var(--rule); border-radius: 10px; background: var(--raised); }
+.analysisTile { margin-top: 12px; }
 /* `analysisLayout` sets the columns: the bars frame against the right edge as wide as its bars need, the ring centred in
    the space left of it, its top offset so it is centred against a taller bars column; stacked, it sits above the bars. */
 .analysisRow { display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 20px; align-items: start; margin-top: 20px; }
@@ -120,4 +121,21 @@
 .analysisSection .tipTitle { font-weight: 650; }
 .analysisSection .tipText { margin: 2px 0 6px; color: var(--muted); font-size: 12.5px; line-height: 1.4; }
 .analysisSection .tipFigures { font-variant-numeric: tabular-nums; font-weight: 600; }
-@media (max-width: 600px) { .analysisTile { padding: 14px 12px 16px; } }
+/* See more: one button under the tile opening Per round, then Score against cost, as tiles of the same look beneath it. */
+.moreButton { margin-top: 12px; }
+.analysisMore { display: grid; gap: 12px; margin-top: 12px; }
+.analysisMore[hidden] { display: none; }
+.moreTile h3 { margin-bottom: 12px; font-size: 16px; font-weight: 650; letter-spacing: -.01em; }
+.moreTile .barColumn { margin-top: 16px; }
+/* Bars at their widest slot sit centred in a wider tile; wider than their frame, they scroll from its left. */
+.moreTile .barChart { margin-inline: auto; }
+.scatterChart { width: 100%; }
+/* Rows run cheapest first across as many columns as the tile has room for, one column on a phone. */
+.pointLegend { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 232px), 1fr)); gap: 12px 24px; margin: 12px 0 0; padding: 0; list-style: none; font-size: 13px; }
+.pointLegend[hidden] { display: none; }
+.pointLegend li { display: grid; grid-template-columns: 10px minmax(0, 1fr); column-gap: 10px; align-items: start; }
+.pointSwatch { width: 10px; height: 10px; margin-top: 4px; border-radius: 50%; }
+.pointName { color: var(--fg); font-weight: 600; overflow-wrap: anywhere; }
+.pointName span { display: block; color: var(--muted); font-size: 11.5px; font-weight: 400; }
+.pointFigures { grid-column: 2; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+@media (max-width: 600px) { .analysisTile, .moreTile { padding: 14px 12px 16px; } }

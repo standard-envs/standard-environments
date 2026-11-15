@@ -344,6 +344,7 @@ async def _stage_trial(
         storage=reads.artifact_storage,
         original_storage=reads.original_storage,
         lane_output_storage=reads.lane_outputs,
+        secrets=None,
     )
     if resolved is None:
         return []

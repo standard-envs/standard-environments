@@ -491,6 +491,15 @@ since 2026-11-01 one running a single trial that needs less gets a smaller one
 measured peak (`grader_peak`, from `ge_worker.metering.measured_grader_peak`) for
 the runner to size the grader from.
 
+The `SSD_TOTAL_GB` part of that fit counts each VM at the disk its launch gets
+(2026-11-14, #1890). The seeding sibling asks the runner's
+`launch_boot_disk(spec)` for the disk `submit` derives from the task's images and
+declared storage. When the runner has no such method or refuses the shape, the seed
+counts the job's own `disk_gb`, else the 50 GB default. The observer's
+re-pick reads the deciding job's stored handle through `handle_boot_disk`. Both
+count every sibling at that one job's disk; siblings whose launches derive bigger
+disks are not counted at their own size (#1898).
+
 Candidates are ranked by that live `available_vm_count`, descending, with
 declared order only as the tie-break (ticket 183, reversing 164's KD1 "eligibility
 is a filter, never a ranking"): a region offering a full fit always outranks one
@@ -1408,7 +1417,14 @@ uses (8 at a time); each rewrite's commit projects its own lineage. It also runs
 redoing those a regrade or a new `RECORD_VERSION` or `SCRUB_VERSION` moved past (`stored_only`;
 a trial never copied waits for `trial-records-backfill`), 2 at a time (`COPY_CONCURRENCY`).
 A deploy that bumps either version re-copies every recorded trial on the next start, and
-readers use the files until each copy is done.
+readers use the files until each copy is done. It also runs one `ask_unsourced_listings`
+pass per start, asking a pass of each public listing missing a part's digest or stored
+under an older shape (`okf/datasets/custom-benchmarks.md`); it runs here rather than in the
+score queue's `project_queued`, since a release stops the old control worker before
+starting the new one, so the asked pass runs on the release that asked it. It logs
+`asked unsourced listing passes listings=N`, or `unsourced listing ask failed type=…;
+retrying in Ns` and serves on, asking again after 5, 10, 20, then every 30 seconds until an
+ask succeeds or the worker stops.
 The migration widens the `trials` UPDATE trigger to watch `agent_name` and
 `artifacts_digest`, and the `job_submissions` one to watch `output_dir`, since tool
 classes and a trace's revision read them. Every `trials` trigger also queues each family
@@ -1492,3 +1508,5 @@ That is complementary, not the cause: on a 31-event `JobWorkflow` run a cold rep
 This note does not say the alert's lines are gone: the effect on production is judged from the alert and worker logs after the change ships, not from the tests.
 `services/worker/tests/test_workflow_sandbox.py` checks every worker scope that runs workflows gets the runner (the finish worker runs none, by design), that a run costs under a third of a full re-import, and that a run holds no copy of `pydantic_settings`, `dotenv` or `ge_worker.settings` that differs from the process's; `services/orchestrator/tests/test_runner_worker_roles.py` checks both orchestrator entrypoints.
 A library or settings module a workflow's package imports at module level, such as `ge_worker/__init__.py`'s chain, is added to that list.
+
+The `TMPRL1101` lines of 2026-11-07 to 2026-11-14 came from replays rather than imports: 414 in 7 days, every workflow type, and 412 of them with no workflow frame on the stack, meaning the run was not executing when its 2 s ran out. The worker process sat near one full core in those minutes. Each release restarts the worker and empties its workflow cache (189 starts in those 7 days), and the waiting jobs are woken within minutes of a start, so every queued `JobWorkflow` replayed its whole history at once on one interpreter: on a laptop, a cold replay of that 1,053-event production history took 0.26 s, and 50 of them took 10.5 s. Workflow tasks then outlived their 10 s timeout and were redone. `JobWorkflow` now continues as new when a wait ends ([temporal-orchestration](../architectures/temporal-orchestration.md)), so a replay covers one wait. `test_job_workflow_continue_as_new.py` checks that after 40 wakes no run in the chain is longer than after one, that a run open at deploy continues at its next wake, and replays `tests/data/job_workflow_continue_after_wait_history.json`, recorded across that upgrade.
