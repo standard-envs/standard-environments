@@ -199,3 +199,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: this commit adds a two-line comment above the scatter grid in analysis-more.ts saying why containLabel stays; no behaviour changes. Searched main-vm.md for containLabel, grid bounds and analysis-more: no match. Rest not read."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat/landing-analysis-see-more"
+  at: "2026-11-15T09:51:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: this commit adds five tests to public-analysis-more.test.mjs (canvas-measured bar labels, reduced motion, the Per round frame's focus stop, palette wrap at seventeen groups, a part lost during See more's load); no production code changes. Searched main-vm.md for matchMedia, reduced motion, tabindex, unhandledRejection and analysis-more: no match. Rest not read."

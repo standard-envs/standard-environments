@@ -208,6 +208,56 @@ test("each bar prints as many of three figures as fit its slot, so at a phone's 
   assert.deepEqual(printed(costs), ["$0.0000123", "$0.427", "$1.23M"], "with the tile's full width, each keeps three figures");
 });
 
+test("where the page has a canvas, a bar's printed value is measured with it rather than estimated", /** Fails if the measured branch is skipped, so a value the canvas fits is shortened by the estimate. */ async () => {
+  const mine = watches.length;
+  const drawn = page();
+  const make = drawn.document.createElement.bind(drawn.document);
+  // A canvas that measures every character 4px wide, under the 7.2px estimate, so "$0.427" (24px) fits a 40px slot.
+  const pen = { font: "", measureText: /** *text* at 4px a character. */ text => ({ width: text.length * 4 }) };
+  drawn.document.createElement = /** *tag*, a canvas carrying the measuring pen. */ tag => (tag === "canvas" ? Object.assign(make(tag), { getContext: /** The pen. */ () => pen }) : make(tag));
+  drawn.view.setParts(listing(/** The first cost, then plain ones. */ index => ({ cost_per_round: index === 0 ? 0.4271 : 2 + index })), true);
+  await settle();
+  moreButton(drawn.root).click();
+  await settle();
+  await settle();
+  for (const box of [section(drawn.root).querySelector(".analysisMore"), tile(drawn.root, "Per round").querySelector(".barColumn")]) Object.defineProperty(box, "clientWidth", { value: 316, configurable: true });
+  resizeAll(mine);
+  const label = perRound(drawn.root, drawn.charts).last.series[0].label;
+  assert.equal(label.formatter({ value: 0.4271 }), "$0.427", "the measured three figures fit, where the estimate would print $0.43");
+  assert.match(pen.font, /^600 12px /, "measured in the value's own font");
+});
+
+test("a reader who asks for reduced motion gets See more's charts unanimated", /** Fails if See more animates its charts for a reader who asked for reduced motion. */ async () => {
+  const drawn = page();
+  drawn.window.matchMedia = /** Reduced motion asked for. */ query => ({ matches: query === "(prefers-reduced-motion: reduce)" });
+  drawn.view.setParts(listing(), true);
+  await settle();
+  moreButton(drawn.root).click();
+  await settle();
+  await settle();
+  assert.equal(perRound(drawn.root, drawn.charts).last.animation, false);
+  assert.equal(scatter(drawn.root, drawn.charts).last.animation, false);
+});
+
+test("Per round's frame takes focus and a name only while its bars scroll", /** Fails if a scrolling frame has no focus stop or name, or a frame that fits keeps them. */ async () => {
+  const mine = watches.length;
+  const { root } = await opened();
+  const frame = tile(root, "Per round").querySelector(".barFrame");
+  /** Set See more's and the bars column's width to *px*, then report the resize. */
+  const widen = px => {
+    for (const box of [section(root).querySelector(".analysisMore"), tile(root, "Per round").querySelector(".barColumn")]) Object.defineProperty(box, "clientWidth", { value: px, configurable: true });
+    resizeAll(mine);
+  };
+  /** The frame's focus and name attributes. */
+  const marks = () => ["tabindex", "role", "aria-label"].map(/** *name*'s value. */ name => frame.getAttribute(name));
+  widen(316);
+  assert.deepEqual(marks(), ["0", "group", "Cost per round by model"], "ten bars at their least slot scroll at a phone's width");
+  measure(root, "Total tokens").click();
+  assert.equal(frame.getAttribute("aria-label"), "Total tokens per round by model", "the name follows the switch");
+  widen(0);
+  assert.deepEqual(marks(), [null, null, null], "with the tile's full width the bars fit and the frame is no focus stop");
+});
+
 test("Per round's exact cost reaches each bar's hover card and the table, whatever the bar prints", /** Fails if the short printer replaces the exact cost in the hover card or table, or either drops it. */ async () => {
   const costs = [0.0000123, 13.6149];
   const { root, charts } = await opened(listing(/** The two costs first, then plain ones. */ index => ({ cost_per_round: costs[index] ?? 20 + index })));
@@ -631,6 +681,45 @@ test("groups the tile lacks never share a colour with a group on the chart while
   const colours = perRound(root, charts).last.series[0].data.map(/** *bar*'s colour. */ bar => bar.itemStyle.color);
   assert.equal(colours.length, 11);
   assert.equal(new Set(colours).size, 11, "eleven groups, eleven colours");
+});
+
+test("once the tile's sixteen groups wear every colour, a group the tile lacks starts the palette over as a seventeenth row does", /** Fails if a board-only group past the palette takes any fill but the first, unlike the tile's own seventeenth row. */ async () => {
+  const content = analysisContent();
+  const extra = [0, 1, 2, 3, 4, 5].map(/** A further tile group *n*. */ n => ({ ...content.models[0], model: `model-x${n}` }));
+  content.models.push(...extra);
+  for (const pair of content.pairs) pair.means.push(...extra.map(/** A mean for the added group. */ () => ({ mean: 0.3, scored: pair.tasks })));
+  const parts = listing(undefined, content);
+  const board = parts.find(/** Whether *part* is the leaderboard. */ part => part.part === "leaderboard").content;
+  board.rows.push({ ...board.rows[0], model: "zz-new", cost_per_round: 500 });
+  const { root, charts } = await opened(parts);
+  /** The colour of *model*'s bar. */
+  const colour = model => perRound(root, charts).last.series[0].data.find(/** Whether *bar* is *model*'s. */ bar => bar.model === model).itemStyle.color;
+  assert.equal(new Set(content.models.map(/** *group*'s colour. */ group => colour(group.model))).size, 16, "sixteen tile groups, sixteen colours");
+  assert.equal(colour("zz-new"), colour("model-0"), "the seventeenth group takes the first fill");
+});
+
+test("an analysis part that goes while See more's charts load leaves the page whole, and See more draws when it returns", /** Fails if See more's load, finishing after the part went, throws instead of handing over no tile groups. */ async () => {
+  const failures = [];
+  /** Keep a promise rejection nobody handled. */
+  const keep = reason => failures.push(reason);
+  process.on("unhandledRejection", keep);
+  try {
+    const { root, view, charts } = page();
+    view.setParts(listing(), true);
+    await settle();
+    moreButton(root).click();
+    view.setParts(listing().filter(/** Whether *part* is not the analysis part. */ part => part.part !== "analysis"), true);
+    await settle();
+    await settle();
+    assert.equal(section(root).hidden, true, "with no part the section hides");
+    view.setParts(listing(), true);
+    await settle();
+    assert.equal(section(root).hidden, false);
+    assert.equal(perRound(root, charts).last.series[0].data.length, 10, "See more draws every group once the part returns");
+    assert.deepEqual(failures, [], "nothing threw while no part was held");
+  } finally {
+    process.off("unhandledRejection", keep);
+  }
 });
 
 test("a model group with a cost but no mean score keeps its cost bar and has no dot", /** Fails if a missing mean reaches the scatter as a point. */ async () => {
