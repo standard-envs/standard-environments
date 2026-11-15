@@ -3113,8 +3113,27 @@ async def test_a_hanging_endpoint_does_not_hold_up_a_stale_peer(
         {"models.example.com": hanging, "second.example.com": peer}
     )
 
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.session import SESSION_AUTOFLUSH
+    from ge_api.services import endpoints as endpoints_service
+
+    # Two sessions open at once on the test's one connection cannot nest savepoints.
+    api_app.state.sessionmaker = async_sessionmaker(
+        bind=await session.connection(),
+        expire_on_commit=False,
+        autoflush=SESSION_AUTOFLUSH,
+        join_transaction_mode="rollback_only",
+    )
     roster = await client.get("/agents", headers=as_user(users["contributor"]))
     await asyncio.wait_for(peer.asked.wait(), 5)
+
+    async def peer_finished() -> None:
+        """The peer's re-probe ends while the hanging one is still held."""
+        while UUID(second_id) in endpoints_service._reprobe_inflight:
+            await asyncio.sleep(0.01)
+
+    await asyncio.wait_for(peer_finished(), 5)
     hanging.gate.set()
     await beside()
 
@@ -3167,7 +3186,7 @@ async def test_a_fresh_pass_does_not_load_the_model_rows(
     assert not [s for s in statements if "endpoint_models" in s], statements
 
 
-async def test_full_re_registration_is_decided_under_the_lock(
+async def test_an_edit_seen_under_the_lock_waits_for_its_owner(
     client: httpx.AsyncClient,
     users: dict[str, str],
     session,
@@ -3175,8 +3194,8 @@ async def test_full_re_registration_is_decided_under_the_lock(
     beside,
     monkeypatch,
 ) -> None:
-    """Codex P2, PR 419 r3: a route edit that commits between the candidate
-    read and the lock clears the date; the reload under the lock decides."""
+    """Review, 2026-11-14: a route edit that commits between the candidate read and
+    the lock leaves the endpoint undated with a reason; the re-probe stands down."""
     import dataclasses
 
     from ge_api.services import endpoints as endpoints_service
@@ -3186,14 +3205,16 @@ async def test_full_re_registration_is_decided_under_the_lock(
     original_lock = endpoints_service._lock
 
     async def lock_that_finds_an_edit(session_, endpoint, **kwargs):
-        """Take the real lock, then undate the endpoint as a committed edit would."""
+        """Take the real lock, then show the endpoint as a committed edit left it."""
         await original_lock(session_, endpoint, **kwargs)
         endpoint.last_probe_at = None
+        endpoint.probe_reason = "edited; refresh models"
 
     monkeypatch.setattr(endpoints_service, "_lock", lock_that_finds_an_edit)
     proxy, registrations = _counting_proxy()
     services = api_app.state.services
     api_app.state.services = dataclasses.replace(services, litellm_proxy=proxy)
+    probes_before = _probes(api_app)
     try:
         roster = await client.get("/agents", headers=as_user(users["contributor"]))
         await beside()
@@ -3201,7 +3222,37 @@ async def test_full_re_registration_is_decided_under_the_lock(
         api_app.state.services = services
 
     assert roster.status_code == 200, roster.text
-    assert len(registrations) == len(LLAMA_CPP_MODELS["data"])
+    assert _probes(api_app) == probes_before
+    assert registrations == []
+
+
+async def test_one_reads_reprobes_write_to_the_gateway_one_at_a_time(
+    client: httpx.AsyncClient, users: dict[str, str], session, api_app, beside
+) -> None:
+    """Review, 2026-11-14: overlapping gateway writes made LiteLLM report saved models
+    as not live (2026-10-05), so one read's re-probes share one write gate."""
+    from fastapi import BackgroundTasks
+
+    from ge_api.services import endpoints as endpoints_service
+
+    first = await _public_endpoint(client, users, api_app)
+    second = await _second_public_endpoint(client, users, api_app)
+    for endpoint_id in (first, second):
+        await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
+    background = BackgroundTasks()
+    started = await endpoints_service.reprobe_stale_endpoints(
+        session,
+        api_app.state.services.secrets,
+        api_app.state.services.settings,
+        api_app.state.services.litellm_proxy,
+        user_id=users["contributor"],
+        background=background,
+        sessions=api_app.state.sessionmaker,
+    )
+
+    gates = {id(task.args[0].keywords["gate"]) for task in background.tasks}
+    assert started == 2
+    assert len(gates) == 1
 
 
 # -- alias carries the quant (self-hosted alias quant plan) -------------------

@@ -840,6 +840,7 @@ async def _lock(
             "public_url",
             "upstream_key_secret_ref",
             "last_probe_at",
+            "probe_reason",
         ],
     )
 
@@ -864,7 +865,9 @@ async def reprobe_stale_endpoints(
     ]:
         del _reprobe_attempts[stale_id]
     # Reads endpoint columns only. A disconnected endpoint, or one with a reason or
-    # no date, waits for its owner's refresh (Dave, 2026-11-14).
+    # no date, waits for its owner's refresh (Dave, 2026-11-14): no automatic retry
+    # after a failed probe, by that rule. A public endpoint is undated only after a
+    # failed probe or an edit, each of which stores a reason.
     stale = (
         await session.scalars(
             sa.select(ModelEndpoint.endpoint_id)
@@ -880,6 +883,8 @@ async def reprobe_stale_endpoints(
         )
     ).all()
     started = 0
+    # One gateway write at a time across this read's re-probes (2026-10-05 incident).
+    gate = asyncio.Semaphore(_GATEWAY_CONCURRENCY)
     for endpoint_id in stale:
         if endpoint_id in _reprobe_inflight or endpoint_id in _reprobe_attempts:
             continue
@@ -892,6 +897,7 @@ async def reprobe_stale_endpoints(
             proxy,
             endpoint_id,
             user_id=user_id,
+            gate=gate,
             transport=transport,
             resolver=resolver,
         )
@@ -908,6 +914,7 @@ async def _reprobe(
     endpoint_id: UUID,
     *,
     user_id: str,
+    gate: asyncio.Semaphore,
     transport: EndpointTransport | None,
     resolver: Resolver | None,
 ) -> None:
@@ -934,10 +941,13 @@ async def _reprobe(
                     wait_for_lock=False,
                     skip_if_fresh=CATALOG_FRESH,
                     reregister_unchanged=False,
+                    gate=gate,
                 )
             except ProbeSuperseded:
                 _reprobe_attempts.pop(endpoint_id, None)
                 return
+            # Any other error rolls this session back and `start_beside` logs it; the
+            # backoff entry stays, so the next try waits REPROBE_BACKOFF, as before.
             except GatewayUnconfirmed as exc:
                 # Rows the gateway did accept stay for revoke and the owner's refresh to
                 # reconcile; the restored date keeps the catalog off the run surface.
@@ -965,17 +975,20 @@ async def refresh_endpoint(
     wait_for_lock: bool = True,
     skip_if_fresh: timedelta | None = None,
     reregister_unchanged: bool = True,
+    gate: asyncio.Semaphore | None = None,
 ) -> tuple[ModelEndpoint, ProbeResult]:
-    """Probe the server, upsert its models, and register them on the gateway."""
+    """Probe the server, upsert its models, and register them on the gateway; `gate`
+    is shared by refreshes that must not write to the gateway at the same time."""
     await _lock(session, endpoint, wait=wait_for_lock)
     if endpoint.revoked_at is not None:
         raise EndpointRefused("a revoked endpoint cannot be refreshed")
-    if (
-        skip_if_fresh is not None
-        and endpoint.last_probe_at is not None
-        and datetime.now(UTC) - endpoint.last_probe_at <= skip_if_fresh
+    if skip_if_fresh is not None and (
+        endpoint.status is not EndpointStatus.CONNECTED
+        or endpoint.probe_reason is not None
+        or endpoint.last_probe_at is None
+        or datetime.now(UTC) - endpoint.last_probe_at <= skip_if_fresh
     ):
-        raise ProbeSuperseded("probed by another refresh while waiting for the lock")
+        raise ProbeSuperseded("refreshed or edited by another request; read it later")
     # No date under the lock means the last probe or its registration never
     # completed (a route edit clears it), so every row is registered again.
     reregister_unchanged = reregister_unchanged or endpoint.last_probe_at is None
@@ -1224,6 +1237,7 @@ async def refresh_endpoint(
             target,
             upstream_key,
             rows if reregister_unchanged else changed_rows,
+            gate,
         )
         for row in unconfirmed:
             # The gateway may hold it: hidden, kept for the detach sweep and
@@ -1284,10 +1298,11 @@ async def _register_models(
     target: ProbeTarget,
     upstream_key: str | None,
     rows: list[EndpointModel],
+    gate: asyncio.Semaphore | None = None,
 ) -> tuple[list[EndpointModel], list[EndpointModel]]:
-    """Register every row, one at a time; returns the rows the gateway
-    refused and the rows whose registration call timed out."""
-    gate = asyncio.Semaphore(_GATEWAY_CONCURRENCY)
+    """Register every row, one at a time (under `gate` when given); returns the rows
+    the gateway refused and the rows whose registration call timed out."""
+    gate = gate or asyncio.Semaphore(_GATEWAY_CONCURRENCY)
 
     async def one(row: EndpointModel) -> tuple[str, Exception] | None:
         """Register each of the row's names; the first that fails, with its error."""

@@ -1374,3 +1374,42 @@ async def test_a_failed_platform_refresh_keeps_the_last_listing(
 
     assert served == first and after_failure == first
     assert requests == 2
+
+
+async def test_an_unexpected_refresh_failure_also_waits_out_the_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review, 2026-11-14: a refresh that fails outside the gateway's own errors (a
+    changed `/model/info` shape) is not started again on every read."""
+    from ge_core.adapters import litellm_proxy as module
+
+    clock = [1000.0]
+    monkeypatch.setattr(module, "monotonic", lambda: clock[0])
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        """List one synced row."""
+        return httpx.Response(200, json={"data": [_platform_row("kept")]})
+
+    provider = PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=http
+        )
+        first = await client.platform_models(provider)
+        attempts = 0
+
+        async def broken(_provider: object) -> tuple[object, ...]:
+            """Fail the way an unexpected response shape would."""
+            nonlocal attempts
+            attempts += 1
+            raise KeyError("data")
+
+        monkeypatch.setattr(client, "_load_platform_models", broken)
+        clock[0] += module._PLATFORM_CATALOG_CACHE_SECONDS + 1
+        served = await client.platform_models(provider)
+        await asyncio.gather(*client._platform_refreshes.values())
+        again = await client.platform_models(provider)
+        await asyncio.gather(*client._platform_refreshes.values())
+
+    assert served == first and again == first
+    assert attempts == 1

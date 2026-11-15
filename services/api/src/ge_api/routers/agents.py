@@ -97,6 +97,7 @@ async def list_agents(
         services.litellm_proxy,
         user_id=principal.user_id,
         background=background,
+        # The repo's one idiom for the app's maker (deps.get_session and eight routes).
         sessions=getattr(request.app.state, "sessionmaker", None) or get_sessionmaker(),
         transport=getattr(request.app.state, "endpoint_transport", None),
         resolver=getattr(request.app.state, "endpoint_resolver", None),

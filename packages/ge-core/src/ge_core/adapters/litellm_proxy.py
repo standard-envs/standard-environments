@@ -555,6 +555,8 @@ class LiteLlmProxyClient:
     ) -> tuple[CatalogModel, ...]:
         """One platform provider's synced gateway rows; an expired one is served while
         one background refresh runs, so only a process that never listed waits."""
+        # A failing gateway keeps the last listing served, each failed refresh logged,
+        # so the roster shows the rows the gateway last confirmed.
         cached = self._platform_model_cache.get(provider.id)
         now = monotonic()
         if cached is not None:
@@ -626,7 +628,7 @@ class LiteLlmProxyClient:
             try:
                 async with asyncio.timeout(min(self._timeout, 2.0)):
                     models = await self._load_platform_models(provider)
-            except (TimeoutError, LiteLlmProxyError) as error:
+            except Exception as error:  # noqa: BLE001 -- any failure waits out the window
                 logger.warning(
                     "platform gateway catalog refresh failed for %s: %s",
                     provider.id,

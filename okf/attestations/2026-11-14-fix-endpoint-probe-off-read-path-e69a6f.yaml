@@ -12,3 +12,10 @@
   status: pass
   method: "Read the platform-provider paragraph against LiteLlmProxyClient.platform_models, _refresh_platform_models_beside and _refresh_platform_models, and the defer_models bullet against routers/agents.py and web hooks.ts useAgentRoster/useJudgeCatalog; ge-core proxy tests and the web judge-catalog test red before and green after. The rest of the note was not re-read."
   details: "An expired platform-provider listing is served while one refresh runs; the stale-endpoint re-probe no longer holds the roster read, and the roster and judge catalog re-read on the endpoints live event."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-endpoint-probe-off-read-path"
+  at: "2026-11-15T00:11:15Z"
+  kind: reread
+  status: pass
+  method: "Review round (2026-11-14): read the endpoint-service row against refresh_endpoint's skip_if_fresh stand-down, _lock's reloaded columns (probe_reason added) and the per-read gate in reprobe_stale_endpoints; test_an_edit_seen_under_the_lock_waits_for_its_owner and test_one_reads_reprobes_write_to_the_gateway_one_at_a_time red then green. The rest of the note was not re-read."
+  details: "A background re-probe stands down when the endpoint under the lock is no longer a candidate, and one read's re-probes share one gateway write at a time."

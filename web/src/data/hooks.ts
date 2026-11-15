@@ -802,6 +802,7 @@ function agentRosterQuery(devUserId: string, pluginPicks = false) {
  *  pick is judged by, under its own cache entry. */
 export function useAgentRoster(devUserId: string, pluginPicks = false) {
   // A self-hosted re-probe finishes after the roster read returns; its endpoints event re-reads the roster.
+  // That trigger watches no Studio load progress since 20261107_drop_studio_progress, so it fires rarely.
   useLiveSubjects([liveSubject.endpoints(devUserId)], queryKeys.agents(devUserId));
   return useQuery({ ...agentRosterQuery(devUserId, pluginPicks), staleTime: 60_000 });
 }
