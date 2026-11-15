@@ -1689,6 +1689,31 @@ def test_a_refusal_step_does_not_fail_a_multi_step_trial() -> None:
     assert failed is not None and failed.phase == "agent"
 
 
+@pytest.mark.parametrize(
+    "kind", ["AgentSafetyRefusalError", "ContextWindowExceededError"]
+)
+def test_a_counted_step_error_without_a_grade_fails_the_attempt(kind) -> None:
+    """Review (PR 1895): Harbor counts a refusal's or exhausted budget's reward, so with
+    no reward the step fails; only a timeout's missing reward is a 0."""
+    info = {"exception_type": kind, "exception_message": "no"}
+    rewardless = {
+        "finished_at": "2026-10-14T03:00:02Z",
+        "exception_info": None,
+        "verifier_result": None,
+        "step_results": [_step("solve", info, None)],
+    }
+    timeout = {"exception_type": AGENT_TIMEOUT, "exception_message": "timed out"}
+
+    failure = classify_step_failures(rewardless)
+
+    assert failure is not None and failure.phase == "agent"
+    assert failure.retryable is False
+    graded = {**rewardless, "verifier_result": _SPLIT_GRADE["verifier_result"]}
+    assert classify_step_failures(graded) is None
+    timed_out = {**rewardless, "step_results": [_step("solve", timeout, None)]}
+    assert classify_step_failures(timed_out) is None
+
+
 def test_a_refusal_beside_an_uncounted_exception_fails() -> None:
     """Every recorded exception must be one whose reward Harbor counts."""
     from ge_core.harbor.attempt_outcome import graded_agent_error, scored_agent_error

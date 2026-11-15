@@ -2444,6 +2444,68 @@ def test_import_status_follows_harbor_for_an_agent_error(error, status):
 
 
 @pytest.mark.parametrize(
+    ("error", "status"),
+    [
+        ("AgentSafetyRefusalError", "succeeded"),
+        ("NonZeroAgentExitCodeError", "failed"),
+        ("CancelledError", "cancelled"),
+    ],
+)
+def test_import_status_reads_a_split_runs_agent_error(error, status):
+    """Review (PR 1895): a split run's grader holds no agent error, so status reads the
+    agent record's as trial ingestion does; a refusal keeps its grade, an exit fails."""
+    agent_record = {
+        "finished_at": "2026-10-07T12:59:00Z",
+        "exception_info": {"exception_type": error, "exception_message": "x"},
+        "agent_result": {
+            "n_input_tokens": 12,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 4,
+        },
+        "agent_execution": {
+            "started_at": "2026-10-07T12:50:00Z",
+            "finished_at": "2026-10-07T12:59:00Z",
+        },
+    }
+    grader = {
+        "finished_at": "2026-10-07T13:00:00Z",
+        "exception_info": None,
+        "verifier": {
+            "started_at": "2026-10-07T12:59:30Z",
+            "finished_at": "2026-10-07T13:00:00Z",
+        },
+        "verifier_result": {"rewards": {"reward": 0.5}},
+    }
+    evidence = _TrialEvidence(agent_record=agent_record, authority="batch_attested")
+
+    assert cli_run_import._status(grader, evidence=evidence) == RunStatus(status)
+
+
+def test_import_status_fails_a_rewardless_refusal_step():
+    """Review (PR 1895): a refusal recorded only on a step, with no reward anywhere, is
+    a failed import, not a success."""
+    payload = {
+        "finished_at": "2026-10-14T03:00:02Z",
+        "exception_info": None,
+        "verifier_result": None,
+        "step_results": [
+            {
+                "step_name": "solve",
+                "exception_info": {
+                    "exception_type": "AgentSafetyRefusalError",
+                    "exception_message": "refused",
+                },
+                "agent_execution": {"finished_at": "2026-10-14T03:00:00Z"},
+                "agent_result": {"n_input_tokens": 10, "n_output_tokens": 5},
+                "verifier_result": None,
+            }
+        ],
+    }
+
+    assert cli_run_import._status(payload) == RunStatus.FAILED
+
+
+@pytest.mark.parametrize(
     ("error", "counter", "bound"),
     [
         ("AgentSafetyRefusalError", 0, True),

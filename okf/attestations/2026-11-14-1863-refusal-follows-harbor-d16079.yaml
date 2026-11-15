@@ -96,3 +96,17 @@
   status: pass
   method: "Re-read the multi-step sentence in the graded agent error paragraph against _step_failure, ungraded_agent_error and classify_agent_record after the headless review; the rest of the note was not re-read again."
   details: "Review fix: a refused or timed-out step does not fail a graded multi-step attempt; without a reward a refused step fails (not retried, per Harbor's row) and a timed-out one scores 0."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1863-refusal-follows-harbor"
+  at: "2026-11-15T01:08:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the failed attempt (step) table row and the graded agent error paragraph's multi-step sentence against _step_failure, classify_step_failures, _holds_primary_reward and ungraded_agent_error after PR 1895 review; the rest of the note was not re-read again."
+  details: "PR 1895 review fix: a counted step error is spared only beside the trial's primary reward; without it only a timed-out step is spared (the 0 rule), so a rewardless refused or limit-exhausted step fails."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/1863-refusal-follows-harbor"
+  at: "2026-11-15T01:08:46Z"
+  kind: reread
+  status: pass
+  method: "Re-read the import status and grade admission paragraph (graded agent errors, multi-step, grader refusal sentences) against cli_run_import._status and classify_step_failures after PR 1895 review; the rest of the note was not re-read again."
+  details: "PR 1895 review fix: the multi-step sentence now says a counted step error is spared only beside the trial's reward, and import status reads a split run's agent record error, failed (cancelled for a cancellation) as live ingest fails it."

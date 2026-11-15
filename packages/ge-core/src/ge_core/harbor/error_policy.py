@@ -1,7 +1,5 @@
-"""Harbor's error policy table at the pin, read in one place (issue 1863).
-
-Whether a retry can help and whether a reward counts are Harbor's row for the
-exception; SE adds rows only for exceptions it raises itself."""
+"""Harbor's pinned error policy table, read in one place (issue 1863): its row says
+whether a retry helps and a reward counts; SE adds rows only for its own exceptions."""
 
 from __future__ import annotations
 

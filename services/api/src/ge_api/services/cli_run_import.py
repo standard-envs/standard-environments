@@ -394,6 +394,10 @@ def _status(payload: dict, *, evidence: _TrialEvidence | None = None) -> RunStat
             else RunStatus.SUCCEEDED
         )
     exception = payload.get("exception_info")
+    if not exception and agent_record is not None:
+        # A split run's grader holds no agent error; its agent record's uncounted one
+        # fails the run, as trial ingestion reads it (`classify_agent_record`).
+        exception = agent_record.get("exception_info")
     if not isinstance(exception, dict) or not exception:
         # A grader's refusal fails a run with no agent error too, as live ingest does.
         refused = evidence and classify_grader_refusal(evidence.reward_details)

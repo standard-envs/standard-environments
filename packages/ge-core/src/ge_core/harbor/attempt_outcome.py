@@ -312,6 +312,13 @@ def _finished_graded_agent_error(
     return all(isinstance(kind, str) and reward_counts(kind) for kind in kinds)
 
 
+def _holds_primary_reward(trial_result: Mapping[str, Any]) -> bool:
+    """Whether the trial's grader wrote its primary `reward` dimension."""
+    verifier = trial_result.get("verifier_result")
+    rewards = verifier.get("rewards") if isinstance(verifier, Mapping) else None
+    return isinstance(rewards, Mapping) and PREFERRED_REWARD_DIMENSION in rewards
+
+
 def graded_agent_error(
     trial_result: Mapping[str, Any],
     *,
@@ -322,9 +329,7 @@ def graded_agent_error(
     successful grading."""
     if not _finished_graded_agent_error(trial_result, agent_record):
         return False
-    verifier = trial_result.get("verifier_result")
-    rewards = verifier.get("rewards") if isinstance(verifier, Mapping) else None
-    if not isinstance(rewards, Mapping) or PREFERRED_REWARD_DIMENSION not in rewards:
+    if not _holds_primary_reward(trial_result):
         return False
     try:
         dimensions, _ = collect_reward_dimensions(trial_result)
@@ -458,16 +463,18 @@ def classify_agent_record(
 def classify_step_failures(
     trial_result: Mapping[str, Any], *, agent_record: Mapping[str, Any] | None = None
 ) -> AttemptFailure | None:
-    """A multi-step trial is a failed attempt when a step raised other than an agent
-    timeout or a cancellation; a split run's agent steps are in its agent record."""
+    """A multi-step trial is a failed attempt when a step raised other than a counted
+    agent error or a cancellation; a split run's agent steps are in its agent record."""
     if _cancelled(trial_result.get("exception_info")):
         return None  # the run's cancellation outranks any step's earlier failure
+    graded = _holds_primary_reward(trial_result)
     failed = [
         (step.get("step_name") or "unnamed", failure)
         for record in (agent_record, trial_result)
         if record is not None and isinstance(record.get("step_results"), list)
         for step in record["step_results"]
-        if isinstance(step, Mapping) and (failure := _step_failure(step)) is not None
+        if isinstance(step, Mapping)
+        and (failure := _step_failure(step, graded=graded)) is not None
     ]
     if not failed:
         return None
@@ -493,12 +500,14 @@ def _cancelled(info: object) -> bool:
     return isinstance(kind, str) and "cancel" in kind.lower()
 
 
-def _step_failure(step: Mapping[str, Any]) -> AttemptFailure | None:
-    """One step's failure: a Harbor verifier exception, a grader image that did not
-    build, or the agent-side mapping; None for a clean step or one Harbor counts."""
+def _step_failure(step: Mapping[str, Any], *, graded: bool) -> AttemptFailure | None:
+    """One step's failure: a verifier exception, an unbuilt grader image or the agent
+    mapping; None when clean or Harbor counts it beside a *graded* trial's reward."""
     info = step.get("exception_info")
     kind = info.get("exception_type") if isinstance(info, Mapping) else None
-    if not isinstance(info, Mapping) or (isinstance(kind, str) and reward_counts(kind)):
+    # A timeout without a reward is the 0 rule (`ungraded_agent_error`); no other is.
+    counted = isinstance(kind, str) and reward_counts(kind)
+    if not isinstance(info, Mapping) or (counted and (graded or kind == AGENT_TIMEOUT)):
         return None
     if _cancelled(info):
         return None
