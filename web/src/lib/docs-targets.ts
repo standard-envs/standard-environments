@@ -106,3 +106,9 @@ export function docsTargetHostsPath(key: string, pathname: string): boolean {
   const paths: readonly string[] = "hostPaths" in target ? target.hostPaths : ("hostExactPaths" in target ? [] : [target.href]);
   return exact.includes(pathname) || paths.some(/** Match a host route and its detail pages. */ (path) => pathname === path || pathname.startsWith(`${path}/`));
 }
+
+/** Check whether a path is the fallback page a reveal opens when its control is not mounted. */
+export function docsTargetFallbackPath(key: string, pathname: string): boolean {
+  const target = DOCS_TARGETS.find(/** Match the registered target key. */ (item) => item.key === key);
+  return target?.href.split(/[?#]/, 1)[0] === pathname;
+}

@@ -74,3 +74,10 @@
   status: pass
   method: "Read the 'Task page runs (2026-10-22)' paragraph and the lines I added after it against analyze-control.tsx (docsTarget prop, the outer span's empty:hidden class, which children render when nothing is launchable or ready) and trial-review.tsx. The rest of the note (1248 lines) was not re-read."
   details: "AnalyzeControl takes an optional docsTarget and anchors its own span."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/1658-docs-first-slice"
+  at: "2026-11-15T08:02:48Z"
+  kind: reread
+  status: pass
+  method: "Re-read the pending-reveal paragraph of 'Following app context' against pendingPathAllowed in web/src/lib/docs-context.tsx and the new docsTargetFallbackPath in web/src/lib/docs-targets.ts: a reveal now stays pending on the target's own href page (/runs, /tasks) as well as its host family and its source route; the rest of the note was not re-read this round."
+  details: "A reveal survives arriving at its fallback page (the trial rows open /runs, the custom benchmark tabs open /tasks) until the page that hosts the anchor mounts it."

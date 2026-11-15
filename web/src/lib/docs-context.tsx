@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { DOCS_TARGETS, docsRouteTarget, docsTargetHostsPath, type DocsTargetKey } from "./docs-targets";
+import { DOCS_TARGETS, docsRouteTarget, docsTargetFallbackPath, docsTargetHostsPath, type DocsTargetKey } from "./docs-targets";
 import { subscribeRouterTransitions } from "./router-transitions";
 
 type DocsHistoryMode = "push" | "replace";
@@ -30,9 +30,9 @@ function appLocation(url: URL): string {
   return search ? `${url.pathname}?${search}` : url.pathname;
 }
 
-/** Keep a reveal on its initial route until it reaches the destination family. */
+/** Keep a reveal on its initial route and its fallback page until it reaches the destination family. */
 function pendingPathAllowed(pathname: string, pending: { key: string; source: string; arrived: boolean }): boolean {
-  return docsTargetHostsPath(pending.key, pathname) || (!pending.arrived && pathname === pending.source);
+  return docsTargetHostsPath(pending.key, pathname) || docsTargetFallbackPath(pending.key, pathname) || (!pending.arrived && pathname === pending.source);
 }
 
 /** Exclude elements hidden by their own or an ancestor's presentation. */

@@ -166,7 +166,8 @@ guide of its own, so a reveal elsewhere opens `/runs` with a notice. A custom be
 opens `/tasks` with a notice. `docs-context.test.tsx` checks that every row is bound in the guide its `slug`
 names, as well as the hosts of the new rows (issue #1658, first slice).
 Choosing another guide through selection or browser history, or leaving the
-destination route family, cancels the pending reveal. The initial route transition
+destination route family, cancels the pending reveal. The initial route transition, the target's
+fallback page (`/runs` for the trial rows and `/tasks` for the custom benchmark tabs, neither in its host family)
 and navigation within that family keep it pending. On narrow screens an explicit reveal closes the reader, while automatic
 following keeps it open. Pending guidance remains visible when the dock is closed,
 including after the viewport widens. Manual selections
