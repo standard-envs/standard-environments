@@ -27,6 +27,13 @@ from ge_api.db.tables import (
     ComputeUsageNumberAsk,
 )
 from ge_api.services import compute_usage_stored as stored
+from ge_api.services.compute_usage import (
+    attempt_numbers,
+    cloud_run_pools,
+    month_lines,
+    months,
+    stored_month_lines,
+)
 from ge_api.services.worker_wakes import LIVE_CHANNEL, WorkerWakes
 from ge_api.testing import as_user, drain_usage_asks, worker_sessions
 from ge_core.metering.cost_classes import CostClass
@@ -182,8 +189,10 @@ async def _allocation_run(
     shares: list[tuple[ComputeUsageAttempt, str, int]],
     *,
     hour: int,
+    day: date = DAY,
+    booked_month: str = NOV,
 ) -> UUID:
-    """One allocation run of the day's pool, as `allocate_day` appends it at *hour*
+    """One allocation run of *day*'s pool, as `allocate_day` appends it at *hour*
     on 2026-11-12 (a test transaction's `now()` would tie every run)."""
     run_id = uuid4()
     session.add_all(
@@ -192,11 +201,11 @@ async def _allocation_run(
             kind=AmountKind.ALLOCATED,
             account=_account(attempt),
             cents=cents,
-            booked_month=NOV,
+            booked_month=booked_month,
             split_ratio=Decimal("0.5"),
             allocation_run_id=run_id,
             allocation_service=service,
-            allocation_date=DAY,
+            allocation_date=day,
             part=part,
             recorded_at=datetime(2026, 11, 12, hour, tzinfo=UTC),
         )
@@ -395,6 +404,69 @@ async def test_a_run_inserted_row_by_row_asks_only_for_its_own_rows(session) -> 
     )
     assert numbers == 2
     assert (await session.execute(_DAYS)).all() == [("Compute Engine", DAY)] * 2
+
+
+async def test_a_month_closed_between_two_runs_of_one_day_keeps_live_lines(
+    session,
+) -> None:
+    """A day's later run books into the next month once its own month closed; both
+    months' stored lines and the attempt's numbers still equal the books read live."""
+    oct_day = date(2026, 10, 31)
+    attempt = await _attempt(session, started=datetime(2026, 10, 31, 17, tzinfo=UTC))
+    session.add(_line(N2_CORE, 500_000, usage_date=oct_day, booked_month="2026-10"))
+    await _allocation_run(
+        session,
+        "Compute Engine",
+        [(attempt, "cpu", 40)],
+        hour=1,
+        day=oct_day,
+        booked_month="2026-10",
+    )
+    await drain_usage_asks(session)
+
+    await _allocation_run(
+        session, "Compute Engine", [(attempt, "cpu", 45)], hour=2, day=oct_day
+    )
+    await drain_usage_asks(session)
+
+    for month in ("2026-10", NOV):
+        assert await stored_month_lines(session, month) == (
+            await month_lines(session, month),
+            await cloud_run_pools(session, month),
+        )
+    row = await session.get(
+        ComputeUsageAttemptNumbers, attempt.attempt_id, populate_existing=True
+    )
+    live = await attempt_numbers(session, [attempt.attempt_id])
+    assert row is not None and row.allocated_cents == 45
+    expected = stored._row(attempt.attempt_id, live[attempt.attempt_id])
+    assert {name: getattr(row, name) for name in expected} == expected
+
+
+async def test_months_lists_a_month_stored_between_its_reads(
+    session, monkeypatch
+) -> None:
+    """A month written by the worker while the list is being read stays listed: the
+    worker's pass commits between any two of the list's statements."""
+    sept_day = date(2026, 9, 15)
+    session.add(_line(N2_CORE, 20_000, usage_date=sept_day, booked_month="2026-09"))
+    await session.flush()
+    execute = session.execute
+    passed: list[bool] = []
+
+    async def pass_after_first(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        """Run the statement, then the worker's pass once, as if it committed then."""
+        result = await execute(*args, **kwargs)
+        if not passed:
+            passed.append(True)
+            await drain_usage_asks(session)
+        return result
+
+    monkeypatch.setattr(session, "execute", pass_after_first)
+    listed = await months(session)
+
+    assert passed
+    assert ("2026-09", False, sept_day) in listed
 
 
 async def test_a_stored_month_keeps_always_on_services_ranked_by_cost(

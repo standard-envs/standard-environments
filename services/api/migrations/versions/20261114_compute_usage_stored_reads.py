@@ -39,6 +39,10 @@ ASKS: dict[str, str] = {
         INSERT INTO compute_usage_day_asks (allocation_service, allocation_date)
         SELECT DISTINCT r.allocation_service, r.allocation_date FROM ask_new_rows r
         WHERE r.kind = 'allocated';
+        -- Review note: a later run booked into a later month cannot change an earlier
+        -- month's lines: `_latest_runs(month)` ranks only runs booked into that month,
+        -- as on main. The day ask still rewrites the attempts' numbers, which rank all.
+        -- Test: test_a_month_closed_between_two_runs_of_one_day_keeps_live_lines.
         INSERT INTO compute_usage_month_asks (month)
         SELECT DISTINCT r.booked_month FROM ask_new_rows r
         WHERE r.kind = 'allocated';""",

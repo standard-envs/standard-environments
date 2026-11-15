@@ -270,8 +270,11 @@ the worker's control consumer (`services/compute_usage_stored.py`) rewrites the 
 asks it answered. At worker start it asks for every row missing or of an older
 `NUMBERS_VERSION` or `LINES_VERSION`. A read calculates live any attempt or month whose row is
 missing or of another version, so a figure is never absent, only as late as the pass; the month
-list also shows a month that has only an outstanding ask. The month close still reads the books
-live under the import lock.
+list also shows a month that has only an outstanding ask. The list reads stored months and asked
+months in one statement, so a pass that stores a month between two reads cannot hide it. A month's
+lines rank only the allocation runs booked into that month. So when a later run for the same day
+books into a later month, the earlier month's lines do not change, and its booked month is the
+only month the run asks for. The month close still reads the books live under the import lock.
 
 `uv run python -m ge_worker.usage_backfill` rebuilds history from 2026-08-01 with the
 live keys, so it is safe to rerun; its records say what history could not.

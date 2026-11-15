@@ -834,29 +834,24 @@ def attempt_page(
 
 async def months(session: AsyncSession) -> list[tuple[str, bool, date | None]]:
     """Every month the books hold, newest first: (month, closed, newest usage day)."""
-    # A month with booked lines has a stored row or an ask written with its first line.
-    stored = dict(
-        (
-            await session.execute(
-                sa.select(
-                    ComputeUsageMonthLines.month,
-                    ComputeUsageMonthLines.latest_usage_date,
-                )
-            )
-        )
-        .tuples()
-        .all()
+    # A month with booked lines has a stored row or an ask written with its first line;
+    # one statement reads both, so a pass that stores a month between reads hides none.
+    stored = ComputeUsageMonthLines
+    asked = (
+        sa.select(ComputeUsageMonthAsk.month)
+        .where(~sa.exists().where(stored.month == ComputeUsageMonthAsk.month))
+        .distinct()
+        .subquery()
     )
-    asked = set(await session.scalars(sa.select(ComputeUsageMonthAsk.month).distinct()))
-    booked = await session.execute(
-        sa.select(ComputeBillLine.booked_month, sa.func.max(ComputeBillLine.usage_date))
-        .where(ComputeBillLine.booked_month.in_(asked - stored.keys()))
-        .group_by(ComputeBillLine.booked_month)
+    listed = sa.union_all(
+        sa.select(stored.month, stored.latest_usage_date).where(
+            stored.latest_usage_date.is_not(None)
+        ),
+        sa.select(asked.c.month, sa.func.max(ComputeBillLine.usage_date))
+        .join(ComputeBillLine, ComputeBillLine.booked_month == asked.c.month)
+        .group_by(asked.c.month),
     )
-    found: dict[str, date | None] = {
-        month: day for month, day in stored.items() if day is not None
-    }
-    found.update(booked.tuples().all())
+    found: dict[str, date | None] = dict((await session.execute(listed)).tuples().all())
     started = await session.scalars(
         sa.select(
             sa.func.to_char(

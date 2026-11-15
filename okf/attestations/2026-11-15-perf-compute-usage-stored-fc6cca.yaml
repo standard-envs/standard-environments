@@ -79,3 +79,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because they cover db/tables/__init__.py (four new exports) or ge_worker/main.py (one more control consumer task). Searched each for compute usage, run group summary consumer and control-consumer lists; none describes either change. Not re-read in full."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T01:56:36Z"
+  kind: reread
+  status: pass
+  method: "Re-read the owner's-page stored rows paragraph against months() and _latest_runs in services/compute_usage.py and the amounts ask in migration c7d2e5a19f43; other sections were not re-read."
+  details: "The month list reads stored and asked months in one statement; an allocated amount asks only its booked month because a month's lines rank only runs booked into it."
