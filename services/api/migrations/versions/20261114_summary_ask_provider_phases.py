@@ -35,9 +35,8 @@ ASK_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "job_provider_phases",
         f"""SELECT g.group_id FROM ({_JOB_GROUPS.format(job="r.job_id")}) AS g(group_id)
            WHERE r.phase = '{_SHIP_PHASE}'""",
-        # `phase` is a key column set only on insert: a search for `.phase =`, `phase=`
-        # and `UPDATE job_provider_phases` finds the two constructors and no later
-        # writer; `record_shipped` and `apply_provider_metadata` only match on it.
+        # `phase` is a key column, set at insert and never updated, so only
+        # `output_digest` needs the update ask.
         ("output_digest",),
     ),
 )
