@@ -282,6 +282,10 @@ def keyed_runs_visible(
 ) -> sa.ColumnElement[bool]:
     """`job_visible_to` answered from audience keys: a job holding one of *keys*
     (`viewer_run_keys`), or a live-checked job `shared_job` lends this reader."""
+    # Review finding (pre-push, every job's keys computed, no caller) stands: in the
+    # runs plan (§11 items 2-3) stored rows carry these keys, rebuilt on writes, and
+    # reads match them. `run_audience_keys` is that rebuild; this form proves the keys
+    # equal the rule and is not a per-request read.
     lineage = run_lineage()
     held = run_audience_keys(lineage)
     keyed = JobSubmission.job_id.in_(
