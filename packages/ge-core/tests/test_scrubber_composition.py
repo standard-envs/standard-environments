@@ -1,6 +1,7 @@
 """Public scrubber composition preserves the canonical union's credential policy."""
 
 import json
+import tracemalloc
 
 import pytest
 from secret_scan_support import BLOB_TOKENS, grows_linearly
@@ -163,6 +164,22 @@ def test_a_long_key_with_a_repeated_prefix_is_located_in_linear_time() -> None:
 
     assert locate(4096) == 2048
     assert grows_linearly(locate, 32 * 1024)
+
+
+def test_the_split_table_takes_four_bytes_a_character() -> None:
+    """Locating a split in a window that repeats a key's opening holds no more than a
+    packed table: under five bytes for each character compared."""
+    size = 200_000
+    form = "ab" * (size // 2) + "Z" + "q9" * (size // 2)
+    text = "ab" * (size // 2)
+
+    tracemalloc.start()
+    try:
+        assert scrubber._head_overlap(text, 0, form) == size
+        _current, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 5 * size
 
 
 def test_a_repeated_embedded_json_credential_is_masked_in_linear_time() -> None:

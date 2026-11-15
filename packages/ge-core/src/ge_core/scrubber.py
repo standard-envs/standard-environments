@@ -36,6 +36,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from array import array
 from collections.abc import Callable, Iterable
 from importlib.resources import files
 from typing import Any
@@ -549,20 +550,21 @@ _FORM_SEED_CHARS = 32
 def _head_overlap(text: str, first: int, form: str) -> int:
     """How many of *text*'s last characters, from *first* on, are the head of *form*:
     one pass over both (a Knuth-Morris-Pratt table), however often a prefix repeats."""
-    head = form[: len(text) - first]
-    table = [0] * len(head)
+    size = min(len(form), len(text) - first)
+    # Four bytes an entry: a list of numbers is ten times that on a megabyte-long form.
+    table = array("I", [0]) * size
     matched = 0
-    for index in range(1, len(head)):
-        while matched and head[index] != head[matched]:
+    for index in range(1, size):
+        while matched and form[index] != form[matched]:
             matched = table[matched - 1]
-        if head[index] == head[matched]:
+        if form[index] == form[matched]:
             matched += 1
         table[index] = matched
     matched = 0
     for index in range(first, len(text)):
-        while matched and (matched == len(head) or head[matched] != text[index]):
+        while matched and (matched == size or form[matched] != text[index]):
             matched = table[matched - 1]
-        if head[matched] == text[index]:
+        if form[matched] == text[index]:
             matched += 1
     return matched
 
