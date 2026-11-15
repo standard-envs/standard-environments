@@ -231,6 +231,63 @@ describe("a join's locked launcher", () => {
     expect(run.models?.[0] ?? run.targets?.[0]?.providerModelId).toContain("vendor/model");
   });
 
+  it("joins a pinned Grok campaign on the selected xAI sign-in and its Harbor model name", async () => {
+    const xaiId = "ac335f31-58df-4c91-b841-69373acf9814";
+    const primary = rosterRow();
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([
+      credential(CREDENTIAL_ID, "openrouter"),
+      credential(xaiId, "xai", { kind: "oauth_subscription", credentialSource: "byo_oauth" }),
+    ]);
+    vi.spyOn(api, "fetchOpenRouterModelSearch").mockResolvedValue({
+      items: [], total: 0, limit: 1, offset: 0, providerTotal: 0, freshness: "fresh",
+    });
+    stubAgentRoster({ items: [rosterRow({
+      name: "grok-build",
+      listedVersion: "1.0.77",
+      harnessVersions: { versions: ["1.0.77"], newestVersion: "1.0.77", syncedAt: null },
+      launchOptions: [{ name: "reasoning_effort", kind: "enum", choices: ["high"], source: "agent_option", catalogField: "efforts" }],
+      credentialChoices: [{
+        credentialId: xaiId,
+        provider: "xai",
+        kind: "oauth_subscription",
+        source: "byo_oauth",
+        label: "xAI sign-in",
+        preferred: true,
+        modelCatalog: {
+          ...primary.modelCatalog,
+          choices: ["xai/grok-4.7"],
+          userListed: true,
+          providerTotal: 1,
+          models: [{
+            ...primary.modelCatalog.models![0],
+            providerModelId: "grok-4.7",
+            harborModelName: "xai/grok-4.7",
+            efforts: ["high"],
+          }],
+        },
+      }],
+    })] });
+    const submit = renderCampaign({
+      ...SETUP, harness: "grok-build", harnessVersion: "1.0.77", provider: "xai", model: "grok-4.7", reasoningEffort: "high",
+    });
+    const user = userEvent.setup();
+    const route = await screen.findByRole("combobox", { name: "grok-build route" });
+    await user.selectOptions(route, xaiId);
+    const join = screen.getByRole("button", { name: "Join campaign" });
+
+    await waitFor(() => expect(join).toBeEnabled());
+    await user.click(join);
+
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]?.[0 as never]).toMatchObject({
+      agents: ["grok-build"],
+      models: ["xai/grok-4.7"],
+      credentialId: xaiId,
+      harnessVersions: { "grok-build": "1.0.77" },
+      agentOptions: { reasoning_effort: "high" },
+    });
+  });
+
   it("leaves a joiner their own automatic retries, which the campaign does not lock", async () => {
     stubAgentRoster({ items: [rosterRow()], total: 1, limit: 100, offset: 0 });
     const submit = renderCampaign(SETUP);

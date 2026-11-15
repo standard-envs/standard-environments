@@ -542,6 +542,51 @@ describe("useDelistedTargetConfirmation", () => {
     { harness: "aider", providerModelId: "acme/live-only", credentialId: "cred-1" },
   ];
 
+  it("checks a pinned native choice's provider instead of the primary OpenRouter route", () => {
+    const search = vi.spyOn(client, "fetchOpenRouterModelSearch").mockResolvedValue({
+      items: [], total: 0, limit: 1, offset: 0, providerTotal: 0, freshness: "fresh",
+    });
+    const grok = agent({
+      name: "grok-build",
+      listedVersion: "1.0.77",
+      credentialChoices: [{
+        credentialId: "xai-sign-in",
+        provider: "xai",
+        kind: "oauth_subscription",
+        source: "byo_oauth",
+        label: "xAI",
+        preferred: false,
+        modelCatalog: {
+          state: "credential_derived",
+          choices: ["xai/grok-4.7"],
+          freshness: "fresh",
+          userListed: true,
+          models: [{
+            ...agent().modelCatalog.models![0],
+            providerModelId: "grok-4.7",
+            harborModelName: "xai/grok-4.7",
+          }],
+        },
+      }],
+    });
+    const targets: readonly RunTargetSelection[] = [{
+      harness: "grok-build",
+      harnessVersion: "1.0.77",
+      providerModelId: "grok-4.7",
+      credentialId: "xai-sign-in",
+      credentialSource: "byo_oauth",
+    }];
+
+    const { result } = renderHook(() =>
+      useDelistedTargetConfirmation("dev-user", [grok], targets),
+    );
+
+    expect(search).not.toHaveBeenCalled();
+    expect(result.current.size).toBe(0);
+    expect(runTargetRefusal([grok], targets, result.current)).toBeNull();
+    expect(resolveRunTargets([grok], targets, result.current)).toEqual(targets);
+  });
+
   it("absent-but-confirmed stays current: a live lookup that finds the id confirms nothing delisted", async () => {
     vi.spyOn(client, "fetchOpenRouterModelSearch").mockResolvedValue({
       items: [
