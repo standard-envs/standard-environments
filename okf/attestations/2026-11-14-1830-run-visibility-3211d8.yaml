@@ -117,3 +117,10 @@
   status: pass
   method: "Read the paragraph against runs-lists.tsx (useState(!initialSearch)), RunsSurface passing initialSearch from ?q=, the three /runs?q= links in runs-table.tsx and trial-grading-retry-control.tsx, and the new runs-surface.test.tsx deep-link test (red before, green after). The rest of the note was not re-read."
   details: "Result presentation's Only mine paragraph gained the exception: a /runs?q= link (retry, replacement and regrade links) opens with the box clear, since the job it names may be another account's (second rule-6 review finding)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1830-run-visibility"
+  at: "2026-11-15T05:00:27Z"
+  kind: reread
+  status: pass
+  method: "Read the cohort access paragraph against read_run_group_cohort in services/run_groups.py (readable_member now uses benchmark_evaluation_access when the anchor is read through sharing), can_read_run_group and evidence_readable_group_ids there, and benchmark_evaluation_access, shared_group and private_group in services/benchmark_access.py; test_a_closed_benchmarks_cohort_keeps_only_groups_the_viewer_reads failed before the fix (the cohort opened through the other account's group dropped the viewer's owner-only group) and passes after, both parametrizations. The rest of the note was not re-read."
+  details: "Cohort opened through a share (2026-11-15, issue 1830, PR review thread): the cohort access paragraph now says the viewer's own groups, owner-only ones included, stay in the cohort whether the viewer opens one of them or another account's shared group, and that another account's group no longer opens once the benchmark closes."

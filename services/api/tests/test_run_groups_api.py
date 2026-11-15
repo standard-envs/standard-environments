@@ -572,8 +572,8 @@ async def test_receipt_eligible_groups_pool_across_attributed_users(
 async def test_a_closed_benchmarks_cohort_keeps_only_groups_the_viewer_reads(
     client, session, users, closing
 ) -> None:
-    """Issue 1830: when a benchmark is unpublished or the viewer's share revoked,
-    another account's group leaves the viewer's cohort, as it leaves their list."""
+    """Issue 1830: a cohort opened from either account's group holds the viewer's
+    own groups; a closed benchmark drops the other account's from it and the list."""
     _, tasks = await _benchmark(session, count=1)
     benchmark = CustomBenchmark(
         owner_id="dev-admin",
@@ -629,6 +629,17 @@ async def test_a_closed_benchmarks_cohort_keeps_only_groups_the_viewer_reads(
         mine,
         theirs,
     }
+    through_theirs = f"/run-groups/{theirs}/cohort"
+    private = await session.get(RunGroup, UUID(mine))
+    private.owner_only = True
+    await session.commit()
+    for opened in (cohort, through_theirs):
+        both = await client.get(opened, headers=as_user(USER))
+        assert both.status_code == 200, both.text
+        assert {member["group_id"] for member in both.json()["members"]} == {
+            mine,
+            theirs,
+        }
     if closing == "unpublish":
         ended = await client.post(
             f"/custom-benchmarks/{benchmark_id}/unpublish", headers=as_user("dev-admin")
@@ -652,6 +663,8 @@ async def test_a_closed_benchmarks_cohort_keeps_only_groups_the_viewer_reads(
     assert [member["group_id"] for member in closed.json()["members"]] == [mine]
     assert closed.json()["run_count"] == 1
     assert closed.json()["contributor_count"] == 1
+    gone = await client.get(through_theirs, headers=as_user(USER))
+    assert gone.status_code == 404, gone.text
 
 
 @pytest.mark.parametrize(

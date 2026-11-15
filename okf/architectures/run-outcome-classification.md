@@ -1266,10 +1266,12 @@ the cohort box as plain text, not as an error (2026-10-07).
 A cohort lists only groups its viewer may read, on every lane. A dataset group's
 cohort pools every account's groups that are not owner-only. A custom benchmark
 group's cohort holds the viewer's own groups plus those `shared_group` admits: the
-viewer owns the benchmark, holds a share of it, or it is published. When a
-benchmark is unpublished or a share is revoked, other accounts' groups leave the
-cohort of the viewer's own group, as they leave the group list
-(`read_run_group_cohort`, issue 1830, 2026-11-14). An admin's cohort is unchanged.
+viewer owns the benchmark, holds a share of it, or it is published. The viewer's own
+groups, owner-only ones included, stay in it whether the viewer opens one of them or
+another account's shared group. When a benchmark is unpublished or a share is
+revoked, other accounts' groups leave the viewer's cohort, as they leave the group
+list, and opening another account's group there returns 404 (`read_run_group_cohort`,
+issue 1830, 2026-11-14). An admin's cohort is unchanged.
 
 What each lane stamps, and why the rule changed on 2026-10-06. GCP Batch earns
 `batch_attested` from `batch_evidence.inspect_batch_runs`. The Docker lane runs

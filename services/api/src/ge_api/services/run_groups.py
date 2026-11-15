@@ -1572,7 +1572,7 @@ async def read_run_group_cohort(
             benchmark_evaluation_access(principal),
         )
         if can_read_run_group(anchor, principal)
-        else shared_group(principal)
+        else benchmark_evaluation_access(principal)
     )
     eligible = (
         sa.select(current_jobs.c.group_id.label("group_id"))
