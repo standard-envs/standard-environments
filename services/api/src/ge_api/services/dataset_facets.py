@@ -3,6 +3,7 @@ catalog writes mark the publications they change, and the site counts pass rebui
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import datetime
 from uuid import UUID
@@ -316,6 +317,15 @@ async def benchmark_facets(
             marked = [*marked, *unread]
         else:
             break
+    return _facets_from_rows(rows, filters)
+
+
+def _facets_from_rows(
+    rows: Sequence[sa.Row[tuple[str, str, str | None, int]]],
+    filters: PublicationFilters,
+) -> DatasetFacets:
+    """The response from a count's term rows, skipping its mark and stamp rows; each
+    selected registry term the rows lack is listed with a count of zero."""
     selected = _selected(filters)
     values: dict[str, list[DatasetFacetValue]] = {axis.value: [] for axis in AXES}
     for axis_value, key_value, label_value, total in rows:
