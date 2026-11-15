@@ -34,9 +34,9 @@ Order of a finished sign-in (`sign_in.py:27-38`): read the secret `alert-triage-
 - Not answered yet: the code exchange (`grant_type=authorization_code`) is a logged 400 `unsupported_grant_type`, and anything on accounts.google.com is a logged 404. Both belong to the sign-in link, which no scenario opens.
 - A refresh needs the client's id and secret (else 401 `invalid_client`) and a refresh token issued to that client (else 400 `invalid_grant`). The answer carries `access_token`, `expires_in` 3599, `scope` and `token_type`.
 - The job's own account is a service account whose public key the world registers. Its assertion must be signed by that key, name `https://oauth2.googleapis.com/token` as `aud`, be in date on the fake's clock and carry a `scope`; anything else is 400 `invalid_grant`. This is the request google-auth makes for a key file named by `GOOGLE_APPLICATION_CREDENTIALS`.
-- Impersonation needs a live token of an account the world lists as a minter of the target: no live token is 401, an account not listed or a target not listed is 403. `scope` must be a list of names and `lifetime` ASCII seconds, 3600 at most (default 3600), else 400. The answer is `accessToken` and `expireTime`.
+- Impersonation needs a live token of an account the world lists as a minter of the target: no live token is 401; an account not listed, a target not listed, or a caller's token without the `cloud-platform` or `iam` scope is 403. `scope` must be a list of names and `lifetime` ASCII seconds, 3600 at most (default 3600), else 400. The answer is `accessToken` and `expireTime`.
 - The world can also hand out a token with no request (`issue`), as the platform hands a job its account's token.
-- A token stops working when it expires. The log and `state()` name accounts, clients and scopes and never hold a token, a refresh token or a client secret.
+- A token stops working when it expires; `state()` keeps it, marked not live. An assertion's `nbf`, when sent, is read on the fake's clock. The log and `state()` name accounts, clients and scopes and never hold a token, a refresh token or a client secret.
 - Not recorded from Google, so the fake's own reading: every refusal's status and body, and whether a real refresh always answers `scope`.
 
 ## What a verifier can read back

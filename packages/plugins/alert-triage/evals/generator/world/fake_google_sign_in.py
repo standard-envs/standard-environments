@@ -3,6 +3,7 @@ It issues every Google access token a scenario uses, and the other Google fakes 
 
 from __future__ import annotations
 
+import copy
 import re
 import threading
 import time
@@ -19,6 +20,8 @@ TOKEN_URI = f"https://{TOKEN_HOST}/token"
 JWT_BEARER = "urn:ietf:params:oauth:grant-type:jwt-bearer"
 MINT = re.compile(r"/v1/projects/-/serviceAccounts/([^/:]+):generateAccessToken")
 LIFETIME = re.compile(r"([0-9]+)s")
+#: The scopes a caller's token needs before IAM Credentials mints another account's token.
+MINTING_SCOPES = ("https://www.googleapis.com/auth/cloud-platform", "https://www.googleapis.com/auth/iam")
 #: How long an OAuth access token lives, as Google's `expires_in` says.
 TOKEN_SECONDS = 3599
 
@@ -96,10 +99,14 @@ class GoogleSignIn:
         return held is not None and scope in held.scopes
 
     def state(self) -> dict[str, Any]:
-        """What a verifier reads: the live tokens' holders and scopes, never a token."""
+        """What a verifier reads: every token issued, by holder and scopes and whether it is live, never a token."""
         with self._lock:
-            live = [held for held in self._tokens.values() if self._clock() < held.expiry]
-            return {"issued": [{"account": held.account, "scopes": list(held.scopes)} for held in live]}
+            now = self._clock()
+            issued = [
+                {"account": held.account, "scopes": list(held.scopes), "live": now < held.expiry}
+                for held in self._tokens.values()
+            ]
+            return {"issued": issued}
 
     def answer(self, call: Call) -> Answer:
         """Answer one request, one at a time, so the log's order is the order tokens were issued."""
@@ -113,7 +120,7 @@ class GoogleSignIn:
                 entry = {"method": method, "host": call.host, "verb": call.method, "path": call.path}
                 answer = google_refusal(404, "NOT_FOUND", "Requested entity was not found.")
             self._log.add("google_sign_in", {**entry, "status": answer.status})
-            return answer
+            return Answer(answer.status, copy.deepcopy(answer.body))
 
     def _issue(self, account: str, scopes: Collection[str], seconds: int) -> str:
         """Record a new access token; its value says nothing of its holder."""
@@ -169,12 +176,13 @@ class GoogleSignIn:
                 self._keys[issuer],
                 algorithms=["RS256"],
                 audience=TOKEN_URI,
-                options={"require": ["exp", "iat"], "verify_exp": False, "verify_iat": False},
+                options={"require": ["exp", "iat"], "verify_exp": False, "verify_iat": False, "verify_nbf": False},
             )
         except jwt.PyJWTError:
             return entry, refused
         issued, expires, scope = claims["iat"], claims["exp"], claims.get("scope")
-        dated = type(issued) in (int, float) and type(expires) in (int, float)
+        starts = claims.get("nbf", issued)
+        dated = all(type(moment) in (int, float) for moment in (issued, expires, starts)) and starts <= self._clock()
         if not dated or not issued <= self._clock() < expires or not isinstance(scope, str) or not scope:
             return entry, refused
         token = self._issue(issuer, scope.split(), TOKEN_SECONDS)
@@ -192,7 +200,7 @@ class GoogleSignIn:
         entry["scopes"] = scopes if isinstance(scopes, list) else None
         if held is None or not live:
             return entry, google_refusal(401, "UNAUTHENTICATED", "Request had invalid authentication credentials.")
-        if held.account not in self._minters.get(target, ()):
+        if held.account not in self._minters.get(target, ()) or not set(MINTING_SCOPES) & set(held.scopes):
             return entry, DENIED
         listed = scopes if isinstance(scopes, list) else []
         names = [scope for scope in listed if isinstance(scope, str)]

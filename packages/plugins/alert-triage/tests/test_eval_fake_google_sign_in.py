@@ -240,6 +240,8 @@ def test_the_job_mints_the_readers_token_with_the_plugins_own_code(tmp_path, mon
         pytest.param({"iat": int(NOW) + 60, "exp": int(NOW) + 3600}, id="not yet issued"),
         pytest.param({"exp": "soon"}, id="a date that is no number"),
         pytest.param({"scope": ""}, id="no scope"),
+        pytest.param({"nbf": int(NOW) + 60}, id="not valid until later on the fake's clock"),
+        pytest.param({"nbf": "soon"}, id="a start that is no number"),
         pytest.param(jwt.api_jws.encode(b'{"iss": ["a"]}', KEY, algorithm="RS256"), id="an issuer that is no name"),
     ],
 )
@@ -270,6 +272,24 @@ def test_only_an_account_named_as_minter_gets_another_accounts_token(wired):
 
     assert statuses == [401, 401, 403, 403, 200]
     assert [held["account"] for held in wired.fake.state()["issued"]] == [JOB, MAILBOX, READER]
+
+
+def test_a_minter_whose_token_lacks_the_cloud_scope_mints_nothing(wired):
+    """IAM Credentials takes a token scoped to `cloud-platform` or `iam`, so a job that asked less is refused."""
+    narrow = wired.fake.issue(JOB, [reader.SCOPES[0]])
+    iam = wired.fake.issue(JOB, ["https://www.googleapis.com/auth/iam"])
+    body = {"scope": reader.SCOPES}
+
+    assert [wired.mint(narrow, body).status, wired.mint(iam, body).status] == [403, 200]
+
+
+def test_changing_an_answer_does_not_change_the_next_one(wired):
+    """A caller may write into the body it was given; the refusal the fake keeps is its own."""
+    mailbox = wired.fake.issue(MAILBOX, [PLATFORM])
+    first = wired.mint(mailbox, {"scope": reader.SCOPES})
+    first.body["error"]["message"] = "changed"
+
+    assert wired.mint(mailbox, {"scope": reader.SCOPES}).body["error"]["message"] != "changed"
 
 
 @pytest.mark.parametrize(
@@ -306,7 +326,10 @@ def test_a_token_stops_working_when_it_expires(tmp_path):
     assert wired.mint(job, {"scope": reader.SCOPES}).status == 401
     now[0] = NOW + 3599
     assert not wired.fake.allows(token, MODIFY) and wired.fake.holder(token) is None
-    assert wired.fake.state() == {"issued": []}
+    assert [(held["account"], held["live"]) for held in wired.fake.state()["issued"]] == [
+        (MAILBOX, False),
+        (JOB, False),
+    ]
 
 
 def test_refreshes_arriving_together_each_get_their_own_token(tmp_path):
