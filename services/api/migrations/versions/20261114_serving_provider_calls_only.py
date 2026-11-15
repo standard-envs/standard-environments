@@ -26,7 +26,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Delete rows with null prompt tokens, then require prompt tokens again.
-    Those rows sum counts the trials still store, so no record is lost."""
+    The trials keep their counts; a job's rows return only if it is ingested again."""
     op.execute("DELETE FROM job_serving_providers WHERE prompt_tokens IS NULL")
     op.alter_column(
         "job_serving_providers",

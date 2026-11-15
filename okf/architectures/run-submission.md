@@ -2457,7 +2457,8 @@ with `calls` set and the token columns null. Each ingest rebuilds them from
 every stored trial's `agent_result.metadata.served_by_calls`. They never
 replace a row with token counts (platform-gateway, "Serving provider"). Past
 calls are not backfilled. A run that never reached the gateway has no row if
-its client named no provider, or if it ran through Harbor's own LiteLLM client.
+its client named no provider, if it streamed its replies (Archipelago Singleshot),
+or if it ran through Harbor's own LiteLLM client.
 
 The same submission freezes the model's sampling (2026-10-04):
 the fields of `SelfHostedAliasFacts.sampling` that the route's protocol carries

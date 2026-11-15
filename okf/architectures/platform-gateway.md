@@ -983,7 +983,11 @@ calls skip the gateway. Atlas, APEX-SWE, the Archipelago family, EnterpriseBench
 and EnterpriseOps all share one tally, `Usage` in `benchmark_agents/model.py`.
 It counts each reply's `provider` and writes `{provider: calls}` into the
 trial's `agent_result.metadata.served_by_calls`. A reply that names no provider
-is not counted, the same as a spend row with no `served_by`. Every ingest
+is not counted, the same as a spend row with no `served_by`. Archipelago
+Singleshot is the one port that streams, and LiteLLM's stream wrapper drops
+OpenRouter's `provider` from every chunk and from `stream_chunk_builder`'s reply,
+so its trials record no providers. `test_litellm_openrouter_provider.py` checks both
+paths against an OpenRouter-shaped local server. Every ingest
 (`ingest_job_result`, which the worker, corpus import and CLI import all call)
 then runs `record_trial_serving_providers`. It sums the job's stored trials into
 calls-only rows, which hold calls and no tokens, through the same upsert as the

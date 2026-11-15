@@ -80,7 +80,9 @@ admitted route, so each of those ports, `archipelago_responses` included, sends 
 admitted model's cache markers without a per-port decision. Their shared `Usage`
 tally also counts each reply's serving provider into the trial's
 `agent_result.metadata.served_by_calls` (2026-11-14, #1610; platform-gateway,
-"Serving provider"), with no per-port code. `benchmark_agents/model.py` is a common
+"Serving provider"), with no per-port code. `archipelago_singleshot` is the exception.
+It streams, and LiteLLM drops `provider` from stream chunks, so it records none.
+`benchmark_agents/model.py` is a common
 source path, so that edit changed every direct port's source hash. The retained
 snapshot is rebuilt when its hashes no longer match this image
 (`current_harness_registry`), and a smoke proof stays valid after an agent edit

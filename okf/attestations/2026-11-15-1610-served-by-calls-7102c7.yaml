@@ -68,3 +68,24 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because results.py is in its sources; the only change there is ingest_job_result's new last call, record_trial_serving_providers, which writes no trial, reward or outcome field. Searched the body for ingest_job_result, job_serving_providers, serving provider and served_by: no hit. Not otherwise re-read."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/1610-served-by-calls"
+  at: "2026-11-15T00:43:13Z"
+  kind: reread
+  status: pass
+  method: "Review round 1: read the added sentence against archipelago_singleshot.py (acompletion stream=True, stream_chunk_builder, usage.record of a SimpleNamespace) and the two tests in test_litellm_openrouter_provider.py, which pass against an OpenRouter-shaped local server. The rest of the note was not re-read."
+  details: "Review round 1: Archipelago Singleshot streams, and LiteLLM drops provider from stream chunks, so its trials record none."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/1610-served-by-calls"
+  at: "2026-11-15T00:43:15Z"
+  kind: reread
+  status: pass
+  method: "Review round 1: read the added sentences against archipelago_singleshot.py and test_litellm_openrouter_provider.py. The rest of the note was not re-read."
+  details: "Review round 1: archipelago_singleshot records no providers because it streams."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/1610-served-by-calls"
+  at: "2026-11-15T00:43:17Z"
+  kind: reread
+  status: pass
+  method: "Review round 1: read the changed last sentence of the job_serving_providers paragraph against archipelago_singleshot.py and test_litellm_openrouter_provider.py. The rest of the note was not re-read."
+  details: "Review round 1: a streamed run (Archipelago Singleshot) gets no calls-only rows."

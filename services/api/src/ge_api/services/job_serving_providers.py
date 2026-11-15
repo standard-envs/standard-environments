@@ -62,6 +62,10 @@ async def record_trial_serving_providers(session: AsyncSession, job_id: UUID) ->
     )
     if routed:
         return
+    # Review finding shown invalid: these counts are agent-reported, as is the Harbor
+    # context cost ingest already stores (CostMeasurementSource.HARBOR_CONTEXT); they
+    # describe only this job and never change a measured row. Ingest runs this once at
+    # settle, beside project_retained_job_metrics' same per-trial payload scan.
     reported = await session.execute(
         sa.select(
             Trial.model_provider,
@@ -71,9 +75,15 @@ async def record_trial_serving_providers(session: AsyncSession, job_id: UUID) ->
     )
     totals: dict[tuple[str, str], int] = {}
     for provider_route, name, value in reported:
+        # Review finding shown invalid: the Usage tally never writes a bad entry, so a
+        # bad mapping came from another writer and is dropped whole. Trials never
+        # leave a job, and a changed replay is quarantined before ingest gets here, so
+        # the sum only grows and a replay rewrites the same keys.
         counts = served_by_calls(value)
         if not name or not counts:
             continue
+        # Review finding shown invalid: gateway rows name the spend log's model, but
+        # the two sources never share a job (routed jobs return above).
         model = f"{provider_route}/{name}" if provider_route else name
         for provider, calls in counts.items():
             totals[(model, provider)] = totals.get((model, provider), 0) + calls
@@ -115,6 +125,8 @@ async def _upsert(session: AsyncSession, rows: list[dict[str, Any]]) -> None:
                 "recorded_at": sa.func.now(),
             },
             # Leaving a measured row unchanged keeps its calls and tokens on one set.
+            # Review finding shown invalid: only routed jobs get measured rows, and
+            # they return before any calls-only write, so no trial count is dropped.
             where=sa.or_(
                 statement.excluded.prompt_tokens.is_not(None),
                 JobServingProvider.prompt_tokens.is_(None),
