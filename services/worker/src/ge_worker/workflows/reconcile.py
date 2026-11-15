@@ -8,7 +8,11 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 
 from temporalio import workflow
-from temporalio.exceptions import ApplicationError, WorkflowAlreadyStartedError
+from temporalio.exceptions import (
+    ApplicationError,
+    WorkflowAlreadyStartedError,
+    is_cancelled_exception,
+)
 
 with workflow.unsafe.imports_passed_through():
     from ge_worker.workflows.housekeeping import HousekeepingInput
@@ -47,8 +51,13 @@ def wake_due(request: ReconcileInput, last: datetime, now: datetime) -> bool:
 
 
 def _read_child(child: workflow.ChildWorkflowHandle) -> None:
-    """Read a completed child's failure while its parent run is still open."""
-    if not child.cancelled() and (error := child.exception()) is not None:
+    """Read a completed child's failure while its parent run is open, ignoring
+    cancellation."""
+    if (
+        not child.cancelled()
+        and (error := child.exception()) is not None
+        and not is_cancelled_exception(error)
+    ):
         workflow.logger.warning("housekeeping child %s failed: %s", child.id, error)
 
 

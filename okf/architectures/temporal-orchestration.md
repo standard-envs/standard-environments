@@ -475,6 +475,8 @@ period) as `HousekeepingWorkflow` children (id `housekeeping-<row>.<deployment>`
 policy abandon), all in one workflow-task round trip, and the loop awaits none of them. Each started child
 gets a done callback that reads its exception and logs a failure delivered while the parent run is open
 at WARNING, preventing the SDK's unretrieved-child ERROR for that failure without another asyncio task.
+The callback ignores both asyncio task cancellation and Temporal child cancellation, which the SDK
+delivers as `ChildWorkflowError` with a `CancelledError` cause.
 After the parent continues as new, an abandoned child's failure does not reach the closed run or carry
 into the new one ([Temporal child workflows](https://docs.temporal.io/child-workflows)); that late failure
 gets no warning from the old parent. A row still
