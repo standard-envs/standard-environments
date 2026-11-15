@@ -788,3 +788,44 @@ async def test_a_rerun_launch_wakes_its_source_group(isolated_engine) -> None:
         ),
     )
     assert woken == {f"run_group_retry:{g}" for g in (s.group.group_id, rerun.group_id)}
+
+
+@pytest.mark.parametrize("table", sorted(t for t, facts in RETRY_READ.items() if facts))
+async def test_a_watched_column_set_to_its_own_value_wakes_nothing(
+    isolated_engine, table: str
+) -> None:
+    """Setting a watched column to the value it holds fires the update trigger, whose
+    `WHEN` finds the row unchanged and sends no retry state."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    s = await _retry_group(factory)
+    async with factory() as seed:
+        await seed.execute(
+            sa.insert(JobProviderPhase).values(
+                job_id=s.j1.job_id,
+                phase=LOCAL_SHIP_PHASE,
+                provider="docker",
+                external_job_name=str(s.j1.job_id),
+                output_digest=_digest("run-tree"),
+            )
+        )
+        await seed.execute(
+            sa.insert(TrialReward).values(
+                trial_id=s.tr.trial_id, dimension="reward", value=1, status="scored"
+            )
+        )
+        await seed.commit()
+    # A tile moving between two states other than open is held by
+    # `test_only_a_tile_leaving_or_entering_open_wakes_the_groups_holding_it`.
+    columns = [column for column in RETRY_READ[table] if " " not in column]
+    woke = []
+    async with _heard(isolated_engine) as heard, factory() as writer:
+        for column in columns:
+            rows = await writer.execute(
+                sa.text(f"UPDATE {table} SET {column} = {column} RETURNING 1")
+            )
+            assert rows.all(), (table, column)
+            await writer.commit()
+            sent = await _sent(writer, heard)
+            if any(subject.startswith("run_group_retry:") for subject in sent):
+                woke.append(column)
+    assert not woke, f"{table}: {woke}"
