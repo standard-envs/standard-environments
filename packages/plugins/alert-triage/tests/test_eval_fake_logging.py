@@ -479,6 +479,14 @@ SMALL = [
         ("severity:*", ["a", "b"]),
         ("NOT severity:*", ["c"]),
         ("jsonPayload.n=NULL_VALUE", []),
+        ("jsonPayload.tags=(prod AND web)", ["b"]),
+        ("jsonPayload.tags=(prod AND db)", []),
+        ("jsonPayload.tags:(pro AND we)", ["b"]),
+        ('timestamp!="2026-11-05T19:00:00"', []),
+        ('timestamp>"2026-11-05T18:00:00"', []),
+        ('timestamp<"2026-11-05T20:00:00"', []),
+        ("jsonPayload.w=be\u00adta", ["a"]),
+        ("be\u200bta", ["a"]),
     ],
 )
 def test_the_reader_follows_loggings_own_rules_where_the_recordings_are_silent(text, expected):
@@ -486,6 +494,23 @@ def test_the_reader_follows_loggings_own_rules_where_the_recordings_are_silent(t
     passes = filters.compiled(text)
 
     assert [entry["insertId"] for entry in SMALL if passes(entry)] == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ('timestamp="2026-11-05"', True),
+        ('timestamp!="2026-11-05"', False),
+        ('timestamp>"2026-11-05"', False),
+        ('timestamp>="2026-11-05"', True),
+        ('timestamp<="2026-11-05"', True),
+        ('timestamp<"2026-11-06"', True),
+        ('timestamp:"2026-11-05"', True),
+    ],
+)
+def test_a_day_alone_is_its_midnight_in_utc(text, expected):
+    """Logging reads `YYYY-MM-DD` as `YYYY-MM-DDT00:00:00Z`, for equality and the orderings alike."""
+    assert filters.compiled(text)({"timestamp": "2026-11-05T00:00:00Z"}) is expected
 
 
 def test_a_filter_nested_deeper_than_the_reader_can_follow_is_a_400_and_logged(wired):

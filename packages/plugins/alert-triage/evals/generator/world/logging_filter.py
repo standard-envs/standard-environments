@@ -22,6 +22,10 @@ BARE = re.compile(r'[^\s()"]+')
 WORD = re.compile(r"(AND|OR|NOT)\b")
 #: The fraction of a second in a time; Logging keeps nine digits and `datetime` only six.
 FRACTION = re.compile(r"(?<=:\d\d)\.(\d+)")
+#: A day alone, which Logging reads as its midnight in UTC.
+DAY = re.compile(r"\d{4}-\d\d-\d\d")
+#: The code points NFKC_CF drops (Unicode's Default_Ignorable_Code_Point), which `unicodedata` does not list.
+IGNORED = re.compile("[­͏؜ᅟᅠ឴឵᠋-᠏​-‏‪-‮⁠-⁯ㅤ︀-️﻿ﾠ￰-￸\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff]")
 #: The paths of an entry that hold a time; a payload's own `timestamp` is text, as Logging stores it.
 TIMES = (["timestamp"], ["receiveTimestamp"])
 SEVERITIES = ("DEFAULT", "DEBUG", "INFO", "NOTICE", "WARNING", "ERROR", "CRITICAL", "ALERT", "EMERGENCY")
@@ -36,8 +40,9 @@ ESCAPES = {"n": "\n", "t": "\t", "r": "\r"}
 
 
 def _folded(text: str) -> str:
-    """Text as Logging compares it outside a regular expression: NFKC with case folded, so `Straße` is `strasse`."""
-    return unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", text).casefold())
+    """Text as Logging compares it outside a regular expression: NFKC_CF, so `Straße` is `strasse`
+    and a soft hyphen is not there."""
+    return unicodedata.normalize("NFKC", IGNORED.sub("", unicodedata.normalize("NFKC", text)).casefold())
 
 
 def _unescaped(text: str) -> str:
@@ -91,6 +96,8 @@ def _compare(path: list[str], operator: str, value: str, bare: bool = False) -> 
     """One comparison of a field with one value; a field the entry lacks matches nothing, `!=` and `!~` included.
     `bare` says the value stood outside quotes, where `*` asks for presence and `NULL_VALUE` for a null."""
     exists, null = bare and operator == ":" and value == "*", bare and value == "NULL_VALUE"
+    if path in TIMES and operator != ":" and DAY.fullmatch(value):
+        value += "T00:00:00Z"  # Logging reads a day alone as its midnight in UTC
     with warnings.catch_warnings():
         # Logging's expressions are RE2, where `[[]` is plain; Python reads it the same and only warns.
         # Review (bot, 2026-11-15), not changed: Python's engine stays. RE2 would be a new dependency for
@@ -139,8 +146,9 @@ def _compare(path: list[str], operator: str, value: str, bare: bool = False) -> 
 def _converts(path: list[str], held: Any, value: str) -> bool:
     """Whether a value can be read as what the field holds, where that is a time, a severity or a boolean.
     Logging fails the comparison, whatever its operator, when the value does not convert."""
-    if path in TIMES:
-        return instant(value) is not None
+    if path in TIMES:  # Logging's page shows no time without a zone, so one is read as no time
+        moment = instant(value)
+        return moment is not None and moment[0].tzinfo is not None
     if path == ["severity"]:
         return value.upper() in SEVERITIES
     return not isinstance(held, bool) or _folded(value) in ("true", "false")
