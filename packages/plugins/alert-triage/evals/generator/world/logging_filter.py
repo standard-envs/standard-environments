@@ -23,6 +23,8 @@ BARE = re.compile(r'[^\s()"]+')
 WORD = re.compile(r"(AND|OR|NOT)\b")
 #: The fraction of a second in a time; Logging keeps nine digits and `datetime` only six.
 FRACTION = re.compile(r"(?<=:\d\d)\.(\d+)")
+#: A time as RFC 3339 writes it, which is narrower than what `datetime.fromisoformat` takes.
+MOMENT = re.compile(r"\d{4}-\d\d-\d\d[Tt]\d\d:\d\d:\d\d(?:\.\d+)?(?:[Zz]|[+-]\d\d:\d\d)")
 #: A day alone, which Logging reads as its midnight in UTC.
 DAY = re.compile(r"\d{4}-\d\d-\d\d")
 #: The code points NFKC_CF drops (Unicode's Default_Ignorable_Code_Point), which `unicodedata` does not list.
@@ -51,20 +53,26 @@ def _unescaped(text: str) -> str:
     return re.sub(r"\\(.)", lambda found: ESCAPES.get(found[1], found[1]), text)
 
 
-def _strings(value: Any) -> list[str]:
-    """Every string, number and boolean under a value, as text, for a search with no field."""
-    if isinstance(value, dict):
-        return [found for inner in value.values() for found in _strings(inner)]
-    if isinstance(value, list):
-        return [found for inner in value for found in _strings(inner)]
-    return [] if value is None else [str(value)]
+def _has(held: Any, value: str) -> bool:
+    """`:` over everything under a value: text by any part of it, a number or a boolean only as a whole.
+    Logging's page gives `:` to text and is silent on the rest, where equality is the narrowest reading."""
+    if isinstance(held, dict):
+        return any(_has(inner, value) for inner in held.values())
+    if isinstance(held, list):
+        return any(_has(inner, value) for inner in held)
+    if isinstance(held, str):
+        return _folded(value) in _folded(held)
+    if isinstance(held, bool):
+        return _folded(value) == str(held).lower()
+    number = _number(value)
+    return held is not None and number is not None and held == number
 
 
 def instant(text: str) -> tuple[datetime, int] | None:
     """An RFC 3339 time as its whole second and its nanoseconds, or None when the text is not one."""
     cut = FRACTION.search(text)
     try:
-        second = datetime.fromisoformat(FRACTION.sub("", text, count=1))
+        second = datetime.fromisoformat(FRACTION.sub("", text.upper(), count=1))  # RFC 3339 allows `t` and `z`
     except ValueError:
         return None
     return second, int(cut[1].ljust(9, "0")[:9]) if cut else 0
@@ -120,7 +128,7 @@ def _compare(path: list[str], operator: str, value: str, bare: bool = False) -> 
     def found(held: Any) -> bool:
         """Whether one value the path leads to passes: a list by any member, an object never."""
         if operator == ":":
-            return any(_folded(value) in _folded(text) for text in _strings(held))
+            return _has(held, value)
         if isinstance(held, list):  # Logging compares each member and takes any that passes
             return any(one(member) for member in held if not isinstance(member, dict | list))
         return False if isinstance(held, dict) else one(held)
@@ -148,8 +156,7 @@ def _converts(path: list[str], held: Any, value: str) -> bool:
     """Whether a value can be read as what the field holds, where that is a time, a severity or a boolean.
     Logging fails the comparison, whatever its operator, when the value does not convert."""
     if path in TIMES:  # Logging's page shows no time without a zone or with a space, so one is read as no time
-        moment = instant(value)
-        return moment is not None and moment[0].tzinfo is not None and " " not in value
+        return MOMENT.fullmatch(value) is not None and instant(value) is not None
     if path == ["severity"]:
         return value.upper() in SEVERITIES
     return not isinstance(held, bool) or _folded(value) in ("true", "false")
@@ -260,7 +267,7 @@ class _Reader:
         if path is None or operator is None:
             self.at = start
             text = self.value()
-            return lambda entry: any(_folded(text) in _folded(found) for found in _strings(entry))
+            return lambda entry: _has(entry, text)
         names = [_unescaped(part[1]) if part[1] is not None else part[0] for part in SEGMENT.finditer(path[0])]
         return self.right_side(names, operator[0])
 
@@ -281,15 +288,13 @@ class _Reader:
         return bare[0]
 
     def right_side(self, path: list[str], operator: str) -> Test:
-        """One value, or values in brackets joined by `OR` or `AND`, each compared with the same field."""
+        """One value, or values in brackets joined by `OR`, `AND` or nothing, each compared with the same field.
+        Values side by side are joined by `AND`, as in Logging's own `textPayload:(unicorn phoenix)`."""
         if not self.literal("("):
             return self.comparison(path, operator, self.value())
         tests, joins = [self.comparison(path, operator, self.value())], set()
         while not self.literal(")"):
-            join = self.word("OR", "AND")
-            if join is None:
-                raise self.fail()
-            joins.add(join)
+            joins.add(self.word("OR", "AND") or "AND")
             tests.append(self.comparison(path, operator, self.value()))
         if len(joins) > 1:
             raise self.fail()
