@@ -125,6 +125,8 @@ export function CampaignJoin({
     if (refused !== null) {
       setLatestError(refused instanceof Error ? refused.message : "The latest versions could not be started.");
     }
+    // Review finding shown invalid: `invalidateQueries` resolves when a refetch fails (`throwOnError`
+    // is off) and the reruns' errors are caught above, so this await cannot leave the flag set.
     await Promise.all([
       refresh(),
       ...moving.map((groupId) => queryClient.invalidateQueries({ queryKey: runGroupRetryStateKey(devUserId, groupId) })),

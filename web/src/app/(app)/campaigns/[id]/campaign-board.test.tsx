@@ -978,6 +978,29 @@ describe("joining", () => {
     expect(launch.mock.calls[0]?.[0]).toMatchObject({ fromOrdinal: 1, toOrdinal: 9, maxTasks: 9 });
   });
 
+  it("keeps the form held by a rerun after the join settles, and frees it when both are done", async () => {
+    vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: ID, claimed: 9 });
+    vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockResolvedValue(retryState(["t2"]));
+    let finishRerun = () => {};
+    vi.spyOn(runGroupsApi, "rerunRunGroup").mockReturnValue(
+      new Promise((resolve) => {
+        finishRerun = () => resolve({} as never);
+      }),
+    );
+    renderBoard(campaign({ viewerGroupIds: ["g1"] }), [tile(0), OPEN_TILE]);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Set up my run" }));
+    await user.click(screen.getByRole("button", { name: "Use latest version" }));
+    await screen.findByRole("button", { name: "Starting…" });
+    await user.click(screen.getByRole("button", { name: "Join campaign" }));
+    await screen.findByText("9 tasks claimed.");
+
+    expect(screen.getByRole("spinbutton", { name: "To" })).toBeDisabled();
+    finishRerun();
+    await waitFor(() => expect(screen.getByRole("spinbutton", { name: "To" })).toBeEnabled());
+  });
+
   it("submits the range it was clicked on when other claims land during its model save", async () => {
     const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: ID, claimed: 10 });
     let finishSave = () => {};

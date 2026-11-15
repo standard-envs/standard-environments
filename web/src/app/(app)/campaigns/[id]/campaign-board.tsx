@@ -191,6 +191,8 @@ export function CampaignBoard({
   const filling = status === "filling";
   const isLive = filling || status === "open";
   // A join's own claims move the automatic range, so a running join keeps the one it started on.
+  // Review finding shown invalid: a rerun alone launches nothing that captured a selection, so the
+  // automatic range may follow its claims; a join clicked during it holds the range from its start.
   const range = picked ?? started ?? nextOpenRange(tiles, taskTotal, FIRST_RANGE) ?? { first: 1, last: 1 };
   const running = tiles.filter((tile) => tile.state === "running").length;
   const pledged = tiles.filter((tile) => tile.state !== "open").length;
