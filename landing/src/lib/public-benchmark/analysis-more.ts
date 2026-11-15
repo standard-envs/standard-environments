@@ -39,6 +39,8 @@ const MEASURES = [
   {
     field: "tokens_per_round", button: "Total tokens", words: "Total tokens per round",
     labels: /** *value* in three, two and one figures. */ (value: number) => FIGURES.map(/** *value* in *each*'s figures. */ each => each.count.format(value)),
+    // Review note: the leaderboard's cell prints this field rounded to whole tokens (render.ts `usageCells`, `exactTokens`),
+    // and the unit is a whole token, so a fractional figure here would disagree with the table above for the same row.
     exact: /** *value* as a whole number of tokens. */ (value: number) => `${Math.round(value).toLocaleString("en-US")} tokens`,
   },
 ] as const;
@@ -144,8 +146,8 @@ interface Point {
 
 /** The scatter on a *width* by *height* canvas: a dot per model group in its colour, cost from 0, the score fitted to the dots;
  *  *names* puts each name beside its dot, calling *missed* if one has no room. A hover card gives the figures. */
-function scatterOption(points: Point[], t: Tokens, width: number, height: number, dots: () => Box[], animate: boolean,
-  names: { missed: () => void } | null) {
+function scatterOption(points: Point[], t: Tokens, { width, height, dots, animate, names }:
+  { width: number; height: number; dots: () => Box[]; animate: boolean; names: { missed: () => void } | null }) {
   const bounded = points.every(/** Whether *point*'s score lies from 0 to 1. */ point => point.value[1] >= 0 && point.value[1] <= 1);
   /** An axis's labels and dotted gridlines in the tile's muted ink. */
   const axis = (print: (value: number) => string) => ({
@@ -304,9 +306,10 @@ export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule)
       .map(/** The dot's box around its centre. */ ([x, y]) => ({ x: x - DOT / 2, y: y - DOT / 2, width: DOT, height: DOT }));
     const width = pointBox.clientWidth || ROW_UNMEASURED;
     let missed = false;
-    pointChart.setOption(scatterOption(dots, t, width, height, dotBoxes, animate, { missed: /** Note that a name had no room by its dot. */ () => { missed = true; } }), true);
+    const canvas = { width, height, dots: dotBoxes, animate };
+    pointChart.setOption(scatterOption(dots, t, { ...canvas, names: { missed: /** Note that a name had no room by its dot. */ () => { missed = true; } } }), true);
     // If any name has no room beside its own dot, the dots are redrawn unnamed and the list under the chart names every group, cheapest first.
-    if (missed) pointChart.setOption(scatterOption(dots, t, width, height, dotBoxes, animate, null), true);
+    if (missed) pointChart.setOption(scatterOption(dots, t, { ...canvas, names: null }), true);
     legend.hidden = !missed;
     legend.replaceChildren(...(missed ? dots.map(/** *dot*'s list row: its colour, name, harness line and figures. */ dot => {
       const swatch = el(doc, "span", "pointSwatch");

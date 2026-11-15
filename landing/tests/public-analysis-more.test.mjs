@@ -235,6 +235,19 @@ test("the switch moves Per round to total tokens on the same chart, each bar pri
   assert.match(chart.last.tooltip.formatter({ data: series.data[0] }), /11,000 tokens per round/, "the hover card keeps the exact count");
 });
 
+test("a fractional token count reads in the hover card and table as the leaderboard prints it for the same row", /** Fails if See more prints tokens per round other than as the leaderboard's whole-token figure. */ async () => {
+  const parts = listing(/** The first group with a fractional token count. */ index => (index === 0 ? { tokens_per_round: 1234.6 } : {}));
+  const row = parts.find(/** Whether *part* is the leaderboard. */ part => part.part === "leaderboard").content.rows[0];
+  const printed = `${usageCells(row).exactTokens} tokens`;
+  const { root, charts } = await opened(parts);
+  measure(root, "Total tokens").click();
+  const option = perRound(root, charts).last;
+  const bar = option.series[0].data.find(/** Whether *each* is the row's bar. */ each => each.model === row.model);
+  assert.equal(bar.figures, `${printed} per round`, "the hover card shows the leaderboard's figure");
+  const cells = [...tile(root, "Per round").querySelectorAll("table[aria-label='Total tokens per round by model'] tbody td")].map(/** *cell*'s text. */ cell => cell.textContent);
+  assert.ok(cells.includes(printed), "the table shows the leaderboard's figure");
+});
+
 test("a closed See more draws nothing, and opening it again shows figures that changed while it was closed", /** Fails if a live update draws into the hidden, zero-height tiles. */ async () => {
   const { root, view, charts } = await opened();
   const chart = perRound(root, charts);
@@ -312,13 +325,14 @@ test("See more that cannot draw keeps its charts, and opening it again draws int
 });
 
 test("opening See more again draws each chart once, though its box resizes as it opens and as it is drawn", /** Fails if a resize to an unchanged width redraws the same scene. */ async () => {
+  const mine = watches.length;
   const { root, charts } = await opened();
   const chart = perRound(root, charts);
   moreButton(root).click();
   moreButton(root).click();
   const drawn = chart.options.length;
-  resizeAll();
-  resizeAll();
+  resizeAll(mine);
+  resizeAll(mine);
   assert.equal(chart.options.length, drawn, "a resize to the same width draws nothing new");
 });
 
@@ -501,7 +515,7 @@ test("Score against cost spends no width on a reserved name margin and prints sh
 
 test("a model group with no cost has no bar and no point, and one with no tokens has no tokens bar, as the tile skips a model with no mean", /** Fails if a missing value draws as a zero bar or point, or hides the group on the other measure. */ async () => {
   const content = analysisContent();
-  const parts = listing(/** No cost for the first group, no tokens for the second. */ index => (index === 0 ? { cost_per_round: null } : index === 1 ? { tokens_per_round: null } : {}), content);
+  const parts = listing(/** No cost for the first group, no tokens for the second. */ index => [{ cost_per_round: null }, { tokens_per_round: null }][index] ?? {}, content);
   const { root, charts } = await opened(parts);
   const [noCost, noTokens] = content.models.map(/** *model*'s name. */ model => model.model);
   /** The models Per round shows bars for. */
@@ -579,6 +593,17 @@ test("a dot's name is one line, its model, gaining the harness only where anothe
   assert.ok(names.includes("{name|claude-opus-5-5} {meta|claude-code / 2.1.0}"));
   assert.ok(names.includes("{name|claude-opus-5-5} {meta|antigravity-cli / 1.4.12}"));
   assert.ok(names.includes("{name|model-4}"), "a model no other group has keeps its bare name");
+});
+
+test("two groups sharing model and harness name their reasoning too, so their dots read apart", /** Fails if groups differing only in reasoning get the same name. */ async () => {
+  const content = analysisContent();
+  Object.assign(content.models[0], { model: "claude-opus-5-5", harness: "claude-code / 2.1.0", reasoning: "high" });
+  Object.assign(content.models[1], { model: "claude-opus-5-5", harness: "claude-code / 2.1.0", reasoning: "medium" });
+  const { root, charts } = await opened(listing(undefined, content));
+  const [series] = scatter(root, charts).last.series;
+  const names = series.data.map(/** *point*'s name. */ point => series.label.formatter({ data: point }));
+  assert.ok(names.includes("{name|claude-opus-5-5} {meta|claude-code / 2.1.0 · high}"), names.join(" | "));
+  assert.ok(names.includes("{name|claude-opus-5-5} {meta|claude-code / 2.1.0 · medium}"), names.join(" | "));
 });
 
 test("two groups sharing model, harness and reasoning take the tile colour in leaderboard order, until the API publishes a group key", /** Fails if today's identity match changes without the group key that replaces it. */ async () => {

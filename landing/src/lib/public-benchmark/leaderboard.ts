@@ -3,8 +3,11 @@
 const tinyCost = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 2 });
 
 /** A cost in dollars as the leaderboard prints it: cents, four places under a cent, two figures under a hundredth of a cent. */
-export const costText = (cost: number) =>
-  `$${cost >= 0.01 ? cost.toFixed(2) : cost > 0 && cost < 0.0001 ? tinyCost.format(cost) : cost.toFixed(4)}`;
+export function costText(cost: number): string {
+  if (cost >= 0.01) return `$${cost.toFixed(2)}`;
+  if (cost > 0 && cost < 0.0001) return `$${tinyCost.format(cost)}`;
+  return `$${cost.toFixed(4)}`;
+}
 
 export interface LeaderboardRow {
   rank: number | null; model: string; harness: string; reasoning: string; mean_score: number | null;

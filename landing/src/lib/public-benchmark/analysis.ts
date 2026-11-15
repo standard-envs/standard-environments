@@ -350,8 +350,9 @@ export const groupName = (row: { model: string; harness: string; reasoning: stri
 export function shortName(row: { model: string; harness: string; reasoning: string }, rows: typeof row[]): string {
   const models = rows.filter(/** Whether *other* has this model. */ other => other.model === row.model);
   const harnesses = models.filter(/** Whether *other* has this harness too. */ other => other.harness === row.harness);
-  const extra = models.length < 2 ? [] : harnesses.length < 2 ? [row.harness] : [row.harness, row.reasoning];
-  return [span("name", row.model), ...(extra.length ? [span("meta", extra.join(" · "))] : [])].join(" ");
+  if (models.length < 2) return span("name", row.model);
+  const extra = harnesses.length < 2 ? [row.harness] : [row.harness, row.reasoning];
+  return [span("name", row.model), span("meta", extra.join(" · "))].join(" ");
 }
 
 /** The bars, upright in *rows*' order from the left: each in its slot's own fill, its value printed by *print* above it
@@ -393,7 +394,7 @@ export function barOption(rows: BarRow[], t: Tokens, size: { bar: number; left: 
 
 /** *pair*'s bars: one per model with an entry, best mean first, each in its row's colour, on a 0 to 1 axis while every
  *  mean is a 0 to 1 score. */
-function meanOption(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens, size: Layout, animate: boolean) {
+function meanOption(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens, { size, animate }: { size: Layout; animate: boolean }) {
   const slots = rowSlots(analysis.models);
   const rows = scores(analysis, pair).map(/** *row* as a bar: its mean, its tile colour and its hover figures. */ (row): BarRow => ({
     ...row, value: row.mean, slot: slots.get(row.index)!,
@@ -598,7 +599,7 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
       for (const name of ["tabindex", "role", "aria-label"]) barFrame.removeAttribute(name);
     }
     charts!.bar.resize();
-    charts!.bar.setOption(meanOption(analysis, pair, t, layout, !stillMotion(doc)), true);
+    charts!.bar.setOption(meanOption(analysis, pair, t, { size: layout, animate: !stillMotion(doc) }), true);
   }
 
   /** Lay the row out again at its new width and fit both charts to it. */
