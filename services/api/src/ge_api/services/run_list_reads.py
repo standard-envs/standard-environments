@@ -190,13 +190,13 @@ async def count_runs(
     session: AsyncSession, principal: Principal | None, filters: RunFilters
 ) -> int:
     """How many runs *principal* may read under *filters*: the stored count, or the
-    live total of a one-run page until a build finished."""
+    live total, with no page read, until a build finished."""
     viewer = await _viewer(session, principal)
     total = await _stored_count(session, viewer, filters)
     if total is not None:
         return total
     _rows, total = await list_runs(
-        session, principal, **asdict(filters), limit=1, offset=0
+        session, principal, **asdict(filters), limit=0, offset=0
     )
     return total
 

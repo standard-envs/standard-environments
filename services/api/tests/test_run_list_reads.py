@@ -278,6 +278,26 @@ async def test_a_count_stays_inside_its_statement_budget(
 
 @pytest.mark.usefixtures("visitors")
 @pytest.mark.parametrize("who", list(HEADERS))
+async def test_a_count_before_the_first_build_sends_one_statement_more_than_after(
+    client, session, users, who
+) -> None:
+    """The live fallback counts and reads no page, so it adds one statement to the
+    stored read's, whoever asks."""
+    await _built_corpus(session, "published")
+    session.info["score_projector"] = False  # the harness's drain is no part of a read
+    sent: dict[bool, int] = {}
+    for built in (True, False):
+        if not built:
+            await _unbuilt(session)
+        async with _counted(session) as seen:
+            response = await client.get("/runs/count", headers=HEADERS[who])
+        assert response.status_code == 200, response.text
+        sent[built] = len(_read_by_the_route(seen))
+    assert sent[False] == sent[True] + 1, sent
+
+
+@pytest.mark.usefixtures("visitors")
+@pytest.mark.parametrize("who", list(HEADERS))
 async def test_a_count_answers_the_same_from_stored_rows_as_from_live_queries(
     client, session, users, who
 ) -> None:

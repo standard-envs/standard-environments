@@ -658,7 +658,8 @@ async def list_runs(
     limit: int,
     offset: int,
 ) -> tuple[list[RunRow], int]:
-    """Select an authorized page before loading its scores and benchmark membership."""
+    """Select an authorized page before loading its scores and benchmark membership;
+    with a *limit* of 0 only the total is read."""
     conditions: list[sa.ColumnElement[bool]] = [
         JobSubmission.kind == HARBOR_RUN_KIND,
         job_visible_to(principal),
@@ -743,6 +744,8 @@ async def list_runs(
         )
 
     total = await session.scalar(filtered(sa.select(sa.func.count())))
+    if limit == 0:
+        return [], total or 0  # a page of no rows needs no read of one
     page = filtered(sa.select(JobSubmission.job_id, JobSubmission.task_id))
     sort_reward: sa.ColumnElement[Any] = sa.null()
     if sort is RunSort.REWARD:
