@@ -40,6 +40,7 @@ from ge_api.schemas import (
     AnalyzeBoardRead,
     AnalyzeBoardStatus,
     AnalyzeNewTrials,
+    BehindForkRead,
     BenchmarkLeaderboardPage,
     BenchmarkLeaderboardSettings,
     BenchmarkLeaderboardSettingsWrite,
@@ -107,6 +108,7 @@ from ge_api.services.custom_benchmarks import (
     set_member_order,
     update_custom_benchmark,
 )
+from ge_api.services.fork_updates import behind_forks
 from ge_api.services.leaderboard_settings import read_settings, write_settings
 from ge_api.services.leaderboard_sort import parse_sort
 from ge_api.services.round_completion import (
@@ -530,6 +532,33 @@ async def list_benchmark_tasks(
         limit=limit,
         offset=offset,
     )
+
+
+@router.get(
+    "/{benchmark_id}/behind-forks",
+    response_model=list[BehindForkRead],
+    responses=_ERRORS,
+    summary="Members the caller could update from their origin",
+)
+async def list_behind_forks(
+    benchmark_id: UUID, principal: CurrentUser, session: DbSession
+) -> list[BehindForkRead]:
+    """The caller's members whose origin has a newer accepted version they may run, in
+    member order: what Update all to latest version would update."""
+    try:
+        behind = await behind_forks(session, principal, benchmark_id)
+    except CustomBenchmarkNotFound as exc:
+        raise http_error(exc) from exc
+    return [
+        BehindForkRead(
+            task_id=task.task_id,
+            org=task.org,
+            name=task.name,
+            from_version=from_version,
+            to_version=to_version,
+        )
+        for task, from_version, to_version in behind
+    ]
 
 
 @router.get(

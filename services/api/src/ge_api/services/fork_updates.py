@@ -30,10 +30,15 @@ from ge_api.services.bundles import (
     parse_bundle_off_loop,
 )
 from ge_api.services.controlled_taxonomy import inherit_task_taxonomy
-from ge_api.services.custom_benchmarks import repoint_members
+from ge_api.services.custom_benchmarks import (
+    load_owned,
+    member_rows_query,
+    repoint_members,
+)
 from ge_api.services.forks import ForkRefused, fork_state, renamed_task_toml
 from ge_api.services.task_access import runnable_to, visible_to
 from ge_api.services.task_images import inherit_image_bindings
+from ge_api.services.task_reads import fork_origins
 from ge_core.bundle import (
     CorruptBundleObject,
     LegacyTarballBundle,
@@ -260,6 +265,33 @@ async def _merge(
         ),
         origin_toml=named[target.task_id],
     )
+
+
+async def behind_forks(
+    session: AsyncSession, principal: Principal, benchmark_id: UUID
+) -> list[tuple[Task, int, int]]:
+    """Each member the reader could update now, with its origin version and the newer
+    one, in member order: the chip's `can_update` rule, in two queries however many."""
+    await load_owned(session, principal, benchmark_id, edit=False)
+    rows = await session.execute(
+        member_rows_query(benchmark_id, principal).where(
+            Task.contributor_id == principal.user_id,
+            Task.forked_from_digest.is_not(None),
+            Task.superseded_by_task_id.is_(None),
+        )
+    )
+    members = [task for _, task in rows.tuples()]
+    found = await fork_origins(
+        session, principal, {task.forked_from_digest or "" for task in members}
+    )
+    behind: list[tuple[Task, int, int]] = []
+    for task in members:
+        version, latest, runnable = found.get(
+            task.forked_from_digest or "", (0, None, False)
+        )
+        if runnable and latest is not None:
+            behind.append((task, version, latest))
+    return behind
 
 
 async def plan_update(

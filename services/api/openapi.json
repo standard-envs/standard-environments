@@ -2954,6 +2954,41 @@
         "title": "AuthoringTreeRead",
         "type": "object"
       },
+      "BehindForkRead": {
+        "description": "A benchmark member the reader owns that an Update would move from its origin\nversion to the origin's newest accepted one.",
+        "properties": {
+          "from_version": {
+            "title": "From Version",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "org": {
+            "title": "Org",
+            "type": "string"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "to_version": {
+            "title": "To Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "task_id",
+          "org",
+          "name",
+          "from_version",
+          "to_version"
+        ],
+        "title": "BehindForkRead",
+        "type": "object"
+      },
       "BenchmarkDeletionConfirm": {
         "description": "The preview token one confirmation consumes.",
         "properties": {
@@ -39420,6 +39455,53 @@
           }
         },
         "summary": "Archive a custom benchmark; its runs stay readable",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
+    "/custom-benchmarks/{benchmark_id}/behind-forks": {
+      "get": {
+        "description": "The caller's members whose origin has a newer accepted version they may run, in\nmember order: what Update all to latest version would update.",
+        "operationId": "listBehindForks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/BehindForkRead"
+                  },
+                  "title": "Response Listbehindforks",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No custom benchmark with this id that the caller owns"
+          },
+          "409": {
+            "description": "The benchmark is archived or the change conflicts"
+          },
+          "422": {
+            "description": "A field names a value the benchmark cannot hold"
+          }
+        },
+        "summary": "Members the caller could update from their origin",
         "tags": [
           "custom-benchmarks"
         ]

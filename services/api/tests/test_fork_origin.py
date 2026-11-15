@@ -9,6 +9,7 @@ import sqlalchemy as sa
 
 from ge_api.db.tables import Task
 from ge_api.services.bundles import ingest_bundle
+from ge_api.services.fork_updates import behind_forks
 from ge_api.services.task_reads import task_reads
 from ge_api.testing import as_user, write_bundle
 from ge_core.models.review import ReviewState
@@ -31,9 +32,10 @@ async def _origin_version(
     *,
     text: str | None = None,
     state: ReviewState = ReviewState.ACCEPTED,
+    name: str = "acme/widget",
 ) -> Task:
-    """One version of `acme/widget` pushed by OWNER, in the review state given."""
-    write_bundle(root, name="acme/widget")
+    """One version of *name* pushed by OWNER, in the review state given."""
+    write_bundle(root, name=name)
     if text is not None:
         (root / "instruction.md").write_text(f"{text}\n")
     task = (
@@ -189,3 +191,134 @@ async def test_a_page_of_forks_asks_for_their_origins_once_and_others_never(
     assert [read.fork_origin and read.fork_origin.model_dump() for read in reads] == [
         {"version": 1, "latest_version": None, "can_update": False}
     ] * 2
+
+
+async def _fork_all(client, origins: list[Task]) -> tuple[list[dict], str]:
+    """FORKER forks every origin into one new benchmark; returns the forks' reads, in
+    *origins* order, and the benchmark's id."""
+    response = await client.post(
+        "/forks",
+        json={
+            "task_ids": [str(origin.task_id) for origin in origins],
+            "new_benchmark": NEW_BENCHMARK,
+        },
+        headers=as_user(FORKER),
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    return body["forks"], body["benchmark"]["benchmark_id"]
+
+
+def _behind(fork: dict) -> dict:
+    """The row behind-forks lists for *fork*, behind its origin's v1 by v2."""
+    return {
+        "task_id": fork["task_id"],
+        "org": fork["org"],
+        "name": fork["name"],
+        "from_version": 1,
+        "to_version": 2,
+    }
+
+
+async def test_behind_forks_lists_the_readers_members_an_update_would_move(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Members behind a newer accepted origin version are listed in member order; a
+    newer draft is not, and an Update takes its member off the list."""
+    origins = [
+        await _origin_version(
+            session, bundle_storage, tmp_path / f"{line}1", name=f"acme/{line}"
+        )
+        for line in ("widget", "gadget", "sprocket")
+    ]
+    forks, benchmark_id = await _fork_all(client, origins)
+    await _origin_version(session, bundle_storage, tmp_path / "w2", text="two")
+    await _origin_version(
+        session,
+        bundle_storage,
+        tmp_path / "g2",
+        text="two",
+        state=ReviewState.DRAFT,
+        name="acme/gadget",
+    )
+    await _origin_version(
+        session, bundle_storage, tmp_path / "s2", text="two", name="acme/sprocket"
+    )
+    path = f"/custom-benchmarks/{benchmark_id}/behind-forks"
+
+    assert await _read(client, path) == [_behind(forks[0]), _behind(forks[2])]
+    updated = await client.post(
+        f"/forks/{forks[0]['task_id']}/update",
+        json={"to_version": 2},
+        headers=as_user(FORKER),
+    )
+    assert updated.status_code == 201, updated.text
+    assert await _read(client, path) == [_behind(forks[2])]
+
+
+async def test_behind_forks_lists_only_the_readers_own_forks_of_a_runnable_origin(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """An admin who owns no member gets none, a newer version the reader cannot run or
+    see is not listed, and a benchmark the reader cannot see is a 404."""
+    origin = await _origin_version(session, bundle_storage, tmp_path / "v1")
+    forks, benchmark_id = await _fork_all(client, [origin])
+    newer = await _origin_version(session, bundle_storage, tmp_path / "v2", text="two")
+    path = f"/custom-benchmarks/{benchmark_id}/behind-forks"
+    assert await _read(client, path) == [_behind(forks[0])]
+    assert await _read(client, path, user=ADMIN) == []
+
+    hidden = await client.patch(
+        f"/tasks/{newer.task_id}/visibility",
+        json={"visibility": "private"},
+        headers=as_user(OWNER),
+    )
+    assert hidden.status_code == 200, hidden.text
+    assert await _read(client, path) == []
+    unseen = await client.get(path, headers=as_user(OWNER))
+    assert unseen.status_code == 404, unseen.text
+
+
+async def test_behind_forks_asks_for_origins_once_however_many_members_are_behind(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """One behind member or three, listing them sends the same statements."""
+    lines = ("widget", "gadget", "sprocket")
+    origins = [
+        await _origin_version(
+            session, bundle_storage, tmp_path / f"{line}1", name=f"acme/{line}"
+        )
+        for line in lines
+    ]
+    _, benchmark_id = await _fork_all(client, origins)
+    reader = Principal(user_id=FORKER, role=Role.CONTRIBUTOR)
+    statements: list[str] = []
+
+    def record(conn, cursor, statement, *args) -> None:
+        """Record each statement the engine sends."""
+        statements.append(statement)
+
+    async def listed() -> int:
+        """List the behind members with *statements* recording, and count them."""
+        statements.clear()
+        engine = session.bind.sync_engine
+        sa.event.listen(engine, "before_cursor_execute", record)
+        try:
+            return len(await behind_forks(session, reader, UUID(benchmark_id)))
+        finally:
+            sa.event.remove(engine, "before_cursor_execute", record)
+
+    await _origin_version(session, bundle_storage, tmp_path / "w2", text="two")
+    assert await listed() == 1
+    one = list(statements)
+    for line in lines[1:]:
+        await _origin_version(
+            session,
+            bundle_storage,
+            tmp_path / f"{line}2",
+            text="two",
+            name=f"acme/{line}",
+        )
+    assert await listed() == 3
+    assert len(statements) == len(one)
+    assert len([text for text in statements if "fork_origin" in text]) == 1
