@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import importlib.util
 import logging
-import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -14,6 +13,7 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from run_groups_api_support import USER, _benchmark, _request
+from statement_columns import statement_columns
 from test_custom_benchmark_rounds_api import _slot_revision
 from test_group_void_rerun import (
     _RECORD_DIGEST,
@@ -23,7 +23,6 @@ from test_group_void_rerun import (
     _rerun,
 )
 
-from ge_api.db.base import Base
 from ge_api.db.tables import (
     GcpZoneStockout,
     Job,
@@ -383,26 +382,12 @@ async def test_the_calculator_reads_no_column_without_an_ask_or_a_reason(
     )
     await session.flush()
     group = await session.get(RunGroup, group_id)
-    statements: list[str] = []
-    connection = (await session.connection()).sync_connection
 
-    def capture(_conn, _cursor, statement, _params, _context, _many):
-        """Keep each read the calculator sends."""
-        statements.append(statement)
+    async def calculate() -> object:
+        """The calculator's reads of the group."""
+        return await _run_group_reads(session, (group,))
 
-    sa.event.listen(connection, "before_cursor_execute", capture)
-    try:
-        await _run_group_reads(session, (group,))
-    finally:
-        sa.event.remove(connection, "before_cursor_execute", capture)
-
-    known = set(Base.metadata.tables)
-    read: dict[str, set[str]] = {}
-    for table, column in re.findall(
-        r"\b([a-z_]+?)(?:_\d+)?\.([a-z_]+)\b", "\n".join(statements)
-    ):
-        if table in known:
-            read.setdefault(table, set()).add(column)
+    read = (await statement_columns(session, calculate)).named
     registry = {table: set(columns) for table, _groups, columns in _ask_tables()}
     assert set(read) - set(registry) == WRITTEN_WITH_THE_LAUNCH
     for table, columns in registry.items():
