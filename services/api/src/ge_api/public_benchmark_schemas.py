@@ -139,6 +139,24 @@ class PublicMeasures(_Closed):
     rows: list[PublicMeasureRow]
 
 
+class PublicTaskMeans(_Closed):
+    """One member task, by the `org` and `name` its Tasks row shows: its mean per group
+    over `n` trials, both indexed as the part's `groups`; null on 0 where none ran it."""
+
+    org: str
+    name: str
+    means: list[float | None]
+    n: list[int]
+
+
+class PublicByTask(_Closed):
+    """One measure's task means behind the By task card; `groups` are the public keys
+    the `measures` rows carry, so a figure joins by key, never by another part's order."""
+
+    groups: list[str]
+    tasks: list[PublicTaskMeans]
+
+
 class PublicCard(_Closed):
     """One benchmark in the public list."""
 

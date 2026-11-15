@@ -1,0 +1,206 @@
+"""The public `bytask:<measure>` parts hold each carried measure's mean per member task
+and model group, behind the page's By task card, over the stranger's pool only."""
+
+from __future__ import annotations
+
+import json
+
+import sqlalchemy as sa
+from test_custom_benchmark_rounds_api import ADMIN, OWNER, STRANGER
+from test_public_analysis import (
+    _going_run,
+    _labelled,
+    _pass,
+    _signed_out_page,
+)
+from test_public_benchmarks import _expire, _parts, _refresh, _second_run
+from test_public_measures import _measured, _stranger_document, _unstored
+
+from ge_api.db.tables import CustomBenchmarkTask
+from ge_api.services import public_benchmarks
+from ge_api.services.custom_benchmarks import set_member_order
+from ge_api.services.public_benchmarks import MEASURED, MEASURES, refresh_listing
+from ge_core.ports.identity import Principal, Role
+from ge_core.ports.runner import RunStatus
+
+
+def _rounded(value):
+    """A mean as the part stores it."""
+    return None if value is None else round(value, 4)
+
+
+def _bytask(parts: dict) -> dict:
+    """The listing's per-task parts by measure."""
+    prefix = f"{public_benchmarks.BYTASK}:"
+    return {k.removeprefix(prefix): v for k, v in parts.items() if k.startswith(prefix)}
+
+
+def _figures(part: dict) -> dict[tuple[str, str, str], tuple]:
+    """Each (org, name, group key)'s mean and trial count, whatever the part's order."""
+    return {
+        (task["org"], task["name"], group): (mean, n)
+        for task in part["tasks"]
+        for group, mean, n in zip(part["groups"], task["means"], task["n"], strict=True)
+    }
+
+
+async def test_each_carried_measure_has_a_part_of_the_strangers_task_means(
+    session, users
+):
+    """One part per `MEASURED` key; each task's mean and trial count per group are the
+    cells of `_document` over the stranger's rows, under the rows' public keys."""
+    listing, benchmark, tasks = await _labelled(session)
+    await _second_run(session, benchmark, tasks[:20], by=STRANGER, reward=0.3)
+    await _refresh(session, listing)
+    parts = await _parts(session, listing)
+    bytask = _bytask(parts)
+    assert set(bytask) == set(MEASURED)
+    document = await _stranger_document(session, listing, benchmark)
+    keys = [c["key"] for c in document["configurations"]]
+    public = dict(zip(keys, [r["group"] for r in parts[MEASURES]["rows"]], strict=True))
+    for key in MEASURED:
+        part = bytask[key]
+        assert part["groups"] == list(public.values())
+        found = _figures(part)
+        want = {
+            (*c["task"].split("/", 1), public[c["config"]]): (_rounded(c["mean"]), c["n"])
+            for c in document["cells"]
+            if c["key"] == key
+        }
+        assert {k: v for k, v in found.items() if v != (None, 0)} == want
+    assert len(bytask["reward"]["tasks"]) == len(tasks)
+
+
+async def test_a_task_a_group_never_ran_is_null_on_no_trial(session, users):
+    """model-b never ran the first task: its entry there is null on 0, never 0."""
+    listing, _, tasks = await _labelled(session, unrun={"model-b": (0,)})
+    await _refresh(session, listing)
+    parts = await _parts(session, listing)
+    group = {r["model"]: r["group"] for r in parts[MEASURES]["rows"]}
+    found = _figures(_bytask(parts)["reward"])
+    first = (tasks[0].org, tasks[0].name)
+    assert found[(*first, group["model-b"])] == (None, 0)
+    assert found[(*first, group["model-a"])][1] > 0
+
+
+async def test_reordered_tasks_and_groups_keep_each_figure_under_its_own(
+    session, users, monkeypatch
+):
+    """Reversing the members' saved order and the rows' order moves no figure from its
+    task and group: a part names both, so a visitor's older parts cannot misplace it."""
+    listing, benchmark, tasks = await _labelled(session)
+    await _refresh(session, listing)
+    stored = _bytask(await _parts(session, listing))
+    before = {k: _figures(v) for k, v in stored.items()}
+    ids = list(
+        await session.scalars(
+            sa.select(CustomBenchmarkTask.task_id)
+            .where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
+            .order_by(CustomBenchmarkTask.ordinal)
+        )
+    )
+    admin = Principal(user_id=ADMIN, role=Role.ADMIN)
+    await set_member_order(session, admin, benchmark.benchmark_id, ids[::-1], ids)
+    _expire(session, CustomBenchmarkTask)
+    real = public_benchmarks._stranger_items
+
+    async def reversed_rows(*args, **kwargs):
+        """The stranger's rows in the opposite order."""
+        return list(reversed(await real(*args, **kwargs)))
+
+    monkeypatch.setattr(public_benchmarks, "_stranger_items", reversed_rows)
+    # An order change moves no source digest, so forget it to rebuild the parts.
+    listing.source_digests = {
+        k: v for k, v in listing.source_digests.items() if k != MEASURES
+    }
+    await session.flush()
+    await _refresh(session, listing)
+    parts = _bytask(await _parts(session, listing))
+    assert parts["reward"]["groups"] == list(reversed(stored["reward"]["groups"]))
+    assert {k: _figures(v) for k, v in parts.items()} == before
+
+
+async def test_the_parts_name_no_run_and_no_account(session, users):
+    """Task names, means, counts and public group keys only: no id or submitter."""
+    listing, benchmark, tasks = await _labelled(session)
+    group, jobs = await _second_run(session, benchmark, tasks, by=STRANGER)
+    await _refresh(session, listing)
+    text = json.dumps(_bytask(await _parts(session, listing)))
+    private = [
+        STRANGER,
+        OWNER,
+        benchmark.name,
+        str(benchmark.benchmark_id),
+        str(listing.settings_id),
+        str(group.group_id),
+        *(str(job.job_id) for job, _ in jobs),
+        *(str(trial.trial_id) for _, trial in jobs),
+        *(str(task.task_id) for task in tasks),
+        *(task.digest for task in tasks),
+        *(task.name for task in tasks),
+        *(task.title for task in tasks),
+    ]
+    assert [value for value in private if value in text] == []
+
+
+async def test_an_owner_only_run_moves_no_task_mean(session, users):
+    """The owner's own hidden run counts for no mean or count of any task."""
+    listing, benchmark, tasks = await _labelled(session)
+    await _refresh(session, listing)
+    before = _bytask(await _parts(session, listing))
+    group, jobs = await _second_run(session, benchmark, tasks, by=OWNER, reward=0.0)
+    group.owner_only = True
+    for job, trial in jobs:
+        job.harbor_job_config = {"owner_only": True}
+        trial.owner_only = True
+    await session.flush()
+    await _refresh(session, listing)
+    assert _bytask(await _parts(session, listing)) == before
+
+
+async def test_the_copy_and_the_keyed_read_give_the_same_cells(
+    session, users, monkeypatch
+):
+    """A settled board counting the stranger's trials gives the same cells as the keyed
+    read, so the per-task parts are the same on either path."""
+    listing, benchmark, _ = await _labelled(session)
+    await _pass(session, listing, benchmark)
+    copied, _ = await _measured(session, listing, benchmark)
+    _unstored(monkeypatch)
+    read, _ = await _measured(session, listing, benchmark)
+    members = await public_benchmarks._members(session, listing.benchmark_id)
+    built = [
+        public_benchmarks._by_task(found[4], found[2], found[3], members)
+        for found in (copied, read)
+    ]
+    assert built[0] == built[1]
+    assert built[0][f"{public_benchmarks.BYTASK}:reward"].tasks
+
+
+async def test_a_held_measures_part_holds_every_task_part(session, users):
+    """Mid-run the per-task parts wait with `measures`; the run's end rebuilds them."""
+    listing, benchmark, tasks = await _labelled(session)
+    await _refresh(session, listing)
+    before = _bytask(await _parts(session, listing))
+    going = await _going_run(session, benchmark, tasks[0])
+    await _second_run(session, benchmark, tasks, by=STRANGER, reward=0.9)
+    await _refresh(session, listing)
+    assert _bytask(await _parts(session, listing)) == before
+    going.status = RunStatus.SUCCEEDED
+    await session.flush()
+    await _refresh(session, listing)
+    assert _bytask(await _parts(session, listing)) != before
+    assert await refresh_listing(session, listing) == 0
+
+
+async def test_the_signed_out_page_leaves_the_task_parts_for_their_own_query(
+    session, users
+):
+    """`publicBenchmark.page` returns `measures` and no per-task part, which the page
+    asks one measure at a time once See more opens."""
+    listing, *_ = await _labelled(session)
+    await _refresh(session, listing)
+    page = await _signed_out_page(session, listing)
+    assert MEASURES in page
+    assert _bytask(page) == {}
+    assert set(_bytask(await _parts(session, listing))) == set(MEASURED)

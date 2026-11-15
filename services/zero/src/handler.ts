@@ -27,6 +27,8 @@ const publicRequest = z.tuple([z.literal('transform'), z.array(z.object({
 const publicArgs: Record<string, z.ZodType> = {
   'publicBenchmark.page': z.strictObject({listing: z.uuid()}),
   'publicBenchmark.runs': z.strictObject({listing: z.uuid(), chunk: z.int().min(0)}),
+  // A metric key's form, not a list of them, so a measure the API adds needs no edit here.
+  'publicBenchmark.bytask': z.strictObject({listing: z.uuid(), measure: z.string().regex(/^[a-z0-9_]+$/)}),
 };
 const allowedPage = z.union([
   z.object({benchmarkId: z.uuid(), groupId: z.uuid().nullable(), partitionId: z.string().nullable(), page_id: z.uuid()}),

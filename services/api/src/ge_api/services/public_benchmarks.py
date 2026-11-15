@@ -105,6 +105,8 @@ TASKS = "tasks"
 RUNS = "runs"
 ANALYSIS = "analysis"
 MEASURES = "measures"
+#: Each `MEASURED` key's task means, as `bytask:<key>`, built and held with `measures`.
+BYTASK = "bytask"
 #: Starts a source digest with no stored part: nothing to build on that source.
 _ABSENT = "none:"
 #: The fixed-name parts a pass builds from a remembered source; every pass that commits

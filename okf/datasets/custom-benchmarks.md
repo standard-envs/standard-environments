@@ -381,7 +381,7 @@ and no domain or capability. A card opens `/benchmarks/?listing=<id>`, the bench
 build, so one page serves both, and a listing's id in the query string is what names it.
 
 `public_benchmarks` holds each listing and its saved setup. `public_benchmark_parts` holds the documents the pages
-read: `card`, `leaderboard`, `status`, `analysis`, `measures`, `tasks:<n>` and `runs:<n>`, split on `ordinal // 50`, so removing a member
+read: `card`, `leaderboard`, `status`, `analysis`, `measures`, `bytask:<key>`, `tasks:<n>` and `runs:<n>`, split on `ordinal // 50`, so removing a member
 shifts no other part. `services/public_benchmarks.py` builds them as `STRANGER`, a contributor with no grant, through
 the reads any other signed-in account gets, and writes them through closed models in
 `public_benchmark_schemas.py`, so a new field on an app read cannot reach the page by accident.
@@ -453,8 +453,8 @@ offered. A pass that finds this stores `none:<digest>` in `source_digests`, so t
 no sector work. These rules hold on every lane alike.
 
 The `measures` part (2026-11-15) holds, per leaderboard row, the figures behind the app's Ranked, Per round, Reward
-against cost and wall time cards; no landing chart draws it yet, and the signed-out page query (`publicBenchmark.page`,
-every part but `runs:*`) syncs it with the page. It uses the board already computed and recomputes only when that board
+against cost and wall time cards, and the signed-out page query (`publicBenchmark.page`, every part but `runs:*` and
+`bytask:*`) syncs it with the page. It uses the board already computed and recomputes only when that board
 holds what a stranger may not see (the owner's rule). `analyze_stats.public_measures` first tries `_stored_measures`, the
 one place a public part reads a stored Analyze board: it copies the `configs` rows of `MEASURED` and the usage `rounds` from
 the setup's stored board (`analyze_model_stats` for the listing's `settings_id`, built as the owner), renamed to the
@@ -481,6 +481,17 @@ leaderboard counts: owner-only and draft-revision runs move no figure, and a run
 counts as it does on the leaderboard. The part is gated on the leaderboard's digest and held while a run is going, as
 `analysis` is; with no row a stranger counts, a pass stores `none:<digest>` and no part. These rules hold on every lane
 alike.
+
+The `bytask:<key>` parts (2026-11-15), one per key in `MEASURED`, hold the figures behind the By task card: for each
+member task with a cell, the mean of that key per row over its counted trials and the trial count `n`. They come from the
+same read as `measures`, the stored board's `cells` on the copy path and the keyed `CELLS` otherwise, so they count the
+same trials. `groups` lists the rows' public keys in the `measures` order, and each task's `means` and `n` index it inside
+the same part. A task is named by the `org` and `name` its Tasks row shows, never by ordinal, because each part is
+written only when its own digest moves and a visitor can hold a newer `tasks` part beside an older `bytask` one. A row
+that never ran a task is null on 0, a cell of a family that is no longer a member is dropped, and tasks are sorted by
+org and name. The parts are written, kept, held mid-run and dropped with `measures`, under its source digest, and carry
+no version, trial or account. The page asks for one measure at a time with `publicBenchmark.bytask`, since the owner's
+design loads See more's figures only when it opens; on RandomBench (330 tasks, 10 rows) a part is 45 to 59 KiB.
 
 The page hides the same results on every lane. Owner-only runs and draft-revision runs are neither counted nor
 listed, as for any other account. The page never shows a saved model group's name or a Group column, and a row names
