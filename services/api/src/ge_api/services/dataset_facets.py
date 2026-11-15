@@ -67,7 +67,9 @@ def _members(*conditions: sa.ColumnElement[bool]) -> sa.Subquery:
     )
 
 
-def facet_pairs(members: sa.Subquery) -> sa.Select[tuple[UUID, str, str, str, str]]:
+def facet_pairs(
+    members: sa.Subquery,
+) -> sa.Select[tuple[UUID, str | None, str | None, str | None, str | None]]:
     """Each member's distinct (domain, capability) pairs: an axis's assignments win;
     a task with none falls back to its non-blank legacy label, or the term it names."""
     joined: sa.FromClause = members
@@ -202,7 +204,7 @@ def _stored_pairs(principal: Principal | None, marked: list[UUID]) -> sa.Compoun
 
 def _live_pairs(
     principal: Principal | None, filters: PublicationFilters
-) -> sa.Select[tuple[UUID, str, str, str, str]]:
+) -> sa.Select[tuple[UUID, str | None, str | None, str | None, str | None]]:
     """Pairs from every member the viewer sees, narrowed to the text match's tasks."""
     text_only = replace(filters, domains=(), capabilities=())
     members = (
@@ -224,7 +226,8 @@ def _selected(filters: PublicationFilters) -> dict[TaxonomyAxis, tuple[str, ...]
 def _counts(
     principal: Principal | None,
     filters: PublicationFilters,
-    source: sa.Select[tuple[UUID, str, str, str, str]] | sa.CompoundSelect,
+    source: sa.Select[tuple[UUID, str | None, str | None, str | None, str | None]]
+    | sa.CompoundSelect,
     *,
     marks: bool,
 ) -> sa.CompoundSelect:
@@ -282,7 +285,11 @@ async def benchmark_facets(
 ) -> DatasetFacets:
     """Counts from stored pairs, or live for a task-text search or pairs not yet built.
     A stored count reruns for a mark it read stored, and live when its stamp moved."""
-    source: sa.Select[tuple[UUID, str, str, str, str]] | sa.CompoundSelect | None = None
+    source: (
+        sa.Select[tuple[UUID, str | None, str | None, str | None, str | None]]
+        | sa.CompoundSelect
+        | None
+    ) = None
     marked: list[UUID] = []
     if filters.q and filters.search_tasks:
         filters = await with_text_task_ids(filters)
