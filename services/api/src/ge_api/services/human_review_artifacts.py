@@ -452,10 +452,8 @@ async def review_scrubber(
 ) -> Callable[[str], str]:
     """The run's exact scrubber joined with its source agent run's for a regrade; the
     shape scrub when either cannot be built."""
-    # Review (PR 1899), left out by name in the PR: the trial file routes refuse a run
-    # whose exact scrubber cannot be built, and this keeps the shape scrub, because
-    # refusing would stop review of a run whose credential was deleted or revoked.
-    # Whether to refuse here too is the open decision in `human-review-artifacts.md`.
+    # Unlike the trial file routes, this keeps the shape scrub when the exact one cannot
+    # be built; refusing here too is the open decision in `human-review-artifacts.md`.
     if secrets is None:
         return scrub
     # `run_scrubber` joins a regrade's source agent run itself.

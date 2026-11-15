@@ -4033,6 +4033,51 @@ async def test_a_grading_report_under_a_path_with_a_saved_key_is_not_served(
     assert list(response.json()["details"]) == ["step-1/reward"]
 
 
+async def test_a_grading_report_holding_a_saved_json_credential_still_parses(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """A grading report that embeds a saved JSON credential as an object is served as
+    valid JSON with the credential masked, so its criteria are still read."""
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    opaque = "Qx7vR2mT9pLw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM"
+    credential = json.dumps({"refresh_token": opaque, "account": "acct-1"})
+    task = await _task(
+        session, name="json-credential-report", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    await record_job_log_redaction_context(
+        session, api_app.state.services.secrets, trial.job_id, [credential]
+    )
+    await session.commit()
+    report = trial_dir / "steps" / "step-1" / "verifier" / "reward-details.json"
+    report.parent.mkdir(parents=True)
+    report.write_text(
+        json.dumps(
+            {
+                "reward": {
+                    "score": 1,
+                    "criteria": [{"id": "city", "value": 1, "weight": 1}],
+                    "auth": json.loads(credential),
+                }
+            }
+        )
+    )
+    _private(report)
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/grading-details", headers=as_user(RUNNER)
+    )
+
+    assert response.status_code == 200, response.text
+    assert opaque not in response.text
+    body = response.json()
+    assert body["details"]["step-1/reward"]["auth"] == "[redacted:credential]", body
+    # The fixture's empty `grade_details.json` is the one report that cannot be read.
+    assert not [error for error in body["errors"] if "reward-details" in error], body
+
+
 async def test_a_preview_cut_through_the_runs_opaque_credential_drops_its_end(
     client, api_app, session, users, tmp_path
 ) -> None:
@@ -4093,6 +4138,36 @@ async def test_a_resolve_cancelled_while_its_scrubber_is_built_closes_the_tree(
     )
 
     with pytest.raises(asyncio.CancelledError):
+        await trial_artifacts.resolve_trial_artifacts(
+            session,
+            Principal(user_id="admin", role=Role.ADMIN),
+            trial.trial_id,
+            secrets=api_app.state.services.secrets,
+        )
+
+    located.aclose.assert_awaited_once()
+
+
+async def test_a_resolve_refused_for_unmaskable_credentials_closes_the_tree(
+    api_app, session, users, tmp_path, monkeypatch
+) -> None:
+    """A run whose exact scrubber cannot be built is refused only after the store its
+    located tree opened is closed."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_api.services import trial_artifacts
+    from ge_core.ports.identity import Principal, Role
+
+    task = await _task(session, name="unmaskable", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    located = SimpleNamespace(aclose=AsyncMock())
+    monkeypatch.setattr(
+        trial_artifacts, "locate_trial_artifacts", AsyncMock(return_value=located)
+    )
+    monkeypatch.setattr(trial_artifacts, "run_scrubber", AsyncMock(return_value=None))
+
+    with pytest.raises(trial_artifacts.RunCredentialsUnmaskable):
         await trial_artifacts.resolve_trial_artifacts(
             session,
             Principal(user_id="admin", role=Role.ADMIN),
