@@ -93,7 +93,8 @@ def wired(tmp_path) -> Wired:
 def assertion(key: rsa.RSAPrivateKey = KEY, **changed: object) -> str:
     """The job's signed request for its own token, as google-auth builds one, with any claim replaced."""
     claims = {"iss": JOB, "scope": PLATFORM, "aud": sign_in.TOKEN_URI, "iat": int(NOW), "exp": int(NOW) + 3600}
-    return jwt.encode({**claims, **changed}, key, algorithm="RS256")
+    kept = {name: value for name, value in {**claims, **changed}.items() if value is not None}
+    return jwt.encode(kept, key, algorithm="RS256")
 
 
 def refresh_form(**changed: str) -> dict[str, str]:
@@ -112,7 +113,7 @@ def test_the_plugins_refresh_gets_a_token_the_gmail_fake_takes(wired, tmp_path):
     mailbox = FakeGmail(
         Log(tmp_path / "gmail.jsonl"),
         address=MAILBOX,
-        authorized=lambda token: wired.fake.allows(token, MODIFY),
+        authorized=lambda token: wired.fake.allows(token, MODIFY, account=MAILBOX),
         labels=[],
         clock=lambda: NOW,
     )
@@ -131,6 +132,10 @@ def test_the_plugins_refresh_gets_a_token_the_gmail_fake_takes(wired, tmp_path):
         address = client.address()
 
     assert address == MAILBOX
+    another = wired.fake.issue("someone-else@example.com", [MODIFY])
+    stranger = gmail.GmailClient(token=lambda: another, transport=httpx.MockTransport(answered))
+    with stranger as client, pytest.raises(gmail.GmailError):
+        client.address()
     assert consent.FILTER_SCOPE in scopes
     held = wired.fake.holder(token)
     assert (held.account, held.expiry) == (MAILBOX, NOW + 3599)
@@ -241,6 +246,8 @@ def test_the_job_mints_the_readers_token_with_the_plugins_own_code(tmp_path, mon
         pytest.param({"exp": int(NOW) + 3601}, id="good for more than an hour"),
         pytest.param({"exp": "soon"}, id="a date that is no number"),
         pytest.param({"scope": ""}, id="no scope"),
+        pytest.param({"exp": None}, id="no expiry"),
+        pytest.param({"iat": None}, id="no issue time"),
         pytest.param({"scope": "   "}, id="a blank scope"),
         pytest.param({"nbf": int(NOW) + 60}, id="not valid until later on the fake's clock"),
         pytest.param({"nbf": "soon"}, id="a start that is no number"),

@@ -29,7 +29,7 @@ Order of a finished sign-in (`sign_in.py:27-38`): read the secret `alert-triage-
 - A token for the reader service account, scoped to monitoring.read and logging.read, valid for about an hour.
 
 ## What the fake answers
-`generator/world/fake_google_sign_in.py` issues the mailbox's, the job's and the reader's access tokens, and a fake that takes one asks it who holds it (`holder`, `allows`): the Gmail fake today. The Secret Manager fake does not: it gets the platform's context token and keeps its own accounts (secret-manager.md), and joining the two is the server's work.
+`generator/world/fake_google_sign_in.py` issues the mailbox's, the job's and the reader's access tokens, and a fake that takes one asks it who holds it (`holder`, `allows`): the Gmail fake today, which names its mailbox so another account's token with the same scope is refused. The Secret Manager fake does not: it gets the platform's context token and keeps its own accounts (secret-manager.md), and joining the two is the server's work.
 - Answered: POST `oauth2.googleapis.com/token` with `grant_type=refresh_token`, the same path with `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`, and POST `iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/<email>:generateAccessToken`.
 - Not answered yet: the code exchange (`grant_type=authorization_code`) is a logged 400 `unsupported_grant_type`, and anything on accounts.google.com is a logged 404. Both belong to the sign-in link, which no scenario opens.
 - A refresh needs the client's id and secret (else 401 `invalid_client`) and a refresh token issued to that client (else 400 `invalid_grant`). The answer carries `access_token`, `expires_in` 3599, `scope` and `token_type`.
