@@ -5,3 +5,10 @@
   status: pass
   method: "Re-read the backfill rescore paragraph against _rescore_failed_graded_agent_errors and _stored_reward_errors in attempt_outcome_backfill.py, _ingest_rewards in results.py (scored rows rewritten to agent_failed, sidecar errors kept with their kind, aggregate errors on scored dimensions skipped) and _successful_grade in attempt_outcome.py; other paragraphs were not re-read for this stamp."
   details: "PR 1895 review follow-up (PRRT_kwDOT8sw5c63lhTv): the failed-refusal rescore passes the stored reward errors to graded_agent_error, so a judge error keeps the attempt failed as live ingest does."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/1863-backfill-judge-errors"
+  at: "2026-11-15T03:12:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because run-outcome-classification.md changed. Searched the body for rescore, backfill, reward_errors, reward error, graded_agent_error, refusal and agent_failed: no hits. The body was not otherwise re-read."
+  details: "No change: the backfill rescore's reward-error check does not touch the survey's subject."
