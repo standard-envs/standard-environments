@@ -902,13 +902,11 @@ async def drain_run_asks(
             except Exception:  # noqa: BLE001 -- one run must not hold up the others
                 logger.exception("run list row failed job=%s", job_id)
                 failed = True
-    if runs:
-        # Once per pass, not per batch or run: while unbuilt it scans every listed run.
-        async with factory() as session, session.begin():
-            await session.execute(
-                sa.select(sa.func.pg_advisory_xact_lock(_LOCK_CLASS, 0))
-            )
-            await record_built_shape(session)
+    # Once per pass, one with no asks too so a failed write is retried: unbuilt, it
+    # scans every listed run.
+    async with factory() as session, session.begin():
+        await session.execute(sa.select(sa.func.pg_advisory_xact_lock(_LOCK_CLASS, 0)))
+        await record_built_shape(session)
     return bool(runs), failed
 
 

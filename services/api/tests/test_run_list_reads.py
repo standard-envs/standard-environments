@@ -260,6 +260,34 @@ async def test_the_consumer_records_the_build_at_a_pass_or_a_start_with_none_sta
     assert await session.scalar(state) == stored.SHAPE
 
 
+async def test_a_build_record_that_failed_is_written_by_the_next_pass_with_no_asks(
+    session, users, monkeypatch
+) -> None:
+    """The record is written after the last batch commits and clears its asks; when
+    that write fails, the retry finds no ask and still records the build."""
+    await _runs(session, 2)
+    factory, state = worker_sessions(session), sa.select(RunListState.shape)
+    await _asked(session)
+    await stored.ask_for_stale_rows(factory)
+    record, attempts = stored.record_built_shape, []
+
+    async def fails_once(db) -> None:
+        """Fail the first write of the record, as a lost connection would."""
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise RuntimeError("the record's transaction was lost")
+        await record(db)
+
+    monkeypatch.setattr(stored, "record_built_shape", fails_once)
+    with pytest.raises(RuntimeError):
+        await stored.drain_run_asks(factory)
+    assert await _waiting(session) == set()
+    assert await session.scalar(state) is None
+
+    assert await stored.drain_run_asks(factory) == (False, False)
+    assert await session.scalar(state) == stored.SHAPE
+
+
 @pytest.mark.usefixtures("visitors")
 @pytest.mark.parametrize("who", list(HEADERS))
 async def test_a_count_stays_inside_its_statement_budget(
