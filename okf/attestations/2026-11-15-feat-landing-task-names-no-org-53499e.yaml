@@ -61,3 +61,24 @@
   status: pass
   method: "Re-read the task-list naming paragraph against sharedNames, the held shared set and setParts in render.ts, and the new partial-snapshot test in landing/tests/public-benchmark.test.mjs. The rest of the note was not re-read."
   details: "Shared task names come from the last complete read; a partial read during a reconnect only adds to them."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat/landing-task-names-no-org"
+  at: "2026-11-15T06:42:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: this commit adds one test to landing/tests/public-benchmark.test.mjs; searched main-vm.md for task name, taskOrg, sharedNames, public-benchmark and landing/src: no match; its landing lines (20, 67, 233) cover the deploy workflow, the landing/** map and the se-landing Worker. Rest not read."
+  details: "Named only because landing tests map to it; no text describes the public task table."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/landing-task-names-no-org"
+  at: "2026-11-15T06:42:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for task name, taskOrg, sharedNames and org prefix: no match on the public task table. Rest not read."
+  details: "Named only through its dependency on custom-benchmarks.md."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat/landing-task-names-no-org"
+  at: "2026-11-15T06:42:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for task name, taskOrg, sharedNames and org prefix: no match. Rest not read."
+  details: "Named only through its dependency on custom-benchmarks.md."

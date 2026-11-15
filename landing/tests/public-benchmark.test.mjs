@@ -285,6 +285,21 @@ test("a partial snapshot that has not yet brought the other org's task back keep
   assert.equal(cell.querySelector(".taskOrg")?.textContent, "dev-admin/", "the partial read lacks acme's task, but the last complete set shared the name");
 });
 
+test("a complete snapshot without the other org's task drops the org from the name and its runs table", /** Fails if a complete read adds to the shared names instead of replacing them. */ () => {
+  const stored = parts();
+  const [mine] = part(stored, "tasks:0").content.tasks;
+  Object.assign(mine, { org: "dev-admin", name: "finqa-530" });
+  stored.push({ ...part(stored, "tasks:0"), part: "tasks:1", content: { tasks: [{ ...mine, ordinal: mine.ordinal + 101, org: "acme" }] } });
+  const { root, view } = page();
+  view.setParts(stored, true);
+  view.setParts(stored.filter(/** Every part but acme's. */ entry => entry.part !== "tasks:1"), true);
+  const [cell] = table(root, "Benchmark tasks").querySelectorAll("tbody td.taskCell");
+  assert.equal(cell.querySelectorAll(".taskOrg").length, 0, "no other org uses the name in the complete read");
+  click(root, "Show all graded runs");
+  view.setRuns(0, FIRST_RUNS());
+  assert.ok(table(root, `Graded runs of finqa-530 v${mine.version}`), "the runs table is named without the org too");
+});
+
 test("versions of one org's task share its name and stay bare, since no other org uses it", /** Fails if a name's owners are counted by task or by version, not by org. */ () => {
   const stored = parts();
   const [first, second] = part(stored, "tasks:0").content.tasks;
