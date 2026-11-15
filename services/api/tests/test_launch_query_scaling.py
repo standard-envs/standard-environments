@@ -17,7 +17,12 @@ from run_groups_api_support import (
     _stub_lane_reasons,
 )
 
-from ge_api.db.tables import JobCredential, RunGroupSummaryAsk, ScoreRefreshQueue
+from ge_api.db.tables import (
+    JobCredential,
+    JobSubmission,
+    RunGroupSummaryAsk,
+    ScoreRefreshQueue,
+)
 from ge_api.services.score_drain import set_score_drain_starter
 from ge_api.testing import as_user, seed_cli_listing, statement_log
 from ge_core.models.credential import CredentialProvider, CredentialRole
@@ -308,13 +313,13 @@ async def test_a_pinned_launch_reads_its_release_digests_once(
     release = await session.get(HarnessReleaseRow, ("antigravity-cli", "1.1.28"))
     assert release is not None
     # The artifact shape adapters/github_releases._artifact records.
-    x64 = "sha256:" + "0" * 64
+    x64, arm = "sha256:" + "0" * 64, "sha256:" + "1" * 64
     release.artifact = {
         "url": "https://github.com/google-antigravity/antigravity-cli/releases/"
         "download/1.1.28/agy_cli_linux_x64.tar.gz",
         "digest": x64,
         "member": "antigravity",
-        "platform_digests": {"linux_x64": x64, "linux_arm64": "sha256:" + "1" * 64},
+        "platform_digests": {"linux_x64": x64, "linux_arm64": arm},
     }
     await session.flush()
     app = client._transport.app  # type: ignore[attr-defined]
@@ -335,8 +340,8 @@ async def test_a_pinned_launch_reads_its_release_digests_once(
         "ge_api.routers.run_groups.resolve_run_group_sandboxes", resolved_sandboxes
     )
 
-    async def launch(count: int) -> tuple[int, list]:
-        """Launch the first *count* tasks; return its statements and child bindings."""
+    async def launch(count: int) -> tuple[int, list, list]:
+        """Launch the first *count* tasks; return statements, bindings and digests."""
         await session.execute(sa.delete(ScoreRefreshQueue))
         await session.execute(sa.delete(RunGroupSummaryAsk))
         body = {
@@ -369,12 +374,19 @@ async def test_a_pinned_launch_reads_its_release_digests_once(
         return (
             len([s for s in statements if "SAVEPOINT" not in s]),
             await _bindings(session, response),
+            [
+                (await session.get(JobSubmission, UUID(child["job_id"])))
+                .harbor_job_config["agents"][0]["kwargs"]
+                .get("version_digests")
+                for child in response.json()["children"]
+            ],
         )
 
     # The first launch pays one-time reads a running API already holds.
     await launch(1)
-    (two, _), (eight, bound) = await launch(2), await launch(8)
+    (two, _, _), (eight, bound, digests) = await launch(2), await launch(8)
 
     assert eight == two
     agy = UUID(sign_in.json()["credential_id"])
     assert bound == [{CredentialRole.AGENT: agy}] * 8
+    assert digests == [f"linux_arm64={arm},linux_x64={x64}"] * 8
