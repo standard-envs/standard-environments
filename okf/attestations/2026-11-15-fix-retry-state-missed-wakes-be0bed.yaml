@@ -61,3 +61,10 @@
   status: pass
   method: "reread"
   details: "Re-read the run_group_retry tests paragraph against test_live_run_group_retry.py and test_live_run_group_retry_writes.py: RETRY_LOADED holds job_credentials, job_env, job_sandbox_gpus and job_sandbox_images (selectin loads of each job); test_the_retry_read_uses_no_column_without_a_place captures statements via statement_columns.py (before_cursor_execute), requires every named table and every joined, filtered or ordered column in RETRY_READ, RETRY_FIXED, RETRY_ACCESS or RETRY_LOADED, and fails with trials.task_id dropped from RETRY_READ."
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix/retry-state-missed-wakes"
+  at: "2026-11-15T10:13:21Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Re-read the run_group_retry registry, write-naming and tests paragraphs against 20261115_retry_state_missed_wakes after the triggers moved to per statement: _create builds insert, delete and (where a column is watched) update triggers FOR EACH STATEMENT with transition tables retry_new/retry_old; _function pairs an update's rows by each table's primary key (held by test_every_retry_table_names_real_columns_and_has_its_triggers) and wakes only rows whose watched entries changed; _notify reduces rows to the r.<col> fields a subject reads before the lateral. Figures are the 2026-11-15 measurements: per row 16-27 s with against 4-10 s without at 100,000 members and 127 groups; per statement the trigger's own time 118-230 ms (EXPLAIN ANALYZE, three runs); 1,000 single-row trials updates within 10% either way, five rounds."

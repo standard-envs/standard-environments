@@ -329,10 +329,10 @@ shipped run tree, which lets a void trial regrade instead of rerun; when the wor
 fails, `docker-output-backfill` writes it after the job is terminal; a remote lane's other
 phase reports wake nothing, since the read checks the `grader` phase only); and an insert or
 delete in any of those tables or in `jobs` (Harbor's row, which ends a recoverable result)
-and `job_gateway_routes` (which stops a Regrade). Each update trigger names its columns
-(`UPDATE OF`), so a statement that sets none of them never runs it; a registry entry is a
-column or an expression led by its column (`state = 'open'`), and the trigger fires only
-when an entry's value changes.
+and `job_gateway_routes` (which stops a Regrade). Every retry trigger fires once per
+statement and reads its transition tables: an update pairs each new row with its old one by
+the table's primary key and wakes only for rows where a watched entry's value changed. A
+registry entry is a column or an expression led by its column (`state = 'open'`).
 
 A job's, trial's or reward's write names the groups of its job and, for a trial-page
 regrade (which joins no group), the groups of the trial it regrades. A member or campaign
@@ -344,10 +344,16 @@ about no other task: whether it pins a slot's exact task, and whether its newer 
 open to offer. A tile's insert or delete wakes them in any state, because it pins or unpins
 the task; an update wakes them only when `task_id` changes (a tile moves only to a newer
 version, `follow_new_versions`) or the state enters or leaves `open`, so a claimed tile
-running or finishing wakes nothing. Postgres folds repeats within a transaction, so a
-member reorder still sends one notification per group: on 2026-11-15 a 330-member reorder
-on a 127-group benchmark, the largest on production, made 41,910 notify calls and took
-61 ms with the triggers against 22 ms without (one run each), and the triggers stay per row.
+running or finishing wakes nothing.
+
+A trigger first reduces the rows its statement touched to the fields its subject query
+reads, so a member reorder looks up its benchmark's groups once and sends each group's
+subject once. Per row, a reorder called `pg_notify` once per member per group, which
+Postgres folded at commit. On 2026-11-15, a 100,000-member reorder (the member limit) on a
+127-group benchmark took 16 to 27 s with per-row triggers against 4 to 10 s without. The
+per-statement trigger takes 118 to 230 ms of that statement (three runs each, load average
+46 to 207). A single-row `trials` update stays within 10% of the per-row triggers whether
+or not it sets a watched column (1,000 updates, five rounds each).
 
 Columns set only at insert are not watched: `sandbox_graded_in_place`, `retry_of_trial_id`,
 `grading_purpose`, `estimated_usd`, a slot's ordinals, an execution's `task_id`; nor is a
@@ -376,11 +382,13 @@ window.
 The tests live in two modules. `test_live_run_group_retry.py` places each fact the read uses
 in one of `RETRY_READ` (with a reason each), `RETRY_FIXED` (no later write can change it,
 each naming its writers), `RETRY_ACCESS` or `RETRY_LOADED` (the four tables SQLAlchemy
-loads with each job, whose values the read never uses), and holds the head's triggers to the registry and
-the downgrade's to `f0d2dd002eee`'s. `test_live_run_group_retry_writes.py` writes each
-watched table and column for real against `RETRY_READ`, so a fact the registry drops fails
-there, checks that a tile flip wakes the groups holding its task and no other, and sets
-each watched column to its own value to hold that the update trigger's `WHEN` sends nothing.
+loads with each job, whose values the read never uses). It holds the head's triggers to
+the registry, each per statement with its transition tables, and the downgrade's to
+`f0d2dd002eee`'s, and checks that one member reorder wakes each group on the benchmark
+once. `test_live_run_group_retry_writes.py` writes each watched table and column for real
+against `RETRY_READ`, so a fact the registry drops fails there, checks that a tile flip
+wakes the groups holding its task and no other, and sets each watched column to its own
+value to hold that an unchanged value sends nothing.
 Its guard, `test_the_retry_read_uses_no_column_without_a_place`, captures every statement
 the read sends (with `statement_columns.py`) on a group where each branch runs, and fails on
 a table the statements name, or a column they join, filter or order on, that no list holds;

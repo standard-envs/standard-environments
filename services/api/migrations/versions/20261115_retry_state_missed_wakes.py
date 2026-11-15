@@ -1,6 +1,8 @@
 """Retry state's triggers, rebuilt from this registry in place of `f0d2dd002eee`'s.
 Revision ID: 98f3beea7e7a. Revises: fcc1fa9bc54b."""
 
+import re
+
 from alembic import op
 
 revision = "98f3beea7e7a"
@@ -50,6 +52,11 @@ _REGRADED = "(SELECT t.job_id FROM trials t WHERE t.trial_id = r.retry_of_trial_
 
 #: Per table: its name, the subjects a write names, and the columns its update watches.
 Registry = tuple[tuple[str, str, tuple[str, ...]], ...]
+#: Watched columns, or expressions each led by its column.
+Columns = tuple[str, ...]
+#: Per table: name, subjects, the primary key an update's old and new rows pair on, and
+#: the watched columns.
+StatementRegistry = tuple[tuple[str, str, tuple[str, ...], Columns], ...]
 
 #: `f0d2dd002eee`'s registry as it ran, which the downgrade rebuilds.
 PREVIOUS_TABLES: Registry = (
@@ -94,12 +101,13 @@ PREVIOUS_TABLES: Registry = (
     ),
 )
 
-#: Per table, the subjects a change names and the columns (or expressions led by one)
-#: the read uses that a later write can change; with none, only inserts and deletes.
-RETRY_TABLES: Registry = (
+#: Per table, the subjects a change names, its primary key, and the columns (or
+#: expressions led by one) the read uses that a later write can change.
+RETRY_TABLES: StatementRegistry = (
     (
         "job_submissions",
         _GROUPS_OF_JOB.format(job="r.job_id", root=_REGRADED),
+        ("job_id",),
         (
             "status",
             "finished_at",
@@ -112,36 +120,44 @@ RETRY_TABLES: Registry = (
             "purged_at",
         ),
     ),
-    ("jobs", _groups_of_job("r.job_id"), ()),
-    ("job_gateway_routes", _groups_of_job("r.job_id"), ()),
+    ("jobs", _groups_of_job("r.job_id"), ("job_id",), ()),
+    ("job_gateway_routes", _groups_of_job("r.job_id"), ("job_id",), ()),
     # Only the grader phase's digest marks a shipped run tree (`LOCAL_SHIP_PHASE`).
     (
         "job_provider_phases",
         _groups_of_job("r.job_id") + " WHERE r.phase = 'grader'",
+        ("job_id", "phase"),
         ("output_digest",),
     ),
     (
         "trials",
         _groups_of_job("r.job_id"),
+        ("trial_id",),
         # Ingest's upsert (results.py:2445) sets `task_id` from its digest lookup.
         ("job_id", "finished_at", "exception_type", "harbor_payload", "task_id"),
     ),
-    ("trial_rewards", _groups_of_job(_OF_TRIAL), ("dimension", "status")),
+    (
+        "trial_rewards",
+        _groups_of_job(_OF_TRIAL),
+        ("trial_id", "dimension"),
+        ("dimension", "status"),
+    ),
     (
         "run_groups",
         # A rerun names its source too: its tasks leave the source's newer versions.
         "SELECT 'run_group_retry:' || v.id FROM (VALUES (CAST(r.group_id AS text)),"
         " (r.launch_request ->> 'rerun_of')) AS v(id) WHERE v.id IS NOT NULL",
+        ("group_id",),
         # `campaign_id` is nulled by its foreign key when a campaign is deleted
         # (campaigns.py:1246, campaign_reconcile.py:337), as after a lost commit ack.
         ("cancel_requested_at", "reopened_at", "launch_request", "campaign_id"),
     ),
-    # Review note shown invalid: row triggers stay. On 2026-11-15, a 330-member reorder
-    # on a 127-group benchmark (production's largest) took 61 ms with them and 22 ms
-    # without, one run each at load average 154; its 41,910 notify calls fold to 127.
+    # Per statement, a reorder looks up its benchmark's groups once: on 2026-11-15 a
+    # 100,000-member reorder on 127 groups spent 118 to 230 ms in this trigger.
     (
         "custom_benchmark_tasks",
         _GROUPS_ON.format(on="custom_benchmark_id", key="benchmark_id"),
+        ("benchmark_id", "ordinal"),
         ("ordinal", "task_id", "task_digest"),
     ),
     # Review note shown invalid: `_runnable_retry_task` pins a tile's task in any state,
@@ -151,25 +167,33 @@ RETRY_TABLES: Registry = (
     (
         "campaign_tasks",
         _GROUPS_HOLDING_TILE,
+        ("campaign_id", "task_id"),
         ("state = 'open'", "task_id"),
     ),
-    ("campaigns", _GROUPS_ON.format(on="campaign_id", key="campaign_id"), ("status",)),
+    (
+        "campaigns",
+        _GROUPS_ON.format(on="campaign_id", key="campaign_id"),
+        ("campaign_id",),
+        ("status",),
+    ),
     (
         "run_group_attempt_executions",
         "SELECT 'run_group_retry:' || r.group_id",
+        ("slot_id", "attempt_number"),
         ("job_id", "automatic_retry_decision", "replaces_trial_id"),
     ),
     (
         "run_group_attempt_current_executions",
         "SELECT 'run_group_retry:' || s.group_id FROM run_group_attempt_slots s"
         " WHERE s.slot_id = r.slot_id",
+        ("slot_id",),
         ("attempt_number", "job_id"),
     ),
 )
 
 
-def _function(table: str, subjects: str) -> str:
-    """The table's notify function; Postgres sends it at commit and folds repeats."""
+def _row_function(table: str, subjects: str) -> str:
+    """`f0d2dd002eee`'s per-row notify function, which the downgrade rebuilds."""
     return f"""
 CREATE FUNCTION live_run_group_retry_{table}() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
@@ -188,10 +212,10 @@ $$;
 """
 
 
-def _create(tables: Registry) -> None:
-    """Add a notify function and its triggers per table; no row is rewritten."""
+def _create_rows(tables: Registry) -> None:
+    """`f0d2dd002eee`'s per-row triggers: an insert or delete, and a watched update."""
     for table, subjects, columns in tables:
-        op.execute(_function(table, subjects))
+        op.execute(_row_function(table, subjects))
         op.execute(
             f"""CREATE TRIGGER live_run_group_retry_write AFTER INSERT OR DELETE
                 ON {table} FOR EACH ROW
@@ -202,8 +226,6 @@ def _create(tables: Registry) -> None:
         old = ", ".join(f"OLD.{c}" for c in columns)
         new = ", ".join(f"NEW.{c}" for c in columns)
         named = ", ".join(dict.fromkeys(c.split()[0] for c in columns))
-        # `UPDATE OF` skips a statement that sets none of them; the only BEFORE trigger
-        # that edits a row here (`mark_look_at`) writes `look_at`, which none reads.
         op.execute(
             f"""CREATE TRIGGER live_run_group_retry_update
                 AFTER UPDATE OF {named} ON {table}
@@ -212,8 +234,8 @@ def _create(tables: Registry) -> None:
         )
 
 
-def _drop(tables: Registry) -> None:
-    """Drop each table's triggers and notify function."""
+def _drop_rows(tables: Registry) -> None:
+    """Drop `f0d2dd002eee`'s per-row triggers and notify function."""
     for table, _subjects, columns in tables:
         if columns:
             op.execute(f"DROP TRIGGER live_run_group_retry_update ON {table}")
@@ -221,13 +243,77 @@ def _drop(tables: Registry) -> None:
         op.execute(f"DROP FUNCTION live_run_group_retry_{table}()")
 
 
+def _notify(rows: str, subjects: str) -> str:
+    """Notify each subject once for *rows*, reduced first to the fields `r` reads."""
+    fields = ", ".join(dict.fromkeys(re.findall(r"\br\.(\w+)", subjects)))
+    return f"""PERFORM pg_notify('ge_live_changes', x.subject) FROM (
+        SELECT DISTINCT w.subject FROM (SELECT DISTINCT {fields} FROM {rows}) r
+        CROSS JOIN LATERAL ({subjects}) AS w(subject)
+        WHERE w.subject IS NOT NULL) x;"""
+
+
+def _function(table: str, subjects: str, key: tuple[str, ...], columns: Columns) -> str:
+    """The table's per-statement notify function: inserted or deleted rows, or updated
+    rows whose watched values moved, each paired with its old row by *key*."""
+    paired = " AND ".join(f"o.{k} = n.{k}" for k in key)
+    old = ", ".join(f"o.{c}" for c in columns)
+    new = ", ".join(f"n.{c}" for c in columns)
+    moved = (
+        f"(SELECT n.* FROM retry_new n WHERE NOT EXISTS (SELECT 1 FROM retry_old o"
+        f" WHERE {paired} AND ({old}) IS NOT DISTINCT FROM ({new}))) AS moved"
+    )
+    update = (
+        f"ELSIF TG_OP = 'UPDATE' THEN {_notify(moved, subjects)}" if columns else ""
+    )
+    return f"""
+CREATE FUNCTION live_run_group_retry_{table}() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'INSERT' THEN {_notify("retry_new", subjects)}
+    ELSIF TG_OP = 'DELETE' THEN {_notify("retry_old", subjects)}
+    {update}
+    END IF;
+    RETURN NULL;
+END;
+$$;
+"""
+
+
+def _create(tables: StatementRegistry) -> None:
+    """Add a notify function and its per-statement triggers per table; no row is
+    rewritten, and a statement names each subject once whatever rows it touched."""
+    for table, subjects, key, columns in tables:
+        op.execute(_function(table, subjects, key, columns))
+        for event, rows in (
+            ("INSERT", "NEW TABLE AS retry_new"),
+            ("DELETE", "OLD TABLE AS retry_old"),
+            ("UPDATE", "OLD TABLE AS retry_old NEW TABLE AS retry_new"),
+        ):
+            if event == "UPDATE" and not columns:
+                continue
+            op.execute(
+                f"""CREATE TRIGGER live_run_group_retry_{event.lower()}
+                    AFTER {event} ON {table} REFERENCING {rows} FOR EACH STATEMENT
+                    EXECUTE FUNCTION live_run_group_retry_{table}()"""
+            )
+
+
+def _drop(tables: StatementRegistry) -> None:
+    """Drop each table's per-statement triggers and notify function."""
+    for table, _subjects, _key, columns in tables:
+        for event in (
+            ("insert", "delete", "update") if columns else ("insert", "delete")
+        ):
+            op.execute(f"DROP TRIGGER live_run_group_retry_{event} ON {table}")
+        op.execute(f"DROP FUNCTION live_run_group_retry_{table}()")
+
+
 def upgrade() -> None:
     """Replace `f0d2dd002eee`'s retry triggers with this registry's."""
-    _drop(PREVIOUS_TABLES)
+    _drop_rows(PREVIOUS_TABLES)
     _create(RETRY_TABLES)
 
 
 def downgrade() -> None:
     """Restore exactly the retry triggers `f0d2dd002eee` created."""
     _drop(RETRY_TABLES)
-    _create(PREVIOUS_TABLES)
+    _create_rows(PREVIOUS_TABLES)

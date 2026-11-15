@@ -3,7 +3,6 @@ a group's retry state, and heard by whoever may read the group."""
 
 from __future__ import annotations
 
-import re
 from itertools import combinations
 from pathlib import Path
 from typing import Any
@@ -13,6 +12,7 @@ import sqlalchemy as sa
 from alembic import command
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_analyses_api import _custom_run_group
+from test_custom_benchmark_rounds_api import OWNER, _benchmark, _group
 from test_live_changes import _heard, _job, _registry, _sent, _shadow, _subjects
 from test_migrations import _alembic_config
 
@@ -27,6 +27,7 @@ from ge_api.db.tables import (
     TrialReward,
     User,
 )
+from ge_api.services.custom_benchmarks import _rewrite_members
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.live_changes import readable_subjects
 from ge_api.services.run_group_summaries import store_run_group
@@ -276,7 +277,7 @@ async def test_a_retry_state_hears_the_groups_of_each_written_row(session) -> No
         "run_group_attempt_executions": [f"SELECT {uid(group)} AS group_id"],
         "run_group_attempt_current_executions": [f"SELECT {uid(slot)} AS slot_id"],
     }
-    retry = _registry(RETRY_MIGRATION, "RETRY_TABLES")
+    retry = [(t, s, c) for t, s, _key, c in _registry(RETRY_MIGRATION, "RETRY_TABLES")]
     assert set(rows) == {table for table, _, _ in retry}
     for table, written in rows.items():
         for row in written:
@@ -287,9 +288,16 @@ async def test_a_retry_state_hears_the_groups_of_each_written_row(session) -> No
 async def test_every_retry_table_names_real_columns_and_has_its_triggers(
     session: AsyncSession,
 ) -> None:
-    """A wrong column in a retry subject query would fail every write to that table, and
-    an update fires only when a statement sets a watched column (`UPDATE OF`)."""
-    for table, subjects, columns in _registry(RETRY_MIGRATION, "RETRY_TABLES"):
+    """A wrong column in a retry subject query or key would fail every write to that
+    table; an update pairs old and new rows by primary key and compares the watched."""
+    functions = await session.execute(
+        sa.text(
+            "SELECT proname, prosrc FROM pg_proc "
+            "WHERE proname LIKE 'live_run_group_retry_%'"
+        )
+    )
+    sources: dict[str, str] = {name: source for name, source in functions}
+    for table, subjects, key, columns in _registry(RETRY_MIGRATION, "RETRY_TABLES"):
         await session.execute(
             sa.text(f"SELECT {', '.join(('1', *columns))} FROM {table} LIMIT 0")
         )
@@ -299,25 +307,55 @@ async def test_every_retry_table_names_real_columns_and_has_its_triggers(
                 f"CROSS JOIN LATERAL ({subjects}) AS t(subject)"
             )
         )
-        rows = await session.execute(
+        primary = await session.scalars(
             sa.text(
-                "SELECT tgname, pg_get_triggerdef(oid) FROM pg_trigger "
-                "WHERE tgrelid = CAST(:t AS regclass) "
-                "AND tgname LIKE 'live_run_group_retry_%' ORDER BY tgname"
+                "SELECT a.attname FROM pg_index i JOIN pg_attribute a "
+                "ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey) "
+                "WHERE i.indrelid = CAST(:t AS regclass) AND i.indisprimary"
             ),
             {"t": table},
         )
-        triggers = {name: definition.lower() for name, definition in rows.all()}
-        assert "insert or delete" in triggers.pop("live_run_group_retry_write"), table
-        if not columns:
-            assert triggers == {}, table
-            continue
-        update = triggers.pop("live_run_group_retry_update")
-        assert triggers == {}, table
+        assert set(primary) == set(key), table
+        names = await session.scalars(
+            sa.text(
+                "SELECT tgname FROM pg_trigger WHERE tgrelid = CAST(:t AS regclass) "
+                "AND tgname LIKE 'live_run_group_retry_%'"
+            ),
+            {"t": table},
+        )
+        events = ("insert", "delete", "update")[: 2 + bool(columns)]
+        assert set(names) == {f"live_run_group_retry_{e}" for e in events}, table
         # An entry is a column or an expression led by one (`state = 'open'`).
-        named = list(dict.fromkeys(column.split()[0] for column in columns))
-        assert f"after update of {', '.join(named)} on" in update, table
-        assert set(re.findall(r"new\.(\w+)", update)) == set(named), table
+        new = ", ".join(f"n.{column}" for column in columns)
+        source = sources[f"live_run_group_retry_{table}"]
+        assert not columns or f"IS NOT DISTINCT FROM ({new})" in source, table
+
+
+async def test_every_retry_trigger_fires_per_statement_with_its_transition_tables(
+    session: AsyncSession,
+) -> None:
+    """A statement names each subject once whatever rows it touched: per row, one
+    330-member reorder on 127 groups called `pg_notify` 41,910 times."""
+    wanted = {
+        "live_run_group_retry_insert": (None, "retry_new"),
+        "live_run_group_retry_delete": ("retry_old", None),
+        "live_run_group_retry_update": ("retry_old", "retry_new"),
+    }
+    triggers = (
+        await session.execute(
+            sa.text(
+                "SELECT tgrelid::regclass::text, tgname, tgtype & 1, tgoldtable, "
+                "tgnewtable FROM pg_trigger WHERE tgname LIKE 'live_run_group_retry_%' "
+                "ORDER BY 1, 2"
+            )
+        )
+    ).all()
+    assert triggers
+    assert [
+        f"{table}.{name}"
+        for table, name, per_row, old, new in triggers
+        if (per_row, old, new) != (0, *wanted.get(name, (None, None)))
+    ] == []
 
 
 def _retry_objects(url: str) -> tuple[set[tuple[str, str, str]], set[tuple[str, str]]]:
@@ -343,12 +381,17 @@ def _retry_objects(url: str) -> tuple[set[tuple[str, str, str]], set[tuple[str, 
         engine.dispose()
 
 
-def _named(tables: Any) -> tuple[set[tuple[str, str]], set[str]]:
-    """The trigger and function names a retry registry creates."""
-    triggers = {(t, "live_run_group_retry_write") for t, _, _ in tables} | {
-        (t, "live_run_group_retry_update") for t, _, columns in tables if columns
+def _named(
+    tables: Any, writes: tuple[str, ...]
+) -> tuple[set[tuple[str, str]], set[str]]:
+    """The trigger and function names a retry registry creates: its insert and delete
+    triggers named by *writes*, and an update trigger where it watches a column."""
+    triggers = {
+        (table, f"live_run_group_retry_{name}")
+        for table, *_, columns in tables
+        for name in (*writes, "update")[: len(writes) + bool(columns)]
     }
-    return triggers, {f"live_run_group_retry_{t}" for t, _, _ in tables}
+    return triggers, {f"live_run_group_retry_{table}" for table, *_ in tables}
 
 
 def test_the_head_leaves_exactly_its_registrys_retry_triggers(database_url) -> None:
@@ -365,15 +408,37 @@ def test_the_head_leaves_exactly_its_registrys_retry_triggers(database_url) -> N
         command.upgrade(config, "head")
         triggers, functions = _retry_objects(url)
     assert ({(t, n) for t, n, _ in triggers}, {n for n, _ in functions}) == _named(
-        _registry(RETRY_MIGRATION, "RETRY_TABLES")
+        _registry(RETRY_MIGRATION, "RETRY_TABLES"), ("insert", "delete")
     )
     sources = dict(functions)
-    for table, subjects, _ in _registry(RETRY_MIGRATION, "RETRY_TABLES"):
+    for table, subjects, *_ in _registry(RETRY_MIGRATION, "RETRY_TABLES"):
         assert subjects in sources[f"live_run_group_retry_{table}"], table
     previous = _registry(PREVIOUS_MIGRATION, "RETRY_TABLES")
     assert _registry(RETRY_MIGRATION, "PREVIOUS_TABLES") == previous
     assert ({(t, n) for t, n, _ in restored[0]}, {n for n, _ in restored[1]}) == (
-        _named(previous)
+        _named(previous, ("write",))
+    )
+
+
+async def test_a_member_reorder_wakes_each_group_on_its_benchmark_once(
+    isolated_engine,
+) -> None:
+    """`_rewrite_members` renumbers every member in one UPDATE, which delivers one
+    notification per group on the benchmark: none missed and none twice."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id=OWNER, role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.flush()
+        benchmark, tasks = await _benchmark(seed, count=20)
+        groups = [await _group(seed, benchmark, tasks[:1]) for _ in range(5)]
+        await seed.commit()
+    async with _heard(isolated_engine) as heard, factory() as writer:
+        order = [task.task_id for task in reversed(tasks)]
+        await _rewrite_members(writer, benchmark.benchmark_id, order)
+        await writer.commit()
+        sent = await _sent(writer, heard)
+    assert sorted(s for s in sent if s.startswith("run_group_retry:")) == sorted(
+        f"run_group_retry:{group.group_id}" for group in groups
     )
 
 
@@ -570,7 +635,7 @@ def test_the_retry_registry_watches_every_fact_the_retry_read_uses() -> None:
     it drops leaves a page stale, and one it adds needs its reason written here."""
     watched = {
         table: set(columns)
-        for table, _, columns in _registry(RETRY_MIGRATION, "RETRY_TABLES")
+        for table, *_, columns in _registry(RETRY_MIGRATION, "RETRY_TABLES")
     }
     assert watched == {table: set(facts) for table, facts in RETRY_READ.items()}
 
