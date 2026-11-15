@@ -438,8 +438,8 @@ async def task_graded_counts(
 
 
 def withheld_runs(principal: Principal | None, keys: Sequence[str]) -> sa.Select:
-    """Asked runs no stored row serves a reader of *keys* until their pass: a keyed run
-    the live rule now refuses it, or one whose row shows a trial reward not all read."""
+    """Asked runs withheld from a reader of *keys* until their pass: a keyed run the
+    live rule now refuses, or one whose row shows a trial reward not everyone reads."""
     refused = sa.and_(
         sa.exists().where(
             RunListKey.job_id == RunListRow.job_id,
