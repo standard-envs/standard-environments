@@ -154,6 +154,8 @@ function scatterOption(points: Point[], t: Tokens, width: number, height: number
   });
   return {
     animation: animate,
+    // ECharts 6 warns that `containLabel` is ignored, but removing it grows the plot about 13px on each side at 1440,
+    // moving the axes (walked 2026-11-15), so it stays.
     grid: { left: 8, right: 16, top: 20, bottom: 8, containLabel: true },
     xAxis: { type: "value", min: 0, ...axis(/** Cost tick *value* as a short cost. */ value => FIGURES[0].cost.format(value)) },
     // A tenth past the lowest and highest score, as the app's Score against cost card fits its axis, so close scores spread out.

@@ -193,3 +193,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: this commit adds a review note above barRows (analysis-more.ts) and one test that a zero-round row's bar and dot carry the cost usageCells prints. Searched main-vm.md for analysis-more, See more, barRows, usageCells, zero-round, no complete round and per round: no match. Rest not read."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat/landing-analysis-see-more"
+  at: "2026-11-15T09:02:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: this commit adds a two-line comment above the scatter grid in analysis-more.ts saying why containLabel stays; no behaviour changes. Searched main-vm.md for containLabel, grid bounds and analysis-more: no match. Rest not read."
