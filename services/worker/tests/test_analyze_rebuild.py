@@ -295,9 +295,8 @@ async def test_different_owners_run_apart() -> None:
 
 
 async def test_a_run_that_keeps_finding_marks_continues_as_new() -> None:
-    """After the pass budget the run continues as new instead of growing its history.
-    A fresh run takes the history-check bound, so its first run closes after that many
-    passes, not the 100 an earlier run keeps."""
+    """A fresh run continues as new after 50 passes, and an earlier run keeps 100.
+    Its first run's completed passes are counted against the literal 50."""
     passes = Passes([True] * (PASSES_PER_EXECUTION + 1))
     async with _running(passes) as client:
         handle = await _start(client, str(uuid4()))
