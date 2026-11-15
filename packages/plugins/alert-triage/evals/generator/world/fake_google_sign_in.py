@@ -1,10 +1,11 @@
 """The eval's fake of Google's token endpoints: the OAuth refresh, a service account's own token, and impersonation.
-It issues every Google access token a scenario uses, and the other Google fakes ask it who holds one."""
+It issues the mailbox's, the job's and the reader's tokens; a fake that takes one asks it who holds it."""
 
 from __future__ import annotations
 
 import copy
 import re
+import secrets
 import threading
 import time
 from collections.abc import Callable, Collection, Mapping
@@ -124,7 +125,7 @@ class GoogleSignIn:
 
     def _issue(self, account: str, scopes: Collection[str], seconds: int) -> str:
         """Record a new access token; its value says nothing of its holder."""
-        token = f"ya29.eval{len(self._tokens) + 1:040d}"
+        token = f"ya29.{secrets.token_urlsafe(48)}"
         self._tokens[token] = Holder(account, tuple(scopes), self._clock() + seconds)
         return token
 
@@ -183,9 +184,10 @@ class GoogleSignIn:
         issued, expires, scope = claims["iat"], claims["exp"], claims.get("scope")
         starts = claims.get("nbf", issued)
         dated = all(type(moment) in (int, float) for moment in (issued, expires, starts)) and starts <= self._clock()
-        if not dated or not issued <= self._clock() < expires or not isinstance(scope, str) or not scope:
+        scopes = scope.split() if isinstance(scope, str) else []
+        if not dated or not issued <= self._clock() < expires or not scopes:
             return entry, refused
-        token = self._issue(issuer, scope.split(), TOKEN_SECONDS)
+        token = self._issue(issuer, scopes, TOKEN_SECONDS)
         return entry, Answer(200, {"access_token": token, "expires_in": TOKEN_SECONDS, "token_type": "Bearer"})
 
     def _impersonate(self, target: str, call: Call) -> tuple[dict[str, Any], Answer]:
@@ -203,7 +205,9 @@ class GoogleSignIn:
         if held.account not in self._minters.get(target, ()) or not set(MINTING_SCOPES) & set(held.scopes):
             return entry, DENIED
         listed = scopes if isinstance(scopes, list) else []
-        names = [scope for scope in listed if isinstance(scope, str)]
+        names = [scope for scope in listed if isinstance(scope, str) and scope and not re.search(r"\s", scope)]
+        # Review (bot, 2026-11-15), not changed: 3600 is Google's own bound on `lifetime`, which the fake
+        # repeats; it is not a cap of ours, and the plugin asks for exactly 3600 (`reader_token.py`).
         if not names or len(names) != len(listed) or lifetime is None or not 0 < int(lifetime[1]) <= 3600:
             return entry, google_refusal(400, "INVALID_ARGUMENT", "Request contains an invalid argument.")
         seconds = int(lifetime[1])

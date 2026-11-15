@@ -240,6 +240,7 @@ def test_the_job_mints_the_readers_token_with_the_plugins_own_code(tmp_path, mon
         pytest.param({"iat": int(NOW) + 60, "exp": int(NOW) + 3600}, id="not yet issued"),
         pytest.param({"exp": "soon"}, id="a date that is no number"),
         pytest.param({"scope": ""}, id="no scope"),
+        pytest.param({"scope": "   "}, id="a blank scope"),
         pytest.param({"nbf": int(NOW) + 60}, id="not valid until later on the fake's clock"),
         pytest.param({"nbf": "soon"}, id="a start that is no number"),
         pytest.param(jwt.api_jws.encode(b'{"iss": ["a"]}', KEY, algorithm="RS256"), id="an issuer that is no name"),
@@ -283,6 +284,14 @@ def test_a_minter_whose_token_lacks_the_cloud_scope_mints_nothing(wired):
     assert [wired.mint(narrow, body).status, wired.mint(iam, body).status] == [403, 200]
 
 
+def test_one_token_says_nothing_of_another(tmp_path):
+    """The sandbox holds the reader's token, so the job's must not be a count away from it."""
+    first, second = Wired(tmp_path / "a"), Wired(tmp_path / "b")
+    tokens = [world.fake.issue(JOB, [PLATFORM]) for world in (first, second, first)]
+
+    assert len(set(tokens)) == 3 and all(re.fullmatch(r"ya29\.[A-Za-z0-9_-]{40,}", token) for token in tokens)
+
+
 def test_changing_an_answer_does_not_change_the_next_one(wired):
     """A caller may write into the body it was given; the refusal the fake keeps is its own."""
     mailbox = wired.fake.issue(MAILBOX, [PLATFORM])
@@ -304,6 +313,9 @@ def test_changing_an_answer_does_not_change_the_next_one(wired):
         {"scope": ["a"], "lifetime": "3601s"},
         {"scope": ["a"], "lifetime": "1h"},
         {"scope": ["a"], "lifetime": "٣s"},
+        {"scope": [""]},
+        {"scope": ["a", " "]},
+        {"scope": ["a b"]},
     ],
 )
 def test_an_impersonation_request_that_is_malformed_is_400(wired, body):
