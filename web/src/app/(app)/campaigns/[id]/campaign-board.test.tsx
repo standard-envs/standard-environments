@@ -24,14 +24,22 @@ const zero = vi.hoisted(() => ({
   client: {} as object | undefined,
   campaign: undefined as unknown,
   tiles: undefined as unknown,
+  groups: undefined as unknown,
   saving: undefined as Promise<void> | undefined,
 }));
+const groupLists = vi.hoisted(() => vi.fn());
+const plainLists = vi.hoisted(() => vi.fn());
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 vi.mock("@/lib/zero-reads", () => ({
   useZeroReadClient: () => zero.client,
   useZeroCampaign: () => zero.campaign,
   useZeroCampaignTasks: () => zero.tiles,
+  useZeroOwnRunGroupList: (source: unknown, enabled: boolean) => {
+    groupLists(source, enabled);
+    return enabled ? zero.groups : undefined;
+  },
+  useZeroRunGroupList: (source: unknown, enabled: boolean) => plainLists(source, enabled),
 }));
 vi.mock("@/app/(app)/runs/benchmark-run-launcher", () => ({
   /** Like the real launcher: report the start, await the model save, then submit unless the selection moved. */
@@ -145,6 +153,22 @@ function retryState(moved: readonly string[]): runGroupsApi.RunGroupOperatorRetr
   };
 }
 
+/** The custom benchmark a Community campaign runs on. */
+const BENCHMARK = "77777777-7777-4777-8777-777777777777";
+
+/** A Community campaign whose viewer launched *groupIds*. */
+function community(groupIds: readonly string[]): Campaign {
+  return campaign({ datasetId: null, customBenchmarkId: BENCHMARK, viewerGroupIds: [...groupIds] });
+}
+
+/** The synced rows of the viewer's groups, each naming the newer versions it stores. */
+function synced(moved: Record<string, readonly string[]>): void {
+  zero.groups = Object.entries(moved).map(([groupId, ids]) => ({
+    groupId,
+    summary: { group_id: groupId, newer_version_task_ids: [...ids] },
+  }));
+}
+
 /** An open tile nobody has claimed, which a moved task needs. */
 const OPEN_TILE = tile(1, { state: "open", contributorRef: null, contributorLabel: null });
 
@@ -215,7 +239,10 @@ beforeEach(() => {
   zero.client = {};
   zero.campaign = undefined;
   zero.tiles = undefined;
+  zero.groups = undefined;
   zero.saving = undefined;
+  groupLists.mockClear();
+  plainLists.mockClear();
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -957,7 +984,8 @@ describe("joining", () => {
     vi.spyOn(runGroupsApi, "rerunRunGroup").mockReturnValue(rerun.promise);
     const save = deferred();
     zero.saving = save.promise;
-    const { rerender, client } = renderBoard(campaign({ viewerGroupIds: ["g1"] }), [tile(0), OPEN_TILE]);
+    synced({ g1: ["t2"] });
+    const { rerender, client } = renderBoard(community(["g1"]), [tile(0), OPEN_TILE]);
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole("button", { name: "Set up my run" }));
@@ -988,7 +1016,8 @@ describe("joining", () => {
     vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockResolvedValue(retryState(["t2"]));
     const rerun = deferred<never>();
     vi.spyOn(runGroupsApi, "rerunRunGroup").mockReturnValue(rerun.promise);
-    renderBoard(campaign({ viewerGroupIds: ["g1"] }), [tile(0), OPEN_TILE]);
+    synced({ g1: ["t2"] });
+    renderBoard(community(["g1"]), [tile(0), OPEN_TILE]);
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole("button", { name: "Set up my run" }));
@@ -1101,19 +1130,33 @@ describe("joining", () => {
     expect(cancel.mock.calls.map((call) => call[0])).toEqual(["g1", "g2"]);
   });
 
+  it("draws the newer-version banner from the synced rows and reads no retry state on load", async () => {
+    const read = vi.spyOn(runGroupsApi, "fetchRunGroupRetryState");
+    synced({ g1: [], g2: ["t2"], g3: ["t3"], someone: ["t9"] });
+    renderBoard(community(["g1", "g2", "g3"]), [tile(0), OPEN_TILE]);
+
+    expect(await screen.findByText("2 of your failed tasks have a newer version.")).toBeInTheDocument();
+    expect(groupLists).toHaveBeenCalledWith({ kind: "custom", id: BENCHMARK }, true);
+    // Only the viewer's own rows sync: the benchmark's whole group list is never mounted.
+    expect(plainLists).not.toHaveBeenCalledWith(expect.anything(), true);
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it("reruns the viewer's failed tasks that have a newer version", async () => {
     const moved: Record<string, string[]> = { g1: [], g2: ["t2"], g3: ["t3"] };
+    synced(moved);
     vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockImplementation((groupId) =>
       Promise.resolve(retryState(moved[groupId] ?? [])),
     );
     const rerun = vi.spyOn(runGroupsApi, "rerunRunGroup").mockResolvedValue({} as never);
-    renderBoard(campaign({ viewerGroupIds: ["g1", "g2", "g3"] }), [tile(0), OPEN_TILE]);
+    renderBoard(community(["g1", "g2", "g3"]), [tile(0), OPEN_TILE]);
 
     expect(await screen.findByText("2 of your failed tasks have a newer version.")).toBeInTheDocument();
     const reads = vi.mocked(campaignsApi.fetchCampaign).mock.calls.length;
     await userEvent.setup().click(screen.getByRole("button", { name: "Use latest version" }));
 
     await waitFor(() => expect(rerun).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(runGroupsApi.fetchRunGroupRetryState).mock.calls.map(([groupId]) => groupId)).toEqual(["g2", "g3"]);
     expect(rerun.mock.calls.map(([groupId, , scope]) => [groupId, scope])).toEqual([
       ["g2", "newer_versions"],
       ["g3", "newer_versions"],
@@ -1123,8 +1166,8 @@ describe("joining", () => {
 
   it("holds Use latest version while a join is in flight", async () => {
     vi.spyOn(campaignsApi, "launchCampaignRange").mockReturnValue(new Promise(() => undefined));
-    vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockResolvedValue(retryState(["t2"]));
-    renderBoard(campaign({ viewerGroupIds: ["g1"] }), [tile(0), OPEN_TILE]);
+    synced({ g1: ["t2"] });
+    renderBoard(community(["g1"]), [tile(0), OPEN_TILE]);
     const user = userEvent.setup();
 
     expect(await screen.findByRole("button", { name: "Use latest version" })).toBeEnabled();
@@ -1137,7 +1180,8 @@ describe("joining", () => {
   it("holds the range and the form while Use latest version starts", async () => {
     vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockResolvedValue(retryState(["t2"]));
     vi.spyOn(runGroupsApi, "rerunRunGroup").mockReturnValue(new Promise(() => undefined));
-    renderBoard(campaign({ viewerGroupIds: ["g1"] }), [tile(0), OPEN_TILE]);
+    synced({ g1: ["t2"] });
+    renderBoard(community(["g1"]), [tile(0), OPEN_TILE]);
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole("button", { name: "Use latest version" }));
@@ -1148,18 +1192,18 @@ describe("joining", () => {
     expect(screen.getByRole("spinbutton", { name: "From" })).toHaveValue(Number(before));
   });
 
-  it("says when a run's retry state cannot be read and still offers the others", async () => {
+  it("says when a run's retry state cannot be read at the press and still reruns the others", async () => {
     vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockImplementation((groupId) =>
       groupId === "g1" ? Promise.reject(new Error("retry state unavailable")) : Promise.resolve(retryState(["t2"])),
     );
     const rerun = vi.spyOn(runGroupsApi, "rerunRunGroup").mockResolvedValue({} as never);
-    renderBoard(campaign({ viewerGroupIds: ["g1", "g2"] }), [tile(0), OPEN_TILE]);
+    synced({ g1: ["t1"], g2: ["t2"] });
+    renderBoard(community(["g1", "g2"]), [tile(0), OPEN_TILE]);
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("retry state unavailable");
-    expect(await screen.findByText("1 of your failed tasks has a newer version.")).toBeInTheDocument();
+    expect(await screen.findByText("2 of your failed tasks have a newer version.")).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole("button", { name: "Use latest version" }));
 
-    await waitFor(() => expect(rerun).toHaveBeenCalledTimes(1));
+    expect(await screen.findByRole("alert")).toHaveTextContent("retry state unavailable");
     expect(rerun.mock.calls.map(([groupId, , scope]) => [groupId, scope])).toEqual([["g2", "newer_versions"]]);
   });
 
@@ -1173,7 +1217,8 @@ describe("joining", () => {
       landed = true;
       return Promise.resolve({} as never);
     });
-    renderBoard(campaign({ viewerGroupIds: ["g1", "g2"] }), [tile(0), OPEN_TILE]);
+    synced({ g1: ["t1"], g2: ["t1"] });
+    renderBoard(community(["g1", "g2"]), [tile(0), OPEN_TILE]);
 
     expect(await screen.findByText("1 of your failed tasks has a newer version.")).toBeInTheDocument();
     const reads = vi.mocked(campaignsApi.fetchCampaign).mock.calls.length;
@@ -1193,7 +1238,8 @@ describe("joining", () => {
     const rerun = vi.spyOn(runGroupsApi, "rerunRunGroup").mockImplementation((groupId) =>
       groupId === "g1" ? Promise.reject(new Error("this run's tile was taken")) : Promise.resolve({} as never),
     );
-    renderBoard(campaign({ viewerGroupIds: ["g1", "g2"] }), [tile(0), OPEN_TILE]);
+    synced({ g1: ["t1"], g2: ["t2"] });
+    renderBoard(community(["g1", "g2"]), [tile(0), OPEN_TILE]);
 
     expect(await screen.findByText("2 of your failed tasks have a newer version.")).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole("button", { name: "Use latest version" }));
@@ -1209,7 +1255,8 @@ describe("joining", () => {
     const rerun = vi.spyOn(runGroupsApi, "rerunRunGroup").mockImplementation(() =>
       rerun.mock.calls.length <= 2 ? Promise.reject(new Error("gateway timeout")) : Promise.resolve({} as never),
     );
-    renderBoard(campaign({ viewerGroupIds: ["g1"] }), [tile(0), OPEN_TILE]);
+    synced({ g1: ["t-a"] });
+    renderBoard(community(["g1"]), [tile(0), OPEN_TILE]);
     const user = userEvent.setup();
     const press = async () => {
       await waitFor(() => expect(screen.getByRole("button", { name: "Use latest version" })).toBeEnabled());
@@ -1231,17 +1278,16 @@ describe("joining", () => {
     expect(keys[2]).not.toBe(keys[0]);
   });
 
-  it("reads the viewer's retry state again when an open tile moves to a newer version", async () => {
-    let moved = false;
-    vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockImplementation(() =>
-      Promise.resolve(retryState(moved ? ["t-new"] : [])),
-    );
-    const { rerender, client } = renderBoard(campaign({ viewerGroupIds: ["g1"] }), [tile(0), OPEN_TILE]);
-    await waitFor(() => expect(runGroupsApi.fetchRunGroupRetryState).toHaveBeenCalled());
+  it("shows the banner when a synced row gains a newer version, with no retry state read", async () => {
+    const read = vi.spyOn(runGroupsApi, "fetchRunGroupRetryState");
+    synced({ g1: [] });
+    const { rerender, client } = renderBoard(community(["g1"]), [tile(0), OPEN_TILE]);
+    await waitFor(() => expect(groupLists).toHaveBeenCalledWith({ kind: "custom", id: BENCHMARK }, true));
+    expect(screen.queryByText(/of your failed tasks/)).not.toBeInTheDocument();
 
-    // A push of task 1's fix moves its open tile; the tiles are live, the retry state not.
-    moved = true;
+    // A push of task 1's fix moves its open tile, and the group's row is stored again.
     zero.tiles = [tile(0), { ...OPEN_TILE, taskId: "t-new", updatedAt: 2 }];
+    synced({ g1: ["t-new"] });
     rerender(
       <QueryClientProvider client={client}>
         <CampaignBoard campaignId={ID} duplicateOf={null} />
@@ -1249,23 +1295,61 @@ describe("joining", () => {
     );
 
     expect(await screen.findByText("1 of your failed tasks has a newer version.")).toBeInTheDocument();
+    expect(read).not.toHaveBeenCalled();
   });
 
   it("offers no Use latest version when none of the viewer's tasks has a newer one", async () => {
-    vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockResolvedValue(retryState([]));
-    renderBoard(campaign({ viewerGroupIds: ["g1"] }), [tile(0), OPEN_TILE]);
+    synced({ g1: [] });
+    renderBoard(community(["g1"]), [tile(0), OPEN_TILE]);
 
-    await waitFor(() => expect(runGroupsApi.fetchRunGroupRetryState).toHaveBeenCalled());
+    await waitFor(() => expect(groupLists).toHaveBeenCalledWith({ kind: "custom", id: BENCHMARK }, true));
     expect(screen.queryByRole("button", { name: "Use latest version" })).not.toBeInTheDocument();
   });
 
-  it("reads no retry state for Use latest version when no tile is open", async () => {
+  it("shows no banner and reads no retry state while Zero has not delivered the group rows", async () => {
+    // A task has a newer version, so any REST read standing in for the rows would draw the banner.
+    const read = vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockResolvedValue(retryState(["t2"]));
+    renderBoard(community(["g1"]), [tile(0), OPEN_TILE]);
+
+    await waitFor(() => expect(groupLists).toHaveBeenCalledWith({ kind: "custom", id: BENCHMARK }, true));
+    expect(screen.queryByText(/of your failed tasks/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Use latest version" })).not.toBeInTheDocument();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("counts and reruns only the viewer's group when another person's row of the benchmark is synced", async () => {
+    // A client evaluates `ownForSource` without the server's list, so a row synced for another
+    // page can reach it; the hook keeps only the campaign's `viewerGroupIds`.
+    const moved: Record<string, string[]> = { mine: ["t2"], theirs: ["t3", "t4"] };
+    synced(moved);
+    const read = vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockImplementation((groupId) =>
+      Promise.resolve(retryState(moved[groupId] ?? [])),
+    );
+    const rerun = vi.spyOn(runGroupsApi, "rerunRunGroup").mockResolvedValue({} as never);
+    renderBoard(community(["mine"]), [tile(0), OPEN_TILE]);
+
+    expect(await screen.findByText("1 of your failed tasks has a newer version.")).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Use latest version" }));
+
+    await waitFor(() => expect(rerun).toHaveBeenCalledTimes(1));
+    expect(read.mock.calls.map(([groupId]) => groupId)).toEqual(["mine"]);
+    expect(rerun.mock.calls.map(([groupId]) => groupId)).toEqual(["mine"]);
+  });
+
+  it("reads no group rows for Use latest version when no tile is open, or off a custom benchmark", async () => {
     const read = vi.spyOn(runGroupsApi, "fetchRunGroupRetryState");
-    renderBoard(campaign({ viewerGroupIds: ["g1", "g2"] }), [tile(0), finished(1, 1)]);
+    synced({ g1: ["t1"], g2: ["t2"] });
+    const { unmount } = renderBoard(community(["g1", "g2"]), [tile(0), finished(1, 1)]);
 
     await screen.findByRole("button", { name: "Give them back" });
-    expect(read).not.toHaveBeenCalled();
+    expect(groupLists).not.toHaveBeenCalledWith(expect.anything(), true);
     expect(screen.queryByText(/of your failed tasks/)).not.toBeInTheDocument();
+    unmount();
+
+    renderBoard(campaign({ viewerGroupIds: ["g1", "g2"] }), [tile(0), OPEN_TILE]);
+    await screen.findByRole("button", { name: "Give them back" });
+    expect(groupLists).not.toHaveBeenCalledWith(expect.anything(), true);
+    expect(read).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Use latest version" })).not.toBeInTheDocument();
   });
 

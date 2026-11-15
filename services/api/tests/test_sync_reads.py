@@ -375,6 +375,45 @@ async def test_a_group_list_answers_the_ids_the_rest_list_returns(
     assert str(launched[1]) not in {a["id"] for a in allowed}
 
 
+async def test_an_own_group_list_grants_only_the_viewers_own_groups(
+    client, session, users, sync_enabled
+) -> None:
+    """An `own` selection grants the viewer's own groups of the source as
+    `own_run_group_list`, not the other groups the plain list grants an admin."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    launched = []
+    for key in ("own-a", "own-b"):
+        created = await client.post(
+            "/run-groups",
+            json=_request(dataset_id, tasks, key=key),
+            headers=as_user(USER),
+        )
+        assert created.status_code == 202, created.text
+        launched.append(created.json()["group_id"])
+    (await session.get(RunGroup, UUID(launched[1]))).submitted_by = "dev-admin"
+    await session.commit()
+
+    token = await _token(client, "dev-admin")
+    answer = await client.post(
+        "/sync/authorize",
+        headers={"authorization": f"Bearer {token}"},
+        json={
+            "group_lists": [
+                {"datasetId": str(dataset_id), "own": True},
+                {"datasetId": str(dataset_id)},
+            ]
+        },
+    )
+
+    assert answer.status_code == 200, answer.text
+    allowed = {(a["kind"], a["id"]) for a in answer.json()["allowed"]}
+    assert allowed == {
+        ("own_run_group_list", launched[1]),
+        ("run_group_list", launched[0]),
+        ("run_group_list", launched[1]),
+    }
+
+
 async def test_many_group_list_sources_cost_one_read(client, session, users) -> None:
     """A direct call naming many sources, repeats included, reads them in one statement
     and grants exactly the groups the REST list rule gives each source."""

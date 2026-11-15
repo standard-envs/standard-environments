@@ -396,27 +396,11 @@ def stored_launch_runs(
     return runs
 
 
-# Review finding shown invalid: this stays here as its only readers are retry state here
-# and the rerun, and it shares `_void_rerun_pairs` and the failed-slot rule with them; a
-# module of its own would need those exported and would import campaign_cells into the
-# same cycle.
-async def newer_version_task_ids(
-    session: AsyncSession,
-    group: RunGroup,
-    principal: Principal,
-    void_pairs: dict[UUID, UUID] | None = None,
-) -> list[UUID]:
-    """Each newer version, once and in member order, of a settled failed or void slot's
-    task, unless a rerun of the group holds it or its campaign tile is not open."""
-    if group.custom_benchmark_id is None:
-        return []  # a Library dataset's task list never moves
-    if group.comparison_id is not None:
-        return []  # a compared run moves with its siblings, which only Run again does
-    try:
-        # The rerun refuses as Run again does, so it is offered only where it starts.
-        stored_launch_runs(group, [group], principal)
-    except (RunGroupRefused, RunGroupForbidden):
-        return []
+async def settled_failed_or_void_tasks(
+    session: AsyncSession, group: RunGroup, void_pairs: dict[UUID, UUID] | None = None
+) -> list[tuple[str, str, int]]:
+    """Return the task (org, name, version) of each current slot settled failed or
+    void; only these can have a newer version, so with none the list is empty."""
     pending = (
         awaiting_automatic_retry() if group.cancel_requested_at is None else sa.false()
     )
@@ -434,8 +418,9 @@ async def newer_version_task_ids(
     # score, so it counts as failed here as it does for Retry failed's trial rerun,
     # and the guide's "Failed" rule names it.
     void = list(void_pairs)
-    ran = list(
-        await session.execute(
+    return [
+        (org, name, version)
+        for org, name, version in await session.execute(
             sa.select(Task.org, Task.name, Task.version)
             .select_from(RunGroupAttemptCurrentExecution)
             .join(
@@ -459,7 +444,33 @@ async def newer_version_task_ids(
                 sa.or_(failed, RunGroupAttemptCurrentExecution.slot_id.in_(void)),
             )
         )
-    )
+    ]
+
+
+# Review finding shown invalid: this stays here as its only readers are retry state here
+# and the rerun, and it shares `_void_rerun_pairs` and the failed-slot rule with them; a
+# module of its own would need those exported and would import campaign_cells into the
+# same cycle.
+async def newer_version_task_ids(
+    session: AsyncSession,
+    group: RunGroup,
+    principal: Principal,
+    void_pairs: dict[UUID, UUID] | None = None,
+    ran: list[tuple[str, str, int]] | None = None,
+) -> list[UUID]:
+    """Each newer version, once and in member order, of a task in *ran* (read here when
+    the caller passes none), unless a rerun holds that version or its tile is closed."""
+    if group.custom_benchmark_id is None:
+        return []  # a Library dataset's task list never moves
+    if group.comparison_id is not None:
+        return []  # a compared run moves with its siblings, which only Run again does
+    try:
+        # The rerun refuses as Run again does, so it is offered only where it starts.
+        stored_launch_runs(group, [group], principal)
+    except (RunGroupRefused, RunGroupForbidden):
+        return []
+    if ran is None:
+        ran = await settled_failed_or_void_tasks(session, group, void_pairs)
     if not ran:
         return []
     try:
