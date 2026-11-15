@@ -251,7 +251,7 @@ async def test_a_failed_child_is_read_so_no_error_is_logged(temporal, caplog) ->
         r
         for r in caplog.records
         if r.levelno == logging.WARNING
-        and "housekeeping child failed" in r.getMessage()
+        and "housekeeping child housekeeping-deadline.prod failed" in r.getMessage()
     ]
 
 
