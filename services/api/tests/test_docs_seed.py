@@ -1,14 +1,29 @@
 """Private, idempotent import of checked-in documentation guides."""
 
 import json
+import re
+import tomllib
 from pathlib import Path
 
 import pytest
 from test_docs_pages import ADMIN, READER, block, create, edit, publish
 
+from ge_api.analysis_targets import PluginLaunch
+from ge_api.routers.judges import OWNERS_JUDGE_REASON
 from ge_api.services.docs_seed import SEED_MEDIA, load_seed_guides
+from ge_api.services.platform_spend import PLATFORM_SPEND_REFUSAL
+from ge_api.services.plugin_runs import NO_OWN_CREDENTIAL, plugin_launch
 from ge_api.services.run_group_lanes import EXECUTION_LANES
+from ge_core.config import RunnerEnvironment
+from ge_core.lanes import LANES
+from ge_core.metering.payer import (
+    OUTCOME_PAYERS,
+    PAYER_ROWS,
+    PLATFORM_FAILURE_REASONS,
+    Payer,
+)
 from ge_core.ports.identity import Role
+from ge_core.run_plugins import load_plugins, plugins_root
 
 GUIDES = len(load_seed_guides())
 
@@ -923,3 +938,151 @@ def test_analyze_guide_says_where_a_finished_report_opens():
     where = _inline(_block("analyze", "analyze-se-analyze-where")["content"])
     assert "/benchmarks/analyses/" in where
     assert "View analysis" in where
+
+
+ROOT = Path(__file__).resolve().parents[3]
+WEB = ROOT / "web" / "src"
+
+#: What the agent roster says of a route on the owner's keys (services/agents.py).
+ROSTER_OWNER_REASON = "This harness runs only on the owner's own key."
+
+_PAYER_WORDS = {Payer.USER: "You", Payer.PLATFORM: "The platform"}
+
+#: The words the platform's failure row uses for each reason the platform pays.
+_PLATFORM_REASON_WORDS = {
+    "sandbox_startup_loss": "sandbox did not start",
+    "worker_lease_loss": "lost its lease",
+    "capacity_unavailable": "no capacity",
+    "platform_failure": "the platform itself failed",
+    "runner_image_stale": "was stale",
+    "runner_image_preparation_failed": "could not be prepared",
+    "runner_code_unavailable": "runner code was missing",
+    "gpu_shape_mismatch": "GPU shape did not fit",
+    "terminal_result_processing_failed": "could not be processed",
+    "run_result_missing": "ended with no result",
+}
+
+
+def _text(block: dict) -> str:
+    """A block's text: its inline runs, or every cell of a table in row order."""
+    content = block.get("content") or []
+    if isinstance(content, dict):
+        rows = content["rows"]
+        return " ".join(_inline(c["content"]) for r in rows for c in r["cells"])
+    return _inline(content)
+
+
+def _section(slug: str, heading_id: str) -> str:
+    """The text under a heading, up to the next heading of its level or above."""
+    blocks = next(g for g in load_seed_guides() if g["slug"] == slug)["blocks"]
+    start = next(i for i, b in enumerate(blocks) if b["id"] == heading_id)
+    level = blocks[start]["props"]["level"]
+    text = []
+    for each in blocks[start + 1 :]:
+        if each["type"] == "heading" and each["props"]["level"] <= level:
+            break
+        text.append(_text(each))
+    return " ".join(text)
+
+
+def test_run_setup_who_pays_table_follows_each_lane_and_cost():
+    """Each lane reads metered as LANES says, and every cost has a row."""
+    rows = _table("run-setup", "run-setup-who-pays-table")
+    for lane in EXECUTION_LANES:
+        metered = LANES[RunnerEnvironment(lane.provider)].meters_compute
+        row = next(v for k, v in rows.items() if lane.label in k)
+        assert row.startswith("Metered" if metered else "Not metered"), lane.label
+    assert rows["Model calls on your own sign-in or API key"].startswith("You")
+    assert rows["Model calls on the owner's keys"].startswith("The owner")
+    assert rows["Model calls on a self-hosted server"].startswith("No one")
+    assert rows["Plugin runs and Task QA chats"].startswith("Metered")
+
+
+def test_run_setup_payer_table_follows_the_payer_rule():
+    """Outcomes name their payers, and the platform's failure row every reason."""
+    rows = _table("run-setup", "run-setup-attempt-payer-table")
+    for outcome, payer in OUTCOME_PAYERS.items():
+        row = rows[outcome.value.replace("_", " ").capitalize()]
+        assert row.startswith(_PAYER_WORDS[payer]), outcome
+    by_platform = {r.reason for r in PAYER_ROWS if r.payer is Payer.PLATFORM}
+    assert by_platform | PLATFORM_FAILURE_REASONS == set(_PLATFORM_REASON_WORDS)
+    platform_row = rows["Failed because of the platform"]
+    assert platform_row.startswith(_PAYER_WORDS[Payer.PLATFORM])
+    for words in _PLATFORM_REASON_WORDS.values():
+        assert words in platform_row, words
+    assert rows["Failed for any other reason"].startswith(_PAYER_WORDS[Payer.USER])
+    assert rows["Launched by no account"].startswith(_PAYER_WORDS[Payer.PLATFORM])
+
+
+def test_run_setup_quotes_each_refusal_of_the_owners_keys():
+    """The words each surface shows for the owner's keys are in the guide as written."""
+    text = _section("run-setup", "run-setup-owner-keys")
+    refusals = (
+        PLATFORM_SPEND_REFUSAL,
+        OWNERS_JUDGE_REASON,
+        ROSTER_OWNER_REASON,
+        NO_OWN_CREDENTIAL,
+    )
+    for refusal in refusals:
+        assert refusal in text, refusal
+
+
+def test_credentials_guide_sends_compute_questions_to_who_pays():
+    """Credentials links Who pays rather than restating how compute is metered."""
+    lead = _block("settings-credentials", "settings-credentials-p")["content"]
+    assert any(run.get("href") == "/docs/run-setup" for run in lead)
+    assert "meters container compute" not in _inline(lead)
+
+
+def test_compute_usage_guide_names_what_the_page_shows():
+    """Every figure, section and state the Compute usage page draws is in the guide."""
+    page = (WEB / "app" / "(app)" / "settings" / "compute-usage.tsx").read_text()
+    client = (WEB / "data" / "compute-usage-client.ts").read_text()
+    states = re.search(r"STATE_LABELS[^{]*\{(.*?)\}", client, re.S)
+    assert states is not None
+    shown = [
+        *re.findall(r'<Figure label="([^"]+)"', page),
+        *re.findall(r'title="([^"]+)"', page),
+        *re.findall(r':\s*"([^"]+)"', states.group(1)),
+        "Close month",
+    ]
+    assert len(shown) >= 11
+    text = _section("settings-admin", "settings-admin-compute-usage")
+    for label in shown:
+        assert label in text, label
+    assert text.startswith("Owner only")
+
+
+def test_cli_guide_says_se_runs_from_a_checkout_with_the_python_it_declares():
+    """Install says se is not published and names the Python floor ge-cli declares."""
+    declared = tomllib.loads((ROOT / "cli" / "pyproject.toml").read_text())
+    floor = declared["project"]["requires-python"].removeprefix(">=")
+    install = _inline(_block("cli", "cli-set-up-p")["content"])
+    assert "not published" in install
+    assert f"Python {floor}" in install
+    assert "docker" in _inline(_block("cli", "cli-set-up-p-2")["content"])
+
+
+def test_plugins_guide_says_how_skill_refinement_is_reached():
+    """Switch defaults match plugin_launch, and the controls named exist in the UI."""
+    root = plugins_root()
+    assert root is not None
+    found = {p.manifest.title: p for p in load_plugins(root)}
+    names = {
+        PluginLaunch.EVERYONE: "Everyone",
+        PluginLaunch.ADMINS: "Admins only",
+        PluginLaunch.OFF: "Off",
+    }
+    rows = _table("settings-plugins", "settings-plugins-skill-refinement-table")
+    for title in ("Task QA", "Skill refinement"):
+        default = names[plugin_launch(found[title], None)]
+        assert rows[title].startswith(default), title
+    chat = (WEB / "components" / "task-qa" / "conversation.tsx").read_text()
+    panel = (WEB / "components" / "task-qa" / "refinement.tsx").read_text()
+    text = _section("settings-plugins", "settings-plugins-skill-refinement")
+    for control, source in (
+        ("Refine skills", chat),
+        ("Prepare proposal", chat),
+        ("Launch refinement", panel),
+    ):
+        assert control in source and control in text, control
