@@ -17,6 +17,7 @@ from test_benchmark_facets import (
 
 import ge_api.services.site_counts as site_counts_service
 from ge_api.db.tables import Task
+from ge_core.models.task import TaskVisibility
 
 pytestmark = pytest.mark.usefixtures("users")
 
@@ -68,3 +69,16 @@ async def test_a_legacy_category_edit_marks_its_publication(
     await session.flush()
     keys = await _marks_and_rebuilds(session, dataset_id)
     assert "coding_software_maintenance" in keys
+
+
+async def test_a_member_made_benchmark_marks_its_publication(
+    session: AsyncSession,
+) -> None:
+    """A member built while private enters the pairs once it is made benchmark."""
+    dataset_id, members, _orphan = await _built(session, "facet-promote")
+    members[0].visibility = TaskVisibility.PRIVATE
+    await session.flush()
+    await _marks_and_rebuilds(session, dataset_id)
+    members[0].visibility = TaskVisibility.BENCHMARK
+    await session.flush()
+    assert "finance_accounting" in await _marks_and_rebuilds(session, dataset_id)
