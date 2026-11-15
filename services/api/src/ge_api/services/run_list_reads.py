@@ -4,7 +4,7 @@ row holds for everyone, read live (`list_runs`) until a build finished."""
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import Any, NamedTuple
@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.base import text_array, uuid_array
 from ge_api.db.tables import (
     JobSubmission,
+    RunListAsk,
     RunListKey,
     RunListPart,
     RunListRow,
@@ -240,26 +241,39 @@ async def _built(session: AsyncSession) -> bool:
 
 
 async def _live_preferences(
-    session: AsyncSession, principal: Principal, job_ids: Sequence[UUID]
+    session: AsyncSession,
+    principal: Principal,
+    job_ids: Sequence[UUID],
+    shown: Mapping[UUID, Any] | None,
 ) -> dict[UUID, dict[str, Any] | None]:
-    """Each run's preference as the live reads give it to *principal* where it differs
-    from the one they give a signed-out reader, null when *principal* reads none."""
+    """Each run's preference as the live reads give *principal* where it differs from
+    the one *shown* holds, or with no row a signed-out reader's; null where none."""
     mine = await live_run_reads(session, principal, job_ids)
-    public = await live_run_reads(session, None, job_ids)
+    if shown is None:
+        public = await live_run_reads(session, None, job_ids)
+        shown = {
+            job_id: read.human_preference.model_dump(mode="json")
+            if read.human_preference
+            else None
+            for job_id, read in public.items()
+        }
     changed: dict[UUID, dict[str, Any] | None] = {}
     for job_id, read in mine.items():
-        other = public[job_id].human_preference if job_id in public else None
-        if read.human_preference != other:
-            preference = read.human_preference
-            changed[job_id] = preference.model_dump(mode="json") if preference else None
+        preference = read.human_preference
+        told = preference.model_dump(mode="json") if preference else None
+        if told != shown.get(job_id):
+            changed[job_id] = told
     return changed
 
 
 async def _live_viewer_reads(
-    session: AsyncSession, principal: Principal, job_ids: Sequence[UUID]
+    session: AsyncSession,
+    principal: Principal,
+    job_ids: Sequence[UUID],
+    shown: Mapping[UUID, Any] | None = None,
 ) -> tuple[list[UUID], dict[UUID, dict[str, Any] | None]]:
     """The runs among *job_ids* `list_runs` would list for *principal*, purged or not,
-    and the preferences they read differently; the answer until a build finished."""
+    and the preferences they read other than *shown*'s; the answer no row can give."""
     visible = list(
         await session.scalars(
             sa.select(JobSubmission.job_id).where(
@@ -270,7 +284,7 @@ async def _live_viewer_reads(
             )
         )
     )
-    return visible, await _live_preferences(session, principal, visible)
+    return visible, await _live_preferences(session, principal, visible, shown)
 
 
 async def _stored_viewer_reads(
@@ -280,7 +294,7 @@ async def _stored_viewer_reads(
     job_ids: Sequence[UUID],
 ) -> tuple[list[UUID], dict[UUID, dict[str, Any] | None]]:
     """The stored runs among *job_ids* the viewer may read, from one statement, and each
-    preference their parts change; a row of another shape is read live."""
+    preference their parts change; an asked run or another shape's row is read live."""
     source = RunListRow.__table__
     fetched = (
         await session.execute(
@@ -288,23 +302,29 @@ async def _stored_viewer_reads(
                 source.c.job_id,
                 source.c.row,
                 source.c.shape,
+                sa.exists().where(RunListAsk.job_id == source.c.job_id),
                 *_unlocked(source, viewer, principal),
             ).where(source.c.job_id == sa.any_(uuid_array(job_ids)), _readable(viewer))
         )
     ).all()
+    readable: list[UUID] = []
     changed: dict[UUID, dict[str, Any] | None] = {}
-    unread: list[UUID] = []
-    for job_id, row, shape, unlocked, owner in fetched:
-        if shape != SHAPE:
-            logger.warning("run_list_live_read job=%s reason=shape", job_id)
-            unread.append(job_id)
+    shown: dict[UUID, Any] = {}
+    for job_id, row, shape, asked, unlocked, owner in fetched:
+        if shape != SHAPE or asked:
+            reason = "shape" if shape != SHAPE else "asked"
+            logger.warning("run_list_live_read job=%s reason=%s", job_id, reason)
+            shown[job_id] = row.get("human_preference")
             continue
+        readable.append(job_id)
         body = assemble_run(row, [*(unlocked or []), *([owner] if owner else [])])
         if body.get("human_preference") != row.get("human_preference"):
             changed[job_id] = body.get("human_preference")
-    if unread:
-        changed |= await _live_preferences(session, principal, unread)
-    return [job_id for job_id, *_ in fetched], changed
+    if shown:
+        visible, live = await _live_viewer_reads(session, principal, list(shown), shown)
+        readable += visible
+        changed |= live
+    return readable, changed
 
 
 async def viewer_reads(

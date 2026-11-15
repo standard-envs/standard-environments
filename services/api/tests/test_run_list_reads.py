@@ -87,6 +87,7 @@ async def _built_corpus(session, state: str = "view") -> SimpleNamespace:
         job.submitted_at = start + timedelta(minutes=minute)
     await session.flush()
     await _stored(session)
+    await _asked(session)  # as the pass deletes the asks it answers
     await stored.record_built_shape(session)
     return SimpleNamespace(jobs=jobs, benchmark=benchmark, dataset=dataset, task=task)
 

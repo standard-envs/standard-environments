@@ -4,6 +4,7 @@ signed-in viewer in a constant number of statements."""
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -18,14 +19,19 @@ from test_run_list_reads import (
     _read_by_the_route,
     _unbuilt,
 )
-from test_run_list_rows import _runs, _stored
+from test_run_list_rows import _asked, _runs, _stored
+from test_run_withheld import _answer_asks
+from test_run_withheld import _asked as _waiting
 from test_runs_surface import visitors  # noqa: F401 -- a fixture
 
 from ge_api.db.tables import (
     DraftRevision,
     DraftRevisionRun,
     JobSubmission,
+    RunGroup,
+    RunGroupJob,
     RunListRow,
+    Task,
     TaskDraft,
 )
 from ge_api.services import run_list_rows as stored
@@ -41,11 +47,18 @@ STORED_READ = re.compile(r"run_list_rows\.row\b")
 #: Statements a call sends after authentication, measured 2026-11-15: the viewer's keys
 #: and shares, the build record, the stored read, retry access.
 STATEMENTS = {"owner": 6, "operator": 3}
+#: The same calls for asked runs, at 1 run and at 50, measured 2026-11-15: `STATEMENTS`
+#: plus the live visibility check and `live_run_reads`, as many as a `GET /runs` page.
+ASKED_STATEMENTS = {"owner": (29, 29), "operator": (26, 26)}
+#: The statements a 50-run `GET /runs` page sends after authentication, for comparison.
+RUNS_PAGE_STATEMENTS = 23
 
 
 async def _build(session) -> dict[UUID, Any]:
-    """Every run stored and the build recorded; each stored row by run."""
+    """Every run stored, its asks answered as the pass deletes them, and the build
+    recorded; each stored row by run."""
     rows, _parts = await _stored(session)
+    await _asked(session)
     await stored.record_built_shape(session)
     return rows
 
@@ -140,6 +153,7 @@ async def test_a_preference_is_told_where_the_viewers_read_differs_from_the_row(
 ) -> None:
     """A run's preference is in the answer for exactly the viewers whose REST read of it
     differs from the row's: those whose keys unlock a redirected one, or none."""
+    session.info["score_projector"] = False  # its writes would ask: the stored path
     ctx = await _built_corpus(session, state)
     rows = await _build(session)
     principal = PRINCIPALS[who]
@@ -222,6 +236,19 @@ async def test_the_statements_sent_do_not_grow_with_the_runs_asked(
     assert len(one) == len(fifty) == STATEMENTS[who], "\n".join(fifty)
     assert len([sql for sql in fifty if STORED_READ.search(sql)]) == 1
 
+    async with _counted(session) as seen:
+        page = await client.get("/runs?limit=50", headers=HEADERS[who])
+    assert page.status_code == 200, page.text
+    assert len(_read_by_the_route(seen)) == RUNS_PAGE_STATEMENTS
+
+    task = await session.get(Task, made[0][0].task_id)
+    task.title = "Renamed"  # a write that asks for every run of the task
+    await session.flush()
+    assert set(job_ids) <= await _waiting(session)
+    one, fifty = await statements(job_ids[:1]), await statements(job_ids)
+
+    assert (len(one), len(fifty)) == ASKED_STATEMENTS[who], "\n".join(fifty)
+
 
 @pytest.mark.parametrize("who", list(PRINCIPALS))
 async def test_before_a_build_the_answer_is_the_one_a_finished_build_gives(
@@ -273,3 +300,143 @@ async def test_a_row_of_another_shape_is_answered_from_the_live_read(
 
     assert again == whole
     assert "run_list_live_read" in caplog.text
+
+
+async def _told_regrade(client, session) -> tuple[UUID, UUID]:
+    """The corpus regrade the grantee is told a redirected preference of, with no ask
+    waiting, and its source run."""
+    session.info["score_projector"] = False  # the harness's drain would answer the ask
+    ctx = await _built_corpus(session, "successor readable")
+    regrade = ctx.jobs["regrade"].job_id
+    source = await session.scalar(
+        sa.select(JobSubmission.source_agent_job_id).where(
+            JobSubmission.job_id == regrade
+        )
+    )
+    assert source is not None and not await _waiting(session)
+    told = await _ask(client, "grantee", [regrade])
+    assert str(regrade) in told["human_preference"], "the premise: a redirect is told"
+    return regrade, source
+
+
+async def _rest_answer(session, job_id: UUID) -> dict[str, Any]:
+    """The `human_preference` the grantee's REST read of *job_id* gives where it differs
+    from the stored row's, empty when it does not or the grantee cannot read the run."""
+    principal = PRINCIPALS["grantee"]
+    listed, _total = await list_runs(
+        session, principal, include_purged=True, limit=500, offset=0
+    )
+    row = await session.scalar(
+        sa.select(RunListRow.row).where(RunListRow.job_id == job_id)
+    )
+    for read in listed:
+        if read.job.job_id == job_id:
+            preference = run_read(read, principal).human_preference
+            told = preference.model_dump(mode="json") if preference else None
+            return {} if told == row["human_preference"] else {str(job_id): told}
+    return {}
+
+
+async def test_a_run_its_group_hides_is_absent_while_its_ask_waits(
+    client, session, users, caplog
+) -> None:
+    """The run still holds the grantee's share key until the pass, but an asked run is
+    read live, so a run the live rule now refuses is in neither field."""
+    regrade, source = await _told_regrade(client, session)
+    group = await session.scalar(
+        sa.select(RunGroup)
+        .join(RunGroupJob, RunGroupJob.group_id == RunGroup.group_id)
+        .where(RunGroupJob.job_id == source)
+    )
+    group.owner_only = True  # private credentials: no benchmark share exposes it
+    await session.flush()
+    assert regrade in await _waiting(session)
+
+    with caplog.at_level("WARNING", logger="ge_api.services.run_list_reads"):
+        answer = await _ask(client, "grantee", [regrade])
+
+    assert answer == {"can_retry_agent": [], "human_preference": {}}
+    assert "reason=asked" in caplog.text
+
+
+async def test_a_regrade_of_a_purged_source_is_read_as_rest_reads_it_until_the_pass(
+    client, session, users, caplog
+) -> None:
+    """While the regrade's ask waits its part still redirects the preference, so the
+    answer is REST's own; after the pass the stored read answers it again."""
+    regrade, source = await _told_regrade(client, session)
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == source)
+        .values(purged_at=datetime.now(UTC))
+    )
+    assert regrade in await _waiting(session)
+
+    with caplog.at_level("WARNING", logger="ge_api.services.run_list_reads"):
+        answer = await _ask(client, "grantee", [regrade])
+    assert answer["human_preference"] == await _rest_answer(session, regrade)
+    assert "reason=asked" in caplog.text
+
+    await _answer_asks(session)
+    caplog.clear()
+    async with _counted(session) as seen:
+        after = await _ask(client, "grantee", [regrade])
+    assert after["human_preference"] == await _rest_answer(session, regrade)
+    assert len([sql for sql in seen if STORED_READ.search(sql)]) == 1
+    assert "run_list_live_read" not in caplog.text
+
+
+@pytest.mark.parametrize("who", list(PRINCIPALS))
+async def test_runs_the_score_drain_asks_for_are_read_live_as_rest_reads_them(
+    client, session, users, caplog, who
+) -> None:
+    """With the drain on, as a grade's commit runs it in production, its writes ask for
+    the runs; each asked run is read live and told where REST differs from its row."""
+    ctx = await _built_corpus(session, "successor readable")
+    asked = [job.job_id for job in ctx.jobs.values()]
+
+    with caplog.at_level("WARNING", logger="ge_api.services.run_list_reads"):
+        answer = await _ask(client, who, asked)
+
+    assert "reason=asked" in caplog.text
+    principal = PRINCIPALS[who]
+    listed, _total = await list_runs(
+        session, principal, include_purged=True, limit=500, offset=0
+    )
+    rows = dict(
+        (await session.execute(sa.select(RunListRow.job_id, RunListRow.row))).all()
+    )
+    expected: dict[str, Any] = {}
+    for row in listed:
+        read = run_read(row, principal).human_preference
+        told = read.model_dump(mode="json") if read else None
+        if told != rows[row.job.job_id]["human_preference"]:
+            expected[str(row.job.job_id)] = told
+    assert answer["human_preference"] == expected
+
+
+async def test_another_shapes_row_without_a_preference_still_tells_a_redirect(
+    client, session, users, caplog
+) -> None:
+    """A row of another shape is compared as it is: with no `human_preference` it holds
+    none, so the grantee's live redirect is told, and nothing raises."""
+    regrade, _source = await _told_regrade(client, session)
+    await session.execute(
+        sa.update(RunListRow)
+        .where(RunListRow.job_id == regrade)
+        .values(shape="sha256:older", row=RunListRow.row.op("-")("human_preference"))
+    )
+    principal = PRINCIPALS["grantee"]
+    listed, _total = await list_runs(
+        session, principal, include_purged=True, limit=500, offset=0
+    )
+    read = next(run_read(r, principal) for r in listed if r.job.job_id == regrade)
+    assert read.human_preference is not None
+
+    with caplog.at_level("WARNING", logger="ge_api.services.run_list_reads"):
+        answer = await _ask(client, "grantee", [regrade])
+
+    assert answer["human_preference"] == {
+        str(regrade): read.human_preference.model_dump(mode="json")
+    }
+    assert "reason=shape" in caplog.text
