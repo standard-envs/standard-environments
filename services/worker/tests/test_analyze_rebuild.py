@@ -295,11 +295,26 @@ async def test_different_owners_run_apart() -> None:
 
 
 async def test_a_run_that_keeps_finding_marks_continues_as_new() -> None:
-    """After the pass budget the run continues as new instead of growing its history."""
+    """After the pass budget the run continues as new instead of growing its history.
+    A fresh run takes the history-check bound, so its first run closes after that many
+    passes, not the 100 an earlier run keeps."""
     passes = Passes([True] * (PASSES_PER_EXECUTION + 1))
     async with _running(passes) as client:
         handle = await _start(client, str(uuid4()))
+        first_run = handle.result_run_id
         await handle.result(follow_runs=True)
+        closed = await client.get_workflow_handle(
+            handle.id, run_id=first_run
+        ).fetch_history()
+    completed = [
+        e for e in closed.events
+        if e.event_type == EventType.EVENT_TYPE_ACTIVITY_TASK_COMPLETED
+    ]  # fmt: skip
+    # The literal 50 the plan sets, not the imported constant, so a changed bound fails.
+    assert len(completed) == 50
+    assert closed.events[-1].event_type == (
+        EventType.EVENT_TYPE_WORKFLOW_EXECUTION_CONTINUED_AS_NEW
+    )
     assert len(passes.calls) == PASSES_PER_EXECUTION + 2
 
 
@@ -329,12 +344,19 @@ async def test_an_ask_during_a_rollover_runs_a_pass_in_the_new_run(monkeypatch) 
     async with _running(passes, unsandboxed=True) as client:
         owner = str(uuid4())
         handle = await _start(client, owner)
+        first_run = handle.result_run_id
         while not passes.calls:
             await asyncio.sleep(0.01)
         await _start(client, owner)
         await handle.describe()
         passes.gate.set()
         await handle.result(follow_runs=True)
+        closed = await client.get_workflow_handle(
+            handle.id, run_id=first_run
+        ).fetch_history()
+    assert closed.events[-1].event_type == (
+        EventType.EVENT_TYPE_WORKFLOW_EXECUTION_CONTINUED_AS_NEW
+    )
     assert len(passes.calls) == 2
 
 
