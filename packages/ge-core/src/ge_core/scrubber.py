@@ -491,16 +491,29 @@ def _encoded_secret_forms(secret: str, *, max_length: int) -> tuple[str, ...]:
     exact-before-shape semantics without attempting to interpret arbitrary
     artifact prose.
     """
-    forms = {secret} if len(secret) <= max_length else set()
-    encoded = secret
-    while True:
+    forms: set[str] = set()
+    layer = {secret} if len(secret) <= max_length else set()
+    while layer:
+        forms |= layer
         # Each layer escapes the contents and leaves the quotes around them in the
         # text, so a JSON string masked whole is still a JSON string at every depth.
-        escaped = json.dumps(encoded, ensure_ascii=False)[1:-1]
-        if escaped == encoded or len(escaped) > max_length:
-            break
-        forms.add(escaped)
-        encoded = escaped
+        layer = {
+            escaped
+            for form in layer
+            # A writer may keep a non-ASCII character or spell it `\uXXXX`.
+            for ascii_only in (False, True)
+            if (escaped := json.dumps(form, ensure_ascii=ascii_only)[1:-1]) != form
+            and len(escaped) <= max_length
+        } - forms
+    # A binary file is scrubbed as its bytes read in latin-1, where a non-ASCII key's
+    # UTF-8 bytes are other characters; that reading of each form is a form too.
+    forms |= {
+        binary
+        for form in forms
+        if not form.isascii()
+        and len(binary := form.encode("utf-8", "surrogatepass").decode("latin-1"))
+        <= max_length
+    }
     return tuple(sorted(forms, key=len, reverse=True))
 
 

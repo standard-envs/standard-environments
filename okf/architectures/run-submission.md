@@ -2966,7 +2966,9 @@ scrubber cannot be built keeps its incomplete record, so the next refresh retrie
 streamed window is never cut inside a registered key, the cut forced at the 16 MiB buffer
 limit included (`Scrubber.straddle`); a preview whose first byte falls inside one drops the
 key's end (`Scrubber.cut_head`); and a key that is a whole JSON string is masked inside its
-quotes, at every encoding depth, so the document still parses. `run_scrubber` lives in
+quotes, at every encoding depth, so the document still parses. A key with a non-ASCII
+character is also matched as JSON spells it in ASCII (`\uXXXX`) and as its UTF-8 bytes read
+in a binary file. `run_scrubber` lives in
 `job_logs.py`, beside `credential_scrubber`. The
 projected transcript masks itself; a plugin's staged run files stay pattern-masked (PR 827).
 The rest of this section describes runs launched before then, whose copies stay

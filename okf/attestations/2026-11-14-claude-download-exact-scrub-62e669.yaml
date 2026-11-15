@@ -96,3 +96,10 @@
   status: pass
   method: "PR 1899 review fixes (2026-11-15): read only the sentence naming run_scrubber against job_logs.run_scrubber and its caller for the projected transcript in routers/trials.py; the function moved modules and its behaviour is unchanged. The rest of the note was not re-read."
   details: "run_scrubber is named by its new module, job_logs."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/download-exact-scrub"
+  at: "2026-11-15T04:41:03Z"
+  kind: reread
+  status: pass
+  method: "PR 1899 review round 2 (2026-11-15): read only the added sentence on non-ASCII keys against scrubber._encoded_secret_forms (both JSON spellings per layer, and each non-ASCII form's UTF-8 bytes read as latin-1) and the latin-1 binary branches in trial_artifacts.py, human_review_artifacts.py and file_scrub.py; test_a_non_ascii_key_in_binary_bytes_is_masked and test_a_non_ascii_key_json_escaped_to_ascii_is_masked fail before and pass after. The rest of the note was not re-read."
+  details: "A non-ASCII key is also masked in its ASCII JSON spelling and as UTF-8 bytes inside a binary file."
