@@ -12,3 +12,59 @@
   status: pass
   method: "Re-read the 'Stored run group rows' ask paragraph and the live-events summary-ask paragraph against migrations e7a2c4b8d15f, 7c4e1a9d2f60 and fcc1fa9bc54b, trial_policy._run_tree_kept, run_outputs.ship_run_folder and record_shipped, the worker's _ship_local_output and _commit_terminal_proof, store.record_handle and docker_output_backfill. Did not re-read the rest of either note."
   details: "job_provider_phases (grader phase, output_digest) asks; job_submissions update asks also on output_dir and retained_output_ref."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix/summary-ask-provider-phases"
+  at: "2026-11-15T03:20:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Stored run group rows' ask paragraph against fcc1fa9bc54b's upgrade (triggers, then the backfill through ASK_TABLES' groups SQL), run_group_summaries.drain_asks, ask_for_stale_rows, SHAPE and SPACING_SECONDS, trial_policy._run_tree_kept and the worker's _commit_terminal_proof; the 256 of 412 figure is a read-only count on the local production copy ge_test_calc_once_copy. The rest of the note was not re-read."
+  details: "The ship ask revision's upgrade asks once for every group a grader row with an output_digest already feeds; output_dir and retained_output_ref need no such ask, with the reasons."
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix/summary-ask-provider-phases"
+  at: "2026-11-15T03:20:52Z"
+  kind: reread
+  status: pass
+  method: "Re-read the summary-ask paragraph against fcc1fa9bc54b after its re-point onto f0d2dd002eee; it names the job_provider_phases ask and stays true. The rest of the note was not re-read."
+  details: "No text change in this round; the revision now revises f0d2dd002eee."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/fix/summary-ask-provider-phases"
+  at: "2026-11-15T03:20:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through run-submission.md and live-events.md. Searched each for run_group_summary_asks, 'summary ask', fcc1fa9bc54b, job_provider_phases, LOCAL_SHIP_PHASE, retained_output_ref and test_migrations: no match. Bodies not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix/summary-ask-provider-phases"
+  at: "2026-11-15T03:20:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through run-submission.md and live-events.md. Searched each for run_group_summary_asks, 'summary ask', fcc1fa9bc54b, job_provider_phases, LOCAL_SHIP_PHASE, retained_output_ref and test_migrations: no match. Bodies not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/fix/summary-ask-provider-phases"
+  at: "2026-11-15T03:20:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through run-submission.md and live-events.md. Searched each for run_group_summary_asks, 'summary ask', fcc1fa9bc54b, job_provider_phases, LOCAL_SHIP_PHASE, retained_output_ref and test_migrations: no match. Bodies not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix/summary-ask-provider-phases"
+  at: "2026-11-15T03:20:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through run-submission.md and live-events.md. Searched each for run_group_summary_asks, 'summary ask', fcc1fa9bc54b, job_provider_phases, LOCAL_SHIP_PHASE, retained_output_ref and test_migrations: no match. Bodies not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix/summary-ask-provider-phases"
+  at: "2026-11-15T03:20:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through run-submission.md and live-events.md. Searched each for run_group_summary_asks, 'summary ask', fcc1fa9bc54b, job_provider_phases, LOCAL_SHIP_PHASE, retained_output_ref and test_migrations: no match. Bodies not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix/summary-ask-provider-phases"
+  at: "2026-11-15T03:21:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through run-submission.md. The same search matches the ship paragraph (_ship_local_output records the LOCAL_SHIP_PHASE row) and the retained_output_ref passage; both read, and this change alters neither writer. The rest was not re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix/summary-ask-provider-phases"
+  at: "2026-11-15T03:21:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because it covers services/api/tests/test_migrations.py; this change adds two ship ask migration tests there and touches no Skill2Env migration. Searched for job_provider_phases and fcc1fa9bc54b: no match. Body not re-read."
