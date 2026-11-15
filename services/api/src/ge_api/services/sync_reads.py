@@ -64,6 +64,7 @@ ResourceKind = Literal[
     "job",
     "run_group",
     "run_group_list",
+    "own_run_group_list",
     "analysis",
     "analysis_evidence",
     "analyze_board",
@@ -136,13 +137,14 @@ class ModelPageSelection(BaseModel):
 
 class GroupListSelection(BaseModel):
     """A source whose run group list a viewer asks to read: exactly one of a dataset
-    and a custom benchmark."""
+    and a custom benchmark, and `own` to read only the viewer's own groups of it."""
 
     model_config = ConfigDict(
         alias_generator=to_camel, populate_by_name=True, extra="forbid"
     )
     dataset_id: UUID | None = None
     custom_benchmark_id: UUID | None = None
+    own: bool = False
 
     @model_validator(mode="after")
     def _one_source(self) -> "GroupListSelection":
@@ -336,23 +338,31 @@ async def readable_group_lists(
     lists: list[GroupListSelection],
 ) -> list[SyncResource]:
     """Each asked source's run groups the viewer may list, by the REST list's rule, in
-    one read; granted as `run_group_list`, so no single-group read widens."""
-    datasets = {s.dataset_id for s in lists if s.dataset_id is not None}
-    benchmarks = {
-        s.custom_benchmark_id for s in lists if s.custom_benchmark_id is not None
-    }
-    if not datasets and not benchmarks:
+    one read; an `own` selection grants the viewer's own as `own_run_group_list`."""
+    asked = {(s.dataset_id or s.custom_benchmark_id, s.own) for s in lists}
+    sources = {source for source, _own in asked}
+    if not sources:
         return []
-    ids = await session.scalars(
-        sa.select(RunGroup.group_id).where(
+    rows = await session.execute(
+        sa.select(
+            RunGroup.group_id,
+            sa.func.coalesce(RunGroup.dataset_id, RunGroup.custom_benchmark_id),
+            RunGroup.submitted_by == principal.user_id,
+        ).where(
             sa.or_(
-                RunGroup.dataset_id.in_(datasets),
-                RunGroup.custom_benchmark_id.in_(benchmarks),
+                RunGroup.dataset_id.in_(sources),
+                RunGroup.custom_benchmark_id.in_(sources),
             ),
             *group_list_visibility(principal),
         )
     )
-    return [SyncResource(kind="run_group_list", id=i) for i in ids]
+    allowed: list[SyncResource] = []
+    for group_id, source, mine in rows:
+        if (source, False) in asked:
+            allowed.append(SyncResource(kind="run_group_list", id=group_id))
+        if mine and (source, True) in asked:
+            allowed.append(SyncResource(kind="own_run_group_list", id=group_id))
+    return allowed
 
 
 async def readable_pages(

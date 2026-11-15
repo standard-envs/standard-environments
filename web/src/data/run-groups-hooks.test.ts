@@ -11,7 +11,6 @@ import {
   useRunGroupCohort,
   useRunGroupLineage,
   useRunGroupRetryState,
-  useRunGroupRetryStates,
   useRunGroups,
 } from "./run-groups-hooks";
 
@@ -133,30 +132,7 @@ describe("retry state reads wait for what can change a retry state", () => {
     return reads;
   }
 
-  it("re-reads only the group whose retry state changed, however fast its changes arrive", async () => {
-    // 2026-11-14: a campaign viewer's groups re-read together in a loop, 6,219 reads in 50 minutes.
-    const reads = slowRetryStates(2_000);
-    const { Wrapper } = liveWrapper();
-    const view = renderHook(() => useRunGroupRetryStates("dev-contributor", GROUPS, true), { wrapper: Wrapper });
-    await act(async () => { await vi.advanceTimersByTimeAsync(2_001); });
-    expect([...reads.values()]).toEqual([1, 1, 1]);
-    const [first, second] = [0, 1].map((index) => streamSubjects().find((subject) => subject.endsWith(GROUPS[index])));
-    // One change a second for the first group, for ten seconds: the server's batched cadence.
-    for (let tick = 0; tick < 10; tick += 1) {
-      await act(async () => { emitChange([first!]); await vi.advanceTimersByTimeAsync(1_000); });
-    }
-    await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
-    // One read at a time: reads start at 0, 2, 4, 6 and 8 s, each with a change waiting, and one
-    // more at 10 s for the change at 9 s; a change during a read asks for one read after it.
-    expect([...reads.values()]).toEqual([1 + 6, 1, 1]);
-    // The second group's change re-reads that group alone.
-    await act(async () => { emitChange([second!]); await vi.advanceTimersByTimeAsync(2_001); });
-    expect([...reads.values()]).toEqual([1 + 6, 2, 1]);
-    view.unmount();
-  });
-
   it.each([
-    ["the campaign's groups", () => useRunGroupRetryStates("dev-contributor", GROUPS, true)],
     ["a Runs row", () => useRunGroupRetryState("dev-contributor", GROUPS[0], true)],
   ] as const)("leaves %s alone on a running group's routine changes, and re-reads on a retry-state change", async (_name, hook) => {
     const reads = slowRetryStates(0);

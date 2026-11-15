@@ -12,6 +12,8 @@ export const READ_KINDS: ReadKind[] = [
   {kind: 'run_group', prefix: 'runGroups', ids: ['groupId'], context: 'allowedGroups'},
   // Decided per source by the REST list's rule, so a list grant never widens a single-group read.
   {kind: 'run_group_list', context: 'listedGroups'},
+  // The viewer's own groups of a source, for `runGroups.ownForSource`.
+  {kind: 'own_run_group_list', context: 'ownGroups'},
   {kind: 'analyze_board', prefix: 'analyzeBoards', ids: ['boardId'], context: 'allowedBoards'},
   {kind: 'campaign', prefix: 'campaigns', ids: ['campaignId', 'campaignIds'], context: 'allowedCampaigns'},
   {kind: 'improvement_issue', prefix: 'improvementIssues', ids: ['issueIds'], context: 'allowedIssues'},
