@@ -142,3 +142,65 @@ it("leaves a chunk page that fails its checks to the viewer and seeds the rest",
   expect(client.getQueryData(preparedDisplayQuery(TRIAL, USER).queryKey)).toMatchObject({ revision: REVISION });
   client.clear();
 });
+
+it("keeps a panel's answer that is newer than the page read", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const key = ["trial", TRIAL, "gradings", USER];
+  vi.stubGlobal("fetch", vi.fn(async () => {
+    // A live event refreshes the gradings panel while the page read is in flight.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    client.setQueryData(key, [{ newer: true }]);
+    return Response.json(PAGE, { status: 200 });
+  }));
+  await client.fetchQuery(trialPageQuery(client, TRIAL, USER));
+  expect(client.getQueryData(key)).toEqual([{ newer: true }]);
+  client.clear();
+});
+
+it("leaves a running trial's transcript to its own read", async () => {
+  const running = { ...ROUTES[`/trials/${TRIAL}`]!, body: { ...(ROUTES[`/trials/${TRIAL}`]!.body as object), finished_at: null } };
+  serve({ [`/trials/${TRIAL}/page`]: { status: 200, body: { ...PAGE, parts: { ...PAGE.parts, detail: running } } } });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  await client.fetchQuery(trialPageQuery(client, TRIAL, USER));
+  expect(client.getQueryData(queryKeys.transcript(TRIAL, USER))).toBeUndefined();
+  expect(client.getQueryData(trialDetailQuery(TRIAL, USER).queryKey)).toBeDefined();
+  client.clear();
+});
+
+it("holds prefetched transcript pages to the playback cache's limits", async () => {
+  serve({ [`/trials/${TRIAL}/page`]: { status: 200, body: PAGE } });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  for (let i = 0; i < 40; i += 1) client.setQueryData(["prepared-display", USER, `older-${i}`], { pages: [] });
+  await client.fetchQuery(trialPageQuery(client, TRIAL, USER));
+  expect(client.getQueryCache().findAll({ queryKey: ["prepared-display"] }).length).toBeLessThanOrEqual(32);
+  client.clear();
+});
+
+it("fills a regraded trial's verifier from the one page read", async () => {
+  const REGRADE = "5b0e7a52-6f1d-4c3a-9a2e-8d4f6c1b2a90";
+  const regradeDetail = { ...(ROUTES[`/trials/${TRIAL}`]!.body as object), trial_id: REGRADE, rewards: [{ dimension: "reward", value: 0.25, status: "scored", error: null }] };
+  const original = { ...(ROUTES[`/trials/${TRIAL}`]!.body as object), grading_retry_trial_id: REGRADE };
+  const regradeRoutes = {
+    ...ROUTES,
+    [`/trials/${TRIAL}`]: { status: 200, body: original },
+    [`/trials/${REGRADE}`]: { status: 200, body: regradeDetail },
+    [`/trials/${REGRADE}/rewards`]: { status: 200, body: [{ dimension: "reward", value: 0.25, status: "scored" }] },
+    [`/trials/${REGRADE}/grading-details`]: { status: 200, body: { details: null, errors: [], evidence_invalid: false } },
+  };
+  serve(regradeRoutes);
+  const expected = await fetchTrialVerifier(TRIAL, true, await fetchApiTrial(TRIAL, USER));
+  vi.unstubAllGlobals();
+
+  const paths = serve({ [`/trials/${TRIAL}/page`]: { status: 200, body: { ...PAGE, parts: {
+    ...PAGE.parts,
+    detail: regradeRoutes[`/trials/${TRIAL}`],
+    regrade_detail: regradeRoutes[`/trials/${REGRADE}`],
+    regrade_rewards: regradeRoutes[`/trials/${REGRADE}/rewards`],
+    regrade_grading_details: regradeRoutes[`/trials/${REGRADE}/grading-details`],
+  } } } });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  await client.fetchQuery(trialPageQuery(client, TRIAL, USER));
+  expect(paths).toEqual([`/trials/${TRIAL}/page`]);
+  expect(client.getQueryData(["trial", TRIAL, "verifier", USER])).toEqual(expected);
+  client.clear();
+});

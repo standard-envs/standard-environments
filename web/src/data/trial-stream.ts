@@ -1417,7 +1417,13 @@ export function gradingsFromWire(payload: unknown): TrialGrading[] {
 export type PartAnswer = { status: number; body: unknown };
 
 /** The verifier's own reads, already answered by the trial page read (`GET /trials/{id}/page`). */
-export type VerifierAnswers = { rewards: PartAnswer; gradingDetails: PartAnswer; taskToml?: PartAnswer };
+export type VerifierAnswers = {
+  rewards: PartAnswer;
+  gradingDetails: PartAnswer;
+  taskToml?: PartAnswer;
+  /** The counted regrade's carried reads; `null` when its detail was refused. */
+  regrade?: { detail: Awaited<ReturnType<typeof fetchApiTrial>>; answers: VerifierAnswers } | null;
+};
 
 /** A carried answer as `traceJson` would return it: the body, or `null` for a 404. */
 function answeredJson(answer: PartAnswer): unknown {
@@ -1453,7 +1459,10 @@ export async function fetchTrialVerifier(
   // A regrade's own detail names itself, so only another trial is followed, once.
   if (followRegrade && regradeTrialId !== null && regradeTrialId !== trialId) {
     // An unreadable regrade leaves the original's grading in place, not an error.
-    const regraded = await fetchTrialVerifier(regradeTrialId, false).catch(() => null);
+    const carried = answers?.regrade;
+    const regraded = carried === null
+      ? null
+      : await fetchTrialVerifier(regradeTrialId, false, carried?.detail, carried?.answers).catch(() => null);
     // A regrade job joins no run group, so its role is the regraded trial's launch's.
     if (regraded !== null) {
       return {

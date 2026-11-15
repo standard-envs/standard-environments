@@ -7,12 +7,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock
 
+import sqlalchemy as sa
+from test_task_tree_api import _published_task
 from test_trial_artifacts_api import ADMIN, RUNNER, STRANGER, _run, _task
 
-from ge_api.db.tables import TrialReward
+from ge_api.db.tables import DisplayProjectionJob, JobSubmission, TrialReward
+from ge_api.db.tables.jobs import REPLACE_GRADING
 from ge_api.services import trial_display
-from ge_api.testing import as_user
-from ge_core.models.task import TaskVisibility
+from ge_api.testing import SuiteSession, as_user
+from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.scrubber import Scrubber
 
 #: A first step longer than one chunk page, so the viewer reads a second page first.
@@ -162,3 +165,122 @@ async def test_a_failing_part_fails_alone(
     parts = page.json()["parts"]
     assert parts["artifacts"]["status"] == 500
     assert {parts[name]["status"] for name in ("detail", "rewards", "display")} == {200}
+
+
+async def test_a_cold_transcript_keeps_its_queued_preparation(
+    client, session, users, bundle_storage, tmp_path, monkeypatch
+):
+    """The task file part closes the session, and a production close rolls back; the
+    preparation the display part queued is committed before that close."""
+    task = await _published_task(
+        session,
+        bundle_storage,
+        tmp_path,
+        contributor_id=RUNNER,
+        visibility=TaskVisibility.PRIVATE,
+        provenance=TaskProvenance.CONTRIBUTED,
+        name="cold",
+    )
+    trial = await _run(session, tmp_path, task=task)
+    trial.finished_at = datetime.now(UTC)
+    trial_id = trial.trial_id
+    # No preparation is queued yet, as for a stale display whose last run finished.
+    await session.execute(
+        sa.delete(DisplayProjectionJob).where(DisplayProjectionJob.trial_id == trial_id)
+    )
+    await session.flush()
+    events: list[str] = []
+    enqueue = trial_display.enqueue_display
+
+    async def recorded_enqueue(*args, **kwargs):
+        """Note each preparation the display part queues."""
+        events.append("enqueue")
+        return await enqueue(*args, **kwargs)
+
+    async def recorded_commit(self):
+        """Note each commit the route makes."""
+        events.append("commit")
+        await self._session.commit()
+
+    async def recorded_close(self):
+        """Note the close that would roll back uncommitted work in production."""
+        events.append("close")
+
+    monkeypatch.setattr(trial_display, "enqueue_display", recorded_enqueue)
+    monkeypatch.setattr(SuiteSession, "commit", recorded_commit, raising=False)
+    monkeypatch.setattr(SuiteSession, "close", recorded_close)
+
+    page = await client.get(f"/trials/{trial_id}/page", headers=as_user(RUNNER))
+
+    assert page.json()["parts"]["task_toml"]["status"] == 200
+    assert page.json()["parts"]["display"]["body"]["state"] == "pending"
+    assert "enqueue" in events and "close" in events, events
+    closing = events.index("close")
+    assert "commit" in events[events.index("enqueue") : closing], events
+
+
+async def test_an_answer_that_fails_its_route_model_fails_alone(
+    client, session, users, tmp_path, monkeypatch
+):
+    """A handler value its response model refuses answers 500 for that part only."""
+    from ge_api.routers import trials as trials_router
+
+    trial = await _prepared_trial(
+        session, tmp_path, monkeypatch, visibility=TaskVisibility.PRIVATE, name="bad"
+    )
+
+    async def malformed(*args, **kwargs):
+        """Return rows the rewards model cannot read."""
+        return [{"unexpected": True}]
+
+    monkeypatch.setattr(trials_router, "get_trial_rewards", malformed)
+    page = await client.get(f"/trials/{trial.trial_id}/page", headers=as_user(RUNNER))
+    assert page.status_code == 200, page.text
+    parts = page.json()["parts"]
+    assert parts["rewards"]["status"] == 500
+    assert parts["detail"]["status"] == parts["display"]["status"] == 200
+
+
+async def test_page_carries_the_counted_regrades_reads(
+    client, session, users, tmp_path, monkeypatch
+):
+    """The verifier shows a counted regrade's grading, so its detail, rewards and
+    grading details arrive with the page, each equal to its own route."""
+    trial = await _prepared_trial(
+        session, tmp_path, monkeypatch, visibility=TaskVisibility.PRIVATE, name="rg"
+    )
+    regraded = await _run(
+        session, tmp_path, task=await _task_of(session, trial), trial_name="rg__2"
+    )
+    job = await session.get(JobSubmission, regraded.job_id)
+    job.retry_of_trial_id = trial.trial_id
+    job.grading_purpose = REPLACE_GRADING
+    regraded.finished_at = datetime.now(UTC)
+    session.add(
+        TrialReward(
+            trial_id=regraded.trial_id,
+            dimension="reward",
+            value=0.25,
+            status="scored",
+            kind=None,
+        )
+    )
+    await session.flush()
+
+    page = await client.get(f"/trials/{trial.trial_id}/page", headers=as_user(RUNNER))
+    parts = page.json()["parts"]
+
+    assert parts["detail"]["body"]["grading_retry_trial_id"] == str(regraded.trial_id)
+    base = f"/trials/{regraded.trial_id}"
+    assert parts["regrade_detail"] == await _answer(client, base, RUNNER)
+    assert parts["regrade_rewards"] == await _answer(client, f"{base}/rewards", RUNNER)
+    assert parts["regrade_grading_details"] == await _answer(
+        client, f"{base}/grading-details", RUNNER
+    )
+
+
+async def _task_of(session, trial):
+    """The task row a trial ran."""
+    from ge_api.db.tables import Task
+
+    return await session.get(Task, trial.task_id)

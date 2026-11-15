@@ -65,7 +65,11 @@ The trial page reads everything it shows on load in one request, `GET /trials/{i
 trial detail first, so a trial the viewer cannot read is that route's 404 and carries no
 parts, then calls each on-load route's own handler in the same session: rewards, gradings,
 human review, latest analysis, artifacts, grading details, prepared display metadata and
-its first chunk pages, the run's job and the task's `task.toml`. Each part is that route's
+its first chunk pages, the run's job and the task's `task.toml`. When the trial names a
+counted regrade (`grading_retry_trial_id`), the regrade's detail, rewards and grading
+details come too, so the verifier shows the regrade's grading without its own reads. The
+task file part runs last and the read commits before it, because that route closes the
+session and a close discards a display preparation queued by an earlier part. Each part is that route's
 status and JSON body, so a refused part (a reviewer-only read, an absent analysis) keeps
 its own status and the panel shows its own refusal. A part that fails for any reason other than
 a database error answers 500 for that part alone; a database error fails the whole read. The browser stores each 200 answer,
@@ -74,7 +78,11 @@ and later refreshes re-read the individual routes; a refused part, or a
 failed page read, leaves the panel to read its route itself. Transcript pages the viewer
 already loaded for the same revision are kept, and a carried chunk page that fails its
 revision or order checks is left to the viewer's own read. The page read stays fresh for
-30 seconds, like finished trial detail. Hovering a trial link
+30 seconds, like finished trial detail. A panel that read its own route after the page read
+began keeps that newer answer. A running trial's transcript is not stored from the page
+read, so the transcript reads its own route and follows the run. Chunk pages the read
+stores, including from hover prefetch, are trimmed to the playback cache's byte and entry
+limits like a viewer's. Hovering a trial link
 prefetches this read in place of the detail and display reads. The parts run in order
 on one connection, so the read's time is the sum of its parts' database work.
 

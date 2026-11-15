@@ -2089,6 +2089,10 @@ async def _page_part(response_type: Any, read: Any) -> dict[str, Any]:
     read keeps its status and detail, so its panel shows its own refusal."""
     try:
         value = await read
+        adapter = TypeAdapter(response_type)
+        body = adapter.dump_python(
+            adapter.validate_python(value), mode="json", by_alias=True
+        )
     except HTTPException as exc:
         return {"status": exc.status_code, "body": {"detail": exc.detail}}
     except sa.exc.SQLAlchemyError:
@@ -2097,13 +2101,7 @@ async def _page_part(response_type: Any, read: Any) -> dict[str, Any]:
         # A storage or validation failure fails only its part; its panel rereads it.
         logger.exception("trial page part failed")
         return {"status": 500, "body": {"detail": "This part of the page failed."}}
-    adapter = TypeAdapter(response_type)
-    return {
-        "status": status.HTTP_200_OK,
-        "body": adapter.dump_python(
-            adapter.validate_python(value), mode="json", by_alias=True
-        ),
-    }
+    return {"status": status.HTTP_200_OK, "body": body}
 
 
 @router.get("/{trial_id}/page", summary="Everything the trial page shows on load")
@@ -2174,11 +2172,36 @@ async def get_trial_page(
         parts["job"] = await _page_part(
             JobSubmissionRead, get_job(principal, session, live_relays, detail.job_id)
         )
+    regrade_id = detail.grading_retry_trial_id
+    if regrade_id is not None and regrade_id != trial_id:
+        # The verifier shows the counted regrade's grading, so its reads come too.
+        regrade = await _page_part(
+            TrialDetail, load_trial_detail(session, principal, services, regrade_id)
+        )
+        parts["regrade_detail"] = regrade
+        if regrade["status"] == status.HTTP_200_OK:
+            parts["regrade_rewards"] = await _page_part(
+                list[TrialRewardRead], get_trial_rewards(principal, session, regrade_id)
+            )
+            parts["regrade_grading_details"] = await _page_part(
+                RetainedGradingRead,
+                get_trial_grading_details(
+                    principal,
+                    session,
+                    storage,
+                    artifact_storage,
+                    original_artifact_storage,
+                    lane_outputs,
+                    regrade_id,
+                ),
+            )
     if detail.task_id is not None:
-        # Last: the task file route closes the session before it reads storage.
+        # Last: the task file route closes the session before it reads storage, and
+        # closing rolls back, so a display preparation queued above is committed first.
         # Review note (2026-11-14): the parts share one session on purpose, so a page
         # holds one pooled connection and signs in once; concurrent parts would hold
         # about nine of the pool's fifteen connections per page.
+        await session.commit()
         parts["task_toml"] = await _page_part(
             TaskFileRead,
             get_task_file(principal, session, storage, detail.task_id, "task.toml"),
