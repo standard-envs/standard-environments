@@ -16,11 +16,11 @@ export type ChartHub = Set<echarts.ECharts>;
 
 interface EventParams { componentType?: string; value?: unknown; data?: unknown; seriesId?: string }
 
-/** One lazily mounted chart: initialised when it nears the viewport, redrawn when *built* changes;
-    clicking a run group's mark or name calls *onPick* with its key, hovering it highlights it by *labelOf*. */
-export function EChart({ built, hub, configOf, labelOf, onPick, label }: {
+/** One lazily mounted chart, redrawn when *built* changes: a click on a run group calls *onPick*, a hover highlights it by
+    *labelOf*; *highlight* and *tip* name a point of the first series to hold lit or show the hover card of, null for none. */
+export function EChart({ built, hub, configOf, labelOf, onPick, highlight, tip, label }: {
   built: Built; hub: ChartHub; configOf: (name: string | undefined, seriesId: string | undefined, cfg: string | undefined) => string | null;
-  labelOf: (key: string) => string; onPick: (key: string) => void; label: string;
+  labelOf: (key: string) => string; onPick: (key: string) => void; highlight?: number | null; tip?: number | null; label: string;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<echarts.ECharts | null>(null);
@@ -74,7 +74,7 @@ export function EChart({ built, hub, configOf, labelOf, onPick, label }: {
         for (const target of [{ name }, { seriesName: name }, { seriesId: key }]) c.dispatchAction({ type: "highlight", ...target });
       });
     });
-    instance.on("mouseout", () => others((c) => c.dispatchAction({ type: "downplay" })));
+    instance.on("mouseout", () => { others((c) => c.dispatchAction({ type: "downplay" })); });
     const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => instance.resize());
     ro?.observe(el);
     return () => { ro?.disconnect(); hub.delete(instance); instance.dispose(); chart.current = null; };
@@ -89,5 +89,23 @@ export function EChart({ built, hub, configOf, labelOf, onPick, label }: {
     instance.setOption({ ...built.opt, aria } as echarts.EChartsCoreOption, { notMerge: true });
   }, [built, visible, label]);
 
-  return <div ref={box} role="img" aria-label={label} style={{ height: built.h }} className="w-full" />;
+  // Runs after the option is set, since a new option clears ECharts' highlight, and once the lazy chart starts.
+  useEffect(() => {
+    const instance = chart.current;
+    if (!instance || highlight === undefined) return;
+    instance.dispatchAction({ type: "downplay", seriesIndex: 0 });
+    if (highlight !== null) instance.dispatchAction({ type: "highlight", seriesIndex: 0, dataIndex: highlight });
+  }, [highlight, built, visible]);
+
+  // The hover card a keyboard steps through, shown as a pointer would show it, after the option is set.
+  useEffect(() => {
+    const instance = chart.current;
+    if (!instance || tip === undefined) return;
+    instance.dispatchAction(tip === null ? { type: "hideTip" } : { type: "showTip", seriesIndex: 0, dataIndex: tip });
+  }, [tip, built, visible]);
+
+  // A chart that names its width is drawn at it, not stretched, and scrolls sideways in its own frame when the card is narrower.
+  // A sized chart scrolls in its own frame only when its fit says so; an unclipped frame lets its hover card show whole.
+  return <div className={built.w && (built.fit?.scrolls ?? true) ? "overflow-x-auto" : ""}>
+    <div ref={box} role="img" aria-label={label} style={{ height: built.h, width: built.w }} className={built.w ? "" : "w-full"} /></div>;
 }

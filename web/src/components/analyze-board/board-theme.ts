@@ -1,5 +1,5 @@
 /** Chart colours resolved from the app's theme tokens, as rgb the chart library can blend. */
-export interface Theme { ink: string; muted: string; rule: string; panel: string; grey: string; dot: string; font: string; mono: string }
+export interface Theme { ink: string; muted: string; rule: string; panel: string; bg: string; grey: string; dot: string; font: string; mono: string }
 
 /** Twenty distinct series colours, one per lineup position. */
 export const PALETTE = ["#3fa7d6", "#7cbf4e", "#e07a9b", "#8f7be0", "#ef9a5f", "#2fae94", "#d9a92e", "#2770a0", "#4f8a2c", "#b04e72",
@@ -11,15 +11,52 @@ export const SECTOR_HUES = {
   light: ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"],
   dark: ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300", "#9085e9", "#e66767"],
 };
+/** A second lightness step of each sector hue for slices nine to sixteen, the landing lane's bar steps: each sits ΔE 15 or
+    more (OKLab ×100) from its own hue by the dataviz validator, so the taxonomy's 16 capabilities all differ. */
+export const SECTOR_SECOND_STEPS = {
+  light: ["#184276", "#812c04", "#006745", "#956a25", "#b10463", "#005200", "#8d85ff", "#ac011a"],
+  dark: ["#92c1fd", "#feb094", "#20f3ad", "#8a5d17", "#fc8caf", "#3cc637", "#6a49de", "#a24c4b"],
+};
+
+/** *color* (hex, short hex, rgb or rgba) as red, green and blue from 0 to 255; an rgba colour is laid over *under*. */
+function rgbOf(color: string, under = "#ffffff"): [number, number, number] {
+  // A short hex (#fff) doubles each digit to its long form.
+  const hex = color.length === 4 ? color.slice(1).split("").map((c) => c + c).join("") : color.slice(1);
+  const n = color.startsWith("#") ? parseInt(hex, 16) : NaN;
+  if (!Number.isNaN(n)) return [n >> 16, (n >> 8) & 255, n & 255];
+  // Review finding (oklch tokens parsed as rgb channels) does not hold: readTheme's `token` paints every token through
+  // `toRgb`'s canvas first, so the live page hands this rgb(25,31,35), never its computed lab() or oklch() strings.
+  const [r, g, b, a = 1] = (color.match(/[\d.]+/g) ?? ["255", "255", "255"]).map(Number);
+  const base = a < 1 ? rgbOf(under) : [0, 0, 0];
+  return [r, g, b].map((c, i) => c * a + base[i] * (1 - a)) as [number, number, number];
+}
 
 /** Whether *T* is a dark theme, from how light its panel is. */
 export function isDark(T: Theme): boolean {
-  const panel = T.panel ?? "#ffffff";
-  // A short hex (#fff) doubles each digit to its long form.
-  const hex = panel.length === 4 ? panel.slice(1).split("").map((c) => c + c).join("") : panel.slice(1);
-  const n = panel.startsWith("#") ? parseInt(hex, 16) : NaN;
-  const [r, g, b] = Number.isNaN(n) ? (panel.match(/[\d.]+/g) ?? ["255", "255", "255"]).map(Number) : [n >> 16, (n >> 8) & 255, n & 255];
+  const [r, g, b] = rgbOf(T.panel ?? "#ffffff");
   return 0.2126 * r + 0.7152 * g + 0.0722 * b < 128;
+}
+
+/** *color*'s relative luminance as WCAG works it out, an rgba colour laid over *under*. */
+function luminance(color: string, under?: string): number {
+  return rgbOf(color, under).map((c) => c / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+}
+
+/** The WCAG contrast ratio of *ink* on *fill*, from 1 to 21; a translucent fill is laid over *under*. */
+export function contrast(ink: string, fill: string, under?: string): number {
+  const [hi, lo] = [luminance(ink, under), luminance(fill, under)].sort((a, b) => b - a);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/** The darkest of *colors* by WCAG luminance. */
+export function darkest(colors: readonly string[]): string {
+  return colors.reduce((best, c) => (luminance(c) < luminance(best) ? c : best));
+}
+
+/** Whichever of *inks* has the higher contrast on *fill*, a translucent fill laid over *under*. */
+export function inkOn(fill: string, inks: readonly string[], under?: string): string {
+  return inks.reduce((best, ink) => (contrast(ink, fill, under) > contrast(best, fill, under) ? ink : best));
 }
 
 /** *hex* or rgb(...) at opacity *a*. */
@@ -53,7 +90,7 @@ export function readTheme(): Theme {
   const muted = token("--muted", "#5b6b7a");
   return {
     ink: token("--text", "#1b2733"), muted, rule: token("--border-soft", "#d9dee4"), panel: token("--panel", "#ffffff"),
-    grey: alpha(muted, 0.4), dot: alpha(muted, 0.75),
+    bg: token("--bg", "#ffffff"), grey: alpha(muted, 0.4), dot: alpha(muted, 0.75),
     font: cs.getPropertyValue("--sans").trim() || "system-ui, sans-serif", mono: cs.getPropertyValue("--mono").trim() || "ui-monospace, monospace",
   };
 }
