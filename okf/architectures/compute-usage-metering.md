@@ -34,12 +34,15 @@ covers:
   - "packages/ge-core/tests/test_metering_pricing.py"
   - "packages/ge-core/tests/test_metering_registries.py"
   - "services/api/migrations/versions/20261018_compute_usage_books.py"
+  - "services/api/migrations/versions/20261114_compute_usage_stored_reads.py"
   - "services/api/src/ge_api/db/tables/compute_usage.py"
   - "services/api/src/ge_api/routers/compute_usage.py"
   - "services/api/src/ge_api/services/compute_usage.py"
+  - "services/api/src/ge_api/services/compute_usage_stored.py"
   - "services/api/tests/test_compute_usage_api.py"
   - "services/api/tests/test_compute_usage_books.py"
   - "services/api/tests/test_compute_usage_close.py"
+  - "services/api/tests/test_compute_usage_stored.py"
   - "services/worker/src/ge_worker/billing_job.py"
   - "services/worker/src/ge_worker/billing_sync.py"
   - "services/worker/src/ge_worker/metering.py"
@@ -248,6 +251,25 @@ gap (margin at the markup on user-paid compute, less always-on, per cost basis),
 Run by day (`/months/{month}/cloud-run-days`), and a paged attempt drill-down where
 a missing number names its state instead of $0.00. A person reads as their saved name and role
 (`PersonName`), "Unnamed" if they saved none, and a dash while the names load or after the lookup fails.
+
+The read routes take their numbers from two stored tables (migration `c7d2e5a19f43`,
+2026-11-14), not from the books. On 2026-11-14 from 19:10 UTC the page's four month reads took
+85 to 113 s, each summing every amount of November in the one API process, and held the shared
+pool long enough to stall other pages. `compute_usage_attempt_numbers` holds each attempt's
+estimate, billed and allocated cents and its parts; `compute_usage_month_lines` holds each
+month's lines, its Cloud Run pools by day and its newest usage day. Statement triggers on the
+books append asks in the writer's commit. A new attempt asks for its numbers, and for its
+month while the month has no row. A new amount asks for its attempt's numbers. A new allocated
+amount also asks for its booked month and for every attempt an earlier run of the same
+(service, day) gave a share to, since the new run replaces those shares. A new bill line asks
+for its booked month and its usage month. Each ask wakes `queue:compute-usage`, and
+the worker's control consumer (`services/compute_usage_stored.py`) rewrites the asked rows with
+`attempt_numbers` and `month_lines`, the same calculators a read used before, then deletes the
+asks it answered. At worker start it asks for every row missing or of an older
+`NUMBERS_VERSION` or `LINES_VERSION`. A read calculates live any attempt or month whose row is
+missing or of another version, so a figure is never absent, only as late as the pass; the month
+list also shows a month that has only an outstanding ask. The month close still reads the books
+live under the import lock.
 
 `uv run python -m ge_worker.usage_backfill` rebuilds history from 2026-08-01 with the
 live keys, so it is safe to rerun; its records say what history could not.

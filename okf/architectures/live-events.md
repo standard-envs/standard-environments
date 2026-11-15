@@ -289,6 +289,13 @@ its `cancel_requested_at`, and a current execution's `attempt_number` with its `
 list does not read `retained_output_ref`, `job_gateway_routes`, or a job's `finished_at` (that
 column decides only a cancelled run, never a failed one).
 
+The owner's compute usage reads work the same way (migration `c7d2e5a19f43`,
+`okf/architectures/compute-usage-metering.md`): inserts on the books append to
+`compute_usage_number_asks` and `compute_usage_month_asks`, which send
+`queue:compute-usage`, and the worker's control consumer rewrites the stored rows. The
+consumer waits on that notice alone and retries only a failed pass on backoff; nothing
+on the page subscribes to it.
+
 | Kind | Key | Who may hear it |
 |---|---|---|
 | `job`, `trial`, `run_group` | row id | the `sync_reads` read rule of the same name |
