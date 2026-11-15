@@ -7,7 +7,7 @@ import binascii
 import re
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -19,7 +19,7 @@ ADD = re.compile(r"/v1/projects/([^/]+)/secrets/([^/:]+):addVersion")
 
 @dataclass(frozen=True)
 class Account:
-    """Who a Google access token is, and the secret names it may read and add versions to."""
+    """A Google account, and the secret names it may read and add versions to."""
 
     name: str
     reads: frozenset[str] = frozenset()
@@ -38,13 +38,15 @@ class SecretManager:
         *,
         project: str,
         secrets: Mapping[str, str],
-        accounts: Mapping[str, Account],
+        holder: Callable[[str], str | None],
+        accounts: Iterable[Account],
         clock: Callable[[], float] = time.time,
     ) -> None:
-        """Hold the project's secrets at one version each and the accounts by their token."""
+        """Hold the project's secrets at one version each, the accounts by name and who holds a token."""
         self._log = log
         self._project = project
-        self._accounts = dict(accounts)
+        self._holder = holder
+        self._accounts = {account.name: account for account in accounts}
         self._clock = clock
         self._versions: dict[str, list[str]] = {name: [value] for name, value in secrets.items()}
         self._lock = threading.Lock()
@@ -57,7 +59,8 @@ class SecretManager:
     def answer(self, call: Call) -> Answer:
         """Answer one request, one at a time; the log names the secret and the account, never a value."""
         scheme, _, bearer = call.headers.get("authorization", "").partition(" ")
-        account = self._accounts.get(bearer) if scheme == "Bearer" else None
+        who = self._holder(bearer) if scheme == "Bearer" else None
+        account = self._accounts.get(who, Account(who)) if who is not None else None
         adding = call.method == "POST"
         found = (ADD if adding else ACCESS).fullmatch(call.path) if call.method in ("GET", "POST") else None
         with self._lock:

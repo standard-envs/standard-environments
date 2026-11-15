@@ -63,8 +63,9 @@ holds when the run is over.
   `add_review`. It was recorded the same way from the kit's own scripts; what it leaves
   out is in `world/github-review-rounds.md`, "What the fake answers".
   `fake_secret_manager.py` is the sixth: the read of a secret's latest version and
-  `addVersion`, over one project. A scenario names each token's account and the secrets it
-  may read and add to; the log names the secret and the account and never a value. Its
+  `addVersion`, over one project. A scenario names the secrets each account may read and add
+  to, and the world tells it who holds a token; the log names the secret and the account and
+  never a value. Its
   test drives the plugin's own `SecretStore`. No recording of Secret Manager exists, so the
   refusals are Google's usual error envelope and not the service's own.
   `fake_gmail.py` is the seventh: one mailbox's labels, mail, history and watch, for the calls
@@ -76,8 +77,8 @@ holds when the run is over.
   `fake_google_sign_in.py` is the eighth: Google's token endpoints. It trades the stored
   refresh token for the mailbox's access token, gives the job's service account its own
   token for a signed assertion, and mints the reader account's token for a caller the world
-  lists as its minter. The Gmail fake asks it who holds a token; the Secret Manager fake
-  keeps its own accounts until the server joins them. Its test runs the
+  lists as its minter. The Gmail fake and the Secret Manager fake ask it who holds a
+  token. Its test runs the
   plugin's own refresh and its `reader_token`, google-auth included. The code exchange and
   the consent page are not built (`world/google-sign-in.md`, "What the fake answers").
   `fake_monitoring.py` is the ninth: one project's alerts and time series, read-only. It

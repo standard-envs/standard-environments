@@ -14,6 +14,7 @@ from step_world import step_module
 
 Call, Log = world_module("exchange").Call, world_module("exchange").Log
 fake_module = world_module("fake_secret_manager")
+sign_in = world_module("fake_google_sign_in")
 Account, FakeSecrets = fake_module.Account, fake_module.SecretManager
 
 store = step_module("intake.secret_store")
@@ -28,24 +29,31 @@ SEEDED = {
 }
 #: Two identities made for these tests. Neither is the job's or the worker's grant in `infra/`,
 #: which the generator hands the fake when it builds a task.
-ACCOUNTS = {
-    NARROW: Account("narrow", reads=frozenset({store.SLACK_TOKEN_SECRET, "alert-triage-github-app"})),
-    WIDE: Account(
+ACCOUNTS = [
+    Account("narrow", reads=frozenset({store.SLACK_TOKEN_SECRET, "alert-triage-github-app"})),
+    Account(
         "wide",
         reads=frozenset(SEEDED) | {store.GITHUB_TOKEN_SECRET},
         adds=frozenset({store.GMAIL_CLIENT_SECRET, store.GMAIL_TOKEN_SECRET}),
     ),
-}
+]
+#: Who holds each token, as the sign-in fake will say; the joined test below uses the real one.
+HOLDERS = {NARROW: "narrow", WIDE: "wide"}
 
 
 class Wired:
     """A fake Secret Manager with its log, and the plugin's store talking to it over httpx."""
 
-    def __init__(self, tmp_path) -> None:
-        """Start the fake with the four secrets a run needs and the two test identities."""
+    def __init__(self, tmp_path, holder=HOLDERS.get) -> None:
+        """Start the fake with the four secrets a run needs, the two test accounts and who holds a token."""
         self.log = Log(tmp_path / "sidecar" / "calls.jsonl", clock=lambda: 1794175346.0)
         self.fake = FakeSecrets(
-            self.log, project=PROJECT, secrets=SEEDED, accounts=ACCOUNTS, clock=lambda: 1794175346.0
+            self.log,
+            project=PROJECT,
+            secrets=SEEDED,
+            holder=holder,
+            accounts=ACCOUNTS,
+            clock=lambda: 1794175346.0,
         )
 
     def store(self, token: str = WIDE, project: str = PROJECT) -> object:
@@ -142,6 +150,46 @@ def test_a_token_nobody_holds_a_missing_secret_and_another_project_are_refused(w
     ]
 
 
+def test_a_token_the_sign_in_fake_issued_is_the_one_this_fake_takes(tmp_path):
+    """Joined as the world will join them: the holder's account reads, another is refused, a dead token is 401."""
+    now = [1794175346.0]
+    tokens = sign_in.GoogleSignIn(
+        Log(tmp_path / "sign-in.jsonl"),
+        clients={},
+        refresh_tokens={},
+        service_accounts={},
+        minters={},
+        clock=lambda: now[0],
+    )
+    wired = Wired(tmp_path, holder=lambda token: held.account if (held := tokens.holder(token)) else None)
+    scope = ["https://www.googleapis.com/auth/cloud-platform"]
+    narrow, short = tokens.issue("narrow", scope), tokens.issue("narrow", scope, seconds=60)
+    unlisted = tokens.issue("unlisted", scope)
+
+    with wired.store(narrow) as secrets:
+        assert secrets.read(store.SLACK_TOKEN_SECRET) == SLACK_VALUE
+        with pytest.raises(store.SecretError, match="returned 403"):
+            secrets.read(store.GMAIL_TOKEN_SECRET)
+    with wired.store(unlisted) as secrets, pytest.raises(store.SecretError, match="returned 403"):
+        secrets.read(store.SLACK_TOKEN_SECRET)
+    with wired.store(short) as secrets:
+        assert secrets.read(store.SLACK_TOKEN_SECRET) == SLACK_VALUE
+    now[0] += 61
+    with wired.store(short) as secrets, pytest.raises(store.SecretError, match="returned 401"):
+        secrets.read(store.SLACK_TOKEN_SECRET)
+    with wired.store("ya29.never-issued") as secrets, pytest.raises(store.SecretError, match="returned 401"):
+        secrets.read(store.SLACK_TOKEN_SECRET)
+
+    assert [(line["account"], line["status"]) for line in wired.logged()] == [
+        ("narrow", 200),
+        ("narrow", 403),
+        ("unlisted", 403),
+        ("narrow", 200),
+        (None, 401),
+        (None, 401),
+    ]
+
+
 NEW_CLIENT = '{"web": {"client_id": "new", "client_secret": "new-client-secret"}}'
 #: Every field a log line may carry; none of them holds what a caller sent or a secret stores.
 LOG_FIELDS = {"seq", "time", "app", "method", "secret", "version", "account", "status", "verb", "path", "host"}
@@ -232,7 +280,7 @@ def test_adds_arriving_together_each_get_a_version_of_their_own(tmp_path):
     """The server answers in threads, so the fake takes one request at a time."""
     log = Log(tmp_path / "calls.jsonl")
     slow = lambda: time.sleep(0.01) or 1794175346.0  # noqa: E731
-    fake = FakeSecrets(log, project=PROJECT, secrets=SEEDED, accounts=ACCOUNTS, clock=slow)
+    fake = FakeSecrets(log, project=PROJECT, secrets=SEEDED, holder=HOLDERS.get, accounts=ACCOUNTS, clock=slow)
     path = f"/v1/projects/{PROJECT}/secrets/{store.GMAIL_TOKEN_SECRET}:addVersion"
     answers: list[tuple[str, str]] = []
 
