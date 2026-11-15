@@ -11,8 +11,8 @@ depends_on = None
 
 
 def upgrade() -> None:
-    """The one-row marker the consumer writes and the REST reads check, and the trigger
-    that sends a written row's page subjects (`live_change_run_group_summaries`' twin)."""
+    """The one-row marker the consumer writes and REST reads check, and the trigger
+    sending a written row's page subjects (`live_change_run_group_summaries`' twin)."""
     op.create_table(
         "run_list_state",
         sa.Column("id", sa.Boolean(), primary_key=True, server_default=sa.true()),
