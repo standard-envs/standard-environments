@@ -145,3 +145,24 @@
   status: unknown
   method: "Dependency-only: named because docs_seed/tasks.json changed. Searched the body for forked_from, lineage, fork update and Update to v with no match; the note describes seed and publish mechanics, which two edited guide paragraphs do not change. The note was not re-read."
   details: "Guide prose only; seed mechanics unchanged."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T18:43:10Z"
+  kind: reread
+  status: pass
+  method: "Read the Update paragraph's last sentences (button placement, preview fetch and reread, the new sentence on where the dialog renders) against components/fork-update.tsx after a56e995c6 (ForkUpdateButton's createPortal to document.body) and workbench.tsx:350's workspace-header with its backdrop blur, and the walk probe that found the overlay at the header's 48px box. The rest of the note was not re-read."
+  details: "Fork Update dialog fix (#1841 slice 2, 2026-11-15): the dialog renders on document.body, because inside the task page header its fixed overlay took the header's size and covered Keep my copy."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T18:43:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md gained one sentence saying the fork Update dialog renders on document.body. Searched both bodies for document.body, portal, backdrop, Keep my copy, fork-update, ForkUpdate, Update dialog and workspace-header: no hits, so neither describes where that dialog renders. These notes were not re-read."
+  details: "custom-benchmarks.md: the fork Update dialog renders on document.body (a56e995c6)."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T18:43:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md gained one sentence saying the fork Update dialog renders on document.body. Searched both bodies for document.body, portal, backdrop, Keep my copy, fork-update, ForkUpdate, Update dialog and workspace-header: no hits, so neither describes where that dialog renders. These notes were not re-read."
+  details: "custom-benchmarks.md: the fork Update dialog renders on document.body (a56e995c6)."

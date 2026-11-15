@@ -1017,7 +1017,9 @@ is superseded; the fork is current or not a fork. `test_fork_update.py` covers e
 button (`components/fork-update.tsx`) sits beside the chip in the task page header and in every
 `TaskSetTable` row, outside the row link. It fetches the preview when its dialog opens, fetches it
 again after a refused save (keeping only kept conflicts the new preview still offers, and refreshing
-the page's chip), and opens the new version's task page after the save.
+the page's chip), and opens the new version's task page after the save. The dialog renders on
+`document.body`: inside the task page header, whose backdrop blur contains fixed children, its
+overlay took the header's size and covered "Keep my copy".
 
 - **Benchmark tasks**: the rows come from the shared `TaskSetTable` (see
   `okf/architectures/ui-lab-consoles.md`); every row has Fork, and "Fork selected (n)" sits with the
