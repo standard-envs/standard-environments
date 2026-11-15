@@ -2968,7 +2968,9 @@ limit included (`Scrubber.straddle`); a preview whose first byte falls inside on
 key's end (`Scrubber.cut_head`); and a key that is a whole JSON string is masked inside its
 quotes, at every encoding depth, so the document still parses. A key with a non-ASCII
 character is also matched as JSON spells it in ASCII (`\uXXXX`) and as its UTF-8 bytes read
-in a binary file. `run_scrubber` lives in
+in a binary file. For a grading-only regrade, on every lane, `run_scrubber` joins the
+scrubber of its source agent run (`source_agent_job_id`), whose files it serves, and
+withholds as above when either run's cannot be built. `run_scrubber` lives in
 `job_logs.py`, beside `credential_scrubber`. The
 projected transcript masks itself; a plugin's staged run files stay pattern-masked (PR 827).
 The rest of this section describes runs launched before then, whose copies stay

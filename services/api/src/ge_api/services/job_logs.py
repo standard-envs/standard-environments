@@ -154,20 +154,28 @@ async def credential_scrubber(
 async def run_scrubber(
     session: AsyncSession, secrets: SecretStore, job_id: UUID | None
 ) -> Callable[[str], str] | None:
-    """The run's exact credential scrubber; an empty one for a trial no job ran
-    (it has no registered credentials), None when the job's cannot be built."""
+    """The run's exact credential scrubber, joined with its source agent run's for a
+    regrade; an empty one for a trial no job ran, None when either cannot be built."""
     if job_id is None:
         return Scrubber()
     # Reloaded whole: the scrubber walks the row's eager relationships.
     job = await session.get(JobSubmission, job_id, populate_existing=True)
     if job is None:
         return None
-    try:
-        scrubber, _fingerprint = await credential_scrubber(session, secrets, job)
-    except Exception:  # noqa: BLE001 -- no exact scrub, no projection
-        logger.warning("projection withheld for job %s: no exact scrubber", job_id)
-        return None
-    return scrubber
+    # A regrade serves the files its source agent run wrote, that run's keys included.
+    job_ids = dict.fromkeys((job_id, job.source_agent_job_id or job_id))
+    built: list[Scrubber] = []
+    for item in job_ids:
+        row = await session.get(JobSubmission, item, populate_existing=True)
+        try:
+            if row is None:
+                raise LookupError(item)
+            scrubber, _fingerprint = await credential_scrubber(session, secrets, row)
+        except Exception:  # noqa: BLE001 -- no exact scrub, nothing served
+            logger.warning("no exact scrubber for job %s (run %s)", item, job_id)
+            return None
+        built.append(scrubber)
+    return built[0] if len(built) == 1 else Scrubber.combine(built)
 
 
 async def _vault_material(

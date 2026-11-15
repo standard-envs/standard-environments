@@ -103,3 +103,10 @@
   status: pass
   method: "PR 1899 review round 2 (2026-11-15): read only the added sentence on non-ASCII keys against scrubber._encoded_secret_forms (both JSON spellings per layer, and each non-ASCII form's UTF-8 bytes read as latin-1) and the latin-1 binary branches in trial_artifacts.py, human_review_artifacts.py and file_scrub.py; test_a_non_ascii_key_in_binary_bytes_is_masked and test_a_non_ascii_key_json_escaped_to_ascii_is_masked fail before and pass after. The rest of the note was not re-read."
   details: "A non-ASCII key is also masked in its ASCII JSON spelling and as UTF-8 bytes inside a binary file."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/download-exact-scrub"
+  at: "2026-11-15T05:07:04Z"
+  kind: reread
+  status: pass
+  method: "PR 1899 review round 2, second push (2026-11-15): read only the added sentence on regrades against job_logs.run_scrubber (it builds the scrubber of the job and of its source_agent_job_id, combines them, and returns None when either fails) and human_review_artifacts.review_scrubber, which now calls it; test_regrade_preparation_scrubs_original_agent_and_current_grader_material fails before and passes after. The rest of the note was not re-read."
+  details: "A regrade's run scrubber joins its source agent run's, and withholds when either cannot be built."

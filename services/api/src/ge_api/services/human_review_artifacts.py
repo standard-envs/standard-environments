@@ -15,7 +15,6 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobSubmission
 from ge_api.services.human_review_contract import (
     ReviewArtifactError as ReviewArtifactError,
 )
@@ -37,7 +36,7 @@ from ge_core.human_review import ReviewDescriptor
 from ge_core.ports.identity import Principal
 from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
-from ge_core.scrubber import Scrubber, scrub, scrub_structure
+from ge_core.scrubber import scrub, scrub_structure
 
 _HASH = re.compile(r"[0-9a-f]{64}\Z")
 
@@ -457,13 +456,10 @@ async def review_scrubber(
     # alone to `trial_readable_to`, and review reads require the narrower
     # `trial_visible_to`, so this exposes nothing the reader cannot download.
     # Refusing here would strand a review on a deleted or unreadable credential.
-    job = await session.get(JobSubmission, job_id)
-    if job is None or secrets is None:
+    if secrets is None:
         return scrub
-    job_ids = {job_id, job.source_agent_job_id or job_id}
-    built = [await run_scrubber(session, secrets, item) for item in job_ids]
-    scrubbers = [item for item in built if isinstance(item, Scrubber)]
-    return Scrubber.combine(scrubbers) if len(scrubbers) == len(built) else scrub
+    # `run_scrubber` joins a regrade's source agent run itself.
+    return await run_scrubber(session, secrets, job_id) or scrub
 
 
 async def prepare_trial_review_artifacts(
