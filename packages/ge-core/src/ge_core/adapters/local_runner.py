@@ -1069,8 +1069,10 @@ class LocalHarborRunner:
         )
         # An API judge names its model in REWARDKIT_JUDGE; a grader that needs
         # REWARDKIT_MODEL too gets the same value, which Reward Kit accepts or ignores.
-        fill = api_judge_model_fill(verifier_env.get("REWARDKIT_JUDGE"))
-        if fill is not None and not verifier_env.get("REWARDKIT_MODEL"):
+        fill = api_judge_model_fill(
+            verifier_env.get("REWARDKIT_JUDGE"), verifier_env.get("REWARDKIT_MODEL")
+        )
+        if fill is not None:
             verifier_env["REWARDKIT_MODEL"] = fill
         # A bare drop-params keeps API judges that reject `reasoning_effort` working,
         # and the minimum makes the grader hold its CLI judge to the pinned release.

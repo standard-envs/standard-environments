@@ -718,7 +718,8 @@ except on a GCP agent run before 2026-09-22 (`predates_gcp_role_isolation`), whe
 a missing judge binding stays unproven and the run unresolved.
 A grader env's `REWARDKIT_MODEL` equal to an API judge's selector, on a job that named
 no judge model, is the runner's fill (`api_judge_model_fill`; see the verifier handoff
-in run-submission) and leaves the record and round as they were before the fill. Any
+in run-submission) and leaves the record and round as they were before the fill; a job
+with no judge rows reads its judge from the grader env with that fill left out. Any
 other judge selector the job never named leaves the trial unrecorded as
 `agent_option_not_accepted`, on the local Docker lane and the GCP Batch lane alike.
 Distinct agent and judge credentials remain comparable because the runner delivers

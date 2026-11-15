@@ -1183,16 +1183,21 @@ def _skill_overlay(skills: object) -> str | None:
 
 
 def _recorded_judge_env(config: Mapping[str, Any]) -> dict[str, str]:
-    """The judge selectors a trial's grader env carries, empty ones (unset) left out."""
+    """The judge selectors a trial's grader env carries; empty ones (unset) and the
+    model the runner filled for an API judge are left out, as no job named them."""
     verifier = config.get("verifier")
     env = verifier.get("env") if isinstance(verifier, Mapping) else None
     if not isinstance(env, Mapping):
         return {}
-    return {
+    recorded = {
         name: value
         for name, value in env.items()
         if name in JUDGE_ENV_NAMES and isinstance(value, str) and value
     }
+    fill = api_judge_model_fill(recorded.get("REWARDKIT_JUDGE"), None)
+    if fill is not None and recorded.get("REWARDKIT_MODEL") == fill:
+        del recorded["REWARDKIT_MODEL"]
+    return recorded
 
 
 def _grader_judge_env(
@@ -1204,21 +1209,17 @@ def _grader_judge_env(
     env = verifier.get("env") if isinstance(verifier, Mapping) else None
     if not isinstance(env, Mapping):
         return {}
+    fill = api_judge_model_fill(
+        judge_env.get("REWARDKIT_JUDGE"), judge_env.get("REWARDKIT_MODEL")
+    )
     # An empty selector beside a job row naming a value means the grader lacked it.
-    expected = {name: judge_env.get(name, "") for name in JUDGE_ENV_NAMES}
-    fill = api_judge_model_fill(judge_env.get("REWARDKIT_JUDGE"))
     return {
         name: value
         for name, value in env.items()
         if name in JUDGE_ENV_NAMES
         and (
-            value == expected[name]
-            or (
-                name == "REWARDKIT_MODEL"
-                and not expected[name]
-                and fill is not None
-                and value == fill
-            )
+            judge_env.get(name, "") == value
+            or (name == "REWARDKIT_MODEL" and fill is not None and value == fill)
         )
     }
 

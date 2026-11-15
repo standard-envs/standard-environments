@@ -114,12 +114,14 @@ def judge_provider_for_selector(selector: str | None) -> ModelProvider | None:
     return matches[0] if len(matches) == 1 else None
 
 
-def api_judge_model_fill(selector: str | None) -> str | None:
-    """The `REWARDKIT_MODEL` the runner gives a grader whose run selected none: an API
-    judge's own selector, which names its model. None for a CLI judge."""
-    routed = judge_provider_for_selector(selector)
+def api_judge_model_fill(judge: str | None, model: str | None) -> str | None:
+    """The `REWARDKIT_MODEL` the runner gives a grader when *judge* is an API judge and
+    the run selected no *model*: the judge's selector, which names its model."""
+    if model:
+        return None
+    routed = judge_provider_for_selector(judge)
     if routed is not None and routed.judge_selector is JudgeSelector.PROVIDER_ROUTE:
-        return selector
+        return judge
     return None
 
 
