@@ -63,9 +63,9 @@ def _on_task(*clauses: sa.ColumnElement[bool]) -> sa.ColumnElement[bool]:
     )
 
 
-def _unreviewed_or_draft() -> sa.ColumnElement[bool]:
-    """A run of a generated task not yet security-approved, or of a draft revision:
-    neither reaches a visitor or every signed-in account."""
+def _not_unreviewed_or_draft() -> tuple[sa.ColumnElement[bool], ...]:
+    """Not a run of a generated task awaiting security approval, and not a run of a
+    draft revision: neither reaches a visitor or every signed-in account."""
     generated = (
         sa.exists()
         .where(
@@ -74,7 +74,7 @@ def _unreviewed_or_draft() -> sa.ColumnElement[bool]:
         )
         .correlate(JobSubmission)
     )
-    return sa.or_(generated, ran_a_draft(JobSubmission.job_id).correlate(JobSubmission))
+    return ~generated, ~ran_a_draft(JobSubmission.job_id).correlate(JobSubmission)
 
 
 def _visitor_runs() -> sa.ColumnElement[bool]:
@@ -85,13 +85,13 @@ def _visitor_runs() -> sa.ColumnElement[bool]:
         completed_graded_run(),
         JobSubmission.purged_at.is_(None),
         job_evidence_allowed(None),
-        ~_unreviewed_or_draft(),
+        *_not_unreviewed_or_draft(),
     )
 
 
-def _signed_in_runs() -> sa.ColumnElement[bool]:
-    """What every signed-in account sees: runs of a public task (benchmark, listed and
-    accepted, or a returned fork) with no private evidence."""
+def _public_task_runs() -> sa.ColumnElement[bool]:
+    """Runs of a public task (benchmark, listed and accepted, or a returned fork) that
+    are neither unreviewed nor a draft."""
     public_task = sa.or_(
         Task.visibility == TaskVisibility.BENCHMARK,
         sa.and_(
@@ -100,9 +100,12 @@ def _signed_in_runs() -> sa.ColumnElement[bool]:
         ),
         returned_fork(),
     )
-    return sa.and_(
-        job_evidence_allowed(None), _on_task(public_task), ~_unreviewed_or_draft()
-    )
+    return sa.and_(_on_task(public_task), *_not_unreviewed_or_draft())
+
+
+def _signed_in_runs() -> sa.ColumnElement[bool]:
+    """What every signed-in account sees: public-task runs with no private evidence."""
+    return sa.and_(job_evidence_allowed(None), _public_task_runs())
 
 
 #: Who sees a run that is neither their own nor shared with them, narrowest first.
@@ -122,18 +125,16 @@ def viewer_audience(principal: Principal | None) -> str:
 
 
 def job_visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
-    """Jobs submitted by the caller, jobs shared with them through a benchmark, or jobs
-    their audience reaches (`AUDIENCES`); a visitor sees only graded public runs."""
-    reached = AUDIENCES[viewer_audience(principal)]()
+    """Jobs their audience reaches (`AUDIENCES`), their own, or shared with them through
+    a benchmark, in the statement shape the hot count and list reads were tuned on."""
     if principal is None:
-        return reached
-    own = JobSubmission.submitted_by == principal.user_id
+        return _visitor_runs()
+    evidence = job_evidence_allowed(principal)
     if principal.is_admin:
-        return sa.or_(reached, own)
-    shared = sa.and_(
-        AUDIENCES["evidence"](), shared_job(principal, JobSubmission.job_id)
-    )
-    return sa.or_(reached, own, shared)
+        return evidence
+    own = JobSubmission.submitted_by == principal.user_id
+    shared = shared_job(principal, JobSubmission.job_id)
+    return sa.and_(evidence, sa.or_(own, shared, _public_task_runs()))
 
 
 def run_audience() -> sa.ColumnElement[str]:

@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 from test_custom_benchmark_rounds_api import (
     ADMIN,
     OWNER,
@@ -114,6 +115,23 @@ VIEWERS = {
     "published-benchmark reader": Principal(user_id=READER, role=Role.LAB),
     "operator": Principal(user_id=ADMIN, role=Role.ADMIN),
 }
+
+
+def _sql(clause: sa.ColumnElement[bool]) -> str:
+    """The Postgres text of a job read filtered by *clause*, values inlined."""
+    statement = sa.select(JobSubmission.job_id).where(clause)
+    return str(
+        statement.compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+
+
+@pytest.mark.parametrize("viewer", ["visitor", "grant-less account", "operator"])
+def test_the_rule_sends_the_sql_the_old_predicate_sent(viewer):
+    """Hot count and list reads keep the statement shape tuned on 2026-11-13."""
+    principal = VIEWERS[viewer]
+    assert _sql(job_visible_to(principal)) == _sql(_old_job_visible_to(principal))
 
 
 async def _origin(session, *tasks: Task, approved: bool) -> None:
