@@ -741,7 +741,7 @@ it("keeps the Sector section, and its docs anchor, on a board stored before sect
   expect(within(section).getByText("This board was stored before sectors; it is rebuilt with them.")).toBeTruthy();
 });
 
-it("draws every board section with its id, docs anchor and focus stop", /** The stored board draws each SECTORS entry, so a section that loses its anchor fails here. */ async () => {
+it("draws every board section with its id, docs anchor and focus stop", /** The stored board draws each SECTORS entry, so a section that loses its anchor fails here; a card gated on data it lacks needs that data in serve(). */ async () => {
   serve();
   mount([row(A), row(B)]);
   await screen.findByRole("heading", { name: "Outcome and quality" });
@@ -753,7 +753,7 @@ it("draws every board section with its id, docs anchor and focus stop", /** The 
   }
 });
 
-it("anchors every board section for the docs, each bound to a heading of the Analyze guide that carries its name",/** The SECTORS entries, the registry rows and the guide headings must agree, so none can drift. */ () => {
+it("anchors every board section for the docs, each bound to a heading of the Analyze guide that carries its name", /** The SECTORS entries, the registry rows and the guide headings must agree, so none can drift. */ () => {
   // Vitest always starts in web/ (every test command here cds there); docs-context.test.tsx reads the seed the same way.
   const seedRoot = resolve(process.cwd(), "../services/api/src/ge_api");
   const guide = JSON.parse(readFileSync(resolve(seedRoot, "docs_seed/analyze.json"), "utf8")) as {

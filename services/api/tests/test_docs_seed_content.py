@@ -43,6 +43,7 @@ def test_credentials_guide_says_where_a_saved_key_or_sign_in_goes():
 
 def _block(slug: str, block_id: str) -> dict:
     """One block of a seeded guide, by id."""
+    # Not cached: one load of every guide takes about 7 ms.
     guide = next(g for g in load_seed_guides() if g["slug"] == slug)
     return next(b for b in guide["blocks"] if b["id"] == block_id)
 
@@ -72,7 +73,8 @@ def test_getting_started_defines_a_round_and_says_who_can_read_a_run():
     assert "admins and devs included" in _inline(owner_only["content"])
 
 
-#: Each readers-table row in order, with the words its rule carries.
+#: Each readers-table row in order, with the words its rule carries. The words are
+#: pinned on purpose: they are the rule a reader sees, so a reword updates this map.
 _RUN_READERS = {
     "The account that launched it": ("own runs and run groups",),
     "An admin or dev": ("not owner-only",),
@@ -111,9 +113,10 @@ def test_getting_started_run_readers_table_states_each_audiences_rule():
     assert set(_AUDIENCE_ROWS) == set(AUDIENCES)
     widest_first = [_AUDIENCE_ROWS[audience] for audience in reversed(AUDIENCES)]
     assert [row for row in rows if row in widest_first] == widest_first
-    operators = _AUDIENCE_ROWS["evidence"]
-    assert all(role.value in operators for role in ADMIN_ROLES)
-    assert not any(role.value in operators for role in set(Role) - set(ADMIN_ROLES))
+    named = set(_AUDIENCE_ROWS["evidence"].lower().split())
+    others = {role.value for role in set(Role) - set(ADMIN_ROLES)}
+    assert {role.value for role in ADMIN_ROLES} <= named
+    assert not named & others
 
 
 def test_run_setup_run_on_row_names_every_execution_lane():

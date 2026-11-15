@@ -178,7 +178,8 @@ it("leaves the SE analyze anchor empty, so the docs treat it as hidden, while th
     return node as HTMLElement;
   });
   await waitFor(() => expect(analysesApi.fetchAnalysisLaunchOptions).toHaveBeenCalled());
-  // The anchor is empty while the launch options load too, so wait until they have settled.
+  // The anchor is empty while the launch options load too, so wait until they have settled. The cache settles before
+  // React hears of it, but waitFor then drains a timer queued after the client's notify, so the DOM is current.
   await waitFor(() => expect(queries.isFetching()).toBe(0));
 
   expect(anchor).toBeEmptyDOMElement();
