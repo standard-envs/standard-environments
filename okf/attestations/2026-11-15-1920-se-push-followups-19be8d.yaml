@@ -1,0 +1,14 @@
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/1920-se-push-followups"
+  at: "2026-11-15T22:10:58Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note, then read the changed sentences against _push._GITHUB_REPO and github_repo (owner pattern, optional .git), _push.connected_repo (non-list answers), main.push, main._Uploaded and _push_one (a task whose trust receipt or stored archive failed counts as uploaded), routers/repo_sources.list_sources (full_name has min_length=1, so blank is 422), and for the stored-name sentence services/repo_sources.add_repo_source, authorize_source and prompt_discovery.fetch_repo_read, which each write full_name. Read against the new tests in cli/tests/test_push_repo.py and services/api/tests/test_repo_source_name_filter_api.py. The App, tokens and manifest sections were not compared with code."
+  details: "The se push --repo paragraph now says .git is optional on both URL forms, names the owner hyphen refusal, counts a task whose trust receipt failed as uploaded, and lists a failed request and an empty object or string among the answers reported as could not check. The GET /repo-sources paragraph says a blank full_name is a 422 and when a renamed repository reads as connected again."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1920-se-push-followups"
+  at: "2026-11-15T22:10:59Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence against docs_seed/validate-and-push.json (the --repo paragraph) and docs_seed/cli.json (the --repo row); both parse with jq and services/api/tests/test_docs_seed.py passed (38). The rest of the note was not re-read."
+  details: "The validate-and-push entry also says --repo reports the repository even when a --trust receipt is then refused, and which URLs it takes."
