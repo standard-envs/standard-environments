@@ -16,10 +16,9 @@ PATH = re.compile(r"/v3/projects/([^/]+)/(alerts|timeSeries)")
 #: The one alerts filter the plugin sends; a fraction of a second is what the real API refused on 2026-11-05.
 OPENED = re.compile(r'open_time >= "(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)"', re.ASCII)
 #: One term of a time series filter: a selector, `=` or `!=`, and a quoted value.
-TERM = re.compile(
-    r'\s*((?:metric|resource)\.(?:type|labels?\.[A-Za-z_][A-Za-z0-9_]*))\s*(!?=)\s*"([^"]*)"\s*', re.ASCII
-)
-JOIN = re.compile(r"AND\b\s*", re.IGNORECASE)
+TERM = re.compile(r'\s*((?:metric|resource)\.(?:type|labels?\.[A-Za-z_][A-Za-z0-9_]*))\s*(!?=)\s*"([^"]*)"', re.ASCII)
+#: What stands between two terms: white space, with `AND` inside it or not.
+SEPARATOR = re.compile(r"\s+(?:AND\s+)?", re.IGNORECASE)
 #: The shape of an RFC 3339 time: a `T`, an optional fraction, and a zone.
 RFC3339 = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)", re.ASCII)
 
@@ -40,10 +39,13 @@ def _moment(text: str | None) -> datetime | None:
 def _terms(text: str) -> list[tuple[str, str, str]] | None:
     """A filter's terms, joined by `AND` or a space; None when any part of it is something else."""
     terms: list[tuple[str, str, str]] = []
-    rest = text
-    while rest.strip():
-        if terms and JOIN.match(rest):
-            rest = JOIN.sub("", rest, count=1)
+    rest = text.strip()
+    while rest:
+        if terms:
+            gap = SEPARATOR.match(rest)
+            if gap is None:
+                return None
+            rest = rest[gap.end() :]
         term = TERM.match(rest)
         if term is None:
             return None
@@ -141,13 +143,16 @@ class Monitoring:
         # Review (headless, 2026-11-15), not changed: `_terms` already refuses a filter that ends in `AND`.
         # The join is taken off and no term follows it, so the reader returns None (held by a test).
         named = [term for term in terms or [] if term[:2] == ("metric.type", "=")]
+        # Review (bot, 2026-11-15), not changed: a start after the end already has its test, the request
+        # starting 2026-11-05 against an end of 2026-11-04, which fails when `since > until` is taken out.
         if terms is None or len(named) != 1 or since is None or until is None or since > until:
             return entry, INVALID
         found = []
         for series in self._series:
             if all((_field(series, selector) == value) == (operator == "=") for selector, operator, value in terms):
                 held = series.get("points", [])
-                points = [point for point in held if since < _ended(point) <= until or _ended(point) == since == until]
+                moment = start is None
+                points = [p for p in held if (_ended(p) == until if moment else since < _ended(p) <= until)]
                 if points:
                     found.append({**series, "points": points})
         return {**entry, "returned": len(found)}, Answer(200, {"timeSeries": found} if found else {})
