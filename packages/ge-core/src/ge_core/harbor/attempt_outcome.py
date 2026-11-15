@@ -142,7 +142,7 @@ def classify_agent_phase(
     graded_error: bool = False,
 ) -> AttemptFailure | None:
     """Prefer gateway/ATIF calls over usage across the completed execution records.
-    Unknown usage cannot establish an agent failure."""
+    Unknown usage, or a recorded cost, cannot establish an agent failure."""
     info = trial_result.get("exception_info")
     if info and not (
         graded_error
@@ -159,6 +159,7 @@ def classify_agent_phase(
     if not records:  # No agent started, so no usage can name an agent failure.
         return None
     counts: list[Any] = []
+    costs: list[Any] = []
     for record in records:
         if not isinstance(record, Mapping):
             return None
@@ -169,6 +170,7 @@ def classify_agent_phase(
         if execution.get("finished_at") is None:
             return None
         counts.extend(agent_result.get(field) for field in USAGE_FIELDS)
+        costs.append(agent_result.get("cost_usd"))
     if graded_error and gateway_requests_scope == "job" and gateway_requests != 0:
         gateway_requests = None
     if gateway_requests is not None:
@@ -176,6 +178,13 @@ def classify_agent_phase(
             return None
         return AttemptFailure("agent", AGENT_NO_MODEL_CALLS, final_message, True)
     if trajectory_model_calls is not None and trajectory_model_calls > 0:
+        return None
+    # A provider bills only a call it answered, so a recorded cost is a model call:
+    # Claude Code meters a reply it refused as zero tokens (trial f8adda3f).
+    if any(
+        isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost > 0
+        for cost in costs
+    ):
         return None
     if any(
         count is None or isinstance(count, bool) or not isinstance(count, (int, float))

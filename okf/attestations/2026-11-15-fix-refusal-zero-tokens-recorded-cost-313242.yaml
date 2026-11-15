@@ -1,0 +1,13 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix/refusal-zero-tokens-recorded-cost"
+  at: "2026-11-15T08:44:25Z"
+  kind: reread
+  status: pass
+  method: "Recorded cost (2026-11-15): read the new bullet under 'Rules that keep it honest' against attempt_outcome.classify_agent_phase (the cost check sits after the gateway and trajectory checks and before the token counters); test_a_refusal_billed_with_zero_tokens_keeps_its_grade fails on both lanes before the change, and a dry run of attempt-outcome-backfill on job c2035987 moved from rescored_agent_exits=0 to 1. The rest of the note was not re-read."
+  details: "A positive recorded cost is a model call, so a refusal Claude Code metered as zero tokens keeps its grade."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/fix/refusal-zero-tokens-recorded-cost"
+  at: "2026-11-15T08:44:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Recorded cost (2026-11-15): named because run-outcome-classification.md gained one bullet on cost as proof of a model call. Searched the body for cost_usd, agent_no_model_calls, classify_agent_phase and synthetic. The note was not re-read."
