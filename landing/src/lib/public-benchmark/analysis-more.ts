@@ -78,7 +78,7 @@ function namePlacer(width: number, height: number, dots: () => Box[], missed: ()
   let lines: Line[] = [];
   /** Place the name of point *dataIndex*, its dot at *rect* and its label measured at *labelRect*. */
   return ({ dataIndex, rect, labelRect }: { dataIndex: number; rect: Box; labelRect: Box }) => {
-    // A label ECharts has not measured would be placed at nothing, so it stays where ECharts put it.
+    // A label ECharts has not measured has NaN coordinates, so it stays where ECharts put it.
     if (![rect.x, rect.y, labelRect.x, labelRect.y, labelRect.width, labelRect.height].every(Number.isFinite)) return {};
     // Review note: ECharts calls this per label in data order on every full draw (probed on 6.1.0), and each draw here
     // is a `notMerge` one, so the first label starts a new layout.
@@ -250,7 +250,7 @@ export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule)
     const width = pointBox.clientWidth || ROW_UNMEASURED;
     let missed = false;
     pointChart.setOption(scatterOption(dots, t, width, height, dotBoxes, animate, { missed: /** Note that a name had no room by its dot. */ () => { missed = true; } }), true);
-    // A name with no room beside its own dot puts every name in the list under the chart, cheapest first, as the dots run.
+    // If any name has no room beside its own dot, the dots are redrawn unnamed and the list under the chart names every group, cheapest first.
     if (missed) pointChart.setOption(scatterOption(dots, t, width, height, dotBoxes, animate, null), true);
     legend.hidden = !missed;
     legend.replaceChildren(...(missed ? dots.map(/** *dot*'s list row: its colour, name, harness line and figures. */ dot => {

@@ -130,7 +130,8 @@
 /* Bars at their widest slot sit centred in a wider tile; wider than their frame, they scroll from its left. */
 .moreTile .barChart { margin-inline: auto; }
 .scatterChart { width: 100%; }
-.pointLegend { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; font-size: 13px; }
+/* Rows run cheapest first across as many columns as the tile has room for, one column on a phone. */
+.pointLegend { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 232px), 1fr)); gap: 12px 24px; margin: 12px 0 0; padding: 0; list-style: none; font-size: 13px; }
 .pointLegend[hidden] { display: none; }
 .pointLegend li { display: grid; grid-template-columns: 10px minmax(0, 1fr); column-gap: 10px; align-items: start; }
 .pointSwatch { width: 10px; height: 10px; margin-top: 4px; border-radius: 50%; }

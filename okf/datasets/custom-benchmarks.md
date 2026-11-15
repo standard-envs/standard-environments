@@ -467,7 +467,8 @@ a chip for every pair the part lists ("Domain · Capability" and its task count,
 domain ring beside the picked pair's bars, or chips, ring, bars stacked on a phone. `analysisLayout` in
 `landing/src/lib/public-benchmark/analysis.ts` sizes that row from its width and bar count: the bars frame against the right edge
 as wide as its bars need, each slot 40 to 64px (a bar three quarters of it), the ring 300 to 460px centred left of it, and bars
-past the 40px floor scroll inside their frame. The names lean 20 degrees off upright (`NAME_LEAN`), so the bars block keeps
+past the 40px floor scroll inside their frame. Bars with no ring in their row (`alone`) take the stacked form, their slots
+growing up to 96px (`SLOT.alone`) to fill the width. The names lean 20 degrees off upright (`NAME_LEAN`), so the bars block keeps
 sin(20°) of the longest name on its left, taken from the ring's room and never from a slot, and the names band under the
 plot is cos(20°) of it. The bars column is as tall as the ring, its plot never under 240px,
 with a shorter ring centred against it. The chips are the tile's only control.
@@ -500,8 +501,11 @@ the same `barOption` and `analysisLayout`, cheapest first, each in the group's t
 `rowSlots` gives the same identity among the tile's `analysis.models`, and a group the tile lacks takes a slot past them) with
 its value printed above it in three figures on a linear axis from 0, the exact value in its hover card and table. A Cost and
 Total tokens switch, Cost picked first, moves the same chart to `tokens_per_round`. Score against cost puts one named dot per
-group at its `cost_per_round` and `mean_score`, with no whiskers. A `labelLayout` callback places each name clear of every
-name placed before it and inside the canvas, and clear of every dot where the canvas has room, and none is dropped. Every group with the value is drawn, with no lineup control. A group whose value is null has no bar or dot, as a model with no mean has no bar on the
+group at its `cost_per_round` and `mean_score`, with no whiskers, its cost axis from 0 and its score axis from a tenth below
+the lowest score to a tenth above the highest, rounded out to tenths within 0 to 1, as the app's card fits it. A
+`labelLayout` callback (`namePlacer`) puts each name right or left of its own dot, at most its own height off, clear of every
+name, dot and leader line; if any name has no such spot, `draw` redraws the dots unnamed and shows a list under the chart,
+one row per group, cheapest first, with its colour, name, harness line, mean score and cost. Every group with the value is drawn, with no lineup control. A group whose value is null has no bar or dot, as a model with no mean has no bar on the
 tile, and a measure no group has says so in one line. Neither chart carries a caption or note beyond its title and switch.
 These rules hold for every lane's rows alike. See more hides with the Analysis section, so a listing with no drawable
 `analysis` part shows neither chart, on every lane, though its leaderboard has the figures. While open, a live update

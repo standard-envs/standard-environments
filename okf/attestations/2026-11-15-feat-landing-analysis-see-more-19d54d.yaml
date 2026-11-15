@@ -40,3 +40,10 @@
   status: unknown
   method: "Dependency-only: searched for barOption, landing, upright, sideways, public benchmarks and per round bar; the two matches (lines 65 and 96) use 'tile' and 'landing page' for the Campaigns tab, not the landing site or its bars."
   details: "Named only through its dependency on analyze-board.md, whose one corrected clause is about landing's barOption orientation; campaigns.md says nothing about it. Rest not read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/landing-analysis-see-more"
+  at: "2026-11-15T04:36:13Z"
+  kind: reread
+  status: pass
+  method: "Re-read the analysisLayout paragraph against analysisLayout and SLOT in analysis.ts, and the See more paragraph against scatterOption, namePlacer, crosses, meets and draw's legend branch in analysis-more.ts and the new tests in landing/tests/public-analysis-more.test.mjs. The rest of the note was not re-read."
+  details: "Ring-less bars (alone) grow their slots up to 96px (SLOT.alone) to fill the width; the score axis runs a tenth past the lowest and highest score within 0 to 1, as the app's card; names sit beside their own dots clear of names, dots and leader lines, else the dots go unnamed and a list under the chart gives every group cheapest first."
