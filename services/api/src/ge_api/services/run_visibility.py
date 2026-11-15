@@ -145,20 +145,32 @@ def run_audience() -> sa.ColumnElement[str]:
     )
 
 
-def _run_lineage() -> sa.CTE:
-    """Each job and every job its lineage reaches (`lineage_parent`), with `changed`
-    once a step leaves the task, so a share past it depends on who reads it."""
+def run_lineage() -> sa.CTE:
+    """Each job naming a parent and every job its lineage reaches (`lineage_parent`),
+    with `changed` once a step leaves the task: a share past it rests on the reader."""
     first, parent = aliased(JobSubmission), aliased(JobSubmission)
     source_trial = aliased(Trial)
-    walk = sa.select(
-        first.job_id.label("root"),
-        first.job_id,
-        first.task_id,
-        first.retry_of_job_id,
-        first.source_agent_job_id,
-        first.retry_of_trial_id,
-        sa.false().label("changed"),
-    ).cte(recursive=True)
+    # As in `shared_job`, only a job naming a parent starts a walk (532 jobs on
+    # 2026-11-14, the runs plan's M4); any other job's runs are its own memberships.
+    walk = (
+        sa.select(
+            first.job_id.label("root"),
+            first.job_id,
+            first.task_id,
+            first.retry_of_job_id,
+            first.source_agent_job_id,
+            first.retry_of_trial_id,
+            sa.false().label("changed"),
+        )
+        .where(
+            sa.or_(
+                first.retry_of_job_id.is_not(None),
+                first.source_agent_job_id.is_not(None),
+                first.retry_of_trial_id.is_not(None),
+            )
+        )
+        .cte("run_lineage", recursive=True)
+    )
     step = same_task_step(walk.c, parent, source_trial)
     return walk.union(
         sa.select(
@@ -178,14 +190,21 @@ def _run_lineage() -> sa.CTE:
     )
 
 
-def run_audience_keys() -> sa.CTE:
+def run_audience_keys(lineage: sa.CTE | None = None) -> sa.CTE:
     """Every job's audience keys, one row each: `audience:<name>`, `user:<submitter>`,
     and `bench:<id>` (`bench_owner:<id>` for an unapproved group) per shared run."""
-    lineage = _run_lineage()
+    walk = run_lineage() if lineage is None else lineage
     member = sa.union(
         sa.select(RunGroupJob.job_id, RunGroupJob.group_id),
         sa.select(RunGroupAttemptExecution.job_id, RunGroupAttemptExecution.group_id),
     ).subquery("run_membership")
+    # The runs a job counts in: its own, and those its task-keeping lineage reaches.
+    held_by = sa.union(
+        sa.select(member.c.job_id.label("root"), member.c.group_id),
+        sa.select(walk.c.root, member.c.group_id)
+        .join(member, member.c.job_id == walk.c.job_id)
+        .where(walk.c.changed.is_(False)),
+    ).subquery("held_by")
     benchmark = sa.cast(RunGroup.custom_benchmark_id, sa.Text)
     reached = sa.select(
         JobSubmission.job_id, run_audience().label("audience")
@@ -207,11 +226,9 @@ def run_audience_keys() -> sa.CTE:
                 else_=sa.literal("bench:") + benchmark,
             ).label("key"),
         )
-        .join(lineage, lineage.c.root == JobSubmission.job_id)
-        .join(member, member.c.job_id == lineage.c.job_id)
-        .join(RunGroup, RunGroup.group_id == member.c.group_id)
+        .join(held_by, held_by.c.root == JobSubmission.job_id)
+        .join(RunGroup, RunGroup.group_id == held_by.c.group_id)
         .where(
-            lineage.c.changed.is_(False),
             RunGroup.custom_benchmark_id.is_not(None),
             ~private_group(),
             AUDIENCES["evidence"](),
@@ -219,11 +236,11 @@ def run_audience_keys() -> sa.CTE:
     ).cte()
 
 
-def run_live_checks() -> sa.Select:
+def run_live_checks(lineage: sa.CTE | None = None) -> sa.Select:
     """Jobs whose lineage leaves their task, where `shared_job` asks per reader whether
     they may read the task: their share is answered live, not by key."""
-    lineage = _run_lineage()
-    return sa.select(lineage.c.root).where(lineage.c.changed.is_(True)).distinct()
+    walk = run_lineage() if lineage is None else lineage
+    return sa.select(walk.c.root).where(walk.c.changed.is_(True)).distinct()
 
 
 async def viewer_run_keys(
@@ -263,14 +280,15 @@ def keyed_runs_visible(
 ) -> sa.ColumnElement[bool]:
     """`job_visible_to` answered from audience keys: a job holding one of *keys*
     (`viewer_run_keys`), or a live-checked job `shared_job` lends this reader."""
-    held = run_audience_keys()
+    lineage = run_lineage()
+    held = run_audience_keys(lineage)
     keyed = JobSubmission.job_id.in_(
         sa.select(held.c.job_id).where(held.c.key.in_(keys))
     )
     if principal is None or principal.is_admin:
         return keyed
     live = sa.and_(
-        JobSubmission.job_id.in_(run_live_checks()),
+        JobSubmission.job_id.in_(run_live_checks(lineage)),
         AUDIENCES["evidence"](),
         shared_job(principal, JobSubmission.job_id),
     )

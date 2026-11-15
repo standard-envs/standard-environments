@@ -1,6 +1,7 @@
 """Run visibility as audience keys names exactly the runs the old predicate did, for
 every kind of reader and every way a run is shared, hidden or graded."""
 
+import json
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -16,7 +17,7 @@ from test_custom_benchmark_rounds_api import (
     _group,
     _trial,
 )
-from test_shared_job_walk_up import _lineage
+from test_shared_job_walk_up import _lineage, _walked
 
 from ge_api.db.tables import (
     DraftRevision,
@@ -37,6 +38,7 @@ from ge_api.services.benchmark_access import shared_job
 from ge_api.services.run_visibility import (
     job_visible_to,
     keyed_runs_visible,
+    run_audience_keys,
     run_live_checks,
     viewer_run_keys,
 )
@@ -390,3 +392,42 @@ async def test_only_jobs_whose_lineage_leaves_their_task_are_checked_live(
         "legacy other task",
         "retry of legacy parent",
     }
+
+
+def _unions(node: dict) -> int:
+    """How many recursive walks an executed plan holds."""
+    own = 1 if node["Node Type"] == "Recursive Union" else 0
+    return own + sum(_unions(child) for child in node.get("Plans", ()))
+
+
+async def test_the_key_walk_starts_only_from_jobs_naming_a_parent(session, users):
+    """Keys and live checks walk from the eight jobs that name a parent, however many
+    jobs the runs hold, and one keyed read builds that walk once."""
+    jobs, _, _ = await _lineage(session)
+    group = await session.scalar(
+        sa.select(RunGroup)
+        .join(RunGroupJob, RunGroupJob.group_id == RunGroup.group_id)
+        .where(RunGroupJob.job_id == jobs["launched"].job_id)
+    )
+    task = await session.get(Task, jobs["retry"].task_id)
+    for _ in range(40):
+        await _trial(session, group, task)
+    await session.flush()
+    held = run_audience_keys()
+    # Each walk's rows: retry 2, its retry 3, regrade 2, the changed version 4, the job
+    # under it 5, the legacy pair 2 and 2, the unshared run's retry 2.
+    assert (
+        0 < await _walked(session, sa.select(sa.func.count()).select_from(held)) <= 22
+    )
+    assert 0 < await _walked(session, run_live_checks()) <= 22
+    reader = VIEWERS["benchmark grantee"]
+    keyed = sa.select(sa.func.count()).where(
+        keyed_runs_visible(reader, await viewer_run_keys(session, reader))
+    )
+    compiled = keyed.compile(
+        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+    )
+    plan = await session.scalar(sa.text(f"EXPLAIN (FORMAT JSON) {compiled}"))
+    plan = json.loads(plan) if isinstance(plan, str) else plan
+    # The lineage walk once, and `shared_job`'s own walk for the live checks.
+    assert _unions(plan[0]["Plan"]) == 2
