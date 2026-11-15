@@ -5,17 +5,12 @@ that `/jobs` had no list at all -- only `POST`, a one-task-one-user `/active`,
 `/{id}`, and `/cancel` -- so a run became unreachable the moment you left the
 page you launched it from, and an errored run became a gap rather than a row.
 
-Four routes, one predicate, one projection:
+Two routes, one predicate, one projection:
 
 * `GET /runs` -- the searchable, filterable, sortable table. Own runs at any
   status, plus the runs of tasks that are themselves public.
 * `GET /runs/active` -- the same rows narrowed to `pending`/`running`, for the
   "what is happening right now" strip that floats in-progress runs to the top.
-* `GET /runs/count` -- how many rows `GET /runs` lists under the same filters,
-  counted from the stored run rows (`services.run_list_reads`).
-* `GET /runs/viewer-reads` -- what a stored row lacks for the signed-in caller.
-
-All of them, and `POST /runs/by-tasks`, answer from the stored run rows.
 
 Neither replaces anything. `GET /jobs/{id}` stays the one-job detail a
 re-entering owner reads (it is the route that pays for a live-stream scan), and
@@ -33,37 +28,34 @@ order is total and pagination cannot drop or repeat a row.
 from __future__ import annotations
 
 import asyncio
-from dataclasses import replace
 from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 from weakref import WeakValueDictionary
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.deps import ApiConfig, CurrentUser, DbSession, OptionalUser
 from ge_api.schemas import (
     Page,
-    RunCountRead,
     RunRead,
     RunTrialSummaryBatchRequest,
     RunTrialSummaryRead,
     TaskRunBatchRead,
     TaskRunBatchRequest,
     TaskRunPage,
-    ViewerReadsRead,
 )
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
-from ge_api.services.run_list_reads import (
-    RunFilters,
-    count_runs,
-    graded_runs_by_tasks,
-    read_runs,
-    viewer_reads,
-)
 from ge_api.services.run_totals import task_run_totals
-from ge_api.services.runs import RunSort, SortOrder, read_trial_summaries
+from ge_api.services.runs import (
+    RunSort,
+    SortOrder,
+    list_graded_runs_by_tasks,
+    list_runs,
+    read_trial_summaries,
+    run_read,
+)
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 
@@ -104,20 +96,11 @@ async def _require_custom_benchmark_scope(
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
 
-async def _checked_filters(
-    session: AsyncSession, principal: Principal | None, filters: RunFilters
-) -> RunFilters:
-    """*filters* once the custom-benchmark scope is proved, with purged runs listed only
-    to a signed-in caller."""
-    await _require_custom_benchmark_scope(
-        session, principal, filters.dataset_id, filters.custom_benchmark_id
-    )
-    return replace(
-        filters, include_purged=filters.include_purged and principal is not None
-    )
-
-
-def run_filters(
+@router.get("", response_model=Page[RunRead], summary="Search runs")
+async def list_runs_route(
+    principal: OptionalUser,
+    session: DbSession,
+    settings: ApiConfig,
     status: Annotated[
         list[RunStatus] | None,
         Query(
@@ -162,33 +145,6 @@ def run_filters(
     include_purged: Annotated[
         bool, Query(description="Also list runs whose files an admin purged")
     ] = False,
-) -> RunFilters:
-    """The filters `GET /runs` and `GET /runs/count` share, as run reads take them."""
-    return RunFilters(
-        statuses=status,
-        task_id=task_id,
-        all_versions=all_versions,
-        dataset_id=dataset,
-        custom_benchmark_id=custom_benchmark,
-        grouped=grouped,
-        graded_only=graded_only,
-        agent=agent,
-        submitted_by=submitted_by,
-        q=q,
-        since=since,
-        include_purged=include_purged,
-    )
-
-
-RunFilterQuery = Annotated[RunFilters, Depends(run_filters)]
-
-
-@router.get("", response_model=Page[RunRead], summary="Search runs")
-async def list_runs_route(
-    principal: OptionalUser,
-    session: DbSession,
-    settings: ApiConfig,
-    filters: RunFilterQuery,
     sort: Annotated[RunSort, Query()] = RunSort.SUBMITTED_AT,
     order: Annotated[SortOrder, Query()] = SortOrder.DESC,
     limit: Annotated[int, Query(ge=1)] = 50,
@@ -229,36 +185,33 @@ async def list_runs_route(
     the platform's own bookkeeping is a bug with a query parameter for a cause.
     """
     limit = min(limit, settings.max_page_size)
-    filters = await _checked_filters(session, principal, filters)
-    items, total = await read_runs(
-        session, principal, filters, sort=sort, order=order, limit=limit, offset=offset
+    await _require_custom_benchmark_scope(session, principal, dataset, custom_benchmark)
+    rows, total = await list_runs(
+        session,
+        principal,
+        statuses=status,
+        task_id=task_id,
+        all_versions=all_versions,
+        dataset_id=dataset,
+        custom_benchmark_id=custom_benchmark,
+        grouped=grouped,
+        graded_only=graded_only,
+        agent=agent,
+        submitted_by=submitted_by,
+        q=q,
+        since=since,
+        include_purged=include_purged and principal is not None,
+        sort=sort,
+        order=order,
+        limit=limit,
+        offset=offset,
     )
-    return Page(items=items, total=total, limit=limit, offset=offset)
-
-
-@router.get("/count", response_model=RunCountRead, summary="Count runs")
-async def count_runs_route(
-    principal: OptionalUser, session: DbSession, filters: RunFilterQuery
-) -> RunCountRead:
-    """How many runs `GET /runs` lists under the same filters, counted from the stored
-    rows once a build finished and by the live queries until then."""
-    filters = await _checked_filters(session, principal, filters)
-    return RunCountRead(total=await count_runs(session, principal, filters))
-
-
-@router.get(
-    "/viewer-reads", response_model=ViewerReadsRead, summary="Read what a row lacks"
-)
-async def viewer_reads_route(
-    principal: CurrentUser,
-    session: DbSession,
-    job_id: Annotated[
-        list[UUID] | None, Query(description="Repeatable. A run the page shows")
-    ] = None,
-) -> ViewerReadsRead:
-    """What a stored run row holds for no one in particular, read for the signed-in
-    caller: the runs they may retry the agent of and each preference that differs."""
-    return await viewer_reads(session, principal, list(dict.fromkeys(job_id or [])))
+    return Page(
+        items=[run_read(row, principal) for row in rows],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
 
 
 @router.post(
@@ -277,7 +230,7 @@ async def list_graded_runs_by_tasks_route(
         async with asyncio.timeout(_GRADED_RUN_BATCH_DEADLINE_SECONDS):
             # Queue before the first read so waiting requests hold no DB connection.
             async with principal_slot, _GRADED_RUN_BATCH_PROCESS_SLOTS:
-                pages = await graded_runs_by_tasks(
+                pages = await list_graded_runs_by_tasks(
                     session,
                     principal,
                     task_ids=body.task_ids,
@@ -299,7 +252,7 @@ async def list_graded_runs_by_tasks_route(
         tasks=[
             TaskRunPage(
                 task_id=task_id,
-                items=pages[task_id][0],
+                items=[run_read(row, principal) for row in pages[task_id][0]],
                 has_more=pages[task_id][1],
                 limit=body.limit,
                 offset=body.offset,
@@ -364,26 +317,25 @@ async def list_active_runs(
     any; it does not, and `active` is deliberately not a job id.
     """
     limit = min(limit, settings.max_page_size)
-    filters = await _checked_filters(
+    await _require_custom_benchmark_scope(session, principal, dataset, custom_benchmark)
+    rows, total = await list_runs(
         session,
         principal,
-        RunFilters(
-            statuses=ACTIVE_STATUSES,
-            task_id=task_id,
-            dataset_id=dataset,
-            custom_benchmark_id=custom_benchmark,
-            grouped=grouped,
-            submitted_by=submitted_by,
-            q=q,
-        ),
-    )
-    items, total = await read_runs(
-        session,
-        principal,
-        filters,
+        statuses=ACTIVE_STATUSES,
+        task_id=task_id,
+        dataset_id=dataset,
+        custom_benchmark_id=custom_benchmark,
+        grouped=grouped,
+        submitted_by=submitted_by,
+        q=q,
         sort=RunSort.SUBMITTED_AT,
         order=SortOrder.DESC,
         limit=limit,
         offset=offset,
     )
-    return Page(items=items, total=total, limit=limit, offset=offset)
+    return Page(
+        items=[run_read(row, principal) for row in rows],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )

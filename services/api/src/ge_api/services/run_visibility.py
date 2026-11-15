@@ -6,23 +6,18 @@ same audience rule without creating a runs <-> dataset_reads import cycle.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable
 from typing import Any, Literal
-from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from ge_api.db.base import text_array, uuid_array
 from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
     RunGroupAttemptExecution,
     RunGroupJob,
-    RunListAsk,
-    RunListKey,
-    RunListRow,
     Task,
     TaskRunReturn,
     Trial,
@@ -200,9 +195,9 @@ def run_lineage() -> sa.CTE:
 def run_audience_keys(lineage: sa.CTE | None = None) -> sa.CTE:
     """Every job's audience keys, one row each: `audience:<name>`, `user:<submitter>`,
     and `bench:<id>` (`bench_owner:<id>` for an unapproved group) per shared run."""
-    # Review finding (pre-push, stored keys go stale) shown invalid: `store_runs` in
-    # services/run_list_rows.py writes these keys to `run_list_keys`, and rewrites a
-    # run's keys after any commit that changes a row or column its `ASK_TABLES` lists.
+    # Review finding (pre-push, stored keys go stale) shown invalid: nothing stores
+    # these keys yet; the stored rows that will (runs plan §11 item 2) rebuild them on
+    # the facts the run keys paragraph of okf/datasets/custom-benchmarks.md lists.
     walk = run_lineage() if lineage is None else lineage
     member = sa.union(
         sa.select(RunGroupJob.job_id, RunGroupJob.group_id),
@@ -227,7 +222,7 @@ def run_audience_keys(lineage: sa.CTE | None = None) -> sa.CTE:
         sa.select(
             JobSubmission.job_id,
             (sa.literal("user:") + JobSubmission.submitted_by).label("key"),
-        ).where(JobSubmission.submitted_by.is_not(None)),
+        ),
         # Shares reached through task-keeping steps; `run_live_checks` has the rest.
         sa.select(
             JobSubmission.job_id,
@@ -305,44 +300,12 @@ def keyed_runs_visible(
     )
     if principal is None or principal.is_admin:
         return keyed
-    return sa.or_(keyed, live_shared_runs(principal, lineage))
-
-
-def stored_live_checks() -> sa.Select:
-    """The jobs whose stored row says `live_check`: the rebuild decides who is a
-    candidate (`run_live_checks`), and a read takes it from the row."""
-    # The flag only picks candidates: the evidence audience and `shared_job` read live,
-    # so a stale flag changes which shared runs a pass lists, never who may read a run.
-    return sa.select(RunListRow.job_id).where(RunListRow.live_check.is_(True))
-
-
-def live_shared_runs(
-    principal: Principal, lineage: sa.CTE | None = None, *, stored: bool = False
-) -> sa.ColumnElement[bool]:
-    """Live-checked jobs (`run_live_checks`, or the *stored* flag) that allow evidence
-    and that `shared_job` lends *principal*: the reader-dependent clause, no key."""
-    candidates = stored_live_checks() if stored else run_live_checks(lineage)
-    return sa.and_(
-        JobSubmission.job_id.in_(candidates),
+    live = sa.and_(
+        JobSubmission.job_id.in_(run_live_checks(lineage)),
         AUDIENCES["evidence"](),
         shared_job(principal, JobSubmission.job_id),
     )
-
-
-async def viewer_run_extras(
-    session: AsyncSession, principal: Principal | None
-) -> list[UUID]:
-    """The listed jobs *principal* reads beyond its keys (`live_shared_runs`, stored);
-    a visitor and an operator have none, since their keys decide every run."""
-    if principal is None or principal.is_admin:
-        return []
-    return sorted(
-        await session.scalars(
-            sa.select(JobSubmission.job_id).where(
-                live_shared_runs(principal, stored=True)
-            )
-        )
-    )
+    return sa.or_(keyed, live)
 
 
 def counted_trials(builder: Principal | None) -> sa.ColumnElement[bool]:
@@ -468,34 +431,3 @@ async def task_graded_counts(
         )
     )
     return {(org, name): (run, trial) for org, name, run, trial in rows.all()}
-
-
-def withheld_runs(
-    principal: Principal | None, keys: Sequence[str], live: Sequence[UUID]
-) -> sa.Select:
-    """Asked runs a reader of *keys* and *live* shares reaches but is withheld until the
-    pass: a keyed run the live rule refuses, or a row showing a reward not all read."""
-    keyed = sa.exists().where(
-        RunListKey.job_id == RunListRow.job_id,
-        RunListKey.key == sa.any_(text_array(keys)),
-    )
-    reached = sa.or_(keyed, RunListRow.job_id == sa.any_(uuid_array(live)))
-    refused = sa.and_(keyed, job_visible_to(principal).is_not(True))
-    shown = sa.select(
-        sa.cast(sa.func.jsonb_object_keys(RunListRow.row["trial_rewards"]), sa.Uuid)
-    ).correlate(RunListRow)
-    ran = aliased(JobSubmission, name="trial_job")
-    purged = sa.exists().where(ran.job_id == Trial.job_id, ran.purged_at.is_not(None))
-    # `run_list_rows._readers` is None, so the row holds the reward, only while this is.
-    everyone_reads = sa.and_(public_task_trial_clause(), ~purged)
-    hidden_reward = sa.exists().where(Trial.trial_id.in_(shown), ~everyone_reads)
-    return (
-        sa.select(RunListRow.job_id)
-        .join(JobSubmission, JobSubmission.job_id == RunListRow.job_id)
-        .where(
-            sa.exists().where(RunListAsk.job_id == RunListRow.job_id),
-            reached,
-            sa.or_(refused, hidden_reward),
-        )
-        .correlate(None)
-    )

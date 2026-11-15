@@ -297,18 +297,6 @@ consumer waits on that notice alone and retries only a failed pass, on a backoff
 doubles with no ceiling. The shared reconcile's `compute-usage-asks` row is the recovery: every
 5 minutes it sends the notice when any ask waits. Nothing on the page subscribes to it.
 
-A stored run row works the same way (revision `577af28f5169`, 2026-11-14). Each table in
-`services/run_list_rows.py` `ASK_TABLES` appends to `run_list_asks` in the writer's commit,
-once per run per commit, and that insert sends `queue:run-list` to the worker's
-`run_list_rows` consumer. A run write the calculator reads, such as a status change, so sends
-`queue:run-list` on the live channel beside the run's page subjects. A row's own write sends
-page subjects too (revision `8c3e5a17d924`, 2026-11-15): the `live_change_write` trigger on
-`run_list_rows` fires per row on an insert, a delete, or an update that moves `digest`, and
-sends `job_stage:<job>` and, unless the submitter is NULL, `user_runs:<submitter>`. The pass
-writes the row after the run's own commit has already told pages, so a page that re-read on
-that commit hears again when the stored values land. An update that leaves `digest` alone
-sends nothing.
-
 | Kind | Key | Who may hear it |
 |---|---|---|
 | `job`, `trial`, `run_group` | row id | the `sync_reads` read rule of the same name |
@@ -357,7 +345,7 @@ harbor run moves a column its row re-reads REST for: `external_ref` or `wait_rea
 chip, `sandbox_stage`), `cancel_requested_at`, `last_error`, or `finished_at`, the finish signal
 `user_runs` also uses, whose read brings the row's final fields; any other status move sends nothing.
 `user_runs` reaches only the run's owner, so this is how a finish reaches another viewer of a public
-run. While REST is a list's source, `useRuns` and `useActiveRuns` read each listed run's status from Zero (`jobs.viewport`, through
+run. `useRuns` and `useActiveRuns` read each listed run's status from Zero (`jobs.viewport`, through
 `useZeroJobs`), laying it over a REST row that is still active and dropping that row's stage until
 the next read; the replica's `started_at` comes with it when REST had none, so a start costs no read,
 and a settled REST row is never moved back by a replica behind the read. While the replica
@@ -367,15 +355,6 @@ disconnected or absent replica puts every row back on `job:`. The subjects follo
 the overlay, so a replica showing a run finished keeps its subject until the finish read settles it. `external_ref` and `last_error` stay unpublished,
 so those fields stay REST's: `external_ref` is in the run's owner part (`RunOwnerPart`), which
 `run_read` lays only over an owner's or an admin's read.
-
-While the replica answers a list (2026-11-15), `useRuns` and `useActiveRuns` make no REST page read and
-hold no `job:`, `job_stage:`, `user:` or list `user_runs:` subscription: a run finishing arrives as the
-replica's next window. The one run-event subscription left is the count's `user_runs:<viewer>`
-(`user:<viewer>` under an active-status filter, the list rule above), held only while a window shows a
-51st row, which says a next page exists; it re-reads `GET /runs/count`, never the rows. The window's `GET /runs/viewer-reads` holds no subject: it is asked again only when the window's ids change, never on a status change. A search keeps REST's page and holds no run subject while `runs.byIds` answers for its
-ids, and takes the subjects above back when it does not. Nothing changes for REST: a replica that is not
-connected, a signed-out visitor and a query Zero does not take (`okf/architectures/zero-display-sync.md`)
-keep the subjects above.
 
 Migration `20261114_live_run_group_retry` sends `run_group_retry:<group id>`, a narrower
 `run_group:` for a group's retry state, and `20261115_retry_state_missed_wakes` replaces

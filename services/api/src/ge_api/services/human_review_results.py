@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection
 from typing import Any, NamedTuple
 from uuid import UUID
 
@@ -52,32 +52,23 @@ class Launch(NamedTuple):
     open: bool
 
 
-async def regrade_sources(
-    session: AsyncSession, key: Any, keys: Collection[UUID]
-) -> list[tuple[UUID, UUID, UUID | None]]:
-    """Each regrade among *keys* and the run it grades, as `(key, trial_id, job_id)`,
-    whoever reads it."""
+async def graded_runs(
+    session: AsyncSession, principal: Principal | None, key: Any, keys: Collection[UUID]
+) -> dict[UUID, tuple[UUID, UUID | None]]:
+    """The run each regrade among *keys* grades, as `(trial_id, job_id)`, when the
+    reader can open that run; a regrade joins no group, so it reads its run's launch."""
     if not keys:
-        return []
+        return {}
     run = aliased(Trial)
-    return [
-        (graded, trial, job)
-        for graded, trial, job in await session.execute(
+    rows = (
+        await session.execute(
             sa.select(key, TrialGrade.run_trial_id, run.job_id)
             .select_from(Trial)
             .join(TrialGrade, TrialGrade.grade_trial_id == Trial.trial_id)
             .join(run, run.trial_id == TrialGrade.run_trial_id)
             .where(key.in_(list(keys)), TrialGrade.run_trial_id != Trial.trial_id)
         )
-    ]
-
-
-async def graded_runs(
-    session: AsyncSession, principal: Principal | None, key: Any, keys: Collection[UUID]
-) -> dict[UUID, tuple[UUID, UUID | None]]:
-    """The run each regrade among *keys* grades, as `(trial_id, job_id)`, when the
-    reader can open that run; a regrade joins no group, so it reads its run's launch."""
-    rows = await regrade_sources(session, key, keys)
+    ).all()
     if not rows:
         return {}
     # A grader who lost the run's grant keeps their grading, not the run's decisions.
@@ -334,16 +325,7 @@ async def run_preferences(
     """One page of runs' declared role, saved preference counts and lead, in five
     queries; a run no run group launched, and no regrade of one, has no entry."""
     graded = await graded_runs(session, principal, Trial.job_id, job_ids)
-    return await launch_preferences(
-        session, {job_id: graded.get(job_id, (None, job_id))[1] for job_id in job_ids}
-    )
-
-
-async def launch_preferences(
-    session: AsyncSession, run_of: Mapping[UUID, UUID | None]
-) -> dict[UUID, HumanPreferenceRead]:
-    """Each key's read from the run it is read as: that run's declared role, saved
-    counts and lead; a key whose run no run group launched has no entry."""
+    run_of = {job_id: graded.get(job_id, (None, job_id))[1] for job_id in job_ids}
     roles = await machine_result_roles(
         session, {run for run in run_of.values() if run is not None}
     )

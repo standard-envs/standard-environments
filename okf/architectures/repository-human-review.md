@@ -267,10 +267,6 @@ outputs, on the trial page or a runs-list menu, opens that run's review
 A regrade reads its run only for a reader who can open that run (`trial_visible_to`, or
 public tasks when signed out): a grader who lost the run's grant keeps their grading, which
 then shows the grader's result alone, like a run no group launched.
-`regrade_sources` reads each regrade's source run with no visibility rule, and
-`launch_preferences` answers for any run the caller names; `graded_runs` and `run_preferences`
-apply the rule above on top, and a stored run row applies it per reader key
-(`run-submission.md` "Stored run rows").
 
 - `TrialRead.human_preference` (the trial list and `GET /trials/{id}`) and
   `RunRead.human_preference` (every runs list) carry the role, `review_enabled`,

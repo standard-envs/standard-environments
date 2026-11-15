@@ -19,7 +19,6 @@ from ge_api.db.tables import (
     Analysis,
     AnalysisFile,
     Campaign,
-    CustomBenchmark,
     JobSubmission,
     RunGroup,
     Task,
@@ -36,7 +35,6 @@ from ge_api.services.analyze_stats import (
     start_marked_pages,
     zero_readable_boards,
 )
-from ge_api.services.benchmark_access import benchmark_access
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.dataset_groups import readable_group
 from ge_api.services.identity import DatabasePrincipalRepository
@@ -46,12 +44,7 @@ from ge_api.services.run_groups import (
     evidence_readable_group_ids,
     group_list_visibility,
 )
-from ge_api.services.run_visibility import (
-    job_visible_to,
-    viewer_run_extras,
-    viewer_run_keys,
-    withheld_runs,
-)
+from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.stored_leaderboard import (
     PageRequest,
     allowed_dataset_page_ids,
@@ -77,9 +70,6 @@ ResourceKind = Literal[
     "analyze_board",
     "campaign",
     "improvement_issue",
-    "run_extra",
-    "run_benchmark_filter",
-    "run_withheld",
 ]
 
 
@@ -163,16 +153,6 @@ class GroupListSelection(BaseModel):
         return self
 
 
-class RunListSelection(BaseModel):
-    """A runs query a viewer asks to read, with the custom benchmark it filters to when
-    it names one."""
-
-    model_config = ConfigDict(
-        alias_generator=to_camel, populate_by_name=True, extra="forbid"
-    )
-    custom_benchmark_id: UUID | None = None
-
-
 class SyncAuthorizationRequest(BaseModel):
     """A bounded set; empty requests still revalidate the caller's identity."""
 
@@ -183,7 +163,6 @@ class SyncAuthorizationRequest(BaseModel):
     # At most 100: a Zero request names no more queries (`wireRequest`, handler.ts),
     # so a longer list came straight here (review finding, PR 1567; principal's yes).
     group_lists: list[GroupListSelection] = Field(default_factory=list, max_length=100)
-    run_lists: list[RunListSelection] = Field(default_factory=list)
 
 
 def signing_key(settings: ApiSettings) -> str:
@@ -386,38 +365,6 @@ async def readable_group_lists(
     return allowed
 
 
-async def readable_run_lists(
-    session: AsyncSession,
-    principal: Principal,
-    lists: list[RunListSelection],
-) -> tuple[list[str], list[SyncResource]]:
-    """The viewer's run keys, the live-shared runs beyond them, the runs withheld on
-    either path until their pass (`withheld_runs`) and each benchmark REST finds."""
-    if not lists:
-        return [], []
-    keys = await viewer_run_keys(session, principal)
-    extras = await viewer_run_extras(session, principal)
-    withheld = sorted(await session.scalars(withheld_runs(principal, keys, extras)))
-    named = {s.custom_benchmark_id for s in lists if s.custom_benchmark_id is not None}
-    filters: list[UUID] = []
-    if named:
-        filters = list(
-            await session.scalars(
-                sa.select(CustomBenchmark.benchmark_id)
-                .where(
-                    CustomBenchmark.benchmark_id.in_(named),
-                    benchmark_access(principal, edit=False),
-                )
-                .order_by(CustomBenchmark.benchmark_id)
-            )
-        )
-    return keys, [
-        *(SyncResource(kind="run_extra", id=i) for i in extras),
-        *(SyncResource(kind="run_benchmark_filter", id=b) for b in filters),
-        *(SyncResource(kind="run_withheld", id=i) for i in withheld),
-    ]
-
-
 async def readable_pages(
     session: AsyncSession,
     principal: Principal,
@@ -481,19 +428,11 @@ async def authorize(
         return None
     allowed = await readable_resources(session, principal, body.resources)
     allowed += await readable_group_lists(session, principal, body.group_lists)
-    run_keys, run_resources = await readable_run_lists(
-        session, principal, body.run_lists
-    )
-    allowed += run_resources
-    answer: dict[str, Any] = {
+    return {
         "user_id": principal.user_id,
         "allowed": [resource.model_dump(mode="json") for resource in allowed],
         "pages": await readable_pages(session, principal, body.pages),
     }
-    # Keys ride only with a runs ask, so every other caller's answer keeps its shape.
-    if body.run_lists:
-        answer["run_keys"] = run_keys
-    return answer
 
 
 async def _analysis_grants(

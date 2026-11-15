@@ -18,7 +18,6 @@ import { useCancelRun, useRetryAgentRun, useRuns } from "@/data/runs-hooks";
 import {
   displayRunModels,
   passes,
-  RUN_PAGE_SIZE,
   RUN_STATUSES,
   type Run,
   type RunQuery,
@@ -26,7 +25,6 @@ import {
   type RunSortOrder,
   type RunStatus,
 } from "@/data/runs-client";
-import type { ZeroRunCursor } from "@/lib/zero-reads";
 import { cn, formatViewerTimestamp } from "@/lib/utils";
 
 import { isOwnRun, runHref, runLogsHref } from "./run-link";
@@ -49,12 +47,7 @@ import { RunDeleteMenu } from "@/components/run-delete";
  * dataset — and the controls can never widen past it: it is merged last.
  */
 
-const PAGE_SIZE = RUN_PAGE_SIZE;
-
-/** The row a page after the first starts after; null when the page before came from REST, which has no cursor. */
-type RunPageStart = ZeroRunCursor | null;
-/** The stack of a table that has not paged: the first page starts after no row. */
-const FIRST_PAGE: readonly RunPageStart[] = [];
+const PAGE_SIZE = 50;
 
 const SINCE_CHOICES = [
   { label: "any time", hours: null },
@@ -132,14 +125,13 @@ export function RunsTable({
   const [since, setSince] = useState<string | undefined>(undefined);
   const [sort, setSort] = useState<RunSort>("submitted_at");
   const [order, setOrder] = useState<RunSortOrder>("desc");
-  const [starts, setStarts] = useState<readonly RunPageStart[]>(FIRST_PAGE);
-  const offset = starts.length * PAGE_SIZE;
+  const [offset, setOffset] = useState(0);
   const viewportRef = useRef<HTMLDivElement>(null);
 
-  /** Every narrowing returns to the first page and drops the starts walked; see `BenchmarkDetail.filter`. */
+  /** Every narrowing returns to the first page; see `BenchmarkDetail.filter`. */
   function narrow(apply: () => void) {
     apply();
-    setStarts(FIRST_PAGE);
+    setOffset(0);
   }
 
   function toggleSort(key: RunSort) {
@@ -163,7 +155,7 @@ export function RunsTable({
     offset,
     limit: PAGE_SIZE,
     ...scope,
-  }, { start: starts.at(-1) });
+  });
   const cancellation = useCancelRun();
   const agentRetry = useRetryAgentRun();
 
@@ -247,7 +239,7 @@ export function RunsTable({
 
         <div className="flex-1" />
         <span className="self-center font-mono text-[11px] text-faint">
-          {page ? `${window} of ${page.total}${page.totalIsLowerBound ? "+" : ""}` : "—"}
+          {page ? `${window} of ${page.total}` : "—"}
         </span>
       </div>
 
@@ -329,14 +321,14 @@ export function RunsTable({
             className="flex items-center justify-end gap-2 border-t border-border-soft px-3.5 py-2"
           >
             <Button
-              disabled={starts.length === 0}
-              onClick={() => setStarts(starts.slice(0, -1))}
+              disabled={offset === 0}
+              onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
             >
               Previous page
             </Button>
             <Button
-              disabled={!page.next && page.offset + shown >= page.total}
-              onClick={() => setStarts([...starts, page.next ?? null])}
+              disabled={page.offset + shown >= page.total}
+              onClick={() => setOffset(offset + PAGE_SIZE)}
             >
               Next page
             </Button>

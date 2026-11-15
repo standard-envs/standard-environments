@@ -45,7 +45,6 @@ from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.selectable import Select, Subquery
 
-from ge_api.db.base import uuid_array
 from ge_api.db.load_setting_columns import load_setting_columns, load_settings_from
 from ge_api.db.sampling_columns import sampling_columns, sampling_from
 from ge_api.db.tables import (
@@ -373,12 +372,6 @@ def text_search(q: str) -> sa.ColumnElement[bool]:
     Server-side filtering keeps the page rows and total under one predicate.
     """
     pattern = f"%{q}%"
-    return sa.or_(*(field.ilike(pattern) for field in search_fields()))
-
-
-def search_fields() -> tuple[sa.SQLColumnExpression[Any], ...]:
-    """What `text_search` matches: the task's org, name and title, the job ID, and the
-    agent and model name arrays, over `job_submissions` outer-joined to `tasks`."""
     agent_names = sa.func.jsonb_path_query_array(
         JobSubmission.harbor_job_config,
         sa.cast(sa.literal("$.agents[*].name"), JSONPATH),
@@ -387,13 +380,13 @@ def search_fields() -> tuple[sa.SQLColumnExpression[Any], ...]:
         JobSubmission.harbor_job_config,
         sa.cast(sa.literal("$.agents[*].model_name"), JSONPATH),
     )
-    return (
-        Task.org,
-        Task.name,
-        Task.title,
-        sa.cast(JobSubmission.job_id, sa.String),
-        sa.cast(agent_names, sa.String),
-        sa.cast(model_names, sa.String),
+    return sa.or_(
+        Task.org.ilike(pattern),
+        Task.name.ilike(pattern),
+        Task.title.ilike(pattern),
+        sa.cast(JobSubmission.job_id, sa.String).ilike(pattern),
+        sa.cast(agent_names, sa.String).ilike(pattern),
+        sa.cast(model_names, sa.String).ilike(pattern),
     )
 
 
@@ -758,32 +751,21 @@ async def list_runs(
         .cte("run_page")
         .prefix_with("MATERIALIZED")
     )
-    statement, best_reward = _seed_statement(candidates, principal)
-    fetched = (
-        await session.execute(statement.order_by(*_order_by(sort, order, best_reward)))
-    ).all()
-    return await _hydrate_run_rows(session, _seeds(fetched), principal), total or 0
-
-
-def _seed_statement(
-    page: Any, principal: Principal | None
-) -> tuple[sa.Select[Any], sa.ColumnElement[float | None]]:
-    """Each run *page* names (by `job_id` and `task_id`) with its stats, task, canonical
-    dataset and stored grade, and the grade column to sort on."""
-    membership = _membership(sa.select(page.c.task_id))
-    reward_summary = best_reward_summary(sa.select(page.c.job_id))
+    membership = _membership(sa.select(candidates.c.task_id))
+    reward_summary = best_reward_summary(sa.select(candidates.c.job_id))
+    best_reward = reward_summary.c.best_reward
     statement = (
         sa.select(
             JobSubmission,
             Job,
             Task,
             Dataset,
-            reward_summary.c.best_reward,
+            best_reward,
             _retry_execution_access(principal),
             reward_summary.c.solved,
         )
-        .select_from(page)
-        .join(JobSubmission, JobSubmission.job_id == page.c.job_id)
+        .select_from(candidates)
+        .join(JobSubmission, JobSubmission.job_id == candidates.c.job_id)
         .outerjoin(Job, Job.job_id == JobSubmission.job_id)
         .outerjoin(Task, Task.task_id == JobSubmission.task_id)
         .outerjoin(
@@ -795,142 +777,29 @@ def _seed_statement(
         )
         .outerjoin(Dataset, Dataset.dataset_id == membership.c.dataset_id)
         .outerjoin(reward_summary, reward_summary.c.job_id == JobSubmission.job_id)
+        .order_by(*_order_by(sort, order, best_reward))
     )
-    return statement, reward_summary.c.best_reward
-
-
-def _seeds(fetched: Sequence[sa.Row[Any]]) -> list[RunRowSeed]:
-    """The seed of each row `_seed_statement` fetched, in order."""
-    return [
-        RunRowSeed(
-            job=row[0],
-            stats=row[1],
-            task=row[2],
-            dataset=row[3],
-            best_reward=row[4],
-            can_retry_agent=bool(row[5]),
-            solved=row[6],
-        )
-        for row in fetched
-    ]
-
-
-#: The columns the projection reads off each joined row: a stored row loads only these,
-#: and reading any other raises, so the stored row's asks can name every one.
-_PROJECTED = (
-    sa.orm.load_only(
-        JobSubmission.job_id,
-        JobSubmission.kind,
-        JobSubmission.status,
-        JobSubmission.environment,
-        JobSubmission.external_ref,
-        JobSubmission.wait_reason,
-        JobSubmission.terminal_status,
-        JobSubmission.cancel_requested_at,
-        JobSubmission.task_id,
-        JobSubmission.harbor_job_config,
-        JobSubmission.submitted_by,
-        JobSubmission.submitted_at,
-        JobSubmission.started_at,
-        JobSubmission.finished_at,
-        JobSubmission.purged_at,
-        JobSubmission.attempts,
-        JobSubmission.last_error,
-        JobSubmission.failure_stage,
-        JobSubmission.failure_reason,
-        JobSubmission.failure_retryable,
-        JobSubmission.retry_of_job_id,
-        JobSubmission.retry_of_trial_id,
-        JobSubmission.estimated_usd,
-        raiseload=True,
-    ),
-    sa.orm.load_only(
-        Job.job_id,
-        Job.harbor_payload,
-        Job.cost_usd,
-        Job.n_input_tokens,
-        Job.n_cache_tokens,
-        Job.n_output_tokens,
-        Job.n_total_trials,
-        Job.n_completed_trials,
-        Job.n_errored_trials,
-        Job.n_running_trials,
-        Job.n_pending_trials,
-        Job.n_cancelled_trials,
-        raiseload=True,
-    ),
-    sa.orm.load_only(
-        Task.task_id,
-        Task.org,
-        Task.name,
-        Task.version,
-        Task.title,
-        Task.visibility,
-        raiseload=True,
-    ),
-    sa.orm.load_only(Dataset.dataset_id, Dataset.name, raiseload=True),
-    sa.orm.selectinload(JobSubmission.env),
-    sa.orm.raiseload("*"),
-)
-
-
-async def visitor_run_rows(
-    session: AsyncSession, job_ids: Sequence[UUID]
-) -> list[RunRow]:
-    """The listed runs among *job_ids* in a visitor's shape, private and purged too:
-    only the row rebuild calls it, and readers reach a stored row through its keys."""
-    page = (
-        sa.select(JobSubmission.job_id, JobSubmission.task_id)
-        .where(
-            JobSubmission.job_id
-            == sa.any_(sa.literal(list(job_ids), sa.ARRAY(sa.Uuid))),
-            JobSubmission.kind == HARBOR_RUN_KIND,
-            ~JobSubmission.adds_grade,
-        )
-        .cte("asked_runs")
-    )
-    statement, _best_reward = _seed_statement(page, None)
-    # Review of 2a: this was said to leave objects the session already holds raising on
-    # columns outside the projection; it does not, and the test
-    # `test_a_rebuild_leaves_rows_the_session_already_holds_whole` holds that.
-    fetched = (
-        await session.execute(
-            statement.options(*_PROJECTED).execution_options(populate_existing=True)
-        )
-    ).all()
-    return await _hydrate_run_rows(session, _seeds(fetched), None)
-
-
-async def live_run_reads(
-    session: AsyncSession, principal: Principal | None, job_ids: Sequence[UUID]
-) -> dict[UUID, RunRead]:
-    """The runs among *job_ids* as `list_runs` reads them for *principal*, for a stored
-    row the reader cannot use; the caller has shown each run is visible to them."""
-    page = (
-        sa.select(JobSubmission.job_id, JobSubmission.task_id)
-        .where(JobSubmission.job_id == sa.any_(uuid_array(job_ids)))
-        .cte("live_runs")
-    )
-    statement, _best_reward = _seed_statement(page, principal)
     fetched = (await session.execute(statement)).all()
-    rows = await _hydrate_run_rows(session, _seeds(fetched), principal)
-    return {row.job.job_id: run_read(row, principal) for row in rows}
 
-
-async def retry_access(
-    session: AsyncSession, principal: Principal, job_ids: Sequence[UUID]
-) -> set[UUID]:
-    """The runs among *job_ids* whose agent *principal* may retry (`can_retry_agent`),
-    the one field no stored row holds."""
-    allowed = await session.scalars(
-        sa.select(JobSubmission.job_id)
-        .outerjoin(Task, Task.task_id == JobSubmission.task_id)
-        .where(
-            JobSubmission.job_id == sa.any_(uuid_array(job_ids)),
-            _retry_execution_access(principal),
-        )
+    return (
+        await _hydrate_run_rows(
+            session,
+            [
+                RunRowSeed(
+                    job=row[0],
+                    stats=row[1],
+                    task=row[2],
+                    dataset=row[3],
+                    best_reward=row[4],
+                    can_retry_agent=bool(row[5]),
+                    solved=row[6],
+                )
+                for row in fetched
+            ],
+            principal,
+        ),
+        total or 0,
     )
-    return set(allowed)
 
 
 def _graded_runs_by_tasks_statement(

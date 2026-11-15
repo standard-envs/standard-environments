@@ -1233,7 +1233,7 @@ async def test_batch_serializes_reads_for_one_principal(monkeypatch) -> None:
         active -= 1
         return {task_id: ([], False)}
 
-    monkeypatch.setattr(runs_router, "graded_runs_by_tasks", list_runs)
+    monkeypatch.setattr(runs_router, "list_graded_runs_by_tasks", list_runs)
     principal = Principal(user_id=f"runs-batch-{uuid4()}", role=Role.CONTRIBUTOR)
     body = TaskRunBatchRequest(task_ids=[task_id])
 
@@ -1277,7 +1277,7 @@ async def test_batch_query_has_a_deadline(monkeypatch) -> None:
         """Hold the page request beyond the route deadline."""
         await asyncio.sleep(1)
 
-    monkeypatch.setattr(runs_router, "graded_runs_by_tasks", list_runs)
+    monkeypatch.setattr(runs_router, "list_graded_runs_by_tasks", list_runs)
     monkeypatch.setattr(runs_router, "_GRADED_RUN_BATCH_DEADLINE_SECONDS", 0.01)
 
     with pytest.raises(HTTPException) as caught:

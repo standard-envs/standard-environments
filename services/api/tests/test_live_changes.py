@@ -28,7 +28,6 @@ from ge_api.db.tables import (
     CustomBenchmark,
     JobSubmission,
     RunGroup,
-    RunListRow,
     User,
 )
 from ge_api.routers import live as live_router
@@ -39,7 +38,6 @@ from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.live_changes import LIVE_CHANNEL, LiveWakes, readable_subjects
 from ge_api.services.run_group_summaries import store_run_group
 from ge_api.services.run_groups import _run_group_reads
-from ge_api.services.run_list_rows import RUN_LIST_SUBJECT, store_runs
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
@@ -299,8 +297,8 @@ async def test_only_the_owner_hears_activity(session, users) -> None:
 
 
 async def test_a_committed_status_change_names_its_job_and_owner(isolated_engine):
-    """A watched column notifies each subject once at commit, an unwatched one none; a
-    status change also wakes Activity and Studio and asks for the run's stored row."""
+    """A watched column notifies each subject once at commit; an unwatched one, none.
+    A status change also wakes Settings > Activity and Studio loads (9f3d7a2c4e61)."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     async with factory() as seed:
         seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
@@ -317,20 +315,18 @@ async def test_a_committed_status_change_names_its_job_and_owner(isolated_engine
                     .values(status=status)
                 )
             await writer.commit()
-        subjects = {await asyncio.wait_for(heard.get(), timeout=5) for _ in range(5)}
+        subjects = {await asyncio.wait_for(heard.get(), timeout=5) for _ in range(4)}
         assert subjects == {
             f"job:{job.job_id}",
             "user:owner",
             "activity",
             "studio-in-use:jobs",
-            RUN_LIST_SUBJECT,
         }
         async with factory() as writer:
-            # No live, summary-ask or run-list registry watches `max_attempts`.
             await writer.execute(
                 sa.update(JobSubmission)
                 .where(JobSubmission.job_id == job.job_id)
-                .values(max_attempts=JobSubmission.max_attempts + 1)
+                .values(attempts=JobSubmission.attempts + 1)
             )
             await writer.commit()
         with pytest.raises(TimeoutError):
@@ -645,62 +641,6 @@ async def test_a_moved_stored_row_tells_the_pages_that_read_it(isolated_engine) 
 
         await store_run_group(writer, group, read)
         assert await _sent(writer, heard) == []
-
-
-async def test_a_written_run_row_tells_the_pages_that_read_it(isolated_engine) -> None:
-    """The row's insert, change and delete each send the run's subjects, since a page
-    re-read before the pass wrote it; a pass that moves nothing sends none."""
-    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
-    async with factory() as seed:
-        seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
-        await seed.commit()
-    async with _heard(isolated_engine) as heard, factory() as writer:
-        job = _job("owner")
-        writer.add(job)
-        await writer.commit()
-        await _sent(writer, heard)
-        expected = [f"job_stage:{job.job_id}", "user_runs:owner"]
-
-        await store_runs(writer, [job.job_id])
-        await writer.commit()
-        assert sorted(await _sent(writer, heard)) == expected
-
-        await store_runs(writer, [job.job_id])
-        await writer.commit()
-        assert await _sent(writer, heard) == []
-
-        await writer.execute(
-            sa.update(JobSubmission)
-            .where(JobSubmission.job_id == job.job_id)
-            .values(status=RunStatus.FAILED)
-        )
-        await writer.commit()
-        await _sent(writer, heard)
-        await store_runs(writer, [job.job_id])
-        await writer.commit()
-        assert sorted(await _sent(writer, heard)) == expected
-
-        await writer.execute(
-            sa.delete(RunListRow).where(RunListRow.job_id == job.job_id)
-        )
-        await writer.commit()
-        assert sorted(await _sent(writer, heard)) == expected
-
-
-async def test_a_run_row_with_no_submitter_sends_only_its_stage(isolated_engine):
-    """A run whose submitter is gone has no `user_runs:` page, so its row sends the
-    run's stage alone."""
-    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
-    async with _heard(isolated_engine) as heard, factory() as writer:
-        job = _job("owner")
-        job.submitted_by = None
-        writer.add(job)
-        await writer.commit()
-        await _sent(writer, heard)
-
-        await store_runs(writer, [job.job_id])
-        await writer.commit()
-        assert await _sent(writer, heard) == [f"job_stage:{job.job_id}"]
 
 
 async def test_deleting_a_source_wakes_its_owners_import_pages(isolated_engine):
