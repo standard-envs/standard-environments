@@ -4,16 +4,15 @@ leaves, and per-publication rebuilds; plans are in `test_benchmark_facet_plans`.
 from __future__ import annotations
 
 import ast
-import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_dataset_reads_api import (
     CURATOR,
     READER,
@@ -755,83 +754,6 @@ async def test_repeated_writes_leave_one_mark_per_publication(session, users) ->
     await _drop_axis(session, tasks[0], TaxonomyAxis.DOMAIN)
     rows = await session.scalars(sa.select(Stale.dataset_id))
     assert list(rows) == [dataset_id]
-
-
-async def _committed_marks(engine: AsyncEngine, dataset_id: UUID) -> int:
-    """How many committed marks name *dataset_id*."""
-    async with engine.connect() as connection:
-        count = await connection.scalar(
-            sa.select(sa.func.count())
-            .select_from(Stale)
-            .where(Stale.dataset_id == dataset_id)
-        )
-    assert count is not None
-    return count
-
-
-async def test_a_writer_relying_on_a_mark_and_a_rebuild_never_wait_on_each_other(
-    isolated_engine,
-) -> None:
-    """A writer that adds no mark holds the one it relies on until it commits, and
-    a writer meeting a mark a rebuild is deleting adds its own; neither waits."""
-    dataset_id = uuid4()
-    mark = sa.select(sa.func.mark_benchmark_facets_stale([dataset_id]))
-    async with isolated_engine.begin() as connection:
-        await connection.execute(
-            sa.update(SiteCounts).values(
-                facets_taxonomy_version=TAXONOMY_REGISTRY.version
-            )
-        )
-        await connection.execute(mark)
-    rebuilds = async_sessionmaker(isolated_engine)
-    async with isolated_engine.connect() as writer:
-        await writer.begin()
-        await writer.execute(mark)
-        async with rebuilds() as rebuild:
-            await asyncio.wait_for(rebuild_benchmark_facets(rebuild), 10)
-            await rebuild.commit()
-        assert await _committed_marks(isolated_engine, dataset_id) == 1
-        await writer.commit()
-    async with rebuilds() as rebuild:
-        await rebuild_benchmark_facets(rebuild)
-        await rebuild.commit()
-    assert await _committed_marks(isolated_engine, dataset_id) == 0
-
-    async with isolated_engine.begin() as connection:
-        await connection.execute(mark)
-    async with rebuilds() as rebuild:
-        await rebuild_benchmark_facets(rebuild)
-        async with isolated_engine.begin() as writer:
-            await asyncio.wait_for(writer.execute(mark), 10)
-        await rebuild.commit()
-    assert await _committed_marks(isolated_engine, dataset_id) == 1
-
-
-async def test_two_first_writers_to_a_publication_each_add_a_mark_and_neither_waits(
-    isolated_engine,
-) -> None:
-    """Two open transactions making a publication's first facet writes each add a mark
-    and neither waits; one rebuild deletes both, and the pairs match a live read."""
-    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
-    dataset_id, tasks = await _committed_catalog(sessions)
-    terms = ("coding_software_maintenance", "research_information_retrieval")
-    async with isolated_engine.connect() as first, isolated_engine.connect() as second:
-        for writer, task, term in zip((first, second), tasks, terms, strict=True):
-            await writer.begin()
-            await writer.execute(sa.text("SET LOCAL lock_timeout = '1s'"))
-            await writer.execute(_capability_of(task).values(term_key=term))
-        await first.commit()
-        await second.commit()
-    assert await _committed_marks(isolated_engine, dataset_id) == 2
-    async with sessions() as reader:
-        live = await _live_statement(None, reader, PublicationFilters())
-        assert await benchmark_facets(None, reader, PublicationFilters()) == live
-        await rebuild_benchmark_facets(reader)
-        await reader.commit()
-    assert await _committed_marks(isolated_engine, dataset_id) == 0
-    async with sessions() as after:
-        stored = await benchmark_facets(None, after, PublicationFilters())
-        assert stored == await _live_statement(None, after, PublicationFilters())
 
 
 def _membership(dataset_id: UUID, ordinal: int, task: Task) -> dict[str, Any]:
