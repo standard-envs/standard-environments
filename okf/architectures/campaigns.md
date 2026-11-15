@@ -104,6 +104,17 @@ No new topic or per-task timer exists. While a campaign fills, `claim_readiness_
 - **Viewer fields.** `viewer_ref`, `viewer_group_ids` and `viewer_can_end` come only from `GET /campaigns/{id}`. When the replica moves a stored `filling` campaign to `open`, the board rereads it, since who may end it changes at the fire, and hides the end action until the two agree. `setup` comes from both REST reads and never from the replica.
 - **Comparison.** `GET /campaigns/{id}/comparison` reads each other run group's mean per task, once per page load. A Community run group's slot is the task version it selected, so the read joins it to the campaign's tile of the same task at that version or a newer one (`pinned_version_of`, the rule `community_scope` applies for a Library campaign) and compares the newest version each setup's scores on that task were graded on (`TrialOutcome.task_version`; a counted regrade grades the newest version, so a regraded older slot pools with a run of the fix); a slot on a version newer than the tile's is left out. On production (read-only, 2026-11-12, old and new code alternated six times in one process on a 330-task Community campaign with 25 rows) the read took a median 881 ms before and 930 ms after, and of 2,228 task means one changed, a regraded score that now pools with a run of the same version. Each row carries `effective_reasoning_effort` (2026-11-09), the level that run group ran at, and a row's hover text names it so (`· medium`) where it stored `provider_default`; matching still reads `reasoning_effort`. The ladder is `campaignStanding`, a pure function of those rows and the live tiles, so a landed task asks the server nothing. On the largest public pool (2,238 trials) the read took 1,375 ms cold and about 467 ms warm from a laptop, above the 200 ms target; the cost is the shared `eligible_round_trials` read, and it runs once a page.
 
+The comparison's aggregate `means` SELECT uses `plan_cache_mode=force_custom_plan`
+on both dataset and custom-benchmark campaigns (`campaign_comparison.py`). Only that
+SELECT is forced: a savepoint holds the transaction-local setting, and the read
+restores the caller's exact prior mode before fetching `observed_efforts`. A query
+failure rolls the savepoint back and restores the mode without ending the caller's
+transaction. Connections otherwise retain PostgreSQL's default `auto` planning.
+The endpoint retains its shared leaderboard admission slots, one read per principal
+and the existing process limit (`routers/campaigns.py`). This scope change removes
+the global override; it makes no new production latency or CPU claim and does not
+implement the pending comparison join rewrite.
+
 ## Joining
 
 Start A Campaign opens from the Library page, each Library card, the Campaigns tab, the Community page and each Community card the viewer can launch that holds a task. Its Library | Community switch (`BenchmarkSectionSwitch`) changes the list in place and clears the pick; the Community side lists published benchmarks with `can_launch` and at least one task (`opensCampaign`), since a start on an empty benchmark is refused. A start names exactly one of `dataset_id` or `custom_benchmark_id`; both or neither is a 422. A campaign's links and its joins' launches go to whichever benchmark it runs on (`campaignSource`), so a Community campaign's board, tile and join reach `/benchmarks/custom/{id}`.

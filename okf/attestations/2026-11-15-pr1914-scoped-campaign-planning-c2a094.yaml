@@ -1,0 +1,27 @@
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "codex/pr1914-scoped-campaign-planning"
+  at: "2026-11-15T20:01:48Z"
+  kind: reread
+  status: pass
+  method: "Read the local-restarts connector and planning paragraphs and frontmatter against db/cloud_sql.py, db/session.py and services/campaign_comparison.py; inspected PostgreSQL planning regression tests. The provisioning, rehearsal, cutover, verification and rollback sections were not re-read or executed."
+  details: "Removed the global force_custom_plan startup override. The runbook now describes server-default auto, caller-supplied connect_one settings, and a savepoint-local custom planning scope around only the comparison means SELECT for both sources, with exact restoration before observed_efforts or on failure. No new production latency or CPU claim."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/pr1914-scoped-campaign-planning"
+  at: "2026-11-15T20:01:49Z"
+  kind: reread
+  status: pass
+  method: "Read the frontmatter, Reads comparison section and campaign visibility rule against campaign_comparison.py, effective_effort.observed_efforts and routers/campaigns.py comparison admission. The remaining campaign lifecycle and UI sections were not re-verified."
+  details: "Documented the means SELECT custom-planning scope for dataset and custom campaigns, exact prior-mode restoration before effort queries, savepoint recovery on SQL failure and unchanged principal/process admission. Historical comparison timings remain historical; no latency or CPU improvement is asserted."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/pr1914-scoped-campaign-planning"
+  at: "2026-11-15T20:02:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for plan_cache, generic plan, custom plan, prepared, connector and server_settings; read the backend-memory and Access boundary matches. No passage mandates global plan_cache_mode. Remaining architecture was not re-read."
+  details: "The cutover runbook now describes default auto planning and a narrow campaign comparison SELECT override; the control-plane memory and connector boundary descriptions do not change."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "codex/pr1914-scoped-campaign-planning"
+  at: "2026-11-15T20:07:08Z"
+  kind: reread
+  status: pass
+  method: "Read the updated planner paragraph against campaign_comparison.read_campaign_comparison, cloud_sql.py and session.get_engine; verified its SHOW check and direct-means rollback instruction. The rest of the cutover runbook was not re-read."
