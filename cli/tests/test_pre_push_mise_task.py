@@ -18,7 +18,11 @@ import pytest
 from cli.tests.test_repo_tooling import _hook_make_calls_for_change
 
 ROOT = Path(__file__).parents[2]
-UPDATES = "refs/heads/topic 1111 refs/heads/topic 0000\n"
+#: Two refs in one push, as git lists them: one line each.
+UPDATES = (
+    "refs/heads/topic 1111 refs/heads/topic 0000\n"
+    "refs/heads/other 2222 refs/heads/other 0000\n"
+)
 #: A pinned tool no release provides, as a machine that never ran `mise install` has.
 MISSING_TOOL = '[tools]\n"aqua:cli/cli" = "0.0.1-not-a-release"\n'
 
@@ -177,10 +181,10 @@ def test_the_task_hands_the_hook_uvs_python_in_the_pushed_checkout(tmp_path) -> 
     )
 
     assert done.returncode == 0, done.stderr
-    handed, on_path, folder, updates = done.stdout.splitlines()
+    handed, on_path, folder, *updates = done.stdout.splitlines()
     assert (handed, on_path) == ("the uv python", "the shell python")
     assert Path(folder).resolve() == (tmp_path / "pushed").resolve()
-    assert updates + "\n" == UPDATES
+    assert "".join(line + "\n" for line in updates) == UPDATES
     assert _run_task_script(tmp_path, uv, "sh", "-c", "exit 7").returncode == 7
 
 
@@ -209,10 +213,10 @@ def test_mise_runs_the_task_on_the_pinned_python(tmp_path, monkeypatch) -> None:
     )
 
     assert done.returncode == 0, done.stderr
-    python, folder, updates = done.stdout.splitlines()
+    python, folder, *updates = done.stdout.splitlines()
     assert python == (ROOT / ".python-version").read_text().strip()
     assert Path(folder).resolve() == tmp_path.resolve()
-    assert updates + "\n" == UPDATES
+    assert "".join(line + "\n" for line in updates) == UPDATES
 
 
 def test_the_real_task_installs_no_missing_tool(tmp_path, monkeypatch) -> None:
@@ -306,8 +310,8 @@ def test_a_task_that_never_starts_fails_the_test_and_is_stopped(
 def test_mise_forwards_a_stop_signal_to_the_task(tmp_path, monkeypatch, name) -> None:
     """A stop signal sent to the process git started, which is mise, arrives at the
     command the task runs, as the hook's own traps need."""
-    # SIGINT is the next test's: mise 2026.3.9 hands it to its Ctrl-C handler, not this
-    # forwarding thread, and that path lost it at a load average of 290 on 2026-11-15.
+    # SIGINT is the next test's: mise hands it to its Ctrl-C handler, not this
+    # forwarding thread, and on a heavily loaded machine that path can lose it.
     process = _signalled_task(tmp_path, monkeypatch, own_group=False)
     try:
         process.send_signal(getattr(signal, name))
@@ -337,7 +341,7 @@ def test_a_push_from_a_shell_with_an_unusable_python_reaches_the_gate(
     tmp_path, monkeypatch
 ) -> None:
     """The real hook, mise and uv carry a push to the gate though the shell's `python3`
-    cannot run the hook's scripts (Python 3.9, 2026-11-15) and a pinned tool is gone."""
+    cannot run the hook's scripts (Python 3.9) and a pinned tool is gone."""
     real_uv = shutil.which("uv")
     if shutil.which("mise") is None or real_uv is None:
         pytest.skip("mise or uv is not installed")
