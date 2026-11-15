@@ -4007,6 +4007,33 @@ async def test_a_shipped_run_lists_no_file_or_folder_named_after_a_saved_key(
     assert released
 
 
+async def test_a_shipped_runs_root_log_is_left_out_when_its_name_is_a_saved_key(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """TM-03: the stored tree's root `harbor.log`, listed where the job folder has
+    none, passes the same name check as every other row."""
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    task = await _task(session, name="root-log-key", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    _write_run_folder(trial)
+    await record_job_log_redaction_context(
+        session, api_app.state.services.secrets, trial.job_id, ["harbor.log"]
+    )
+    await _ship_run_folder(session, api_app, tmp_path, trial)
+    await session.commit()
+    try:
+        listing = await client.get(
+            f"/trials/{trial.trial_id}/files", headers=as_user(RUNNER)
+        )
+    finally:
+        del api_app.state.lane_output_storage
+
+    assert listing.status_code == 200, listing.text
+    paths = [row["path"] for row in listing.json()["files"]]
+    assert "config.json" in paths and "harbor.log" not in paths
+
+
 async def test_the_run_folder_archive_never_names_a_file_after_a_saved_key(
     client, api_app, session, users, tmp_path
 ) -> None:

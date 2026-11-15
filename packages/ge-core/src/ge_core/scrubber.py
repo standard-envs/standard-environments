@@ -835,12 +835,14 @@ class Scrubber:
         windowed scrub can cut before it; None when no secret spans *cut*."""
         starts = []
         for secret in self._secrets:
-            # The forms `__call__` masks, plus those up to the secret's own length: a
-            # window shorter than a secret still holds the start of it.
-            # Review (PR 1899), shown invalid: an encoded form longer than both is not
-            # held back. A streamed window is 1 MiB or more (`FLUSH_CHARS`), so that
-            # takes a megabyte-long form: 16 nested JSON encodings of a 4 KiB key file.
-            for form in self._known_forms(secret, max(len(text), len(secret))):
+            # The forms `__call__` masks, plus those up to the secret's own length (a
+            # short window holds its start); a deeper form cut short starts like one.
+            # Review (PR 1899), shown invalid: a form longer than the window and the
+            # secret is not held back. A streamed window is 1 MiB or more
+            # (`FLUSH_CHARS`), so that takes a megabyte-long form: 16 nested JSON
+            # encodings of a 4 KiB key file.
+            limit = max(len(secret), _holdable_form_length(secret, text))
+            for form in self._known_forms(secret, limit):
                 start = _split_start(text, cut, form)
                 if start is not None:
                     starts.append(start)
@@ -852,6 +854,9 @@ class Scrubber:
         backwards = text[::-1]
         starts = []
         for secret in self._secrets:
+            # Review (PR 1899), shown invalid: `straddle`'s bound is not used here. A
+            # window that opens on a deep form's last characters holds none of its
+            # backslashes, so the bound leaves that form out and its end is served.
             for form in self._known_forms(secret, max(len(text), len(secret))):
                 start = _split_start(backwards, len(text), form[::-1])
                 if start is not None:

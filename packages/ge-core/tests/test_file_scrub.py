@@ -289,3 +289,30 @@ def test_a_forced_cut_before_an_embedded_json_credential_keeps_the_document_vali
         "auth": "[redacted:credential]",
         "n": 1,
     }
+
+
+def test_a_cut_after_a_json_credential_keeps_the_bracket_that_closes_its_array() -> (
+    None
+):
+    """A registered JSON credential that ends an array is masked as a string wherever
+    the read boundary falls, though the line after it is longer than a window."""
+    from ge_core.scrubber import Scrubber
+
+    credential = json.dumps(
+        {"access_token": "Qx7vR2mT9pLw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM"}
+    )
+    long_line = "y" * 3000
+    for pad in range(150, 260):
+        document = (
+            '{"a": [\n' + '"x",\n' * pad + credential + f'\n], "b": "{long_line}"}}'
+        )
+        served = "".join(
+            scrubbed_text_chunks(
+                [document],
+                read_bytes=256,
+                flush_chars=1024,
+                max_buffer_chars=16384,
+                scrubber=Scrubber([credential]),
+            )
+        )
+        assert json.loads(served)["a"][-1] == "[redacted:credential]", pad

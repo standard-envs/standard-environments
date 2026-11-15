@@ -226,20 +226,34 @@ def test_plain_text_builds_no_encoded_form_it_cannot_hold(monkeypatch) -> None:
 
     assert Scrubber([credential])(text) == text
     assert scrub(text, [credential]) == text
-    assert limits == [4 * len(credential)] * 2
+    assert Scrubber([credential]).straddle(text, len(text)) is None
+    assert limits == [4 * len(credential)] * 3
 
 
-@pytest.mark.parametrize(
-    "secret",
-    [
-        '{"k": "caf\u00e9 \U0001f600 \x01"}',
-        'opaque\\key"with\nlines',
-        "\U0001f600\U0001f601\U0001f602\U0001f603\U0001f604" * 2,
-        "\x01\x02\x03\x04\x05\x06\x07\x0e",
-        '"a"b"c"d"e"',
-        "\\a\\b\\c\\d\\e\\",
-    ],
-)
+#: Keys whose every character is escaped by some JSON encoding.
+ESCAPED_KEYS = [
+    '{"k": "caf\u00e9 \U0001f600 \x01"}',
+    'opaque\\key"with\nlines',
+    "\U0001f600\U0001f601\U0001f602\U0001f603\U0001f604" * 2,
+    "\x01\x02\x03\x04\x05\x06\x07\x0e",
+    '"a"b"c"d"e"',
+    "\\a\\b\\c\\d\\e\\",
+]
+
+
+@pytest.mark.parametrize("secret", ESCAPED_KEYS)
+def test_a_form_the_window_cuts_short_is_held_back_whatever_its_depth(secret) -> None:
+    """A window that ends inside an encoded form is cut before it, though the window's
+    own backslashes rule out that form's full length."""
+    run = Scrubber([secret])
+    for form in scrubber._encoded_secret_forms(secret, max_length=1 << 12):
+        for kept in {1, 2, 3, 5, 8, 13, len(form) // 2, len(form) - 1}:
+            if 0 < kept < len(form):
+                text = "~" * len(form) + form[:kept]
+                assert run.straddle(text, len(text)) == len(form), (form, kept)
+
+
+@pytest.mark.parametrize("secret", ESCAPED_KEYS)
 def test_every_encoded_form_fits_the_length_its_backslashes_allow(secret) -> None:
     """The length a scrub builds forms to drops none a text could hold."""
     forms = scrubber._encoded_secret_forms(secret, max_length=1 << 16)

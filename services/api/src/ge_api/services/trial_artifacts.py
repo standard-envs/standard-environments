@@ -2530,7 +2530,11 @@ def _manifest_run_rows(
         if not all(map(_listable, listed)) or not _unmasked(resolved, path):
             continue
         rows[path] = _manifest_row(entry, path, tree.select)
-    if "harbor.log" not in rows and root_log is not None:
+    if (
+        "harbor.log" not in rows
+        and root_log is not None
+        and _unmasked(resolved, "harbor.log")
+    ):
         rows["harbor.log"] = _manifest_row(root_log, "harbor.log", tree.select)
     return [rows[path] for path in sorted(rows)], cuts
 
