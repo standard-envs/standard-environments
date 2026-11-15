@@ -1,0 +1,467 @@
+"""Updating a fork to its origin's newer version: who may, which versions it reads, and
+what the new version holds."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from uuid import UUID
+
+import sqlalchemy as sa
+from test_fork_origin import ADMIN, FORKER, NEW_BENCHMARK, OWNER, _fork_into_benchmark
+from test_run_groups_api_regrade import _fail, _keep_trial
+
+from ge_api.db.tables import (
+    CustomBenchmarkTask,
+    JobSubmission,
+    RunGroupAttemptSlot,
+    RunGroupTask,
+    Task,
+    Trial,
+    User,
+)
+from ge_api.services.authoring import manifest_entries_at
+from ge_api.services.bundles import ingest_bundle
+from ge_api.testing import SHARED_TASK_BUNDLE_DIR, as_user, write_bundle
+from ge_core.models.review import ReviewState
+from ge_core.ports.identity import Principal, Role
+
+DOCKERFILE = "environment/Dockerfile"
+FIXED_DOCKERFILE = (SHARED_TASK_BUNDLE_DIR / DOCKERFILE).read_text() + "RUN true\n"
+
+
+def _path(fork_id: str) -> str:
+    """The Update route for one fork."""
+    return f"/forks/{fork_id}/update"
+
+
+async def _origin(
+    session, storage, root: Path, files: dict[str, str] | None = None
+) -> Task:
+    """One accepted version of `acme/widget` pushed by OWNER, with *files* written over
+    the corpus bundle."""
+    write_bundle(root, name="acme/widget")
+    for path, content in (files or {}).items():
+        (root / path).write_text(content)
+    task = (
+        await ingest_bundle(
+            session,
+            storage,
+            Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+            root,
+            layered=True,
+        )
+    ).task
+    task.state = ReviewState.ACCEPTED
+    await session.flush()
+    return task
+
+
+async def _edit(client, task_id: str, path: str, content: str) -> dict:
+    """FORKER opens the task's draft and writes *content* at *path*, without saving."""
+    opened = await client.post(f"/tasks/{task_id}/drafts", headers=as_user(FORKER))
+    assert opened.status_code == 200, opened.text
+    draft = opened.json()
+    written = await client.put(
+        f"/drafts/{draft['draft_id']}/files/{path}",
+        json={
+            "content": content,
+            "expected_revision_id": draft["current"]["revision_id"],
+        },
+        headers=as_user(FORKER),
+    )
+    assert written.status_code == 200, written.text
+    return written.json()
+
+
+async def _save(client, draft: dict) -> str:
+    """Save *draft* as the fork's next private version; returns its id."""
+    saved = await client.post(
+        f"/drafts/{draft['draft_id']}/versions",
+        json={"expected_revision_id": draft["current"]["revision_id"]},
+        headers=as_user(FORKER),
+    )
+    assert saved.status_code == 201, saved.text
+    return saved.json()["task_id"]
+
+
+async def _update(client, fork_id: str, user: str = FORKER, **body):
+    """POST an Update of *fork_id* as *user*, to origin v2 unless *body* names one."""
+    return await client.post(
+        _path(fork_id), json={"to_version": 2, **body}, headers=as_user(user)
+    )
+
+
+async def _files(session, storage, task_id: UUID | str) -> dict[str, str]:
+    """Each file of a version, by path, as the digest its manifest stores."""
+    task = await session.get(Task, UUID(str(task_id)))
+    assert task is not None and task.archive_digest is not None
+    return {
+        entry.path: entry.digest
+        for entry in await manifest_entries_at(storage, task.archive_digest)
+        if not entry.directory
+    }
+
+
+async def _line_versions(session, fork_id: str) -> int:
+    """How many versions the fork's line holds, so a refusal can show it wrote none."""
+    fork = await session.get(Task, UUID(fork_id))
+    assert fork is not None
+    return await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(Task)
+        .where(Task.org == fork.org, Task.name == fork.name)
+    )
+
+
+async def _behind(session, client, storage, root: Path) -> tuple[str, str, Task, Task]:
+    """A fork of origin v1, behind an accepted v2 that changes the Dockerfile; returns
+    the fork, its benchmark and both origin versions."""
+    origin = await _origin(session, storage, root / "v1")
+    fork_id, benchmark_id = await _fork_into_benchmark(client, origin)
+    newer = await _origin(session, storage, root / "v2", {DOCKERFILE: FIXED_DOCKERFILE})
+    return fork_id, benchmark_id, origin, newer
+
+
+async def test_only_the_forks_owner_may_update_it(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A benchmark editor may read and privately save the fork, and an admin may read
+    every task, but neither may see its update or apply it."""
+    fork_id, benchmark_id, _, _ = await _behind(
+        session, client, bundle_storage, tmp_path
+    )
+    await session.execute(
+        sa.update(User).where(User.user_id == OWNER).values(email="editor@example.com")
+    )
+    grant = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/shares",
+        headers=as_user(FORKER),
+        json={"email": "editor@example.com", "can_edit": True},
+    )
+    assert grant.status_code == 204, grant.text
+    readable = await client.get(f"/tasks/{fork_id}", headers=as_user(OWNER))
+    assert readable.status_code == 200, readable.text
+    assert readable.json()["fork_origin"]["can_update"] is False
+
+    for user in (OWNER, ADMIN):
+        shown = await client.get(_path(fork_id), headers=as_user(user))
+        refused = await _update(client, fork_id, user)
+        for response in (shown, refused):
+            assert response.status_code == 403, (user, response.text)
+            assert "owner" in response.json()["detail"], response.text
+    assert await _line_versions(session, fork_id) == 1
+
+
+async def test_a_reader_who_cannot_open_the_fork_is_told_it_does_not_exist(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """The fork is private, so another account learns nothing about it."""
+    fork_id, _, _, _ = await _behind(session, client, bundle_storage, tmp_path)
+    shown = await client.get(_path(fork_id), headers=as_user(OWNER))
+    refused = await _update(client, fork_id, OWNER)
+    for response in (shown, refused):
+        assert response.status_code == 404, response.text
+        assert response.json()["detail"] == f"no task {fork_id}"
+    assert await _line_versions(session, fork_id) == 1
+
+
+async def test_update_reads_both_origin_versions_through_the_read_rule(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A newer version the forker cannot open is never merged in, and a fork whose own
+    origin version is out of the forker's reach has no update, as the chip shows."""
+    fork_id, _, origin, newer = await _behind(session, client, bundle_storage, tmp_path)
+    for task in (newer, origin):
+        hidden = await client.patch(
+            f"/tasks/{task.task_id}/visibility",
+            json={"visibility": "private"},
+            headers=as_user(OWNER),
+        )
+        assert hidden.status_code == 200, hidden.text
+        shown = await client.get(_path(fork_id), headers=as_user(FORKER))
+        refused = await _update(client, fork_id)
+        for response in (shown, refused):
+            assert response.status_code == 409, response.text
+        assert await _line_versions(session, fork_id) == 1
+
+
+async def test_a_newer_version_the_owner_may_only_read_is_never_copied(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Copying needs the access forking needs, so a version opened only through a
+    benchmark View grant is named on the chip but neither offered nor applied."""
+    fork_id, _, _, newer = await _behind(session, client, bundle_storage, tmp_path)
+    hidden = await client.patch(
+        f"/tasks/{newer.task_id}/visibility",
+        json={"visibility": "private"},
+        headers=as_user(OWNER),
+    )
+    assert hidden.status_code == 200, hidden.text
+    created = await client.post(
+        "/custom-benchmarks", json=NEW_BENCHMARK, headers=as_user(OWNER)
+    )
+    assert created.status_code == 201, created.text
+    benchmark_id = UUID(created.json()["benchmark_id"])
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=benchmark_id,
+            ordinal=0,
+            task_id=newer.task_id,
+            task_digest=newer.digest,
+        )
+    )
+    await session.execute(
+        sa.update(User).where(User.user_id == FORKER).values(email="forker@example.com")
+    )
+    await session.flush()
+    view = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/shares",
+        headers=as_user(OWNER),
+        json={"email": "forker@example.com", "can_edit": False},
+    )
+    assert view.status_code == 204, view.text
+
+    read = await client.get(f"/tasks/{fork_id}", headers=as_user(FORKER))
+    assert read.json()["fork_origin"] == {
+        "version": 1,
+        "latest_version": 2,
+        "can_update": False,
+    }
+    shown = await client.get(_path(fork_id), headers=as_user(FORKER))
+    refused = await _update(client, fork_id)
+    for response in (shown, refused):
+        assert response.status_code == 409, response.text
+        assert "not run it" in response.json()["detail"], response.text
+    assert await _line_versions(session, fork_id) == 1
+
+
+async def test_a_current_fork_and_a_task_that_is_no_fork_have_no_update(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Update needs an origin with a newer accepted version, and only a fork has one."""
+    origin = await _origin(session, bundle_storage, tmp_path / "v1")
+    fork_id, _ = await _fork_into_benchmark(client, origin)
+    current = await _update(client, fork_id)
+    assert current.status_code == 409, current.text
+    assert "current" in current.json()["detail"], current.text
+
+    not_a_fork = await _update(client, str(origin.task_id), OWNER)
+    assert not_a_fork.status_code == 409, not_a_fork.text
+    assert "fork" in not_a_fork.json()["detail"], not_a_fork.text
+    assert await _line_versions(session, fork_id) == 1
+
+
+async def test_an_update_applies_the_origins_changes_and_keeps_the_forks_own(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """An origin change the fork never made lands, environment/ included; a fork-only
+    edit stays and makes the version a draft; the member moves and the chip clears."""
+    origin = await _origin(session, bundle_storage, tmp_path / "v1")
+    fork_id, benchmark_id = await _fork_into_benchmark(client, origin)
+    edited = await _save(
+        client, await _edit(client, fork_id, "instruction.md", "The fork's own.\n")
+    )
+    newer = await _origin(
+        session,
+        bundle_storage,
+        tmp_path / "v2",
+        {DOCKERFILE: FIXED_DOCKERFILE, "tests/test.sh": "#!/bin/bash\nexit 0\n"},
+    )
+    before = await client.get(f"/tasks/{edited}", headers=as_user(FORKER))
+    assert before.json()["fork_origin"] == {
+        "version": 1,
+        "latest_version": 2,
+        "can_update": True,
+    }
+
+    plan = await client.get(_path(edited), headers=as_user(FORKER))
+    assert plan.status_code == 200, plan.text
+    assert plan.json() == {
+        "from_version": 1,
+        "to_version": 2,
+        "files": [
+            {"path": DOCKERFILE, "source": "origin"},
+            {"path": "instruction.md", "source": "fork"},
+            {"path": "tests/test.sh", "source": "origin"},
+        ],
+    }
+    applied = await _update(client, edited)
+    assert applied.status_code == 201, applied.text
+    body = applied.json()
+    assert body["version"] == 3
+    assert body["state"] == "draft"
+    assert body["fork_origin"] == {
+        "version": 2,
+        "latest_version": None,
+        "can_update": False,
+    }
+
+    files = await _files(session, bundle_storage, body["task_id"])
+    origin_files = await _files(session, bundle_storage, newer.task_id)
+    fork_files = await _files(session, bundle_storage, edited)
+    for path in (DOCKERFILE, "tests/test.sh"):
+        assert files[path] == origin_files[path], path
+    for path in ("instruction.md", "task.toml"):
+        assert files[path] == fork_files[path], path
+    new = await session.get(Task, UUID(body["task_id"]))
+    old = await session.get(Task, UUID(edited))
+    assert new is not None and old is not None
+    await session.refresh(old)
+    assert new.forked_from_digest == newer.digest
+    assert old.superseded_by_task_id == new.task_id
+    members = list(
+        await session.scalars(
+            sa.select(CustomBenchmarkTask.task_id).where(
+                CustomBenchmarkTask.benchmark_id == UUID(benchmark_id)
+            )
+        )
+    )
+    assert members == [new.task_id]
+
+
+async def test_an_update_holding_only_origin_content_takes_the_origins_review_state(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """With no file the owner edited, the new version is the origin's content under the
+    fork's name, so it is accepted as origin v2 is."""
+    fork_id, _, _, newer = await _behind(session, client, bundle_storage, tmp_path)
+    applied = await _update(client, fork_id)
+    assert applied.status_code == 201, applied.text
+    assert applied.json()["state"] == "accepted"
+    files = await _files(session, bundle_storage, applied.json()["task_id"])
+    origin_files = await _files(session, bundle_storage, newer.task_id)
+    fork_files = await _files(session, bundle_storage, fork_id)
+    assert {path: digest for path, digest in files.items() if path != "task.toml"} == {
+        path: digest for path, digest in origin_files.items() if path != "task.toml"
+    }
+    assert files["task.toml"] == fork_files["task.toml"]
+
+
+async def test_a_file_both_changed_takes_the_origins_copy_unless_the_owner_keeps_theirs(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """The origin's copy wins by default and leaves only origin content, so the version
+    is accepted; keeping the fork's copy makes a draft. Only a conflict can be kept."""
+    origin = await _origin(session, bundle_storage, tmp_path / "v1")
+    first, _ = await _fork_into_benchmark(client, origin)
+    second, _ = await _fork_into_benchmark(client, origin, "Second set")
+    first = await _save(client, await _edit(client, first, "instruction.md", "A's.\n"))
+    second = await _save(
+        client, await _edit(client, second, "instruction.md", "B's.\n")
+    )
+    newer = await _origin(
+        session,
+        bundle_storage,
+        tmp_path / "v2",
+        {
+            "instruction.md": "The origin's fix.\n",
+            "tests/test.sh": "#!/bin/bash\nexit 0\n",
+        },
+    )
+    plan = await client.get(_path(first), headers=as_user(FORKER))
+    assert plan.json()["files"] == [
+        {"path": "instruction.md", "source": "conflict"},
+        {"path": "tests/test.sh", "source": "origin"},
+    ]
+    origin_files = await _files(session, bundle_storage, newer.task_id)
+
+    taken = await _update(client, first)
+    assert taken.status_code == 201, taken.text
+    assert taken.json()["state"] == "accepted"
+    taken_files = await _files(session, bundle_storage, taken.json()["task_id"])
+    assert taken_files["instruction.md"] == origin_files["instruction.md"]
+
+    not_a_conflict = await _update(client, second, keep_fork=["tests/test.sh"])
+    assert not_a_conflict.status_code == 422, not_a_conflict.text
+    assert await _line_versions(session, second) == 2
+    kept = await _update(client, second, keep_fork=["instruction.md"])
+    assert kept.status_code == 201, kept.text
+    assert kept.json()["state"] == "draft"
+    kept_files = await _files(session, bundle_storage, kept.json()["task_id"])
+    fork_files = await _files(session, bundle_storage, second)
+    assert kept_files["instruction.md"] == fork_files["instruction.md"]
+    assert kept_files["tests/test.sh"] == origin_files["tests/test.sh"]
+
+
+async def test_an_unsaved_draft_holds_the_update_until_it_is_saved(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """An update would leave unsaved edits on a version that can no longer save, so it
+    is refused until they are saved; a saved draft does not block it."""
+    fork_id, _, _, _ = await _behind(session, client, bundle_storage, tmp_path)
+    draft = await _edit(client, fork_id, "instruction.md", "Not saved yet.\n")
+    held = await _update(client, fork_id)
+    assert held.status_code == 409, held.text
+    assert "save or discard your draft first" in held.json()["detail"], held.text
+    assert await _line_versions(session, fork_id) == 1
+
+    saved = await _save(client, draft)
+    applied = await _update(client, saved)
+    assert applied.status_code == 201, applied.text
+
+
+async def test_an_update_names_the_origin_version_it_was_shown(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A newer origin version accepted after the plan was read changes what the owner
+    chose from, so the old choice is refused rather than applied to it."""
+    fork_id, _, _, _ = await _behind(session, client, bundle_storage, tmp_path)
+    await _origin(
+        session, bundle_storage, tmp_path / "v3", {"instruction.md": "Three.\n"}
+    )
+    stale = await _update(client, fork_id)
+    assert stale.status_code == 409, stale.text
+    assert await _line_versions(session, fork_id) == 1
+
+
+async def test_runs_on_the_old_version_stay_where_they_are(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """The update moves the member; every run row on the old version is left as it was,
+    and the new version holds none."""
+    fork_id, benchmark_id, _, _ = await _behind(
+        session, client, bundle_storage, tmp_path
+    )
+    launched = await client.post(
+        "/run-groups",
+        headers=as_user(FORKER),
+        json={
+            "custom_benchmark_id": benchmark_id,
+            "selection": {"mode": "all"},
+            "idempotency_key": "before-update",
+            "run": {
+                "agents": ["nop"],
+                "n_attempts": 1,
+                "sandbox": {"provider": "docker"},
+            },
+        },
+    )
+    assert launched.status_code == 202, launched.text
+    job = await session.get(
+        JobSubmission, UUID(launched.json()["children"][0]["job_id"])
+    )
+    fork = await session.get(Task, UUID(fork_id))
+    assert job is not None and fork is not None
+    _fail(job, stage="grader", reason="runner_transport")
+    await _keep_trial(session, job, fork, tmp_path / "trial", bundle_storage)
+    await session.flush()
+
+    async def counts(task_id: UUID) -> list[int]:
+        """Run rows on *task_id*: group tasks, attempt slots and trials."""
+        return [
+            await session.scalar(
+                sa.select(sa.func.count()).select_from(table).where(column == task_id)
+            )
+            for table, column in (
+                (RunGroupTask, RunGroupTask.task_id),
+                (RunGroupAttemptSlot, RunGroupAttemptSlot.task_id),
+                (Trial, Trial.task_id),
+            )
+        ]
+
+    before = await counts(fork.task_id)
+    assert all(before), before
+    applied = await _update(client, fork_id)
+    assert applied.status_code == 201, applied.text
+    assert await counts(fork.task_id) == before
+    assert await counts(UUID(applied.json()["task_id"])) == [0, 0, 0]

@@ -476,7 +476,8 @@ The pending list follows WorkOS's `after` cursor, up to ten pages of 100, so old
 
 The custom benchmark routes use the existing principal dependencies. Reads under
 `/custom-benchmarks` take `CurrentUser` and are scoped to the owner (an admin
-excepted); creating, editing, archiving, reordering, `POST /forks` and
+excepted); creating, editing, archiving, reordering, `POST /forks`, both
+`/forks/{id}/update` routes (the `GET` preview included) and
 `POST /drafts/{id}/versions` take `Contributor`. `run-groups-client.ts` sends
 either `dataset_id` or `custom_benchmark_id` through the same bridge origin, and
 `openapi.json` carries the new routes. Identity, session and bridge behavior are unchanged.

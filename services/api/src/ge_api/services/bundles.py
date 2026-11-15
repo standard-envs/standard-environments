@@ -679,6 +679,7 @@ async def index_prepared_bundle(
     forked_from_digest: str | None = None,
     provenance: TaskProvenance | None = None,
     persist_taxonomy: bool = False,
+    extend_line: bool = False,
 ) -> IngestResult:
     """Index one already-stored bundle, one row per version.
 
@@ -698,6 +699,9 @@ async def index_prepared_bundle(
     canonical dataset publication may extend the shared benchmark vocabulary;
     standalone, private, fork, and authoring paths keep their extracted values
     on the task without registering terms or suggestions.
+
+    `extend_line` lands a fork version on the caller's own fork line, which the
+    caller has checked (`fork_updates`), rather than refusing the held identity.
     """
     metadata = prepared.metadata
     digest = prepared.digest
@@ -705,7 +709,7 @@ async def index_prepared_bundle(
 
     await lock_task_identity(session, metadata.org, metadata.name)
 
-    if forked_from_digest is not None:
+    if forked_from_digest is not None and not extend_line:
         occupied = await session.scalar(
             sa.select(Task.task_id)
             .where(Task.org == metadata.org, Task.name == metadata.name)

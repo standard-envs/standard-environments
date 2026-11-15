@@ -65,7 +65,7 @@ A task's identity is `org/name`, and `org` is the group whose members may publis
 
 | Caller | When it asks | Refusal |
 | --- | --- | --- |
-| `index_prepared_bundle` (`POST /bundles` and an upload session's `POST /uploads/{id}/finalize`, the two routes `se push` uses; repository imports, forks, Harbor dataset publish, CLI ingest) | Only when a new version would be minted; identical bytes return the existing row as before | `TaskOrgRefused`, a `TaskIdentityInAuthoring`, so every caller's existing 409 or folder failure applies; `POST /bundles` and the upload finalize show its message |
+| `index_prepared_bundle` (`POST /bundles` and an upload session's `POST /uploads/{id}/finalize`, the two routes `se push` uses; repository imports, forks, fork updates, Harbor dataset publish, CLI ingest) | Only when a new version would be minted; identical bytes return the existing row as before | `TaskOrgRefused`, a `TaskIdentityInAuthoring`, so every caller's existing 409 or folder failure applies; `POST /bundles` and the upload finalize show its message |
 | `create_or_resume_new_draft`, `create_or_resume_fork_draft` | When a new-task or fork draft is created | `AuthoringConflict` (409) |
 | `mint_task_from_revision`, new-task branch | When a new-task, fork or Skill2Env draft is sealed | `IllegalTransition` |
 
@@ -75,7 +75,7 @@ For an existing `org/name`:
 - Nobody else supersedes a canonical version: provenance `benchmark_reference`, which Harbor dataset publish writes, and not a fork, since forks copy their parent's provenance. Canonical publication stays current, even against the name's first author. Provenance is fixed at publication, so demoting the publisher later changes nothing.
 - Otherwise the contributor of the name's first version, or a member of the org, may add a version. Anchoring on the first version means an earlier takeover cannot lock out the original author. A fork is the exception: it skipped membership to land in the org, so only its own author versions it, and org members cannot.
 
-A version added to a fork's line keeps the fork's `forked_from_digest`: `index_prepared_bundle` copies it from the line's previous version, and a saved draft takes its base's, so a push stays a fork for the reward map, the parent's forks list and every other reader of that column.
+A version added to a fork's line keeps the fork's `forked_from_digest`: `index_prepared_bundle` copies it from the line's previous version, and a saved draft takes its base's, so a push stays a fork for the reward map, the parent's forks list and every other reader of that column. The one exception is a fork Update (`services/fork_updates.py`, `okf/datasets/custom-benchmarks.md`), which passes the newer origin version's digest with `extend_line=True`. That flag skips the occupied-name refusal forking applies, so the version lands on the fork's existing line. `org_refusal` still runs, and for an existing name it ignores the `fork` flag, so only the line's first author can add the version.
 
 For a new name:
 

@@ -550,13 +550,16 @@ const runReadinessWireSchema = z.object({
 export const forkOriginWireSchema = z.object({
   version: z.number().int().positive(),
   latest_version: z.number().int().positive().nullable(),
+  can_update: z.boolean(),
 });
 
 /** Maps a task read's `fork_origin`; null when the API sends none. */
 export function forkOriginFromWire(
   wire: z.infer<typeof forkOriginWireSchema> | null | undefined,
 ): ForkOrigin | null {
-  return wire ? { version: wire.version, latestVersion: wire.latest_version } : null;
+  return wire
+    ? { version: wire.version, latestVersion: wire.latest_version, canUpdate: wire.can_update }
+    : null;
 }
 
 /**

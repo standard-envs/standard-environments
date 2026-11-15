@@ -248,7 +248,7 @@ it("carries a fork's origin versions for the task page header", async () => {
           visibility: "private", contributor_id: "dev-contributor", title: "Ledger",
           domain: null, task_format_version: "1.4", profile_version: null, app_slugs: [],
           created_at: "2026-11-14T12:00:00Z", validity_gate: null,
-          author_run_status: "not_applicable", fork_origin: { version: 1, latest_version: 4 },
+          author_run_status: "not_applicable", fork_origin: { version: 1, latest_version: 4, can_update: true },
         },
         validity_gate: null,
         instruction: "Reconcile the ledger.",
@@ -263,7 +263,7 @@ it("carries a fork's origin versions for the task page header", async () => {
 
   const { task } = await loadTaskPreviewWorkspace(TASK_ID);
 
-  expect(task.forkOrigin).toEqual({ version: 1, latestVersion: 4 });
+  expect(task.forkOrigin).toEqual({ version: 1, latestVersion: 4, canUpdate: true });
 });
 
 it("maps every gate rung and the retained quality report the task page shows", async () => {

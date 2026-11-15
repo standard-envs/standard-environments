@@ -1,0 +1,420 @@
+"""Updating a fork to its origin's newer accepted version (#1841): the origin's changes
+land, owner edits stay, and a file both changed takes the origin's copy unless kept."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass, replace
+from pathlib import PurePosixPath
+from typing import Literal
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import (
+    DraftRevision,
+    EnvironmentImage,
+    Task,
+    TaskDraft,
+    TaskEnvironmentImage,
+)
+from ge_api.services.bundles import (
+    BundleError,
+    PreparedBundle,
+    TaskIdentityInAuthoring,
+    harbor_content_digest_from_entries,
+    index_prepared_bundle,
+    lock_task_identity,
+    parse_bundle_off_loop,
+)
+from ge_api.services.controlled_taxonomy import inherit_task_taxonomy
+from ge_api.services.custom_benchmarks import repoint_members
+from ge_api.services.forks import ForkRefused, fork_state, renamed_task_toml
+from ge_api.services.task_access import runnable_to, visible_to
+from ge_api.services.task_images import inherit_image_bindings
+from ge_core.bundle import (
+    CorruptBundleObject,
+    LegacyTarballBundle,
+    bundle_entries,
+    derive_bundle,
+    parse_view,
+    read_bundle_files,
+)
+from ge_core.layer_manifest import LayerEntry, LayerManifestError, digest_bytes
+from ge_core.models.review import ReviewState
+from ge_core.ports.identity import Principal
+from ge_core.ports.storage import ObjectStorage
+from ge_core.storage_stream import TooLarge
+
+logger = logging.getLogger(__name__)
+
+FileSource = Literal["origin", "fork", "conflict"]
+TASK_TOML = "task.toml"
+#: What a stored bundle can fail with while an update reads or rebuilds it.
+_UNBUILDABLE = (
+    BundleError,
+    CorruptBundleObject,
+    ForkRefused,
+    LayerManifestError,
+    LegacyTarballBundle,
+    TooLarge,
+)
+
+
+class ForkUpdateMissing(LookupError):
+    """The fork is absent, or the caller cannot open it."""
+
+
+class ForkUpdateForbidden(PermissionError):
+    """Someone other than the fork's owner asked to update it."""
+
+
+class ForkUpdateRefused(RuntimeError):
+    """No update applies to the fork now, or the one asked for cannot land."""
+
+
+class ForkUpdateInvalid(ValueError):
+    """The request keeps the fork's copy of a file that is no conflict."""
+
+
+@dataclass(frozen=True, slots=True)
+class PathMerge:
+    """A path's entries in the fork and the newer origin version, and who changed it
+    since the fork's origin version: None if neither did or both made the same edit."""
+
+    fork: LayerEntry | None
+    origin: LayerEntry | None
+    source: FileSource | None
+    is_file: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ForkUpdatePlan:
+    """The fork, the origin versions it moves between, and each path's merge."""
+
+    fork: Task
+    base: Task
+    target: Task
+    paths: Mapping[str, PathMerge]
+    #: The newer origin version's task.toml under the fork's name.
+    origin_toml: bytes
+
+    @property
+    def files(self) -> list[tuple[str, FileSource]]:
+        """Each file the update changes, by path, with who changed it."""
+        return [
+            (path, merge.source)
+            for path, merge in sorted(self.paths.items())
+            if merge.is_file and merge.source is not None
+        ]
+
+    @property
+    def conflicts(self) -> set[str]:
+        """Files both sides changed differently, whose fork copy the owner may keep."""
+        return {path for path, source in self.files if source == "conflict"}
+
+
+def merge_paths(
+    base: Mapping[str, LayerEntry],
+    fork: Mapping[str, LayerEntry],
+    origin: Mapping[str, LayerEntry],
+    *,
+    compared_origin: Mapping[str, LayerEntry] | None = None,
+) -> dict[str, PathMerge]:
+    """Three-way merge of path entries against *base*, comparing *compared_origin*
+    (default *origin*) in the origin's place, so a renamed task.toml can match."""
+    compared = origin if compared_origin is None else compared_origin
+    merged: dict[str, PathMerge] = {}
+    for path in sorted(base.keys() | fork.keys() | compared.keys()):
+        was, mine, theirs = base.get(path), fork.get(path), compared.get(path)
+        source: FileSource | None = None
+        if mine != was and theirs != was:
+            source = "conflict" if mine != theirs else None
+        elif mine != was:
+            source = "fork"
+        elif theirs != was:
+            source = "origin"
+        merged[path] = PathMerge(
+            fork=mine,
+            origin=origin.get(path),
+            source=source,
+            is_file=any(e is not None and not e.directory for e in (was, mine, theirs)),
+        )
+    return merged
+
+
+async def _sources(
+    session: AsyncSession, principal: Principal, fork_task_id: UUID, *, lock: bool
+) -> tuple[Task, Task, Task]:
+    """The fork, its origin version and the newer one, read by the task pages' rule;
+    for a write, *lock* locks both identities, then the rows, as fork_for_user does."""
+    fork = await session.scalar(
+        sa.select(Task).where(Task.task_id == fork_task_id, visible_to(principal))
+    )
+    if fork is None:
+        raise ForkUpdateMissing(f"no task {fork_task_id}")
+    if fork.contributor_id != principal.user_id:
+        raise ForkUpdateForbidden("only the fork's owner may update it")
+    if fork.forked_from_digest is None:
+        raise ForkUpdateRefused(
+            f"{fork.qualified_name} is no fork, so it has no origin to update from"
+        )
+    base = await session.scalar(
+        sa.select(Task).where(
+            Task.digest == fork.forked_from_digest, visible_to(principal)
+        )
+    )
+    if base is None:
+        raise ForkUpdateRefused(
+            "this fork's origin version is not one you can open, so it has no update"
+        )
+    if lock:
+        for org, name in sorted({(fork.org, fork.name), (base.org, base.name)}):
+            await lock_task_identity(session, org, name)
+        fork = await session.scalar(
+            sa.select(Task)
+            .where(Task.task_id == fork_task_id)
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
+        )
+        if fork is None:
+            raise ForkUpdateMissing(f"no task {fork_task_id}")
+    if fork.superseded_by_task_id is not None:
+        raise ForkUpdateRefused("a newer version of this fork exists; update that one")
+    newest = (
+        sa.select(Task)
+        .where(
+            Task.org == base.org,
+            Task.name == base.name,
+            Task.version > base.version,
+            Task.state == ReviewState.ACCEPTED,
+            visible_to(principal),
+        )
+        .order_by(Task.version.desc())
+        .limit(1)
+    )
+    target = await session.scalar(
+        newest.with_for_update(key_share=True) if lock else newest
+    )
+    if target is None:
+        raise ForkUpdateRefused(
+            f"{fork.qualified_name} is current with its origin; nothing to update"
+        )
+    # Copying the newer version into an owned copy needs the access forking it needs.
+    if not await session.scalar(
+        sa.select(
+            sa.exists().where(Task.task_id == target.task_id, runnable_to(principal))
+        )
+    ):
+        raise ForkUpdateRefused(
+            f"you may read version {target.version} of the origin but not run it, so "
+            "it cannot be copied into your fork"
+        )
+    return fork, base, target
+
+
+async def _merge(
+    storage: ObjectStorage, fork: Task, base: Task, target: Task
+) -> ForkUpdatePlan:
+    """Read the three versions' manifests and merge them, comparing each task.toml under
+    the fork's name so the fork's own rename is not counted as an edit."""
+    stored: dict[UUID, str] = {}
+    for task in (fork, base, target):
+        if task.archive_digest is None:
+            raise ForkUpdateRefused(f"task {task.task_id} has no stored files")
+        stored[task.task_id] = task.archive_digest
+    try:
+        entries = {
+            task_id: {entry.path: entry for entry in await bundle_entries(storage, at)}
+            for task_id, at in stored.items()
+        }
+        named = {}
+        for task in (base, target):
+            files = await read_bundle_files(storage, stored[task.task_id], [TASK_TOML])
+            named[task.task_id] = renamed_task_toml(
+                files[TASK_TOML], fork.qualified_name
+            )
+    except (*_UNBUILDABLE, KeyError) as exc:
+        raise ForkUpdateRefused(f"the update cannot read its files: {exc}") from exc
+
+    def renamed(task: Task) -> dict[str, LayerEntry]:
+        """*task*'s entries with its task.toml as it reads under the fork's name."""
+        held = dict(entries[task.task_id])
+        toml = named[task.task_id]
+        held[TASK_TOML] = replace(
+            held[TASK_TOML], digest=digest_bytes(toml), size=len(toml)
+        )
+        return held
+
+    return ForkUpdatePlan(
+        fork=fork,
+        base=base,
+        target=target,
+        paths=merge_paths(
+            renamed(base),
+            entries[fork.task_id],
+            entries[target.task_id],
+            compared_origin=renamed(target),
+        ),
+        origin_toml=named[target.task_id],
+    )
+
+
+async def plan_update(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    fork_task_id: UUID,
+) -> ForkUpdatePlan:
+    """What updating the fork to its origin's newest accepted version would change."""
+    return await _merge(
+        storage, *await _sources(session, principal, fork_task_id, lock=False)
+    )
+
+
+async def _require_saved_draft(session: AsyncSession, fork: Task) -> None:
+    """Refuse while the fork's draft holds edits no version has, since a draft of a
+    superseded version never saves. Provisional (#1841) until the principal confirms."""
+    draft = await session.scalar(
+        sa.select(TaskDraft)
+        .where(TaskDraft.base_task_id == fork.task_id)
+        .with_for_update()
+    )
+    if draft is None:
+        return
+    revision = await session.get(DraftRevision, draft.current_revision_id)
+    if revision is None or revision.harbor_digest != fork.digest:
+        raise ForkUpdateRefused(
+            "your draft of this fork has unsaved edits: "
+            "save or discard your draft first"
+        )
+
+
+async def _prepare(
+    storage: ObjectStorage, plan: ForkUpdatePlan, keep: Collection[str]
+) -> tuple[PreparedBundle, bool]:
+    """Store the merged manifest, renaming the origin's task.toml when it is taken; the
+    flag is True when any file is the owner's own rather than the origin's."""
+    chosen: dict[str, LayerEntry] = {}
+    owned = rename = False
+    for path, merge in plan.paths.items():
+        mine = merge.source in (None, "fork") or path in keep
+        owned = owned or (merge.is_file and mine and merge.source is not None)
+        rename = rename or (path == TASK_TOML and not mine)
+        entry = merge.fork if mine else merge.origin
+        if entry is not None:
+            chosen[path] = entry
+    for path in list(chosen):
+        for parent in list(PurePosixPath(path).parents)[:-1]:
+            chosen.setdefault(
+                parent.as_posix(), LayerEntry(parent.as_posix(), directory=True)
+            )
+    try:
+        stored, _ = await derive_bundle(
+            storage, chosen.values(), {TASK_TOML: plan.origin_toml} if rename else {}
+        )
+        async with parse_view(storage, stored.digest) as opened:
+            metadata = await parse_bundle_off_loop(
+                opened.root, allow_unresolved_review_defaults=True
+            )
+            digest = harbor_content_digest_from_entries(opened.root, opened.entries)
+    except _UNBUILDABLE as exc:
+        raise ForkUpdateRefused(f"the updated files do not form a task: {exc}") from exc
+    if (metadata.org, metadata.name) != (plan.fork.org, plan.fork.name):
+        raise ForkUpdateRefused(
+            f"the updated task.toml names {metadata.qualified_name}, not "
+            f"{plan.fork.qualified_name}"
+        )
+    return PreparedBundle(metadata=metadata, digest=digest, stored=stored), owned
+
+
+async def _bind_images(
+    session: AsyncSession, fork: Task, target: Task, new: Task
+) -> None:
+    """Bind each image the new version names from one source: the newer origin version
+    where it binds that reference, the fork's old version otherwise."""
+    references = new.runtime_image_references or []
+    await inherit_image_bindings(
+        session, target.task_id, new.task_id, references=references
+    )
+    origin_bound = set(
+        await session.scalars(
+            sa.select(EnvironmentImage.reference)
+            .join(
+                TaskEnvironmentImage,
+                TaskEnvironmentImage.image_id == EnvironmentImage.image_id,
+            )
+            .where(TaskEnvironmentImage.task_id == target.task_id)
+        )
+    )
+    await inherit_image_bindings(
+        session,
+        fork.task_id,
+        new.task_id,
+        references=[ref for ref in references if ref not in origin_bound],
+    )
+
+
+async def apply_update(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    fork_task_id: UUID,
+    *,
+    to_version: int,
+    keep_fork: Collection[str] = (),
+) -> Task:
+    """Save the update as the fork line's next version, forked from the newer origin
+    version, with no draft step; *to_version*, as previewed, must still be newest."""
+    fork, base, target = await _sources(session, principal, fork_task_id, lock=True)
+    if target.version != to_version:
+        raise ForkUpdateRefused(
+            f"the origin's newest accepted version is now {target.version}, not "
+            f"{to_version}; review the update again"
+        )
+    plan = await _merge(storage, fork, base, target)
+    if stray := sorted(set(keep_fork) - plan.conflicts):
+        raise ForkUpdateInvalid(
+            "only a file both sides changed can keep your copy: " + ", ".join(stray)
+        )
+    await _require_saved_draft(session, fork)
+    prepared, owned = await _prepare(storage, plan, set(keep_fork))
+    held = await session.scalar(
+        sa.select(Task.version).where(Task.digest == prepared.digest)
+    )
+    if held is not None:
+        raise ForkUpdateRefused(
+            f"version {held} of this fork already holds every file this update writes"
+        )
+    try:
+        result = await index_prepared_bundle(
+            session,
+            principal,
+            prepared,
+            forked_from_digest=target.digest,
+            provenance=fork.provenance,
+            extend_line=True,
+        )
+    except TaskIdentityInAuthoring as exc:
+        raise ForkUpdateRefused(str(exc)) from exc
+    new = result.task
+    # The privatising trigger ran inside the database; read back what it stored.
+    await session.refresh(new)
+    # Only a version of all-origin files takes the origin version's state; an owner's
+    # edit makes a draft, as a private save does, so no unreviewed edit lands accepted.
+    new.state = ReviewState.DRAFT if owned else await fork_state(session, new, target)
+    await _bind_images(session, fork, target, new)
+    await inherit_task_taxonomy(session, fork.task_id, new)
+    await repoint_members(session, principal, fork, new)
+    await session.flush()
+    logger.info(
+        "updated fork %s v%d to origin v%d as v%d (%s)",
+        new.qualified_name,
+        fork.version,
+        target.version,
+        new.version,
+        new.state,
+    )
+    return new

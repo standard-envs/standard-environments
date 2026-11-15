@@ -243,6 +243,8 @@ class ForkOriginRead(BaseModel):
     version: int
     #: Null when the reader can open no newer accepted version, so the fork is current.
     latest_version: int | None = None
+    #: The reader owns the fork's newest version and may run the newer origin version.
+    can_update: bool = False
 
 
 class TaskRead(ORMModel):
@@ -2715,6 +2717,31 @@ class ForkResult(BaseModel):
 
     forks: list[TaskRead]
     benchmark: CustomBenchmarkRead | None
+
+
+class ForkUpdateFileRead(BaseModel):
+    """One file the update changes: the origin's change, the owner's own edit kept, or
+    a conflict, where both changed it and the origin's copy wins unless kept."""
+
+    path: str
+    source: Literal["origin", "fork", "conflict"]
+
+
+class ForkUpdatePlanRead(BaseModel):
+    """What updating a fork from its origin version to the newer accepted one does."""
+
+    from_version: int
+    to_version: int
+    files: list[ForkUpdateFileRead]
+
+
+class ForkUpdateRequest(BaseModel):
+    """The origin version the owner was shown, and conflicts whose fork copy stays."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    to_version: int = Field(ge=1)
+    keep_fork: list[str] = Field(default_factory=list)
 
 
 class ForkRunReturnRead(ORMModel):

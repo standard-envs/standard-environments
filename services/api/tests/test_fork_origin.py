@@ -100,7 +100,7 @@ async def test_a_fork_behind_its_origin_names_both_versions_wherever_it_is_read(
         session, bundle_storage, tmp_path / "v3", text="third", state=ReviewState.DRAFT
     )
 
-    expected = {"version": 1, "latest_version": 2}
+    expected = {"version": 1, "latest_version": 2, "can_update": True}
     assert await _origin_everywhere(client, fork_id, benchmark_id) == [expected] * 4
 
 
@@ -119,7 +119,7 @@ async def test_a_fork_of_the_newest_accepted_version_is_current(
         state=ReviewState.IN_REVIEW,
     )
 
-    expected = {"version": 1, "latest_version": None}
+    expected = {"version": 1, "latest_version": None, "can_update": False}
     assert await _origin_everywhere(client, fork_id, benchmark_id) == [expected] * 4
     assert (await _read(client, f"/tasks/{origin.task_id}"))["fork_origin"] is None
 
@@ -139,10 +139,14 @@ async def test_an_origin_version_the_reader_cannot_read_is_never_named(
     )
     assert hidden.status_code == 200, hidden.text
 
-    current = {"version": 1, "latest_version": None}
+    current = {"version": 1, "latest_version": None, "can_update": False}
     assert await _origin_everywhere(client, fork_id, benchmark_id) == [current] * 4
     admin_view = await _read(client, f"/tasks/{fork_id}", user=ADMIN)
-    assert admin_view["fork_origin"] == {"version": 1, "latest_version": 2}
+    assert admin_view["fork_origin"] == {
+        "version": 1,
+        "latest_version": 2,
+        "can_update": False,
+    }
 
     hidden = await client.patch(
         f"/tasks/{origin.task_id}/visibility",
@@ -183,5 +187,5 @@ async def test_a_page_of_forks_asks_for_their_origins_once_and_others_never(
         sa.event.remove(engine, "before_cursor_execute", record)
     assert len([text for text in statements if "fork_origin" in text]) == 1
     assert [read.fork_origin and read.fork_origin.model_dump() for read in reads] == [
-        {"version": 1, "latest_version": None}
+        {"version": 1, "latest_version": None, "can_update": False}
     ] * 2

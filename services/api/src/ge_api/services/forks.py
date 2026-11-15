@@ -148,7 +148,16 @@ def rewrite_task_name(task_toml: TaskPath, qualified_name: str) -> None:
     lands does not read as the name we asked for, this raises instead of
     returning a fork that is quietly a second copy of its parent's identity.
     """
-    original = task_toml.read_bytes()
+    task_toml.write_bytes(
+        renamed_task_toml(task_toml.read_bytes(), qualified_name, label=str(task_toml))
+    )
+
+
+def renamed_task_toml(
+    original: bytes, qualified_name: str, *, label: str = "task.toml"
+) -> bytes:
+    """*original* with `[task] name` set to *qualified_name* and nothing else changed;
+    refused unless the result parses to that name (`rewrite_task_name` says why)."""
     section: str | None = None
     out: list[bytes] = []
     replaced = False
@@ -168,23 +177,22 @@ def rewrite_task_name(task_toml: TaskPath, qualified_name: str) -> None:
         out.append(line.encode("utf-8"))
 
     if not replaced:
-        raise ForkRefused(f"{task_toml} has no [task] name to rewrite")
-    task_toml.write_bytes(b"".join(out))
+        raise ForkRefused(f"{label} has no [task] name to rewrite")
+    renamed = b"".join(out)
 
     try:
-        parsed = tomllib.loads(task_toml.read_text(encoding="utf-8"))
+        parsed = tomllib.loads(renamed.decode("utf-8"))
     except tomllib.TOMLDecodeError as exc:
-        task_toml.write_bytes(original)
         raise ForkRefused(
             f"rewriting [task] name produced invalid TOML: {exc}"
         ) from exc
     landed = parsed.get("task") or {}
     if landed.get("name") != qualified_name:
-        task_toml.write_bytes(original)
         raise ForkRefused(
             f"[task] name reads {landed.get('name')!r} after the rewrite, not "
             f"{qualified_name!r}; refusing to fork a task.toml this cannot edit"
         )
+    return renamed
 
 
 def fork_identity(
@@ -319,6 +327,17 @@ async def fork_task(
         result.digest,
     )
     return result
+
+
+async def fork_state(session: AsyncSession, fork: Task, parent: Task) -> ReviewState:
+    """Accepted from an accepted parent, as accepted state opens source builds, unless
+    a generated origin needs its own approval; a draft otherwise, having no gate row."""
+    origin = await session.get(Skill2EnvTaskOrigin, fork.task_id)
+    return (
+        ReviewState.ACCEPTED
+        if parent.state is ReviewState.ACCEPTED and origin is None
+        else ReviewState.DRAFT
+    )
 
 
 class ForkSourceMissing(LookupError):
@@ -493,14 +512,7 @@ async def fork_for_user(
                 refused = ForkRefused(f"cannot fork task {parent.task_id}: {exc}")
                 refused.task_id = parent.task_id
                 raise refused from exc
-            origin = await session.get(Skill2EnvTaskOrigin, fork.task_id)
-            # Accepted state opens source builds; generated forks need their own
-            # security approval, and mid-review forks have no gate row behind them.
-            fork.state = (
-                ReviewState.ACCEPTED
-                if parent.state is ReviewState.ACCEPTED and origin is None
-                else ReviewState.DRAFT
-            )
+            fork.state = await fork_state(session, fork, parent)
             made[task_id] = fork
         forks = [made[task_id] for task_id in task_ids]
         await session.flush()

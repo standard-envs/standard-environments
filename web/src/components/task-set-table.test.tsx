@@ -105,8 +105,8 @@ describe("TaskSetTable", () => {
     render(
       <TaskSetTable
         rows={[
-          { task: { ...task(1), forkOrigin: { version: 1, latestVersion: 3 } } },
-          { task: { ...task(2), forkOrigin: { version: 2, latestVersion: null } } },
+          { task: { ...task(1), forkOrigin: { version: 1, latestVersion: 3, canUpdate: false } } },
+          { task: { ...task(2), forkOrigin: { version: 2, latestVersion: null, canUpdate: false } } },
           { task: task(3) },
         ]}
         columns={[]}
@@ -118,6 +118,24 @@ describe("TaskSetTable", () => {
     for (const row of [currentRow, otherRow]) {
       expect(within(row).queryByText(/behind origin/)).toBeNull();
     }
+    expect(screen.queryByRole("button", { name: /Update to/ })).toBeNull();
+  });
+
+  it("offers Update beside the chip, outside the row link, only where the server allows it", () => {
+    render(
+      <TaskSetTable
+        rows={[
+          { task: { ...task(1), forkOrigin: { version: 1, latestVersion: 3, canUpdate: true } } },
+          { task: { ...task(2), forkOrigin: { version: 1, latestVersion: 3, canUpdate: false } } },
+        ]}
+        columns={[]}
+        actions={() => null}
+      />,
+    );
+    const [, ownRow, sharedRow] = screen.getAllByRole("row");
+    const update = within(ownRow).getByRole("button", { name: "Update to v3" });
+    expect(update.closest("a")).toBeNull();
+    expect(within(sharedRow).queryByRole("button", { name: /Update to/ })).toBeNull();
   });
 
   it("reads a personal org as the person, keeps the raw org/name on hover, and leaves other orgs as written", () => {

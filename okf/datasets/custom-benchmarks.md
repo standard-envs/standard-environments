@@ -60,6 +60,8 @@ sources:
   - "services/api/src/ge_api/services/fork_run_returns.py"
   - "services/api/src/ge_api/services/task_reads.py"
   - "web/src/components/fork-origin-chip.tsx"
+  - "services/api/src/ge_api/services/fork_updates.py"
+  - "web/src/components/fork-update.tsx"
   - "services/api/src/ge_api/db/tables/task_run_returns.py"
   - "services/api/migrations/versions/20261108_task_run_returns.py"
   - "services/api/src/ge_api/services/private_versions.py"
@@ -958,7 +960,8 @@ in many. The public benchmark page has no such column, since its rows are the or
 
 A fork's task read also says when its origin has a newer accepted version (#1841, first slice,
 2026-11-14). `task_reads` and `GET /tasks/{id}` attach `fork_origin`: `version` is the origin
-version the fork's `forked_from_digest` names (every version of a fork line keeps that digest), and
+version the fork's `forked_from_digest` names (a private save copies its base version's digest; an
+Update, below, writes the newer origin version's, which is how the chip clears), and
 `latest_version` is the highest `accepted` version above it on the origin's line (same `org` and
 `name`), or null when there is none. A version in review, a private save (it lands as `draft`) and
 a rejected one do not count. Both versions are read through `visible_to` for the caller, the rule
@@ -976,8 +979,39 @@ its next read, with no event or poll for it. `ForkOriginChip` (`components/fork-
 nothing for a current fork. No other surface shows the chip. Run tables, the fork dialog, the run
 launcher's task list and the Task QA task list show runs or tasks to pick, not a fork's own status.
 A draft card and the draft workbench show a draft, which is not a task read. The public benchmark
-page has no Update action for a visitor. The Update action, Update all and the off/notify/auto
-setting are later slices of #1841.
+page has no Update action for a visitor. `fork_origin.can_update` is true only for the fork's owner
+(`contributor_id`), on a version nobody has superseded, when the newest accepted version is also
+`runnable_to` the reader; the same query takes `max(version)` under both rules. Update all and the
+off/notify/auto setting are later slices of #1841.
+
+A fork's owner can update it to the origin's newer version (#1841, second slice,
+2026-11-15). `GET /forks/{id}/update` previews and
+`POST /forks/{id}/update` (body `to_version`, `keep_fork`) saves; both live in
+`services/fork_updates.py` and refuse anyone but the owner with 403 (an admin included) and a reader
+who cannot open the fork with 404. The newer version must be `runnable_to` the owner, the rule
+`fork_for_user` applies, since Update copies it into an owned runnable copy; a View-only benchmark
+grant is refused with 409. The preview is a three-way compare of manifest entries (base = the origin
+version the fork names, fork, target = newest accepted visible version): a path only the origin
+changed is `origin`, one only the fork changed is `fork`, and one both changed differently is
+`conflict`. `task.toml` is compared after renaming the origin's copies to the fork's name. A conflict
+takes the origin's copy unless `keep_fork` names it; a `keep_fork` path that is no conflict is 422.
+There is no text merge. The save locks both identities (sorted), then the fork and target rows, then
+the draft, and writes the fork line's next version directly, with no draft step:
+`index_prepared_bundle(..., forked_from_digest=target.digest, extend_line=True)`. `extend_line` lets a
+row with a lineage digest take an identity that already has versions, which forking refuses. State
+is `draft` when the new version holds any file the owner edited (a `fork` path or a kept conflict);
+otherwise `fork_state` gives what a fresh fork of the target would get (`accepted` from an accepted
+target unless the trigger copied a Skill2Env origin). Image bindings come from the target where it
+binds a reference and from the old version otherwise; labels, through `inherit_task_taxonomy`, and
+benchmark memberships, through `repoint_members`, move to the new version; runs stay on the old one.
+Refusals (409): a draft of the fork whose current revision differs from the fork's digest has
+unsaved edits ("save or discard your draft first"; provisional, pending the principal's answer); the
+target moved past `to_version` since the preview; a version of the fork already holds the merged
+digest (so the chip stays when the fork already made every change the origin made); the fork is
+superseded; the fork is current or not a fork. `test_fork_update.py` covers each rule. The Update
+button (`components/fork-update.tsx`) sits beside the chip in the task page header and in every
+`TaskSetTable` row, outside the row link. It fetches the preview once when its dialog opens and
+opens the new version's task page after the save.
 
 - **Benchmark tasks**: the rows come from the shared `TaskSetTable` (see
   `okf/architectures/ui-lab-consoles.md`); every row has Fork, and "Fork selected (n)" sits with the

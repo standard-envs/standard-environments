@@ -1,6 +1,7 @@
 import { benchmarkFetch } from "@/lib/benchmark-cache/client";
 import { z } from "zod";
 
+import type { ForkUpdatePlan } from "@/contracts";
 import { API_BASE_URL } from "@/lib/api-base";
 
 import { requestErrorDetail, taskReadWireSchema } from "./client";
@@ -544,6 +545,43 @@ export async function forkTasks(
     forks: wire.forks.map(corpusTaskFromWire),
     benchmark: wire.benchmark ? benchmarkFromWire(wire.benchmark) : null,
   };
+}
+
+const forkUpdatePlanWireSchema = z.object({
+  from_version: z.number().int().positive(),
+  to_version: z.number().int().positive(),
+  files: z.array(
+    z.object({ path: z.string(), source: z.enum(["origin", "fork", "conflict"]) }),
+  ),
+});
+
+/** What updating the fork to its origin's newer accepted version would change. */
+export async function fetchForkUpdatePlan(
+  forkTaskId: string,
+  signal?: AbortSignal,
+): Promise<ForkUpdatePlan> {
+  const wire = forkUpdatePlanWireSchema.parse(
+    await fetchCustomBenchmarkJson(`/forks/${encodeURIComponent(forkTaskId)}/update`, {
+      signal,
+    }),
+  );
+  return { fromVersion: wire.from_version, toVersion: wire.to_version, files: wire.files };
+}
+
+/** Saves the fork's next version from origin `toVersion`, keeping the named conflicts'
+ *  fork copies; returns the new version's id and number. */
+export async function updateFork(
+  forkTaskId: string,
+  toVersion: number,
+  keepFork: readonly string[],
+): Promise<{ readonly id: string; readonly version: number }> {
+  const wire = z.object({ task_id: z.string(), version: z.number().int() }).parse(
+    await fetchCustomBenchmarkJson(`/forks/${encodeURIComponent(forkTaskId)}/update`, {
+      method: "POST",
+      body: JSON.stringify({ to_version: toVersion, keep_fork: keepFork }),
+    }),
+  );
+  return { id: wire.task_id, version: wire.version };
 }
 
 export interface ForkProgress {

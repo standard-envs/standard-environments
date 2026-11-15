@@ -1,0 +1,195 @@
+"use client";
+
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
+import type { ForkOrigin, ForkUpdatePlan, ForkUpdateSource } from "@/contracts";
+import { fetchForkUpdatePlan, updateFork } from "@/data/custom-benchmarks-client";
+import { queryKeys } from "@/data/hooks";
+import { useIdentity } from "@/lib/identity";
+import { trapTab, useRestoreFocus } from "@/lib/modal-focus";
+import { taskPageHref } from "@/lib/task-links";
+import { useMountedRef } from "@/lib/use-mounted";
+
+const SOURCE_LABEL: Record<ForkUpdateSource, string> = {
+  origin: "origin's change",
+  fork: "your edit, kept",
+  conflict: "both changed",
+};
+
+/** "Update to vM" beside the behind-origin chip, for the owner of a fork the server
+ *  says may update; nothing otherwise. */
+export function ForkUpdateButton({
+  taskId,
+  origin,
+}: {
+  taskId: string;
+  origin: ForkOrigin | null | undefined;
+}) {
+  const { capabilities } = useIdentity();
+  const [open, setOpen] = useState(false);
+  if (!origin?.canUpdate || origin.latestVersion === null) return null;
+  return (
+    <>
+      <Button
+        size="sm"
+        disabled={!capabilities.canWrite}
+        title={
+          capabilities.canWrite
+            ? `Bring origin v${origin.latestVersion}'s changes into this fork`
+            : "Read-only identity"
+        }
+        onClick={() => setOpen(true)}
+      >
+        Update to v{origin.latestVersion}
+      </Button>
+      {open ? <ForkUpdateDialog taskId={taskId} onClose={() => setOpen(false)} /> : null}
+    </>
+  );
+}
+
+type PlanState =
+  | { readonly kind: "loading" }
+  | { readonly kind: "failed"; readonly message: string }
+  | { readonly kind: "ready"; readonly plan: ForkUpdatePlan };
+
+/** Shows the files an update changes, lets the owner keep their copy of each conflict,
+ *  and on Update opens the fork's new version. */
+function ForkUpdateDialog({ taskId, onClose }: { taskId: string; onClose: () => void }) {
+  const { identity } = useIdentity();
+  const queryClient = useQueryClient();
+  const router = useRouter();
+  const mounted = useMountedRef();
+  const dialogRef = useRef<HTMLElement>(null);
+  const [state, setState] = useState<PlanState>({ kind: "loading" });
+  const [keep, setKeep] = useState<ReadonlySet<string>>(new Set());
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchForkUpdatePlan(taskId, controller.signal)
+      .then((plan) => setState({ kind: "ready", plan }))
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        setState({
+          kind: "failed",
+          message: error instanceof Error ? error.message : "Could not load the update",
+        });
+      });
+    return () => controller.abort();
+  }, [taskId]);
+
+  // Declared before the focus effect, so it records the opener, not the dialog.
+  useRestoreFocus();
+  useEffect(() => {
+    dialogRef.current?.focus();
+  }, []);
+
+  const apply = useMutation({
+    /** Saves the update from the previewed origin version with the kept conflicts. */
+    mutationFn: (plan: ForkUpdatePlan) => updateFork(taskId, plan.toVersion, [...keep]),
+    onSuccess: (updated) => {
+      // Refresh what a saved version refreshes, since this version is now superseded.
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.previewWorkspace(taskId, identity.userId),
+      });
+      void queryClient.invalidateQueries({ queryKey: ["tasks", identity.userId] });
+      void queryClient.invalidateQueries({ queryKey: ["custom-benchmarks", identity.userId] });
+      if (mounted.current) router.push(taskPageHref(updated.id));
+    },
+  });
+
+  const plan = state.kind === "ready" ? state.plan : null;
+  const keepsEdits =
+    plan?.files.some((file) => file.source === "fork" || keep.has(file.path)) ?? false;
+
+  return (
+    <div
+      role="dialog"
+      aria-label="Update fork"
+      aria-modal="true"
+      className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-6"
+      onKeyDown={(event) => {
+        trapTab(event, dialogRef.current);
+        if (event.key === "Escape") {
+          event.stopPropagation();
+          onClose();
+        }
+      }}
+    >
+      <section
+        ref={dialogRef}
+        tabIndex={-1}
+        className="max-h-[85vh] w-full max-w-xl overflow-auto border border-border bg-panel p-5 shadow-xl outline-none"
+      >
+        <div className="mb-3 flex items-center gap-3">
+          <h2 className="text-[15px] font-semibold">
+            {plan ? `Update from origin v${plan.fromVersion} to v${plan.toVersion}` : "Update fork"}
+          </h2>
+          <div className="flex-1" />
+          <Button onClick={onClose}>Close</Button>
+        </div>
+
+        {state.kind === "loading" ? (
+          <p className="font-mono text-[11.5px] text-faint">loading the update…</p>
+        ) : null}
+        {state.kind === "failed" ? (
+          <p role="alert" className="font-mono text-[11.5px] text-err">
+            {state.message}
+          </p>
+        ) : null}
+        {plan ? (
+          <div className="grid gap-3">
+            <ul className="grid gap-1.5">
+              {plan.files.map((file) => (
+                <li key={file.path} className="flex flex-wrap items-center gap-2 text-[12.5px]">
+                  <span className="font-mono">{file.path}</span>
+                  <Chip tone={file.source === "conflict" ? "warn" : undefined}>
+                    {SOURCE_LABEL[file.source]}
+                  </Chip>
+                  {file.source === "conflict" ? (
+                    <label className="flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={keep.has(file.path)}
+                        disabled={apply.isPending}
+                        onChange={(event) => {
+                          const next = new Set(keep);
+                          if (event.target.checked) next.add(file.path);
+                          else next.delete(file.path);
+                          setKeep(next);
+                        }}
+                      />
+                      Keep my copy
+                    </label>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+            {keepsEdits ? (
+              <p role="status" className="font-mono text-[11.5px] text-muted">
+                Your edits make the new version a draft, as a private save is.
+              </p>
+            ) : null}
+            {apply.error ? (
+              <p role="alert" className="font-mono text-[11.5px] text-err">
+                Update failed: {apply.error.message}
+              </p>
+            ) : null}
+            <div>
+              <Button
+                variant="primary"
+                disabled={apply.isPending}
+                onClick={() => void apply.mutateAsync(plan).catch(() => undefined)}
+              >
+                {apply.isPending ? "Updating…" : `Update to v${plan.toVersion}`}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+      </section>
+    </div>
+  );
+}

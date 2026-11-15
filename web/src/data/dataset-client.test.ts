@@ -976,8 +976,8 @@ describe("fetchCorpusTaskPage", () => {
       vi.fn().mockResolvedValue(
         json(
           taskPageWire(3, [
-            taskWire({ fork_origin: { version: 1, latest_version: 3 } }),
-            taskWire({ fork_origin: { version: 2, latest_version: null } }),
+            taskWire({ fork_origin: { version: 1, latest_version: 3, can_update: true } }),
+            taskWire({ fork_origin: { version: 2, latest_version: null, can_update: false } }),
             taskWire(),
           ]),
         ),
@@ -987,8 +987,8 @@ describe("fetchCorpusTaskPage", () => {
     const page = await fetchCorpusTaskPage({ offset: 0, limit: 50 });
 
     expect(page.items.map((task) => task.forkOrigin)).toEqual([
-      { version: 1, latestVersion: 3 },
-      { version: 2, latestVersion: null },
+      { version: 1, latestVersion: 3, canUpdate: true },
+      { version: 2, latestVersion: null, canUpdate: false },
       null,
     ]);
   });

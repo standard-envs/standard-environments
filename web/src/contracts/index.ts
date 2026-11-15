@@ -886,6 +886,18 @@ export interface Task {
 export interface ForkOrigin {
   readonly version: number;
   readonly latestVersion: number | null;
+  /** The reader owns this fork's newest version and may run `latestVersion`, so may update. */
+  readonly canUpdate: boolean;
+}
+
+/** Who changed a file an update touches; a conflict takes the origin's copy unless kept. */
+export type ForkUpdateSource = "origin" | "fork" | "conflict";
+
+/** `GET /forks/{id}/update`: the origin versions an update moves between, and its files. */
+export interface ForkUpdatePlan {
+  readonly fromVersion: number;
+  readonly toVersion: number;
+  readonly files: readonly { readonly path: string; readonly source: ForkUpdateSource }[];
 }
 
 /** What the gate row recorded for its no-op and oracle rungs and the canary. */
