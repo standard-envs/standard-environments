@@ -47,7 +47,6 @@ import {
   type UnrecordedReason,
 } from "@/lib/leaderboard-unrecorded";
 import { displayModelName } from "@/lib/self-hosted";
-import type { ZeroRunActiveArgs, ZeroRunCursor, ZeroRunListArgs, ZeroRunRow } from "@/lib/zero-reads";
 
 /** What a live or pre-flight-held job is doing right now; one list for every wire. */
 const knownSandboxStageSchema = z.enum([
@@ -125,9 +124,6 @@ export type RunSortOrder = "asc" | "desc";
 
 /** The server's own ceiling (`settings.max_page_size`); more is refused. */
 export const MAX_RUN_PAGE = 200;
-
-/** The runs one page of the table shows; the Zero window is one longer, so the extra row tells a next page exists. */
-export const RUN_PAGE_SIZE = 50;
 
 /* Reconciled against the landed RunRead (integration, 2026-08-27): the API
    serves task_org / dataset_id+dataset_name / agents[] / models[] /
@@ -423,10 +419,6 @@ export interface RunPage {
   readonly total: number;
   readonly limit: number;
   readonly offset: number;
-  /** The cursor row the next page starts after; only a window read from Zero holds one, and its presence is what says a next page exists. */
-  readonly next?: ZeroRunCursor;
-  /** Set when `total` is only the least the list can hold, because its count has not answered yet. */
-  readonly totalIsLowerBound?: boolean;
 }
 
 /** One task version's configuration totalled by the server over every visible run. */
@@ -613,59 +605,8 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
   };
 }
 
-/** A stored run row read as the run REST returns for it; `canRetryAgent` stays unknown, because the stored value is never the viewer's. */
-export function runFromZeroRow(stored: ZeroRunRow): Run {
-  return { ...runFromWire(runWireSchema.parse(stored.row)), canRetryAgent: undefined };
-}
-
-/** The cursor a page after this stored row starts from: the row's id and the values every sort reads. */
-export function zeroRunCursor({ jobId, submittedAt, statusRank, hasReward, bestReward }: ZeroRunRow): ZeroRunCursor {
-  return { jobId, submittedAt, statusRank, hasReward, bestReward };
-}
-
-/** Each REST sort key as the stored columns name it. */
-const ZERO_SORT = { submitted_at: "submittedAt", status: "status", reward: "reward" } as const satisfies Record<RunSort, string>;
-
-/** The scope REST narrows by, as Zero takes it; undefined where REST must answer (both benchmarks, every version of a task, an id that is not a UUID). */
-function zeroScope(query: RunQuery): NonNullable<ZeroRunListArgs["scope"]> | undefined {
-  const { taskId, allVersions, dataset, customBenchmark, grouped } = query;
-  const ids = [taskId, dataset, customBenchmark].filter((id): id is string => !!id);
-  if ((taskId && allVersions) || (dataset && customBenchmark) || !ids.every((id) => z.string().uuid().safeParse(id).success)) return undefined;
-  const scope: NonNullable<ZeroRunListArgs["scope"]> = {};
-  if (taskId) scope.taskId = taskId;
-  if (dataset) scope.datasetId = dataset;
-  if (customBenchmark) scope.customBenchmarkId = customBenchmark;
-  if (grouped !== undefined) scope.grouped = grouped;
-  return scope;
-}
-
-/** What `runs.list` takes for one page of a RunQuery after the cursor row; undefined where REST answers (a search, another page size, an offset, a `since` it would refuse). */
-export function runListZeroArgs(query: RunQuery, start?: ZeroRunCursor): ZeroRunListArgs | undefined {
-  const scope = zeroScope(query);
-  const since = query.since ? Date.parse(query.since) : undefined;
-  if (!scope || query.q || query.offset || (query.limit ?? RUN_PAGE_SIZE) !== RUN_PAGE_SIZE || (since !== undefined && Number.isNaN(since))) return undefined;
-  const args: ZeroRunListArgs = { scope };
-  const statuses = [query.status ?? []].flat();
-  if (statuses.length) args.statuses = statuses;
-  if (since !== undefined) args.since = since;
-  if (query.submittedBy) args.submittedBy = query.submittedBy;
-  if (query.agent) args.agent = query.agent;
-  if (query.gradedOnly) args.gradedOnly = true;
-  if (query.sort) args.sort = ZERO_SORT[query.sort];
-  if (query.order) args.order = query.order;
-  if (start) args.start = start;
-  return args;
-}
-
-/** What `runs.active` takes for a RunQuery, the fields `/runs/active` reads; undefined where REST answers (a search, a page size or an offset). */
-export function runActiveZeroArgs(query: RunQuery): ZeroRunActiveArgs | undefined {
-  const scope = zeroScope(query);
-  if (!scope || query.q || query.limit !== undefined || query.offset) return undefined;
-  return query.submittedBy ? { scope, submittedBy: query.submittedBy } : { scope };
-}
-
-/** The filters `GET /runs` and `GET /runs/count` share, as the server reads them. */
-function runFilterParams(query: RunQuery): URLSearchParams {
+/** Exported so the page and its tests build the same string the server reads. */
+export function runQueryString(query: RunQuery): string {
   const params = new URLSearchParams();
   for (const status of [query.status ?? []].flat()) params.append(RUN_PARAM.status, status);
   if (query.taskId) params.set(RUN_PARAM.taskId, query.taskId);
@@ -682,15 +623,9 @@ function runFilterParams(query: RunQuery): URLSearchParams {
   if (query.since) params.set(RUN_PARAM.since, query.since);
   if (query.submittedBy) params.set(RUN_PARAM.submittedBy, query.submittedBy);
   if (query.q) params.set(RUN_PARAM.q, query.q);
-  return params;
-}
-
-/** Exported so the page and its tests build the same string the server reads. */
-export function runQueryString(query: RunQuery): string {
-  const params = runFilterParams(query);
   if (query.sort) params.set(RUN_PARAM.sort, query.sort);
   if (query.order) params.set(RUN_PARAM.order, query.order);
-  params.set(RUN_PARAM.limit, String(Math.min(query.limit ?? RUN_PAGE_SIZE, MAX_RUN_PAGE)));
+  params.set(RUN_PARAM.limit, String(Math.min(query.limit ?? 50, MAX_RUN_PAGE)));
   params.set(RUN_PARAM.offset, String(query.offset ?? 0));
   return params.toString();
 }
@@ -761,44 +696,6 @@ export async function fetchTaskRunBatch(
       scoresStale: page.scores_stale,
     }]),
   );
-}
-
-/** How many runs `GET /runs` lists under a query's filters, read apart from any page; undefined where the route is not deployed. */
-export async function fetchRunCount(query: RunQuery, signal?: AbortSignal): Promise<number | undefined> {
-  try {
-    const payload = await runsJson(`/runs/count?${runFilterParams(query)}`, signal);
-    return z.object({ total: z.number().int().nonnegative() }).parse(payload).total;
-  } catch (error) {
-    if (error instanceof RunRequestError && ROUTE_ABSENT.has(error.status)) return undefined;
-    throw error;
-  }
-}
-
-/** What a stored row never holds for this viewer: the runs whose agent they may retry, and the `human_preference` they read where it differs from the row's (null: none). */
-export interface ViewerReads {
-  readonly retry: ReadonlySet<string>;
-  readonly preferences: ReadonlyMap<string, HumanPreference | null>;
-}
-
-const viewerReadsSchema = z.object({
-  can_retry_agent: z.array(z.string().uuid()),
-  human_preference: z.record(z.string().uuid(), humanPreferenceWireSchema.nullable()),
-});
-
-/** The viewer's reads of the listed runs beyond their stored rows; undefined where the route is not deployed. */
-export async function fetchViewerReads(jobIds: readonly string[], signal?: AbortSignal): Promise<ViewerReads | undefined> {
-  if (jobIds.length === 0) return { retry: new Set(), preferences: new Map() };
-  const params = new URLSearchParams(jobIds.map((jobId) => ["job_id", jobId]));
-  try {
-    const wire = viewerReadsSchema.parse(await runsJson(`/runs/viewer-reads?${params}`, signal));
-    return {
-      retry: new Set(wire.can_retry_agent),
-      preferences: new Map(Object.entries(wire.human_preference).map(([jobId, read]) => [jobId, humanPreferenceFromWire(read)])),
-    };
-  } catch (error) {
-    if (error instanceof RunRequestError && ROUTE_ABSENT.has(error.status)) return undefined;
-    throw error;
-  }
 }
 
 /**
