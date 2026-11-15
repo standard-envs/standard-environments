@@ -2971,7 +2971,7 @@ character is also matched as JSON spells it in ASCII (`\uXXXX`, hex in either ca
 its UTF-8 bytes read in a binary file. A buffer that is all the start of one registered key
 waits for the key's end instead of being cut at the 16 MiB limit. A saved key that is itself a
 JSON object or array, standing as a value inside a JSON file, is replaced by a JSON string
-(`_mask_json_text`), so a grading report or trajectory that embeds it still parses. For a grading-only regrade, on every lane, `run_scrubber` joins the
+(`_mask_json_text`), so a grading report or trajectory that embeds it still parses. A streamed trajectory download holds a container no larger than the longest saved JSON login (`Scrubber.composite_span`), so an object or array equal to that login, in any key order or spacing, is masked whole as the parsed routes mask it (`_composite_events`), on every lane. For a grading-only regrade, on every lane, `run_scrubber` joins the
 scrubber of its source agent run (`source_agent_job_id`), whose files it serves, and
 withholds as above when either run's cannot be built. `run_scrubber` lives in
 `job_logs.py`, beside `credential_scrubber`. The

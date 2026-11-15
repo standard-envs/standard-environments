@@ -131,3 +131,31 @@
   status: pass
   method: "PR 1899 review round 4 (2026-11-15): read only the added sentence on a JSON credential embedded as a value against scrubber._mask_json_text and its two callers (scrub, Scrubber.__call__); the rest of the note was not re-read."
   details: "A saved JSON object or array standing as a value in a JSON file is masked as a JSON string."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/download-exact-scrub"
+  at: "2026-11-15T13:41:44Z"
+  kind: reread
+  status: pass
+  method: "PR 1899 review round 10 (2026-11-15): read only the two added passages. prepared-display-reads.md's SCRUB_VERSION 2 paragraph against trial_display.SCRUB_VERSION, current_display and display_preparation's stale check; run-submission.md's sentence on a streamed trajectory against trial_artifacts._composite_events and Scrubber.composite_span. The rest of both notes was not re-read."
+  details: "A display projection stamped scrub version 1 is prepared again; a streamed trajectory download masks a container equal to a saved JSON login whole."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/download-exact-scrub"
+  at: "2026-11-15T13:41:44Z"
+  kind: reread
+  status: pass
+  method: "PR 1899 review round 10 (2026-11-15): read only the two added passages. prepared-display-reads.md's SCRUB_VERSION 2 paragraph against trial_display.SCRUB_VERSION, current_display and display_preparation's stale check; run-submission.md's sentence on a streamed trajectory against trial_artifacts._composite_events and Scrubber.composite_span. The rest of both notes was not re-read."
+  details: "A display projection stamped scrub version 1 is prepared again; a streamed trajectory download masks a container equal to a saved JSON login whole."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/download-exact-scrub"
+  at: "2026-11-15T13:49:04Z"
+  kind: reread
+  status: pass
+  method: "PR 1899 review round 10 (2026-11-15), second pass: read only the added sentence on Zero's trials.display query against services/zero/src/queries.ts (where scrubVersion is 2) and test_the_synced_display_query_reads_the_current_scrub_version in services/api/tests/test_display_projections.py. The rest of the note was not re-read."
+  details: "Zero's trial display query names scrub version 2, the version the API stamps."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/download-exact-scrub"
+  at: "2026-11-15T13:53:35Z"
+  kind: reread
+  status: pass
+  method: "PR 1899 review round 10 (2026-11-15): read only the added sentence on trials.display against services/zero/src/queries.ts (ready, projectorVersion 1, scrubVersion 2), trial_display.SCRUB_VERSION and test_the_synced_display_query_reads_the_current_scrub_version. The rest of the note was not re-read."
+  details: "Zero's trial display query names scrub version 2; rows scrubbed under version 1 are not synced."

@@ -1023,6 +1023,87 @@ def test_a_wide_object_of_plain_keys_is_streamed_without_holding_its_keys():
     assert peak < 3 * 1024 * 1024
 
 
+#: The session file a trial gets from `grok login` (grok 1.0.62), no refresh token.
+SAVED_LOGIN = {
+    "https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828": {
+        "key": "eyJhbGciOiJSUzI1NiJ9.eyJleHAiOjE3OTAwMDAwMDB9.c2lnbmF0dXJlc2lnbmF0dXJl",
+        "auth_mode": "oidc",
+        "create_time": "2026-10-18T23:02:20.040311Z",
+        "user_id": "41fa0659-a97e-433f-b31c-892af80ce3c2",
+        "email": "someone@example.com",
+        "first_name": "Someone",
+        "profile_image_asset_id": "users/41fa0659/profile-picture.webp",
+        "principal_type": "User",
+        "principal_id": "41fa0659-a97e-433f-b31c-892af80ce3c2",
+        "team_id": "dd267197-2536-41a4-8d27-4850fa70c302",
+        "coding_data_retention_opt_out": True,
+        "expires_at": "2026-10-19T05:02:20.040311Z",
+        "oidc_issuer": "https://auth.x.ai",
+        "oidc_client_id": "b1a00492-073a-47ea-816f-4c329264a828",
+    }
+}
+
+
+def test_a_streamed_trajectory_masks_a_saved_json_login_whole():
+    """A saved JSON login standing as an object in a streamed trajectory is one marker,
+    whatever its key order, spacing or depth, as the parsed path makes it."""
+    from ge_api.services import trial_artifacts
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    run, _ = scrubber_for_materials([json.dumps(SAVED_LOGIN, indent=2)])
+    ((scope, entry),) = SAVED_LOGIN.items()
+    reordered = {scope: dict(reversed(entry.items()))}
+    documents = [
+        SAVED_LOGIN,
+        {"steps": [{"observation": {"parsed": reordered}}, {"n": 2}]},
+        {
+            "steps": [
+                {"message": "m" * 5000, "seen": [1, [SAVED_LOGIN], {"a": reordered}]}
+            ]
+        },
+    ]
+    for document in documents:
+        for indent in (None, 2):
+            text = json.dumps(document, indent=indent)
+            chunks = [text[start : start + 64] for start in range(0, len(text), 64)]
+            tokens = trial_artifacts._JsonTokens(chunks)
+            streamed = "".join(trial_artifacts._scrubbed_json_tokens(tokens, run))
+            parsed = "".join(trial_artifacts._scrubbed_json_chunks(document, run))
+            assert json.loads(streamed) == json.loads(parsed)
+            assert "someone@example.com" not in streamed
+            assert "41fa0659" not in streamed and "[redacted:" in streamed
+
+
+def test_a_streamed_scrub_holds_no_more_than_a_saved_json_login():
+    """With a JSON login saved, a large trajectory still streams in bounded memory: a
+    container is held only while it is no larger than that login."""
+    import tracemalloc
+
+    from ge_api.services import trial_artifacts
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    run, _ = scrubber_for_materials([json.dumps(SAVED_LOGIN, indent=2)])
+
+    def chunks():
+        """A 20 MB trajectory, one step at a time, never whole in the test."""
+        yield '{"steps": ['
+        for index in range(20_000):
+            step = {"step_id": index, "message": "ordinary agent text " * 50}
+            step["calls"] = [{"arguments": {"cmd": ["ls", "-la"], "n": [index]}}]
+            yield ("," if index else "") + json.dumps(step)
+        yield "]}"
+
+    tokens = trial_artifacts._JsonTokens(chunks())
+    tracemalloc.start()
+    try:
+        for _ in trial_artifacts._scrubbed_json_tokens(tokens, run):
+            pass
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 3 * 1024 * 1024
+
+
 def test_streamed_collision_names_are_found_in_linear_work(monkeypatch):
     """Each colliding key takes the next free name; earlier names are not rescanned."""
     from ge_api.services import trial_artifacts

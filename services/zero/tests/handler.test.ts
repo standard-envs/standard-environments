@@ -95,7 +95,7 @@ test('prepared documents conjunctively require authorization and supported versi
     requireScalar(ast, 'projector_version', '=', 1);
     requireScalar(ast, 'state', '=', 'ready');
     if (kind === 'trial') {
-      requireScalar(ast, 'scrub_version', '=', 1);
+      requireScalar(ast, 'scrub_version', '=', 2);
       requireScalar(ast, 'artifact_path', '=', 'agent/trajectory.json');
       const freshness = conjuncts(ast.where).find(condition => condition.type === 'or');
       assert.ok(freshness);

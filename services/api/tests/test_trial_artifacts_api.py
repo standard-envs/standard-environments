@@ -128,7 +128,7 @@ def _write_output_archive(
     trial_dir: Path,
     *,
     nested: bool = False,
-    binary: bool = False,
+    binary: bool | bytes = False,
     payload: bytes | None = None,
 ) -> bytes:
     if payload is None:
@@ -146,6 +146,8 @@ def _write_output_archive(
             bundle.addfile(nested_member, io.BytesIO(nested_payload))
         if binary:
             binary_payload = b"\x00\xffsecret=" + LEAKED.encode() + b"\x01"
+            if isinstance(binary, bytes):
+                binary_payload = binary
             binary_member = tarfile.TarInfo("app/result.bin")
             binary_member.size = len(binary_payload)
             bundle.addfile(binary_member, io.BytesIO(binary_payload))
@@ -3808,6 +3810,69 @@ async def test_every_file_route_masks_the_runs_opaque_credential(
     )
     assert listing.status_code == 200, listing.text
     assert opaque not in listing.text and "test-stdout.txt" in listing.text
+
+
+async def test_binary_downloads_mask_the_runs_opaque_credential(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """TM-03: the three downloads that serve a file's bytes as they are mask a saved key
+    with no vendor prefix and keep the bytes around it."""
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    opaque = "Qx7vR2mT9pLw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM"
+    blob = b"\x00\xffkey=" + opaque.encode() + b"\x01\xfe"
+    task = await _task(session, name="opaquebin", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = _write_run_folder(trial)
+    await record_job_log_redaction_context(
+        session, api_app.state.services.secrets, trial.job_id, [opaque]
+    )
+    await session.commit()
+    _write_output_archive(trial_dir, binary=blob)
+    for path in (
+        trial_dir / "artifacts" / "result.bin",
+        trial_dir / "agent" / "dump.bin",
+    ):
+        path.write_bytes(blob)
+        _private(path)
+    manifest = trial_dir / "artifacts" / "manifest.json"
+    rows = json.loads(manifest.read_text())
+    rows.append(
+        {**rows[0], "source": "/logs/result.bin", "destination": "artifacts/result.bin"}
+    )
+    manifest.write_text(json.dumps(rows))
+    member = {"archive": "artifacts/tmp/apex_final.tar.gz", "member": "app/result.bin"}
+    requests = [
+        ("outputs/download", member),
+        ("artifacts/artifacts/result.bin/download", None),
+        ("files/download", {"path": "widget__abc1234/agent/dump.bin"}),
+    ]
+
+    for route, params in requests:
+        response = await client.get(
+            f"/trials/{trial.trial_id}/{route}", params=params, headers=as_user(RUNNER)
+        )
+        assert response.status_code == 200, (route, response.text)
+        assert opaque.encode() not in response.content, route
+        assert response.content.startswith(b"\x00\xffkey=["), route
+        assert response.content.endswith(b"]\x01\xfe"), route
+
+
+def test_a_tail_cut_inside_an_encoded_saved_key_shows_none_of_the_key() -> None:
+    """A preview whose first byte falls inside a JSON-encoded copy of a saved key, at
+    any depth and any byte, drops what is left of that copy."""
+    from ge_api.services.trial_artifacts import _scrubbed_tail
+    from ge_core.scrubber import Scrubber
+
+    key = 'Qx7v"R2\\mT9p\u00e9Lw4ZbN8cYh3KdF6sJg1HaEu5Vo0XiM'
+    run = Scrubber([key])
+    for ensure_ascii in (False, True):
+        form = key
+        for _depth in range(3):
+            form = json.dumps(form, ensure_ascii=ensure_ascii)[1:-1]
+            payload = f"{form}\nlast line\n".encode()
+            for cut in range(1, len(form.encode())):
+                assert _scrubbed_tail(payload[cut:], True, run) == "\nlast line\n"
 
 
 async def test_a_downloaded_trajectory_masks_the_runs_opaque_credential(

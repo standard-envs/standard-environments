@@ -535,6 +535,9 @@ def _encoded_secret_forms(secret: str, *, max_length: int) -> tuple[str, ...]:
 def _holdable_form_length(secret: str, text: str) -> int:
     """The longest encoded form of *secret* that *text* can hold, from the text's
     longest run of backslashes: no form in it is encoded deeper than the text is."""
+    # Review (PR 1899), shown invalid: the run is read from the whole window, not the
+    # text at a cut. The scrub of that window must match a deep form anywhere in it, so
+    # it builds these forms whatever `straddle` reads, and both share one cached set.
     run = 1
     while "\\" * run in text:
         run *= 2
@@ -635,6 +638,19 @@ def _mask_json_text(text: str, secret: str, marker: str) -> str:
     return "".join((*parts, text[end:]))
 
 
+def _mask_exact_forms(text: str, forms: list[tuple[str, str, bool]]) -> str:
+    """*text* with each (form, marker, is JSON text) masked, longest form first, for
+    the one-shot `scrub` and a `Scrubber` alike."""
+    for form, marker, json_text in sorted(
+        forms, key=lambda item: len(item[0]), reverse=True
+    ):
+        if json_text:
+            text = _mask_json_text(text, form, marker)
+        else:
+            text = text.replace(form, marker)
+    return text
+
+
 def _canonical_json(value: Any) -> str:
     """Canonical JSON with booleans kept distinct from numeric 0/1.
 
@@ -706,12 +722,7 @@ def scrub(text: str, secrets: Iterable[str] = ()) -> str:
                 secret, max_length=_holdable_form_length(secret, text)
             )
         )
-    ordered_forms = sorted(exact_forms, key=lambda item: len(item[0]), reverse=True)
-    for form, marker, json_text in ordered_forms:
-        if json_text:
-            masked = _mask_json_text(masked, form, marker)
-        else:
-            masked = masked.replace(form, marker)
+    masked = _mask_exact_forms(masked, exact_forms)
     for label, pattern in SHAPES:
         masked = pattern.sub(f"[redacted:{label}]", masked)
     # Keyed values last: they are the fallback for what neither an exact value
@@ -819,13 +830,7 @@ class Scrubber:
                 )
                 if len(form) <= len(text)
             )
-        for form, marker, json_text in sorted(
-            exact_forms, key=lambda item: len(item[0]), reverse=True
-        ):
-            if json_text:
-                masked = _mask_json_text(masked, form, marker)
-            else:
-                masked = masked.replace(form, marker)
+        masked = _mask_exact_forms(masked, exact_forms)
         for label, pattern in SHAPES:
             masked = pattern.sub(f"[redacted:{label}]", masked)
         return _scrub_keyed_json_strings(masked)
@@ -833,14 +838,13 @@ class Scrubber:
     def straddle(self, text: str, cut: int) -> int | None:
         """Where the earliest registered secret that *cut* would split starts, so a
         windowed scrub can cut before it; None when no secret spans *cut*."""
+        # Review (PR 1899), shown invalid: a form longer than the window and the secret
+        # is not held back. A streamed window is 1 MiB or more (`FLUSH_CHARS`), so that
+        # takes a megabyte-long form: 16 nested JSON encodings of a 4 KiB key file.
         starts = []
         for secret in self._secrets:
             # The forms `__call__` masks, plus those up to the secret's own length (a
             # short window holds its start); a deeper form cut short starts like one.
-            # Review (PR 1899), shown invalid: a form longer than the window and the
-            # secret is not held back. A streamed window is 1 MiB or more
-            # (`FLUSH_CHARS`), so that takes a megabyte-long form: 16 nested JSON
-            # encodings of a 4 KiB key file.
             limit = max(len(secret), _holdable_form_length(secret, text))
             for form in self._known_forms(secret, limit):
                 start = _split_start(text, cut, form)
@@ -854,9 +858,10 @@ class Scrubber:
         backwards = text[::-1]
         starts = []
         for secret in self._secrets:
-            # Review (PR 1899), shown invalid: `straddle`'s bound is not used here. A
-            # window that opens on a deep form's last characters holds none of its
-            # backslashes, so the bound leaves that form out and its end is served.
+            # Review (PR 1899), shown invalid: `straddle`'s bound is not used here, as a
+            # window opening on a deep form's end holds none of its backslashes. A form
+            # longer than the 4 MiB preview is not built: that is a 4 KiB key file
+            # JSON-encoded 18 times over.
             for form in self._known_forms(secret, max(len(text), len(secret))):
                 start = _split_start(backwards, len(text), form[::-1])
                 if start is not None:
@@ -882,6 +887,11 @@ class Scrubber:
             if registered == canonical:
                 return marker
         return None
+
+    def composite_span(self) -> int:
+        """The longest registered JSON credential's canonical text in characters, the
+        most a streamed reader holds to match one whole; 0 when none is registered."""
+        return max((len(canonical) for canonical, _ in self._composites), default=0)
 
     def __len__(self) -> int:
         return len(self._secrets)

@@ -45,6 +45,7 @@ import stat
 import tarfile
 import threading
 import zlib
+from collections import deque
 from collections.abc import Awaitable, Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, field, replace
@@ -1934,8 +1935,8 @@ def open_artifact_download(
     if opened is None:
         return None
     if entry.kind == "agent-trajectory":
-        # No slot or deadline by design: it holds one JSON value at a time, the file
-        # stops at MAX_SOURCE_BYTES, and a limit here would cut messages again.
+        # No slot or deadline: it holds one JSON value or a container as big as a saved
+        # JSON login, the file stops at MAX_SOURCE_BYTES, a limit would cut messages.
         return ArtifactDownload(
             name=entry.name,
             kind=entry.kind,
@@ -2437,6 +2438,9 @@ def _unmasked(resolved: ResolvedTrialArtifacts, name: str) -> bool:
     return resolved.scrubber(name) == name
 
 
+# Review (PR 1899), shown invalid: the masking helpers stay in this module. `CLAUDE.md`
+# sets no file length, the module was 3,270 lines before this PR, and each helper
+# reads this module's own resolve and catalog types.
 def _without_masked_names(
     resolved: ResolvedTrialArtifacts, listing: TrialFileListing
 ) -> TrialFileListing:
@@ -2962,6 +2966,65 @@ class _ScrubFrame:
     next_rank: int = 1  # the first collision name not yet tried in this object
 
 
+def _composite_events(
+    events: Iterator[tuple[str, str, Any]], scrubber: Callable[[str], str]
+) -> Iterator[tuple[str, str, Any]]:
+    """*events*, with each container equal to a registered JSON credential as one
+    ``masked`` event; at most that credential's size is held while one may match."""
+    span_of = getattr(scrubber, "composite_span", None)
+    match = getattr(scrubber, "scrub_composite", None)
+    if not callable(span_of) or not callable(match) or not (span := span_of()):
+        yield from events
+        return
+    replay: deque[tuple[str, str, Any]] = deque()
+    while (event := replay.popleft() if replay else next(events, None)) is not None:
+        if event[0] != "open":
+            yield event
+            continue
+        held, depth, weight = [event], 1, 1
+        while depth and weight <= span:
+            following = replay.popleft() if replay else next(events, None)
+            if following is None:
+                break
+            role, token, value = following
+            # Kept without its raw text, which can be any length for the same value.
+            held.append((role, token if role in ("open", "close") else "", value))
+            depth += (role == "open") - (role == "close")
+            # No canonical text is shorter than this: a string's is its length quoted.
+            weight += len(value) + 2 if isinstance(value, str) else 1
+        closed = not depth and weight <= span
+        marker = match(_held_value(held)) if closed else None
+        if marker is None:
+            # Not this container: its contents are read again, each one a candidate.
+            yield held[0]
+            replay.extendleft(reversed(held[1:]))
+        else:
+            yield "masked", "", marker
+
+
+def _held_value(held: list[tuple[str, str, Any]]) -> Any:
+    """The container a closed run of events spells, as `json.loads` reads it."""
+    open_containers: list[Any] = []
+    keys: list[str | None] = []
+    closed: Any = None
+    for role, token, value in held:
+        if role == "key":
+            keys[-1] = value
+        elif role == "close":
+            closed = open_containers.pop()
+            keys.pop()
+        elif role in ("open", "value"):
+            node = ({} if token == "{" else []) if role == "open" else value
+            if open_containers and isinstance(open_containers[-1], dict):
+                open_containers[-1][keys[-1]] = node
+            elif open_containers:
+                open_containers[-1].append(node)
+            if role == "open":
+                open_containers.append(node)
+                keys.append(None)
+    return closed
+
+
 def _scrubbed_json_tokens(
     tokens: Iterable[str], scrubber: Callable[[str], str]
 ) -> Iterator[str]:
@@ -2981,8 +3044,11 @@ def _scrubbed_json_tokens(
             return frame.containing
         return frame.key
 
-    for role, token, value in _json_events(tokens):
-        if role == "open":
+    for role, token, value in _composite_events(_json_events(tokens), scrubber):
+        if role == "masked":
+            # A registered JSON credential matches whole first, as in the parsed path.
+            yield json.dumps(value, ensure_ascii=False)
+        elif role == "open":
             stack.append(_ScrubFrame(token == "{", context()))
             yield token
         elif role == "close":
@@ -3005,10 +3071,6 @@ def _scrubbed_json_tokens(
             frame.key = value
             yield json.dumps(safe_key, ensure_ascii=False)
         else:
-            # Review (2026-11-15), shown invalid: a container is never held here, so a
-            # composite credential matches by the leaves `scrubber_for_materials`
-            # registers (its tokens); its other leaves (ids, expiry) stay, as they did
-            # under the shape scrub. Holding containers would undo this bounded stream.
             safe = scrub_structure(value, scrubber, containing_key=context())
             yield from json.JSONEncoder(ensure_ascii=False).iterencode(safe)
 
