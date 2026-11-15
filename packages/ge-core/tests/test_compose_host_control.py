@@ -17,7 +17,7 @@ from ge_core.harbor.compose_networks import validate_compose_networks
 from ge_core.harbor.guarded_environment import GuardedDockerEnvironment
 from ge_core.harbor.pinned_environment import PinnedDockerEnvironment
 from ge_core.harbor.source_environment import SourceDockerEnvironment
-from ge_core.task_resources import task_resources
+from ge_core.harbor.task_compose import validate_task_compose
 
 UNSAFE_HOST_CONTROL = {
     "privileged": "services:\n  main:\n    privileged: true\n",
@@ -133,7 +133,7 @@ def environment(tmp_path, directory):
 def test_host_control_key_refused_at_admission(tmp_path, compose):
     bundle(tmp_path, compose)
     with pytest.raises(ValueError, match="is not permitted"):
-        task_resources(tmp_path)
+        validate_task_compose(tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -142,7 +142,7 @@ def test_host_control_key_refused_at_admission(tmp_path, compose):
 def test_bind_mount_escape_refused_at_admission(tmp_path, compose):
     bundle(tmp_path, compose)
     with pytest.raises(ValueError, match="escapes its task directory"):
-        task_resources(tmp_path)
+        validate_task_compose(tmp_path)
 
 
 # Ways around a denylist of keys. Each is refused because the validator permits
@@ -190,7 +190,7 @@ DENYLIST_BYPASSES = {
 def test_a_way_around_a_key_denylist_is_refused(tmp_path, compose):
     bundle(tmp_path, compose)
     with pytest.raises(ValueError, match="task Compose"):
-        task_resources(tmp_path)
+        validate_task_compose(tmp_path)
 
 
 def test_every_key_real_admitted_tasks_use_stays_permitted(tmp_path):
@@ -216,7 +216,7 @@ def test_every_key_real_admitted_tasks_use_stays_permitted(tmp_path):
 @pytest.mark.parametrize("compose", SAFE_COMPOSE.values(), ids=list(SAFE_COMPOSE))
 def test_safe_compose_admitted(tmp_path, compose):
     bundle(tmp_path, compose)
-    task_resources(tmp_path)
+    validate_task_compose(tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -253,7 +253,7 @@ def test_a_task_may_not_ship_a_dotenv_beside_its_compose_file(tmp_path):
     directory = bundle(tmp_path, SAFE_COMPOSE["platform_log_path"])
     (directory / ".env").write_text("HOST_AGENT_LOGS_PATH=/var/run\n")
     with pytest.raises(ValueError, match="may not ship a .env file"):
-        task_resources(tmp_path)
+        validate_task_compose(tmp_path)
 
 
 @pytest.mark.parametrize("key", ["env_file", "build", "volumes"])
@@ -292,7 +292,7 @@ def test_compose_loader_refuses_python_constructors(tmp_path, payload):
 def test_task_network_administration_is_admitted(tmp_path, capability):
     """Task firewall capability is admitted without a benchmark-name exception."""
     bundle(tmp_path, f"services:\n  main:\n    cap_add: [{capability}]\n")
-    assert task_resources(tmp_path).vcpus >= 1
+    validate_task_compose(tmp_path)
 
 
 @pytest.mark.parametrize("capability", ["NET_ADMIN", "CAP_NET_ADMIN", "net_admin"])
@@ -371,7 +371,7 @@ def test_resource_parser_applies_phase_egress_policy(tmp_path, role):
         "[verifier.environment]\nnetwork_mode='no-network'\n"
     )
     with pytest.raises(ValueError, match="NET_ADMIN.*egress sidecar"):
-        task_resources(tmp_path)
+        validate_task_compose(tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -440,7 +440,7 @@ def test_only_resolved_dedicated_verifier_gets_full_privilege(tmp_path, role, pr
     )
     assert dedicated_verifier_phases(tmp_path) == {role}
     assert validate_compose_networks(compose, dedicated_verifier=True)
-    assert task_resources(tmp_path).vcpus >= 1
+    validate_task_compose(tmp_path)
     with pytest.raises(ValueError, match="privileged"):
         validate_compose_networks(compose)
 
@@ -456,7 +456,7 @@ def test_shared_and_fallback_environments_never_get_verifier_privilege(tmp_path,
     )
     assert dedicated_verifier_phases(tmp_path) == set()
     with pytest.raises(ValueError, match="privileged"):
-        task_resources(tmp_path)
+        validate_task_compose(tmp_path)
     assert directory.is_dir()
 
 

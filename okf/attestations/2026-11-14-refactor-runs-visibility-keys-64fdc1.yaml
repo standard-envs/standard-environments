@@ -1,0 +1,42 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/runs-visibility-keys"
+  at: "2026-11-14T21:59:42Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against run_visibility.py (AUDIENCES, job_visible_to, run_audience_keys, run_live_checks, viewer_run_keys, keyed_runs_visible) and benchmark_access.py (same_task_step, shared_job, shared_group, private_group, unapproved_group); test_run_audience_keys.py passes. Re-read the preceding shared-lineage paragraph: shared_job's behaviour is unchanged. The rest of the note was not re-read."
+  details: "Sharing gains one paragraph: the run audience registry, audience keys, viewer keys, live-checked lineage and the equivalence test (services/run_visibility.py, benchmark_access.same_task_step)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/runs-visibility-keys"
+  at: "2026-11-14T21:59:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both bodies for job_visible_to, shared_job, run_visibility, audience and same_task_step. analyze-board.md lines 686-691 (stats.regrades uses job_visible_to) and 1078-1086 (shared_job reads outward) still hold; benchmark-builder.md has no hit. Nothing else was read."
+  details: "Named because custom-benchmarks.md changed; job_visible_to and shared_job answer as before."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/runs-visibility-keys"
+  at: "2026-11-14T21:59:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both bodies for job_visible_to, shared_job, run_visibility, audience and same_task_step. analyze-board.md lines 686-691 (stats.regrades uses job_visible_to) and 1078-1086 (shared_job reads outward) still hold; benchmark-builder.md has no hit. Nothing else was read."
+  details: "Named because custom-benchmarks.md changed; job_visible_to and shared_job answer as before."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/runs-visibility-keys"
+  at: "2026-11-14T21:59:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for job_visible_to, run_visibility, security_approved, visible and audience; the only hit outside frontmatter is the sources line (344) and a revalidation sentence (992) unrelated to run reads. Nothing else was read."
+  details: "Named because run_visibility.py is a source; unapproved generated runs stay out of the visitor and signed-in audiences as before."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/runs-visibility-keys"
+  at: "2026-11-14T22:55:07Z"
+  kind: reread
+  status: pass
+  method: "Re-read the run-keys paragraph after the merge with origin/main against run_visibility.py (AUDIENCES, run_audience, _run_lineage with its IS NOT TRUE step, run_audience_keys, run_live_checks, viewer_run_keys, keyed_runs_visible) and benchmark_access.py (same_task_step, shared_job, shared_group, private_group, unapproved_group, benchmark_grant via task_access.public_benchmark); test_run_audience_keys.py passes 32 of 32. The rest of the note was not re-read."
+  details: "The live-check sentence now also names a step to a task-less legacy parent with no source trial, which shared_job follows only for a reader of the job's task."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/runs-visibility-keys"
+  at: "2026-11-15T00:18:01Z"
+  kind: reread
+  status: pass
+  method: "Re-read the run-keys paragraph after merging origin/main 3bde12a417 against run_visibility.py (AUDIENCES and the Audience type, _visitor_runs, _public_task_runs, job_visible_to, run_lineage with its parent-naming anchor, run_audience_keys, run_live_checks, viewer_run_keys, keyed_runs_visible) and benchmark_access.py (same_task_step, shared_job, shared_group, private_group, unapproved_group); the rebuild list was checked against the clauses run_audience_keys and AUDIENCES read. The rest of the note was not re-read."
+  details: "Says job_visible_to keeps main's SQL, the key walk starts only from jobs naming a parent and is built once, which facts a stored key must be rebuilt on and which stay viewer-side, and what the test now checks."

@@ -1,7 +1,7 @@
 import { hashKey, useQueries, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
-import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { liveSubject, useLiveReads, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { useZeroRunGroupList, type ZeroRunGroupRow } from "@/lib/zero-reads";
 
@@ -171,30 +171,28 @@ export function runGroupRetryStateQuery(devUserId: string, groupId: string) {
   };
 }
 
-/** This group's retry state, re-read when the group changes while `enabled`. */
+/** This group's retry state, re-read when its retry state can have changed while `enabled`. */
 export function useRunGroupRetryState(
   devUserId: string,
   groupId: string,
   enabled: boolean,
 ) {
   const query = runGroupRetryStateQuery(devUserId, groupId);
-  useLiveSubjects([enabled && liveSubject.runGroup(groupId)], query.queryKey);
+  useLiveSubjects([enabled && liveSubject.runGroupRetry(groupId)], query.queryKey);
   return useQuery({ ...query, enabled });
 }
 
-/** Several groups' retry states, in *groupIds* order, each re-read when a group changes while `enabled`. */
+/** Several groups' retry states, in *groupIds* order, each re-read alone when its own can have changed while `enabled`. */
 export function useRunGroupRetryStates(
   devUserId: string,
   groupIds: readonly string[],
   enabled: boolean,
 ) {
-  // Review finding shown invalid: one group's event re-reads the viewer's other groups too, as
-  // custom-benchmarks-hooks.ts does for run groups; `useLiveSubjects` takes one key, and a viewer
-  // holds at most 9 groups in a campaign (mean 1.9, production 2026-11-13), read only while a tile is open.
-  useLiveSubjects(
-    enabled ? groupIds.map((groupId) => liveSubject.runGroup(groupId)) : [],
-    ["run-group-retry-state", devUserId],
-  );
+  // 2026-11-14: one key for all groups re-read every group on any group's event, back to back.
+  useLiveReads(groupIds.map((groupId) => ({
+    subjects: [enabled && liveSubject.runGroupRetry(groupId)],
+    queryKey: runGroupRetryStateKey(devUserId, groupId),
+  })));
   return useQueries({
     queries: groupIds.map((groupId) => ({ ...runGroupRetryStateQuery(devUserId, groupId), enabled })),
   });
