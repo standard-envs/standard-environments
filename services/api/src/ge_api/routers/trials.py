@@ -1359,7 +1359,9 @@ async def get_trial_grading_details(
             )
         try:
             entries = (
-                await read_visible_task_manifest(session, storage, principal, task_id)
+                await read_visible_task_manifest(
+                    session, storage, principal, task_id, before_io=session.close
+                )
                 if paths and task_id is not None
                 else ()
             )

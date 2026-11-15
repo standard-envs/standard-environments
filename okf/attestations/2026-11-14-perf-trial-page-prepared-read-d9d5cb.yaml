@@ -88,3 +88,9 @@
   kind: reread
   status: pass
   method: "Read the page-read paragraph against get_trial_page (chunks query parameter), seedTrialPage/put (cancel of reads running at page-read start, no seed-time trim), trialPageQuery intent flag, ReadIntentPrefetch and the viewer's mount trim in prepared-display-hooks.tsx."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/perf-trial-page-prepared-read"
+  at: "2026-11-15T06:14:44Z"
+  kind: reread
+  status: pass
+  method: "Read the page-read paragraph against claim() in web/src/data/trial-page.ts (promise and data-update-count fence) and against get_trial_grading_details, read_visible_task_manifest(before_io) and locate_trial_artifacts(before_io=session.close) for the storage-wait release."

@@ -3422,6 +3422,105 @@ async def test_step_companions_share_one_authorized_manifest_read(
         )
 
 
+async def test_grading_details_hold_no_connection_while_storage_reads(
+    client, session, users, tmp_path, bundle_storage, monkeypatch
+):
+    """Rubric and manifest reads wait on storage after the session is released, so a
+    slow store holds no pooled connection (PR 1893 review)."""
+    import asyncio
+    import time
+
+    import sqlalchemy as sa
+
+    from ge_api.routers import trials
+    from ge_api.services import task_tree
+    from ge_api.testing import SuiteSession
+
+    task = await _task(
+        session, name="held-connection", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    root = Path(trial.trial_uri.removeprefix("file://"))
+    companion = tmp_path / "held" / "steps" / "research" / "tests/grading_config.json"
+    companion.parent.mkdir(parents=True)
+    companion.write_text(
+        json.dumps({"verifiers": [{"verifier_id": "city", "verifier_values": {}}]})
+    )
+    report = root / "steps" / "research" / "verifier/grade_details.json"
+    report.parent.mkdir(parents=True)
+    report.write_text(
+        json.dumps(
+            {
+                "verifier_results": [
+                    {"verifier_id": "city", "score": 1, "status": "ok"}
+                ],
+                "scoring_results": {"final_score": 1},
+            }
+        )
+    )
+    _private(report)
+    task.archive_digest = (
+        await bundle_storage.put_dir_layered(tmp_path / "held")
+    ).digest
+    await session.flush()
+
+    # A session holds a connection from its first statement after a release until the
+    # next release; the suite's one shared connection only records the release.
+    events: list[tuple[str, float]] = []
+    close = SuiteSession.close
+
+    async def released(self):
+        """Record a release of the session's connection."""
+        events.append(("release", time.monotonic()))
+        return await close(self)
+
+    def statement(*_args) -> None:
+        """Record one statement on the session's connection."""
+        events.append(("statement", time.monotonic()))
+
+    waits: list[tuple[float, float]] = []
+
+    def slow(read):
+        """Wrap one storage read in a fixed wait the test can find."""
+
+        async def wrapped(*args, **kwargs):
+            """Wait on the store, then read."""
+            start = time.monotonic()
+            await asyncio.sleep(0.2)
+            waits.append((start, time.monotonic()))
+            return await read(*args, **kwargs)
+
+        return wrapped
+
+    monkeypatch.setattr(SuiteSession, "close", released)
+    monkeypatch.setattr(task_tree, "read_manifest", slow(task_tree.read_manifest))
+    monkeypatch.setattr(trials, "read_manifest_file", slow(trials.read_manifest_file))
+    engine = session.bind.engine.sync_engine
+    sa.event.listen(engine, "before_cursor_execute", statement)
+    try:
+        response = await client.get(
+            f"/trials/{trial.trial_id}/grading-details", headers=as_user(RUNNER)
+        )
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", statement)
+    assert response.status_code == 200, response.text
+    assert len(waits) == 2
+    held: list[tuple[float, float]] = []
+    opened = None
+    for kind, at in events + [("release", time.monotonic())]:
+        if kind == "statement" and opened is None:
+            opened = at
+        elif kind == "release" and opened is not None:
+            held.append((opened, at))
+            opened = None
+    overlap = sum(
+        max(0.0, min(end, until) - max(start, since))
+        for start, end in waits
+        for since, until in held
+    )
+    assert overlap == 0, f"connection held {overlap * 1000:.0f} ms during storage waits"
+
+
 @pytest.mark.parametrize("number", ["NaN", "Infinity", "-Infinity", "1e999"])
 async def test_nonfinite_retained_report_is_incomplete(
     client, session, users, tmp_path, number

@@ -35,15 +35,16 @@ export async function fetchTrialPage(trialId: string, signal?: AbortSignal, chun
   return trialPageSchema.parse(await response.json()).parts as Record<string, PartAnswer>;
 }
 
-/** Read the page once and hand each panel its own route's answer under that panel's key;
- *  a panel whose answer is absent or refused reads its route itself. A link-intent read
- *  carries no transcript pages, which the viewer reads once it opens. */
+/** Hand each panel its own route's answer from one page read; a missing or refused answer
+ *  leaves the panel to its route, and a link-intent read leaves out transcript pages. */
 export function trialPageQuery(client: QueryClient, trialId: string, userId: string, intent = false) {
   return queryOptions({
     queryKey: ["trial-page", trialId, userId] as const,
     queryFn: async ({ signal }) => {
       const startedAt = Date.now();
-      const earlier = new Set(client.getQueryCache().findAll({ fetchStatus: "fetching" }).map((query) => query.queryHash));
+      const earlier = new Map(client.getQueryCache().findAll({ fetchStatus: "fetching" }).map((query) => (
+        [query.queryHash, { promise: query.promise, updates: query.state.dataUpdateCount }] as const
+      )));
       const parts = await fetchTrialPage(trialId, signal, !intent);
       await seedTrialPage(client, trialId, userId, parts, startedAt, earlier);
       return true;
@@ -55,12 +56,15 @@ export function trialPageQuery(client: QueryClient, trialId: string, userId: str
   });
 }
 
-/** Store each carried answer the way that panel's own read would have stored it, unless
- *  that panel began reading its own route after this page read began (*earlier* holds the
- *  reads already running then). */
+/** The panel reads running when a page read began: each read's promise, and its query's
+ *  data update count then. */
+export type EarlierReads = ReadonlyMap<string, { promise: Promise<unknown> | undefined; updates: number }>;
+
+/** Store each carried answer as that panel's own read would, unless the panel read or wrote
+ *  its own answer after this page read began. */
 export async function seedTrialPage(
   client: QueryClient, trialId: string, userId: string, parts: Record<string, PartAnswer>, startedAt: number,
-  earlier: ReadonlySet<string>,
+  earlier: EarlierReads,
 ) {
   /** The named part when its status is one a panel reads as an answer. */
   const answer = (name: string, ...statuses: number[]) => {
@@ -72,13 +76,10 @@ export async function seedTrialPage(
   const detailAnswer = answer("detail", 200);
   if (!detailAnswer) return;
   const detail = trialDetailFromWire(detailAnswer.body);
-  /** Store one panel's answer unless that panel's own read began after this one; a read
-   *  that began before is older and is cancelled. A running trial's answers move until it
-   *  ends, so they are stored stale and reread when shown. */
+  /** Store one panel's answer unless the panel read or wrote it after this read began;
+   *  a running trial's answers are stored stale, so each panel rereads them when shown. */
   const put = async (key: readonly unknown[], value: unknown) => {
-    const query = client.getQueryCache().find({ queryKey: key, exact: true });
-    if (query && earlier.has(query.queryHash)) await client.cancelQueries({ queryKey: key, exact: true });
-    else if (query?.state.fetchStatus === "fetching" || (query?.state.dataUpdatedAt ?? 0) > startedAt) return;
+    if (!(await claim(client, key, startedAt, earlier))) return;
     client.setQueryData(key, value, detail.finished_at ? undefined : { updatedAt: 0 });
   };
   // Review finding shown invalid: a running trial's detail stays stale (staleTime 0) so
@@ -118,6 +119,21 @@ export async function seedTrialPage(
   const metadata = displaySchema.parse(display.body);
   await put(preparedDisplayQuery(trialId, userId, ROOT_TRAJECTORY).queryKey, metadata);
   seedChunks(client, trialId, userId, metadata.revision, answer("chunks", 200));
+}
+
+/** Whether a page read begun at *startedAt* may store *key*: the panel's own read running
+ *  since before then is cancelled, and anything the panel read or wrote later wins. */
+async function claim(client: QueryClient, key: readonly unknown[], startedAt: number, earlier: EarlierReads) {
+  const query = client.getQueryCache().find({ queryKey: key, exact: true });
+  if (!query) return true;
+  const before = earlier.get(query.queryHash);
+  if (query.state.fetchStatus === "fetching") {
+    if (!before || query.promise !== before.promise) return false;
+    await client.cancelQueries({ queryKey: key, exact: true });
+    return true;
+  }
+  // One update since then is that earlier read finishing, which this read is newer than.
+  return query.state.dataUpdatedAt <= startedAt || (before !== undefined && query.state.dataUpdateCount === before.updates + 1);
 }
 
 /** Store the carried chunk pages, which run from the first until one completes a step. */

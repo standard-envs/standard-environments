@@ -287,3 +287,24 @@ it("lets the page answer win over a panel read that began before it and ends aft
   expect(client.getQueryData(key)).toEqual(pageAnswer);
   client.clear();
 });
+
+it("keeps a panel read that began after the panel's earlier read finished", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const key = ["trial", TRIAL, "gradings", USER];
+  let finishFirst: (value: unknown) => void = () => {};
+  let finishSecond: (value: unknown) => void = () => {};
+  let second: Promise<unknown> = Promise.resolve();
+  const first = client.fetchQuery({ queryKey: key, queryFn: () => new Promise((resolve) => { finishFirst = resolve; }) });
+  vi.stubGlobal("fetch", vi.fn(async () => {
+    // While the page read is in flight the panel's first read ends and a refresh begins.
+    finishFirst([{ first: true }]);
+    await first;
+    second = client.fetchQuery({ queryKey: key, queryFn: () => new Promise((resolve) => { finishSecond = resolve; }) }).catch(() => undefined);
+    return Response.json(PAGE, { status: 200 });
+  }));
+  await client.fetchQuery(trialPageQuery(client, TRIAL, USER));
+  finishSecond([{ second: true }]);
+  await second;
+  expect(client.getQueryData(key)).toEqual([{ second: true }]);
+  client.clear();
+});
