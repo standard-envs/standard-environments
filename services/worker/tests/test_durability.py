@@ -4492,8 +4492,12 @@ async def test_a_json_escaped_composite_secret_is_masked_at_ingest(
     )
     assert row.harbor_payload["exception_info"]["attempt"] == 101
     assert row.harbor_payload["debug_auth"] == "[redacted:credential]"
-    assert row.harbor_payload["double_encoded_auth"] == "[redacted:credential]"
-    assert row.harbor_payload["deeply_encoded_auth"] == "[redacted:credential]"
+    # An encoded copy keeps each layer's quotes, so it still decodes down to the marker.
+    for field, layers in (("double_encoded_auth", 2), ("deeply_encoded_auth", 6)):
+        masked = row.harbor_payload[field]
+        for _ in range(layers):
+            masked = json.loads(masked)
+        assert masked == "[redacted:credential]"
     assert row.harbor_payload["shell_escaped_auth"] == (
         "shell --auth '[redacted:credential]'"
     )
