@@ -18,6 +18,8 @@ from test_custom_benchmark_rounds_api import ADMIN, OWNER, STRANGER
 from test_dataset_reads_api import _member, _publication, _run
 from test_run_audience_keys import STATES, VIEWERS, _grant_state
 from test_run_list_rows import _asked, _parity_corpus, _runs, _stored
+from test_run_withheld import NON_OWNER, SUBMITTER, _answer_asks, _public_run
+from test_run_withheld import _asked as _waiting
 from test_runs_surface import visitors  # noqa: F401 -- a fixture
 
 from ge_api.db.tables import JobSubmission, RunListRow, RunListState
@@ -25,6 +27,7 @@ from ge_api.services import run_list_rows as stored
 from ge_api.services.run_list_reads import RunFilters, count_runs
 from ge_api.services.runs import list_runs
 from ge_api.testing import as_user, worker_sessions
+from ge_core.models.task import TaskVisibility
 from ge_core.ports.runner import RunStatus
 
 READS_LOG = "ge_api.services.run_list_reads"
@@ -342,3 +345,90 @@ async def test_the_count_takes_the_filters_the_list_takes(api_app) -> None:
 
     assert filters("/runs/count") == filters("/runs")
     assert len(filters("/runs/count")) == 12
+
+
+async def _counts(session, task_id, principals: dict[str, Any]) -> dict[str, int]:
+    """Each reader's stored count of *task_id*'s runs, with the build recorded."""
+    assert await session.scalar(sa.select(RunListState.shape)) == stored.SHAPE
+    filters = RunFilters(task_id=task_id)
+    return {
+        name: await count_runs(session, principal, filters)
+        for name, principal in principals.items()
+    }
+
+
+async def _live_counts(session, task_id, principals: dict[str, Any]) -> dict[str, int]:
+    """Each reader's live total of *task_id*'s runs."""
+    filters = RunFilters(task_id=task_id)
+    return {
+        name: await _live_total(session, principal, filters)
+        for name, principal in principals.items()
+    }
+
+
+async def test_a_task_gone_private_is_not_counted_for_a_non_owner_until_the_pass(
+    session, users
+) -> None:
+    """While the ask waits the run still holds the signed-in key, yet a non-owner is not
+    counted it; its submitter is, and after the pass both match the live totals."""
+    _job, _trial, task = await _public_run(session, owner_only=True)
+    readers = {"non-owner": NON_OWNER, "submitter": SUBMITTER}
+    assert await _counts(session, task.task_id, readers) == {
+        "non-owner": 1,
+        "submitter": 1,
+    }
+
+    task.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+
+    assert await _waiting(session)
+    assert await _counts(session, task.task_id, readers) == {
+        "non-owner": 0,
+        "submitter": 1,
+    }
+    await _answer_asks(session)
+    assert await _counts(session, task.task_id, readers) == await _live_counts(
+        session, task.task_id, readers
+    )
+
+
+@pytest.mark.parametrize("narrowing", ["purged", "task private"])
+async def test_a_visitor_is_not_counted_a_run_it_no_longer_reads(
+    session, users, narrowing
+) -> None:
+    """A purge or a task gone private leaves the run holding `audience:public` until the
+    pass, and the visitor is not counted it meanwhile or after."""
+    job, _trial, task = await _public_run(session)
+    visitor = {"visitor": None}
+    assert await _counts(session, task.task_id, visitor) == {"visitor": 1}
+
+    if narrowing == "purged":
+        job.purged_at = datetime.now(UTC)
+    else:
+        task.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+
+    assert await _waiting(session)
+    assert await _counts(session, task.task_id, visitor) == {"visitor": 0}
+    await _answer_asks(session)
+    assert await _counts(session, task.task_id, visitor) == {"visitor": 0}
+
+
+async def test_a_trial_turned_owner_only_is_counted_for_no_one_until_the_pass(
+    session, users
+) -> None:
+    """The row still shows the trial's reward to every reader, so no reader is counted
+    the run while the ask waits; the pass brings each count back to the live total."""
+    _job, trial, task = await _public_run(session)
+    before = await _counts(session, task.task_id, VIEWERS)
+    assert all(before.values()), before
+
+    trial.owner_only = True
+    await session.flush()
+
+    assert await _waiting(session)
+    assert await _counts(session, task.task_id, VIEWERS) == dict.fromkeys(VIEWERS, 0)
+    await _answer_asks(session)
+    after = await _counts(session, task.task_id, VIEWERS)
+    assert after == await _live_counts(session, task.task_id, VIEWERS)
+    assert all(after.values()), after

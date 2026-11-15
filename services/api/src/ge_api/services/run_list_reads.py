@@ -37,6 +37,7 @@ from ge_api.services.run_visibility import (
     HARBOR_RUN_KIND,
     job_visible_to,
     viewer_run_keys,
+    withheld_runs,
 )
 from ge_api.services.runs import list_runs, live_run_reads, retry_access
 from ge_api.services.visibility import visible_to
@@ -119,8 +120,11 @@ def _readable(viewer: Viewer) -> sa.ColumnElement[bool]:
 
 
 def _conditions(viewer: Viewer, filters: RunFilters) -> list[sa.ColumnElement[bool]]:
-    """`list_runs`' visibility and filters over the stored columns and keys."""
-    where = [_readable(viewer)]
+    """`list_runs`' visibility and filters over the stored columns and keys, less the
+    asked runs no stored row serves this viewer yet (`withheld_runs`)."""
+    # NOT IN over the primary key: `withheld_runs` is uncorrelated, over its own rows.
+    withheld = withheld_runs(viewer.principal, viewer.keys)
+    where = [_readable(viewer), RunListRow.job_id.not_in(withheld)]
     if filters.graded_only:
         where.append(RunListRow.graded.is_(True))
     if not filters.include_purged:
