@@ -398,6 +398,37 @@ async def test_a_run_tree_shipped_after_the_terminal_commit_asks_for_its_group(
     assert await _asked(session, group_id) == 1
 
 
+async def test_a_ship_row_delete_and_a_kept_output_ref_ask_for_the_group(
+    client, session, users
+) -> None:
+    """Deleting the shipped tree's row asks for its group and deleting another phase's
+    row does not; a remote lane's kept output ref asks on its own."""
+    group_id, job, _task, _trials = await _group_with_voids(
+        client, session, key="ship-delete", shipped=False
+    )
+    agent, shipped = (
+        JobProviderPhase(
+            job_id=job.job_id,
+            phase=phase,
+            provider=job.environment,
+            external_job_name=f"{phase}-run",
+            output_digest=_digest(f"{phase}-tree"),
+        )
+        for phase in ("agent", LOCAL_SHIP_PHASE)
+    )
+    session.add_all([agent, shipped])
+    await drain_group_asks(session)
+
+    await session.delete(agent)
+    assert await _asked(session, group_id) == 0
+    await session.delete(shipped)
+    assert await _asked(session, group_id) == 1
+    await drain_group_asks(session)
+
+    job.retained_output_ref = f"cas:{_digest('kept-output')}:{job.job_id}"
+    assert await _asked(session, group_id) == 1
+
+
 def _regrade(row: RunGroupSummary, trial: Trial) -> bool:
     """Whether the stored row lists *trial* for regrade."""
     (listed,) = (
