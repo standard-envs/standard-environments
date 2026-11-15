@@ -481,3 +481,49 @@ async def test_a_trial_turned_owner_only_is_counted_for_no_one_until_the_pass(
     after = await _counts(session, task.task_id, VIEWERS)
     assert after == await _live_counts(session, task.task_id, VIEWERS)
     assert all(after.values()), after
+
+
+@pytest.mark.usefixtures("visitors")
+@pytest.mark.parametrize("window", ["ask waiting", "after the pass"])
+async def test_a_visitor_asking_for_purged_runs_is_not_counted_a_purged_public_run(
+    client, session, users, window
+) -> None:
+    """A visitor's `include_purged` is dropped, so a purged public run is in neither its
+    count nor its list; an operator's count has it once the pass ran, not before."""
+    session.info["score_projector"] = False  # the harness's drain would answer the ask
+    job, _trial, task = await _public_run(session)
+    await stored.record_built_shape(session)
+    query = f"?task_id={task.task_id}&include_purged=true"
+    assert (await client.get(f"/runs/count{query}")).json() == {"total": 1}
+
+    job.purged_at = datetime.now(UTC)
+    await session.flush()
+    if window == "after the pass":
+        await _answer_asks(session)
+    else:
+        assert job.job_id in await _waiting(session)
+
+    waiting = window == "ask waiting"
+    # (count, list) per reader: the list is the live rule's, the count the stored one's.
+    expected = {"visitor": (0, 0), "operator": (0 if waiting else 1, 1)}
+    for who, (counted, listed) in expected.items():
+        count = (await client.get(f"/runs/count{query}", headers=HEADERS[who])).json()
+        page = (await client.get(f"/runs{query}", headers=HEADERS[who])).json()
+        assert (count["total"], page["total"]) == (counted, listed), who
+
+
+async def test_a_run_listed_after_the_build_is_counted_once_its_row_is_stored(
+    session, users
+) -> None:
+    """The build record is not taken back by a later run, so the count lacks it until
+    the pass its ask starts stores its row, and equals the live total after."""
+    await _built_corpus(session, "published")
+    principal, filters = VIEWERS["operator"], RunFilters()
+    before = await count_runs(session, principal, filters)
+
+    await _runs(session, 1)
+
+    assert await _live_total(session, principal, filters) == before + 1
+    assert await count_runs(session, principal, filters) == before
+    await _answer_asks(session)
+    assert await count_runs(session, principal, filters) == before + 1
