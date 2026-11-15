@@ -27,7 +27,6 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
-from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -372,7 +371,9 @@ async def list_publication_tasks(
     )
 
 
-def run_datasets(task_id: Any) -> sa.Select[tuple[UUID]]:
+def run_datasets(
+    task_id: sa.SQLColumnExpression[UUID | None],
+) -> sa.Select[tuple[UUID]]:
     """The publications a run of *task_id* counts toward: any version of a member task,
     or its returned forks, up to the version the publication pins."""
     ran = run_family("ran")
