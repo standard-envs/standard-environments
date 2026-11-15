@@ -415,8 +415,9 @@ Rules that keep it honest:
   count of *answered* requests for the job is zero. A request the provider
   refused (`failed_requests`) reached no model and is not evidence.
 - **A recorded cost is a model call.** A provider bills only a call it answered, so
-  `classify_agent_phase` names no agent failure when an agent record holds a positive
-  `cost_usd`, whatever its token counters say. Claude Code meters a reply it refused
+  `classify_agent_phase` names no agent failure when an agent record holds a positive,
+  finite `cost_usd`, as its total or under one model in `model_usage`, whatever its
+  token counters or a trajectory with no model step say. Claude Code meters a reply it refused
   under the model `<synthetic>` with every counter zero (trial f8adda3f, 2026-11-14,
   $0.039); that refusal keeps its grade like any other, live and in
   `attempt-outcome-backfill`, on every lane. A gateway count of zero answered

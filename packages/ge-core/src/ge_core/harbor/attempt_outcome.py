@@ -132,6 +132,23 @@ def grading_exception_reason(kind: str | None) -> str:
     return GRADER_EXCEPTION
 
 
+def _amount(value: object) -> float | None:
+    """*value* as a finite number, else None: a usage count or cost Harbor recorded."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def _recorded_costs(agent_result: Mapping[str, Any]) -> list[object]:
+    """Every cost one agent record holds: its total, and each model's own."""
+    usage = agent_result.get("model_usage")
+    models = usage.values() if isinstance(usage, Mapping) else ()
+    return [
+        agent_result.get("cost_usd"),
+        *(model.get("cost_usd") for model in models if isinstance(model, Mapping)),
+    ]
+
+
 def classify_agent_phase(
     trial_result: Mapping[str, Any],
     *,
@@ -170,7 +187,7 @@ def classify_agent_phase(
         if execution.get("finished_at") is None:
             return None
         counts.extend(agent_result.get(field) for field in USAGE_FIELDS)
-        costs.append(agent_result.get("cost_usd"))
+        costs.extend(_recorded_costs(agent_result))
     if graded_error and gateway_requests_scope == "job" and gateway_requests != 0:
         gateway_requests = None
     if gateway_requests is not None:
@@ -181,15 +198,12 @@ def classify_agent_phase(
         return None
     # A provider bills only a call it answered, so a recorded cost is a model call:
     # Claude Code meters a reply it refused as zero tokens (trial f8adda3f).
-    if any(
-        isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost > 0
-        for cost in costs
-    ):
+    # Review (2026-11-15): a trajectory with no model step never failed an attempt
+    # (token counters outrank it the same way), and no stored trial has an estimated
+    # cost: 1 of 10,718 has zero tokens with a cost, the refusal above.
+    if any((_amount(cost) or 0) > 0 for cost in costs):
         return None
-    if any(
-        count is None or isinstance(count, bool) or not isinstance(count, (int, float))
-        for count in counts
-    ):
+    if any(_amount(count) is None for count in counts):
         return None
     if any(count != 0 for count in counts):
         return None
