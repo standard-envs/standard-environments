@@ -685,6 +685,25 @@ def test_source_build_grading_retry_distinguishes_setup_from_recipe(
     assert grading_failure_is_retryable(exception, reward_error=False) is retryable
 
 
+@pytest.mark.parametrize(
+    "exception,retryable",
+    [
+        ("VerifierTimeoutError", False),
+        ("AddTestsDirError", True),
+        ("DownloadVerifierDirError", True),
+        ("RewardFileNotFoundError", False),
+        ("JudgeCliStaleError", True),
+        (None, False),
+    ],
+)
+def test_grading_retry_follows_harbor(exception, retryable) -> None:
+    """A grading failure's retry flag is Harbor's row for its exception (1863)."""
+    from ge_core.retry_policy import grading_failure_is_retryable
+
+    assert grading_failure_is_retryable(exception, reward_error=False) is retryable
+    assert grading_failure_is_retryable(exception, reward_error=True) is True
+
+
 def test_a_studio_load_failure_is_a_retryable_agent_stage_reason() -> None:
     """423 Codex P1: red before -- the reason had no registry row, so a
     retryable Studio load failure offered no automatic or operator retry."""

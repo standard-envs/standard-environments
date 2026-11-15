@@ -104,17 +104,24 @@ function rosterRow(overrides: Partial<AgentRosterEntry> = {}): AgentRosterEntry 
   } as AgentRosterEntry;
 }
 
-/** Render the launcher in campaign mode with one open range; `beside` joins its launch row. */
-function renderCampaign(setup: CampaignSetup | null, submit = vi.fn(async () => undefined), beside?: ReactNode) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-  render(
+/** The launcher in campaign mode over *open* tasks; `beside` joins its launch row. */
+function campaignLauncher(
+  client: QueryClient,
+  setup: CampaignSetup | null,
+  submit: () => Promise<void>,
+  open: number,
+  beside?: ReactNode,
+  range = "1-5",
+) {
+  return (
     <QueryClientProvider client={client}>
       <BenchmarkRunLauncher
         source={datasetSource(DATASET_ID)}
         devUserId="dev-contributor"
         taskSelection={{ mode: "all" }}
-        selectedTaskCount={5}
-        resultKey="1-5"
+        selectedTaskCount={open}
+        totalTaskCount={10}
+        resultKey={range}
         campaign={{
           setup,
           action: "Join campaign",
@@ -124,8 +131,18 @@ function renderCampaign(setup: CampaignSetup | null, submit = vi.fn(async () => 
           beside,
         }}
       />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+}
+
+/** A query client that neither retries nor keeps a read past its use. */
+function testClient() {
+  return new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+}
+
+/** Render the launcher in campaign mode with one open range; `beside` joins its launch row. */
+function renderCampaign(setup: CampaignSetup | null, submit = vi.fn(async () => undefined), beside?: ReactNode) {
+  render(campaignLauncher(testClient(), setup, submit, 5, beside));
   return submit;
 }
 
@@ -309,6 +326,81 @@ describe("a join's locked launcher", () => {
 
     await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
     expect(submit.mock.calls[0]?.[0 as never]).toMatchObject({ env: judgeEnv, judgeCredentialId: JUDGE_CREDENTIAL_ID });
+  });
+});
+
+describe("a join's count while its own launch claims the tasks it counted", () => {
+  /** The join's launch claims its tiles, so the board's open count falls to 0 mid-launch. */
+  it("keeps the count the launch started with and shows no refusal until it settles", async () => {
+    stubAgentRoster({ items: [rosterRow()], total: 1, limit: 100, offset: 0 });
+    let settle = () => {};
+    const submit = vi.fn(() => new Promise<void>((resolve) => { settle = resolve; }));
+    const client = testClient();
+    const view = render(campaignLauncher(client, SETUP, submit, 5));
+    const join = await screen.findByRole("button", { name: "Join campaign" });
+    await waitFor(() => expect(join).toBeEnabled());
+
+    await userEvent.setup().click(join);
+    expect(await screen.findByRole("button", { name: "Launching…" })).toBeDisabled();
+    view.rerender(campaignLauncher(client, SETUP, submit, 0));
+
+    expect(screen.getByText("5 of 10 tasks selected")).toBeInTheDocument();
+    expect(screen.queryByText("Select at least one task.")).not.toBeInTheDocument();
+
+    settle();
+    expect(await screen.findByRole("button", { name: "Join campaign" })).toBeInTheDocument();
+  });
+
+  // A page that does not hold its picks mid-launch must not keep a stale count.
+  it("lets go of the held count when the selection it was launched for changes", async () => {
+    stubAgentRoster({ items: [rosterRow()], total: 1, limit: 100, offset: 0 });
+    const submit = vi.fn(() => new Promise<void>(() => undefined));
+    const client = testClient();
+    const view = render(campaignLauncher(client, SETUP, submit, 5));
+    const join = await screen.findByRole("button", { name: "Join campaign" });
+    await waitFor(() => expect(join).toBeEnabled());
+
+    await userEvent.setup().click(join);
+    await screen.findByRole("button", { name: "Launching…" });
+    view.rerender(campaignLauncher(client, SETUP, submit, 3, undefined, "1-3"));
+
+    expect(screen.getByText("3 of 10 tasks selected")).toBeInTheDocument();
+  });
+
+  it("follows the live count again once a launch that claimed its tiles fails, so Retry launch shows the real one", async () => {
+    stubAgentRoster({ items: [rosterRow()], total: 1, limit: 100, offset: 0 });
+    let fail: (cause: Error) => void = () => undefined;
+    const submit = vi.fn(() => new Promise<void>((_resolve, reject) => { fail = reject; }));
+    const client = testClient();
+    const view = render(campaignLauncher(client, SETUP, submit, 5));
+    const join = await screen.findByRole("button", { name: "Join campaign" });
+    await waitFor(() => expect(join).toBeEnabled());
+
+    await userEvent.setup().click(join);
+    await screen.findByRole("button", { name: "Launching…" });
+    view.rerender(campaignLauncher(client, SETUP, submit, 0));
+    fail(new Error("credential refused"));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("credential refused");
+    // The server gave the claims back, so the board's tiles are open again.
+    view.rerender(campaignLauncher(client, SETUP, submit, 5));
+    expect(screen.getByText("5 of 10 tasks selected")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry launch" })).toBeEnabled();
+    expect(screen.queryByText("Select at least one task.")).not.toBeInTheDocument();
+    // Review finding shown invalid: this rerender keeps the range key and moves the live count off
+    // the held 5, so a held count that is never released fails here.
+    view.rerender(campaignLauncher(client, SETUP, submit, 3));
+    expect(screen.getByText("3 of 10 tasks selected")).toBeInTheDocument();
+  });
+
+  it("refuses a launch over no open task with that message", async () => {
+    stubAgentRoster({ items: [rosterRow()], total: 1, limit: 100, offset: 0 });
+    const submit = vi.fn(async () => undefined);
+    render(campaignLauncher(testClient(), SETUP, submit, 0));
+
+    expect(await screen.findByText("Select at least one task.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Join campaign" })).toBeDisabled();
+    expect(submit).not.toHaveBeenCalled();
   });
 });
 
