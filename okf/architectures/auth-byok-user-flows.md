@@ -195,7 +195,7 @@ backups belongs in this flow until that policy is defined.
   started and lets launched ones finish and grade, reporting "cancelling — N
   finishing" until they do. Signing out is not the cancellation control.
 - Account suspension, credential disablement and run cancellation remove authority;
-  they do not silently move execution to a platform-funded or another user's key.
+  they do not silently move execution to the owner's keys or another user's key.
 
 ## Review order and next deliverable
 
