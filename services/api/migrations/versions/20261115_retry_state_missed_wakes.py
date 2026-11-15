@@ -161,9 +161,9 @@ RETRY_TABLES: StatementRegistry = (
         ("ordinal", "task_id", "task_digest"),
     ),
     # Review note shown invalid: `_runnable_retry_task` pins a tile's task in any state,
-    # so a tile insert or delete wakes whatever its state; an open-only rule failed the
-    # "claimed tile delete" case (1 failed, 2 passed). Only `newer_version_task_ids`
-    # reads `open`, so an update wakes on that flip and a claim's later steps do not.
+    # so a tile insert or delete wakes whatever its state; only `newer_version_task_ids`
+    # reads `open`. `test_a_campaign_write_wakes_a_cancelled_joiners_group_it_retries`
+    # ["claimed tile delete"] holds it.
     (
         "campaign_tasks",
         _GROUPS_HOLDING_TILE,
