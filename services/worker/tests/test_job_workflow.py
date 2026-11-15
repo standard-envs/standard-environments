@@ -151,6 +151,7 @@ class FakeRow:
         self.finish_timeout = activity.info().start_to_close_timeout
 
     def all(self) -> list[Callable[..., Any]]:
+        """The fakes a test worker registers in place of the real `job_*` activities."""
         return [
             self.bind,
             self.state,

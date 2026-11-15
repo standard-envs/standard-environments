@@ -33,7 +33,8 @@ CONTINUE_AFTER_WAIT = "continue-after-wait-v1"
 @workflow.defn(name="JobWorkflow")
 class JobWorkflow:
     def __init__(self) -> None:
-        """No wake yet, the default heartbeat, and no wait ended in this run."""
+        """Per-run state: continue-as-new hands a run only its `JobInput`, so each run
+        starts at zero ended waits and cannot continue again before one of its own."""
         self._woken = False
         self._heartbeat = timedelta(minutes=2)
         self._waits = 0
