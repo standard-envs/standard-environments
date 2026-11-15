@@ -218,9 +218,8 @@ async def _ran_a_draft(session, job: JobSubmission, task: Task) -> None:
 
 
 async def _corpus(session):
-    """`_lineage`'s shared runs beside one run for each audience rule: graded or not,
-    purged, private, a draft, generated, a returned fork, and unapproved, owner-only
-    and draft-slot groups."""
+    """`_lineage`'s shared runs, a run per audience rule (graded or not, purged,
+    private, draft, generated, forked) and unapproved, owner-only, draft-slot groups."""
     jobs, benchmark, successor = await _lineage(session)
     shared = await session.scalar(
         sa.select(RunGroup)
