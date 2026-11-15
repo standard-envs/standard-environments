@@ -420,6 +420,33 @@ def test_the_head_leaves_exactly_its_registrys_retry_triggers(database_url) -> N
     )
 
 
+async def test_every_retry_function_body_runs_on_a_statement_of_each_kind(
+    isolated_engine,
+) -> None:
+    """Plpgsql plans a body's statements only when they first run, so each table takes a
+    zero-row insert, delete and (where watched) update: none may raise or notify."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    failed: list[str] = []
+    async with _heard(isolated_engine) as heard, factory() as writer:
+        for table, _, key, columns in _registry(RETRY_MIGRATION, "RETRY_TABLES"):
+            statements = [
+                f"INSERT INTO {table} SELECT * FROM {table} WHERE false",
+                f"DELETE FROM {table} WHERE false",
+            ]
+            if columns:
+                statements.append(f"UPDATE {table} SET {key[0]} = {key[0]} WHERE false")
+            for statement in statements:
+                try:
+                    await writer.execute(sa.text(statement))
+                    await writer.commit()
+                except sa.exc.DBAPIError as error:
+                    await writer.rollback()
+                    failed.append(f"{statement}: {error.orig}")
+        sent = await _sent(writer, heard)
+    assert failed == []
+    assert sent == []
+
+
 async def test_a_member_reorder_wakes_each_group_on_its_benchmark_once(
     isolated_engine,
 ) -> None:
