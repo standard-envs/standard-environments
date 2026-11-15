@@ -14,6 +14,14 @@ from logging_filter import Unparseable, compiled
 ORDERS = {"timestamp asc": False, "timestamp desc": True}
 
 
+def _stamped(entry: dict[str, Any]) -> datetime:
+    """An entry's time; a seed with no zone cannot be ordered with the rest, so it is the scenario's mistake."""
+    moment = datetime.fromisoformat(entry["timestamp"])
+    if moment.tzinfo is None:
+        raise ValueError(f"the seeded time {entry['timestamp']} has no zone")
+    return moment
+
+
 class Logging:
     """The log entries a scenario's project holds; nothing a caller sends changes them."""
 
@@ -32,9 +40,7 @@ class Logging:
         self._log = log
         self._project = project
         self._authorized = authorized
-        self._entries = sorted(
-            copy.deepcopy(list(entries)), key=lambda entry: datetime.fromisoformat(entry["timestamp"])
-        )
+        self._entries = sorted(copy.deepcopy(list(entries)), key=_stamped)
         self._lock = threading.Lock()
 
     def state(self) -> dict[str, Any]:

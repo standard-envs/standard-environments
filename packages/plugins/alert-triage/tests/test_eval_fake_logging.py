@@ -301,6 +301,14 @@ def test_nothing_a_caller_does_changes_what_the_fake_holds(wired):
     assert wired.fake.state() == {"entries": [entry["insertId"] for entry in sorted(ENTRIES, key=_when)]}
 
 
+def test_a_seed_time_with_no_zone_is_refused_when_the_world_is_built(tmp_path):
+    """A time with no zone cannot be ordered with the others, so the scenario is refused before any call."""
+    entry = {**ENTRIES[0], "timestamp": "2026-11-05T19:00:00"}
+
+    with pytest.raises(ValueError, match="no zone"):
+        FakeLogging(Log(tmp_path / "calls.jsonl"), project=PROJECT, authorized=lambda _: True, entries=[entry])
+
+
 def test_the_reader_token_the_sign_in_fake_mints_is_the_one_it_takes(tmp_path):
     """Joined as the world will join them: a token with `logging.read` reads, a Monitoring-only one does not."""
     tokens = sign_in.GoogleSignIn(
