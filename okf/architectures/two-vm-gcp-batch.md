@@ -156,14 +156,17 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    `shape.trials_at_once` reads its config, keeps at least the configured type, as every job did
    before. Its trials share that one VM, so each does not get its own declared size: CPUs are
    floored at the type's vCPUs and memory is not summed across trials. Since 2026-11-14 (#1785), when the
-   launch names a CPU `machine_type`, each CPU phase is sized in that type's family as from a run
-   group's type, and never with fewer vCPUs or less memory than the named type (`_at_least` takes
-   the cheapest type holding both when sizing gives more of one and less of the other). The job is
-   refused (`GcpBatchRefused`, naming the type) when no type in that family holds the need. A named
-   type that no family row sizes (a `highcpu` type, or a family such as `c2` with no `_FAMILIES` row)
-   runs as named only when `metering.shapes.machine_shape` shows it holds the need, else it is refused
-   too, as is one whose memory is unknown (`e2-micro`). A measured grader peak never shrinks a phase
-   of such a job. A GPU shape the
+   launch names a CPU `machine_type`, that type is a floor: each CPU phase runs on the smallest
+   type of its family with at least the named type's vCPUs and memory and the task's need
+   (`sized_like(..., floor=True)`), a standard or highmem step or the named type itself. So a named
+   `highcpu` type is kept when it holds the need and sized up otherwise, and a named
+   `n2d-highmem-96` under a 128-vCPU task becomes `n2d-standard-224`. The job is refused
+   (`GcpBatchRefused`, naming the type) when no type in that family holds both. A named type of a
+   family with no `_FAMILIES` row (`c2`) runs as named only when `metering.shapes.machine_shape`
+   shows it holds the need, else it is refused too, as is one whose memory is unknown (`e2-micro`).
+   The named type counts as sized (`machine_type_derived`), so its fallbacks and the shapes its run
+   group settles on are fitted to hold it, as a derived type's are; a shape that already is that
+   type is its own fit. A measured grader peak never shrinks a phase of such a job. A GPU shape the
    launch names leaves its CPU phases sized from the configured family, a measured grader peak
    included, as in a GPU job naming none. Before, any named type won even below what the task declares, and a named GPU shape left
    its CPU grader unsized (no job named a type in the 60 days to 2026-11-14). A derived type's

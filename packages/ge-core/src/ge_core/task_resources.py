@@ -1,9 +1,5 @@
 """Sum a task Compose's service limits into the CPUs and memory a VM must hold."""
 
-# Finding shown invalid (headless review, 2026-11-14): removing `task_resources()`
-# (#1785) kept every Compose admission test; they call `validate_task_compose`, which
-# runs `validate_compose_networks` with the flags `task_resources()` passed.
-
 from __future__ import annotations
 
 import contextlib

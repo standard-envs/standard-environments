@@ -62,7 +62,9 @@ _FAMILIES: Mapping[str, tuple[tuple[int, ...], int]] = {
     "c3": ((4, 8, 22, 44, 88, 176), 176),
 }
 # No configured type carries a suffix such as `-lssd` (`.env`, checked 2026-10-29).
-_TYPE = re.compile(r"^(?P<family>[a-z0-9]+)-(?P<kind>standard|highmem)-(?P<vcpus>\d+)$")
+_TYPE = re.compile(
+    r"^(?P<family>[a-z0-9]+)-(?P<kind>standard|highmem|highcpu)-(?P<vcpus>\d+)$"
+)
 
 
 @dataclass(frozen=True)
@@ -360,27 +362,36 @@ def legacy_mb(env: Mapping[str, Any], key: str) -> int:
         return 0
 
 
-def sized_like(machine_type: str, cpus: int, memory_mib: int) -> str | None:
-    """The smallest type in *machine_type*'s family holding *cpus* and *memory_mib*.
-
-    Memory above the standard ratio moves to `highmem`; None if none fits."""
+def sized_like(
+    machine_type: str, cpus: int, memory_mib: int, *, floor: bool = False
+) -> str | None:
+    """The smallest type in *machine_type*'s family holding *cpus* and *memory_mib*,
+    else None; as a *floor*, *machine_type* is a candidate and nothing below it is."""
     match = _TYPE.match(machine_type)
     row = _FAMILIES.get(match["family"]) if match else None
     if match is None or row is None:
         return None
-    steps, highmem_max = row
-    fits = [
+    family, (steps, highmem_max) = match["family"], row
+    candidates = [
         (vcpus, kind)
         for kind in ("standard", "highmem")
-        if not (kind == "standard" and match["kind"] == "highmem")
+        # A highmem type keeps its kind; a floor's own memory is the minimum instead.
+        if floor or not (kind == "standard" and match["kind"] == "highmem")
         for vcpus in steps
-        if vcpus >= cpus
-        and vcpus * MEMORY_MIB_PER_VCPU[(match["family"], kind)] >= memory_mib
-        and (kind == "standard" or vcpus <= highmem_max)
+        if kind == "standard" or vcpus <= highmem_max
+    ]
+    if floor:
+        candidates.append((int(match["vcpus"]), match["kind"]))
+        cpus = max(cpus, int(match["vcpus"]))
+        memory_mib = max(memory_mib, type_memory_mib(machine_type))
+    fits = [
+        (vcpus, vcpus * MEMORY_MIB_PER_VCPU[(family, kind)], kind)
+        for vcpus, kind in candidates
+        if vcpus >= cpus and vcpus * MEMORY_MIB_PER_VCPU[(family, kind)] >= memory_mib
     ]
     if fits:
-        vcpus, kind = min(fits, key=lambda f: (f[0], f[1] != "standard"))
-        return f"{match['family']}-{kind}-{vcpus}"
+        vcpus, _, kind = min(fits)
+        return f"{family}-{kind}-{vcpus}"
     return None
 
 
@@ -392,9 +403,10 @@ def sized_for(
     at_once: int,
     declared: bool | None = None,
     reserve: bool = False,
+    floor: bool = False,
 ) -> str | None:
-    """The type in *machine_type*'s family a phase runs on: alone and *declared* (by
-    default both sizes given), the cheapest step with the reserve; else never below."""
+    """A phase's type in *machine_type*'s family: alone and *declared* (both sizes, by
+    default), the cheapest step with the reserve; else, or as a *floor*, not below."""
     alone = at_once <= 1 and (cpus and memory_mib if declared is None else declared)
     if not alone:
         # Trials at once keep the floor until summed peaks exist: 195 ran on 4 vCPUs
@@ -405,9 +417,9 @@ def sized_for(
     # floor keeps no reserve unless *reserve* says the memory is a sum of set limits.
     if alone or reserve:
         return sized_like(
-            machine_type, cpus, memory_mib + HOST_RESERVE_MIB
-        ) or sized_like(machine_type, cpus, memory_mib)
-    return sized_like(machine_type, cpus, memory_mib)
+            machine_type, cpus, memory_mib + HOST_RESERVE_MIB, floor=floor
+        ) or sized_like(machine_type, cpus, memory_mib, floor=floor)
+    return sized_like(machine_type, cpus, memory_mib, floor=floor)
 
 
 def sized_from_peak(
@@ -452,13 +464,14 @@ def _positive(value: object) -> float | None:
 
 
 def sizes(machine_type: str) -> bool:
-    """Whether *machine_type* is a standard or highmem type of a family listed here."""
+    """Whether *machine_type* is a predefined type (standard, highmem or highcpu) of a
+    family listed here."""
     match = _TYPE.match(machine_type)
     return match is not None and match["family"] in _FAMILIES
 
 
 def type_memory_mib(machine_type: str) -> int:
-    """The memory of a standard or highmem type in a known family, else 0."""
+    """The memory of a standard, highmem or highcpu type in a known family, else 0."""
     match = _TYPE.match(machine_type)
     row = _FAMILIES.get(match["family"]) if match else None
     if match is None or row is None:

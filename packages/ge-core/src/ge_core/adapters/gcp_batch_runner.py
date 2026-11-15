@@ -2902,8 +2902,8 @@ class GcpBatchRunner:
             # declared, so a sidecar cannot turn an unsized `main` into a smaller VM.
             need_cpus, need_mib = max(cpus, compose[0]), max(memory_mib, compose[1])
             # A GPU phase runs on its GPU shape, never on the family sized here.
-            # Finding shown invalid (headless review, 2026-11-14): a named type
-            # stopped overriding this by decision (#1785); a regrade re-reads the
+            # Finding shown invalid (headless review, 2026-11-14): a named CPU type
+            # is a resource floor, never an override (#1785); a regrade re-reads the
             # same digest, and a family that cannot hold it could not run the
             # task's declared limits either.
             if phase in gpu_phases or not (need_cpus or need_mib):
@@ -2915,6 +2915,7 @@ class GcpBatchRunner:
                 at_once=at_once,
                 declared=bool(cpus and memory_mib),
                 reserve=compose[1] > memory_mib,
+                floor=bool(floor),
             )
             # A family with no sizing row keeps the configured default.
             if sized is None and sizes(base):
@@ -2933,11 +2934,6 @@ class GcpBatchRunner:
                         f"the task needs {need_cpus} vCPUs, {need_mib} MiB; the named "
                         f"{floor} {'is smaller' if shape else 'has no known size'}"
                     )
-            if floor and sized and (sized := _at_least(sized, floor)) is None:
-                raise GcpBatchRefused(
-                    f"the task needs {need_cpus} vCPUs, {need_mib} MiB beside the "
-                    f"named {floor}; no {base.split('-')[0]} machine type holds both"
-                )
             return sized or base
 
         compose = (declared.compose_cpus, declared.compose_memory_mib)
@@ -2971,7 +2967,8 @@ class GcpBatchRunner:
             ):
                 grader, cpus, memory_mib = measured
                 limits = ContainerLimits(cpus=cpus, memory_mib=memory_mib)
-        machine = agent if agent != base else None
+        # A named type counts as sized too, so fallbacks and group shapes must hold it.
+        machine = agent if agent != base or floor else None
         image_bytes = 0
         # One remote behind several local aliases (`frozen_images`) is stored once.
         # Shared base layers count per image: that only adds disk, and a refusal waits
@@ -3884,7 +3881,8 @@ def _from_settled(
 def _fit_to(shape: str, derived: str) -> str | None:
     """The smallest type of *shape*'s family holding the *derived* type, up or down;
     a family with no sizing row keeps *shape* when it has the vCPUs."""
-    if sizes(shape):
+    # Highcpu types are not sizing steps, so a shape equal to the sized type is kept.
+    if sizes(shape) and shape != derived:
         return sized_like(shape, machine_vcpus(derived), type_memory_mib(derived))
     return shape if machine_vcpus(shape) >= machine_vcpus(derived) else None
 
@@ -4006,18 +4004,6 @@ def _with_compose(task: DeclaredTask, files: Mapping[str, bytes]) -> DeclaredTas
         logger.warning("environment Compose sizes unreadable; task.toml sizes kept")
         return task
     return replace(task, compose_cpus=cpus, compose_memory_mib=memory)
-
-
-def _at_least(machine_type: str, floor: str) -> str | None:
-    """*machine_type* when it holds *floor*'s vCPUs and memory, *floor* when it holds
-    no more, else the cheapest type of the family holding both; None when none does."""
-    mine = (machine_vcpus(machine_type), type_memory_mib(machine_type))
-    least = (machine_vcpus(floor), type_memory_mib(floor))
-    if mine[0] >= least[0] and mine[1] >= least[1]:
-        return machine_type
-    if mine[0] <= least[0] and mine[1] <= least[1]:
-        return floor
-    return sized_like(floor, max(mine[0], least[0]), max(mine[1], least[1]))
 
 
 def _holds_less(machine_type: str, than: str) -> bool:

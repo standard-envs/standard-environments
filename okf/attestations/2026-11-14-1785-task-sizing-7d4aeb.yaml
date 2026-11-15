@@ -76,3 +76,10 @@
   status: pass
   method: "#1785 (2026-11-14): read the whole ADR (Context, Decision, Consequences, ticket 182, runner preparation) against this PR's gcp_batch_runner.py diff. The diff changes only how each phase VM's machine type and boot disk are sized (named type and disk as floors, storage-only disk, named GPU shape's CPU grader); separate agent and grader VMs, credential split, artifact collection, batch attestation and the grader-only regrade are untouched, and 'independent scaling and resource allocation' still holds."
   details: "No body change: the ADR states the isolation topology, which this PR leaves as it was."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/1785-task-sizing"
+  at: "2026-11-15T00:33:47Z"
+  kind: reread
+  status: pass
+  method: "#1890 review threads (2026-11-15): re-read the named-type sentences (lines 158-170) against shape.sized_like/sized_for (floor), gcp_batch_runner.py phase_type, _fit_to and the 'agent != base or floor' marking that _chosen, _try_list and _SizedSiblingObserver read; nothing else in the note re-read."
+  details: "A named CPU type is a floor in sized_like (named type a candidate, highcpu parsed, highmem may step to standard); it counts as sized so fallbacks and group shapes fit it; _at_least removed."

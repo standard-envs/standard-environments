@@ -127,7 +127,10 @@ def test_fallbacks_are_resized_not_left_too_small():
     )
     assert derived == ["n2-standard-8", "c2d-standard-8"]
     named = GcpBatchRunner._try_list(None, candidate, "n2-standard-8")  # type: ignore[arg-type]
-    assert named == ["n2-standard-8", "c2d-standard-4"]  # a named type keeps its list
+    assert named == [
+        "n2-standard-8",
+        "c2d-standard-4",
+    ]  # a group's choice keeps its list
 
 
 def test_boot_disk_follows_the_image_bytes():
@@ -335,16 +338,71 @@ async def test_a_named_machine_type_whose_family_cannot_hold_the_task_is_refused
         await _launched(tmp_path, monkeypatch, huge, machine_type="e2-standard-4")
 
 
-@pytest.mark.parametrize("named", ["e2-highcpu-4", "e2-micro"])
-async def test_a_named_type_without_sizing_data_below_the_task_is_refused(
-    tmp_path, monkeypatch, named
-):
-    """PR 1890 review: a named type no family row sizes (highcpu, or of unknown size)
-    kept its size for an 8-CPU task; it is refused unless it holds the need."""
+async def test_a_named_type_of_unknown_size_is_refused(tmp_path, monkeypatch):
+    """PR 1890 review: e2-micro's memory is not in any table, so it cannot be shown
+    to hold the 8-CPU task and is refused."""
     from ge_core.adapters.gcp_batch_runner import GcpBatchRefused
 
-    with pytest.raises(GcpBatchRefused, match=f"8 vCPUs.*{named}"):
-        await _launched(tmp_path, monkeypatch, REMOTION, machine_type=named)
+    with pytest.raises(GcpBatchRefused, match="8 vCPUs.*e2-micro"):
+        await _launched(tmp_path, monkeypatch, REMOTION, machine_type="e2-micro")
+
+
+async def test_a_named_highcpu_type_below_the_task_sizes_up(tmp_path, monkeypatch):
+    """PR 1890 review: e2-highcpu-4 (4 vCPUs, 4 GiB) named for an 8-CPU, 16 GiB task
+    is a floor, so the task runs on e2-standard-8 instead of being refused."""
+    h, _ = await _launched(tmp_path, monkeypatch, REMOTION, machine_type="e2-highcpu-4")
+    [request] = h.batch.requests
+    assert request.machine_type == "e2-standard-8"
+
+
+async def test_a_named_highcpu_type_that_holds_the_task_is_kept(tmp_path, monkeypatch):
+    """e2-highcpu-16 holds an 8-CPU, 8 GiB task and the host reserve itself, so it is
+    not swapped for the pricier e2-standard-16."""
+    small = REMOTION.replace(b"memory_mb = 16384", b"memory_mb = 8192")
+    h, _ = await _launched(tmp_path, monkeypatch, small, machine_type="e2-highcpu-16")
+    [request] = h.batch.requests
+    assert request.machine_type == "e2-highcpu-16"
+
+
+async def test_a_named_highmem_type_may_size_up_to_a_standard_one(
+    tmp_path, monkeypatch
+):
+    """PR 1890 review: no n2d highmem type has 128 vCPUs, so the named n2d-highmem-96
+    was refused; n2d-standard-224 holds the task and the named type's 768 GiB."""
+    big = REMOTION.replace(b"cpus = 8", b"cpus = 128").replace(
+        b"memory_mb = 16384", b"memory_mb = 512000"
+    )
+    h, _ = await _launched(tmp_path, monkeypatch, big, machine_type="n2d-highmem-96")
+    [request] = h.batch.requests
+    assert request.machine_type == "n2d-standard-224"
+
+
+async def test_a_named_type_that_holds_the_task_floors_its_fallbacks(
+    tmp_path, monkeypatch
+):
+    """PR 1890 review: e2-standard-16 named for an 8-CPU task was not resized, so its
+    e2-standard-4 fallback stayed in the try list and could run the task on 4 vCPUs."""
+    from ge_core.adapters.gcp_batch_runner import _chosen
+    from ge_core.gcp_batch.handle import GcpBatchHandle
+    from ge_core.gcp_batch.placement import machine_vcpus
+
+    _, handle = await _launched(
+        tmp_path, monkeypatch, REMOTION, machine_type="e2-standard-16"
+    )
+    assert handle.external_ref is not None
+    typed = GcpBatchHandle.model_validate_json(handle.external_ref)
+    override, derived = _chosen(typed)
+    candidate = PlacementCandidate(
+        region="us-east1", machine_types=["e2-standard-16", "e2-standard-4"]
+    )
+    tried = GcpBatchRunner._try_list(
+        None,  # type: ignore[arg-type]
+        candidate,
+        typed.machine_type or "",
+        override=override,
+        derived=derived,
+    )
+    assert tried and all(machine_vcpus(m) >= 16 for m in tried)
 
 
 async def test_a_named_type_without_sizing_data_that_holds_the_task_is_kept(
@@ -936,6 +994,15 @@ def test_a_smaller_derived_type_resizes_its_fallbacks_down_too():
         derived=True,  # type: ignore[arg-type]
     )
     assert tried == ["e2-standard-2", "n2-standard-2"]
+
+
+def test_a_named_highcpu_type_is_its_own_fit():
+    """Fallbacks and group shapes fit a named type; e2-highcpu-16 fitted to itself
+    became e2-standard-16, as highcpu types are not sizing steps."""
+    from ge_core.adapters.gcp_batch_runner import _fit_to
+
+    assert _fit_to("e2-highcpu-16", "e2-highcpu-16") == "e2-highcpu-16"
+    assert _fit_to("e2-standard-4", "e2-highcpu-16") == "e2-standard-16"
 
 
 async def _one_trial(tmp_path, monkeypatch, toml: bytes, observer=None, **kwargs):
