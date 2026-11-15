@@ -1,0 +1,14 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/pr1921-takeover"
+  at: "2026-11-15T21:40:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read Temporal and Worker Orchestration: Reconcile loop, and Worker Loop: Workflow sandbox child-exception paragraph, against reconcile.py done callback, SDK 1.31.0 is_cancelled_exception, and the real local-server failure, cancellation and post-continue-as-new tests. The cancellation test failed before the SDK helper guard with a failure WARNING for an actually CANCELED child, then passed after; all four selected tests including history replay passed with pytest --asyncio-debug. The post-continue-as-new test remains characterization that passes on main. No production data was queried; the remaining note sections were not re-read."
+  details: "Ignore expected Temporal child cancellation as well as asyncio task cancellation; route fake-workflow test notices to the owning test loop with call_soon_threadsafe."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/pr1921-takeover"
+  at: "2026-11-15T21:40:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read Temporal and Worker Orchestration: Reconcile loop, and Worker Loop: Workflow sandbox child-exception paragraph, against reconcile.py done callback, SDK 1.31.0 is_cancelled_exception, and the real local-server failure, cancellation and post-continue-as-new tests. The cancellation test failed before the SDK helper guard with a failure WARNING for an actually CANCELED child, then passed after; all four selected tests including history replay passed with pytest --asyncio-debug. The post-continue-as-new test remains characterization that passes on main. No production data was queried; the remaining note sections were not re-read."
+  details: "Ignore expected Temporal child cancellation as well as asyncio task cancellation; route fake-workflow test notices to the owning test loop with call_soon_threadsafe."

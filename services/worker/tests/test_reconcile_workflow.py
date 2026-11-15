@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gc
+import logging
 import shutil
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
@@ -13,7 +15,14 @@ from uuid import uuid4
 
 import pytest
 from temporalio import workflow
-from temporalio.client import WorkflowExecutionStatus, WorkflowHistory
+from temporalio.api.enums.v1 import EventType
+from temporalio.client import (
+    WorkflowContinuedAsNewError,
+    WorkflowExecutionStatus,
+    WorkflowFailureError,
+    WorkflowHistory,
+)
+from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
@@ -33,18 +42,39 @@ ALL_ROWS = housekeeping(
 
 #: Methods the fake child started, in order; the fake is unsandboxed to record them.
 STARTED: list[str] = []
+#: Workflow threads deliver row starts through each queue's owning test loop.
+START_NOTICES: dict[str, tuple[asyncio.AbstractEventLoop, asyncio.Queue[None]]] = {}
 
 
 @workflow.defn(name="HousekeepingWorkflow", sandboxed=False)
 class _FakeHousekeeping:
-    """The child the loop starts: records its method, and `slow` never ends."""
+    """The child the loop starts: records its method; `slow` never ends and
+    `deadline` fails."""
+
+    def __init__(self) -> None:
+        """Keep a delayed failure pending until the test signals it."""
+        self._fail = False
+
+    @workflow.signal
+    def fail(self) -> None:
+        """Release a delayed failure."""
+        self._fail = True
 
     @workflow.run
     async def run(self, request: HousekeepingInput) -> None:
-        """Record the method; a `slow` sweep stays running until the test ends."""
+        """Record the method; a `slow` sweep stays running, a `deadline` sweep fails."""
         STARTED.append(request.method)
+        if notice := START_NOTICES.get(request.method):
+            owner_loop, queue = notice
+            owner_loop.call_soon_threadsafe(queue.put_nowait, None)
         if request.method == "slow":
             await workflow.wait_condition(lambda: False)
+        if request.method == "delayed-deadline":
+            await workflow.wait_condition(lambda: self._fail)
+        if request.method in {"deadline", "delayed-deadline"}:
+            raise ApplicationError(
+                "504 Deadline Exceeded", type="DeadlineExceeded", non_retryable=True
+            )
 
 
 #: What the fake dispatcher saw: one "start" per run, one "wake" per signal.
@@ -74,6 +104,7 @@ async def temporal() -> AsyncIterator[WorkflowEnvironment]:
     if binary is None:
         pytest.skip("the temporal CLI (mise.toml) is not installed")
     STARTED.clear()
+    START_NOTICES.clear()
     DISPATCHER_EVENTS.clear()
     env = await WorkflowEnvironment.start_local(
         dev_server_existing_path=binary, ui=False
@@ -226,6 +257,132 @@ async def test_a_slow_row_never_delays_another_row(temporal) -> None:
         await asyncio.sleep(4.5)
     assert STARTED.count("slow") == 1
     assert STARTED.count("fast") >= 3
+
+
+async def test_a_failed_child_is_read_so_no_error_is_logged(temporal, caplog) -> None:
+    """A failed child starts again on a later tick, a fast row keeps ticking, and no
+    record at ERROR or above is logged for the failure."""
+    caplog.set_level(logging.WARNING)
+    async with _running(temporal, _input(("deadline", 1), ("fast", 1))):
+        await asyncio.sleep(4.5)
+    gc.collect()
+    await asyncio.sleep(0.2)
+    assert STARTED.count("deadline") > 1
+    assert STARTED.count("fast") >= 3
+    assert [r for r in caplog.records if r.levelno >= logging.ERROR] == []
+    assert [
+        r
+        for r in caplog.records
+        if r.levelno == logging.WARNING
+        and "housekeeping child housekeeping-deadline.prod failed" in r.getMessage()
+    ]
+
+
+async def test_a_child_fails_after_its_parent_continues(temporal, caplog) -> None:
+    """An abandoned child's late failure never reaches the closed run; the new run
+    keeps starting fast rows without an unretrieved error or a parent warning."""
+    caplog.set_level(logging.WARNING)
+    owner_loop = asyncio.get_running_loop()
+    notices: dict[str, asyncio.Queue[None]] = {
+        method: asyncio.Queue() for method in ("delayed-deadline", "fast")
+    }
+    START_NOTICES.update(
+        {method: (owner_loop, queue) for method, queue in notices.items()}
+    )
+    request = _input(("delayed-deadline", 1), ("fast", 1), iterations=2)
+    async with asyncio.timeout(15), _running(temporal, request) as handle:
+        await notices["delayed-deadline"].get()
+        await notices["fast"].get()
+        child = temporal.client.get_workflow_handle(
+            "housekeeping-delayed-deadline.prod"
+        )
+        pending = await child.describe()
+        assert pending.status == WorkflowExecutionStatus.RUNNING
+        child = temporal.client.get_workflow_handle(child.id, run_id=pending.run_id)
+        old = temporal.client.get_workflow_handle(
+            handle.id, run_id=handle.first_execution_run_id
+        )
+        with pytest.raises(WorkflowContinuedAsNewError):
+            await old.result(follow_runs=False)
+        before = await old.fetch_history()
+        starts = [
+            event.start_child_workflow_execution_initiated_event_attributes
+            for event in before.events
+            if event.event_type
+            == EventType.EVENT_TYPE_START_CHILD_WORKFLOW_EXECUTION_INITIATED
+        ]
+        assert starts and all(
+            start.parent_close_policy == workflow.ParentClosePolicy.ABANDON
+            for start in starts
+        )
+        await child.signal(_FakeHousekeeping.fail)
+        with pytest.raises(WorkflowFailureError, match="Workflow execution failed"):
+            await child.result()
+        assert (await child.describe()).status == WorkflowExecutionStatus.FAILED
+        fast_count = STARTED.count("fast")
+        notices["fast"] = asyncio.Queue()
+        START_NOTICES["fast"] = (owner_loop, notices["fast"])
+        await notices["fast"].get()
+        assert STARTED.count("fast") > fast_count
+        latest = await temporal.client.get_workflow_handle(handle.id).describe()
+        assert latest.status == WorkflowExecutionStatus.RUNNING
+        assert latest.run_id != handle.first_execution_run_id
+        after = await old.fetch_history()
+        assert before.events == after.events
+        assert not any(
+            event.event_type == EventType.EVENT_TYPE_CHILD_WORKFLOW_EXECUTION_FAILED
+            for event in after.events
+        )
+    gc.collect()
+    assert [r for r in caplog.records if r.levelno >= logging.ERROR] == []
+    assert not any(
+        "housekeeping child housekeeping-delayed-deadline.prod failed" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+async def test_a_cancelled_child_is_not_logged_as_a_failure(temporal, caplog) -> None:
+    """A child cancelled while its parent is open leaves no failure warning or
+    unretrieved error, and fast rows keep starting."""
+    caplog.set_level(logging.WARNING)
+    owner_loop = asyncio.get_running_loop()
+    slow_started: asyncio.Queue[None] = asyncio.Queue()
+    fast_started: asyncio.Queue[None] = asyncio.Queue()
+    START_NOTICES.update(
+        {"slow": (owner_loop, slow_started), "fast": (owner_loop, fast_started)}
+    )
+    async with (
+        asyncio.timeout(15),
+        _running(temporal, _input(("slow", 1), ("fast", 1))) as handle,
+    ):
+        await slow_started.get()
+        await fast_started.get()
+        child = temporal.client.get_workflow_handle("housekeeping-slow.prod")
+        pending = await child.describe()
+        assert pending.status == WorkflowExecutionStatus.RUNNING
+        child = temporal.client.get_workflow_handle(child.id, run_id=pending.run_id)
+        await child.cancel()
+        with pytest.raises(WorkflowFailureError, match="Workflow execution failed"):
+            await child.result()
+        assert (await child.describe()).status == WorkflowExecutionStatus.CANCELED
+        fast_count = STARTED.count("fast")
+        fast_started = asyncio.Queue()
+        START_NOTICES["fast"] = (owner_loop, fast_started)
+        await fast_started.get()
+        assert STARTED.count("fast") > fast_count
+        parent = await temporal.client.get_workflow_handle(handle.id).describe()
+        assert parent.status == WorkflowExecutionStatus.RUNNING
+        assert parent.run_id == handle.first_execution_run_id
+        assert any(
+            event.event_type == EventType.EVENT_TYPE_CHILD_WORKFLOW_EXECUTION_CANCELED
+            for event in (await handle.fetch_history()).events
+        )
+    gc.collect()
+    assert [r for r in caplog.records if r.levelno >= logging.ERROR] == []
+    assert not any(
+        "housekeeping child housekeeping-slow.prod failed" in r.getMessage()
+        for r in caplog.records
+    )
 
 
 async def _events(count: int) -> list[str]:
