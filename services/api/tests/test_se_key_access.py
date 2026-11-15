@@ -3,6 +3,7 @@ call, and each later edit or SE key stop reaches it through a gateway-sync ask."
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -119,6 +120,36 @@ class _Gateway:
             elif call[0] == "retire":
                 names.discard(call[1])
         return names
+
+
+class _KeyStore(_Gateway):
+    """A gateway that keeps the keys it mints and revokes as the proxy client does:
+    it looks the alias up, then deletes only if the lookup found a key."""
+
+    def __init__(self) -> None:
+        """Start with no key minted and nothing waiting inside a revoke."""
+        super().__init__()
+        self.live: set[str] = set()
+        self.after_lookup: Callable[[], Awaitable[None]] | None = None
+
+    async def mint_se_key(
+        self, *, prefix: str, bearer: str, user_id: str, days: int | None
+    ) -> None:
+        """Note the mint and keep the key it made."""
+        await super().mint_se_key(
+            prefix=prefix, bearer=bearer, user_id=user_id, days=days
+        )
+        self.live.add(prefix)
+
+    async def revoke_se_key(self, prefix: str, *, gateway_id: str) -> None:
+        """Look the alias up, run whatever lands between, then delete what was found."""
+        await super().revoke_se_key(prefix, gateway_id=gateway_id)
+        found = prefix in self.live
+        between, self.after_lookup = self.after_lookup, None
+        if between is not None:
+            await between()
+        if found:
+            self.live.discard(prefix)
 
 
 @pytest.fixture
@@ -807,6 +838,46 @@ async def test_a_key_deleted_during_the_mint_is_still_stopped(
 
     last = [call for call in gateway.calls if call[0] in {"mint", "revoke_se_key"}][-1]
     assert last == ("revoke_se_key", prefix, gateway.gateway_id)
+
+
+async def test_a_mint_landing_inside_a_stops_revoke_is_still_revoked(
+    client, session, users, gateway, api_app
+):
+    """A stop that looked the alias up before the mint, and then marked the key
+    released, must not let the grant's later ask skip the key the mint made."""
+    store = _KeyStore()
+    _switch(api_app, byok=True, lifecycle=store)
+    looked_up, go_on = asyncio.Event(), asyncio.Event()
+    stopping: list[asyncio.Task] = []
+
+    async def wait_inside_revoke() -> None:
+        """Hold the stop between its lookup and its delete until the grant is done."""
+        looked_up.set()
+        await go_on.wait()
+
+    async def revoke_and_start_the_stop() -> None:
+        """Revoke the just-issued key and run its stop up to the lookup, pre-mint."""
+        await session.execute(
+            sa.update(ApiKey)
+            .where(ApiKey.user_id == OWNER, ApiKey.revoked_at.is_(None))
+            .values(revoked_at=datetime.now(UTC))
+        )
+        await session.commit()
+        store.after_lookup = wait_inside_revoke
+        stopping.append(asyncio.create_task(_drain(session, store, api_app)))
+        await looked_up.wait()
+
+    store.before["mint"] = revoke_and_start_the_stop
+
+    made = await _se_key(client)
+    go_on.set()
+    await stopping[0]
+    await _drain(session, store, api_app)
+
+    prefix = made["api_key"]["prefix"]
+    assert ("mint", prefix) in [call[:2] for call in store.calls]
+    assert store.live == set()
+    assert await _asks(session) == []
 
 
 async def test_a_mint_whose_answer_was_lost_is_still_stopped_on_revoke(

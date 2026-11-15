@@ -33,3 +33,10 @@
   status: pass
   method: "Read the changed sentences against LiteLlmProxyClient._key_tokens at this branch's head; a read-only GET on ge-litellm-poc for a live ge-se- alias with return_full_object=true returned keys carrying key_alias and a 64-hex token with total_pages 1. test_a_key_under_a_longer_alias_is_never_deleted fails on 4243a72bbb and passes here. The rest of the note was not re-read."
   details: "Review fixes (2026-11-14): the alias-revoke paragraph now says the lookup asks for full objects with substring_matching=false, keeps only keys whose key_alias equals the alias, and fails on a page with no key list or no total_pages."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/litellm-alias-revoke-lookup"
+  at: "2026-11-15T02:02:14Z"
+  kind: reread
+  status: pass
+  method: "Read both changed passages against LiteLlmProxyClient.revoke_virtual_key_alias/_alias_has_key and se_key_access.stop_se_key/grant_se_key/drain_sync_asks at this branch's head. test_a_mint_landing_inside_a_stops_revoke_is_still_revoked fails on d0971c9d6a (the minted key stays live) and passes here; test_a_key_minted_between_the_lookup_and_the_delete_is_deleted_too and the no-alias case fail on d0971c9d6a and pass here. The rest of the note was not re-read."
+  details: "Review round 2 (PR 1905, 2026-11-15): the alias-revoke paragraph now says a found key is deleted by key_aliases (so a mint since the lookup goes too), the lookup stops at the first page holding the exact alias, and a row with no key_alias fails the revoke; the SE-key passage adds that stop_se_key revokes on every ask whose key no longer works, even when released_at is set, and why."

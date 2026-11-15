@@ -327,13 +327,16 @@ gets only the virtual key, the gateway URL and the canonical model.
 Before minting, `prepare` deletes any key under the alias `ge-job-<job id>`. Such a key exists
 only when a worker minted it and died before saving its token. `revoke_virtual_key_alias` first
 calls `GET /key/list?key_alias=<alias>&return_full_object=true&substring_matching=false`, which
-LiteLLM 1.100.4 matches exactly, and reads every page of 100. It keeps only keys whose
-`key_alias` equals the alias, so a gateway that matched loosely cannot widen the delete, and a
-page with no key list or no `total_pages` fails the revoke. It then sends `/key/delete` with only
-the token hashes it kept, so a fresh job sends no delete. Until 2026-11-14 it deleted by `key_aliases` with no lookup. LiteLLM logs each delete
-that finds no key as two ERROR tracebacks, and on `ge-litellm-poc` that was 378 failed deletes a
-day, about 85% of the gateway's errors. A release with no saved token and `revoke_se_key` go
-through the same call.
+LiteLLM 1.100.4 matches exactly, and reads pages of 100 until one holds a key whose `key_alias`
+equals the alias. A key under a longer alias that a loose match returned causes no delete. A page
+with no key list, no `total_pages`, or a row with no `key_alias` fails the revoke. When it finds a
+key it sends `/key/delete {"key_aliases": [<alias>]}`, so LiteLLM picks the keys when the delete
+runs and a key minted since the lookup goes too. A fresh job sends no delete. Until 2026-11-14 it
+sent that delete with no lookup. LiteLLM logs each delete that finds no key as two ERROR
+tracebacks, and on `ge-litellm-poc` that was 378 failed deletes a day, about 85% of the gateway's
+errors. A release with no saved token and `revoke_se_key` go through the same call. A key minted
+after an empty lookup outlives the revoke, as one minted after the old lone delete did, so its
+caller must ask again; `stop_se_key` does.
 
 Measured on LiteLLM 1.97.0 with a local proxy on 2026-10-05: such a key reaches only its
 own login's entry; a request for any entry by its alias gets 403; a provider that refuses
@@ -1071,7 +1074,12 @@ pool connections the holder needed.
 With own-key routing off only revokes reach the gateway. An SE key is revoked on LiteLLM only once
 the key no longer works; a revoke that lands while the key is being made may be settled before the
 key exists, so the grant's own re-check reopens the row and writes the ask; a key deleted meanwhile
-took its row with it, so the re-check writes the ask alone.
+took its row with it, so the re-check writes the ask alone. `stop_se_key` revokes on every ask
+whose key no longer works, even when `released_at` is already set. A stop can look the alias up
+before the mint and commit `released_at` after the grant's re-check wrote its ask; until
+2026-11-15 that ask then found the row released, did nothing, and left the new LiteLLM key live
+(`test_a_mint_landing_inside_a_stops_revoke_is_still_revoked`). A repeated revoke costs one
+`/key/list` call and logs no error.
 
 **Rules this sets for users.** A saved key's name is lowercase letters, digits and underscores, unique
 among one person's live rows; two people can use the same name, and a revoked key's name can be used

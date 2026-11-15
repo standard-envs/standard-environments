@@ -694,22 +694,23 @@ class LiteLlmProxyClient:
         )
 
     async def revoke_virtual_key_alias(self, alias: str) -> None:
-        """Delete every key under `alias`, found by /key/list first. LiteLLM logs
-        a delete that finds no key as two ERROR tracebacks, so none is sent then."""
-        # Review note: list-then-delete adds no race a single delete closed; a key
-        # minted after either call outlives both. grant_se_key re-checks after its
-        # mint, and a job mints only after this returns. A fresh job pays one GET;
-        # a failing delete already failed prepare, so the lookup adds no new refusal.
-        tokens = await self._key_tokens(alias)
-        if tokens:
+        """Delete every key under `alias` when /key/list finds one. LiteLLM logs a
+        delete that finds no key as two ERROR tracebacks, so none is sent then."""
+        # Review note (PR 1905): a mint after an empty lookup outlives this, as one
+        # after the old lone delete did; stop_se_key revokes on every ask for that.
+        # A found key is deleted by alias, so a mint since the lookup goes too. A
+        # fresh job pays one GET; a failing delete already failed prepare.
+        if await self._alias_has_key(alias):
             await self._request(
-                "POST", "/key/delete", json={"keys": tokens}, accept_missing_key=True
+                "POST",
+                "/key/delete",
+                json={"key_aliases": [alias]},
+                accept_missing_key=True,
             )
 
-    async def _key_tokens(self, alias: str) -> list[str]:
-        """Token hashes of the keys whose alias is exactly `alias`, read from every
-        /key/list page. A page holds at most 100 keys, LiteLLM's own limit."""
-        tokens: list[str] = []
+    async def _alias_has_key(self, alias: str) -> bool:
+        """Whether /key/list holds a key whose alias is exactly `alias`, reading
+        each page of at most 100, LiteLLM's own limit, until one is found."""
         page = 1
         while True:
             query = (
@@ -723,19 +724,20 @@ class LiteLlmProxyClient:
                 raise LiteLlmProxyContractError(
                     "LiteLLM /key/list returned no key list"
                 )
-            for key in keys:
-                token = self._nonempty_string(
-                    key.get("token") if isinstance(key, Mapping) else None
+            # A row whose alias is missing cannot be confirmed, so the revoke fails.
+            aliases = [
+                key.get("key_alias") if isinstance(key, Mapping) else None
+                for key in keys
+            ]
+            if not all(isinstance(found, str) for found in aliases):
+                raise LiteLlmProxyContractError(
+                    "LiteLLM /key/list returned no key list"
                 )
-                if token is None:
-                    raise LiteLlmProxyContractError(
-                        "LiteLLM /key/list returned no key list"
-                    )
-                # A gateway that matched the alias loosely must not widen the delete.
-                if key.get("key_alias") == alias:
-                    tokens.append(token)
+            # A gateway that matched the alias loosely must not cause a delete.
+            if alias in aliases:
+                return True
             if page >= pages:
-                return tokens
+                return False
             page += 1
 
     async def _best_effort_revoke(self, identifier: str, *, alias: str) -> None:

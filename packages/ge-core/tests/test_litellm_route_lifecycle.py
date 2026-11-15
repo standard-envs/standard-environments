@@ -102,7 +102,7 @@ async def test_first_activation_mints_after_absent_alias_cleanup(
 async def test_activation_deletes_a_key_a_dead_worker_left_before_minting(
     tmp_path: Path,
 ) -> None:
-    """A key minted before its token was saved is found by alias and deleted by hash."""
+    """A key minted before its token was saved is found and deleted by alias."""
     left_behind = "9f" * 32
     calls: list[tuple[str, object]] = []
 
@@ -145,7 +145,7 @@ async def test_activation_deletes_a_key_a_dead_worker_left_before_minting(
         "return_full_object": "true",
         "substring_matching": "false",
     }
-    assert calls[1][1] == {"keys": [left_behind]}
+    assert calls[1][1] == {"key_aliases": [KEY_ALIAS]}
 
 
 async def test_job_route_persists_only_opaque_identity_and_materializes_runtime(
