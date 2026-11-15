@@ -361,6 +361,8 @@ covers:
   - "services/api/src/ge_api/services/run_list_rows.py"
   - "services/api/src/ge_api/db/tables/run_list_rows.py"
   - "services/api/migrations/versions/20261114_run_list_rows.py"
+  - "services/api/migrations/versions/20261115_run_list_reads.py"
+  - "services/api/src/ge_api/services/run_list_reads.py"
   - "services/api/src/ge_api/services/trial_records.py"
   - "services/api/src/ge_api/db/tables/trial_records.py"
   - "services/api/migrations/versions/20261101_trial_records.py"
@@ -3312,8 +3314,9 @@ two fields matches nothing, as in `text_search`; the joined pattern ends in one 
 text alone could not tell. Then a `digest`, the `shape` and `computed_at`. `run_list_keys`
 holds each run's keys: its audiences, its submitter (none when the submitter is NULL), its
 shares, and each value of a filter a scalar column cannot hold (`dataset:`, `cb:`, `family:`,
-`agent:`). Nothing reads these tables yet; REST still answers from its own queries, and its
-output is unchanged.
+`agent:`). Two REST routes read these tables, `GET /runs/count` and `GET /runs/viewer-reads`
+(`services/run_list_reads.py`, below); every other route still answers from its own queries,
+and its output is unchanged.
 
 `run_list_parts` holds what some viewers read on top of `row`, one row per key that unlocks it:
 
@@ -3413,6 +3416,41 @@ statements. The widest single write, one dataset's members, reaches 2,978 runs; 
 them took a median 14.4 s (3.8 to 22.4 s, 1,078 statements). One pass over all 10,670 runs,
 the backfill, took 22.2 s once. Those figures are for one commit over all the runs; a pass now
 commits every 500, and only a failing batch's runs go alone, 1 to 7 minutes at those medians.
+
+### Reading the stored rows over REST (2026-11-15)
+
+`run_list_state` (revision `8c3e5a17d924`) holds one row, the `shape` the rows were last built
+for and when. `record_built_shape` writes `SHAPE` in the commit that leaves no listed run
+without a row of that shape, which the start ask and the pass that answers it both run; a run
+listed later does not take the record back, and a deploy that changes `SHAPE` leaves the old
+record until every row is rebuilt. A REST read serves from the rows only while the record
+equals its `SHAPE`; until then it answers from the live queries and logs
+`run_list_live_read reason=building`.
+
+`GET /runs/count` takes the filters `GET /runs` takes (`run_filters`, held equal to `GET
+/runs`' own parameters by `test_the_count_takes_the_filters_the_list_takes`), refuses a
+`custom_benchmark` filter as `GET /runs` does, and lists purged runs only to a signed-in
+caller. From the rows it counts in one statement over the viewer's keys (`viewer_run_keys`)
+and the runs it shares through a live check, with the record read in the same statement.
+Before the first build it answers `list_runs`' total for a one-run page. Either way the number
+is the `total` of `GET /runs` (`test_a_count_answers_the_same_from_stored_rows_as_from_live_queries`).
+
+`GET /runs/viewer-reads?job_id=...` (repeatable, signed in; a visitor is refused with 401)
+answers `{"can_retry_agent": [job ids], "human_preference": {job id: preference or null}}`
+for the asked runs the viewer may read. `can_retry_agent` is `retry_access`, which applies
+`_retry_execution_access` to the asked ids on every call, so a draft that moved on changes the
+next answer with no row rewritten. `human_preference` holds a run only when the row with the
+parts the viewer's keys unlock and the owner part laid over it (`assemble_run`) reads a
+different preference than the row alone, null when the viewer reads none, so a viewer holding
+no key of a redirected preference is told nothing. A run the viewer cannot read, and an
+unknown id, are in neither field. The call sends the same number of statements for 1 run as
+for 50, and one of them reads the asked rows with the parts the viewer unlocks. A row of another shape
+is read live alone and logged with `reason=shape`. Before the first build
+it answers from the live reads: the asked runs `list_runs` would list for the viewer (purged
+ones too), and a preference where `live_run_reads` gives the viewer a different one than it
+gives a signed-out reader, since no row exists to compare with. That comparison can differ from
+the row's for a regrade whose source run is purged, the case above where REST shows a visitor
+what the row does not; it is derived from the code and not tested.
 
 ## Custom benchmark source (2026-09-30)
 
