@@ -332,8 +332,8 @@ async def test_a_count_is_the_total_of_the_page_it_counts(
 
 
 async def test_the_count_takes_the_filters_the_list_takes(api_app) -> None:
-    """`GET /runs` declares its filters inline and `GET /runs/count` through
-    `run_filters`; the two lists, with their types and descriptions, must not drift."""
+    """Both routes take their filters through `run_filters`; the published lists, with
+    their types and descriptions, stay equal."""
     paths = api_app.openapi()["paths"]
 
     def filters(path: str) -> dict[str, Any]:
