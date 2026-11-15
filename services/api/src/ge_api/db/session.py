@@ -31,7 +31,7 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.orm import Session, SessionTransaction
 
 from ge_api.db.background import run_beside
-from ge_api.db.cloud_sql import CloudSqlCreator
+from ge_api.db.cloud_sql import CloudSqlCreator, with_server_settings
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_core.scrubber import scrub
 
@@ -299,7 +299,10 @@ def get_engine(settings: ApiSettings | None = None) -> AsyncEngine:
                 resolved.cloud_sql_impersonate,
                 resolved.cloud_sql_ip_type,
             )
+            # SQLAlchemy calls an `async_creator` with no arguments; it adds its own.
             extra["async_creator"] = _cloud_sql
+        else:
+            extra["connect_args"] = with_server_settings({})
         _engine = create_async_engine(
             url,
             echo=resolved.database_echo,

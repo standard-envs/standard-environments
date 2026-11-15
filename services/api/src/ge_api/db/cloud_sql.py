@@ -3,7 +3,7 @@ credentials, with no side proxy, socket file or temp directory."""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Final
 
 import asyncpg
 import google.auth
@@ -18,6 +18,15 @@ _SCOPES = (
     "https://www.googleapis.com/auth/sqlservice.login",
     "https://www.googleapis.com/auth/cloud-platform",
 )
+#: Plan each execution for its own values: a cached generic plan ignores them and can
+#: pick a join that rescans a large scope per row. A startup value survives rollback.
+SERVER_SETTINGS: Final = {"plan_cache_mode": "force_custom_plan"}
+
+
+def with_server_settings(kwargs: dict[str, Any]) -> dict[str, Any]:
+    """asyncpg `kwargs` carrying `SERVER_SETTINGS` under any the caller names itself."""
+    named = kwargs.get("server_settings") or {}
+    return {**kwargs, "server_settings": {**SERVER_SETTINGS, **named}}
 
 
 class CloudSqlCreator:
@@ -71,7 +80,7 @@ class CloudSqlCreator:
             user=self._user,
             db=self._database,
             enable_iam_auth=True,
-            **kwargs,
+            **with_server_settings(kwargs),
         )
 
     async def close(self) -> None:
@@ -89,7 +98,7 @@ async def connect_one(
     if not instance:
         dsn = make_url(database_url).set(drivername="postgresql")
         return await asyncpg.connect(
-            dsn.render_as_string(hide_password=False), **kwargs
+            dsn.render_as_string(hide_password=False), **with_server_settings(kwargs)
         )
     creator = CloudSqlCreator(instance, database_url, impersonate)
     try:
