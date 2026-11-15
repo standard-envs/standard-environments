@@ -143,9 +143,10 @@ RETRY_TABLES: Registry = (
         _GROUPS_ON.format(on="custom_benchmark_id", key="benchmark_id"),
         ("ordinal", "task_id", "task_digest"),
     ),
-    # Review note shown invalid: an insert or delete in any state pins or unpins the
-    # tile's task for a joiner's retry (`_runnable_retry_task`), so each one wakes; only
-    # an update asks whether the tile is open, and a claim's later steps wake nothing.
+    # Review note shown invalid: `_runnable_retry_task` pins a tile's task in any state,
+    # so a tile insert or delete wakes whatever its state; an open-only rule failed the
+    # "claimed tile delete" case (1 failed, 2 passed). Only `newer_version_task_ids`
+    # reads `open`, so an update wakes on that flip and a claim's later steps do not.
     (
         "campaign_tasks",
         _GROUPS_HOLDING_TILE,
