@@ -20,6 +20,8 @@ with workflow.unsafe.imports_passed_through():
 _NOT_FOUND = "ExternalWorkflowExecutionNotFound"
 #: The housekeeping method that starts the dispatcher again (signal-with-start).
 _REVIVE = ReconcileRow("dispatcher-wake", 1, "wake_dispatcher")
+#: Result readers of the children started so far; each leaves the set when it ends.
+_READERS: set[asyncio.Task[None]] = set()
 
 
 def slot_of(at: datetime, tick_seconds: float) -> int:
@@ -54,11 +56,8 @@ async def _read_child(child: workflow.ChildWorkflowHandle) -> None:
         workflow.logger.warning("housekeeping child %s failed: %s", child.id, error)
 
 
-async def _start_row(
-    request: ReconcileInput, row: ReconcileRow, readers: set[asyncio.Task[None]]
-) -> int:
-    """Start *row* as a child that outlives the loop; 0 if it is still running. Its
-    reader is held in *readers* until it ends, so the task is not dropped early."""
+async def _start_row(request: ReconcileInput, row: ReconcileRow) -> int:
+    """Start *row* as a child that outlives the loop; 0 if it is still running."""
     try:
         child = await workflow.start_child_workflow(
             "HousekeepingWorkflow",
@@ -69,14 +68,12 @@ async def _start_row(
     except WorkflowAlreadyStartedError:
         return 0
     reader = asyncio.create_task(_read_child(child))
-    readers.add(reader)
-    reader.add_done_callback(readers.discard)
+    _READERS.add(reader)
+    reader.add_done_callback(_READERS.discard)
     return 1
 
 
-async def _wake_dispatcher(
-    request: ReconcileInput, readers: set[asyncio.Task[None]]
-) -> int:
+async def _wake_dispatcher(request: ReconcileInput) -> int:
     """Signal the dispatcher; a missing one is started by the isolated revive row, and
     any other failure waits for the next due tick."""
     try:
@@ -85,7 +82,7 @@ async def _wake_dispatcher(
         )
     except ApplicationError as error:
         if error.type == _NOT_FOUND:
-            return await _start_row(request, _REVIVE, readers)
+            return await _start_row(request, _REVIVE)
         workflow.logger.warning("dispatcher wake failed: %s", error)
     return 0
 
@@ -98,7 +95,6 @@ class ReconcileWorkflow:
     def __init__(self) -> None:
         """Nothing configured yet: the start input is the registry."""
         self._configured: ReconcileInput | None = None
-        self._readers: set[asyncio.Task[None]] = set()
 
     @workflow.signal
     def configure(self, request: ReconcileInput) -> None:
@@ -115,11 +111,11 @@ class ReconcileWorkflow:
                 request, self._configured = self._configured, None
             now = workflow.now()
             work = [
-                _start_row(request, row, self._readers)
+                _start_row(request, row)
                 for row in due_rows(request.rows, request.tick_seconds, last, now)
             ]
             if wake_due(request, last, now):
-                work.append(_wake_dispatcher(request, self._readers))
+                work.append(_wake_dispatcher(request))
             for result in await asyncio.gather(*work, return_exceptions=True):
                 if isinstance(result, Exception):
                     workflow.logger.warning("reconcile step failed: %s", result)
