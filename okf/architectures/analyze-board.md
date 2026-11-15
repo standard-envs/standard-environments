@@ -581,7 +581,7 @@ The board build adds three sections to the document, and the status read adds on
   domain-by-capability pair of five or more tasks, largest first and ties by domain then
   capability key (so equal pairs keep one order across builds, 2026-11-13), with each run
   group's mean reward over the pair's tasks it has a reward for and their count (`n_tasks`,
-  added 2026-11-13); the web's "Scores by domain and capability" card draws it.
+  added 2026-11-13); the bars of the web's "What the benchmark is made of" card draw it.
   Term names come from `TAXONOMY_REGISTRY`.
   The approved plan (`.notes/plans/2026-11-03-sector-analytics-plan.md`) stored per-cell
   sector tables written as each trial scores; the board build computes the section instead, as
@@ -1257,44 +1257,109 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   counted in the balanced score. For a viewer who cannot see one of a sector's tasks, a
   sector of fewer than three tasks keeps its count and loses its figures
   (`analyze_stats._trim_hidden_sectors`), since a mean over so few would reveal that task.
-- **"What the benchmark is made of" opens as a table, and its Pie chart switch draws the
-  chosen axis as a pie (2026-11-06).** The switch shows only on an axis with primaries
-  (domain and capability), where each task counts once. Every sector is a slice, plus a grey
-  "No label" slice for unlabelled tasks, so the slices sum to the board's tasks as the
-  table's shares do (`board-charts.sectorSlices`). Slices run largest first, in the table's
-  order, and take `SECTOR_HUES` by place, the charting skill's eight hues in light and dark,
-  with a stripe from the ninth slice on. The hues pass the palette checker only as
-  neighbours in that order, so a sector's colour follows its place, not the sector, and can
-  differ between boards. Slices of 4% or more carry a label, and
-  every slice is named in the legend (an HTML list under the canvas, which wraps at any
-  width) and on hover. A slice's hover card, and every sector name on the Sector tab (the
-  composition table, the legend, the pair chips of the scores card, the run group grid, the
-  strong and weak list and the order table), show the term's one-line registry definition
+- **"What the benchmark is made of" is one card: pair chips, then a row of the ring beside the
+  pair's bars (2026-11-14; a table beside a ring, and a separate scores card, until then).** Its
+  title is its only text about its figures: the card registry's `why` is optional and the frame
+  draws no empty `sub` line, so this card has neither. The chips use `chip(on, tight)`, with less
+  padding than the board's other chips. One function sizes the row, `board-charts.rowFit(n,
+  width, ringed)` (2026-11-14, the owner's fourth round: bars against the right edge, a ring
+  that grows into the space they leave, room for 20 run groups). `SectorMix` measures the
+  row's width with a `ResizeObserver` before paint and lays it out from the fit: ring and
+  bars side by side, 40 px apart (`ROW_GAP`), when the row holds the ring's 320 px least
+  twice plus the gap (680 px); stacked, ring over bars, below that. A run group's slot is the
+  room for bars (the row less the ring's 320 px and the gap when side by side, the whole row
+  when stacked or without a ring axis) less the plot's 16 px sides, split by `n`, held to 40
+  to 64 px; each bar is three quarters of its slot, rounded, and the gap the rest. The bars
+  block is the row's last part, exactly `n` slots plus 16 px wide, or the room when its bars
+  need more, and only then (slots at 40 px) its frame scrolls sideways. The ring is the
+  space left of the bars, at most the row's 472 px height (`UPRIGHT_HEIGHT`), centred in
+  that space; stacked, it is the row's width or 472 px. At a 1440 px page (a 1376 px row)
+  11 run groups get 64 px slots and a 472 px ring, 15 a 360 px ring, and 20 fit unscrolled
+  at 50 px slots with the ring at 320 px. The Axis switch sits in the ring's hole under the
+  task total, so the ring takes the row's whole height (it sat above a 440 px ring until
+  then). The
+  chips are its one control: a pick redraws the bars and lights the pair's slice in the ring,
+  its domain on Domain and its capability on Capability (`board-sectors.pairSlice`, handed to
+  `EChart`'s `highlight`). Nothing in the ring is a click target. The ring shows only on an
+  axis with primaries (domain and capability), where each task counts once; the Axis switch
+  offers only those axes, and a board with none keeps the chips and bars without a ring. The
+  sector table, its "thin" flag, the card naming one sector under the ring and the slice pick
+  are gone. Every sector is a slice, plus a grey "No label" slice for unlabelled tasks, so the
+  slices sum to the board's tasks (`board-charts.sectorSlices`), and that total sits in the
+  ring's middle. `board-charts.sectorPie(v, axis, size, definitions)` draws the ring from 56%
+  to 88% of its radius, starting at 90 degrees, `size` pixels square, the `ring` `rowFit`
+  gives `SectorRing`. Each slice carries its share as an inside label, printed in whichever
+  of the theme's text colour and the darker of its page (`--bg`, `Theme.bg`) and panel colours
+  has the higher WCAG contrast on that slice (`board-theme.darkest` and `inkOn`, with `contrast`
+  laying the translucent No label grey over the panel): the dark page is darker than its panel,
+  the light page is white and lighter, so only the dark theme's dark ink changes,
+  as the landing ring does since 2026-11-14 (white on amber and pink had read at 2.0 to 2.8:1); ECharts'
+  `minShowLabelAngle`, set to the angle a 28 px label spans on the ring's middle circle,
+  hides the label of a slice too narrow for it, and `labelLayout.hideOverlap` drops any that
+  still collide. Hover, or a tap on touch, shows the original pie's card: the sector's name,
+  registry definition, tasks and share. The ring is also a focusable group ("Sectors by
+  <axis>"): ArrowRight and ArrowLeft step that card through the slices with `EChart`'s `tip`
+  (ECharts `showTip`, `hideTip` on blur), and a hidden list it is described by names every
+  slice with its tasks, share and definition, the No label slice included. Slices run largest first and each takes one solid
+  colour by place: `SECTOR_HUES`, the charting skill's eight hues in light and dark, then
+  `SECTOR_SECOND_STEPS`, a second step of each hue (the landing lane's `SECOND_STEPS`), so the taxonomy's 16
+  capabilities (its largest ring axis) all differ; a longer axis would repeat them in order.
+  The stripes from the ninth slice on, and the label outline that kept shares legible over
+  them, are gone (2026-11-14). The hues pass the palette checker only as neighbours in that order, so a
+  sector's colour follows its place, not the sector, and can differ between boards. The ring
+  keeps its own chart hub, so its hover highlights no run group elsewhere; `EChart` no longer
+  takes `onHover`. Every sector name on the Sector tab (the pair chips, the run group grid,
+  the strong and weak list and the order table) shows the term's one-line registry definition on hover
   (2026-11-06, one `SectorName` helper). The definitions come from the taxonomy endpoint the
   benchmark form uses (`GET /custom-benchmarks/taxonomy`, `useTaxonomyRegistry`); if that
   read fails, the names show without them. Every board kind with a Sector section.
-- **The composition card has no label columns and no capability drill (2026-11-13).** The
-  table's columns are Sector, Tasks and Share, and the pie's hover card shows tasks and share.
-  Share divides a sector's tasks by every sector's tasks plus the unlabelled: the board's
-  tasks on an axis with primaries, and all sector memberships on one without. The web
-  dropped two columns, with their "?" cards. "Unsure labels" counted primary labels under
+- **The composition card has no label columns and no capability drill (2026-11-13).** A
+  slice's share divides its tasks by every sector's tasks plus the unlabelled, the board's
+  tasks. The web dropped two columns, with their "?" cards, before the table itself went
+  (2026-11-14). "Unsure labels" counted primary labels under
   `TAXONOMY_CONFIDENCE_BAR` (0.75), a score the classifier reports for its own label and not
   a measured accuracy. "Also tagged here" counted secondaries at 0.90 or more.
   Since 2026-11-14 `analyze_sectors` writes neither count on a term, and `LABELS` no longer
   reads a label's confidence. The web schema names neither, and zod strips unknown keys, so
   a board stored before then, which carries them, parses as a rebuilt one does.
-  The scores card replaced the "Capability inside each domain" switch and its table.
-- **"Scores by domain and capability" draws one pair's scores as bars (2026-11-13).** The card
-  follows the composition card on every board kind whose Sector section passes the gate. It
-  has one chip per `cross` pair, in `cross` order (largest first). A chip names the domain and
+  The pair bars replaced the "Capability inside each domain" switch and its table.
+- **The composition card draws one pair's scores as bars (2026-11-13; its own "Scores by
+  domain and capability" card until 2026-11-14).** The bars sit beside the ring (under it on a phone) on every board
+  kind whose Sector section passes the gate. The card has one chip per `cross` pair, in `cross` order (largest first). A chip names the domain and
   capability, gives the pair's task count and shows both registry definitions on hover
   (`SectorName`). A term's name is the board axis's label, else the taxonomy registry's
   (`useDefinitions("label")`), since a board can pass the gate with pairs while under half
   its tasks carry an axis, which then is not offered. The largest pair is selected first. The pick is the card's own state, so a
   lineup or pass-line change keeps it, and a pick a rebuild drops falls back to the first.
   `board-charts.pairScores` builds the bars: each run group's pair mean goes through
-  `ranked(v, rows, "reward")`, so colours, labels, lineup marks and cross-card hover match
-  every other chart. The card has the board's All / Lineup switch (`scope: true`) and follows
+  `ranked(v, rows, "reward", { upright: fit })`, where `fit(n, chars)` is the card's `rowFit` for the
+  `n` bars drawn and their names' lengths, and comes back on `Built.fit`, so colours (`colorOf`, by the run group's
+  place on the board, grey only for an id not on it), labels, lineup marks and cross-card
+  hover match every other chart. Since 2026-11-14 the bars stand upright, taken from the
+  upright bar design drafted for the public Benchmarks page (main's landing `barOption`
+  still draws its bars sideways, so the two share no code): best first from the left, the
+  mean above each bar (below one under zero, which hangs from the line), each run group's
+  whole name hanging under it, leaning to read up (`NAME_LEAN`, 20 degrees off vertical, so ECharts
+  rotates it 70; never cut) and ending
+  at its swatch (`nameMarkup(v, id, true)` puts the swatch after the name, with the `nu` and
+  `bu` styles' gap on the name's far side), so the swatches make one row under the axis, a 0 to 1 axis with
+  dotted lines every 0.25 and no tick labels, in a 472 px chart whose name band is what the
+  longest name needs, about cos 20 degrees of its length; a name long enough to leave the plot under 200 px makes the
+  chart taller instead (`PLOT_MIN`; `nameReach` counts about 7 px a character plus 15 for the gap and swatch, a 14 px
+  line and the 10 px margin). A leaning name reaches left of its bar by about sin 20 degrees of its length, so `rowFit`
+  takes each name's length, left to right, and widens the bars by `lean`, what the first names reach past the plot's
+  8 px side; the slots stay as they were and beside the ring the room comes out of the ring's, which can go under its
+  320 px least size by that much. The grid starts `lean` px in and drops `containLabel` for ECharts 6's
+  `outerBoundsMode: "auto"`, which keeps the names inside the canvas (so never under the ring or past the card) and
+  shrinks only the plot's bottom for them. The bar and slot are `rowFit`'s, so `Built.w` is its `chart`, the run
+  groups times the slot plus 16 plus `lean`; `EChart` draws a chart that names its
+  width at exactly that width, not stretched to the card, in a frame that scrolls sideways
+  when the card is narrower. The frame clips only when `Built.fit.scrolls` (a width with no fit always scrolls), so an
+  unscrolled bars block as narrow as one 80 px bar never cuts its hover card. For unscrolled bars that card drops ECharts'
+  `confine` and takes its own width (`width:max-content`, up to the shared 340 px), since inside an 80 px chart it would
+  wrap to 80; beside the ring, against the card's right edge, it opens left of the pointer, and stacked and centred on a
+  phone it centres on the bars. Scrolling bars keep the confined card, which their frame still cuts when it is wider. `upright` changes only `ranked`'s bar
+  series; its log and interval charts draw dots sideways as before. The card has the board's All / Lineup switch (`scope: true`) and follows
   the lineup until it is pressed, so `pairScores` takes the run groups from `scopeIds` as
   the ranked cards do. A run group with no cell for the pair has no bar, and a lineup member
   without one is named under the chart. A bar prints its value alone, even over fewer of the
@@ -1306,8 +1371,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   definitions (`aria-describedby` on a hidden sibling): a button's children are
   presentational, so the nested `SectorName` titles never reach a screen reader there.
   `BoardCard` hands every `table` card a `draw` function that renders a built chart with the
-  key and notes a chart card gets, and this card draws through it. With no pair of five tasks
-  the card says so in place of the chips. The Sector section carries
+  key and notes a chart card gets, and this card draws its bars through it. With no pair of five tasks
+  the card says so in place of the chips and still draws the ring. The Sector section carries
   `data-docs-target="analyze-sectors"`, the anchor for the Analyze guide's Sectors section.
 
 - **A failed attempt changes only the failure figures.** The leaderboard samples graded

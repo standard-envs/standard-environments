@@ -1,5 +1,6 @@
-import { cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { rowFit } from "./board-charts";
 import { type ChartHub, EChart } from "./echart";
 
 // A stand-in for each chart ECharts would draw: its handlers and the actions sent to it.
@@ -25,6 +26,97 @@ it("highlights the hovered configuration on the other charts, not the task it wa
   expect(charts[1].dispatchAction).toHaveBeenCalledWith({ type: "highlight", seriesName: "Model c0" });
   expect(charts[1].dispatchAction).toHaveBeenCalledWith({ type: "highlight", seriesId: "c0" });
   expect(charts[1].dispatchAction).not.toHaveBeenCalledWith({ type: "highlight", name: "org/task-a" });
+});
+
+it("highlights the point its owner names once the chart starts, and again after each redraw, and lets it go", () => {
+  const props = { hub: new Set() as ChartHub, onPick: () => undefined, label: "ring", configOf: () => null, labelOf: (key: string) => key };
+  const { rerender } = render(<EChart {...props} built={{ h: 100, opt: {} }} highlight={2} />);
+  expect(charts[0].dispatchAction).toHaveBeenLastCalledWith({ type: "highlight", seriesIndex: 0, dataIndex: 2 });
+  charts[0].dispatchAction.mockClear();
+  // A new option clears ECharts' highlight, so the same point is lit again.
+  rerender(<EChart {...props} built={{ h: 100, opt: { series: [] } }} highlight={2} />);
+  expect(charts[0].dispatchAction).toHaveBeenLastCalledWith({ type: "highlight", seriesIndex: 0, dataIndex: 2 });
+  rerender(<EChart {...props} built={{ h: 100, opt: { series: [] } }} highlight={null} />);
+  expect(charts[0].dispatchAction).toHaveBeenLastCalledWith({ type: "downplay", seriesIndex: 0 });
+});
+
+it("shows the hover card of the point its owner names, as a pointer would, and hides it once the owner names none", () => {
+  const props = { hub: new Set<never>(), onPick: () => undefined, label: "ring", configOf: () => null, labelOf: (key: string) => key };
+  const { rerender } = render(<EChart {...props} built={{ h: 100, opt: {} }} tip={3} />);
+  expect(charts[0].dispatchAction).toHaveBeenLastCalledWith({ type: "showTip", seriesIndex: 0, dataIndex: 3 });
+  rerender(<EChart {...props} built={{ h: 100, opt: {} }} tip={null} />);
+  expect(charts[0].dispatchAction).toHaveBeenLastCalledWith({ type: "hideTip" });
+});
+
+it("holds a highlight named before a lazy chart starts and lights it once the chart nears the viewport", () => {
+  let intersect: (entries: { isIntersecting: boolean }[]) => void = () => undefined;
+  vi.stubGlobal("IntersectionObserver", class {
+    /** Keep the callback so the test decides when the chart comes into view. */
+    constructor(fn: typeof intersect) { intersect = fn; }
+    /** Watch nothing; the test calls the callback itself. */
+    observe() {}
+    /** Stop watching. */
+    disconnect() {}
+  });
+  try {
+    render(<EChart built={{ h: 100, opt: {} }} hub={new Set()} onPick={() => undefined} label="ring" configOf={() => null} labelOf={(key) => key} highlight={2} />);
+    expect(charts).toHaveLength(0);
+    act(() => intersect([{ isIntersecting: true }]));
+    expect(charts[0].dispatchAction).toHaveBeenLastCalledWith({ type: "highlight", seriesIndex: 0, dataIndex: 2 });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("draws a chart that names its width at exactly that width, in a frame that scrolls it sideways when the card is narrower", () => {
+  const props = { hub: new Set() as ChartHub, onPick: () => undefined, label: "bars", configOf: () => null, labelOf: (key: string) => key };
+  render(<EChart {...props} built={{ h: 100, w: 480, opt: {} }} />);
+  const chart = screen.getByRole("img", { name: "bars" });
+  // Not stretched to a wider card, so bars keep their gap instead of spreading.
+  expect([chart.style.width, chart.style.minWidth, chart.className]).toEqual(["480px", "", ""]);
+  expect(chart.parentElement!.className).toBe("overflow-x-auto");
+  cleanup();
+  render(<EChart {...props} built={{ h: 100, opt: {} }} />);
+  expect(screen.getByRole("img", { name: "bars" }).parentElement!.className).toBe("");
+});
+
+it("clips a sized chart's frame only when its fit scrolls, so a hover card wider than one bar shows whole", () => {
+  const props = { hub: new Set() as ChartHub, onPick: () => undefined, label: "bars", configOf: () => null, labelOf: (key: string) => key };
+  const fits = rowFit(1, 1440);
+  render(<EChart {...props} built={{ h: 100, w: fits.chart, fit: fits, opt: {} }} />);
+  expect(screen.getByRole("img", { name: "bars" }).parentElement!.className).toBe("");
+  cleanup();
+  const scrolls = rowFit(30, 390);
+  render(<EChart {...props} built={{ h: 100, w: scrolls.chart, fit: scrolls, opt: {} }} />);
+  expect(screen.getByRole("img", { name: "bars" }).parentElement!.className).toBe("overflow-x-auto");
+});
+
+it("shows the hover card its owner named again after a redraw, which clears ECharts' own", () => {
+  const props = { hub: new Set<never>(), onPick: () => undefined, label: "ring", configOf: () => null, labelOf: (key: string) => key };
+  const { rerender } = render(<EChart {...props} built={{ h: 100, opt: {} }} tip={3} />);
+  charts[0].dispatchAction.mockClear();
+  rerender(<EChart {...props} built={{ h: 100, opt: { series: [] } }} tip={3} />);
+  expect(charts[0].dispatchAction).toHaveBeenLastCalledWith({ type: "showTip", seriesIndex: 0, dataIndex: 3 });
+});
+
+it("holds a hover card named before a lazy chart starts and shows it once the chart nears the viewport", () => {
+  let intersect: (entries: { isIntersecting: boolean }[]) => void = () => undefined;
+  vi.stubGlobal("IntersectionObserver", class {
+    /** Keep the callback so the test decides when the chart comes into view. */
+    constructor(fn: typeof intersect) { intersect = fn; }
+    /** Watch nothing; the test calls the callback itself. */
+    observe() {}
+    /** Stop watching. */
+    disconnect() {}
+  });
+  try {
+    render(<EChart built={{ h: 100, opt: {} }} hub={new Set()} onPick={() => undefined} label="ring" configOf={() => null} labelOf={(key) => key} tip={4} />);
+    expect(charts).toHaveLength(0);
+    act(() => intersect([{ isIntersecting: true }]));
+    expect(charts[0].dispatchAction).toHaveBeenLastCalledWith({ type: "showTip", seriesIndex: 0, dataIndex: 4 });
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it("gives screen readers each chart's data, or the reason it has none, under its title", () => {
