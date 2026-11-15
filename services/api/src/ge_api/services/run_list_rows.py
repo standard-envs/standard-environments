@@ -852,8 +852,8 @@ async def store_runs(session: AsyncSession, job_ids: Collection[UUID]) -> int:
 async def _answer(
     factory: async_sessionmaker[AsyncSession], asked: Sequence[tuple[int, UUID]]
 ) -> None:
-    """Recalculate the asked runs, clear the asks read and record a finished build in
-    one commit; an ask that commits during the pass stays for the next one."""
+    """Recalculate the asked runs and clear the asks read, in one commit; an ask that
+    commits during the pass stays for the next one."""
     async with factory() as session, session.begin():
         await session.execute(sa.select(sa.func.pg_advisory_xact_lock(_LOCK_CLASS, 0)))
         await store_runs(session, {job_id for _ask, job_id in asked})
@@ -865,7 +865,6 @@ async def _answer(
                 )
             )
         )
-        await record_built_shape(session)
 
 
 async def drain_run_asks(
@@ -893,12 +892,22 @@ async def drain_run_asks(
             continue
         except Exception:  # noqa: BLE001 -- fall back to this batch's runs one at a time
             logger.exception("run list pass failed runs=%d", len(batch))
+        # Review finding (a poison run retries the queue) shown bounded: a run that
+        # keeps failing shares a batch only with runs asked since, which go one at a
+        # time for that cycle; other batches commit alone: no fix (owner, 2026-11-15).
         for job_id in sorted(batch):
             try:
                 await _answer(factory, by_job[job_id])
             except Exception:  # noqa: BLE001 -- one run must not hold up the others
                 logger.exception("run list row failed job=%s", job_id)
                 failed = True
+    if runs:
+        # Once per pass, not per batch or run: while unbuilt it scans every listed run.
+        async with factory() as session, session.begin():
+            await session.execute(
+                sa.select(sa.func.pg_advisory_xact_lock(_LOCK_CLASS, 0))
+            )
+            await record_built_shape(session)
     return bool(runs), failed
 
 
