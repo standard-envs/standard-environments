@@ -1,5 +1,7 @@
 // Opens the page's Zero socket with no credentials and keeps nothing in the browser.
 import { Zero } from "@rocicorp/zero";
+import type { ChartLoader, MoreLoader } from "./analysis.ts";
+import type { PublicByTaskPart } from "./leaderboard.ts";
 import { connectionKind, mountCards, mountPage, type Connection, type PublicRun, type StoredPart } from "./render.ts";
 import { publicQueries, publicSchema } from "./schema.ts";
 
@@ -13,8 +15,10 @@ const DISCONNECT_MS = 10_000;
 /** A materialized query, as far as this page uses one. */
 interface View { addListener(listener: (rows: readonly unknown[], result: string) => void): unknown; destroy(): void; }
 
-/** Open the socket and keep the page in step with it: the list of cards, or the results of `listing` when one is named; `Client` is for tests. */
-export function startPublicBenchmark(root: HTMLElement, server: string, listing: string | null, Client: typeof Zero = Zero): void {
+/** Open the socket and keep the page in step with it: the list of cards, or the results of `listing` when one is named;
+ *  `Client` and the chart loaders are for tests. */
+export function startPublicBenchmark(root: HTMLElement, server: string, listing: string | null, Client: typeof Zero = Zero,
+  loadCharts?: ChartLoader, loadMore?: MoreLoader): void {
   const zero = new Client({ server, schema: publicSchema, kvStore: "mem", disconnectTimeoutMs: DISCONNECT_MS });
   /** Tell the view what the socket is doing. */
   const followConnection = (setConnection: (kind: Connection) => void) => {
@@ -32,6 +36,19 @@ export function startPublicBenchmark(root: HTMLElement, server: string, listing:
     return;
   }
   const runViews = new Map<number, View>();
+  let byTask: { measure: string; view: View } | null = null;
+  /** Show *measure*'s `bytask` part, dropping the last measure's view: By task reads one measure at a time. */
+  const showByTask = (measure: string) => {
+    if (byTask?.measure === measure) return;
+    byTask?.view.destroy();
+    const view = zero.materialize(publicQueries.publicBenchmark.bytask({ listing, measure })) as View;
+    byTask = { measure, view };
+    view.addListener((rows, result) => {
+      const [part] = rows as StoredPart[];
+      if (part) page.setByTask(measure, part.content as PublicByTaskPart);
+      else if (result === "complete") page.setByTask(measure, null);
+    });
+  };
   const page = mountPage(root, chunks => {
     for (const [chunk, view] of runViews) {
       if (chunks.has(chunk)) continue;
@@ -48,7 +65,7 @@ export function startPublicBenchmark(root: HTMLElement, server: string, listing:
         else if (result === "complete") page.setRuns(chunk, []);
       });
     }
-  });
+  }, loadCharts, loadMore, showByTask);
   followConnection(page.setConnection);
   const documents = zero.materialize(publicQueries.publicBenchmark.page({ listing })) as View;
   documents.addListener((rows, result) => page.setParts(rows as StoredPart[], result === "complete"));

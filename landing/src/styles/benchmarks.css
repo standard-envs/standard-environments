@@ -129,13 +129,10 @@
 .moreTile .barColumn { margin-top: 16px; }
 /* Bars at their widest slot sit centred in a wider tile; wider than their frame, they scroll from its left. */
 .moreTile .barChart { margin-inline: auto; }
-.scatterChart { width: 100%; }
-/* Rows run cheapest first across as many columns as the tile has room for, one column on a phone. */
-.pointLegend { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 232px), 1fr)); gap: 12px 24px; margin: 12px 0 0; padding: 0; list-style: none; font-size: 13px; }
-.pointLegend[hidden] { display: none; }
-.pointLegend li { display: grid; grid-template-columns: 10px minmax(0, 1fr); column-gap: 10px; align-items: start; }
-.pointSwatch { width: 10px; height: 10px; margin-top: 4px; border-radius: 50%; }
-.pointName { color: var(--fg); font-weight: 600; overflow-wrap: anywhere; }
-.pointName span { display: block; color: var(--muted); font-size: 11.5px; font-weight: 400; }
-.pointFigures { grid-column: 2; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+/* By task's search and task select, styled as the task pager's select; on a phone each takes the full row. */
+.taskPick { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; font-size: 13px; }
+.taskSearch, .taskSelect { min-width: 0; max-width: 100%; padding: 5px 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--raised); color: var(--fg); font: inherit; }
+.taskSearch { flex: 0 1 220px; }
+.taskSelect { flex: 1 1 280px; }
+.taskSearch:focus-visible, .taskSelect:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
 @media (max-width: 600px) { .analysisTile, .moreTile { padding: 14px 12px 16px; } }

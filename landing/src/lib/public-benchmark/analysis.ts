@@ -2,7 +2,7 @@
 // ring, and each model's mean score on the picked pair as bars. Every value goes in as text or escaped markup.
 import { watchFrame } from "../data-table.ts";
 import { button, el, redraw } from "./dom.ts";
-import type { LeaderboardRow } from "./leaderboard.ts";
+import type { LeaderboardRow, PublicByTaskPart, PublicMeasureRow } from "./leaderboard.ts";
 
 interface AnalysisTerm { label: string; definition: string; }
 interface AnalysisMean { mean: number; scored: number; }
@@ -28,8 +28,6 @@ interface Chart {
   dispatchAction(action: object): void;
   /** Free the chart and its canvas. */
   dispose(): void;
-  /** The canvas px of *value* in the series *finder* names. */
-  convertToPixel(finder: { seriesIndex: number }, value: number[]): number[];
 }
 
 /** What `analysis-charts.ts` exports: ECharts' `init`, with only the pie, bar and hover card registered. */
@@ -42,15 +40,18 @@ export const loadECharts: ChartLoader = () => import("./analysis-charts.ts");
 /** The charts See more opens under the tile, drawn into their host: told each new set of leaderboard rows, and to redraw
  *  when the theme switches. */
 export interface MoreView {
-  /** Take the leaderboard's *rows* and the *tile*'s groups, whose colours they keep, and redraw. */
-  set(rows: LeaderboardRow[], tile: PublicAnalysis["models"]): void;
+  /** Take the leaderboard's *rows*, the *tile*'s groups, whose colours they keep, the measures part's rows and the last
+   *  `bytask` part received, and redraw. */
+  set(rows: LeaderboardRow[], tile: PublicAnalysis["models"], measured?: PublicMeasureRow[], byTask?: ByTask): void;
   /** Draw again, as when the theme switches. */
   redraw(): void;
 }
+/** The last `bytask` part received: the measure it was asked for, and the part, null when the listing has none. */
+export type ByTask = { measure: string; part: PublicByTaskPart | null } | null;
 /** What `analysis-more.ts` exports. */
 export interface MoreModule {
-  /** Build See more's tiles in *host* of *doc*, drawing with *charts*. */
-  mountMore(doc: Document, host: HTMLElement, charts: ChartModule): MoreView;
+  /** Build See more's tiles in *host* of *doc*, drawing with *charts*; By task calls *ask* with the measure it shows. */
+  mountMore(doc: Document, host: HTMLElement, charts: ChartModule, ask?: (measure: string) => void): MoreView;
 }
 /** Loads See more's charts on its first opening. */
 export type MoreLoader = () => Promise<MoreModule>;
@@ -434,12 +435,16 @@ function meanOption(shown: Shown, t: Tokens, { size, animate }: { size: Layout; 
 
 
 /** The section, hidden until an `analysis` part arrives, with `set` taking each new one and the leaderboard's rows. */
-export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: MoreLoader = loadMoreCharts) {
+export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: MoreLoader = loadMoreCharts,
+  askByTask: (measure: string) => void = () => {}) {
   let data: PublicAnalysis | null = null;
+  let byTask: ByTask = null;
   let picked = ALL;
   let shown: string | null = null;
   let board: LeaderboardRow[] = [];
+  let measuredRows: PublicMeasureRow[] = [];
   let shownBoard: string | null = null;
+  let shownMeasured: string | null = null;
   let more: MoreView | null = null;
   let opening = false;
   let reopened = false;
@@ -516,14 +521,14 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
     reopened = false;
     try {
       const [module, echarts] = await Promise.all([loadMore(), loadCharts()]);
-      more = module.mountMore(doc, moreHost, echarts);
+      more = module.mountMore(doc, moreHost, echarts, askByTask);
     } catch (error) {
       console.error("The Analysis section cannot open its further charts", error);
       moreHost.replaceChildren();
     } finally {
       opening = false;
     }
-    if (more) return more.set(board, data?.models ?? []);
+    if (more) return more.set(board, data?.models ?? [], measuredRows, byTask);
     if (reopened && !moreHost.hidden) return openMore();
     showMore(false);
   }
@@ -702,7 +707,7 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
     section,
     /** Take the listing's `analysis` part, or none, and its leaderboard *rows* for See more; a part the section cannot
      *  draw hides it and leaves the rest of the page drawn. */
-    set(part: PublicAnalysis | null, rows: LeaderboardRow[]): void {
+    set(part: PublicAnalysis | null, rows: LeaderboardRow[], measured: PublicMeasureRow[] = []): void {
       // Zero may hand over a fresh copy of an unchanged part, so its text, not its identity, tells whether to
       // redraw and ask again; the part is a few KB.
       const text = JSON.stringify(part);
@@ -712,6 +717,13 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
       if (rowsChanged) {
         shownBoard = rowsText;
         board = rows;
+      }
+      // The measures part's rows draw only in See more, so their change leaves the tile alone.
+      const measuredText = JSON.stringify(measured);
+      const measuredChanged = measuredText !== shownMeasured;
+      if (measuredChanged) {
+        shownMeasured = measuredText;
+        measuredRows = measured;
       }
       // A rows-only change redraws All's bars under the same guard as a new part.
       if (text !== shown || rowsChanged) {
@@ -730,9 +742,14 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
         section.hidden = !data;
         if (data) askCharts();
       }
-      // See more redraws in place only when its rows' or the tile's groups' text changes, as the tile does for its part;
+      // See more redraws in place only when its rows', the tile's groups' or the measures rows' text changes, as the tile does for its part;
       // it runs after the section's visibility is set, so a hidden section's charts draw nothing.
-      if (rowsChanged) more?.set(board, part?.models ?? []);
+      if (rowsChanged || measuredChanged) more?.set(board, part?.models ?? [], measuredRows, byTask);
+    },
+    /** Take the `bytask` part of *measure*, null when the listing has none, and redraw See more; the tile never reads it. */
+    setByTask(measure: string, part: PublicByTaskPart | null): void {
+      byTask = { measure, part };
+      more?.set(board, data?.models ?? [], measuredRows, byTask);
     },
   };
 }

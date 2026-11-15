@@ -514,37 +514,46 @@ when the section comes within 300px of the screen (`landing/DESIGN.md` § Charts
 section stays: the domains and scores show as visible tables in place of the ring and bars, and code that never
 loaded is fetched again when the part next changes.
 
-Under the tile, one See more button, closed on load, opens two more charts drawn from the `leaderboard` part's rows, not
-from `analysis`. Their code (`landing/src/lib/public-benchmark/analysis-more.ts`, which also registers ECharts' scatter)
-loads only on that first opening. Per round draws each model group's `cost_per_round` as the tile's own bars, through
-the same `barOption` and `analysisLayout`, cheapest first, each in the group's tile colour (`slotsBeside`: the slot
-`rowSlots` gives the same identity among the tile's `analysis.models`, and a group the tile lacks takes the next slot past
-them whose fill no group on the chart wears, wrapping only once all sixteen fills are worn) with
-its value printed above it on a linear axis from 0, the exact value in its hover card and table. `fitted` prints the first of
-three, two and one figures, then "<1¢" for a cost under a cent, no wider than the bar's slot (`analysisLayout`'s `slot`),
-measured at the value's 600 12px font or estimated at `NAME_CHAR` a character, so no value outruns its slot. Groups
-are matched to tile slots by model, harness and reasoning, in leaderboard order when two share all three, until the API
-publishes a stable group key. `costText` (`leaderboard.ts`, shared by the page renderer and See more) prints a cost in
-cents, four places under a cent, and two significant figures under a hundredth of a cent. A switch of
-Cost, Total tokens, Input tokens, Cached tokens and Output tokens (2026-11-15: the last three added), Cost picked first,
-moves the same chart to `tokens_per_round`, `input_tokens_per_round`, `cached_tokens_per_round` or
-`output_tokens_per_round`, one `MEASURES` row each; a 0 draws a zero-height bar printing "0", and a null or a missing field (a part stored before #1925) leaves the group out. Score against cost puts one named dot per
-group at its `cost_per_round` and `mean_score`, with no whiskers, its cost axis from 0 and its score axis from a tenth below
-the lowest score to a tenth above the highest, rounded out to tenths within 0 to 1, as the app's card fits it. A
-`labelLayout` callback (`namePlacer`) puts each one-line name (`shortName`: the model, plus the harness when another group
-shares the model, plus the reasoning when another shares both) right or left of its own dot, at most its own height off, clear of every
-name, dot and leader line, a line touching another or a box counting as crossing it (`meets`, `crosses`). Two groups at one
-cost and score share a dot, so `namePlacer` reports both as missed, as it does a label ECharts has not measured. The leader lines are ECharts' scatter `labelLine`,
-which 6.1.0 draws (a real-chart SSR test holds it). If any name has no such spot, `draw` redraws the dots unnamed and shows a list under the chart,
-one row per group, cheapest first, with its colour, name, harness line, mean score and cost. Every group with the value is drawn, with no lineup control. A group whose value is null has no bar or dot, as a model with no mean has no bar on the
-tile, and a measure no group has says so in one line. With no group holding both a mean score and a cost, the
-Score against cost tile hides, on every lane, as Analysis hides without its part. Neither chart carries a caption or note beyond its title and switch.
-These rules hold for every lane's rows alike. See more hides with the Analysis section, so a listing with no drawable
-`analysis` part shows neither chart, on every lane, though its leaderboard has the figures. While open, a live update
-redraws both charts in place; while closed or under a hidden section (`draw` returns on `host.closest("[hidden]")`), they
-draw nothing and show the latest rows when shown again. A failed load of their code closes See more and the next opening
-loads it again; an opening made while that load was pending loads again when it fails, if See more is still open. A hidden table gives each chart's figures
-to a screen reader, and when `paint` throws, `draw` hides both chart boxes and shows those tables in their place.
+Under the tile, one See more button, closed on load, opens five more tiles of the tile's own upright bars: Per round,
+Ranked, Wall time per trial, Score per $100 and By task. Their code (`landing/src/lib/public-benchmark/analysis-more.ts`) loads
+only on that first opening. Every tile is one `barTile`: a title, a switch over its rows of the measure registry (shown
+only with more than one), and a data source; each draws through the tile's `barOption` and `analysisLayout`, each bar in
+the group's tile colour (`slotsBeside`: the slot `rowSlots` gives the same identity among the tile's `analysis.models`,
+and a group the tile lacks takes the next slot past them whose fill no group on the chart wears, wrapping only once all
+sixteen fills are worn), its value printed above it on a linear axis from 0, the exact value in its hover card and table.
+Bars run fewest first, and Score per $100 best first. `fitted` prints the first of three, two and one figures, then
+"<1¢" for a cost under a cent, no wider than the bar's slot (`analysisLayout`'s `slot`), measured at the value's 600 12px
+font or estimated at `NAME_CHAR` a character, so no value outruns its slot. Groups are matched to tile slots by model,
+harness and reasoning, in leaderboard order when two share all three, until the API publishes a stable group key; a
+measures row is matched the same way, never by its position. `costText` (`leaderboard.ts`, shared by the page renderer
+and See more) prints a cost in cents, four places under a cent, and two significant figures under a hundredth of a cent.
+Per round's switch is Cost, Total tokens, Input tokens, Cached tokens, Output tokens and Reasoning tokens, Cost picked
+first: the first five read the `leaderboard` part's `cost_per_round`, `tokens_per_round`, `input_tokens_per_round`,
+`cached_tokens_per_round` and `output_tokens_per_round`, and Reasoning tokens reads the `measures` part's
+`reasoning_tokens` round total. Ranked's nine buttons, in the app card's order (Input, Output, Cached, Reasoning, Cache
+write and Uncached input tokens, Thinking share, Cache hit rate, Cost), and Wall time per trial each draw the `measures`
+part's stored `median` per trial for that key, the shares as percentages and wall time as the app prints a duration.
+Score per $100 is a group's `mean_score` over its `cost_per_round`, times 100. By task has Ranked's nine buttons and
+reads one `bytask:<key>` part at a time through the `publicBenchmark.bytask` query (`client.ts` keeps one view, drops
+the last measure's on a switch, and never asks twice for the same measure; the `page` query skips `bytask:%`). It asks
+when the tile first draws or its switch moves. Its `taskPicker` lists the tasks with a mean on some group (n above 0),
+widest spread between groups first, named by `taskLabel` (org shown only for a name two orgs share), filtered by the
+search box, keeping the pick while it is listed; each bar is the group's mean on that task, joined to its `measures` row
+by the part's `groups` key, never by position, and a group with n 0 has no bar. A 0 draws a zero-height bar printing "0";
+a null or a missing figure (a leaderboard part stored before #1925, a group with no reasoning round, a measure no task
+recorded) leaves the group out, and a group with no cost or a $0 cost has no Score per $100. A measure no group has says
+so in one line, and a tile none of whose measures has a figure hides, on every lane: a listing with no `measures` part
+yet shows Per round and Score per $100 only, with Reasoning tokens saying no model has it. By task stays hidden until
+its measure's part arrives, and on every lane a listing with no `bytask` part for the measure (one built before the
+part existed) keeps it hidden; after a switch it shows no bars and no
+notice until the new part arrives. No tile carries a caption or
+note beyond its title and switch. These rules hold for every lane's rows alike. See more hides with the Analysis section,
+so a listing with no drawable `analysis` part shows no See more tile, on every lane, though its leaderboard has the
+figures. While open, a live update of either part redraws every tile in place; while closed or under a hidden section
+(`draw` returns on `host.closest("[hidden]")`), they draw nothing and show the latest rows when shown again. A failed
+load of their code closes See more and the next opening loads it again; an opening made while that load was pending
+loads again when it fails, if See more is still open. A hidden table gives each chart's figures to a screen reader, and
+when `paint` throws, that tile hides its chart box and shows its table in its place until a draw works.
 
 The worker refreshes a listing at the end of a benchmark's rebuild pass (`refresh_listed`), in its own transaction,
 after the watched-group check and even when that check raised, so a launch that keeps breaking cannot hold the page

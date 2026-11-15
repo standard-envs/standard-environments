@@ -727,3 +727,42 @@ test("the socket carries no credentials, keeps nothing, and a drop never falls b
   press("Hide all graded runs");
   assert.equal(runs.destroyed, true);
 });
+
+test("By task's measure is read through one bytask view at a time, asked once per measure", /** Fails if a switch keeps the last view, a measure is asked twice, or an empty result hands over nothing. */ async () => {
+  const { document } = parseHTML("<!doctype html><html><body><main></main></body></html>");
+  const root = document.querySelector("main");
+  const { FakeZero, made } = fakeZero();
+  const held = { ask: null, sets: [] };
+  /** A chart that draws nothing. */
+  const chart = { setOption() {}, resize() {}, dispatchAction() {}, dispose() {} };
+  /** A chart module whose every chart is the quiet one. */
+  const loadCharts = async () => ({ init: /** The quiet chart. */ () => chart });
+  /** A See more module that keeps the ask it is given and every `bytask` part handed to it. */
+  const loadMore = async () => ({
+    mountMore: /** Keep *ask*. */ (doc, host, charts, ask) => {
+      held.ask = ask;
+      return { set: /** Keep *byTask*. */ (rows, tile, measured, byTask) => held.sets.push(byTask), redraw() {} };
+    },
+  });
+  startPublicBenchmark(root, "https://zero.example", LISTING, FakeZero, loadCharts, loadMore);
+  const [zero] = made;
+  const analysis = JSON.parse(readFileSync(new URL("./fixtures/public-analysis-part.json", import.meta.url), "utf8"));
+  zero.views[0].fire([...parts(), { listingId: LISTING, part: "analysis", digest: "d", content: analysis }], "complete");
+  await new Promise(resolve => setTimeout(resolve, 0));
+  root.querySelector(".moreButton").click();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  held.ask("input_tokens");
+  const first = zero.views.at(-1);
+  assert.deepEqual(first.query.args, { listing: LISTING, measure: "input_tokens" });
+  held.ask("input_tokens");
+  assert.equal(zero.views.at(-1), first, "the same measure is not asked again");
+  const part = { groups: ["g0"], tasks: [{ org: "acme", name: "wide", means: [1], n: [1] }] };
+  first.fire([{ listingId: LISTING, part: "bytask:input_tokens", digest: "b", content: part }], "complete");
+  assert.deepEqual(held.sets.at(-1), { measure: "input_tokens", part });
+  held.ask("output_tokens");
+  assert.equal(first.destroyed, true, "the last measure's view goes");
+  const second = zero.views.at(-1);
+  assert.deepEqual(second.query.args, { listing: LISTING, measure: "output_tokens" });
+  second.fire([], "complete");
+  assert.deepEqual(held.sets.at(-1), { measure: "output_tokens", part: null }, "a listing with no part for the measure hands over none");
+});
