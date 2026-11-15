@@ -798,9 +798,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--include-graded-timeouts",
         action="store_true",
         help=(
-            "Clear historical graded agent errors (a timeout or a non-zero exit) when "
-            "persisted grading succeeded, score 0 a timeout whose verifier wrote no "
-            "reward, and restore the grade of a split run failed on a non-zero exit."
+            "Clear historical agent errors whose reward Harbor counts (an exhausted "
+            "budget or a refusal) when persisted grading succeeded, score 0 a timeout "
+            "whose verifier wrote no reward, and restore the grade of a split run "
+            "failed on one."
         ),
     )
     outcome_backfill.add_argument(

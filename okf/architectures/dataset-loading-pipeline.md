@@ -395,21 +395,26 @@ CAS upload. Selected trials and paired analyzer trials must be completed,
 nonerrored, and finitely graded; exact retained analyzer evidence must include
 supported outcomes for both `reward_hacking` and `task_specification`.
 
-A completed trial with an agent error Harbor grades after (`AgentTimeoutError`, and
-since 2026-11-02 `NonZeroAgentExitCodeError`) remains eligible when Harbor produced finite,
-successful grades, including aggregate errors superseded by the exact root or
+A completed trial with an agent error whose reward Harbor's error policy table counts (an
+exhausted budget such as `AgentTimeoutError`, or a refusal such as `AgentSafetyRefusalError`;
+since issue 1863 never `NonZeroAgentExitCodeError`, which import status marks `failed`)
+remains eligible when Harbor produced finite, successful grades, including aggregate errors superseded by the exact root or
 namespaced step score. Shared dimension collection preserves duplicate and unnamed
 step namespaces and refuses malformed, conflicting or nonfinite step rewards. This applies to real-agent and paired analyzer imports,
 including protected evidence. The importer retains the earned score and raw Harbor
-record while clearing the effective error. Such an error the verifier left with no
+record while clearing the effective error. A timeout the verifier left with no
 reward and no reward error is read as a graded 0 (`scored_agent_error`) at ingest,
 in import status and replay (`_status`), and in analyzer selection. The protected
 `numeric-grading-v1` projection still refuses it: that derivative discloses only the
 grader's own numbers, and this grader wrote none. Missing evidence, failed graders and
 proven zero-model-call attempts still fail the existing completion checks. Since
-2026-10-14 so does a multi-step run in which any step raised other than an agent timeout or a
-cancellation (`classify_step_failures`, including a step only the agent-phase record holds):
+2026-10-14 so does a multi-step run in which any step raised other than a cancellation or an
+error whose reward Harbor counts beside the trial's successful grade, its `reward` with finite dimensions and no reward error a root error would fail on (a rewardless timed-out step is the 0 above)
+(`classify_step_failures`, including a step only the agent-phase record holds):
 import status is `failed` and grade admission refuses it, as live ingest does ("failed attempt (step)" in run-outcome-classification.md).
+A split Batch run whose grader result holds no agent error takes its agent record's: an error Harbor
+does not count there makes import status `failed` (`cancelled` for a cancellation), as live ingest
+fails it through `classify_agent_record` (issue 1863 review).
 Since 2026-11-13 so does a grade whose grader said its own run did not score, such as an apex
 `grade_details.json` whose run status is not `completed` (a check crashed)
 (`classify_grader_refusal`), whether or not the agent raised: import status is `failed` and grade admission refuses it with

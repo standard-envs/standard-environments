@@ -302,6 +302,36 @@ resource "google_monitoring_alert_policy" "cloud_sql_memory" {
   depends_on = [google_project_service.required]
 }
 
+# On 2026-11-14 `ge-billing` passes held both cores at 100% for 102 and then 639 minutes, and nothing
+# paged; in the 7 days before, the 60 s mean stayed above 90% for 15+ minutes twice (37 and 21 minutes).
+resource "google_monitoring_alert_policy" "cloud_sql_cpu" {
+  for_each              = local.main_vm
+  display_name          = "ge-dev-pg CPU above 90%"
+  combiner              = "OR"
+  notification_channels = local.alert_channels
+  conditions {
+    display_name = "CPU utilization above 90% for 15 minutes"
+    condition_threshold {
+      filter          = "resource.type = \"cloudsql_database\" AND resource.labels.database_id = \"${var.project_id}:${module.ge_database.instance_name}\" AND metric.type = \"cloudsql.googleapis.com/database/cpu/utilization\""
+      comparison      = "COMPARISON_GT"
+      threshold_value = 0.9
+      duration        = "900s"
+      aggregations {
+        alignment_period   = "60s"
+        per_series_aligner = "ALIGN_MEAN"
+      }
+    }
+  }
+  # Review note: like cloud_sql_memory and cloud_sql_lock_waits, it names its own runbook section
+  # (local.runbook names Alerts) and sets no auto_close: a threshold incident closes once the
+  # series reads under 90% again, and the series resumes after a restart.
+  documentation {
+    content   = "Postgres is using nearly all its CPU, so every query on the instance slows down. Runbook: okf/runbooks/main-vm.md, section CPU."
+    mime_type = "text/markdown"
+  }
+  depends_on = [google_project_service.required]
+}
+
 # In the 72 h to 2026-10-28, 10+ lock waiters lasting 10 minutes came three times (88-200
 # minutes, peaks 58-126); two were leaked sessions, one ending in an OOM restart.
 resource "google_monitoring_alert_policy" "cloud_sql_lock_waits" {

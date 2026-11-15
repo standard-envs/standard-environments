@@ -189,6 +189,7 @@ from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
     SCORE_REASON_KEY,
+    TIMEOUT_ZERO_KEY,
     AttemptFailure,
     classify_agent_phase,
     classify_agent_record,
@@ -201,7 +202,6 @@ from ge_core.harbor.attempt_outcome import (
     collect_agent_model_call_evidence,
     collect_verifier_stdout,
     graded_agent_error,
-    graded_zero_key,
     ungraded_agent_error,
     zero_reward_view,
 )
@@ -1725,23 +1725,23 @@ async def ingest_trial_result(
     trusted_calls = (
         evidence.agent_model_calls if evidence.agent_model_calls_trusted else None
     )
-    # A graded agent error (Harbor's timeout or non-zero exit) the verifier left with no
-    # reward is a finished 0; the stored payload keeps Harbor's raw result.
+    # A timeout the verifier left with no reward is a finished 0; an agent error Harbor
+    # counts keeps its grade. The stored payload keeps Harbor's raw result.
     error_zero = error_evidence and ungraded_agent_error(
-        scrubbed_trial,
-        agent_record=evidence.agent_record,
-        reward_errors=reward_errors,
-        model_calls=trusted_calls,
+        scrubbed_trial, agent_record=evidence.agent_record, reward_errors=reward_errors
     )
     scored_error = error_evidence and graded_agent_error(
         zero_reward_view(scrubbed_trial) if error_zero else scrubbed_trial,
         agent_record=evidence.agent_record,
         reward_errors=reward_errors,
-        model_calls=trusted_calls,
     )
     attempt_failure = (
         (None if scored_error else classify_agent_record(evidence.agent_record))
-        or classify_step_failures(scrubbed_trial, agent_record=evidence.agent_record)
+        or classify_step_failures(
+            scrubbed_trial,
+            agent_record=evidence.agent_record,
+            reward_errors=reward_errors,
+        )
         or classify_agent_phase(
             evidence.agent_record
             if evidence.agent_record is not None
@@ -1861,9 +1861,7 @@ async def ingest_trial_result(
         harbor_payload[ATTEMPT_FAILURE_KEY] = attempt_failure.projection()
     else:
         if error_zero:
-            harbor_payload[graded_zero_key(scrubbed_trial, evidence.agent_record)] = (
-                True
-            )
+            harbor_payload[TIMEOUT_ZERO_KEY] = True
         # Review (PR 765, a no-answer timeout counted as a scored zero): by design. A
         # graded timeout made model calls and its empty answer is the agent running out
         # of time, so it earns 0; a `no_answer` also earns 0 after agent output

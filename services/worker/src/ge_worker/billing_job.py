@@ -5,10 +5,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import UTC, datetime
+import math
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from functools import partial
+from typing import Any, Final
 
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_core.adapters.billing_export import BillingExport
@@ -17,6 +20,43 @@ from ge_worker.cost_jumps import jump_report
 from ge_worker.usage_allocate import allocate_usage
 
 logger = logging.getLogger(__name__)
+
+#: Postgres cancels a pass's statement that runs longer. On 2026-11-14 one statement
+#: held both Cloud SQL cores for hours; after #1869 the slowest takes 0.6 to 3 s.
+# Review note: no statement grows with a run of missed passes. The import writes one
+# export day per transaction, Postgres times each executemany row alone, `allocate_day`
+# reads one day, and the waiting-row reads scale with whole tables (0.06 to 3 s today).
+STATEMENT_LIMIT: Final = timedelta(minutes=5)
+
+
+def billing_sessions(
+    limit: timedelta = STATEMENT_LIMIT,
+) -> async_sessionmaker[AsyncSession]:
+    """The process's sessions, every new connection given `statement_timeout` *limit*;
+    call it before anything connects, since a connection already open keeps none."""
+    from ge_api.db.session import get_engine, get_sessionmaker  # noqa: PLC0415
+
+    sessions = get_sessionmaker()
+    # Rounded up: Postgres reads `0ms` as no limit at all.
+    setting = f"{math.ceil(limit / timedelta(milliseconds=1))}ms"
+    # Review note: one listener per engine; only `_main` calls this, once per process,
+    # and `dispose_engine` drops the engine with its listeners.
+    # Review note: not asyncpg `server_settings` in `connect_args`: on Cloud SQL the
+    # engine's `async_creator` is called with no arguments, so the setting never lands.
+    event.listen(
+        get_engine().sync_engine, "connect", partial(_limit_statements, setting)
+    )
+    return sessions
+
+
+def _limit_statements(setting: str, dbapi_connection: Any, _record: Any) -> None:
+    """Set `statement_timeout` outside any transaction, so no rollback undoes it; the
+    server cancels by itself, since asyncpg's cancel cannot pass the Cloud SQL proxy."""
+    dbapi_connection.run_async(
+        lambda conn: conn.execute(
+            "select set_config('statement_timeout', $1, false)", setting
+        )
+    )
 
 
 async def run_pass(
@@ -77,7 +117,7 @@ async def _log_jumps(
 
 async def _main() -> None:
     """Run one pass from the job's environment; a failure fails the execution."""
-    from ge_api.db.session import dispose_engine, get_sessionmaker  # noqa: PLC0415
+    from ge_api.db.session import dispose_engine  # noqa: PLC0415
     from ge_worker.schema_gate import (  # noqa: PLC0415
         assert_database_schema_current,
     )
@@ -87,7 +127,7 @@ async def _main() -> None:
     table = settings.billing_export_table
     if not table:
         raise RuntimeError("GE_WORKER_BILLING_EXPORT_TABLE names no export table")
-    sessions = get_sessionmaker()
+    sessions = billing_sessions()
     try:
         await assert_database_schema_current(sessions)
         export = BillingExport(project=table.split(".", 1)[0], table=table)

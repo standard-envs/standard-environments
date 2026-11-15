@@ -582,8 +582,8 @@ Local-lane image staging runs in the worker's launch, and its `LocalImageUnavail
 without retry (`ge_worker.service`); no workflow or activity contract changed.
 
 Every Worker, the job worker's and the orchestrator's, runs workflows with `WORKFLOW_RUNNER`
-(`ge_api/temporal_client.py`), which passes `ge_core` and pydantic through the sandbox so a new
-run does not re-import them on the event loop; that re-import caused the `TMPRL1101` deadlocks of
+(`ge_api/temporal_client.py`), which passes `ge_core`, pydantic, `pydantic_settings`, `dotenv` and `ge_worker.settings`
+through the sandbox so a new run does not re-import them on the event loop; that re-import caused the `TMPRL1101` deadlocks of
 issue #1075 (`okf/runbooks/worker-loop.md`, Workflow sandbox).
 
 ## Server
@@ -609,11 +609,11 @@ not an infrastructure retry reason. Source builder failures use
 `task_image_build_setup_failed` (`SANDBOX_STARTUP_LOSS`), bounded by the retry
 count, spend ceiling, credential identity and execution lineage.
 
-An agent error Harbor grades after (its `GRADED_AGENT_ERRORS`: a timeout, and since
-2026-11-02 a non-zero agent exit) with completed, error-free grading retains its earned
-score. Ingest clears the effective error, so the worker keeps Harbor's successful
+An agent error whose reward Harbor's error policy table counts (an exhausted budget such as
+a timeout, or a refusal; never a non-zero exit, issue 1863) with completed, error-free
+grading retains its earned score. Ingest clears the effective error, so the worker keeps Harbor's successful
 terminal result; proven no-model-call and incomplete-grader attempts still fail.
-Such an error the verifier left with no reward at all scores 0 at ingest; Harbor exits
+A timeout the verifier left with no reward at all scores 0 at ingest; Harbor exits
 non-zero for it, so the worker's `_promote_graded_agent_errors` ends the job `succeeded`
 once every trial has a complete grade (`completed_graded_run(every_trial=True)`), before usage reconciliation reads the status.
 

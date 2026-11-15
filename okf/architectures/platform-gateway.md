@@ -1139,7 +1139,9 @@ call. `global_disable_no_log_param: true` makes LiteLLM ignore a body's `no-log`
 every callback (probe 2026-11-10). LiteLLM logs a stream the client stopped reading as a success with
 error code 499, and the record calls it `client_disconnected`. The gateway's Cloud Run service gets CPU only
 while a request runs, so a write still running after the response is throttled; only an instance stopped within about 10 s of
-its last call can lose one (throwaway `cpu_idle` service, 2026-11-10).
+its last call can lose one (throwaway `cpu_idle` service, 2026-11-10). The checked-in configuration
+sets `cpu_idle = false` (instance-based billing), which takes effect at the next manual `terraform apply`; from
+then such a write is not throttled, and only an instance shut down before the write ends can lose it.
 
 **Switch.** Settings > API keys shows "Keep a record of my gateway calls" (`users.record_gateway_calls`,
 default on; `GET` and `PUT /settings/gateway-calls`). A change writes a `record_switch` ask on
