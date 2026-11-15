@@ -6539,3 +6539,47 @@ def test_the_ship_ask_revision_asks_for_groups_a_ship_left_stale(
                     {**groups, **values, "js": jobs[shipped], "jp": jobs[plain]},
                 )
         engine.dispose()
+
+
+def test_the_ship_ask_revision_downgrade_puts_back_the_asks_before_it(
+    migrated_database: str,
+) -> None:
+    """`fcc1fa9bc54b`'s downgrade leaves every summary ask trigger and function as the
+    revision before it installed them, with the ones it added gone."""
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    triggers = sa.text(
+        "SELECT tgrelid::regclass::text || '.' || tgname, pg_get_triggerdef(oid) "
+        "FROM pg_trigger WHERE NOT tgisinternal AND tgname LIKE 'run_group_ask%'"
+    )
+    functions = sa.text(
+        "SELECT proname, prosrc FROM pg_proc WHERE proname LIKE 'run_group_ask%'"
+    )
+
+    def asks() -> tuple[dict[str, str], dict[str, str]]:
+        """Every summary ask trigger's definition and ask function's source."""
+        with engine.connect() as connection:
+            return (
+                dict(connection.execute(triggers).tuples().all()),
+                dict(connection.execute(functions).tuples().all()),
+            )
+
+    try:
+        # The asks as the earlier upgrades write them, from below `e7a2c4b8d15f`, which
+        # installs them, not as this revision's downgrade leaves them.
+        command.downgrade(config, "d4f7a1c93e2b")
+        command.upgrade(config, "7c4e1a9d2f60")
+        before = asks()
+        command.upgrade(config, "fcc1fa9bc54b")
+        upgraded = asks()
+        command.downgrade(config, "7c4e1a9d2f60")
+        assert asks() == before
+        assert set(upgraded[1]) - set(before[1]) == {
+            "run_group_ask_job_provider_phases",
+            "run_group_ask_update_job_provider_phases",
+        }
+        update = "job_submissions.run_group_ask_update"
+        assert upgraded[0][update] != before[0][update]
+    finally:
+        command.upgrade(config, "head")
+        engine.dispose()
