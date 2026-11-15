@@ -39,10 +39,10 @@ ASK_TABLES: tuple[tuple[str, str, str, tuple[str, ...], tuple[str, ...]], ...] =
         ("state = 'open'", "task_id"),
         ("campaign_id", "task_id"),
     ),
-    # Review finding shown invalid (asks every stored group of the benchmark): the plan
-    # asks on a membership change, only the benchmark's Community campaign groups are
-    # asked, one ask per group per statement, and no measured incident needs a narrower
-    # match. A pushed fix moves a member to its new version by updating the row.
+    # Review finding shown invalid (asks every stored group of the benchmark): which
+    # groups a member change moves depends on each one's failed slots, so the ask names
+    # the benchmark's Community campaign groups once per statement and the pass decides.
+    # A pushed fix moves a member to its new version by updating the row.
     (
         "custom_benchmark_tasks",
         _STORING.format(match="g.custom_benchmark_id = r.benchmark_id"),
