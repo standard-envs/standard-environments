@@ -166,6 +166,9 @@ def _conditions(viewer: Viewer, filters: RunFilters) -> list[sa.ColumnElement[bo
         where.append(RunListRow.submitted_by == filters.submitted_by)
     if filters.q:
         where.append(stored_text_search(filters.q))
+    # Review finding (the key prefixes are written in two services) shown invalid: a
+    # writer-side change fails `test_every_filter_counts_as_rest_totals_it` for every
+    # viewer, as changing a prefix here showed (2026-11-15); none matches silently.
     for prefix, value in (
         ("dataset:", filters.dataset_id),
         ("cb:", filters.custom_benchmark_id),

@@ -39,6 +39,8 @@ HEADERS = {
     "operator": as_user(ADMIN),
 }
 #: The statements a count sends after the caller is authenticated.
+# Review finding (a cap with no incident) shown invalid: this is the test's bound on
+# statements sent, not a limit the product enforces, so Code rule 12 does not apply.
 COUNT_BUDGET = 4
 
 
