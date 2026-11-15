@@ -444,8 +444,9 @@ one head conflict on that line instead of both merging (2026-11-07, Q3); the cod
 Since 2026-11-15 the pre-push hook runs that test for every new or changed file under
 `migrations/versions/` (`SHARED_GUARD_INPUTS`). Before then the hook never selected it for a
 revision, because no test names one. #1907 added `c7d2e5a19f43` without moving the file and
-merged beside #1896's `b5e81d0c4a37`; both revise `e9cb8dc66a24`. Main's migrate (run
-43753669719) then refused the two heads until merge revision `5de587441ffc` joined them.
+merged beside #1896's `b5e81d0c4a37`; both revised `e9cb8dc66a24`, so main's migrate (run
+43753669719) refused the two heads. #1973 put `c7d2e5a19f43` after `b5e81d0c4a37` but left the
+file at `b5e81d0c4a37`; it now names `c7d2e5a19f43`.
 
 ## Inline launch presentation
 

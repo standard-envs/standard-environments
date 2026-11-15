@@ -83,8 +83,8 @@ def test_the_real_chain_ends_at_the_head_the_code_reads() -> None:
     files = [p for p in REAL_VERSIONS.glob("*.py") if p.name != "__init__.py"]
     assert len(ordered) == len(files)
     merges = [x.revision for x in ordered if "+" in x.down_revision]
-    # Joins keep the dataset, Skill2Env, analysis, draft, refinement, metrics, catalog
-    # search, gateway call, facet and compute usage histories; add a new join here.
+    # Recorded joins preserve the dataset, Skill2Env, analysis, draft, refinement,
+    # metrics, catalog search and gateway call histories; add a new join here.
     assert merges == [
         "149a1b2c3d4e",
         "b980fe205c1b",
@@ -103,7 +103,6 @@ def test_the_real_chain_ends_at_the_head_the_code_reads() -> None:
         "e947b955d610",
         "c71e4a9d2b58",
         "525956acc6d6",
-        "5de587441ffc",
     ]
 
 
