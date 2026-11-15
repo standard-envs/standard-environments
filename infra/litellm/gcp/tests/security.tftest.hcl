@@ -288,8 +288,8 @@ run "only_the_runtime_proxy_scales_to_zero" {
   }
 }
 
-# Review asked for proof the jobs run: Terraform cannot start LiteLLM, so that proof
-# is the post-apply ConnectTimeout log count in runbook section 5.
+# This checks only the configured flag: Terraform cannot start LiteLLM, so the
+# post-apply ConnectTimeout log count in runbook section 5 proves the jobs run.
 run "the_gateway_keeps_its_cpu_between_requests" {
   command = plan
 
