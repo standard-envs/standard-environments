@@ -5,12 +5,15 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import sqlalchemy as sa
+from alembic import command
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_analyses_api import _custom_run_group
 from test_live_changes import _heard, _job, _registry, _sent, _shadow, _subjects
+from test_migrations import _alembic_config
 
 from ge_api.db.tables import (
     GcpZoneStockout,
@@ -27,13 +30,16 @@ from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.live_changes import readable_subjects
 from ge_api.services.run_group_summaries import store_run_group
 from ge_api.services.run_groups import _run_group_reads
+from ge_api.testing import temporary_migrated_database
 from ge_core.models.trial import CredentialSource
 from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
 
-RETRY_MIGRATION = (
-    Path(__file__).parents[1] / "migrations/versions/20261114_live_run_group_retry.py"
-)
+MIGRATIONS = Path(__file__).parents[1] / "migrations/versions"
+RETRY_MIGRATION = MIGRATIONS / "20261115_retry_state_missed_wakes.py"
+#: The retry triggers as first released, which the current migration replaces.
+PREVIOUS_MIGRATION = MIGRATIONS / "20261114_live_run_group_retry.py"
+PREVIOUS_REVISION = "f0d2dd002eee"
 
 
 async def test_a_retry_state_hears_the_groups_of_each_written_row(session) -> None:
@@ -128,6 +134,63 @@ async def test_every_retry_table_names_real_columns_and_has_its_triggers(
         assert triggers == {}, table
         assert f"after update of {', '.join(columns)} on" in update, table
         assert set(re.findall(r"new\.(\w+)", update)) == set(columns), table
+
+
+def _retry_objects(url: str) -> tuple[set[tuple[str, str, str]], set[tuple[str, str]]]:
+    """The database's retry triggers (table, name, definition) and notify functions."""
+    engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+    try:
+        with engine.connect() as connection:
+            triggers = connection.execute(
+                sa.text(
+                    "SELECT c.relname, t.tgname, pg_get_triggerdef(t.oid) "
+                    "FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid "
+                    "WHERE t.tgname LIKE 'live_run_group_retry_%'"
+                )
+            )
+            functions = connection.execute(
+                sa.text(
+                    "SELECT proname, prosrc FROM pg_proc "
+                    "WHERE proname LIKE 'live_run_group_retry_%'"
+                )
+            )
+            return {tuple(r) for r in triggers}, {tuple(r) for r in functions}
+    finally:
+        engine.dispose()
+
+
+def _named(tables: Any) -> tuple[set[tuple[str, str]], set[str]]:
+    """The trigger and function names a retry registry creates."""
+    triggers = {(t, "live_run_group_retry_write") for t, _, _ in tables} | {
+        (t, "live_run_group_retry_update") for t, _, columns in tables if columns
+    }
+    return triggers, {f"live_run_group_retry_{t}" for t, _, _ in tables}
+
+
+def test_the_head_leaves_exactly_its_registrys_retry_triggers(database_url) -> None:
+    """Upgrading from `f0d2dd002eee` leaves only the registry's triggers, and the
+    downgrade rebuilds byte for byte what `f0d2dd002eee` itself created."""
+    with temporary_migrated_database(database_url, purpose="retry-triggers") as url:
+        config = _alembic_config(url)
+        command.downgrade(config, PREVIOUS_REVISION)
+        restored = _retry_objects(url)
+        command.downgrade(config, "-1")
+        assert _retry_objects(url) == (set(), set())
+        command.upgrade(config, PREVIOUS_REVISION)
+        assert _retry_objects(url) == restored
+        command.upgrade(config, "head")
+        triggers, functions = _retry_objects(url)
+    assert ({(t, n) for t, n, _ in triggers}, {n for n, _ in functions}) == _named(
+        _registry(RETRY_MIGRATION, "RETRY_TABLES")
+    )
+    sources = dict(functions)
+    for table, subjects, _ in _registry(RETRY_MIGRATION, "RETRY_TABLES"):
+        assert subjects in sources[f"live_run_group_retry_{table}"], table
+    previous = _registry(PREVIOUS_MIGRATION, "RETRY_TABLES")
+    assert _registry(RETRY_MIGRATION, "PREVIOUS_TABLES") == previous
+    assert ({(t, n) for t, n, _ in restored[0]}, {n for n, _ in restored[1]}) == (
+        _named(previous)
+    )
 
 
 async def test_a_running_groups_routine_writes_leave_its_retry_state_alone(
