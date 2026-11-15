@@ -124,3 +124,10 @@
   status: pass
   method: "Re-read the 'failed attempt (step)' row of run-outcome-classification.md and the multi-step import paragraph of dataset-loading-pipeline.md against classify_step_failures, _successful_grade and graded_agent_error in attempt_outcome.py and the classify_step_failures callers in results.py, cli_run_import.py and cli_run_artifacts.py; the rest of each note was not re-read."
   details: "PR 1895 review round 2: a counted step error is spared only beside the grade graded_agent_error accepts (primary reward, finite dimensions, aggregate-only reward errors); live ingest, import status, grade admission and analysis selection pass their reward errors."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1863-refusal-follows-harbor"
+  at: "2026-11-15T02:01:18Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'failed attempt (agent)' row against results.py live ingest (classify_agent_record(None), classify_agent_phase declining a trial-level exception), trial_policy.py outcome_class, void_trial and regradable_trial, run_group_retries.py _operator_regrade_candidates and the replacement's operator rerun, and the worker test keeping a one-machine exit's job failed; other rows were not re-read for this stamp."
+  details: "PR 1895 review round 2: a one-machine NonZeroAgentExitCodeError beside a reward reads void, its job fails as grader_exception, and the group offers Regrade beside Retry failed; one-machine parity with split Batch is issue 1908."
