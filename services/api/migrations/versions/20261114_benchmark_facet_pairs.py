@@ -1,5 +1,5 @@
 """Store each publication's facet pairs; catalog writes mark the ones they change.
-Revision ID: b5e81d0c4a37. Revises: 7c4e1a9d2f60."""
+Revision ID: b5e81d0c4a37. Revises: e9cb8dc66a24."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "b5e81d0c4a37"
-down_revision: str | None = "7c4e1a9d2f60"
+down_revision: str | None = "e9cb8dc66a24"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
