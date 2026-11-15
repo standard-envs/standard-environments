@@ -1,0 +1,21 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/fix-billing-statement-limit"
+  at: "2026-11-14T19:31:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'The bill' section's first two paragraphs against services/worker/src/ge_worker/billing_job.py (STATEMENT_LIMIT, billing_sessions, _limit_statements, _main, run_and_report) and get_engine/get_sessionmaker in services/api/src/ge_api/db/session.py; confirmed the 5-minute limit and the cancel-then-raise behaviour with services/worker/tests/test_billing_job.py against local Postgres. The rest of the note was not re-read, and nothing was checked on production."
+  details: "The bill section now says every connection the ge-billing job opens gets a 5-minute statement_timeout, that Postgres cancels a longer statement so the pass raises and the execution fails, that the next pass resumes from the import's watermark, and that the API and worker connections do not get the limit."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/fix-billing-statement-limit"
+  at: "2026-11-14T19:31:55Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Billing job (2026-10-30)' paragraph against infra/control-plane/dev/billing_job.tf (task_count 1, max_retries 0, timeout 21600s, cpu 1, memory 4Gi, schedule '30 */6 * * *') and services/worker/src/ge_worker/billing_job.py. IAM grants, deploy.yml and the rest of the note were not re-read."
+  details: "The billing job paragraph now notes beside the 6-hour timeout that Postgres cancels any statement of the job's past 5 minutes, pointing to compute-usage-metering.md."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/fix-billing-statement-limit"
+  at: "2026-11-14T19:50:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Billing job (2026-10-30)' paragraph after reflowing the three lines this branch changed; the facts it states were checked earlier against infra/control-plane/dev/billing_job.tf. The rest of the note was not re-read."
+  details: "Reflowed the billing job paragraph's first lines to the note's width; the 5-minute statement limit now reads 'a statement past 5 minutes is cancelled'."

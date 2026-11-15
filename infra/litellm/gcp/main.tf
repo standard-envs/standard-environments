@@ -268,9 +268,10 @@ resource "google_cloud_run_v2_service" "gateway" {
       ports {
         container_port = 4000
       }
+      # LiteLLM's scheduled jobs timed out against Prisma while Cloud Run throttled idle CPU (2026-11-13).
       resources {
         limits            = { cpu = "1", memory = "2Gi" }
-        cpu_idle          = true
+        cpu_idle          = false
         startup_cpu_boost = true
       }
       volume_mounts {

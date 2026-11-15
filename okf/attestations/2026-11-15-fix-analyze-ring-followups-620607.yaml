@@ -1,0 +1,27 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-ring-followups"
+  at: "2026-11-15T00:43:34Z"
+  kind: reread
+  status: pass
+  method: "Re-read the composition card bullet (row sizing, keyboard and hidden list) and the scores bullet (lean, empty chart) against board-charts.ts (rowFit, place, RING_FLOOR, sectorSlices) and board-sectors.tsx (SectorRing live region, SectorMix wrappers); the 1374 px row figures come from the :3090 walk; the rest of the note was not re-read."
+  details: "Adds the 280 px ring floor with its measurement and the stacked fallback, the polite live region, the empty chart's stacked width with the clip still beside the ring under about 1,032 px, and corrects the 1440 page figures to the measured 472, 321 and 294 px rings."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-analyze-ring-followups"
+  at: "2026-11-15T00:43:42Z"
+  kind: reread
+  status: pass
+  method: "Read the Initial guides section against the change: this PR edits only the text of three sentences in docs_seed/analyze.json (block ids, structure, targets and media unchanged); test_docs_seed.py passed 28 of 28 on ge_test_analyze_ring_followup."
+  details: "Nothing in the note changes; the Analyze guide's composition text names the ring floor, the stacked fallback, the arrow-key announcement and the empty Lineup notice."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-analyze-ring-followups"
+  at: "2026-11-15T00:43:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because it lists analyze-board.md as a source. Searched it for analyze-board, composition, ring, rowFit and Sector: its one hit is the sources entry. The note's campaign rules were not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-ring-followups"
+  at: "2026-11-15T01:04:01Z"
+  kind: reread
+  status: pass
+  method: "Re-read the composition card bullet's measured sentence against the walk: the 1440-11 shots show 12 bars (pixel count) and the measured chart is 821 = 12 x 64 + 16 + 37; the rest of the note was not re-read."
+  details: "Corrects the live RandomBench count from 11 to 12 run groups at the 472 px ring."

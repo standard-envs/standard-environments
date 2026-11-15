@@ -1,5 +1,5 @@
 """Ask for a run group's stored row when its job's shipped run tree is recorded.
-Revision ID: fcc1fa9bc54b. Revises: 7c4e1a9d2f60."""
+Revision ID: fcc1fa9bc54b. Revises: f0d2dd002eee."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "fcc1fa9bc54b"
-down_revision: str | None = "7c4e1a9d2f60"
+down_revision: str | None = "f0d2dd002eee"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

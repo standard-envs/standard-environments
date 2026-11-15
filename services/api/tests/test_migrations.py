@@ -6495,7 +6495,7 @@ def test_the_ship_ask_revision_asks_for_groups_a_ship_left_stale(
         "revision": "c" * 40,
     }
     try:
-        command.downgrade(config, "7c4e1a9d2f60")
+        command.downgrade(config, "f0d2dd002eee")
         with engine.begin() as connection:
             for statement in seed:
                 connection.execute(sa.text(statement), values)
@@ -6568,11 +6568,11 @@ def test_the_ship_ask_revision_downgrade_puts_back_the_asks_before_it(
         # The asks as the earlier upgrades write them, from below `e7a2c4b8d15f`, which
         # installs them, not as this revision's downgrade leaves them.
         command.downgrade(config, "d4f7a1c93e2b")
-        command.upgrade(config, "7c4e1a9d2f60")
+        command.upgrade(config, "f0d2dd002eee")
         before = asks()
         command.upgrade(config, "fcc1fa9bc54b")
         upgraded = asks()
-        command.downgrade(config, "7c4e1a9d2f60")
+        command.downgrade(config, "f0d2dd002eee")
         assert asks() == before
         assert set(upgraded[1]) - set(before[1]) == {
             "run_group_ask_job_provider_phases",
