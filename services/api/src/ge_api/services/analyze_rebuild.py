@@ -53,8 +53,8 @@ def start_rebuilds(
 
 
 async def ask_owed_rebuilds(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """One `analyze-rebuild-ask` pass: start each owner whose mark still owes a pass, so
-    a start lost after its commit costs minutes; returns how many owners it asked."""
+    """One `analyze-rebuild-ask` pass: start each owner still owing a pass, by a board
+    mark or a dirty model setup, so a lost start costs minutes; returns owners asked."""
     from ge_api.services.analyze_stats import marked_owners
 
     # A build clears a held board's setup `dirty`, so a setup is dirty only while it
