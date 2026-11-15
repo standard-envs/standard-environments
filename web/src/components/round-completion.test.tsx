@@ -757,6 +757,29 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     expect(within(confirm).getByRole("button", { name: "Start campaign" })).toBeDisabled();
   });
 
+  it("says a round planned on a self-hosted model cannot become a campaign, without naming the owner's keys", /** A self-hosted model spends none of the owner's keys and no campaign runs on one. */ async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+      kind: "ready", missingTaskCount: 1, regrades: [],
+      requests: [{
+        run: {
+          agents: ["codex"],
+          gateway: "litellm",
+          credential_id: null,
+          targets: [{ harness: "codex", provider_model_id: "sh-a08ef901-unsloth-qwen3.8" }],
+        },
+      }],
+    });
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)), true);
+
+    await user.click(screen.getByRole("button", { name: "Convert to Campaign" }));
+
+    const confirm = await screen.findByRole("group", { name: "Convert round to campaign" });
+    expect(within(confirm).getByRole("alert")).toHaveTextContent("A campaign cannot run on a self-hosted model.");
+    expect(within(confirm).getByRole("alert")).not.toHaveTextContent(/owner's keys|platform/i);
+    expect(within(confirm).getByRole("button", { name: "Start campaign" })).toBeDisabled();
+  });
+
   it("offers a conversion only where the page allows one, and on a Community model group but not a Library one", /** A Library model group's round is not converted. */ () => {
     mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
     expect(screen.queryByRole("button", { name: "Convert to Campaign" })).not.toBeInTheDocument();

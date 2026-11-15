@@ -15,6 +15,9 @@ export function campaignSetupLine(campaign: Pick<Campaign, "harness" | "harnessV
 /** Why a round planned on platform funding cannot become a campaign. */
 export const CONVERT_OWN_ROUTE = "A round on the owner's keys cannot become a campaign; start one from the benchmark.";
 
+/** Why a round planned on a self-hosted model cannot become a campaign. */
+export const CONVERT_SELF_HOSTED = "A campaign cannot run on a self-hosted model.";
+
 /** How a campaign's status reads on its tile and its board. */
 export const CAMPAIGN_STATUS: Readonly<Record<string, { label: string; tone: "warn" | "accent" | "ok" | "neutral" }>> = {
   filling: { label: "Filling", tone: "warn" },

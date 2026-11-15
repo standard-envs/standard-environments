@@ -1615,8 +1615,14 @@ async def _agent_credential(
     source_id = _agent_source(job)
     if source_id is None:
         if chosen is not None:
+            route = job.gateway_route
+            payer = (
+                "a self-hosted model"
+                if route is not None and is_self_hosted_alias(route.entry_model)
+                else "the owner's keys"
+            )
             raise RoundCompletionRefused(
-                "this round ran on the owner's keys, so its agent takes no credential"
+                f"this round ran on {payer}, so its agent takes no credential"
             )
         return None, []
     source = await session.get(UserCredential, source_id)

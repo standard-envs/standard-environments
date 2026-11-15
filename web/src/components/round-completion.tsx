@@ -29,12 +29,12 @@ import { queryKeys, usePickerRoster } from "@/data/hooks";
 import { customBenchmarkSource, datasetSource, submitRunGroupBody } from "@/data/run-groups-client";
 import { judgeConfigurationRefusal, judgeSelectionEnvironment } from "@/data/run-setup";
 import { retryTrialGrading } from "@/data/trial-stream";
-import { CONVERT_OWN_ROUTE } from "@/lib/campaign-copy";
+import { CONVERT_OWN_ROUTE, CONVERT_SELF_HOSTED } from "@/lib/campaign-copy";
 import { KIND_LABEL } from "@/lib/credential-catalog";
 import { cardRowKey, listingStalledMessage } from "@/lib/harness-versions";
 import { useIdentity } from "@/lib/identity";
 import { frozenSuffix, judgesText, optionsText } from "@/lib/leaderboard-format";
-import { configurationModelLabel } from "@/lib/self-hosted";
+import { configurationModelLabel, isSelfHostedAlias } from "@/lib/self-hosted";
 
 /** A round's model identity as a panel shows it; a progress read adds its routes. */
 type RoundConfiguration = LeaderboardConfiguration &
@@ -112,10 +112,16 @@ function planCredential(plan: CompletionPlan): string {
   return typeof run?.credential_id === "string" ? run.credential_id : "";
 }
 
-/** Whether a plan spends platform money: a gateway run naming no credential. */
+/** Whether a plan runs a self-hosted model, which the owner's keys do not pay for. */
+function planSelfHosted(plan: CompletionPlan): boolean {
+  const run = plan.requests[0]?.run as { targets?: { provider_model_id?: string }[] } | undefined;
+  return run?.targets?.some((target) => isSelfHostedAlias(target.provider_model_id ?? "")) ?? false;
+}
+
+/** Whether a plan spends the owner's keys: a gateway run naming no credential, on no self-hosted model. */
 function planOnPlatform(plan: CompletionPlan): boolean {
   const run = plan.requests[0]?.run as Record<string, unknown> | undefined;
-  return run?.gateway === "litellm" && !run.credential_id;
+  return run?.gateway === "litellm" && !run.credential_id && !planSelfHosted(plan);
 }
 
 /** Field text as the number a run field takes; blank is `null`. */
@@ -408,7 +414,9 @@ function CompleteRoundAction({
             ? "The campaign locks the round's model"
             : `Launches the ${tasks} this round is missing with its model locked`}
           {` (${shown.harness} ${shown.harnessVersion}, ${effortLabel(shown)})`}
-          {converting ? "." : plan !== null && planOnPlatform(plan) ? " on the owner's keys." : " on your own credential."}
+          {converting || (plan !== null && planSelfHosted(plan))
+            ? "."
+            : plan !== null && planOnPlatform(plan) ? " on the owner's keys." : " on your own credential."}
         </p>
         <dl aria-label="Round model (locked)" className="grid gap-1 text-faint">
           <dt className="font-mono text-[10.5px]">model · locked</dt>
@@ -677,9 +685,11 @@ function ConvertRound({
       ? "Join that campaign instead: one round fills one campaign."
       : !run
         ? "Every missing task only needs a regrade, so complete this round instead."
-        : planOnPlatform(plan)
-          ? CONVERT_OWN_ROUTE
-          : null;
+        : planSelfHosted(plan)
+          ? CONVERT_SELF_HOSTED
+          : planOnPlatform(plan)
+            ? CONVERT_OWN_ROUTE
+            : null;
   const countRefusal =
     pledged === null || !Number.isSafeInteger(pledged) || pledged < 1 || pledged > most
       ? `Enter a whole number from 1 to ${most}.`

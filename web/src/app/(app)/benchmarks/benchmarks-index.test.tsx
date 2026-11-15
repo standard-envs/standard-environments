@@ -829,6 +829,31 @@ describe("BenchmarksPage", () => {
       expect(confirm).not.toHaveTextContent("on your own credential");
     });
 
+    it("names no payer when the plan replays a self-hosted model", async () => {
+      const user = userEvent.setup();
+      vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+        kind: "ready",
+        missingTaskCount: 4,
+        requests: [{
+          run: {
+            gateway: "litellm",
+            credential_id: null,
+            targets: [{ harness: "codex", provider_model_id: "sh-a08ef901-unsloth-qwen3.8" }],
+          },
+        }],
+        regrades: [],
+      });
+      await showRound(user);
+
+      await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
+
+      const confirm = await screen.findByRole("group", { name: "Confirm round completion" });
+      expect(confirm).toHaveTextContent(/with its model locked \([^)]+\)\./);
+      expect(confirm).not.toHaveTextContent("owner's keys");
+      expect(confirm).not.toHaveTextContent("on your own credential");
+      expect(confirm).not.toHaveTextContent(/platform/i);
+    });
+
     it("reports how many groups launched when a later group fails", async () => {
       const user = userEvent.setup();
       const requests = [{ idempotency_key: "complete-round:a:0" }, { idempotency_key: "complete-round:b:0" }];
