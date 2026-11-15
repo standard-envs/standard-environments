@@ -2,7 +2,7 @@ import {mustGetQuery} from '@rocicorp/zero';
 import {handleQueryRequest} from '@rocicorp/zero/server';
 import {z} from 'zod';
 import {publicQueries, publicSchema} from './public-schema.ts';
-import {LIST_QUERIES, PAGE_QUERIES, groupListArgs, pageKey, pageSelection, queries} from './queries.ts';
+import {LIST_QUERIES, PAGE_QUERIES, groupListArgs, type groupListSelection, pageKey, pageSelection, queries} from './queries.ts';
 import {schema, type SyncContext} from './schema.ts';
 import {readRequestBody} from './body.ts';
 import {READ_KINDS, type ReadKind} from './kinds.ts';
@@ -86,12 +86,13 @@ export async function handleRequest(request: Request, authorizationURL: string, 
   if (!body.success) return Response.json({error: 'Invalid query request'}, {status: 400});
   const pages = new Map<string, z.output<typeof pageSelection>>();
   const resources = new Map<string, {kind: string; id: string}>();
-  const lists = new Map<string, z.output<typeof groupListArgs>>();
+  const lists = new Map<string, z.output<typeof groupListSelection>>();
   for (const query of body.data[1]) {
     if (query.name in LIST_QUERIES) {
       const selection = groupListArgs.safeParse(query.args[0]);
       if (!selection.success) return Response.json({error: 'Invalid group list arguments'}, {status: 400});
-      lists.set(JSON.stringify(Object.values(selection.data).map(id => id.toLowerCase())), selection.data);
+      const forwarded = LIST_QUERIES[query.name] ? {...selection.data, own: true as const} : selection.data;
+      lists.set(JSON.stringify(Object.values(forwarded).map(value => typeof value === 'string' ? value.toLowerCase() : value)), forwarded);
       continue;
     }
     if (query.name in PAGE_QUERIES) {

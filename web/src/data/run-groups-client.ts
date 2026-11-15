@@ -851,6 +851,15 @@ function agedStockout(stockout: NonNullable<z.infer<typeof storedSummarySchema>[
   };
 }
 
+/** The part of a stored campaign group row the campaign page reads. */
+const storedNewerSchema = z.object({ newer_version_task_ids: z.array(z.string()).optional().default([]) });
+
+/** The newer task versions a stored group row names; none when it stores none. */
+export function storedNewerVersions(summary: unknown): readonly string[] {
+  const stored = storedNewerSchema.safeParse(summary);
+  return stored.success ? stored.data.newer_version_task_ids : [];
+}
+
 /** A group from its stored Zero row as of *now* (ms): no children, the stockout aged as REST
  *  ages it; null when the row does not parse, so REST answers instead. */
 export function fromStoredSummary(summary: unknown, now: number): RunGroup | null {
