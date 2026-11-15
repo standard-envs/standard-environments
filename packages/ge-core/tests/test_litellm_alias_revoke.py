@@ -112,15 +112,15 @@ async def test_a_key_under_a_longer_alias_is_never_deleted() -> None:
 
 async def test_revoking_an_alias_reads_on_until_a_page_holds_its_key() -> None:
     """A first page of loose matches does not end the lookup before ALIAS's key."""
-    loose = hashlib.sha256(b"sk-loose").hexdigest()
+    loose = [hashlib.sha256(f"sk-loose-{n}".encode()).hexdigest() for n in range(100)]
 
     def respond(request: httpx.Request) -> httpx.Response:
-        """Put a loose match on page 1 and ALIAS's own key on page 2."""
+        """Fill page 1 with 100 loose matches and put ALIAS's own key on page 2."""
         if request.url.path == "/key/delete":
             return httpx.Response(200, json={"deleted_keys": [ALIAS]})
         if request.url.params["page"] == "1":
-            return key_list(f"{ALIAS}-trial-2", loose, page=1, pages=2)
-        return key_list(ALIAS, OLD_KEY_HASH, page=2, pages=2)
+            return key_list(f"{ALIAS}-trial-2", *loose, page=1, pages=2, total=101)
+        return key_list(ALIAS, OLD_KEY_HASH, page=2, pages=2, total=101)
 
     calls = await _revoke_alias(respond)
 
@@ -171,8 +171,27 @@ def _row_without_alias() -> httpx.Response:
             ),
             "/key/list returned no key list",
         ),
+        (
+            httpx.Response(
+                200,
+                json={
+                    "keys": [],
+                    "total_count": 0,
+                    "current_page": 1,
+                    "total_pages": True,
+                },
+            ),
+            "/key/list returned no key list",
+        ),
     ),
-    ids=("unreachable", "no-keys", "bare-hashes", "no-alias", "no-total-pages"),
+    ids=(
+        "unreachable",
+        "no-keys",
+        "bare-hashes",
+        "no-alias",
+        "no-total-pages",
+        "boolean-total-pages",
+    ),
 )
 async def test_an_alias_lookup_that_fails_raises_and_deletes_nothing(
     answer: httpx.Response, error: str

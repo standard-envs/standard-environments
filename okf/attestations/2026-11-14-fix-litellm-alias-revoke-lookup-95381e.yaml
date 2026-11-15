@@ -40,3 +40,10 @@
   status: pass
   method: "Read both changed passages against LiteLlmProxyClient.revoke_virtual_key_alias/_alias_has_key and se_key_access.stop_se_key/grant_se_key/drain_sync_asks at this branch's head. test_a_mint_landing_inside_a_stops_revoke_is_still_revoked fails on d0971c9d6a (the minted key stays live) and passes here; test_a_key_minted_between_the_lookup_and_the_delete_is_deleted_too and the no-alias case fail on d0971c9d6a and pass here. The rest of the note was not re-read."
   details: "Review round 2 (PR 1905, 2026-11-15): the alias-revoke paragraph now says a found key is deleted by key_aliases (so a mint since the lookup goes too), the lookup stops at the first page holding the exact alias, and a row with no key_alias fails the revoke; the SE-key passage adds that stop_se_key revokes on every ask whose key no longer works, even when released_at is set, and why."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/fix-litellm-alias-revoke-lookup"
+  at: "2026-11-15T13:50:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the alias-revoke paragraph against LiteLlmProxyClient._alias_has_key after the boolean total_pages fix; the rest of the note was not re-read this round."
+  details: "A boolean total_pages now fails the revoke closed, alongside a missing or non-integer one."

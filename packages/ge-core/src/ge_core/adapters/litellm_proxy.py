@@ -696,10 +696,8 @@ class LiteLlmProxyClient:
     async def revoke_virtual_key_alias(self, alias: str) -> None:
         """Delete every key under `alias` when /key/list finds one. LiteLLM logs a
         delete that finds no key as two ERROR tracebacks, so none is sent then."""
-        # Review note (PR 1905): a mint after an empty lookup outlives this, as one
-        # after the old lone delete did; stop_se_key revokes on every ask for that.
-        # A found key is deleted by alias, so a mint since the lookup goes too. A
-        # fresh job pays one GET; a failing delete already failed prepare.
+        # A found key is deleted by alias, so a mint since the lookup goes too; a mint
+        # after an empty lookup needs its caller to ask again, as stop_se_key does.
         if await self._alias_has_key(alias):
             await self._request(
                 "POST",
@@ -720,7 +718,12 @@ class LiteLlmProxyClient:
             response = await self._request("GET", f"/key/list?{query}")
             data = self._json_object(response, endpoint="/key/list")
             keys, pages = data.get("keys"), data.get("total_pages")
-            if not isinstance(keys, list) or not isinstance(pages, int):
+            # bool subclasses int, and a boolean page count must not end the lookup.
+            if (
+                not isinstance(keys, list)
+                or not isinstance(pages, int)
+                or isinstance(pages, bool)
+            ):
                 raise LiteLlmProxyContractError(
                     "LiteLLM /key/list returned no key list"
                 )

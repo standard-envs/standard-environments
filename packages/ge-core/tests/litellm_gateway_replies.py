@@ -6,9 +6,14 @@ import httpx
 
 
 def key_list(
-    alias: str, *hashes: str, page: int = 1, pages: int | None = None
+    alias: str,
+    *hashes: str,
+    page: int = 1,
+    pages: int | None = None,
+    total: int | None = None,
 ) -> httpx.Response:
-    """A /key/list?return_full_object=true page holding one key per token hash."""
+    """A /key/list?return_full_object=true page holding one key per token hash;
+    `total` is the match count across every page, as LiteLLM reports it."""
     total_pages = pages if pages is not None else (1 if hashes else 0)
     return httpx.Response(
         200,
@@ -24,7 +29,7 @@ def key_list(
                 }
                 for token in hashes
             ],
-            "total_count": len(hashes),
+            "total_count": total if total is not None else len(hashes),
             "current_page": page,
             "total_pages": total_pages,
         },

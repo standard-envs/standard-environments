@@ -840,6 +840,9 @@ async def test_a_key_deleted_during_the_mint_is_still_stopped(
     assert last == ("revoke_se_key", prefix, gateway.gateway_id)
 
 
+# Review note: this race stays beside the other stop-during-mint tests, sharing their
+# _Gateway fake, gateway fixture, _drain and _asks; splitting the SE-key lifecycle
+# tests out would move tests and helpers this change does not otherwise touch.
 async def test_a_mint_landing_inside_a_stops_revoke_is_still_revoked(
     client, session, users, gateway, api_app
 ):

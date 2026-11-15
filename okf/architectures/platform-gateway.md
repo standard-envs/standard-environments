@@ -329,8 +329,8 @@ only when a worker minted it and died before saving its token. `revoke_virtual_k
 calls `GET /key/list?key_alias=<alias>&return_full_object=true&substring_matching=false`, which
 LiteLLM 1.100.4 matches exactly, and reads pages of 100 until one holds a key whose `key_alias`
 equals the alias. A key under a longer alias that a loose match returned causes no delete. A page
-with no key list, no `total_pages`, or a row with no `key_alias` fails the revoke. When it finds a
-key it sends `/key/delete {"key_aliases": [<alias>]}`, so LiteLLM picks the keys when the delete
+with no key list, no integer `total_pages` (a boolean one included), or a row with no
+`key_alias` fails the revoke. When it finds a key it sends `/key/delete {"key_aliases": [<alias>]}`, so LiteLLM picks the keys when the delete
 runs and a key minted since the lookup goes too. A fresh job sends no delete. Until 2026-11-14 it
 sent that delete with no lookup. LiteLLM logs each delete that finds no key as two ERROR
 tracebacks, and on `ge-litellm-poc` that was 378 failed deletes a day, about 85% of the gateway's
