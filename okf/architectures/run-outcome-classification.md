@@ -2078,7 +2078,8 @@ aggregation (`all_pass`, `any_pass`, `required_pass`, `threshold`) on the reward
 `reward`; stored tasks that hold one still read. Every trial read takes its grade from
 `reward_rules.display_reward`, which applies the same work test, so a trial read shows a
 sentinel as 0.00 after agent output and as no grade without it. After a
-row changes, `ge-api score-projection-check --reward-map` prints each row's before/after
+row changes, `ge-api score-projection-check --reward-map` prints each row's before/after,
+reading each family in its own transaction,
 and `--reward-map --requeue` re-projects the families it covers. Each eligible row also stores its sample-order key and its
 counted attempt's retained usage (earlier retried attempts add nothing since 2026-11-03,
 `lineage_metrics`), one column per `RETAINED_METRIC_FIELDS` and per
