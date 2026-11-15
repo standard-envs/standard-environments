@@ -67,6 +67,12 @@ holds when the run is over.
   may read and add to; the log names the secret and the account and never a value. Its
   test drives the plugin's own `SecretStore`. No recording of Secret Manager exists, so the
   refusals are Google's usual error envelope and not the service's own.
+  `fake_gmail.py` is the seventh: one mailbox's labels, mail, history and watch, for the calls
+  intake, the renewal and a run's ending make. The world delivers mail to it, and it checks
+  each call's token with a function it is given. Its test drives the plugin's own
+  `GmailClient` and holds its answers to the recorded ones' fields. The sources card's calls
+  (filters, the sender search, the metadata read) are logged 404s (`world/gmail.md`, "What
+  the fake answers").
 
 The layout follows `packages/plugins/benchmark-builder/evals/`: cases under `generator/`, and
 later a `generate.py` that writes one Harbor task per case into `tasks/`.
