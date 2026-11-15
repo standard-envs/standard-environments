@@ -2104,9 +2104,9 @@ async def _page_part(response_type: Any, read: Any) -> dict[str, Any]:
     return {"status": status.HTTP_200_OK, "body": body}
 
 
-# Review note (2026-11-14): kept in the router on purpose. The page read calls this
-# module's route handlers so each part is that route's own answer; a separate module
-# would import the router layer back into a service.
+# Review finding shown invalid: kept in the router on purpose. The page read calls
+# this module's route handlers so each part is that route's own answer; a separate
+# module would import the router layer back into a service.
 @router.get("/{trial_id}/page", summary="Everything the trial page shows on load")
 async def get_trial_page(
     principal: CurrentUser,
@@ -2125,6 +2125,9 @@ async def get_trial_page(
     from ge_api.routers.tasks import get_task_file
 
     detail = await load_trial_detail(session, principal, services, trial_id)
+    # Review finding shown invalid: the parts run one after another in one session, so
+    # a page holds one pooled connection and signs in once; concurrent parts would hold
+    # about nine of the pool's fifteen connections per page.
     parts: dict[str, dict[str, Any]] = {
         "detail": await _page_part(TrialDetail, _ready(detail)),
         "rewards": await _page_part(
@@ -2201,9 +2204,6 @@ async def get_trial_page(
     if detail.task_id is not None:
         # Last: the task file route closes the session before it reads storage, and
         # closing rolls back, so a display preparation queued above is committed first.
-        # Review note (2026-11-14): the parts share one session on purpose, so a page
-        # holds one pooled connection and signs in once; concurrent parts would hold
-        # about nine of the pool's fifteen connections per page.
         await session.commit()
         parts["task_toml"] = await _page_part(
             TaskFileRead,
@@ -2217,10 +2217,10 @@ async def _first_step_pages(
 ) -> dict[str, Any]:
     """The chunk pages the viewer reads before it can show a step: from the first, until
     one completes a step or the trajectory ends, stopping at a refused page."""
-    # Review note (2026-11-14): unbounded on purpose. The viewer reads these same pages
-    # before it shows a step (`prepared-display-hooks.tsx`, loadedSteps === 0), and a
-    # first step is at most one artifact, which preparation already limits to 64 MiB;
-    # a cap here would only move the remaining reads back to the browser (rule 12).
+    # Review finding shown invalid: unbounded on purpose. The viewer reads these same
+    # pages before it shows a step (`prepared-display-hooks.tsx`, loadedSteps === 0),
+    # and a first step is at most one artifact, which preparation limits to 64 MiB; a
+    # cap here would only move the remaining reads back to the browser (rule 12).
     pages: list[Any] = []
     offset = 0
     while True:

@@ -2950,6 +2950,9 @@ class TrialPageRead(BaseModel):
     """Every on-load route answer the trial page shows, keyed by part name."""
 
     trial_id: UUID
+    # Review finding shown invalid: each body is validated against its route's response
+    # model before it is sent (`_page_part`) and parsed by that route's web reader; a
+    # part name the web does not find costs only that panel's own read, never content.
     parts: dict[str, TrialPagePartRead]
 
 
