@@ -3427,6 +3427,260 @@ async def test_step_companions_share_one_authorized_manifest_read(
         )
 
 
+@pytest.mark.parametrize("stored", [True, False], ids=["bundle", "no-bundle"])
+async def test_grading_details_hold_no_connection_while_storage_reads(
+    client, session, users, tmp_path, bundle_storage, monkeypatch, stored
+):
+    """Rubric, manifest and report reads wait on storage after the session is released,
+    also when the task's bundle is unreadable (PR 1893 review, PR 1965 review)."""
+    import asyncio
+    import time
+
+    import sqlalchemy as sa
+
+    from ge_api.routers import trials
+    from ge_api.services import task_tree
+    from ge_api.testing import SuiteSession
+
+    task = await _task(
+        session, name="held-connection", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    root = Path(trial.trial_uri.removeprefix("file://"))
+    companion = tmp_path / "held" / "steps" / "research" / "tests/grading_config.json"
+    companion.parent.mkdir(parents=True)
+    companion.write_text(
+        json.dumps({"verifiers": [{"verifier_id": "city", "verifier_values": {}}]})
+    )
+    report = root / "steps" / "research" / "verifier/grade_details.json"
+    report.parent.mkdir(parents=True)
+    report.write_text(
+        json.dumps(
+            {
+                "verifier_results": [
+                    {"verifier_id": "city", "score": 1, "status": "ok"}
+                ],
+                "scoring_results": {"final_score": 1},
+            }
+        )
+    )
+    _private(report)
+    task.archive_digest = (
+        (await bundle_storage.put_dir_layered(tmp_path / "held")).digest
+        if stored
+        else None
+    )
+    await session.flush()
+
+    # A session holds a connection from its first statement after a release until the
+    # next release. The suite's shared connection only records the release, which is the
+    # contract: production's AsyncSession.close returns the connection to the pool, so
+    # the order of statements, releases and waits is what decides (PR 1965 review).
+    events: list[tuple[str, float]] = []
+    close = SuiteSession.close
+
+    async def released(self):
+        """Record a release of the session's connection."""
+        events.append(("release", time.monotonic()))
+        return await close(self)
+
+    def statement(*_args) -> None:
+        """Record one statement on the session's connection."""
+        events.append(("statement", time.monotonic()))
+
+    waits: list[tuple[float, float]] = []
+
+    def slow(read):
+        """Wrap one storage read in a fixed wait the test can find."""
+
+        async def wrapped(*args, **kwargs):
+            """Wait on the store, then read."""
+            start = time.monotonic()
+            await asyncio.sleep(0.2)
+            waits.append((start, time.monotonic()))
+            return await read(*args, **kwargs)
+
+        return wrapped
+
+    def blocked(read):
+        """Wrap one report read, run in a worker thread, in a fixed wait."""
+
+        def wrapped(*args, **kwargs):
+            """Wait on the store in this thread, then read."""
+            start = time.monotonic()
+            time.sleep(0.2)
+            waits.append((start, time.monotonic()))
+            return read(*args, **kwargs)
+
+        return wrapped
+
+    monkeypatch.setattr(SuiteSession, "close", released)
+    monkeypatch.setattr(task_tree, "read_manifest", slow(task_tree.read_manifest))
+    monkeypatch.setattr(trials, "read_manifest_file", slow(trials.read_manifest_file))
+    monkeypatch.setattr(
+        trials, "normalize_retained_grading", blocked(trials.normalize_retained_grading)
+    )
+    engine = session.bind.engine.sync_engine
+    sa.event.listen(engine, "before_cursor_execute", statement)
+    try:
+        response = await client.get(
+            f"/trials/{trial.trial_id}/grading-details", headers=as_user(RUNNER)
+        )
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", statement)
+    assert response.status_code == 200, response.text
+    # Manifest, rubric and report; with no bundle only the rubric attempt and report.
+    assert len(waits) == (3 if stored else 2)
+    held: list[tuple[float, float]] = []
+    opened = None
+    for kind, at in events + [("release", time.monotonic())]:
+        if kind == "statement" and opened is None:
+            opened = at
+        elif kind == "release" and opened is not None:
+            held.append((opened, at))
+            opened = None
+    overlap = sum(
+        max(0.0, min(end, until) - max(start, since))
+        for start, end in waits
+        for since, until in held
+    )
+    assert overlap == 0, f"connection held {overlap * 1000:.0f} ms during storage waits"
+
+
+async def test_trial_detail_holds_no_connection_while_storage_reads(
+    client, session, users, tmp_path, api_app, monkeypatch
+):
+    """The owner's detail reads its regrade choices' bundles after the session is
+    released, and the queries after them reconnect (PR 1893 review)."""
+    import asyncio
+    import time
+
+    import sqlalchemy as sa
+
+    from ge_api.db.tables import JobProviderPhase, TrialReward
+    from ge_api.services.run_outputs import LOCAL_SHIP_PHASE
+    from ge_api.testing import SuiteSession
+
+    store = api_app.state.services.storage
+    task = await _task(session, name="stored", visibility=TaskVisibility.PRIVATE)
+    bundle = tmp_path / "stored-bundle"
+    bundle.mkdir()
+    (bundle / "task.toml").write_text(
+        'version = "1.0"\n\n[verifier]\ntimeout_sec = 60\n'
+    )
+    task.archive_digest = (await store.put_dir_layered(bundle)).digest
+    trial = await _run(session, tmp_path, task=task, trial_name="stored__1")
+    trial.finished_at = datetime.now(UTC)
+    trial.harbor_payload = {"agent_result": {"n_input_tokens": 1}}
+    session.add(
+        TrialReward(
+            trial_id=trial.trial_id,
+            dimension="reward",
+            value=0.75,
+            status="scored",
+            kind=None,
+        )
+    )
+    job = await session.get(JobSubmission, trial.job_id)
+    snapshot = tmp_path / "stored-snapshot"
+    snapshot.mkdir()
+    os.rename(Path(job.output_dir) / trial.trial_name, snapshot / trial.trial_name)
+    stored = await store.put_dir_layered(snapshot)
+    job.output_dir = f"/other-host/cli-cache/{stored.digest.replace(':', '-')}"
+    # A worker-local lane regrades from the tree it shipped, so the owner's detail
+    # reads its regrade choices.
+    session.add(
+        JobProviderPhase(
+            job_id=job.job_id,
+            phase=LOCAL_SHIP_PHASE,
+            provider="docker",
+            external_job_name=str(job.job_id),
+            output_digest=stored.digest,
+        )
+    )
+    # A real close detaches every object and rolls back what is not committed; the
+    # suite's shared session only keeps what the test wrote, so that is committed.
+    await session.commit()
+    session.expunge_all()
+    url = f"/trials/{trial.trial_id}"
+    events: list[tuple[str, float]] = []
+    waits: list[tuple[float, float]] = []
+    callers: list[str] = []
+
+    def caller() -> str:
+        """The application frames that asked for this storage read."""
+        import traceback
+
+        return " < ".join(
+            f"{frame.name}:{frame.lineno}"
+            for frame in reversed(traceback.extract_stack())
+            if "/ge_api/" in frame.filename or "/ge_core/" in frame.filename
+        )
+
+    async def released(self):
+        """Close as production does: detach every object, roll back, then release."""
+        self._session.expunge_all()
+        await self._session.rollback()
+        events.append(("release", time.monotonic()))
+
+    def statement(*_args) -> None:
+        """Record one statement on the session's connection."""
+        events.append(("statement", time.monotonic()))
+
+    def slow(read):
+        """Wrap one storage read in a fixed wait the test can find."""
+        if asyncio.iscoroutinefunction(read):
+
+            async def waited(*args, **kwargs):
+                """Wait on the store, then read."""
+                start = time.monotonic()
+                await asyncio.sleep(0.02)
+                waits.append((start, time.monotonic()))
+                callers.append(caller())
+                return await read(*args, **kwargs)
+
+            return waited
+
+        def blocked(*args, **kwargs):
+            """Wait on the store in this thread, then read."""
+            start = time.monotonic()
+            time.sleep(0.02)
+            waits.append((start, time.monotonic()))
+            callers.append(caller())
+            return read(*args, **kwargs)
+
+        return blocked
+
+    monkeypatch.setattr(SuiteSession, "close", released)
+    for name in ("get_prefix", "exists", "stat", "open_reader", "read_range"):
+        monkeypatch.setattr(store, name, slow(getattr(store, name)))
+    engine = session.bind.engine.sync_engine
+    sa.event.listen(engine, "before_cursor_execute", statement)
+    try:
+        response = await client.get(url, headers=as_user(RUNNER))
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", statement)
+    assert response.status_code == 200, response.text
+    held: list[tuple[float, float]] = []
+    opened = None
+    for kind, at in [*events, ("release", time.monotonic())]:
+        if kind == "statement" and opened is None:
+            opened = at
+        elif kind == "release" and opened is not None:
+            held.append((opened, at))
+            opened = None
+    overlapping = [
+        who
+        for (start, end), who in zip(waits, callers, strict=True)
+        if any(min(end, until) > max(start, since) for since, until in held)
+    ]
+    assert response.json()["grading_task_versions"], response.json()
+    assert waits
+    assert overlapping == [], "\n".join(overlapping)
+    # The bundle reads are cached now, so this answer comes from the queries alone.
+    assert (await client.get(url, headers=as_user(RUNNER))).json() == response.json()
+
+
 @pytest.mark.parametrize("number", ["NaN", "Infinity", "-Infinity", "1e999"])
 async def test_nonfinite_retained_report_is_incomplete(
     client, session, users, tmp_path, number

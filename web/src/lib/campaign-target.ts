@@ -28,10 +28,12 @@ function lockedOptions(setup: CampaignSetup, row: AgentRosterEntry | undefined) 
 /** The catalog's own spelling of the model, which on some routes drops the provider. */
 function lockedModelId(setup: CampaignSetup, row: AgentRosterEntry | undefined): string {
   const named = `${setup.provider}/${setup.model}`;
+  const models = row?.modelCatalog.models;
+  const model = models?.find((candidate) => candidate.harborModelName === named || candidate.providerModelId === named)
+    ?? models?.find((candidate) => candidate.providerModelId === setup.model);
+  if (model) return model.providerModelId;
   /** Whether this route's catalog names the model as *id*. */
-  const listed = (id: string) =>
-    Boolean(row?.modelCatalog.choices.includes(id)) ||
-    Boolean(row?.modelCatalog.models?.some((model) => model.providerModelId === id));
+  const listed = (id: string) => Boolean(row?.modelCatalog.choices.includes(id));
   return listed(setup.model) && !listed(named) ? setup.model : named;
 }
 

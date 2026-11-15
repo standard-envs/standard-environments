@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -57,21 +59,25 @@ def _mean(values: list[float]) -> float | None:
 
 
 async def rescore_report(
-    session: AsyncSession, families: dict[tuple[str, str], str]
+    scope: Callable[[], AbstractAsyncContextManager[AsyncSession]],
+    families: dict[tuple[str, str], str],
 ) -> list[RescoreDelta]:
     """Per reward map key: stored score and solved counts against a fresh projection,
-    writing nothing."""
+    writing nothing; each family is read in its own *scope* transaction."""
     before: dict[str, dict[UUID, tuple[float | None, bool | None]]] = defaultdict(dict)
     after: dict[str, dict[UUID, tuple[float | None, bool | None]]] = defaultdict(dict)
     for (org, name), key in sorted(families.items()):
-        stored = await session.execute(
-            sa.select(
-                TrialOutcome.trial_id, TrialOutcome.score_reward, TrialOutcome.solved
-            ).where(TrialOutcome.task_org == org, TrialOutcome.task_name == name)
-        )
-        for trial_id, score, solved in stored:
-            before[key][trial_id] = (score, solved)
-        fresh = await compute_family(session, org, name)
+        async with scope() as session:
+            stored = await session.execute(
+                sa.select(
+                    TrialOutcome.trial_id,
+                    TrialOutcome.score_reward,
+                    TrialOutcome.solved,
+                ).where(TrialOutcome.task_org == org, TrialOutcome.task_name == name)
+            )
+            for trial_id, score, solved in stored:
+                before[key][trial_id] = (score, solved)
+            fresh = await compute_family(session, org, name)
         for trial_id, row in fresh.outcomes.items():
             after[key][trial_id] = (row["score_reward"], row["solved"])
     report = []

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -16,8 +16,10 @@ from test_campaigns_custom_api import _start as _start_community
 
 from ge_api import leaderboard_admission
 from ge_api.db.tables import JobSubmission, Task, Trial
+from ge_api.services.campaign_comparison import read_campaign_comparison
 from ge_api.testing import as_user
 from ge_core.models.task import TaskVisibility
+from ge_core.ports.identity import Principal, Role
 
 OTHER = "sha256:" + "7" * 64
 OLDER = "sha256:" + "8" * 64
@@ -253,3 +255,74 @@ async def test_an_unknown_campaign_has_no_comparison(client, session, users) -> 
     read = await client.get(f"/campaigns/{uuid4()}/comparison", headers=as_user(USER))
 
     assert read.status_code == 404, read.text
+
+
+@pytest.mark.parametrize("source", ["dataset", "custom"])
+@pytest.mark.parametrize("previous", ["auto", "force_generic_plan"])
+@pytest.mark.parametrize("fail", [False, True], ids=["success", "query_failure"])
+async def test_only_comparison_means_force_custom_planning(
+    client, session, users, fake_catalogs, source, previous, fail
+) -> None:
+    """Both campaign pools restore planning after a read or SQL error."""
+    if source == "dataset":
+        started, jobs = await _campaign(client, session, fake_catalogs)
+        await _scored(session, jobs[0].task_id, 0.25, digest=OTHER)
+    else:
+        benchmark_id, run, tasks = await _community(client, session, fake_catalogs)
+        await _community_score(
+            client, session, benchmark_id, run, tasks[3], 0.25, key="planning"
+        )
+        started = await _start_community(client, benchmark_id, run)
+    await session.execute(
+        sa.select(sa.func.set_config("plan_cache_mode", previous, True))
+    )
+    backend = await session.scalar(sa.text("SELECT pg_backend_pid()"))
+    transaction = session.get_transaction()
+    seen: list[tuple[str, str]] = []
+
+    def observe(connection, cursor, statement, parameters, context, executemany):
+        """Observe each SELECT's mode and inject a real SQL error when requested."""
+        lowered = statement.lower()
+        if "avg(" in lowered and " as mean" in lowered:
+            kind = "means"
+        elif "from configuration_observed_efforts" in lowered:
+            kind = "efforts"
+        elif "from campaigns" in lowered:
+            kind = "campaign"
+        else:
+            return statement, parameters
+        cursor.execute("SHOW plan_cache_mode")
+        seen.append((kind, cursor.fetchone()[0]))
+        if kind == "means" and fail:
+            statement = statement.replace("avg(", "1 / 0 + avg(", 1)
+        return statement, parameters
+
+    engine = session.bind.engine.sync_engine
+    sa.event.listen(engine, "before_cursor_execute", observe, retval=True)
+    try:
+        principal = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+        if fail:
+            with pytest.raises(sa.exc.DBAPIError) as error:
+                await read_campaign_comparison(
+                    session, principal, UUID(started["campaign_id"])
+                )
+            assert error.value.orig.sqlstate == "22012"
+        else:
+            result = await read_campaign_comparison(
+                session, principal, UUID(started["campaign_id"])
+            )
+            assert len(result.rows) == 1
+            assert result.rows[0].task_means == (
+                {0: 0.25} if source == "dataset" else {3: 0.25}
+            )
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", observe)
+    assert seen == [
+        ("campaign", previous),
+        ("means", "force_custom_plan"),
+        *([] if fail else [("efforts", previous)]),
+    ]
+    assert await session.scalar(sa.text("SHOW plan_cache_mode")) == previous
+    assert await session.scalar(sa.text("SELECT pg_backend_pid()")) == backend
+    assert session.get_transaction() is transaction
+    assert await session.scalar(sa.text("SELECT 42")) == 42

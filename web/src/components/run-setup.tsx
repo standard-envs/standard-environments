@@ -521,8 +521,9 @@ export function useDelistedTargetConfirmation(
     let cancelled = false;
     for (const target of chosenTargets) {
       if (!target.providerModelId) continue;
-      const agent = cardRow(roster, target);
-      if (!agent) continue;
+      const rosterAgent = cardRow(roster, target);
+      if (!rosterAgent) continue;
+      const agent = agentForCredential(rosterAgent, target.gateway ? undefined : target.credentialId);
       // Code review, 2026-10-07: the lookup reads OpenRouter's list only, and that is
       // enough. The roster puts other providers' registered rows first in the page
       // (59 of 200 on that date), so a pick past it came from the OpenRouter search.

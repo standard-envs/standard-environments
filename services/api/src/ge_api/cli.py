@@ -4023,8 +4023,10 @@ def _printable(value: object) -> str:
 async def _run_score_projection_check(args: argparse.Namespace) -> int:
     """Print every stored outcome and metric value that differs from its source rows;
     exit 1 on a difference or a queued family, so a reader switch waits for both."""
+    from ge_api.services.reward_map_rescore import mapped_families, rescore_report
     from ge_api.services.score_projection import (
         families_with_runs,
+        harbor_run_families,
         projection_differences,
         requeue_families,
         unknown_tool_names,
@@ -4041,7 +4043,7 @@ async def _run_score_projection_check(args: argparse.Namespace) -> int:
                 )
                 return 2
             families.append((org, name))
-    deltas = []
+    mapped: dict[tuple[str, str], str] = {}
     async with session_scope() as session:
         # Checked before `--reward-map` narrows to mapped ones, so a typo still fails.
         if families is not None:
@@ -4060,22 +4062,16 @@ async def _run_score_projection_check(args: argparse.Namespace) -> int:
                 print(f"error: no task in family {', '.join(unknown)}", file=sys.stderr)
                 return 2
         if args.reward_map:
-            from ge_api.services.reward_map_rescore import (
-                mapped_families,
-                rescore_report,
-            )
-
             mapped = await mapped_families(session)
             if families is not None:
                 mapped = {key: mapped[key] for key in families if key in mapped}
             families = sorted(mapped)
-            if not args.requeue:
-                deltas = await rescore_report(session, mapped)
         if args.requeue:
             targets = await families_with_runs(session, families)
         else:
-            differences, skipped = await projection_differences(session, families)
-            tool_gaps = await unknown_tool_names(session, families)
+            checked = (
+                families if families is not None else await harbor_run_families(session)
+            )
     if args.requeue:
         # One family per commit: each commit projects its family under that lock alone.
         for target in targets:
@@ -4083,6 +4079,20 @@ async def _run_score_projection_check(args: argparse.Namespace) -> int:
                 await requeue_families(session, [target])
         print(f"requeued_families {len(targets)}")
         return 0
+    # One family per transaction, so DDL waits on one family's read, not the whole run.
+    deltas = await rescore_report(session_scope, mapped) if args.reward_map else []
+    differences, skipped = [], 0
+    # Review note: sessions are READ COMMITTED, so the old single transaction also took
+    # a new snapshot per statement; reading the queue inside each family's transaction
+    # keeps its skip decision current with its rows. The queue holds only pending
+    # refreshes, and 3 families timed 1037 ms here against 1133 ms on main.
+    for family in checked:
+        async with session_scope() as session:
+            found, queued = await projection_differences(session, [family])
+        differences += found
+        skipped += queued
+    async with session_scope() as session:
+        tool_gaps = await unknown_tool_names(session, families)
     for delta in deltas:
         print(
             f"reward_map {_printable(delta.key)} trials={delta.trials} "

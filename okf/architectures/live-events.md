@@ -312,6 +312,7 @@ doubles with no ceiling. The shared reconcile's `compute-usage-asks` row is the 
 | `docs_drafts` | none | Admin and Dev operators: documentation draft changes |
 | `pipelines` | none | any signed-in viewer: the pipelines page lists every run |
 | `community` | none | any signed-in viewer: a published custom benchmark changed or was unpublished |
+| `platform_models` | none | any signed-in viewer: a background refresh replaced a platform gateway listing a roster or judge read had already answered with; sent by `wake_platform_model_pages` (no table trigger: the listing lives in LiteLLM), heard by `useAgentRoster`, `useJudgeCatalog` and the vault's roster read |
 | `leaderboard` | benchmark or dataset id | any signed-in viewer (`open_id`: the key must be a row id): a stored leaderboard page of that owner was written |
 | `activity` | none | the owner alone (`owner` kind): Settings > Activity |
 
