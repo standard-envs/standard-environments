@@ -43,6 +43,8 @@ from ge_api.db.tables import (
     Trial,
     User,
 )
+from ge_api.public_benchmark_schemas import PublicLeaderboard
+from ge_api.schemas import LeaderboardRoundUsage
 from ge_api.services import public_benchmarks
 from ge_api.services.analyze_rebuild import REBUILD_KEY
 from ge_api.services.benchmark_publishing import set_published
@@ -129,6 +131,38 @@ def test_the_shape_strips_metadata_but_keeps_value_data():
     assert public_benchmarks._bare(
         {"title": "Row", "properties": {"title": field}}
     ) == {"properties": {"title": {"type": "string", "default": {"title": "x"}}}}
+
+
+@pytest.mark.parametrize(
+    ("per_round", "split"),
+    [
+        (None, (None, None, None)),
+        (
+            LeaderboardRoundUsage(
+                input_tokens=2000, output_tokens=400, total_tokens=2400
+            ),
+            (2000, None, 400),
+        ),
+    ],
+)
+async def test_a_row_short_of_round_usage_stores_its_missing_split_as_null(
+    session, users, per_round, split
+):
+    """A row with no per-round usage, or one token kind unknown, still stores, and each
+    split field it lacks is null, never zero."""
+    listing, benchmark, *_ = await _listed(session)
+    items = list(await public_benchmarks._stranger_items(session, listing))
+    usage = items[0].usage.model_copy(update={"per_round": per_round})
+    items[0] = items[0].model_copy(update={"usage": usage})
+    board = public_benchmarks._leaderboard(items, benchmark.name, 2)
+    stored = PublicLeaderboard.model_validate(board.model_dump(mode="json"))
+    assert len(stored.rows) == len(items)
+    row = stored.rows[0]
+    assert (
+        row.input_tokens_per_round,
+        row.cached_tokens_per_round,
+        row.output_tokens_per_round,
+    ) == split
 
 
 async def test_a_listing_stores_every_column_the_page_shows(session, users):
