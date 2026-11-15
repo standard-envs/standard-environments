@@ -1,0 +1,28 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/landing-analysis-see-more"
+  at: "2026-11-15T03:45:58Z"
+  kind: reread
+  status: pass
+  method: "Read the public Analysis tile and new See more paragraphs against analysis.ts (toggleMore, openMore, loadMoreCharts, barOption, analysisLayout, rowSlots) and analysis-more.ts (MEASURES, namePlacer, scatterOption, draw), and the tests in landing/tests/public-analysis-more.test.mjs and public-analysis.test.mjs. The rest of the note was not re-read."
+  details: "Public Benchmarks page: one See more button under the Analysis tile lazily loads Per round (the tile's own upright bars of cost_per_round, or tokens_per_round through a Cost / Total tokens switch, three-figure prints) and Score against cost (one named dot per model group at cost_per_round and mean_score, names placed clear of other names, the canvas edge, the tick band and, where room allows, every dot). Every group shows; a null value draws no bar or dot; a live update redraws in place while open."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/landing-analysis-see-more"
+  at: "2026-11-15T03:46:01Z"
+  kind: reread
+  status: pass
+  method: "Read the Per round upright-bar paragraph (lines 1338-1344) against landing/src/lib/public-benchmark/analysis.ts barOption on origin/main and this branch; also searched for see more, analysis-more, scatter, per round, cost_per_round, tokens_per_round, public-benchmark, benchmarks page, landing/ and read lines 429-433, 1115-1122 and 1543-1547. The rest of the note was not re-read."
+  details: "Corrected one stale clause: landing's barOption has drawn upright bars since #1878, not sideways; the app board and landing still share no bar code."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat/landing-analysis-see-more"
+  at: "2026-11-15T03:46:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for see more, analysis-more, scatter, per round, cost_per_round, tokens_per_round, public-benchmark, benchmarks page, /benchmarks/?listing and landing/, and read every match: lines 67 and 234-265 and 544."
+  details: "Those lines cover landing's deploy path, Worker mail, drafts and comments; none describes the public Analysis charts. Named only because landing files map to it. Rest not read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat/landing-analysis-see-more"
+  at: "2026-11-15T03:46:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for see more, analysis-more, scatter, per round, cost_per_round, tokens_per_round, public-benchmark, benchmarks page and landing/: no match."
+  details: "Named only through its dependency on custom-benchmarks.md; the builder note does not describe the public listing page's charts. Rest not read."

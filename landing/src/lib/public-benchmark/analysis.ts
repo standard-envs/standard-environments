@@ -2,6 +2,7 @@
 // ring, and each model's mean score on the picked pair as bars. Every value goes in as text or escaped markup.
 import { watchFrame } from "../data-table.ts";
 import { button, el, redraw } from "./dom.ts";
+import type { LeaderboardRow } from "./render.ts";
 
 interface AnalysisTerm { label: string; definition: string; }
 interface AnalysisMean { mean: number; scored: number; }
@@ -27,6 +28,8 @@ interface Chart {
   dispatchAction(action: object): void;
   /** Free the chart and its canvas. */
   dispose(): void;
+  /** The canvas px of *value* in the series *finder* names. */
+  convertToPixel(finder: { seriesIndex: number }, value: number[]): number[];
 }
 
 /** What `analysis-charts.ts` exports: ECharts' `init`, with only the pie, bar and hover card registered. */
@@ -35,6 +38,16 @@ export interface ChartModule { init(box: HTMLElement): Chart; }
 export type ChartLoader = () => Promise<ChartModule>;
 /** The page's loader: `analysis-charts.ts` as its own chunk, fetched on first call. */
 export const loadECharts: ChartLoader = () => import("./analysis-charts.ts");
+
+/** The charts See more opens under the tile, drawn into their host: told each new set of leaderboard rows, and to redraw
+ *  when the theme switches. */
+export interface MoreView { set(rows: LeaderboardRow[]): void; redraw(): void; }
+/** What `analysis-more.ts` exports. */
+export interface MoreModule { mountMore(doc: Document, host: HTMLElement, charts: ChartModule): MoreView; }
+/** Loads See more's charts on its first opening. */
+export type MoreLoader = () => Promise<MoreModule>;
+/** The page's loader: `analysis-more.ts` as its own chunk, fetched when See more first opens. */
+export const loadMoreCharts: MoreLoader = () => import("./analysis-more.ts");
 
 // A copy, as the favicon copies the brand mark: `landing/` builds and deploys alone with no shared package, and a change
 // to `board-theme.ts` runs landing's tests (`NODE_PACKAGE_INPUTS`), where the hue test fails on any drift.
@@ -69,7 +82,7 @@ const ROW_GAP = 40;
 /** The px the bars' grid keeps at each side. */
 const BAR_SIDE = 8;
 /** The row's width in px until it is measured. */
-const ROW_UNMEASURED = 1254;
+export const ROW_UNMEASURED = 1254;
 /** The px above the plot, which the means printed over the bars use. */
 const BAR_TOP = 26;
 /** The degrees each name under the bars leans off upright, its top to the right, still ending under its bar. */
@@ -90,9 +103,10 @@ const RING_LABEL_PX = 28;
 const DARK_INK_ABOVE = 0.2;
 
 /** How the row sits at *width* px with *rows* bars whose longest name line runs *longest* px, or a *notice* in their place:
- *  bars against the right edge, as wide as they and their names need and as tall as the ring, the ring left of them. */
-export function analysisLayout(width: number, rows: number, notice = false, longest = 0) {
-  const narrow = width < 2 * RING.min + ROW_GAP;
+ *  bars against the right edge, as wide as they and their names need and as tall as the ring, the ring left of them.
+ *  Bars *alone*, with no ring in their row, take its stacked form at every width. */
+export function analysisLayout(width: number, rows: number, notice = false, longest = 0, alone = false) {
+  const narrow = alone || width < 2 * RING.min + ROW_GAP;
   const room = narrow ? width : width - RING.min - ROW_GAP;
   const lean = (NAME_LEAN * Math.PI) / 180;
   // A leaning name drops cos(lean) of its run and reaches sin(lean) of it left of its bar, plus its two lines' half depth.
@@ -132,16 +146,18 @@ const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;"
 /** *text* safe inside a hover card's markup. */
 const esc = (text: string) => text.replace(/[&<>"']/g, ch => ESCAPES[ch]);
 /** *text* as an ECharts rich-text span in *style*: rich text has no escape, so a brace shows full-width and a line break as a space. */
-const span = (style: string, text: string) =>
+export const span = (style: string, text: string) =>
   `{${style}|${text.replaceAll("{", "\uFF5B").replaceAll("}", "\uFF5D").replaceAll("\n", " ")}}`;
-/** One bar's point: the model's mean on the pair, with its name, harness, reasoning and scored tasks. */
+/** A model group as a bar: its value, its colour slot and its hover card's figures. */
+export interface BarRow { model: string; harness: string; reasoning: string; value: number; slot: number; figures: string; }
+/** One bar's point: its row, its fill, and a label under a negative bar. */
 interface Bar {
-  value: number; model: string; harness: string; reasoning: string; scored: number;
+  value: number; model: string; harness: string; reasoning: string; figures: string;
   label?: { position: string }; itemStyle: ReturnType<typeof barFill> & { borderRadius: number[] };
 }
 
 /** The page's colours and type, read from its tokens so the charts follow the theme. */
-function tokens(section: HTMLElement) {
+export function tokens(section: HTMLElement) {
   const style = section.ownerDocument.defaultView!.getComputedStyle(section);
   /** One token's value. */
   const token = (name: string) => style.getPropertyValue(name).trim();
@@ -152,7 +168,7 @@ function tokens(section: HTMLElement) {
     hues: SECTOR_HUES[theme], steps: SECOND_STEPS[theme], faint: FAINT_HUES[theme],
   };
 }
-type Tokens = ReturnType<typeof tokens>;
+export type Tokens = ReturnType<typeof tokens>;
 
 /** The solid colour of slot *index* among sixteen: a sector hue, then a second step in `STEP_ORDER`, starting over at the
  *  seventeenth. Every slice and bar takes it, so no chart draws a stripe and no fill repeats within sixteen. */
@@ -162,23 +178,23 @@ const solid = (index: number, t: Tokens) => {
 };
 /** A bar row's fill in slot *index*: its solid colour, and for a faint hue an outline in that hue's second step, so every
  *  bar's edge holds 3:1 against the tile. */
-const barFill = (index: number, t: Tokens) => {
+export const barFill = (index: number, t: Tokens) => {
   const slot = index % (2 * t.hues.length);
   return { color: solid(index, t), ...(t.faint.includes(slot) ? { borderColor: t.steps[slot], borderWidth: 2 } : {}) };
 };
 /** A row's identity: its model, harness and reasoning. */
 const rowKey = (row: { model: string; harness: string; reasoning: string }) => [row.model, row.harness, row.reasoning].join("\u0000");
-/** Each row's colour slot by its place in `models`, from its identity's place among the part's rows sorted, so a rank or a
- *  pick never moves it; rows with one identity, as two providers of one model have, take the next slots in `models` order. */
-// A row joining or leaving the part can shift the slots that sort after it. Distinct colours for every row need slots
+/** Each row's colour slot by its place in *rows*, from its identity's place among the rows sorted, so a rank or a pick
+ *  never moves it; rows with one identity, as two providers of one model have, take the next slots in *rows* order. */
+// A row joining or leaving can shift the slots that sort after it. Distinct colours for every row need slots
 // from the current rows, since a slot hashed from the identity alone can collide and give two rows one colour.
-const rowSlots = (analysis: PublicAnalysis) => new Map(analysis.models
+export const rowSlots = (rows: { model: string; harness: string; reasoning: string }[]) => new Map(rows
   .map((row, index) => ({ key: rowKey(row), index }))
   .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : a.index - b.index))
   .map(({ index }, slot) => [index, slot]));
 
 /** A hover card's frame in the page's raised panel. */
-function tipFrame(t: Tokens) {
+export function tipFrame(t: Tokens) {
   return {
     confine: true, backgroundColor: t.raised, borderColor: t.rule, borderWidth: 1, padding: [10, 12], className: "chartTip",
     textStyle: { color: t.fg, fontFamily: t.font, fontSize: 13 },
@@ -187,11 +203,11 @@ function tipFrame(t: Tokens) {
 }
 
 /** A hover card: a title, a line of muted text, and its figures. */
-const card = (title: string, text: string, figures: string) =>
+export const card = (title: string, text: string, figures: string) =>
   `<strong class="tipTitle">${esc(title)}</strong><span class="tipText">${esc(text)}</span><span class="tipFigures">${esc(figures)}</span>`;
 
 /** Whether the reader asked for less motion. */
-const stillMotion = (doc: Document) => doc.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+export const stillMotion = (doc: Document) => doc.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
 
 /** A term's label on *axis*; the writer words every key it lists. */
 const labelOf = (analysis: PublicAnalysis, axis: "domain" | "capability", key: string) => analysis.terms[axis][key].label;
@@ -202,18 +218,25 @@ const scores = (analysis: PublicAnalysis, pair: AnalysisPair) => analysis.models
   .flatMap((model, index) => (pair.means[index] ? [{ ...model, ...pair.means[index]!, index }] : []))
   .sort((a, b) => b.mean - a.mean);
 
-/** *pair*'s scores as a table in *doc*: the bars' text for a screen reader, and shown in their place when the charts fail. */
-function scoreRows(doc: Document, analysis: PublicAnalysis, pair: AnalysisPair): HTMLTableElement {
+/** A table named *label* in *doc* with *heads* over one row per model group, its name heading its *cells*: a chart's text
+ *  for a screen reader. */
+export function modelTable(doc: Document, label: string, heads: string[],
+  rows: { model: string; harness: string; reasoning: string; cells: string[] }[]): HTMLTableElement {
   const table = el(doc, "table", "",
-    el(doc, "thead", "", el(doc, "tr", "", ...["Model", "Mean score", "Scored tasks"].map(text => el(doc, "th", "", text)))),
-    el(doc, "tbody", "", ...scores(analysis, pair).map(row => {
+    el(doc, "thead", "", el(doc, "tr", "", ...heads.map(text => el(doc, "th", "", text)))),
+    el(doc, "tbody", "", ...rows.map(row => {
       const head = el(doc, "th", "", row.model, el(doc, "span", "", `${row.harness} · ${row.reasoning}`));
       head.setAttribute("scope", "row");
-      return el(doc, "tr", "", head, el(doc, "td", "", row.mean.toFixed(2)), el(doc, "td", "", `${row.scored} of ${pair.tasks}`));
+      return el(doc, "tr", "", head, ...row.cells.map(cell => el(doc, "td", "", cell)));
     })));
-  table.setAttribute("aria-label", `Mean score by model on ${pairName(analysis, pair)}`);
+  table.setAttribute("aria-label", label);
   return table;
 }
+
+/** *pair*'s scores as a table in *doc*: the bars' text for a screen reader, and shown in their place when the charts fail. */
+const scoreRows = (doc: Document, analysis: PublicAnalysis, pair: AnalysisPair) =>
+  modelTable(doc, `Mean score by model on ${pairName(analysis, pair)}`, ["Model", "Mean score", "Scored tasks"],
+    scores(analysis, pair).map(row => ({ ...row, cells: [row.mean.toFixed(2), `${row.scored} of ${pair.tasks}`] })));
 
 /** One slice of the ring: a domain, its tasks and its colour. */
 interface Slice { name: string; value: number; key: string; itemStyle: object; label: { color: string }; }
@@ -254,7 +277,7 @@ function pieOption(analysis: PublicAnalysis, t: Tokens, pick: string | null, siz
 }
 
 /** The px the longest name line under *rows* runs in *font*, of each row's name and harness line, measured by *pen*. */
-function longestName(rows: { model: string; harness: string; reasoning: string }[], font: string, pen: CanvasRenderingContext2D | null) {
+export function longestName(rows: { model: string; harness: string; reasoning: string }[], font: string, pen: CanvasRenderingContext2D | null) {
   /** The px *text* runs at *size* and *weight*, or its estimate where there is no canvas. */
   const run = (text: string, size: number, weight: number, perChar: number) => {
     if (!pen) return text.length * perChar;
@@ -265,13 +288,29 @@ function longestName(rows: { model: string; harness: string; reasoning: string }
     Math.max(run(row.model, 12, 600, NAME_CHAR), run(`${row.harness} · ${row.reasoning}`, 10.5, 400, META_CHAR))));
 }
 
-/** The bars, upright and best first from the left: one per model with an entry on *pair* in its row's own fill, its
- *  mean above it (below a negative one) and its model, harness and reasoning leaning up beneath, ending under it. */
-function barOption(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens, size: { bar: number; left: number; names: number }, animate: boolean) {
+/** A canvas pen in *doc* to measure names in the page's own font; a page with none, as in tests, estimates them. */
+export function namePen(doc: Document): CanvasRenderingContext2D | null {
+  try {
+    return doc.createElement("canvas").getContext("2d");
+  } catch {
+    return null;
+  }
+}
+
+/** The two rich-text styles a model group's name takes, set to *align*: its model, then its harness and reasoning in `muted`. */
+export const nameRich = (t: Tokens, align: string) => ({
+  name: { color: t.fg, fontFamily: t.font, fontSize: 12, fontWeight: 600, align },
+  meta: { color: t.muted, fontFamily: t.font, fontSize: 10.5, align },
+});
+/** A model group's name as its two rich-text lines. */
+export const groupName = (row: { model: string; harness: string; reasoning: string }) =>
+  [span("name", row.model), span("meta", `${row.harness} · ${row.reasoning}`)].join("\n");
+
+/** The bars, upright in *rows*' order from the left: each in its slot's own fill, its value printed by *print* above it
+ *  (below a negative one) and its model, harness and reasoning leaning up beneath, ending under it, on a value axis set by *axis*. */
+export function barOption(rows: BarRow[], t: Tokens, size: { bar: number; left: number; names: number }, animate: boolean,
+  print: (value: number) => string, axis: { min?: number; max?: number; interval?: number }) {
   const { bar, left, names } = size;
-  const rows = scores(analysis, pair);
-  const slots = rowSlots(analysis);
-  const bounded = rows.every(row => row.mean >= 0 && row.mean <= 1);
   return {
     animation: animate,
     // The names get their own measured band, so the means band, plot and names fill the box `analysisLayout` sized.
@@ -280,44 +319,54 @@ function barOption(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens, size
       type: "category", data: rows.map((_, index) => String(index)), axisTick: { show: false }, axisLine: { onZero: false, lineStyle: { color: t.rule } },
       axisLabel: {
         interval: 0, rotate: 90 - NAME_LEAN, lineHeight: NAME_LINE, margin: NAME_GAP,
-        formatter: (_value: string, index: number) =>
-          [span("name", rows[index].model), span("meta", `${rows[index].harness} · ${rows[index].reasoning}`)].join("\n"),
-        rich: {
-          name: { color: t.fg, fontFamily: t.font, fontSize: 12, fontWeight: 600, align: "right" },
-          meta: { color: t.muted, fontFamily: t.font, fontSize: 10.5, align: "right" },
-        },
+        formatter: (_value: string, index: number) => groupName(rows[index]),
+        rich: nameRich(t, "right"),
       },
     },
     yAxis: {
-      // A 0 to 1 score keeps its axis from 0 to 1 with a gridline every 0.25. Any other score leaves both ends to the
-      // chart, whose axis still holds 0, so a negative bar stays on the plot.
-      type: "value", min: bounded ? 0 : undefined, max: bounded ? 1 : undefined, interval: bounded ? 0.25 : undefined,
-      axisLabel: { show: false }, axisLine: { show: false }, axisTick: { show: false },
+      type: "value", ...axis, axisLabel: { show: false }, axisLine: { show: false }, axisTick: { show: false },
       splitLine: { lineStyle: { color: t.grid, type: "dotted" } },
     },
     tooltip: {
       ...tipFrame(t), trigger: "item",
-      formatter: (point: { data: Bar }) => card(point.data.model, `${point.data.harness} · ${point.data.reasoning}`,
-        `Mean score ${point.data.value.toFixed(2)} · ${point.data.scored} of ${tasksText(pair.tasks)} scored`),
+      formatter: (point: { data: Bar }) => card(point.data.model, `${point.data.harness} · ${point.data.reasoning}`, point.data.figures),
     },
     series: [{
-      type: "bar", id: "means", barWidth: bar,
-      label: { show: true, position: "top", distance: 4, color: t.fg, fontFamily: t.font, fontSize: 12, fontWeight: 600, formatter: (point: { value: number }) => point.value.toFixed(2) },
+      type: "bar", id: "bars", barWidth: bar,
+      label: { show: true, position: "top", distance: 4, color: t.fg, fontFamily: t.font, fontSize: 12, fontWeight: 600, formatter: (point: { value: number }) => print(point.value) },
       data: rows.map((row): Bar => ({
-        value: row.mean, model: row.model, harness: row.harness, reasoning: row.reasoning, scored: row.scored,
-        itemStyle: { ...barFill(slots.get(row.index)!, t), borderRadius: row.mean < 0 ? [0, 0, 3, 3] : [3, 3, 0, 0] },
-        ...(row.mean < 0 ? { label: { position: "bottom" } } : {}),
+        value: row.value, model: row.model, harness: row.harness, reasoning: row.reasoning, figures: row.figures,
+        itemStyle: { ...barFill(row.slot, t), borderRadius: row.value < 0 ? [0, 0, 3, 3] : [3, 3, 0, 0] },
+        ...(row.value < 0 ? { label: { position: "bottom" } } : {}),
       })),
     }],
   };
 }
 
+/** *pair*'s bars: one per model with an entry, best mean first, each in its row's colour, on a 0 to 1 axis while every
+ *  mean is a 0 to 1 score. */
+function meanOption(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens, size: Layout, animate: boolean) {
+  const slots = rowSlots(analysis.models);
+  const rows = scores(analysis, pair).map((row): BarRow => ({
+    ...row, value: row.mean, slot: slots.get(row.index)!,
+    figures: `Mean score ${row.mean.toFixed(2)} · ${row.scored} of ${tasksText(pair.tasks)} scored`,
+  }));
+  // A 0 to 1 score keeps its axis from 0 to 1 with a gridline every 0.25. Any other score leaves both ends to the
+  // chart, whose axis still holds 0, so a negative bar stays on the plot.
+  const bounded = rows.every(row => row.value >= 0 && row.value <= 1);
+  return barOption(rows, t, size, animate, value => value.toFixed(2), bounded ? { min: 0, max: 1, interval: 0.25 } : {});
+}
 
-/** The section, hidden until an `analysis` part arrives, with `set` taking each new one. */
-export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
+
+/** The section, hidden until an `analysis` part arrives, with `set` taking each new one and the leaderboard's rows. */
+export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: MoreLoader = loadMoreCharts) {
   let data: PublicAnalysis | null = null;
   let picked: string | null = null;
   let shown: string | null = null;
+  let board: LeaderboardRow[] = [];
+  let shownBoard: string | null = null;
+  let more: MoreView | null = null;
+  let opening = false;
   let charts: { pie: Chart; bar: Chart } | null = null;
   let asked = false;
   let loaded = false;
@@ -347,17 +396,46 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
   const row = el(doc, "div", "analysisRow", pieFrame, el(doc, "div", "barColumn", noPairs, barFrame, scoreTable));
   // The gap `analysisLayout` subtracts is the one the row draws, so the columns always fit the row.
   row.style.columnGap = `${ROW_GAP}px`;
-  // A canvas measures the names in the page's own font; a page with none, as in tests, estimates them.
-  let pen: CanvasRenderingContext2D | null = null;
-  try {
-    pen = doc.createElement("canvas").getContext("2d");
-  } catch {
-    pen = null;
-  }
+  const pen = namePen(doc);
+  // See more's charts and their code arrive on its first opening; until then the host stays empty.
+  const moreHost = el(doc, "div", "analysisMore");
+  moreHost.id = "analysisMore";
+  moreHost.hidden = true;
+  const moreButton = button(doc, "pageButton moreButton", "See more", () => toggleMore());
+  moreButton.setAttribute("aria-expanded", "false");
+  moreButton.setAttribute("aria-controls", moreHost.id);
   const section = el(doc, "section", "analysisSection",
     el(doc, "h2", "", "Analysis"),
-    el(doc, "div", "analysisTile", chips, row, domainTable));
+    el(doc, "div", "analysisTile", chips, row, domainTable), moreButton, moreHost);
   section.hidden = true;
+
+  /** Open or close See more, loading its charts the first time it opens and redrawing them on each later opening. */
+  function toggleMore(): void {
+    const open = moreHost.hidden;
+    moreHost.hidden = !open;
+    moreButton.textContent = open ? "See less" : "See more";
+    moreButton.setAttribute("aria-expanded", String(open));
+    if (open && !more) void openMore();
+    else if (open) more?.redraw();
+  }
+
+  /** Load See more's module and the chart module, then draw its charts from the held rows; a failed load is reported and
+   *  asked for again on the next opening. */
+  async function openMore(): Promise<void> {
+    if (opening) return;
+    opening = true;
+    try {
+      const [module, echarts] = await Promise.all([loadMore(), loadCharts()]);
+      more = module.mountMore(doc, moreHost, echarts);
+      more.set(board);
+    } catch (error) {
+      console.error("The Analysis section cannot open its further charts", error);
+      more = null;
+      moreHost.replaceChildren();
+    } finally {
+      opening = false;
+    }
+  }
 
   /** The domains as a table: the ring's text for a screen reader, and shown in its place when the charts fail. */
   function domainRows(analysis: PublicAnalysis, sum: number): HTMLTableElement {
@@ -459,7 +537,7 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
       for (const name of ["tabindex", "role", "aria-label"]) barFrame.removeAttribute(name);
     }
     charts!.bar.resize();
-    charts!.bar.setOption(barOption(analysis, pair, t, layout, !stillMotion(doc)), true);
+    charts!.bar.setOption(meanOption(analysis, pair, t, layout, !stillMotion(doc)), true);
   }
 
   /** Lay the row out again at its new width and fit both charts to it. */
@@ -518,13 +596,25 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader) {
 
   // This redraw needs no catch or disconnect: `render` returns at once while no drawable part is held,
   // and the page mounts once per document.
-  new doc.defaultView!.MutationObserver(() => render())
+  new doc.defaultView!.MutationObserver(() => { render(); more?.redraw(); })
     .observe(doc.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 
   return {
     section,
-    /** Take the listing's `analysis` part, or none; a part the section cannot draw hides it and leaves the rest of the page drawn. */
-    set(part: PublicAnalysis | null): void {
+    /** Take the listing's `analysis` part, or none, and its leaderboard *rows* for See more; a part the section cannot
+     *  draw hides it and leaves the rest of the page drawn. */
+    set(part: PublicAnalysis | null, rows: LeaderboardRow[] = []): void {
+      // See more redraws in place only when the rows' text changes, as the tile does for its part.
+      const rowsText = JSON.stringify(rows);
+      if (rowsText !== shownBoard) {
+        shownBoard = rowsText;
+        board = rows;
+        try {
+          more?.set(board);
+        } catch (error) {
+          console.error("The Analysis section cannot draw its further charts", error);
+        }
+      }
       // Zero may hand over a fresh copy of an unchanged part, so its text, not its identity, tells whether to
       // redraw and ask again; the part is a few KB.
       const text = JSON.stringify(part);

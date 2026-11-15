@@ -2,7 +2,7 @@
 // documents hold and how the app shows each value.
 // Every value goes in as a text node, so a task name holding markup stays text.
 import { fitFrame, markEdges, watchFrame } from "../data-table.ts";
-import { loadECharts, mountAnalysis, type ChartLoader, type PublicAnalysis } from "./analysis.ts";
+import { loadECharts, loadMoreCharts, mountAnalysis, type ChartLoader, type MoreLoader, type PublicAnalysis } from "./analysis.ts";
 import { button, el, redraw } from "./dom.ts";
 
 const DASH = "—";
@@ -32,6 +32,10 @@ const HEADINGS: SortId[][] = [["rank"], ["model", "harness", "reasoning"], ["mea
 const BOARD_ROWS = 5;
 /** Token counts as `454.7M` or `1.477B`, four significant digits at any scale; the exact count goes beside it. */
 const compactTokens = new Intl.NumberFormat("en-US", { notation: "compact", maximumSignificantDigits: 4 });
+/** A token count as the leaderboard prints it, compact. */
+export const tokensText = (tokens: number) => compactTokens.format(Math.round(tokens));
+/** A cost in dollars as the leaderboard prints it: cents, or four places under a cent. */
+export const costText = (cost: number) => `$${cost.toFixed(cost >= 0.01 ? 2 : 4)}`;
 
 export interface LeaderboardRow {
   rank: number | null; model: string; harness: string; reasoning: string; mean_score: number | null;
@@ -100,10 +104,10 @@ export function usageCells(row: LeaderboardRow): { tokens: string; exactTokens: 
   const { tokens_per_round: tokens, completion_seconds_per_round: seconds, cost_per_round: cost } = row;
   if (!row.rounds && !summedUsage(row)) return { tokens: DASH, exactTokens: null, duration: DASH, cost: DASH };
   return {
-    tokens: tokens === null ? NOT_RECORDED : compactTokens.format(Math.round(tokens)),
+    tokens: tokens === null ? NOT_RECORDED : tokensText(tokens),
     exactTokens: tokens === null ? null : Math.round(tokens).toLocaleString("en-US"),
     duration: seconds === null ? NOT_RECORDED : formatDuration(seconds * 1000),
-    cost: cost === null ? NOT_RECORDED : `$${cost.toFixed(cost >= 0.01 ? 2 : 4)}`,
+    cost: cost === null ? NOT_RECORDED : costText(cost),
   };
 }
 
@@ -357,8 +361,9 @@ export function mountCards(root: HTMLElement) {
 }
 
 /** Build one benchmark's results inside *root*; `showRuns` is told which `runs` parts it needs, and an empty set drops them.
- *  `loadCharts` loads the chart module; tests pass a stand-in. */
-export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => void, loadCharts: ChartLoader = loadECharts) {
+ *  `loadCharts` loads the chart module and `loadMore` See more's charts; tests pass stand-ins. */
+export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => void, loadCharts: ChartLoader = loadECharts,
+  loadMore: MoreLoader = loadMoreCharts) {
   const doc = root.ownerDocument;
   let leaderboard: Leaderboard | null = null;
   let tasks: ShownTask[] = [];
@@ -400,7 +405,7 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
   sizes.addEventListener("change", () => { pageSize = Number(sizes.value); page = 0; renderTasks(); });
   const pager = el(doc, "nav", "taskPager", position, sizes, previous, next);
   pager.setAttribute("aria-label", "Benchmark task pages");
-  const analysis = mountAnalysis(doc, loadCharts);
+  const analysis = mountAnalysis(doc, loadCharts, loadMore);
   const results = el(doc, "div", "benchmarkResults", el(doc, "h2", "", "Leaderboard"), boardHost, analysis.section, el(doc, "h2", "", "Tasks"),
     el(doc, "div", "taskToolbar", toggle, pager), taskHost);
   const back = el(doc, "a", "benchmarkBack", "All benchmarks");
@@ -475,7 +480,7 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
       renderStatus();
       renderBoard();
       renderTasks();
-      analysis.set(read.analysis);
+      analysis.set(read.analysis, leaderboard?.rows ?? []);
     },
     /** Take one `runs` part. */
     setRuns(chunk: number, rows: PublicRun[]): void {

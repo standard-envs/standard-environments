@@ -195,7 +195,7 @@ test("the ring is no control: it takes no click, keeps the default cursor, and t
   const pie = chartOf(charts, "pie");
   assert.equal(pie.handlers.click, undefined);
   assert.equal(pie.last.series[0].cursor, "default");
-  const buttons = [...section(root).querySelectorAll("button")];
+  const buttons = [...section(root).querySelectorAll(".analysisTile button")];
   assert.ok(buttons.length > 0);
   assert.ok(buttons.every(node => node.classList.contains("pairChip")));
 });
