@@ -195,6 +195,10 @@ def run_lineage() -> sa.CTE:
 def run_audience_keys(lineage: sa.CTE | None = None) -> sa.CTE:
     """Every job's audience keys, one row each: `audience:<name>`, `user:<submitter>`,
     and `bench:<id>` (`bench_owner:<id>` for an unapproved group) per shared run."""
+    # Review finding (pre-push, stored keys go stale): rebuild a stored key when group
+    # approval, privacy or membership, lineage pointers, submitter, or the task, grade,
+    # purge, draft or evidence facts `AUDIENCES` reads change; grants, ownership and
+    # publication stay viewer-side (`viewer_run_keys`) and rebuild nothing.
     walk = run_lineage() if lineage is None else lineage
     member = sa.union(
         sa.select(RunGroupJob.job_id, RunGroupJob.group_id),
