@@ -505,10 +505,12 @@ def test_reusable_scrubber_caches_encoded_forms_for_smaller_artifacts(
     calls = 0
     original = scrubber_module._encoded_secret_forms
 
-    def counted(secret: str, *, max_length: int) -> tuple[str, ...]:
+    def counted(
+        secret: str, *, max_length: int, max_depth: int | None = None
+    ) -> tuple[str, ...]:
         nonlocal calls
         calls += 1
-        return original(secret, max_length=max_length)
+        return original(secret, max_length=max_length, max_depth=max_depth)
 
     monkeypatch.setattr(scrubber_module, "_encoded_secret_forms", counted)
     reusable = Scrubber([FAKE_CODEX_AUTH_JSON])

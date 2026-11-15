@@ -492,8 +492,11 @@ def _upper_hex(escape: re.Match[str]) -> str:
     return escape[0][:2] + escape[0][2:].upper()
 
 
-def _encoded_secret_forms(secret: str, *, max_length: int) -> tuple[str, ...]:
-    """Raw and repeatedly JSON-encoded representations, longest first.
+def _encoded_secret_forms(
+    secret: str, *, max_length: int, max_depth: int | None = None
+) -> tuple[str, ...]:
+    """Raw and repeatedly JSON-encoded representations, longest first: those up to
+    *max_length* long and, when given, encoded at most *max_depth* times.
 
     Agent/shell adapters commonly add one encoding layer and Harbor adds
     another. Matching only the raw credential leaves a composite auth.json
@@ -503,8 +506,12 @@ def _encoded_secret_forms(secret: str, *, max_length: int) -> tuple[str, ...]:
     """
     forms: set[str] = set()
     layer = {secret} if len(secret) <= max_length else set()
+    depth = 0
     while layer:
         forms |= layer
+        if depth == max_depth:
+            break
+        depth += 1
         # Each layer escapes the contents and leaves the quotes around them in the
         # text, so a JSON string masked whole is still a JSON string at every depth.
         layer = {
@@ -532,18 +539,18 @@ def _encoded_secret_forms(secret: str, *, max_length: int) -> tuple[str, ...]:
     return tuple(sorted(forms, key=len, reverse=True))
 
 
-def _holdable_form_length(secret: str, text: str) -> int:
-    """The longest encoded form of *secret* that *text* can hold, from the text's
-    longest run of backslashes: no form in it is encoded deeper than the text is."""
+def _holdable_depth(text: str) -> int:
+    """The most JSON encodings a form whole in *text* can have, from the text's longest
+    run of backslashes: a form encoded d times holds a run of 2^(d-1) or more."""
     # Review (PR 1899), shown invalid: the run is read from the whole window, not the
     # text at a cut. The scrub of that window must match a deep form anywhere in it, so
     # it builds these forms whatever `straddle` reads, and both share one cached set.
     run = 1
     while "\\" * run in text:
         run *= 2
-    # A form has at most two backslash runs per key character, each shorter than `run`,
-    # and six characters per backslash; read as bytes it is under four per character.
-    return min(len(text), len(secret) * (4 + 12 * (run - 1)))
+    # Each encoding doubles every backslash, and the first writes one: `run` is the
+    # first power of two the text's longest run falls short of.
+    return run.bit_length() - 1
 
 
 #: The leading characters of a form that `_split_start` searches a window for.
@@ -712,6 +719,7 @@ def scrub(text: str, secrets: Iterable[str] = ()) -> str:
     """
     masked = text
     exact_forms: list[tuple[str, str, bool]] = []
+    depth = _holdable_depth(text)
     for secret in set(secrets):
         if not has_credential_shape(secret):
             continue
@@ -719,7 +727,7 @@ def scrub(text: str, secrets: Iterable[str] = ()) -> str:
         exact_forms.extend(
             (form, f"[redacted:{shape_label(secret)}]", json_text and form == secret)
             for form in _encoded_secret_forms(
-                secret, max_length=_holdable_form_length(secret, text)
+                secret, max_length=len(text), max_depth=depth
             )
         )
     masked = _mask_exact_forms(masked, exact_forms)
@@ -776,7 +784,7 @@ class Scrubber:
         self._composites: list[tuple[str, str]] = []
         self._json_texts: set[str] = set()
         self._forms: dict[str, tuple[str, ...]] = {}
-        self._form_limits: dict[str, int] = {}
+        self._form_limits: dict[str, tuple[int, int]] = {}
         for secret in secrets:
             self.register(secret)
 
@@ -809,25 +817,29 @@ class Scrubber:
                 return
             self._composites.append((canonical, f"[redacted:{shape_label(secret)}]"))
 
-    def _known_forms(self, secret: str, limit: int) -> tuple[str, ...]:
-        """*secret*'s encoded forms, at least those up to *limit* long, built once for
-        the longest text seen and kept."""
-        if self._form_limits.get(secret, -1) < limit:
-            self._forms[secret] = _encoded_secret_forms(secret, max_length=limit)
-            self._form_limits[secret] = limit
+    def _known_forms(self, secret: str, limit: int, depth: int) -> tuple[str, ...]:
+        """*secret*'s encoded forms, at least those up to *limit* long and encoded
+        *depth* times, built once for the longest and deepest text seen and kept."""
+        built_limit, built_depth = self._form_limits.get(secret, (-1, -1))
+        if built_limit < limit or built_depth < depth:
+            limit, depth = max(limit, built_limit), max(depth, built_depth)
+            self._forms[secret] = _encoded_secret_forms(
+                secret, max_length=limit, max_depth=depth
+            )
+            self._form_limits[secret] = (limit, depth)
         return self._forms[secret]
 
     def __call__(self, text: str) -> str:
         masked = text
         exact_forms: list[tuple[str, str, bool]] = []
+        # One deeper than a whole form needs: `straddle` on this window shares the set.
+        depth = _holdable_depth(text) + 1
         for secret in self._secrets:
             marker = f"[redacted:{shape_label(secret)}]"
             json_text = secret in self._json_texts
             exact_forms.extend(
                 (form, marker, json_text and form == secret)
-                for form in self._known_forms(
-                    secret, _holdable_form_length(secret, text)
-                )
+                for form in self._known_forms(secret, len(text), depth)
                 if len(form) <= len(text)
             )
         masked = _mask_exact_forms(masked, exact_forms)
@@ -842,11 +854,13 @@ class Scrubber:
         # is not held back. A streamed window is 1 MiB or more (`FLUSH_CHARS`), so that
         # takes a megabyte-long form: 16 nested JSON encodings of a 4 KiB key file.
         starts = []
+        # One encoding deeper than a form whole in the window: a cut can leave only a
+        # form's first backslashes, and a form deeper still starts like one of these.
+        depth = _holdable_depth(text) + 1
         for secret in self._secrets:
-            # The forms `__call__` masks, plus those up to the secret's own length (a
-            # short window holds its start); a deeper form cut short starts like one.
-            limit = max(len(secret), _holdable_form_length(secret, text))
-            for form in self._known_forms(secret, limit):
+            # Up to the secret's own length too: a short window holds a form's start.
+            limit = max(len(secret), len(text))
+            for form in self._known_forms(secret, limit, depth):
                 start = _split_start(text, cut, form)
                 if start is not None:
                     starts.append(start)
@@ -862,7 +876,9 @@ class Scrubber:
             # window opening on a deep form's end holds none of its backslashes. A form
             # longer than the 4 MiB preview is not built: that is a 4 KiB key file
             # JSON-encoded 18 times over.
-            for form in self._known_forms(secret, max(len(text), len(secret))):
+            limit = max(len(text), len(secret))
+            # A form's length is at least 2^(d-1), so this depth leaves none out.
+            for form in self._known_forms(secret, limit, limit.bit_length()):
                 start = _split_start(backwards, len(text), form[::-1])
                 if start is not None:
                     starts.append(start)
