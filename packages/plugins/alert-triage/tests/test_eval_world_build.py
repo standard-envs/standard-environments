@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import socket
 import socketserver
+import stat
 import subprocess
 import threading
 import tomllib
@@ -19,6 +20,7 @@ from alert_triage.monitoring.iam import IamClient
 from alert_triage.monitoring.logs import LoggingClient
 from alert_triage.targets import load_target
 from at_support import DATA, GRAPH, PLUGIN, REPO_ROOT, certificate, send_to_loopback, world_module
+from cryptography import x509
 from step_world import step_module
 
 world_builder = world_module("world")
@@ -232,3 +234,79 @@ def test_a_case_without_the_worlds_data_names_what_it_lacks(tmp_path):
     with pytest.raises(ValueError, match="names no world alerts"):
         world_builder.build(CASES / "dependency-bump", tmp_path, REPO_ROOT)
     assert list(tmp_path.iterdir()) == []
+
+
+def _case(folder: Path, old: str, new: str) -> Path:
+    """A copy of the case with one piece of its `case.toml` changed."""
+    text = (CASE / "case.toml").read_text()
+    assert text.count(old) == 1, old
+    made = folder / CASE.name
+    made.mkdir()
+    (made / "case.toml").write_text(text.replace(old, new))
+    return made
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "refusal"),
+    [
+        ('github_app = "alert-triage-github-app"', 'github_app = "alert-triage-slack-bot-token"', "one name each"),
+        ('"alert-triage-slack-bot-token"', '"alert-triage-slack-token"', "may not read alert-triage-slack-token"),
+        ('gmail_client = "alert-triage-gmail-oauth-client"\n', "", "must name the secrets"),
+    ],
+    ids=["two secrets under one name", "a name the job is not granted", "a secret left out"],
+)
+def test_a_case_whose_secret_names_cannot_work_is_refused_before_a_key_is_made(
+    tmp_path, monkeypatch, old, new, refusal
+):
+    """The names are held to each other and to Terraform's grant first, so the refusal costs no key."""
+    monkeypatch.setattr(world_builder, "_key_pair", lambda: pytest.fail("a key was made for a refused case"))
+    folder = tmp_path / "world"
+    folder.mkdir()
+    with pytest.raises(ValueError, match=refusal):
+        world_builder.build(_case(tmp_path, old, new), folder, REPO_ROOT)
+    assert list(folder.iterdir()) == []
+
+
+@pytest.mark.parametrize("header", ["From", "Delivered-To"])
+def test_a_mail_the_world_cannot_place_is_refused_by_the_cases_name(tmp_path, monkeypatch, header):
+    """A sender `senders.toml` does not list, or no mailbox, would leave the trial with no work and no error."""
+    recorded = world_builder._recorded
+
+    def changed(path: str):
+        """The recorded file, the mail with one header naming nobody."""
+        got = recorded(path)
+        if path == tomllib.loads((CASE / "case.toml").read_text())["alert"]["email"]:
+            for row in got["payload"]["headers"]:
+                if row["name"] == header:
+                    row["value"] = "" if header == "Delivered-To" else "Somebody <nobody@example.com>"
+        return got
+
+    monkeypatch.setattr(world_builder, "_recorded", changed)
+    with pytest.raises(ValueError, match=f"{CASE.name}'s mail"):
+        world_builder.build(CASE, tmp_path, REPO_ROOT)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_commit_the_source_does_not_hold_is_refused_with_what_the_fetch_said(tmp_path):
+    """A shallow checkout lacks the case's commit: the error carries the fetch's own words, not an exit status."""
+    folder = tmp_path / "world"
+    folder.mkdir()
+    with pytest.raises(ValueError, match="cannot be fetched from .*: .+"):
+        world_builder.build(_case(tmp_path, COMMIT, "0" * 39 + "1"), folder, REPO_ROOT)
+
+
+def test_the_jobs_key_file_is_the_owners_alone(tmp_path):
+    """The file holds a private key that mints the job's tokens."""
+    world = world_builder.build(CASE, tmp_path, REPO_ROOT)
+
+    assert stat.S_IMODE(world.job_key.stat().st_mode) == 0o600
+
+
+def test_the_test_leaf_says_it_is_a_servers_certificate(tmp_path):
+    """A stricter client than Python's, as `gh` is, asks a leaf for its key usage and server use."""
+    certificate(tmp_path, ["one.example"])
+    leaf = x509.load_pem_x509_certificate((tmp_path / "leaf.pem").read_bytes())
+
+    assert leaf.extensions.get_extension_for_class(x509.KeyUsage).value.digital_signature
+    served = leaf.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
+    assert x509.oid.ExtendedKeyUsageOID.SERVER_AUTH in served

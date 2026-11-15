@@ -37,6 +37,8 @@ MONITORING = "https://www.googleapis.com/auth/monitoring.read"
 LOGGING = "https://www.googleapis.com/auth/logging.read"
 #: The world's one GitHub App and its installation; the plugin reads both from the App's secret.
 APP_ID, INSTALLATION = "1", 1
+#: What fills each secret a case names under `[world.secrets]`.
+KINDS = ("slack_bot_token", "github_app", "gmail_client", "gmail_refresh_token")
 
 
 @dataclass(frozen=True)
@@ -54,6 +56,8 @@ class World:
 
     def state(self) -> dict[str, Any]:
         """What each fake that keeps a `state()` holds now, under its app name, as the verifier reads it."""
+        # Review (headless, 2026-11-15), not changed: the REST and git fakes are left out without a word.
+        # They have no `state()` on this base; #1962 adds both, and the filter goes when the two meet.
         return {app: fake.state() for app, fake in self.fakes.items() if hasattr(fake, "state")}
 
     def write_state(self, path: Path) -> None:
@@ -110,7 +114,9 @@ def _serve_commit(root: Path, repo: str, branch: str, source: Path, commit: str)
     env = {"PATH": os.environ.get("PATH", ""), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
     subprocess.run(["git", "init", "-q", "--bare", "-b", branch, str(bare)], env=env, check=True, capture_output=True)
     fetch = ["git", "-C", str(bare), "fetch", "-q", "--depth=1", "--no-tags", source.resolve().as_uri()]
-    subprocess.run([*fetch, f"{commit}:refs/heads/{branch}"], env=env, check=True, capture_output=True)
+    done = subprocess.run([*fetch, f"{commit}:refs/heads/{branch}"], env=env, capture_output=True, text=True)
+    if done.returncode:
+        raise ValueError(f"{commit} cannot be fetched from {source}: {done.stderr.strip()}")
 
 
 def build(case: Path, folder: Path, source: Path) -> World:
@@ -128,7 +134,14 @@ def build(case: Path, folder: Path, source: Path) -> World:
     senders = _toml(PLUGIN / "src" / "intake" / "senders.toml")["senders"]
     project = _project(alerts, case)
     headers = {header["name"].lower(): header["value"] for header in mail["payload"]["headers"]}
-    mailbox, sender = parseaddr(headers["delivered-to"])[1], parseaddr(headers["from"])[1]
+    mailbox, sender = parseaddr(headers.get("delivered-to", ""))[1], parseaddr(headers.get("from", ""))[1]
+    labels = [row["label"] for row in senders if row["address"] == sender]
+    if not mailbox or not labels:
+        raise ValueError(f"{case.name}'s mail names no mailbox, or a sender senders.toml does not list")
+    if set(names) != set(KINDS) or len(set(names.values())) != len(KINDS):
+        raise ValueError(f"{case.name} must name the secrets {sorted(KINDS)}, one name each, not {dict(names)}")
+    if ungranted := sorted(set(names.values()) - _granted()):
+        raise ValueError(f"{case.name}: the job's account may not read {', '.join(ungranted)} ({GRANT.name})")
     job = f"plugin-run@{project}.iam.gserviceaccount.com"
     reader = f"{settings['reader_account']}@{project}.iam.gserviceaccount.com"
 
@@ -142,9 +155,6 @@ def build(case: Path, folder: Path, source: Path) -> World:
         "gmail_client": json.dumps({"installed": {"client_id": client_id, "client_secret": client_secret}}),
         "gmail_refresh_token": refresh,
     }
-    if set(names) != set(values):
-        raise ValueError(f"{case.name} must name the secrets {sorted(values)}, not {sorted(names)}")
-
     log = Log(folder / "calls.jsonl")
     sign_in = GoogleSignIn(
         log,
@@ -167,7 +177,7 @@ def build(case: Path, folder: Path, source: Path) -> World:
         authorized=lambda token: sign_in.allows(token, GMAIL, account=mailbox),
         labels=[row["label"] for row in senders],
     )
-    gmail.deliver(mail, [row["label"] for row in senders if row["address"] == sender])
+    gmail.deliver(mail, labels)
     monitoring = Monitoring(
         log,
         project=project,
@@ -200,6 +210,7 @@ def build(case: Path, folder: Path, source: Path) -> World:
     slack = Slack(log, token=bot, channels=[settings["slack"]["channel"]])
 
     job_key = folder / "job-key.json"
+    job_key.touch(mode=0o600)
     key = {"type": "service_account", "project_id": project, "private_key_id": "world", "private_key": job_private}
     job_key.write_text(json.dumps({**key, "client_email": job, "client_id": "1", "token_uri": TOKEN_URI}))
     fakes: dict[str, Any] = {
