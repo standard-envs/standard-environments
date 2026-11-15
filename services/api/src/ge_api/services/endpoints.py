@@ -8,7 +8,8 @@ import contextlib
 import logging
 import secrets as _secrets
 import socket
-from collections.abc import Iterable, Mapping
+import weakref
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -17,7 +18,6 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 import sqlalchemy as sa
-from fastapi import BackgroundTasks
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
@@ -854,13 +854,13 @@ async def reprobe_stale_endpoints(
     proxy: LiteLlmProxyClient | None,
     *,
     user_id: str,
-    background: BackgroundTasks,
+    defer: Callable[..., object],
     sessions: async_sessionmaker[AsyncSession],
     transport: EndpointTransport | None = None,
     resolver: Resolver | None = None,
 ) -> int:
-    """Queue a re-probe, run after the response, of each connected public endpoint
-    older than CATALOG_FRESH (Dave, 2026-09-16); the read never probes or waits."""
+    """Hand `defer(fn, *args)` a re-probe of each connected public endpoint older than
+    CATALOG_FRESH (Dave, 2026-09-16); routes defer to after the response."""
     now = datetime.now(UTC)
     for stale_id in [
         i for i, at in _reprobe_attempts.items() if now - at >= REPROBE_BACKOFF
@@ -883,8 +883,7 @@ async def reprobe_stale_endpoints(
         )
     ).all()
     started = 0
-    # One re-probe writes at a time, gateway calls included (2026-10-05 incident).
-    gate = asyncio.Semaphore(_GATEWAY_CONCURRENCY)
+    gate = _reprobe_gate()
     for endpoint_id in stale:
         if endpoint_id in _reprobe_inflight or endpoint_id in _reprobe_attempts:
             continue
@@ -901,9 +900,25 @@ async def reprobe_stale_endpoints(
             transport=transport,
             resolver=resolver,
         )
-        background.add_task(start_beside, start, f"re-probe of {endpoint_id}")
+        defer(start_beside, start, f"re-probe of {endpoint_id}")
         started += 1
     return started
+
+
+#: Each event loop's one re-probe gate, shared by every read on that loop.
+_reprobe_gates: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, asyncio.Semaphore
+] = weakref.WeakKeyDictionary()
+
+
+def _reprobe_gate() -> asyncio.Semaphore:
+    """One re-probe in this process writes at a time, across reads and gateway calls
+    (2026-10-05 incident); a new event loop gets a new gate."""
+    loop = asyncio.get_running_loop()
+    gate = _reprobe_gates.get(loop)
+    if gate is None:
+        gate = _reprobe_gates[loop] = asyncio.Semaphore(_GATEWAY_CONCURRENCY)
+    return gate
 
 
 async def _reprobe(

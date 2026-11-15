@@ -2635,14 +2635,21 @@ async def test_a_read_never_waits_on_a_reprobe(
     import time
 
     endpoint_id = await _public_endpoint(client, users, api_app)
+    # A process's first read lists the platform gateway; only the re-probe is timed.
+    await client.get(route, headers=as_user(users["contributor"]))
     await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
     server = GatedServer(LLAMA_CPP_ROUTES)
     api_app.state.endpoint_transport = server
 
     started = time.monotonic()
-    read = await client.get(route, headers=as_user(users["contributor"]))
-    elapsed = time.monotonic() - started
-    server.gate.set()
+    try:
+        # A read that waited on its re-probe would hang here, so the wait is bounded.
+        read = await asyncio.wait_for(
+            client.get(route, headers=as_user(users["contributor"])), timeout=10
+        )
+    finally:
+        elapsed = time.monotonic() - started
+        server.gate.set()
     await beside()
 
     assert read.status_code == 200, read.text
@@ -3176,7 +3183,7 @@ async def test_a_fresh_pass_does_not_load_the_model_rows(
             api_app.state.services.settings,
             api_app.state.services.litellm_proxy,
             user_id=users["contributor"],
-            background=background,
+            defer=background.add_task,
             sessions=api_app.state.sessionmaker,
             transport=api_app.state.endpoint_transport,
             resolver=api_app.state.endpoint_resolver,
@@ -3315,7 +3322,7 @@ async def test_reprobes_hold_no_connection_while_their_probes_wait(
                 services.settings,
                 None,
                 user_id=owner,
-                background=background,
+                defer=background.add_task,
                 sessions=factory,
                 transport=held,
                 resolver=resolver,
@@ -3406,6 +3413,69 @@ async def test_a_reprobes_gateway_deletes_share_the_reads_gate(
     assert peak[1] == 1
 
 
+async def test_two_reads_reprobes_share_one_gate_through_a_plain_defer(
+    client: httpx.AsyncClient, users: dict[str, str], session, api_app, beside
+) -> None:
+    """Gitar, PR 1906: re-probes queued by two separate reads share one gate;
+    any callable taking `(fn, *args)` defers them, not only FastAPI's tasks."""
+    import dataclasses
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.background import drain_beside
+    from ge_api.db.session import SESSION_AUTOFLUSH
+    from ge_api.services import endpoints as endpoints_service
+
+    first = await _public_endpoint(client, users, api_app)
+    second = await _second_public_endpoint(client, users, api_app)
+    swapped = json.loads(json.dumps(LLAMA_CPP_MODELS))
+    swapped["data"][0]["id"] = "unsloth/Other-Model-GGUF"
+    routes = {**LLAMA_CPP_ROUTES, ("GET", "/v1/models"): (200, swapped)}
+    api_app.state.endpoint_transport = _TwoHosts(
+        {
+            "models.example.com": FakeServer(routes),
+            "second.example.com": FakeServer(routes),
+        }
+    )
+    # Two sessions open at once on the test's one connection cannot nest savepoints.
+    api_app.state.sessionmaker = async_sessionmaker(
+        bind=await session.connection(),
+        expire_on_commit=False,
+        autoflush=SESSION_AUTOFLUSH,
+        join_transaction_mode="rollback_only",
+    )
+    proxy, paths, peak = _overlap_proxy(delay=0.05)
+    services = api_app.state.services
+    queued: list[tuple] = []
+    started = []
+    for endpoint_id in (first, second):
+        await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
+        started.append(
+            await endpoints_service.reprobe_stale_endpoints(
+                session,
+                services.secrets,
+                services.settings,
+                proxy,
+                user_id=users["contributor"],
+                defer=lambda fn, *args: queued.append((fn, args)),
+                sessions=api_app.state.sessionmaker,
+                transport=api_app.state.endpoint_transport,
+                resolver=api_app.state.endpoint_resolver,
+            )
+        )
+    api_app.state.services = dataclasses.replace(services, litellm_proxy=proxy)
+    try:
+        for fn, args in queued:
+            await fn(*args)
+        await drain_beside()
+    finally:
+        api_app.state.services = services
+
+    assert started == [1, 1]
+    assert paths.count("/model/delete") == 2, paths
+    assert peak[1] == 1
+
+
 async def test_an_unexpected_reprobe_error_leaves_a_reason_for_its_owner(
     client: httpx.AsyncClient,
     users: dict[str, str],
@@ -3445,7 +3515,7 @@ async def test_an_unexpected_reprobe_error_leaves_a_reason_for_its_owner(
         api_app.state.services.settings,
         api_app.state.services.litellm_proxy,
         user_id=users["contributor"],
-        background=again,
+        defer=again.add_task,
         sessions=api_app.state.sessionmaker,
     )
     assert started == 0

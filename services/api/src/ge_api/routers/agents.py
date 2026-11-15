@@ -100,7 +100,7 @@ async def list_agents(
         services.settings,
         services.litellm_proxy,
         user_id=principal.user_id,
-        background=background,
+        defer=background.add_task,
         sessions=sessions,
         transport=getattr(request.app.state, "endpoint_transport", None),
         resolver=getattr(request.app.state, "endpoint_resolver", None),

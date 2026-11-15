@@ -21,6 +21,7 @@ from ge_core.adapters.litellm_proxy import (
     VirtualKeyRequest,
 )
 from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
+from ge_core.ports.model_gateway import CatalogUnavailableReason
 
 JOB_ID = UUID("11111111-1111-1111-1111-111111111111")
 TRIAL_ID = UUID("22222222-2222-2222-2222-222222222222")
@@ -1371,9 +1372,51 @@ async def test_a_failed_platform_refresh_keeps_the_last_listing(
         await asyncio.gather(*client._platform_refreshes.values())
         after_failure = await client.platform_models(provider)
         await asyncio.gather(*client._platform_refreshes.values())
+        assert requests == 2
+        clock[0] += module._PLATFORM_CATALOG_CACHE_SECONDS + 1
+        await client.platform_models(provider)
+        await asyncio.gather(*client._platform_refreshes.values())
 
     assert served == first and after_failure == first
-    assert requests == 2
+    assert requests == 3
+
+
+async def test_a_held_listing_expires_prices_that_aged_during_an_outage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Codex, PR 1906: a listing held through a failed refresh re-checks its price
+    dates on every read, so a price past freshness is not selectable."""
+    from ge_core.adapters import litellm_proxy as module
+
+    clock = [1000.0]
+    monkeypatch.setattr(module, "monotonic", lambda: clock[0])
+    requests = 0
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        """List once, then fail."""
+        nonlocal requests
+        requests += 1
+        if requests > 1:
+            return httpx.Response(503, json={"error": "down"})
+        return httpx.Response(200, json={"data": [_platform_row("kept")]})
+
+    provider = PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=http
+        )
+        (fresh,) = await client.platform_models(provider)
+        clock[0] += module._PLATFORM_CATALOG_CACHE_SECONDS + 1
+        await client.platform_models(provider)
+        await asyncio.gather(*client._platform_refreshes.values())
+        monkeypatch.setattr(
+            module, "cheaperinference_price_is_fresh", lambda _at: False
+        )
+        (held,) = await client.platform_models(provider)
+
+    assert fresh.availability_reason is None
+    assert held.availability_reason == CatalogUnavailableReason.CACHE_EXPIRED
+    assert held.price == fresh.price
 
 
 async def test_an_unexpected_refresh_failure_also_waits_out_the_window(

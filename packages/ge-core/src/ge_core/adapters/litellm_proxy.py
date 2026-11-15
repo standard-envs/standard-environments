@@ -8,6 +8,7 @@ import json
 import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from ipaddress import ip_address
@@ -64,6 +65,18 @@ def rotated_model_id(info: Mapping[str, Any]) -> str:
 _MISSING_MODEL = re.compile(r"(Model with id=\S+ not found in db|, model not found$)")
 _PLATFORM_CATALOG_CACHE_SECONDS = 30.0
 IdentityTokenProvider = Callable[[], Awaitable[str]]
+
+
+def _with_price_freshness(models: tuple[CatalogModel, ...]) -> tuple[CatalogModel, ...]:
+    """Mark held rows priced past freshness `CACHE_EXPIRED`, as a fresh load does."""
+    return tuple(
+        replace(model, availability_reason=CatalogUnavailableReason.CACHE_EXPIRED)
+        if model.availability_reason is None
+        and model.price is not None
+        and not cheaperinference_price_is_fresh(model.price.observed_at)
+        else model
+        for model in models
+    )
 
 
 def _secret_values(value: Any, key: str = "") -> list[str]:
@@ -565,7 +578,7 @@ class LiteLlmProxyClient:
         if cached is not None:
             if now >= cached[0]:
                 self._refresh_platform_models_beside(provider, now, on_change)
-            return cached[1]
+            return _with_price_freshness(cached[1])
         cached_error = self._platform_model_error_cache.get(provider.id)
         if cached_error is not None and now < cached_error[0]:
             raise type(cached_error[1])(
@@ -576,7 +589,7 @@ class LiteLlmProxyClient:
             cached = self._platform_model_cache.get(provider.id)
             now = monotonic()
             if cached is not None and now < cached[0]:
-                return cached[1]
+                return _with_price_freshness(cached[1])
             cached_error = self._platform_model_error_cache.get(provider.id)
             if cached_error is not None and now < cached_error[0]:
                 raise type(cached_error[1])(

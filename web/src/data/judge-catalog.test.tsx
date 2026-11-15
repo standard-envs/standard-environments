@@ -7,7 +7,7 @@ import { LISTING_DEADLINE_MS } from "@/lib/harness-versions";
 import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 import * as api from "./client";
 import type { JudgeSourceCatalog } from "./client";
-import { queryKeys, useAgentRoster, useJudgeCatalog } from "./hooks";
+import { queryKeys, useAgentRoster, useJudgeCatalog, useVault } from "./hooks";
 import { judgeConfigurationRefusal } from "./run-setup";
 
 const pending: JudgeSourceCatalog = {
@@ -203,5 +203,22 @@ it("re-reads the judge catalog and the roster when a platform listing refresh la
   await act(async () => { emitChange(["platform_models"]); await vi.advanceTimersByTimeAsync(1); });
   expect(judges).toHaveBeenCalledTimes(2);
   expect(roster).toHaveBeenCalledTimes(2);
+  view.unmount(); client.clear();
+});
+
+it("re-reads the settings vault's roster on an endpoint or platform listing event", async () => {
+  // The vault builds its roster query itself, not through useAgentRoster (Codex, PR 1906).
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+  vi.spyOn(api, "fetchCredentialOptions").mockResolvedValue([]);
+  vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
+  const roster = vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({ verdicts: [], unreadable: [] });
+  const { client, Wrapper } = liveWrapper();
+  const view = renderHook(() => useVault("contributor", { agentRoster: true }), { wrapper: Wrapper });
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(roster).toHaveBeenCalledTimes(1);
+  await act(async () => { emitChange(["endpoints:contributor"]); await vi.advanceTimersByTimeAsync(1); });
+  expect(roster).toHaveBeenCalledTimes(2);
+  await act(async () => { emitChange(["platform_models"]); await vi.advanceTimersByTimeAsync(1); });
+  expect(roster).toHaveBeenCalledTimes(3);
   view.unmount(); client.clear();
 });
