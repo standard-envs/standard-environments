@@ -84,7 +84,7 @@ from ge_api.services.jobs import (
     retry_agent_job,
     submit_task_job,
 )
-from ge_api.services.platform_spend import may_spend_platform
+from ge_api.services.owner_key_spend import may_spend_owner_keys
 from ge_api.services.run_group_lanes import remote_lane_reasons
 from ge_api.services.run_outputs import LiveRelayStore, live_trial_refs
 from ge_api.services.runs import viewer_owns
@@ -405,7 +405,7 @@ async def create_job(
             image_publish_workflow_id=(
                 pending.workflow_id if pending is not None else None
             ),
-            may_spend_platform=may_spend_platform(principal, services.settings),
+            may_spend_owner_keys=may_spend_owner_keys(principal, services.settings),
             task_continuation=continuation,
             compaction=body.compaction,
             skill_overlay=skill_overlay,
@@ -579,7 +579,7 @@ async def retry_agent(
             credential_id=request.credential_id,
             judge_credential_id=request.judge_credential_id,
             gateway_route_lifecycle=services.gateway_route_lifecycle,
-            may_spend_platform=may_spend_platform(principal, services.settings),
+            may_spend_owner_keys=may_spend_owner_keys(principal, services.settings),
             lane_refusal=services.settings.runner.lane_refusal,
         )
     except SpendRefused as exc:

@@ -32,7 +32,10 @@ from ge_api.services.dataset_pipelines import (
     request_cancel,
     start_run,
 )
-from ge_api.services.platform_spend import PLATFORM_SPEND_REFUSAL, may_spend_platform
+from ge_api.services.owner_key_spend import (
+    OWNER_KEYS_SPEND_REFUSAL,
+    may_spend_owner_keys,
+)
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_core.config import get_settings
 
@@ -160,8 +163,8 @@ async def create_dataset_pipeline_run(
     definition_id: UUID,
     body: DatasetPipelineRunCreate | None = None,
 ) -> DatasetPipelineRunRead:
-    if not may_spend_platform(principal, services.settings):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, PLATFORM_SPEND_REFUSAL)
+    if not may_spend_owner_keys(principal, services.settings):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, OWNER_KEYS_SPEND_REFUSAL)
     try:
         run = await start_run(
             session,

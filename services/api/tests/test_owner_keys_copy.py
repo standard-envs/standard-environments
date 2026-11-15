@@ -10,14 +10,14 @@ import pytest
 from ge_api.db.tables import JobGatewayRoute, JobSubmission
 from ge_api.routers.judges import OWNERS_JUDGE_REASON
 from ge_api.services import round_completion
-from ge_api.services.platform_spend import PLATFORM_SPEND_REFUSAL
+from ge_api.services.owner_key_spend import OWNER_KEYS_SPEND_REFUSAL
 from ge_api.services.plugin_runs import NO_OWN_CREDENTIAL
 
 
 # Review finding shown invalid: each refusal is also asserted where its route runs, so
 # reverting one fails that route's own test.
 @pytest.mark.parametrize(
-    "text", [PLATFORM_SPEND_REFUSAL, OWNERS_JUDGE_REASON, NO_OWN_CREDENTIAL]
+    "text", [OWNER_KEYS_SPEND_REFUSAL, OWNERS_JUDGE_REASON, NO_OWN_CREDENTIAL]
 )
 def test_a_refusal_says_whose_keys_they_are(text: str) -> None:
     """Each refusal names the owner's keys and never the platform."""

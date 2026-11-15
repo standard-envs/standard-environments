@@ -337,9 +337,11 @@ async def test_legacy_passing_gate_without_exact_evidence_reports_ineligible(
     }
 
 
-async def test_platform_required_revalidation_fails_closed_without_provider(
-    session, users, client
+@pytest.mark.parametrize("policy", ["owner_keys_required", "platform_required"])
+async def test_owner_keys_required_revalidation_fails_closed_without_provider(
+    session, users, client, policy: str
 ) -> None:
+    """The pre-#1581 spelling `platform_required` still means the same policy."""
     task = await _task(session)
     job_submission_count_before = await session.scalar(
         sa.select(sa.func.count()).select_from(JobSubmission)
@@ -347,7 +349,7 @@ async def test_platform_required_revalidation_fails_closed_without_provider(
 
     response = await client.post(
         f"/tasks/{task.task_id}/gate",
-        json={"credential_policy": "platform_required", "estimated_usd": 0.1},
+        json={"credential_policy": policy, "estimated_usd": 0.1},
         headers=as_user(AUTHOR),
     )
 
@@ -370,22 +372,24 @@ async def test_platform_required_revalidation_fails_closed_without_provider(
     assert job_submission_count_after == job_submission_count_before
 
 
+@pytest.mark.parametrize("policy", ["owner_keys_required", "platform_required"])
 @pytest.mark.parametrize("credential_field", ["credential_id", "judge_credential_id"])
-async def test_platform_required_rejects_byo_credential_ids(
-    session, users, client, credential_field: str
+async def test_owner_keys_required_rejects_byo_credential_ids(
+    session, users, client, credential_field: str, policy: str
 ) -> None:
     task = await _task(session)
 
     response = await client.post(
         f"/tasks/{task.task_id}/gate",
         json={
-            "credential_policy": "platform_required",
+            "credential_policy": policy,
             credential_field: str(uuid4()),
         },
         headers=as_user(AUTHOR),
     )
 
     assert response.status_code == 422, response.text
+    assert "cannot be combined with BYO credential ids" in response.text
     assert (
         await session.scalar(
             sa.select(sa.func.count())

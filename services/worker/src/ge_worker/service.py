@@ -2135,8 +2135,7 @@ class JobService:
             judge_gateway_runtime=judge_gateway_runtime,
             gateway_credential_source=(
                 CredentialSource.BYO_API_KEY
-                if job.gateway_route is not None
-                and job.gateway_route.funding_route == "byo_api_key"
+                if job.gateway_route is not None and job.gateway_route.is_byok
                 else None
             ),
             # Non-secret selectors like `REWARDKIT_JUDGE`. Submission validates

@@ -88,7 +88,7 @@ from ge_api.services.jobs import (
     judge_selectors_for_jobs,
     retry_grading_job,
 )
-from ge_api.services.platform_spend import may_spend_platform
+from ge_api.services.owner_key_spend import may_spend_owner_keys
 from ge_api.services.retained_grading import (
     RetainedGradingRead,
     normalize_retained_grading,
@@ -928,7 +928,7 @@ async def retry_trial_grading(
             blended_usd_per_million_tokens=(
                 settings.job_blended_usd_per_million_tokens
             ),
-            may_spend_platform=may_spend_platform(principal, services.settings),
+            may_spend_owner_keys=may_spend_owner_keys(principal, services.settings),
             lane_refusal=services.settings.runner.lane_refusal,
             purpose=request.purpose,
         )
@@ -1015,7 +1015,7 @@ async def get_trial_analysis_readiness(
         trial,
         user_id=principal.user_id,
         gateway_available=services.gateway_route_lifecycle is not None,
-        may_spend_platform=may_spend_platform(principal, services.settings),
+        may_spend_owner_keys=may_spend_owner_keys(principal, services.settings),
     )
     options = [_credential_option(c) for c in readiness.credential_options]
     _, lane_refusal = _analysis_lane(services)
@@ -1072,7 +1072,7 @@ async def analyze_trial(
             gateway_lifecycle=services.gateway_route_lifecycle,
             registry=registry,
             catalogs=catalogs,
-            may_spend_platform=may_spend_platform(principal, services.settings),
+            may_spend_owner_keys=may_spend_owner_keys(principal, services.settings),
             estimated_tokens_per_trial=settings.job_estimated_tokens_per_trial,
             blended_usd_per_million_tokens=settings.job_blended_usd_per_million_tokens,
         )

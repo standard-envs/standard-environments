@@ -69,7 +69,7 @@ from ge_api.services.jobs import (
     longest_declared_run,
     submit_task_job,
 )
-from ge_api.services.platform_spend import may_spend_platform
+from ge_api.services.owner_key_spend import may_spend_owner_keys
 from ge_api.services.run_group_lanes import (
     lane_for,
     lane_readiness,
@@ -435,7 +435,7 @@ async def _fan_out_group(
             model_catalogs=settings.credential_model_catalogs,
             n_attempts=launch.n_attempts,
             submitted_by=principal.user_id,
-            may_spend_platform=may_spend_platform(principal, services.settings),
+            may_spend_owner_keys=may_spend_owner_keys(principal, services.settings),
             estimated_usd=launch.estimated_usd,
             estimated_tokens_per_trial=settings.job_estimated_tokens_per_trial,
             blended_usd_per_million_tokens=(
@@ -1033,7 +1033,7 @@ async def retry_run_group_route(
     group_id: UUID,
     body: RunGroupOperatorRetryRequest,
 ) -> RunGroupOperatorRetryRead:
-    spends_platform = may_spend_platform(principal, services.settings)
+    spends_owner_keys = may_spend_owner_keys(principal, services.settings)
     lane_refusal = services.settings.runner.lane_refusal
     regrade = (
         GradingRegrade(
@@ -1041,7 +1041,7 @@ async def retry_run_group_route(
             storage=services.storage,
             estimated_tokens_per_trial=settings.job_estimated_tokens_per_trial,
             blended_usd_per_million_tokens=settings.job_blended_usd_per_million_tokens,
-            may_spend_platform=spends_platform,
+            may_spend_owner_keys=spends_owner_keys,
             lane_refusal=lane_refusal,
         )
         if body.action == "regrade"
@@ -1062,7 +1062,7 @@ async def retry_run_group_route(
             max_replacements=body.max_replacements,
             now=datetime.now(UTC),
             gateway_route_lifecycle=services.gateway_route_lifecycle,
-            may_spend_platform=spends_platform,
+            may_spend_owner_keys=spends_owner_keys,
             lane_refusal=lane_refusal,
             regrade=regrade,
         )
@@ -1111,7 +1111,7 @@ async def add_judge_to_run_group_route(
         storage=services.storage,
         estimated_tokens_per_trial=settings.job_estimated_tokens_per_trial,
         blended_usd_per_million_tokens=settings.job_blended_usd_per_million_tokens,
-        may_spend_platform=may_spend_platform(principal, services.settings),
+        may_spend_owner_keys=may_spend_owner_keys(principal, services.settings),
         lane_refusal=services.settings.runner.lane_refusal,
     )
     try:

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from uuid import UUID, uuid4
 
+import pytest
 import sqlalchemy as sa
 
 from ge_api.db.tables import (
@@ -169,13 +170,15 @@ async def test_post_requires_an_expected_revision_without_writing(
     assert await _gate_row_counts(session) == (0, 0, 0)
 
 
-async def test_platform_required_is_private_and_writes_nothing(
-    client, session, users
+@pytest.mark.parametrize("policy", ["owner_keys_required", "platform_required"])
+async def test_owner_keys_required_is_private_and_writes_nothing(
+    client, session, users, policy: str
 ) -> None:
-    draft = await _create_draft(client, users, name="platform-private")
+    """The pre-#1581 spelling `platform_required` still means the same policy."""
+    draft = await _create_draft(client, users, name="owner-keys-private")
     request = {
         **_gate_request(draft["current"]["revision_id"]),
-        "credential_policy": "platform_required",
+        "credential_policy": policy,
     }
 
     hidden = await client.post(

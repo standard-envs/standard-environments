@@ -43,7 +43,7 @@ class SubmissionEligibilityCode(StrEnum):
     #: kept because the string is a published API contract that clients branch
     #: on -- renaming it is a breaking change and a separate decision, not a
     #: side effect of a policy widening.
-    EVIDENCE_NOT_PLATFORM = "submission_evidence_not_platform"
+    EVIDENCE_NOT_OWNER_KEYS = "submission_evidence_not_platform"
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,7 +101,7 @@ class SubmissionEligibilityError(ValueError):
         super().__init__(self._message())
 
     def _message(self) -> str:
-        if self.code is SubmissionEligibilityCode.EVIDENCE_NOT_PLATFORM:
+        if self.code is SubmissionEligibilityCode.EVIDENCE_NOT_OWNER_KEYS:
             observed = self.observed_trial_source or self.observed_job_source
             tier = observed.value if observed is not None else "missing provenance"
             # Since the 2026-08-26 ruling this branch is reachable only for
@@ -361,7 +361,7 @@ async def evaluate_submission_eligibility(
                 rung.trial_credential_source
             ) or not is_delivery_eligible(rung.job_credential_source):
                 raise SubmissionEligibilityError(
-                    SubmissionEligibilityCode.EVIDENCE_NOT_PLATFORM,
+                    SubmissionEligibilityCode.EVIDENCE_NOT_OWNER_KEYS,
                     target,
                     rung=rung.rung,
                     observed_trial_source=rung.trial_credential_source,

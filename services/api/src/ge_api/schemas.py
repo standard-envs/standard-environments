@@ -652,11 +652,11 @@ class GateRunRequest(BaseModel):
 
     @model_validator(mode="after")
     def platform_policy_excludes_byo_credentials(self) -> GateRunRequest:
-        if self.credential_policy is GateCredentialPolicy.PLATFORM_REQUIRED and (
+        if self.credential_policy is GateCredentialPolicy.OWNER_KEYS_REQUIRED and (
             self.credential_id is not None or self.judge_credential_id is not None
         ):
             raise ValueError(
-                "platform_required cannot be combined with BYO credential ids"
+                "owner_keys_required cannot be combined with BYO credential ids"
             )
         return self
 

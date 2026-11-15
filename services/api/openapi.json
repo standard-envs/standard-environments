@@ -12926,7 +12926,7 @@
         "description": "Which credential provenance a requested gate run may use.",
         "enum": [
           "auto",
-          "platform_required"
+          "owner_keys_required"
         ],
         "title": "GateCredentialPolicy",
         "type": "string"

@@ -222,7 +222,7 @@ async def enqueue_trial_analysis(
     gateway_lifecycle: GatewayRouteLifecycle | None = None,
     registry: HarnessRegistryView | None = None,
     catalogs: ModelCatalogService | None = None,
-    may_spend_platform: bool = False,
+    may_spend_owner_keys: bool = False,
     meter: CostMeter | None = None,
     estimated_tokens_per_trial: int = 100_000,
     blended_usd_per_million_tokens: float = 15.0,
@@ -363,7 +363,7 @@ async def enqueue_trial_analysis(
                 "The model gateway is unavailable.", code=BLOCKED_UNSUPPORTED_ROUTE
             )
         try:
-            if source_route.funding_route == "byo_api_key":
+            if source_route.is_byok:
                 if catalogs is None:
                     raise TrialAnalysisRefused("Model catalog is unavailable.")
                 selected_credential_id = credential_id or source_route.credential_id
@@ -402,7 +402,7 @@ async def enqueue_trial_analysis(
                     job_id,
                     user_id=submitted_by,
                     credential_override=credential_id is not None,
-                    may_spend_platform=may_spend_platform,
+                    may_spend_owner_keys=may_spend_owner_keys,
                     agent_only=True,
                 )
                 assert route is not None
@@ -503,7 +503,7 @@ async def trial_analysis_readiness(
     *,
     user_id: str,
     gateway_available: bool = True,
-    may_spend_platform: bool = False,
+    may_spend_owner_keys: bool = False,
 ) -> AnalysisReadiness:
     """Server-owned readiness (ticket 170); guidance, not authorization.
 
@@ -559,19 +559,19 @@ async def trial_analysis_readiness(
                 artifact_available=True,
                 agent=agent,
                 model=model,
-                credential_required=route.funding_route == "byo_api_key",
+                credential_required=route.is_byok,
                 runnable=False,
                 blocked_code=BLOCKED_UNSUPPORTED_ROUTE,
                 blocked_reason="The model gateway is unavailable.",
             )
-        if route.funding_route != "byo_api_key":
-            from ge_api.services.platform_spend import (
-                PLATFORM_SPEND_REFUSAL,
-                platform_funded,
+        if not route.is_byok:
+            from ge_api.services.owner_key_spend import (
+                OWNER_KEYS_SPEND_REFUSAL,
+                spends_owner_keys,
             )
 
-            if not may_spend_platform and platform_funded(
-                route.funding_route, route.entry_model, None
+            if not may_spend_owner_keys and spends_owner_keys(
+                route.is_byok, route.entry_model, None
             ):
                 return AnalysisReadiness(
                     artifact_available=True,
@@ -580,7 +580,7 @@ async def trial_analysis_readiness(
                     credential_required=False,
                     runnable=False,
                     blocked_code=BLOCKED_UNSUPPORTED_ROUTE,
-                    blocked_reason=PLATFORM_SPEND_REFUSAL,
+                    blocked_reason=OWNER_KEYS_SPEND_REFUSAL,
                 )
             return AnalysisReadiness(
                 artifact_available=True,

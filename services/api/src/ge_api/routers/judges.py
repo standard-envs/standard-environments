@@ -25,7 +25,7 @@ from ge_api.services.model_catalogs import (
     selected_account_catalog,
     surface_catalogs,
 )
-from ge_api.services.platform_spend import may_spend_platform
+from ge_api.services.owner_key_spend import may_spend_owner_keys
 from ge_core.adapters.litellm_proxy import LiteLlmProxyError
 from ge_core.models.credential import RUNNABLE_HEALTH, CredentialKind
 from ge_core.models.model_providers import (
@@ -217,7 +217,7 @@ async def judge_model_catalogs(
     )
     owners_judges = (
         frozenset(provider.id for provider in platform_judges)
-        if not may_spend_platform(principal, services.settings)
+        if not may_spend_owner_keys(principal, services.settings)
         else frozenset()
     )
     served, _ = await surface_catalogs(
