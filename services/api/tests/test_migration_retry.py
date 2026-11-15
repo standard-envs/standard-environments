@@ -11,7 +11,7 @@ from sqlalchemy.exc import OperationalError
 
 from ge_api.db.migration_retry import (
     MIGRATION_LOCK_TIMEOUT_SECONDS,
-    RETRY_DELAY_SECONDS,
+    RETRY_DELAYS_SECONDS,
     LockLossAfterCommit,
     bound_lock_waits,
     replay_only_if_nothing_committed,
@@ -50,7 +50,7 @@ def test_an_upgrade_whose_lock_wait_times_out_runs_again() -> None:
     upgrade_until_applied(upgrade, sleep=sleeps.append)
 
     assert attempts == [1, 2]
-    assert sleeps == [RETRY_DELAY_SECONDS]
+    assert sleeps == [RETRY_DELAYS_SECONDS[0]]
 
 
 def _no_retry(_seconds: float) -> None:
@@ -72,7 +72,21 @@ def test_an_upgrade_that_loses_a_deadlock_runs_again_until_it_applies() -> None:
     upgrade_until_applied(upgrade, sleep=sleeps.append)
 
     assert attempts == [1, 2, 3]
-    assert sleeps == [RETRY_DELAY_SECONDS, RETRY_DELAY_SECONDS]
+    assert sleeps == list(RETRY_DELAYS_SECONDS[:2])
+
+
+def test_pauses_double_from_five_seconds_and_hold_at_a_minute() -> None:
+    """Once the pauses level off, a long holder sees a 2 s queue once a minute."""
+    sleeps: list[float] = []
+
+    def upgrade() -> None:
+        """Lose a lock wait on the first seven attempts, then apply."""
+        if len(sleeps) < 7:
+            raise _lock_timeout()
+
+    upgrade_until_applied(upgrade, sleep=sleeps.append)
+
+    assert sleeps == [5.0, 10.0, 20.0, 40.0, 60.0, 60.0, 60.0]
 
 
 def test_any_other_database_error_still_fails_the_migration() -> None:
@@ -131,7 +145,7 @@ def test_a_deadlock_before_any_commit_is_still_retried() -> None:
 
     upgrade_until_applied(upgrade, sleep=sleeps.append)
 
-    assert sleeps == [RETRY_DELAY_SECONDS]
+    assert sleeps == [RETRY_DELAYS_SECONDS[0]]
 
 
 def test_a_deadlock_raised_by_the_commit_itself_is_still_retried() -> None:
@@ -158,7 +172,7 @@ def test_a_deadlock_raised_by_the_commit_itself_is_still_retried() -> None:
 
     upgrade_until_applied(upgrade, sleep=sleeps.append)
 
-    assert sleeps == [RETRY_DELAY_SECONDS]
+    assert sleeps == [RETRY_DELAYS_SECONDS[0]]
 
 
 def test_a_read_queued_behind_blocked_migration_ddl_waits_only_its_lock_limit(
@@ -255,6 +269,6 @@ def test_a_read_queued_behind_blocked_migration_ddl_waits_only_its_lock_limit(
     assert waited < MIGRATION_LOCK_TIMEOUT_SECONDS + 1
     assert (attempts, sleeps[:1], columns) == (
         [1, 2],
-        [RETRY_DELAY_SECONDS],
+        [RETRY_DELAYS_SECONDS[0]],
         ["c", "id"],
     )

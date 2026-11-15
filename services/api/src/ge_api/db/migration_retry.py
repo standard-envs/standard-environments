@@ -16,12 +16,13 @@ DEADLOCK_DETECTED = "40P01"
 LOCK_NOT_AVAILABLE = "55P03"
 """SQLSTATE of a statement whose lock wait passed `lock_timeout`."""
 
-RETRY_DELAY_SECONDS = 5.0
-"""Pause before the next attempt, so the live transaction that won can finish."""
+RETRY_DELAYS_SECONDS = (5.0, 10.0, 20.0, 40.0, 60.0)
+"""Pauses before attempts 2, 3, ...; the last repeats. 2026-11-15: 5 s pauses behind a
+30-minute reader queued site reads 30 s of every 35 s, from 09:07 to 09:26 UTC."""
 
-MIGRATION_LOCK_TIMEOUT_SECONDS = 30
-"""How long a migration transaction waits for one lock before it gives up.
-2026-10-27: a migration held `tasks` while blocked by a leaked txn."""
+MIGRATION_LOCK_TIMEOUT_SECONDS = 2
+"""How long one migration lock wait, and every read queued behind it, may last.
+2026-11-15: migrate run 43697706906's 30 s waits stalled `job_submissions` reads."""
 
 
 class LockLossAfterCommit(RuntimeError):
@@ -96,10 +97,11 @@ def upgrade_until_applied(
         except OperationalError as exc:
             if not lost_to_live_traffic(exc):
                 raise
+            delay = RETRY_DELAYS_SECONDS[min(attempt, len(RETRY_DELAYS_SECONDS)) - 1]
             print(
                 f"migration attempt {attempt} lost a lock to live traffic; "
-                f"retrying in {RETRY_DELAY_SECONDS:g}s",
+                f"retrying in {delay:g}s",
                 file=sys.stderr,
             )
             attempt += 1
-            sleep(RETRY_DELAY_SECONDS)
+            sleep(delay)
