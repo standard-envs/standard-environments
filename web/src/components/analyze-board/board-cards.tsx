@@ -8,19 +8,20 @@ import {
 import { bad, DIRECTION, failedBy, fewN, fmt, fp, gapN, meta, pIs, rawP, say, setName, signed, whatWhy, type Model } from "./board-model";
 import { DuplicatePairs, JudgesCompared, TaskTable, ToolTable, WeakTasks } from "./board-tables";
 import { TD, TH } from "./board-ui";
-import { SectorBalanced, SectorGate, SectorGrid, SectorMarks, SectorMix, SectorRanks, SectorScores } from "./board-sectors";
+import { SectorBalanced, SectorGate, SectorGrid, SectorMarks, SectorMix, SectorRanks } from "./board-sectors";
 
 /** A card's own settings: rows shown, chosen metric, and the board's pass line. */
 export interface CardState { scope: string; metric: string; tau: string }
 /** One chart or table on the board, and the sector it belongs to. */
 export interface Card {
-  sector: string; id: string; title: string; why: [string, string]; wide?: boolean; scope?: boolean; taus?: boolean; info?: string;
+  /** *why* and *sub* are the lines under and over the card; a card whose title is its only text about its figures leaves both out. */
+  sector: string; id: string; title: string; why?: [string, string]; wide?: boolean; scope?: boolean; taus?: boolean; info?: string;
   /** A card that draws only the lineup; its All draws every run group as the lineup. */
   widens?: boolean;
   list?: (v: View, judge: BoardJudge | null) => string[];
   /** Measures the list leaves out because each holds one value everywhere; the card names them. */
   flat?: (v: View) => string[];
-  sub: (v: View, metric: string, tau: string) => string;
+  sub?: (v: View, metric: string, tau: string) => string;
   show?: (v: View, judge: BoardJudge | null) => boolean;
   build?: (v: View, c: CardState, judge: BoardJudge | null) => Built;
   /** A card of its own markup. *draw* puts a built chart in it, with the key and notes a chart card gets. */
@@ -298,13 +299,8 @@ export const CARDS: Card[] = [
 
   { sector: "sectors", id: "sec-gate", wide: true, title: "Sectors", show: (v) => !v.m.d.sectors?.gate.ok, sub: () => "Why this board shows no sector figures.",
     why: ["Note.", "A sector figure on a few tasks is noise, so the section needs enough labelled tasks."], table: (v) => <SectorGate v={v} /> },
-  { sector: "sectors", id: "sec-mix", wide: true, title: "What the benchmark is made of", show: (v) => !!v.m.d.sectors?.gate.ok,
-    sub: () => "Tasks per sector on the chosen axis, from each task's primary taxonomy label.",
-    why: ["Table with shares, or a pie.", "Shows which sectors carry enough tasks to say anything."], table: (v) => <SectorMix v={v} /> },
-  { sector: "sectors", id: "sec-scores", wide: true, title: "Scores by domain and capability", info: "reward", scope: true, show: (v) => !!v.m.d.sectors?.gate.ok,
-    sub: () => "Mean reward per run group; only pairs of five or more tasks are drawn.",
-    why: ["Bars for one pair at a time.", "Shows where a run group scores high or low across domains and capabilities, which its mean over every task cannot show."],
-    table: (v, c, _judge, draw) => <SectorScores v={v} scope={c.scope} draw={draw} /> },
+  { sector: "sectors", id: "sec-mix", wide: true, title: "What the benchmark is made of", info: "reward", scope: true, show: (v) => !!v.m.d.sectors?.gate.ok,
+    table: (v, c, _judge, draw) => <SectorMix v={v} scope={c.scope} draw={draw} /> },
   { sector: "sectors", id: "sec-grid", wide: true, title: "Each run group in each sector", show: (v) => !!v.m.d.sectors?.gate.ok,
     // The measures the build stored sector cells for (`analyze_sectors.KEYS`), in its order.
     list: (v) => [...new Set(v.m.d.sectors?.axes.flatMap((a) => a.cells.map((c) => c.key)) ?? [])],

@@ -692,7 +692,7 @@ it("hydrates a cached board with a browser-only collapsed preference without a r
   }
 });
 
-it("draws the scores card after the composition card through the board's own chart, a pair chip switching its bars, and anchors the Sector section for the docs", async () => {
+it("draws the pair bars inside the composition card through the board's own chart, a pair chip switching them, and anchors the Sector section for the docs", async () => {
   const [a, b] = stored.configurations.map((c) => c.key);
   /** A domain sector as the build stores it. */
   const term = (key: string, tasks: number) => ({ key, label: key.toUpperCase(), tasks, thin: false, task_keys: [] });
@@ -702,18 +702,23 @@ it("draws the scores card after the composition card through the board's own cha
       { domain: "s2", capability: "s1", tasks: 6, cells: [{ config: a, mean: 0.4, n_tasks: 6 }, { config: b, mean: 0.7, n_tasks: 6 }] }] };
   serve({ board: { ...stored, sectors } });
   mount([]);
-  const heading = await screen.findByRole("heading", { name: /^Scores by domain and capability/ });
+  const heading = await screen.findByRole("heading", { name: /^What the benchmark is made of/ });
   const section = heading.closest("section")!;
   expect(section.id).toBe("analyze-sectors");
   expect(section.getAttribute("data-docs-target")).toBe("analyze-sectors");
   expect(section.getAttribute("tabindex")).toBe("-1");
   const titles = within(section).getAllByRole("heading", { level: 3 }).map((h) => h.textContent ?? "");
-  expect(titles.findIndex((t) => t.startsWith("Scores by domain and capability"))).toBe(titles.findIndex((t) => t.startsWith("What the benchmark is made of")) + 1);
+  expect(titles.some((t) => t.startsWith("Scores by domain and capability"))).toBe(false);
   const card = heading.closest("article")!;
-  expect(within(card).getByRole("img", { name: "Scores by domain and capability" }).getAttribute("data-rows")).toBe("1");
+  // The board's chart takes the card's title; the ring beside it names its axis.
+  expect(within(card).getByRole("img", { name: "What the benchmark is made of, by domain" })).toBeTruthy();
+  expect(within(card).getByRole("img", { name: "What the benchmark is made of" }).getAttribute("data-rows")).toBe("1");
   fireEvent.click(within(card).getByRole("button", { name: /^S2 · S1/ }));
-  expect(within(card).getByRole("img", { name: "Scores by domain and capability" }).getAttribute("data-rows")).toBe("2");
-  expect(within(card).getByText("Mean reward per run group; only pairs of five or more tasks are drawn.")).toBeTruthy();
+  expect(within(card).getByRole("img", { name: "What the benchmark is made of" }).getAttribute("data-rows")).toBe("2");
+  // The card's title is its only text about its figures: the frame draws no empty sub line and no why line.
+  expect(within(card).queryByText(/Mean reward per run group/)).toBeNull();
+  expect(within(card).queryByText(/Shows which sectors/)).toBeNull();
+  expect(card.querySelectorAll("p.text-xs.text-muted:empty")).toHaveLength(0);
 });
 
 /** The Sector section the board drew, for the docs reader's anchor. */

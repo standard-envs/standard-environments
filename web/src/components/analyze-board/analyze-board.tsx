@@ -86,6 +86,7 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau, alone = fa
   const flat = card.flat?.(v) ?? [];
   const metric = chosen && list.includes(chosen) ? chosen : list[0] ?? card.info ?? "";
   const state = { scope, metric, tau };
+  const sub = card.sub?.(v, metric, tau);
   /** The note naming measures left out for holding one value wherever they were measured. */
   const flatNote = flat.length ? <Listed summary={`${flat.length} measure${flat.length === 1 ? "" : "s"} not offered: the same value wherever measured`}
     items={flat.map((k) => `${whatWhy(v.m, k).label} (${fmt(meta(v.m, k).unit, v.m.peak(k))})`)} /> : null;
@@ -108,7 +109,7 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau, alone = fa
     <div className="flex flex-wrap items-start justify-between gap-2">
       {/* A card's own (i) explains the chart; one with none explains the measure it shows. */}
       <div className="min-w-0"><h3 className="font-medium">{say(v.m, card.title)}<Info m={v.m} infoKey={card.info ?? metric} /></h3>
-        <p className="text-xs text-muted">{say(v.m, card.sub(v, metric, tau))}</p></div>
+        {sub ? <p className="text-xs text-muted">{say(v.m, sub)}</p> : null}</div>
       <div className="flex gap-2">
         {card.views ? <div role="group" aria-label="View" className="flex gap-1">{(["table", "chart"] as const).map((s) =>
           <button key={s} type="button" aria-pressed={view === s} className={chip(view === s)} onClick={() => setView(s)}>{s === "table" ? "Table" : "Chart"}</button>)}</div> : null}
@@ -123,7 +124,7 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau, alone = fa
     </div> : null}
     {tabled ? card.table!(v, state, judge, draw) : built ? draw(built) : null}
     {flatNote}
-    <p className="text-xs text-muted"><b className="text-text">{card.why[0]}</b> {say(v.m, card.why[1])}</p>
+    {card.why ? <p className="text-xs text-muted"><b className="text-text">{card.why[0]}</b> {say(v.m, card.why[1])}</p> : null}
   </article>;
 }
 
