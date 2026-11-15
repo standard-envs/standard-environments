@@ -120,6 +120,8 @@ RETRY_FIXED: dict[str, dict[str, str]] = {
         "harbor_job_config": "later writes stamp lanes, the runner image, analysis and "
         "CLI keys, or a local regrade's source; the read uses `agents`, `n_attempts` "
         "and a `cas` regrade source",
+        "submitted_at": "set at submission (its `created_at` default); nothing "
+        "assigns it later",
     },
     "job_model_routes": {"row": "written with its job; nothing updates it"},
     "job_model_targets": {"row": "written with its route; nothing updates it"},
@@ -136,10 +138,38 @@ RETRY_FIXED: dict[str, dict[str, str]] = {
     },
     "run_group_tasks": {"row": "a rerun's tasks commit with its `rerun_of`"},
     "run_group_attempt_slots": {
+        "group_id": "set when the slot is planned",
         "target_ordinal": "set when the slot is planned",
         "sample_ordinal": "set when the slot is planned",
     },
-    "run_group_attempt_executions": {"task_id": "set when the execution is made"},
+    "run_group_attempt_executions": {
+        "group_id": "set when the execution is made",
+        "task_id": "set when the execution is made",
+    },
+    "run_groups": {
+        "comparison_id": "set at launch (run_groups.py:1231); nothing assigns it later",
+        "agent_credential_id": "set at launch (run_groups.py:1248), no foreign key; "
+        "nothing assigns it later",
+        "judge_credential_id": "set at launch (run_groups.py:1249), no foreign key; "
+        "nothing assigns it later",
+        "custom_benchmark_id": "set at launch; its RESTRICT key keeps the benchmark",
+        "dataset_id": "set at launch; its RESTRICT key keeps the dataset",
+    },
+    "campaigns": {
+        "custom_benchmark_id": "set when the campaign is reserved; a benchmark "
+        "delete cascades to the campaign row, which its row trigger hears",
+        "dataset_id": "set when the campaign is reserved; a dataset delete cascades "
+        "to the campaign row, which its row trigger hears",
+    },
+}
+
+#: Tables the read's statements name only because SQLAlchemy loads them with each job
+#: (`selectin`): no value of theirs is read, so no write to them matters.
+RETRY_LOADED: dict[str, dict[str, str]] = {
+    "job_credentials": {"row": "loaded with each job; no value read"},
+    "job_env": {"row": "loaded with each job; no value read"},
+    "job_sandbox_gpus": {"row": "loaded with each job; no value read"},
+    "job_sandbox_images": {"row": "loaded with each job; no value read"},
 }
 
 #: The asker's access wakes nothing: each read checks it and so does every action, and
@@ -152,6 +182,7 @@ RETRY_ACCESS: dict[str, dict[str, str]] = {
         "state": "`runnable_to`: a listed task runs once accepted",
     },
     "task_shares": {"row": "`runnable_to`: a task shared with the asker"},
+    "task_run_returns": {"row": "`visible_to`: a fork whose runs returned to a parent"},
     "custom_benchmark_shares": {"row": "a benchmark grant: its members and launch"},
     "custom_benchmarks": {
         "owner_id": "Run again needs Edit access, which the owner has",
@@ -545,10 +576,10 @@ def test_the_retry_registry_watches_every_fact_the_retry_read_uses() -> None:
 
 
 def test_each_retry_read_fact_has_one_place() -> None:
-    """A fact the read uses is watched, fixed or the asker's access, never two of them:
+    """A fact the read uses is watched, fixed, loaded or the asker's access, never two:
     one listed twice would hide a trigger it needs or keep one it does not."""
     places = [
         {(table, column) for table, facts in place.items() for column in facts}
-        for place in (RETRY_READ, RETRY_FIXED, RETRY_ACCESS)
+        for place in (RETRY_READ, RETRY_FIXED, RETRY_ACCESS, RETRY_LOADED)
     ]
     assert all(not a & b for a, b in combinations(places, 2))

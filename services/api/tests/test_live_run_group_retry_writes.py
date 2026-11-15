@@ -11,11 +11,19 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from run_groups_api_support import _benchmark as _library
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from statement_columns import statement_columns
 from test_custom_benchmark_rounds_api import OWNER, _benchmark, _digest, _group
 from test_live_changes import _heard, _sent
-from test_live_run_group_retry import RETRY_READ
+from test_live_run_group_retry import (
+    RETRY_ACCESS,
+    RETRY_FIXED,
+    RETRY_LOADED,
+    RETRY_READ,
+)
 
+from ge_api.db.base import Base
 from ge_api.db.tables import (
     Campaign,
     CampaignTask,
@@ -865,3 +873,108 @@ async def test_a_watched_column_set_to_its_own_value_wakes_nothing(
             if any(subject.startswith("run_group_retry:") for subject in sent):
                 woke.append(column)
     assert not woke, f"{table}: {woke}"
+
+
+async def test_the_retry_read_uses_no_column_without_a_place(
+    isolated_engine, tmp_path: Path
+) -> None:
+    """A table the read's statements name, or a column they join, filter or order on, is
+    watched, fixed, loaded or access; a Python read off a loaded row is not seen."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    s = await _retry_group(factory)
+    async with factory() as seed:
+        # Reopened, so a cancel-stopped run's stamps are compared with the reopen.
+        group = await seed.get(RunGroup, s.group.group_id)
+        assert group is not None
+        group.reopened_at = sa.func.now()
+        group.launch_request = {
+            "run": {"agents": ["codex"], "sandbox": {"provider": "docker"}}
+        }
+        # Slot A failed grading and keeps its agent output: Retry and Regrade both.
+        j1 = await seed.get(JobSubmission, s.j1.job_id)
+        assert j1 is not None
+        j1.status, j1.failure_stage = RunStatus.FAILED, "grader"
+        j1.retained_output_ref, j1.finished_at = "cas://agent-output", sa.func.now()
+        # Slot B's run succeeded with a void trial, which a rerun fills.
+        j3 = await seed.get(JobSubmission, s.j3.job_id)
+        assert j3 is not None
+        j3.status, j3.finished_at = RunStatus.SUCCEEDED, sa.func.now()
+        j3.harbor_job_config = {"agents": [{"name": "codex"}]}
+        seed.add(Job(job_id=j3.job_id, harbor_payload={}))
+        void = _trial_of(j3, s.t2, "void")
+        void.exception_type = "AgentTimeoutError"
+        seed.add(void)
+        seed.add(
+            RunGroupAttemptCurrentExecution(
+                slot_id=s.b.slot_id, attempt_number=0, job_id=j3.job_id
+            )
+        )
+        # The published benchmark moved `t1` to a newer version, open on the campaign.
+        benchmark = await seed.get(CustomBenchmark, group.custom_benchmark_id)
+        assert benchmark is not None
+        benchmark.visibility, benchmark.published_at = "public", sa.func.now()
+        newer = Task(
+            org=s.t1.org,
+            name=s.t1.name,
+            version=s.t1.version + 1,
+            digest=_digest(f"newer-{uuid4()}"),
+            archive_digest=_digest(f"newer-archive-{uuid4()}"),
+            contributor_id=OWNER,
+            title="Task 0, newer",
+        )
+        seed.add(newer)
+        await seed.flush()
+        seed.add(
+            CustomBenchmarkTask(
+                benchmark_id=group.custom_benchmark_id,
+                ordinal=2,
+                task_id=newer.task_id,
+                task_digest=newer.digest,
+            )
+        )
+        seed.add(_tile(s.campaign, newer, 2))
+        # A Library dataset's group, whose Run again reads the dataset's members.
+        library = await _group(seed, benchmark, [s.t1])
+        seed.add(User(user_id="dev-admin", role=Role.ADMIN, display_name="Admin"))
+        await seed.flush()
+        dataset_id, _ = await _library(seed, count=1)
+        library.custom_benchmark_id, library.dataset_id = None, dataset_id
+        await seed.commit()
+    owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    storage = LocalFileStorage(tmp_path)
+    named: dict[str, set[str]] = {}
+    used: dict[str, set[str]] = {}
+    async with factory() as reader:
+        for group_id in (s.group.group_id, library.group_id):
+
+            async def retry_state(group_id: UUID = group_id) -> object:
+                """The owner's retry state of the group."""
+                return await read_run_group_operator_retry_state(
+                    reader, group_id, owner, storage
+                )
+
+            sent = await statement_columns(reader, retry_state)
+            for into, found in ((named, sent.named), (used, sent.used)):
+                for table, columns in found.items():
+                    into.setdefault(table, set()).update(columns)
+        state = await read_run_group_operator_retry_state(
+            reader, s.group.group_id, owner, storage
+        )
+    # Every branch that sends a statement ran: a void rerun, a Regrade, a newer version.
+    assert (state.void_rerun_count, state.regradable_count) == (1, 1)
+    assert state.newer_version_task_ids == [newer.task_id]
+    places: dict[str, set[str]] = {}
+    for place in (RETRY_READ, RETRY_FIXED, RETRY_ACCESS, RETRY_LOADED):
+        for table, facts in place.items():
+            places.setdefault(table, set()).update(f.split()[0] for f in facts)
+    assert sorted(set(named) - set(places)) == []
+    # A row keeps its primary key for life.
+    unplaced = sorted(
+        f"{table}.{column}"
+        for table, columns in used.items()
+        for column in columns
+        - places[table]
+        - {c.name for c in Base.metadata.tables[table].primary_key.columns}
+        if "row" not in places[table]
+    )
+    assert unplaced == []

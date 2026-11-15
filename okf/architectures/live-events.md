@@ -375,11 +375,17 @@ window.
 
 The tests live in two modules. `test_live_run_group_retry.py` places each fact the read uses
 in one of `RETRY_READ` (with a reason each), `RETRY_FIXED` (no later write can change it,
-each naming its writers) or `RETRY_ACCESS`, and holds the head's triggers to the registry and
+each naming its writers), `RETRY_ACCESS` or `RETRY_LOADED` (the four tables SQLAlchemy
+loads with each job, whose values the read never uses), and holds the head's triggers to the registry and
 the downgrade's to `f0d2dd002eee`'s. `test_live_run_group_retry_writes.py` writes each
 watched table and column for real against `RETRY_READ`, so a fact the registry drops fails
 there, checks that a tile flip wakes the groups holding its task and no other, and sets
 each watched column to its own value to hold that the update trigger's `WHEN` sends nothing.
+Its guard, `test_the_retry_read_uses_no_column_without_a_place`, captures every statement
+the read sends (with `statement_columns.py`) on a group where each branch runs, and fails on
+a table the statements name, or a column they join, filter or order on, that no list holds;
+a column only returned is held at table level, and a value Python reads off a loaded row is
+not seen.
 
 Migration `20261105_live_activity_notify` adds one function, `live_activity()`, which sends the
 bare subject `activity`. Its own registry, `ACTIVITY_TABLES`, triggers it on insert and delete

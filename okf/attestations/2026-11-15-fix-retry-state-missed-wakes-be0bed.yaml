@@ -54,3 +54,10 @@
   status: pass
   method: "reread"
   details: "Re-read the run_group_retry registry paragraph against 20261115_retry_state_missed_wakes, which watches run_groups.campaign_id (its ON DELETE SET NULL key, campaigns.py:1246 and campaign_reconcile.py:337) and now trials.task_id (the ingest upsert at results.py:2444-2457 sets it from the digest lookup at :1790-1795; the Regrade join at run_group_retries.py:601 and recorded_version_refusal at :618 read it). test_a_trial_given_its_task_wakes_its_group_alone wakes the trial's group alone and wakes none with task_id dropped from the trials entry."
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix/retry-state-missed-wakes"
+  at: "2026-11-15T08:27:34Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Re-read the run_group_retry tests paragraph against test_live_run_group_retry.py and test_live_run_group_retry_writes.py: RETRY_LOADED holds job_credentials, job_env, job_sandbox_gpus and job_sandbox_images (selectin loads of each job); test_the_retry_read_uses_no_column_without_a_place captures statements via statement_columns.py (before_cursor_execute), requires every named table and every joined, filtered or ordered column in RETRY_READ, RETRY_FIXED, RETRY_ACCESS or RETRY_LOADED, and fails with trials.task_id dropped from RETRY_READ."
