@@ -261,6 +261,7 @@ async def test_a_campaign_group_whose_row_lacks_the_key_is_still_asked(
     rerun = _finalized_copy(source, "keyless")
     session.add(rerun)
     await session.flush()
+    assert rerun.launch_request is not None
     rerun.launch_request = {**rerun.launch_request, "rerun_of": str(group_id)}
     assert await _asked(session, group_id) > 0
 
@@ -416,6 +417,7 @@ async def test_the_asks_reach_exactly_the_groups_that_store_the_list(
             )
         )
         naming = _finalized_copy(community, "names")
+        assert naming.launch_request is not None
         naming.launch_request = {
             **naming.launch_request,
             "rerun_of": str(group.group_id),
@@ -459,6 +461,7 @@ async def test_a_rerun_launched_without_a_tile_claim_empties_the_stored_list(
     )
     assert await _asked(session, group_id) == 0
 
+    assert rerun.launch_request is not None
     rerun.launch_request = {**rerun.launch_request, "rerun_of": str(group_id)}
 
     assert await _asked(session, group_id) == 1
@@ -479,6 +482,7 @@ async def _rerun_of_two_sources(client, session, fake_catalogs, tmp_path):
     other, rerun = _finalized_copy(source, "other"), _finalized_copy(source, "moved")
     session.add_all([other, rerun])
     await session.flush()
+    assert rerun.launch_request is not None
     rerun.launch_request = {**rerun.launch_request, "rerun_of": str(group_id)}
     assert FIELD in await _summary(session, other.group_id)
     return rerun, group_id, other.group_id
@@ -607,6 +611,7 @@ async def test_a_rerun_of_that_names_no_group_still_writes(
     await session.flush()
     await drain_group_asks(session)
 
+    assert copy.launch_request is not None
     copy.launch_request = {**copy.launch_request, "rerun_of": "not-a-uuid"}
 
     assert await _asked(session, group_id) == 0
