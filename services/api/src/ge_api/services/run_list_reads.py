@@ -27,7 +27,6 @@ from ge_api.db.tables import (
 from ge_api.schemas import ViewerReadsRead
 from ge_api.services.benchmark_access import shared_job
 from ge_api.services.run_list_rows import (
-    OWNER_KEY,
     PARTS,
     SHAPE,
     assemble_run,
@@ -202,11 +201,9 @@ async def count_runs(
     return total
 
 
-def _unlocked(
-    source: Any, viewer: Viewer, principal: Principal
-) -> tuple[sa.ColumnElement[Any], ...]:
-    """The part bodies *viewer*'s keys unlock for each run of *source*, and the owner
-    part where `viewer_owns` holds: every row to an operator, the reader's own else."""
+def _unlocked(source: Any, viewer: Viewer) -> sa.ColumnElement[Any]:
+    """The part bodies *viewer*'s keys unlock for each run of *source*; the owner part
+    is never read here, since it carries no preference."""
     held = viewer.part_keys
     unlocked: sa.ColumnElement[Any] = sa.null()
     if held:
@@ -225,14 +222,7 @@ def _unlocked(
             )
             .scalar_subquery()
         )
-    owner = (
-        sa.select(RunListPart.body)
-        .where(RunListPart.job_id == source.c.job_id, RunListPart.key == OWNER_KEY)
-        .scalar_subquery()
-    )
-    if principal.is_admin:
-        return unlocked, owner
-    return unlocked, sa.case((source.c.submitted_by == principal.user_id, owner))
+    return unlocked
 
 
 async def _built(session: AsyncSession) -> bool:
@@ -303,21 +293,21 @@ async def _stored_viewer_reads(
                 source.c.row,
                 source.c.shape,
                 sa.exists().where(RunListAsk.job_id == source.c.job_id),
-                *_unlocked(source, viewer, principal),
+                _unlocked(source, viewer),
             ).where(source.c.job_id == sa.any_(uuid_array(job_ids)), _readable(viewer))
         )
     ).all()
     readable: list[UUID] = []
     changed: dict[UUID, dict[str, Any] | None] = {}
     shown: dict[UUID, Any] = {}
-    for job_id, row, shape, asked, unlocked, owner in fetched:
+    for job_id, row, shape, asked, unlocked in fetched:
         if shape != SHAPE or asked:
             reason = "shape" if shape != SHAPE else "asked"
             logger.warning("run_list_live_read job=%s reason=%s", job_id, reason)
             shown[job_id] = row.get("human_preference")
             continue
         readable.append(job_id)
-        body = assemble_run(row, [*(unlocked or []), *([owner] if owner else [])])
+        body = assemble_run(row, unlocked or [])
         if body.get("human_preference") != row.get("human_preference"):
             changed[job_id] = body.get("human_preference")
     if shown:

@@ -96,6 +96,21 @@ async def _ask(client, who: str, job_ids) -> dict[str, Any]:
     return response.json()
 
 
+async def test_the_stored_read_reads_no_owner_part(client, session, users) -> None:
+    """The answer tells only preferences, which no owner part carries, so the one
+    stored read unlocks the submitter's keyed parts and never the owner part."""
+    made = await _runs(session, 1)
+    await _build(session)
+    session.info["score_projector"] = False  # the harness's drain is no part of a read
+
+    async with _counted(session) as seen:
+        await _ask(client, "owner", [made[0][0].job_id])
+
+    read = [sql for sql in _read_by_the_route(seen) if STORED_READ.search(sql)]
+    assert len(read) == 1
+    assert read[0].count("FROM run_list_parts") == 1, read[0]
+
+
 @pytest.mark.parametrize("scope", ["current", "stale", "foreign", "absent"])
 async def test_an_own_run_is_listed_while_its_draft_is_the_current_one(
     client, session, users, scope
