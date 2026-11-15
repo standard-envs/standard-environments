@@ -1714,6 +1714,38 @@ def test_a_counted_step_error_without_a_grade_fails_the_attempt(kind) -> None:
     assert classify_step_failures(timed_out) is None
 
 
+_JUDGE_DOWN = {"criterion": {"status": "errored", "error": "down", "kind": "judge"}}
+
+
+@pytest.mark.parametrize(
+    "kind", ["AgentSafetyRefusalError", "ContextWindowExceededError"]
+)
+@pytest.mark.parametrize(
+    ("rewards", "reward_errors"),
+    [({"reward": 0.5}, _JUDGE_DOWN), ({"reward": float("nan")}, None)],
+)
+def test_a_counted_step_error_beside_a_failed_grade_fails(
+    kind, rewards, reward_errors
+) -> None:
+    """Review (PR 1895): a counted step error is spared only beside the grade
+    `graded_agent_error` accepts, so an errored or invalid reward fails the step."""
+    info = {"exception_type": kind, "exception_message": "no"}
+    trial = {
+        "finished_at": "2026-10-14T03:00:02Z",
+        "exception_info": None,
+        "verifier_result": {"rewards": rewards},
+        "step_results": [_step("solve", info, None)],
+    }
+    superseded = {"reward": {"status": "errored", "kind": "aggregate", "error": "x"}}
+
+    failure = classify_step_failures(trial, reward_errors=reward_errors)
+
+    assert failure is not None and failure.phase == "agent"
+    assert failure.retryable is False
+    graded = {**trial, "verifier_result": {"rewards": {"reward": 0.5}}}
+    assert classify_step_failures(graded, reward_errors=superseded) is None
+
+
 def test_a_refusal_beside_an_uncounted_exception_fails() -> None:
     """Every recorded exception must be one whose reward Harbor counts."""
     from ge_core.harbor.attempt_outcome import graded_agent_error, scored_agent_error

@@ -312,13 +312,6 @@ def _finished_graded_agent_error(
     return all(isinstance(kind, str) and reward_counts(kind) for kind in kinds)
 
 
-def _holds_primary_reward(trial_result: Mapping[str, Any]) -> bool:
-    """Whether the trial's grader wrote its primary `reward` dimension."""
-    verifier = trial_result.get("verifier_result")
-    rewards = verifier.get("rewards") if isinstance(verifier, Mapping) else None
-    return isinstance(rewards, Mapping) and PREFERRED_REWARD_DIMENSION in rewards
-
-
 def graded_agent_error(
     trial_result: Mapping[str, Any],
     *,
@@ -329,7 +322,17 @@ def graded_agent_error(
     successful grading."""
     if not _finished_graded_agent_error(trial_result, agent_record):
         return False
-    if not _holds_primary_reward(trial_result):
+    return _successful_grade(trial_result, reward_errors)
+
+
+def _successful_grade(
+    trial_result: Mapping[str, Any], reward_errors: Mapping[str, Any] | None
+) -> bool:
+    """The grade a counted agent error keeps: the primary `reward`, finite dimensions,
+    and a reward-error sidecar (None: none read) of aggregate scored rows only."""
+    verifier = trial_result.get("verifier_result")
+    rewards = verifier.get("rewards") if isinstance(verifier, Mapping) else None
+    if not isinstance(rewards, Mapping) or PREFERRED_REWARD_DIMENSION not in rewards:
         return False
     try:
         dimensions, _ = collect_reward_dimensions(trial_result)
@@ -461,13 +464,16 @@ def classify_agent_record(
 
 
 def classify_step_failures(
-    trial_result: Mapping[str, Any], *, agent_record: Mapping[str, Any] | None = None
+    trial_result: Mapping[str, Any],
+    *,
+    agent_record: Mapping[str, Any] | None = None,
+    reward_errors: Mapping[str, Any] | None = None,
 ) -> AttemptFailure | None:
     """A multi-step trial is a failed attempt when a step raised other than a counted
     agent error or a cancellation; a split run's agent steps are in its agent record."""
     if _cancelled(trial_result.get("exception_info")):
         return None  # the run's cancellation outranks any step's earlier failure
-    graded = _holds_primary_reward(trial_result)
+    graded = _successful_grade(trial_result, reward_errors)
     failed = [
         (step.get("step_name") or "unnamed", failure)
         for record in (agent_record, trial_result)

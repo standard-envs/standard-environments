@@ -1803,6 +1803,26 @@ async def test_a_refused_agent_with_a_refused_grade_fails(session, users, split_
     assert (failure["phase"], failure["code"]) == ("verifier", "verifier_not_scored")
 
 
+async def test_a_refused_step_beside_an_errored_judge_fails(session, users):
+    """Review (PR 1895): a refused step counts only beside the grade a root refusal
+    needs, so a judge's reward error fails the attempt instead of leaving it open."""
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    refused = {"exception_type": "AgentSafetyRefusalError", "exception_message": "no"}
+    errors = {"criterion": {"status": "errored", "error": "down", "kind": "judge"}}
+    await ingest_trial_result(
+        session,
+        _multi_step_result(trial_id, refused),
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(authority="host_attested", reward_errors=errors),
+    )
+    trial = await session.get(Trial, trial_id)
+    failure = trial.harbor_payload[ATTEMPT_FAILURE_KEY]
+    assert trial.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"
+    assert (failure["phase"], failure["retryable"]) == ("agent", False)
+
+
 @pytest.mark.parametrize("split_batch", [False, True])
 async def test_a_refusal_with_unknown_usage_keeps_its_grade(
     session, users, split_batch

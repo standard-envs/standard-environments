@@ -409,7 +409,7 @@ in import status and replay (`_status`), and in analyzer selection. The protecte
 grader's own numbers, and this grader wrote none. Missing evidence, failed graders and
 proven zero-model-call attempts still fail the existing completion checks. Since
 2026-10-14 so does a multi-step run in which any step raised other than a cancellation or an
-error whose reward Harbor counts beside the trial's `reward` (a rewardless timed-out step is the 0 above)
+error whose reward Harbor counts beside the trial's successful grade, its `reward` with finite dimensions and no reward error a root error would fail on (a rewardless timed-out step is the 0 above)
 (`classify_step_failures`, including a step only the agent-phase record holds):
 import status is `failed` and grade admission refuses it, as live ingest does ("failed attempt (step)" in run-outcome-classification.md).
 A split Batch run whose grader result holds no agent error takes its agent record's: an error Harbor

@@ -2799,3 +2799,29 @@ def test_a_split_runs_failed_agent_step_fails_import_and_admission():
     candidate = SimpleNamespace(result=grader, evidence=evidence)
     failure = _completed_grade_attempt_failure(candidate, graded_error=False)
     assert failure is not None and failure.message.startswith("step tests:")
+
+
+def test_a_refused_step_beside_an_errored_judge_fails_import_and_admission():
+    """Review (PR 1895): import status, grade admission and analysis selection spare a
+    refused step only beside the grade live ingest accepts, so a judge error fails."""
+    from types import SimpleNamespace
+
+    from ge_api.services.cli_run_artifacts import (
+        _completed_grade_attempt_failure,
+        _newest_non_errored_candidate,
+    )
+
+    payload = _crashed_step_payload()
+    payload["step_results"][1]["exception_info"] = {
+        "exception_type": "AgentSafetyRefusalError",
+        "exception_message": "no",
+    }
+    errors = {"criterion": {"status": "errored", "error": "down", "kind": "judge"}}
+    evidence = _TrialEvidence(authority="host_attested", reward_errors=errors)
+
+    assert cli_run_import._status(payload, evidence=evidence) == RunStatus.FAILED
+    candidate = SimpleNamespace(result=payload, evidence=evidence)
+    failure = _completed_grade_attempt_failure(candidate, graded_error=False)
+    assert failure is not None and failure.message.startswith("step tests:")
+    with pytest.raises(ValueError, match="no non-errored attempt"):
+        _newest_non_errored_candidate((("core", "trial", candidate),))

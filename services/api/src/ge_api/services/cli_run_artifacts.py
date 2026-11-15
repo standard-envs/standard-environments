@@ -869,7 +869,9 @@ def _newest_non_errored_candidate(
         if candidate.result.get("exception_info") and not scored_error:
             continue
         if classify_step_failures(
-            candidate.result, agent_record=candidate.evidence.agent_record
+            candidate.result,
+            agent_record=candidate.evidence.agent_record,
+            reward_errors=candidate.evidence.reward_errors,
         ):
             continue
         if scored_error:
@@ -1267,7 +1269,11 @@ def _completed_grade_attempt_failure(
     evidence = candidate.evidence
     return (
         (None if graded_error else classify_agent_record(evidence.agent_record))
-        or classify_step_failures(payload, agent_record=evidence.agent_record)
+        or classify_step_failures(
+            payload,
+            agent_record=evidence.agent_record,
+            reward_errors=evidence.reward_errors,
+        )
         or classify_agent_phase(
             evidence.agent_record if evidence.agent_record is not None else payload,
             final_message=evidence.agent_final_message,

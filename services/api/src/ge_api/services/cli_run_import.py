@@ -368,7 +368,10 @@ def _status(payload: dict, *, evidence: _TrialEvidence | None = None) -> RunStat
     """Successful grading makes an agent error Harbor counts (a time limit, a refusal)
     a completed imported run."""
     agent_record = evidence.agent_record if evidence else None
-    if classify_step_failures(payload, agent_record=agent_record) is not None:
+    reward_errors = evidence.reward_errors if evidence else None
+    if classify_step_failures(
+        payload, agent_record=agent_record, reward_errors=reward_errors
+    ):
         return RunStatus.FAILED
     scored_error = _scored_error(payload, evidence)
     if scored_error:
