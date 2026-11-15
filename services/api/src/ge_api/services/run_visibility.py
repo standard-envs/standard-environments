@@ -250,6 +250,10 @@ async def viewer_run_keys(
 ) -> list[str]:
     """The keys *principal* holds: its audience and each narrower one, its own runs,
     and the benchmarks it owns, is granted or finds published (`shared_group`)."""
+    # Review finding (pre-push, the list grows with published benchmarks) stands: a
+    # publication or archive rebuilds no run (runs plan §5.2), so it is a viewer key.
+    # The test corpus publishes at most 1 of 4; the plan's M8 found 1 in production on
+    # 2026-11-14 (under about 35 keys a viewer), not re-measured here.
     names = list(AUDIENCES)
     reach = names[: names.index(viewer_audience(principal)) + 1]
     keys = [f"audience:{name}" for name in reach]
