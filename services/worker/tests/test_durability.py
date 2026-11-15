@@ -3846,6 +3846,11 @@ async def test_zero_trial_run_failure_is_not_retryable(
         ("AgentAuthenticationError", False),
         ("AgentSafetyRefusalError", False),
         ("ModelNotFoundError", False),
+        # Harbor's table decides the rest (issue 1863): it retries a non-zero exit,
+        # not a timeout or a bad request.
+        ("AgentTimeoutError", False),
+        ("BadRequestError", False),
+        ("NonZeroAgentExitCodeError", True),
     ],
 )
 async def test_agent_failure_classification(
@@ -4137,12 +4142,15 @@ async def test_grading_replacement_without_trial_is_retryable_transport_failure(
 @pytest.mark.parametrize(
     ("exception_type", "reward_error", "reason", "retryable"),
     [
-        ("VerifierTimeoutError", False, "verifier_not_scored", True),
+        # Retry follows Harbor's row (issue 1863): no retry for a verifier timeout, and
+        # its unknown row retries an exception its table does not name.
+        ("VerifierTimeoutError", False, "verifier_not_scored", False),
         ("VerifierOutputParseError", True, "verifier_not_scored", True),
         ("VerifierOutputParseError", False, "verifier_not_scored", False),
-        ("CredentialNotFoundError", False, "grader_exception", False),
+        ("AddTestsDirError", False, "verifier_not_scored", True),
+        ("CredentialNotFoundError", False, "grader_exception", True),
         ("ModelNotFoundError", False, "grader_exception", False),
-        ("VerifierConfigError", False, "grader_exception", False),
+        ("VerifierConfigError", False, "grader_exception", True),
     ],
 )
 async def test_grading_replacement_uses_grader_evidence_policy(
