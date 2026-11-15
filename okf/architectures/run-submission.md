@@ -3372,14 +3372,17 @@ records every column the calculator reads, `row` and parts alike, and fails on o
 
 The consumer `run_list_rows` runs under the worker's control queue. At start it asks, in one
 statement, for every listed run with no row or a row of another shape (the backfill). A pass
-takes every ask present under advisory lock class 1526, recalculates those runs, rewrites a run
-only when its digest moved (the digest covers the parts), and deletes the asks it read. A pass
-that fails retries each run alone, and a failed run keeps its asks with a 1 to 30 s backoff.
-The pass is not chunked: one pass over all 10,670 runs of the production copy took 38.8 s and
-746 MB on an 8 GB worker VM. `SHAPE` digests the read model and `CALCULATION_VERSION`. Both
-this consumer and `run_group_summaries` run one loop, `serve_asks` in
-`services/ask_consumer.py`: start ask, drain, failure-only backoff, and an idle wait with no
-timer; only the summaries pass a gap after a pass that did work.
+reads every ask present and answers them in commits of `RUN_BATCH` (500) runs, oldest ask
+first; each commit takes advisory lock class 1526, recalculates its runs, rewrites a run only
+when its digest moved (the digest covers the parts), and deletes the asks it read for them. A
+commit that fails retries each of its runs alone, and a failed run keeps its asks with a 1 to
+30 s backoff. One commit over all 10,670 runs of the production copy took 38.8 s and 746 MB on
+an 8 GB worker VM (2026-11-15), about 70 KB a run, so a batch of 500 holds about 35 MB for
+about 2 s, however many runs a write such as a member removal asks for. Nothing is refused or
+left out: the pass goes on until every ask it read is answered. `SHAPE` digests the read
+model and `CALCULATION_VERSION`. Both this consumer and `run_group_summaries` run one loop,
+`serve_asks` in `services/ask_consumer.py`: start ask, drain, failure-only backoff, and an idle
+wait with no timer; only the summaries pass a gap after a pass that did work.
 
 The owner part sits under one key for every run because `viewer_owns` also admits an admin to a
 run that is not private, including one whose submitter was deleted, so the owner part cannot
@@ -3408,8 +3411,8 @@ vary widely. One run alone, `store_runs` three times, median: a lone small run 0
 the copy's largest group (300 jobs) 0.71 s, a run in the 62-run family 0.15 s, each 26 to 30
 statements. The widest single write, one dataset's members, reaches 2,978 runs; one pass over
 them took a median 14.4 s (3.8 to 22.4 s, 1,078 statements). One pass over all 10,670 runs,
-the backfill, took 22.2 s once. A pass answers every ask present in one transaction, so a run
-alone at the per-run medians (7 to 42 minutes for 2,978 runs) happens only when a pass fails.
+the backfill, took 22.2 s once. Those figures are for one commit over all the runs; a pass now
+commits every 500, and only a failing batch's runs go alone, 1 to 7 minutes at those medians.
 
 ## Custom benchmark source (2026-09-30)
 

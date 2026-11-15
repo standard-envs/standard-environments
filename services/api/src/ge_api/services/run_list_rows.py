@@ -73,6 +73,9 @@ SHAPE = canonical_run_group_digest(
 
 #: Advisory lock class: one pass at a time across workers.
 _LOCK_CLASS = 1526
+#: Runs one commit of a pass stores: 10,670 runs of a production copy took 38.8 s and
+#: 746 MB on an 8 GB worker VM (2026-11-15), ~70 KB a run, so 500 is ~35 MB and ~2 s.
+RUN_BATCH = 500
 #: The key an operator holds (`viewer_run_keys`).
 EVIDENCE_KEY = "audience:evidence"
 #: The owner part's key, which no viewer holds: a run with no submitter has one too.
@@ -866,36 +869,35 @@ async def _answer(
 async def drain_run_asks(
     factory: async_sessionmaker[AsyncSession],
 ) -> tuple[bool, bool]:
-    """Answer every ask in one commit, or each run alone when that fails, so a failing
-    run keeps its asks; returns whether any run was asked and whether one failed."""
+    """Answer the asks present in commits of `RUN_BATCH` runs, oldest ask first, and a
+    failing batch's runs each alone; returns whether a run was asked and one failed."""
     async with factory() as session:
-        asked = [
-            (ask, job_id)
-            for ask, job_id in await session.execute(
-                sa.select(RunListAsk.ask_id, RunListAsk.job_id)
+        asked = (
+            await session.execute(
+                sa.select(RunListAsk.ask_id, RunListAsk.job_id).order_by(
+                    RunListAsk.ask_id
+                )
             )
-        ]
-    if not asked:
-        return False, False
-    # Review: "chunk the pass" was shown invalid: a chunk is a count cap with no
-    # incident (Code rule 12). A pass over all 10,670 runs of a production copy took
-    # 38.8 s and 746 MB (2026-11-15) on an 8 GB worker VM; a failed one goes run by run.
-    try:
-        await _answer(factory, asked)
-        return True, False
-    except Exception:  # noqa: BLE001 -- fall back to one run at a time
-        logger.exception("run list pass failed runs=%d", len({j for _a, j in asked}))
+        ).all()
     by_job: dict[UUID, list[tuple[int, UUID]]] = {}
-    for ask in asked:
-        by_job.setdefault(ask[1], []).append(ask)
+    for ask, job_id in asked:
+        by_job.setdefault(job_id, []).append((ask, job_id))
+    runs = list(by_job)
     failed = False
-    for job_id in sorted(by_job):
+    for start in range(0, len(runs), RUN_BATCH):
+        batch = runs[start : start + RUN_BATCH]
         try:
-            await _answer(factory, by_job[job_id])
-        except Exception:  # noqa: BLE001 -- one run must not hold up the others
-            logger.exception("run list row failed job=%s", job_id)
-            failed = True
-    return True, failed
+            await _answer(factory, [ask for job in batch for ask in by_job[job]])
+            continue
+        except Exception:  # noqa: BLE001 -- fall back to this batch's runs one at a time
+            logger.exception("run list pass failed runs=%d", len(batch))
+        for job_id in sorted(batch):
+            try:
+                await _answer(factory, by_job[job_id])
+            except Exception:  # noqa: BLE001 -- one run must not hold up the others
+                logger.exception("run list row failed job=%s", job_id)
+                failed = True
+    return bool(runs), failed
 
 
 async def ask_for_stale_rows(factory: async_sessionmaker[AsyncSession]) -> None:
