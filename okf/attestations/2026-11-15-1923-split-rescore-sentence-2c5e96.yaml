@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1923-split-rescore-sentence"
+  at: "2026-11-15T22:01:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the failed-refusal rescore paragraph against _rescore_failed_graded_agent_errors and _stored_reward_errors in attempt_outcome_backfill.py and _successful_grade in ge_core/harbor/attempt_outcome.py; other paragraphs were not re-read for this stamp."
+  details: "Split the one rescore sentence into separate sentences: restored rows, the sidecar rule (judge kind is not aggregate; stored aggregates sit on unscored dimensions), the evidence gates, and the batch_grader_incomplete case. No behaviour change."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/1923-split-rescore-sentence"
+  at: "2026-11-15T22:02:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for rescore, backfill, sidecar, graded_agent_error, batch_grader_incomplete, verifier_not_scored, reward error and agent_failed: no hits. The rest of the note was not read for this stamp."
+  details: "Named only because run-outcome-classification.md depends on it; this PR splits one sentence there and changes no claim the survey makes."

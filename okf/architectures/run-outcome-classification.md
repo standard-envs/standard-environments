@@ -401,14 +401,16 @@ restored is not failed again. Their grader trial keeps no agent record, so the
 pass reads the exception type from the failure message ingestion wrote
 (`classify_agent_record` writes `<type>: <message>` and `bounded_message` keeps its head),
 the usage from the stored `agent_result`, and the grade from the retained
-`verifier_result`. It restores the rewards ingestion had set to `errored` /
-`agent_failed`, leaves an attempt whose stored rows hold any other errored dimension (the
-reward errors ingest kept, passed back to `graded_agent_error` as its sidecar, as live ingest
-passes them: a judge's error by its kind, and an aggregate one because ingest stores an
-aggregate error only on a dimension with no score), and requires the same finished
-timestamp, evidence and model-call proof as the timeout repair, and leaves an attempt whose
-grader attested `batch_grader_incomplete`, which ingest fails as `verifier_not_scored`; a
-rewardless split grade always carries that reason, so this pass never writes a 0. It is not paged by
+`verifier_result`. It restores the rewards that ingestion had set to `errored` /
+`agent_failed`. An attempt whose stored rows hold any other errored dimension stays
+failed. Those rows are the reward errors ingest kept, and the pass passes them to
+`graded_agent_error` as its sidecar, as live ingest does. A judge's error keeps the
+attempt failed because its kind is not `aggregate`. An aggregate error keeps it failed
+too, because ingest stores one only on a dimension with no score. The pass requires the
+same finished timestamp, evidence and model-call proof as the timeout repair. An attempt
+whose grader attested `batch_grader_incomplete`, which ingest fails as
+`verifier_not_scored`, also stays failed. A rewardless split grade always carries that
+reason, so this pass never writes a 0. It is not paged by
 `--limit`: the outcome cursor never visits failed attempts. A job flips to succeeded only
 when every trial counts and its `last_error` and `terminal_error` are empty or repeat a
 rescored attempt's own failure message; both passes lock submissions in job UUID order
