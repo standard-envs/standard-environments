@@ -11,6 +11,7 @@ import threading
 import tomllib
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import uuid4
 
 import google.auth
 import google.auth.transport.requests
@@ -23,14 +24,18 @@ from at_support import DATA, GRAPH, PLUGIN, REPO_ROOT, certificate, send_to_loop
 from cryptography import x509
 from step_world import step_module
 
+from ge_core.plugin_step import StepContext
+
 world_builder = world_module("world")
-serve = world_module("server").serve
+world_server = world_module("server")
+serve = world_server.serve
 
 store = step_module("intake.secret_store")
 credentials = step_module("step.credentials")
 mailbox = step_module("intake.gmail.mailbox")
 reader = step_module("step.reader_token")
 github_app = step_module("step.github_app")
+opening = step_module("step.opening")
 step_git = step_module("step.git")
 Slack = step_module("intake.slack").Slack
 SETTINGS = step_module("step.settings").load_settings()
@@ -57,7 +62,10 @@ class _Tunnel(socketserver.StreamRequestHandler):
 
     def handle(self) -> None:
         """Read the CONNECT, refuse a host the world does not fake, and pipe both ways."""
-        host = self.rfile.readline().split()[1].decode().rpartition(":")[0]
+        asked = self.rfile.readline().split()
+        if len(asked) < 2:
+            return  # the shutdown's wake-up connection sends no request line
+        host = asked[1].decode().rpartition(":")[0]
         while self.rfile.readline() not in (b"\r\n", b"\n", b""):
             pass
         if host not in self.server.hosts:  # type: ignore[attr-defined]
@@ -81,10 +89,10 @@ class Served:
         self.authority, context = certificate(folder, self.world.router.hosts)
         self.server = serve(self.world.router, ("127.0.0.1", 0), context)
         send_to_loopback(monkeypatch, self.world.router.hosts, self.server.server_port)
-        self.proxy = socketserver.ThreadingTCPServer(("127.0.0.1", 0), _Tunnel)
-        self.proxy.daemon_threads = True
-        self.proxy.hosts, self.proxy.port = self.world.router.hosts, self.server.server_port  # type: ignore[attr-defined]
-        threading.Thread(target=self.proxy.serve_forever, daemon=True).start()
+        self.proxy = world_server._Server(("127.0.0.1", 0), _Tunnel)
+        self.proxy.hosts, self.proxy.port = self.world.router.hosts, self.server.server_port
+        self.proxy._thread = threading.Thread(target=self.proxy.run, daemon=True)
+        self.proxy._thread.start()
         monkeypatch.setenv("SSL_CERT_FILE", str(self.authority))
         monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(self.authority))  # google-auth's requests reads this one
         monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(self.world.job_key))
@@ -183,6 +191,7 @@ def test_the_plugins_clients_complete_the_cases_reads_and_the_world_keeps_no_sec
         credentials.GITHUB_APP_SECRET: 1,
         store.GMAIL_CLIENT_SECRET: 1,
         store.GMAIL_TOKEN_SECRET: 1,
+        store.GITHUB_TOKEN_SECRET: 1,
     }
     assert {issued["account"] for issued in state["google_sign_in"]["issued"]} == {
         f"plugin-run@{project}.iam.gserviceaccount.com",
@@ -227,6 +236,27 @@ def test_the_plugins_clients_complete_the_cases_reads_and_the_world_keeps_no_sec
     written = json.dumps(state) + served.world.log.path.read_text()
     for value in [job, read, pulled, private, *held]:
         assert value not in written and json.dumps(value)[1:-1] not in written
+
+
+def test_the_executors_github_sign_in_is_the_targets_owner(served, tmp_path):
+    """`github_login` reads the card's sign-in from Secret Manager and its account from GitHub, as the
+    step does, so a `ready` case's actor can push to the target and open its pull request."""
+    ctx = StepContext("alert-triage", uuid4(), ("x",), served.world.project, _job_token, tmp_path, tmp_path)
+    hosts = opening.github_login(ctx).get(".config/gh/hosts.yml", "")
+    token = hosts.partition("oauth_token: ")[2].partition("\n")[0]
+
+    assert f"user: {TARGET.repo.split('/')[0]}\n" in hosts
+    assert served.world.fakes["github-rest"].contents_access(token, TARGET.repo) == "write"
+
+
+def test_the_proxy_git_uses_waits_for_a_connection_and_never_on_a_timer(tmp_path, monkeypatch):
+    """`serve_forever` wakes twice a second to look for a shutdown; the proxy sleeps until `git` connects."""
+    polled = []
+    monkeypatch.setattr(socketserver.BaseServer, "serve_forever", lambda self, *args: polled.append(self))
+    made = Served(tmp_path, monkeypatch)
+
+    assert polled == []
+    made.stop()
 
 
 def test_a_case_without_the_worlds_data_names_what_it_lacks(tmp_path):

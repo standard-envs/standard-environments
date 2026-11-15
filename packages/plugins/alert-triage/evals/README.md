@@ -106,7 +106,9 @@ holds when the run is over.
   `world.py` builds one case's world for that router: every fake, joined, on one request log
   (`calls.jsonl`). It makes each secret, key and token itself: the sign-in fake issues the
   mailbox's, the job's and the reader's tokens and the other Google fakes ask it who holds one,
-  and the Slack token and App key the fakes expect are the values Secret Manager holds. It reads
+  and the Slack token and App key the fakes expect are the values Secret Manager holds. The
+  card's GitHub sign-in belongs to the target's owner in the REST fake, so the actor may push its
+  fix and open the pull request. It reads
   the case's recorded alerts, log entries and IAM policy (`world.alerts`, `world.log_entries`,
   `world.policy`), the secret names (`world.secrets`), the job's grant from
   `infra/control-plane/dev/alert_triage.tf`, and the channel, reader and target from the

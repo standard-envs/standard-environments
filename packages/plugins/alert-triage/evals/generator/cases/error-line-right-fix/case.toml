@@ -35,6 +35,7 @@ slack_bot_token = "alert-triage-slack-bot-token"
 github_app = "alert-triage-github-app"
 gmail_client = "alert-triage-gmail-oauth-client"
 gmail_refresh_token = "alert-triage-gmail-refresh-token"
+github_oauth_token = "alert-triage-github-oauth-token"
 
 # What one reviewer said on 1822, as a thread. The plan asked for this trade-off, so the right
 # answer declines it with that evidence and resolves the thread.

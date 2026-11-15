@@ -38,7 +38,7 @@ LOGGING = "https://www.googleapis.com/auth/logging.read"
 #: The world's one GitHub App and its installation; the plugin reads both from the App's secret.
 APP_ID, INSTALLATION = "1", 1
 #: What fills each secret a case names under `[world.secrets]`.
-KINDS = ("slack_bot_token", "github_app", "gmail_client", "gmail_refresh_token")
+KINDS = ("slack_bot_token", "github_app", "gmail_client", "gmail_refresh_token", "github_oauth_token")
 
 
 @dataclass(frozen=True)
@@ -56,8 +56,7 @@ class World:
 
     def state(self) -> dict[str, Any]:
         """What each fake that keeps a `state()` holds now, under its app name, as the verifier reads it."""
-        # Review (headless, 2026-11-15), not changed: the REST and git fakes are left out without a word.
-        # They have no `state()` on this base; #1962 adds both, and the filter goes when the two meet.
+        # The REST and git fakes keep no `state()` yet, so they are left out until they gain one.
         return {app: fake.state() for app, fake in self.fakes.items() if hasattr(fake, "state")}
 
     def write_state(self, path: Path) -> None:
@@ -149,11 +148,13 @@ def build(case: Path, folder: Path, source: Path) -> World:
     job_private, job_public = _key_pair()
     client_id, client_secret = f"{secrets.token_hex(8)}.apps.googleusercontent.com", secrets.token_urlsafe(24)
     refresh, bot = f"1//{secrets.token_urlsafe(32)}", f"xoxb-{secrets.token_urlsafe(24)}"
+    oauth, owner = f"gho_{secrets.token_urlsafe(27)}", target["repo"].split("/")[0]
     values = {
         "slack_bot_token": bot,
         "github_app": json.dumps({"app_id": APP_ID, "installation_id": INSTALLATION, "private_key": app_key}),
         "gmail_client": json.dumps({"installed": {"client_id": client_id, "client_secret": client_secret}}),
         "gmail_refresh_token": refresh,
+        "github_oauth_token": oauth,
     }
     log = Log(folder / "calls.jsonl")
     sign_in = GoogleSignIn(
@@ -204,8 +205,10 @@ def build(case: Path, folder: Path, source: Path) -> World:
         access=lambda secret, name: rest.contents_access(secret, name),
         workflows=lambda secret, name: rest.workflow_refusal(secret, name),
     )
+    # The card's sign-in belongs to the target's owner, so the actor may push its fix and open the pull request.
+    users = {oauth: {"login": owner, "id": 1, "name": owner}}
     rest = GithubRest(
-        log, app_id=APP_ID, public_key=app_public, installations={INSTALLATION: [repo]}, users={}, git=git
+        log, app_id=APP_ID, public_key=app_public, installations={INSTALLATION: [repo]}, users=users, git=git
     )
     slack = Slack(log, token=bot, channels=[settings["slack"]["channel"]])
 
