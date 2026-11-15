@@ -479,37 +479,42 @@ between the leaderboard and the task list, through `landing/src/lib/public-bench
 the section is absent, and so it is for a part whose `domains` is empty because no task has a domain label: that part has
 no slice to draw and reports nothing. The part is read as the writer stored it, like every other part, with no validator. The tables draw
 first, and a part the section cannot draw hides only the section and reports with `console.error`. The section is one tile:
-an All chip, picked on load, then a chip for every pair the part lists ("Domain · Capability" and its task count,
-biggest first), then the domain ring beside the picked chip's bars, or chips, ring, bars stacked on a phone. All (added
+a Domain / Capability switch (Domain pressed on load, shown only when the part's `domains` and `capabilities` both list
+terms, a switch returning the chips to All), an All chip, picked on load, then a chip for every term of the switched axis
+(its task count, biggest first; a term the part marks `thin` has its chip text and bar values in `muted`, pressed or not),
+then that axis's ring beside the picked chip's bars, or switch, chips, ring, bars stacked on a phone. All (added
 2026-11-15, `allShown`) draws each leaderboard row's `mean_score`, the figure the leaderboard prints, coloured by
 `slotsBeside` as See more colours it, its chip counting the rows' `task_count` and each hover card giving `covered_tasks`;
 it outlines no slice, a row with no `mean_score` has no bar, and with none scored the tile says "No model has a score yet.".
-A pick a rebuild drops falls back to All, and a leaderboard change alone redraws the tile. A part with no pair gets no chip. `analysisLayout` in
+A pick a rebuild drops from its axis falls back to All, a picked term left with no means keeps its pick and says "No model
+has a score yet.", and a leaderboard change alone redraws the tile. The part's `pairs` is still written but no longer read. `analysisLayout` in
 `landing/src/lib/public-benchmark/analysis.ts` sizes that row from its width and bar count: the bars frame against the right edge
 as wide as its bars need, each slot 40 to 64px (a bar three quarters of it), the ring 300 to 460px centred left of it, and bars
 past the 40px floor scroll inside their frame. Bars with no ring in their row (`alone`) take the stacked form, their slots
 growing up to 96px (`SLOT.alone`) to fill the width. The names lean 20 degrees off upright (`NAME_LEAN`), so the bars block keeps
 sin(20°) of the longest name on its left, taken from the ring's room and never from a slot, and the names band under the
 plot is cos(20°) of it. The bars column is as tall as the ring, its plot never under 240px,
-with a shorter ring centred against it. The chips are the tile's only control.
-The ring counts each domain's tasks, each slice in its own solid colour with no stripe, prints its share on each slice with
-room for it in whichever of the theme's darkest and lightest tokens reads better there, and its centre counts only the labelled tasks. It takes no click; a hover or tap, or a chip reached by keyboard, shows the domain's name,
-definition, tasks and share (a keyboard focus first scrolls an off-screen ring into view), and the picked pair's domain
-has an outlined slice. Tasks with no domain stay out of the ring
+with a shorter ring centred against it. The switch and chips are the tile's only controls. The heading's (i) card gives
+the app's reward text (`ABOUT` in `about.ts`, which a test holds equal to `metric_registry.py` and `board-model.ts`'s
+INFO, "run group" read as "model group").
+The ring counts each term's tasks, each slice in its own solid colour with no stripe, prints its share on each slice with
+room for it in whichever of the theme's darkest and lightest tokens reads better there, and its centre counts only the labelled tasks. It takes no click; a hover or tap, or a chip reached by keyboard, shows the term's name,
+definition, tasks and share (a keyboard focus first scrolls an off-screen ring into view), and the picked term's slice
+is outlined. Tasks with no label on the axis stay out of the ring
 with no line printed about them (`unlabelled` stays in the part). A screen reader reads the ring's figures from a hidden
 domain table and the bars' from a hidden scores table. A bar
-chart shows each model's mean on the picked pair, `means[i]` belonging to `models[i]`: one
+chart shows each model's mean on the picked term, `means[i]` belonging to `models[i]`: one
 upright bar per model, best first from the left, its mean above it and its model, harness and reasoning leaning up beneath, ending under it,
 each row in its own colour, slotted by its model, harness and reasoning sorted so a rank or a pick never moves it
 (sixteen solid colours, then they start over, with no stripe on either chart; two rows with the same three, as one
 model through two providers, take neighbouring slots),
 and a row narrower than the bars need scrolls them sideways inside their frame. A model
-with no entry has no bar, and a partial one's bar carries no note: its hover card gives "3 of 10 tasks scored", never "ran". A part
-with no pair draws the ring alone, and a pair that no model has a score on says so in the bars' room instead of bars. The section has no caption and its
+with no entry has no bar, and a partial one's bar carries no note: its hover card gives "3 of 10 tasks scored", never "ran". A term
+that no model has a score on says so in the bars' room instead of bars. The section has no caption and its
 tile no note. While a run on a member's family is going, the writer keeps the part's figures from
 before it while the leaderboard above moves, and the page says nothing of that hold. A live update
-keeps the pair on screen, whether the reader picked it or it was the default, while it exists, and
-redraws the charts in place, so a pair that grows past the shown one does not take its place. The ECharts code loads only
+keeps the term on screen, whether the reader picked it or it was the default, while its axis lists it, and
+redraws the charts in place, so a term that grows past the shown one does not take its place. The ECharts code loads only
 when the section comes within 300px of the screen (`landing/DESIGN.md` § Charts). If that code cannot load or start, the
 section stays: the domains and scores show as visible tables in place of the ring and bars, and code that never
 loaded is fetched again when the part next changes.
@@ -517,7 +522,8 @@ loaded is fetched again when the part next changes.
 Under the tile, one See more button, closed on load and placed after the tiles it opens (under the last chart while open; closing
 scrolls the page by the distance it moved), opens five more tiles of the tile's own upright bars: Per round,
 Ranked, Wall time per trial, Score per $100 and By task. Their code (`landing/src/lib/public-benchmark/analysis-more.ts`) loads
-only on that first opening. Every tile is one `barTile`: a title, a switch over its rows of the measure registry (shown
+only on that first opening. Every tile is one `barTile`: a title carrying an (i) card for its measure (`aboutInfo`; Per round's reads
+`round_total`, the others the picked measure's key, and Score per $100, which the app lacks, has its own sentence), a switch over its rows of the measure registry (shown
 only with more than one), and a data source; each draws through the tile's `barOption` and `analysisLayout`, each bar in
 the group's tile colour (`slotsBeside`: the slot `rowSlots` gives the same identity among the tile's `analysis.models`,
 and a group the tile lacks takes the next slot past them whose fill no group on the chart wears, wrapping only once all
@@ -537,7 +543,10 @@ part's stored `median` per trial for that key, the shares as percentages and wal
 Score per $100 is a group's `mean_score` over its `cost_per_round`, times 100. By task has Ranked's nine buttons and
 reads one `bytask:<key>` part at a time through the `publicBenchmark.bytask` query (`client.ts` keeps one view, drops
 the last measure's on a switch, and never asks twice for the same measure; the `page` query skips `bytask:%`). It asks
-when the tile first draws or its switch moves. Its `taskPicker` lists the tasks with a mean on some group (n above 0),
+when the tile first draws or its switch moves. Where it reads from follows the `page` result, so the page, Zero and the API
+need no release order: a page holding any `bytask:` row (an old Zero's `page` query returns them) hands the measure's row,
+or none once complete; a complete page with no `bytask:` row but a `measures` part asks the `bytask` query; a partial
+page, or one with no `measures` part (an old API), decides nothing, and each page result asks again for the measure wanted. Its `taskPicker` lists the tasks with a mean on some group (n above 0),
 widest spread between groups first, named by `taskLabel` (org shown only for a name two orgs share), filtered by the
 search box, keeping the pick while it is listed; each bar is the group's mean on that task, joined to its `measures` row
 by the part's `groups` key, never by position, and a group with n 0 has no bar. A 0 draws a zero-height bar printing "0";

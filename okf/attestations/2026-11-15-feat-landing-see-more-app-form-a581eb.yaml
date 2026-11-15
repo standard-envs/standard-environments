@@ -67,3 +67,35 @@
   status: pass
   method: "Re-read the See more paragraph's By task sentences and hide rules against analysis-more.ts (taskPicker, barTile, mountMore) and client.ts showByTask; the new By task tests in public-analysis-more.test.mjs and the client test in public-benchmark.test.mjs each failed against a mutant of the code they guard, and landing passes 392/392 with the shim-free client.ts. The rest of the note was not re-read."
   details: "See more is now five tiles: By task added, reading one bytask:<key> part at a time through publicBenchmark.bytask, picking a task by widest spread with a search box, joined to measures rows by group key; it stays hidden until its part arrives or when the listing has none."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/landing-see-more-app-form"
+  at: "2026-11-15T22:11:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read the public listing's Analysis paragraph and See more paragraph against analysis.ts render/showing (switch, chips, thin class, empty notice), about.ts aboutInfo and ABOUT, analysis-more.ts barTile, and client.ts askByTask; the new tests in public-analysis.test.mjs, public-analysis-more.test.mjs and public-benchmark.test.mjs failed against mutants of the code they guard and pass (landing 139/139, shim-free 51/51). The part-writer paragraphs (pr6's) were not re-read."
+  details: "Analysis tile: Domain / Capability switch, a chip per term of the switched axis with thin terms muted, the picked term's slice outlined, pairs unread; (i) cards on the heading and every See more tile; By task in a half row; By task's source follows the page result (release-order rule)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/landing-see-more-app-form"
+  at: "2026-11-15T22:11:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the What the benchmark is made of and composition-card bullets against board-sectors.tsx SectorMix and ringAxes, board-cards.tsx sec-mix show, board-charts.ts termScores and sectorSlices, board-theme.ts SECTOR_STEP_ORDER and board-ui.tsx chip; board-sectors.test.tsx, board-charts.test.ts and analyze-board.test.tsx pass (288/288) and the switch, termScores, lit slice, thin chip, pair line and card-show tests each failed against a mutant. The rest of the note was not re-read."
+  details: "Sector card: axis switch above the chips, a chip per scored term (cross unread), the term's slice lit, a pick reset on axis switch, thin terms muted, the card hidden without a ring axis, SECTOR_STEP_ORDER for slices 9-16."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat/landing-see-more-app-form"
+  at: "2026-11-15T22:11:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because it depends on analyze-board.md. Searched it for sector, pair, composition and analyze-board: its only link is the frontmatter resource; nothing about the sector card. Body not re-read."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat/landing-see-more-app-form"
+  at: "2026-11-15T22:11:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because it watches landing/**. Searched it for sector, pair, landing and analysis: it covers the se-landing Worker deploy only, which this change leaves alone. Body not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/feat/landing-see-more-app-form"
+  at: "2026-11-15T22:11:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because it watches docs_seed/*.json. Only paragraph text and three controls-table rows (same block shape) changed in analyze.json and custom-benchmarks.json; no block type, id rule or seeding rule it describes. test_docs_seed passes (31/31). Body not re-read."
