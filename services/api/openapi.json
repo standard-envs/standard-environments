@@ -716,6 +716,7 @@
         "type": "object"
       },
       "AgentModelRouteRead": {
+        "description": "One agent model route, on the owner's keys or one of the caller's own.",
         "properties": {
           "catalog": {
             "$ref": "#/components/schemas/AgentModelCatalogRead"

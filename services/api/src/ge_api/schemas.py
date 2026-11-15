@@ -3999,6 +3999,10 @@ class AgentRosterRead(BaseModel):
 
 
 class AgentModelRouteRead(BaseModel):
+    """One agent model route, on the owner's keys or one of the caller's own."""
+
+    # Sent only for clients that still read it: both producers set it beside
+    # `credential_id` and nothing here decides on it. A later #1581 PR drops it.
     funding_route: Literal["platform", "byo_api_key"]
     provider: CredentialProvider | None = None
     credential_id: UUID | None = None
