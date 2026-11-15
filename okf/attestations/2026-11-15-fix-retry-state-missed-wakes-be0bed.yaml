@@ -1,0 +1,7 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/retry-state-missed-wakes"
+  at: "2026-11-15T02:15:33Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Re-read the run_group_retry paragraph and covers against 20261115_retry_state_missed_wakes (RETRY_TABLES: grader-phase job_provider_phases, run_groups launch_request with rerun_of, custom_benchmark_tasks, campaign_tasks state = 'open' and task_id, campaigns status; PREVIOUS_TABLES equal to f0d2dd002eee's registry), read_run_group_operator_retry_state (run_group_retries.py:1113-1210, tile reads at :528 and :1071-1075), trial_policy._run_tree_kept, store.record_handle, cli_run_import.py:1298 and the RETRY_FIXED/RETRY_ACCESS placements in test_live_run_group_retry.py."
