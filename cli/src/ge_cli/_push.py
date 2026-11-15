@@ -66,6 +66,8 @@ _QUIET_SECONDS = 240.0
 _LIST_BYTES = 1024 * 1024
 #: A GitHub repository as `se push --repo` takes it: its https URL or git's SSH form,
 #: `.git` optional; no leading, trailing or doubled owner hyphen; name not `.` or `..`.
+# Review finding shown invalid: `ssh://` and `www.` are refused on purpose; owners get
+# no length cap and names like `.git` no ban, as they only read as not connected.
 _GITHUB_REPO = re.compile(
     r"^(?:https://github\.com/|git@github\.com:)"
     r"(?P<name>[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*/(?!\.{1,2}(?:\.git)?/?$)"

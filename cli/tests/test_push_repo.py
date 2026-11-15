@@ -371,3 +371,34 @@ def test_push_repo_still_says_so_when_the_stored_archive_differs_from_the_upload
     assert result.exit_code == 1
     assert "the stored archive differs from this upload" in result.output
     assert "acme/evals is connected" in result.output
+
+
+def test_push_repo_still_says_so_when_the_trust_answer_is_not_json(
+    tmp_path, monkeypatch
+):
+    """A 200 trust answer that is not JSON, such as a proxy's page, fails the push
+    after the task uploaded, so the repository line is still printed."""
+    make_task(tmp_path / "a", "acme/a")
+    _clean_gate(monkeypatch)
+    platform = _uploaded_or_sources([_source("acme/evals")])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Answer the trust receipt with a page; the rest as the platform does."""
+        if request.url.path.endswith("/trust"):
+            return httpx.Response(200, text="<html>sign in</html>")
+        return platform(request)
+
+    mock_platform(monkeypatch, handler)
+    result = runner.invoke(
+        app,
+        [
+            "push",
+            "--trust",
+            "--repo",
+            "https://github.com/acme/evals",
+            str(tmp_path / "a"),
+        ],
+    )
+    assert result.exit_code == 1
+    assert "1 of 1 refused" in result.output
+    assert "acme/evals is connected" in result.output

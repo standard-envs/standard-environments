@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import httpx
 import typer
@@ -634,7 +635,7 @@ def push(
             raise typer.Exit(code=2) from exc
         for task_dir in tasks:
             try:
-                _push_one(
+                body, evidence = _push_one(
                     login,
                     http,
                     task_dir,
@@ -644,10 +645,10 @@ def push(
                     user=user,
                 )
                 uploaded += 1
+                if evidence is not None:
+                    _trust_one(login, http, body, evidence)
             except (_push.PushRefused, httpx.HTTPError, ValueError, OSError) as exc:
                 refused += 1
-                if isinstance(exc, _Uploaded):
-                    uploaded += 1
                 typer.secho(f"  refused: {exc}", fg=typer.colors.RED, err=True)
         # Nothing to refresh until a task has uploaded.
         if full_name is not None and uploaded:
@@ -703,10 +704,6 @@ class _Judge:
     env_file: Path | None
 
 
-class _Uploaded(_push.PushRefused):
-    """A refusal after the task reached the platform, so it still counts as uploaded."""
-
-
 def _push_one(
     login: _push.Login,
     http: httpx.Client,
@@ -716,8 +713,9 @@ def _push_one(
     judge: _Judge,
     allow: list[str],
     user: str,
-) -> None:
-    """Check, upload and optionally trust one task, printing its link and state."""
+) -> tuple[dict[str, Any], dict[str, object] | None]:
+    """Check and upload one task, printing its link and state; returns the upload's
+    answer and the gate document to trust it with (None without `--trust`)."""
     typer.echo(f"{task_dir}")
     bundle = _push.pack(task_dir)
     reasons = _push.unsafe_reasons(task_dir, bundle, _push.key_prefix(login.key), allow)
@@ -781,18 +779,26 @@ def _push_one(
         f"state {task['state']}, visibility {task['visibility']}"
     )
     typer.echo(f"  {login.task_link(task['task_id'])}")
-    if evidence is not None:
-        if task.get("archive_digest") != body.get("archive_digest"):
-            # Same content digest, other stored bytes (modes): not what the gate ran.
-            raise _Uploaded(
-                "the stored archive differs from this upload (file modes?); "
-                "not trusting a version the local gate did not run"
-            )
-        try:
-            receipt = _push.trust(login, http, task["task_id"], evidence)
-        except (_push.PushRefused, httpx.HTTPError) as exc:
-            raise _Uploaded(str(exc)) from exc
-        typer.echo(f"  trusted {receipt['digest']} at {receipt['trusted_at']}")
+    return body, evidence
+
+
+def _trust_one(
+    login: _push.Login,
+    http: httpx.Client,
+    body: dict[str, Any],
+    evidence: dict[str, object],
+) -> None:
+    """Trust an uploaded version with the gate *evidence*, once the stored archive is
+    the one the gate ran."""
+    task = body["task"]
+    if task.get("archive_digest") != body.get("archive_digest"):
+        # Same content digest, other stored bytes (modes): not what the gate ran.
+        raise _push.PushRefused(
+            "the stored archive differs from this upload (file modes?); "
+            "not trusting a version the local gate did not run"
+        )
+    receipt = _push.trust(login, http, task["task_id"], evidence)
+    typer.echo(f"  trusted {receipt['digest']} at {receipt['trusted_at']}")
 
 
 @skills_app.command("push")

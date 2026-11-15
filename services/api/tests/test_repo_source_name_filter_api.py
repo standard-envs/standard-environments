@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+# Review finding shown invalid: other API test modules import shared constants from a
+# sibling the same way; a support module would add a file for three names.
 from test_repo_sources_api import INSTALLATION, OWNER, STRANGER
 
 from ge_api.testing import as_user
