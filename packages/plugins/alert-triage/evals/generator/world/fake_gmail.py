@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 from urllib.parse import parse_qs
 
-from exchange import Answer, Call, Log, google_refusal
+from exchange import Answer, Call, Log, google_refusal, whole
 
 ME = "/gmail/v1/users/me"
 MESSAGE = re.compile(r"/messages/([^/]+)")
@@ -175,10 +175,9 @@ class Gmail:
             "start": query.get("startHistoryId"),
             "label": self._name(query.get("labelId")),
         }
-        cursor = re.fullmatch(r"[0-9]+", query.get("startHistoryId", ""))
-        if cursor is None or query.get("historyTypes") != "messageAdded":
+        start = whole(query.get("startHistoryId", ""))
+        if start is None or query.get("historyTypes") != "messageAdded":
             return entry, google_refusal(400, "INVALID_ARGUMENT", "Invalid history request", "invalidArgument")
-        start = int(cursor[0])
         # Review (headless, 2026-11-15), not changed: a cursor ahead of the mailbox gets an empty page.
         # What Gmail answers to one is not recorded, and the plugin only sends cursors Gmail gave it.
         if start < self._floor:
@@ -198,13 +197,14 @@ class Gmail:
     def _list(self, query: dict[str, str]) -> tuple[dict[str, Any], Answer]:
         """Every message under one label, newest first, in one page; `q` takes `after:<epoch seconds>` only."""
         entry = {"method": "messages.list", "label": self._name(query["labelIds"]), "q": query.get("q")}
-        after = re.fullmatch(r"after:([0-9]+)", query.get("q", "after:0"))
+        asked = query.get("q", "after:0")
+        after = whole(asked.removeprefix("after:")) if asked.startswith("after:") else None
         if after is None:
             return entry, google_refusal(400, "INVALID_ARGUMENT", "This fake reads `after:` only", "invalidArgument")
         found = [
             message
             for message in self._messages.values()
-            if query["labelIds"] in message["labelIds"] and int(message["internalDate"]) / 1000 > int(after[1])
+            if query["labelIds"] in message["labelIds"] and int(message["internalDate"]) / 1000 > after
         ]
         found.sort(key=lambda message: int(message["internalDate"]), reverse=True)
         body: dict[str, Any] = {"messages": [_ref(message) for message in found]} if found else {}

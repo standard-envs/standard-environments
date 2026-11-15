@@ -134,11 +134,13 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
 ## Core Execution Lifecycle
 
 ### Phase 1: The Agent Virtual Machine
-1. **VM Provisioning**: GCP Batch provisions a compute instance (typically `n2-standard-4` or spot instance) utilizing a pre-baked resident boot image (`ge-batch-<dataset>`). Its pd-balanced boot disk is `GcpBatchSettings.boot_disk_gb` (50 GB; Google's stock Batch image is 30 GB, an apex world asks 20 GB) unless the launch names `sandbox.disk_gb` (30..2000 by shape, capped at the estate's `boot_disk_gb_max`, 500, at preflight; ticket 415), which rides `job_submissions.sandbox_disk_gib` → `GcpBatchHandle.boot_disk_gb` into both phases' Batch requests and into the `SSD_TOTAL_GB` placement fit on both the runner's and the worker's group-sizing path; retries keep the source job's disk. A baked image must be baked at or below the disk it will boot on. With `GcpBatchSettings.external_ip` (`GE_GCPBATCH__EXTERNAL_IP`, off by default, on in the deployment since 2026-11-10) the VM takes a temporary public address and its traffic skips Cloud NAT; it then draws one address from the region's `IN_USE_ADDRESSES` row, which the same placement fit counts. Ingress is denied by the VPC either way, and Skill2Env's phase VMs follow the same setting.
+1. **VM Provisioning**: GCP Batch provisions a compute instance (typically `n2-standard-4` or spot instance) utilizing a pre-baked resident boot image (`ge-batch-<dataset>`). Its pd-balanced boot disk is `GcpBatchSettings.boot_disk_gb` (50 GB; Google's stock Batch image is 30 GB, an apex world asks 20 GB) unless the launch names `sandbox.disk_gb` (30..2000 by shape, capped at the estate's `boot_disk_gb_max`, 500, at preflight; ticket 415). Since 2026-11-14 (#1785) a named disk replaces that default as the floor of the derived disk below, so the VM gets the larger of the named disk and what the task needs; before, it replaced the derived disk even when smaller. The settled disk is stored as `GcpBatchHandle.boot_disk_gb` (the job's own disk travels as `job_submissions.sandbox_disk_gib`), and both phases' Batch requests and the runner's `SSD_TOTAL_GB` placement fit read it; retries keep the source job's disk. Since 2026-11-14 (#1890) the worker's group-sizing path counts the same disk. A run group's seeding sibling asks `GcpBatchRunner.launch_boot_disk(spec)`, which runs `submit`'s own shape rule; when that shape is refused it counts the job's `disk_gb`, and `submit` then refuses with the reason. The observer's re-pick reads the deciding job's handle through `handle_boot_disk`. Before, both counted the job's `disk_gb` or the 50 GB default. Both still count every sibling at that one job's disk, though each sibling's launch derives its own (#1898). A baked image must be baked at or below the disk it will boot on. With `GcpBatchSettings.external_ip` (`GE_GCPBATCH__EXTERNAL_IP`, off by default, on in the deployment since 2026-11-10) the VM takes a temporary public address and its traffic skips Cloud NAT; it then draws one address from the region's `IN_USE_ADDRESSES` row, which the same placement fit counts. Ingress is denied by the VPC either way, and Skill2Env's phase VMs follow the same setting.
    Since 2026-10-29 `ge_core/gcp_batch/shape.py` derives, from each task's `task.toml` and the
    registry bytes of its images, the boot disk (twice the compressed image bytes, four times when the
    task's separate verifier environment is built on the grader VM, + declared
-   storage + 20 GB, at least the default, refused above the estate cap; every phase ships a
+   storage + 20 GB, at least the default or the named disk, refused above the estate cap, and
+   derived when the task has image bytes or declares storage (storage alone counts since
+   2026-11-14; before, a task with no readable image bytes kept the default); every phase ships a
    `disk.json` in its job dir with the disk's used GiB after staging, before the image-build cleanup
    and at the end, and its size, kept out of `done.json` because a worker's `PhaseDone` refuses
    unknown keys), the machine type (the agent phase's also from its environment Compose, below),
@@ -152,7 +154,23 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    unlimited (4 tasks run in the 60 days to 2026-11-01 declared memory alone). A grader with several
    verify passes counts as declaring both only when every pass does. A job running several at once, as
    `shape.trials_at_once` reads its config, keeps at least the configured type, as every job did
-   before. A `machine_type` the launch names wins. A derived type's fallbacks resize within their
+   before. Its trials share that one VM, so each does not get its own declared size: CPUs are
+   floored at the type's vCPUs and memory is not summed across trials. Since 2026-11-14 (#1785), when the
+   launch names a CPU `machine_type`, that type is a floor: each CPU phase runs on the smallest
+   type of its family with at least the named type's vCPUs and memory and the task's need
+   (`sized_like(..., floor=True)`), a standard or highmem step or the named type itself. So a named
+   `highcpu` type is kept when it holds the need and sized up otherwise, and a named
+   `n2d-highmem-96` under a 128-vCPU task becomes `n2d-standard-224`. The job is refused
+   (`GcpBatchRefused`, naming the type) when no type in that family holds both. A named type of a
+   family with no `_FAMILIES` row (`c2`) runs as named only when `metering.shapes.machine_shape`
+   shows it holds the need, else it is refused too, as is one whose memory is unknown (`e2-micro`).
+   The named type counts as sized (`machine_type_derived`), so its fallbacks and the shapes its run
+   group settles on are fitted to hold it, as a derived type's are; a shape that already is that
+   type is its own fit. A measured grader peak never shrinks a phase of such a job. A GPU shape the
+   launch names leaves its CPU phases sized from the configured family, a measured grader peak
+   included, as in a GPU job naming none. Before, any named type won even below what the task declares, and a named GPU shape left
+   its CPU grader unsized (no job named a type in the 60 days to 2026-11-14). A derived type's
+   fallbacks resize within their
    family, smaller as well as larger. A group decision of the other kind, GPU against CPU, reaches
    a resized sibling as its candidate only, so the sibling keeps its own type. A run group's sibling starts from the type the group's shared
    placement decision chose: the worker marks it `placement_machine_type`, so it counts as the
@@ -184,16 +202,16 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    phase also counts its environment's Compose services, because `[environment]` `cpus` and `memory_mb`
    size `main` alone: `_derived_shape` reads `environment/docker-compose.yaml`, the one file Harbor passes
    to `docker compose`, beside `task.toml`, and `_with_compose` adds every service's `cpus`, `mem_limit` or
-   `deploy.resources.limits` (times `scale` or `replicas`) through `task_resources.compose_demand`, the sum
-   `task_resources` freezes, with `main` at the larger of its Compose limit and task.toml's. That sum is at
+   `deploy.resources.limits` (times `scale` or `replicas`) through `task_resources.compose_demand`,
+   with `main` at the larger of its Compose limit and task.toml's. That sum is at
    least every service's `cpus`, which Docker refuses above the VM's vCPUs (a 2-CPU `main` earned an
    n2-standard-2 for tau-indian-banking's 8-CPU `docker` sidecar, 2026-11-11); a graded-in-place VM counts it
    too. Compose only raises the need: whether both of `main`'s sizes are declared stays task.toml's to say
    (`sized_for`'s `declared`), so a sidecar never gives a smaller VM than task.toml alone would, and memory
    the Compose adds above task.toml's carries the 2 GiB host reserve even where the base type is the floor
-   (`reserve`). A GPU phase is sized by its GPU shape, so no CPU family is checked for it. Unlike
-   `task_resources`, which charges a sidecar with no limit 2 CPUs and 4 GiB, a missing limit adds nothing
-   here, so Compose with no limits keeps the type it had. A limit that cannot be read (a variable Harbor
+   (`reserve`). A GPU phase is sized by its GPU shape, so no CPU family is checked for it. A missing
+   limit adds nothing (`compose_demand`'s `unlimited=(0.0, 0)`), so Compose with no limits keeps the
+   type it had. A limit that cannot be read (a variable Harbor
    fills, as `cpus: ${CPUS}` in sop-bench; zero; a number too large to convert) is skipped with a warning
    naming the service and field while every other limit still counts. A file that does not parse, or that
    cannot be read (over the read cap), keeps task.toml's sizes and logs a warning. The parse runs in a

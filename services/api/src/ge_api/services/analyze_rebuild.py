@@ -52,6 +52,21 @@ def start_rebuilds(
         )
 
 
+async def ask_owed_rebuilds(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """One `analyze-rebuild-ask` pass: start each owner still owing a pass, by a board
+    mark or a dirty model setup, so a lost start costs minutes; returns owners asked."""
+    from ge_api.services.analyze_stats import marked_owners
+
+    # A build clears a held board's setup `dirty`, so a setup is dirty only while it
+    # owes a pass, and model setups need no `owed` filter of their own.
+    async with sessions() as session:
+        owners = await marked_owners(session, owed=True)
+    # A failed start is logged and its mark stays for the next sweep; the control
+    # worker sets the starter in `ge_worker.main` before housekeeping runs.
+    start_rebuilds(owners)
+    return len(owners)
+
+
 async def rebuild_owner(
     sessions: async_sessionmaker[AsyncSession], kind: str, owner_id: UUID
 ) -> bool:

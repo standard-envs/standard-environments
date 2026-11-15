@@ -438,9 +438,11 @@ worker's start-up pass (`project_queued`) marks every stored board whose `board`
 a section `BOARD_SECTIONS` names, holds a usage round without a field
 `USAGE_ROUND_FIELDS` names, or holds statistics without a field `STATS_FIELDS` names
 (`task_corr_marks`, which every statistics pass writes since the 2026-11-03 significance
-change), and asks its owner's rebuild, in one commit (`backfill_board_sections`). The same
-step asks a pass, marking no board, of each public listing missing a part's digest
-(`ask_unsourced_listings`; `okf/datasets/custom-benchmarks.md`). On
+change), and asks its owner's rebuild, in one commit (`backfill_board_sections`). The
+control worker's own start, not this step, asks a pass, marking no board, of each public
+listing missing a part's digest or stored under an older shape of the public models
+(`ask_unsourced_listings`; `okf/datasets/custom-benchmarks.md`), so no older release's
+control worker still serving during a deployment can run that pass. On
 production (read-only, 2026-11-03) the statistics check matches 17 boards in 50 to 89 ms. It reads group and dataset boards (`analyze_group_stats`,
 `analyze_dataset_stats`) and every model setup's board (`SETUP_KINDS`), marking the setup
 as `mark_setups` does; a judge board's document never carries `usage`. Until then the
@@ -1019,8 +1021,13 @@ A job end that marks a board asks for its owner's rebuild after the commit (`dra
 nothing. A REST read (`/analyze`, `/analyze/status`, the stored leaderboard page and its
 groups summary) that sees a mark, once the viewer's read rule has passed, and the Zero
 permission pass (`/sync/authorize`) for each marked board it allows, start one too
-(`start_marked`, `request_rebuilds`) and answer at once with what is stored; those two are the
-retry for a lost start, and skip a board a pass has already held for a run (below). The start is `AnalyzeBoardRebuildWorkflow` on the control queue, id
+(`start_marked`, `request_rebuilds`) and answer at once with what is stored, and skip a board a
+pass has already held for a run (below). The mark, and for a model setup its `LeaderboardModelSettings.dirty`, is the durable demand: each is written in the
+change's own commit, and only the start after it can be lost. The worker's housekeeping loop
+(`analyze-rebuild-ask`, every 5 minutes, 2026-11-14) starts every owner that still
+owes a pass (`ask_owed_rebuilds`, `marked_owners(owed=True)`): one holding a board mark, or one
+with a dirty `LeaderboardModelSettings` row and no mark (a setup a build has not yet cleared), so a lost start is retried whether
+or not anyone is viewing the board; before it, only a reader's REST read or Zero re-check retried one. The start is `AnalyzeBoardRebuildWorkflow` on the control queue, id
 `analyze-rebuild-{kind}-{owner}` with `USE_EXISTING` and an `ask` signal, so any number of asks
 share one run. The first ask runs at once. After each pass the run stays open for `REBUILD_GAP`
 (30 s), so the asks of a run's job ends share the next pass, and a mark or an ask that arrived
@@ -1273,9 +1280,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   block is the row's last part, exactly `n` slots plus 16 px wide, or the room when its bars
   need more, and only then (slots at 40 px) its frame scrolls sideways. The ring is the
   space left of the bars, at most the row's 472 px height (`UPRIGHT_HEIGHT`), centred in
-  that space; stacked, it is the row's width or 472 px. At a 1440 px page (a 1376 px row)
-  11 run groups get 64 px slots and a 472 px ring, 15 a 360 px ring, and 20 fit unscrolled
-  at 50 px slots with the ring at 320 px. The Axis switch sits in the ring's hole under the
+  that space; stacked, it is the row's width or 472 px. On RandomBench at a 1440 px page (a 1374 px
+  row, measured 2026-11-14) its 12 run groups get 64 px slots and a 472 px ring, 15 a 321 px ring, and 20 fit unscrolled
+  at 49 px slots with the ring at 294 px, the names' lean taking it under 320. The Axis switch sits in the ring's hole under the
   task total, so the ring takes the row's whole height (it sat above a 440 px ring until
   then). The
   chips are its one control: a pick redraws the bars and lights the pair's slice in the ring,
@@ -1300,7 +1307,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   registry definition, tasks and share. The ring is also a focusable group ("Sectors by
   <axis>"): ArrowRight and ArrowLeft step that card through the slices with `EChart`'s `tip`
   (ECharts `showTip`, `hideTip` on blur), and a hidden list it is described by names every
-  slice with its tasks, share and definition, the No label slice included. Slices run largest first and each takes one solid
+  slice with its tasks, share and definition, the No label slice included. A visually hidden polite live region
+  (`aria-live="polite"`, `sr-only`) says the slice the arrow keys reach, its name, tasks and share, and empties on blur
+  (2026-11-14); nothing visible changes. Slices run largest first and each takes one solid
   colour by place: `SECTOR_HUES`, the charting skill's eight hues in light and dark, then
   `SECTOR_SECOND_STEPS`, a second step of each hue (the landing lane's `SECOND_STEPS`), so the taxonomy's 16
   capabilities (its largest ring axis) all differ; a longer axis would repeat them in order.
@@ -1336,8 +1345,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   `n` bars drawn and their names' lengths, and comes back on `Built.fit`, so colours (`colorOf`, by the run group's
   place on the board, grey only for an id not on it), labels, lineup marks and cross-card
   hover match every other chart. Since 2026-11-14 the bars stand upright, taken from the
-  upright bar design drafted for the public Benchmarks page (main's landing `barOption`
-  still draws its bars sideways, so the two share no code): best first from the left, the
+  upright bar design drafted for the public Benchmarks page (landing's `barOption` draws the
+  same upright form, but the two share no code): best first from the left, the
   mean above each bar (below one under zero, which hangs from the line), each run group's
   whole name hanging under it, leaning to read up (`NAME_LEAN`, 20 degrees off vertical, so ECharts
   rotates it 70; never cut) and ending
@@ -1349,7 +1358,10 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   line and the 10 px margin). A leaning name reaches left of its bar by about sin 20 degrees of its length, so `rowFit`
   takes each name's length, left to right, and widens the bars by `lean`, what the first names reach past the plot's
   8 px side; the slots stay as they were and beside the ring the room comes out of the ring's, which can go under its
-  320 px least size by that much. The grid starts `lean` px in and drops `containLabel` for ECharts 6's
+  320 px least size by that much, down to `RING_FLOOR`, 280 px (2026-11-14): the Axis labels' text needs a 270 px ring
+  to stay inside the hole (measured on RandomBench; the chips' borders touch the slices under 304). A lean that would take
+  the ring lower stacks the row as on a phone: `rowFit` lays it out again stacked, with slots from the whole row, the bars
+  at its width and scrolling when they need more, and the ring the row's width up to 472 px. The grid starts `lean` px in and drops `containLabel` for ECharts 6's
   `outerBoundsMode: "auto"`, which keeps the names inside the canvas (so never under the ring or past the card) and
   shrinks only the plot's bottom for them. The bar and slot are `rowFit`'s, so `Built.w` is its `chart`, the run
   groups times the slot plus 16 plus `lean`; `EChart` draws a chart that names its
@@ -1362,7 +1374,10 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   series; its log and interval charts draw dots sideways as before. The card has the board's All / Lineup switch (`scope: true`) and follows
   the lineup until it is pressed, so `pairScores` takes the run groups from `scopeIds` as
   the ranked cards do. A run group with no cell for the pair has no bar, and a lineup member
-  without one is named under the chart. A bar prints its value alone, even over fewer of the
+  without one is named under the chart. An empty chart in place of the bars (an empty Lineup) flexes beside the ring
+  and, since 2026-11-14, takes the row's width when stacked, as the ring's column does; its wrapper had been 0 px wide
+  on a phone, so the notice never drew. Beside the ring in a row under about 1,032 px (472 + 40 + the notice's 520 px
+  text width) that notice is still clipped. A bar prints its value alone, even over fewer of the
   pair's tasks than the chip's count, and every bar's hover card has a Scored tasks line, "n of N". `n_tasks` counts reward cells, which come only from scored
   attempts, so a task the run group ran and only failed is outside it; the wording says
   scored, not ran, for that reason. A board stored before cells carried `n_tasks` draws its
