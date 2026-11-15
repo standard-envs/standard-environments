@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from run_groups_api_support import USER, _benchmark, _request
+from run_groups_api_support import USER, _benchmark, _digest, _request
 from test_custom_benchmark_rounds_api import _slot_revision
 from test_group_void_rerun import (
     _RECORD_DIGEST,
@@ -27,6 +27,7 @@ from ge_api.db.base import Base
 from ge_api.db.tables import (
     GcpZoneStockout,
     Job,
+    JobProviderPhase,
     JobSubmission,
     RunGroup,
     RunGroupPlacementDecision,
@@ -41,6 +42,7 @@ from ge_api.services import draft_deletion
 from ge_api.services import run_group_summaries as summaries
 from ge_api.services.results import _ingest_rewards
 from ge_api.services.run_groups import _run_group_reads
+from ge_api.services.run_outputs import LOCAL_SHIP_PHASE
 from ge_api.testing import as_user, drain_group_asks, worker_sessions
 from ge_core.gcp_batch.placement import STOCKOUT_TTL_SECONDS
 from ge_core.models.trial import RewardStatus
@@ -54,6 +56,11 @@ ASK_COLUMN_CHANGES = (
     Path(
         "services/api/migrations/versions/20261113_trial_evaluation_config_unrecorded.py"
     ),
+    Path("services/api/migrations/versions/20261114_summary_ask_provider_phases.py"),
+)
+#: Later revisions that add tables to the ask registry (`ASK_TABLES`), in order.
+ASK_TABLE_ADDITIONS = (
+    Path("services/api/migrations/versions/20261114_summary_ask_provider_phases.py"),
 )
 
 #: Tables whose rows the launch or submit transaction writes once with the group or job
@@ -76,6 +83,7 @@ KEYS = {
     "jobs": {"job_id"},
     "trials": {"trial_id"},
     "trial_rewards": {"trial_id"},
+    "job_provider_phases": {"job_id", "phase"},
 }
 
 
@@ -93,9 +101,12 @@ def _ask_tables() -> tuple[tuple[str, str, tuple[str, ...]], ...]:
     changed: dict[str, tuple[str, ...]] = {}
     for path in ASK_COLUMN_CHANGES:
         changed.update(_migration(path).ASK_COLUMNS)
+    tables = list(_migration(MIGRATION).ASK_TABLES)
+    for path in ASK_TABLE_ADDITIONS:
+        tables.extend(_migration(path).ASK_TABLES)
     return tuple(
         (table, groups, changed.get(table, columns))
-        for table, groups, columns in _migration(MIGRATION).ASK_TABLES
+        for table, groups, columns in tables
     )
 
 
@@ -335,6 +346,67 @@ async def test_a_regrade_outside_the_group_moves_its_row(
     assert (await _row(session, group_id)).detail["children"][0]["outcomes"][
         "void"
     ] == 1
+
+
+async def test_a_run_tree_shipped_after_the_terminal_commit_asks_for_its_group(
+    client, session, users
+) -> None:
+    """A ship that misses the terminal commit (a timed-out upload, the backfill) makes
+    a void trial regradable; a phase or column the regrade check skips asks nothing."""
+    group_id, job, _task, trials = await _group_with_voids(
+        client, session, key="late-ship", shipped=False
+    )
+    ran = next(trial for trial in trials if trial.exception_type)
+    ran.harbor_payload = {
+        **ran.harbor_payload,
+        "agent_result": {"n_input_tokens": 9},
+        "step_results": None,
+    }
+    job.output_dir = f"/srv/ge/runs/{job.job_id}/jobs/{job.job_id}"
+    await drain_group_asks(session)
+    assert _regrade(await _row(session, group_id), ran) is False
+
+    # A remote lane's per-phase report (`apply_provider_metadata`) names other phases.
+    agent = JobProviderPhase(
+        job_id=job.job_id,
+        phase="agent",
+        provider=job.environment,
+        external_job_name="agent-run",
+        output_digest=_digest("agent-tree"),
+    )
+    session.add(agent)
+    assert await _asked(session, group_id) == 0
+    agent.output_digest = _digest("agent-tree-2")
+    assert await _asked(session, group_id) == 0
+
+    # As `record_shipped` writes it.
+    shipped = JobProviderPhase(
+        job_id=job.job_id,
+        phase=LOCAL_SHIP_PHASE,
+        provider=job.environment,
+        external_job_name=str(job.job_id),
+        output_digest=_digest("run-tree"),
+    )
+    session.add(shipped)
+    assert await _asked(session, group_id) == 1
+    await drain_group_asks(session)
+    assert _regrade(await _row(session, group_id), ran) is True
+
+    shipped.state = "SUCCEEDED"
+    assert await _asked(session, group_id) == 0
+    shipped.output_digest = _digest("run-tree-2")
+    assert await _asked(session, group_id) == 1
+
+
+def _regrade(row: RunGroupSummary, trial: Trial) -> bool:
+    """Whether the stored row lists *trial* for regrade."""
+    (listed,) = (
+        void["regrade"]
+        for child in row.detail["children"]
+        for void in child["void_trials"]
+        if void["trial_id"] == str(trial.trial_id)
+    )
+    return bool(listed)
 
 
 async def test_the_calculator_reads_no_column_without_an_ask_or_a_reason(
