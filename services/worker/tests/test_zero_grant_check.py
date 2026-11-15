@@ -53,8 +53,10 @@ async def test_a_retried_check_resumes_and_records_its_result(session) -> None: 
         ZeroGrantCheckActivities(sessions, "test-deployment").check
     )
     assert mismatches == 2
-    [row] = await session.scalars(sa.select(ZeroGrantCheck))
-    assert row.deployment == "test-deployment"
+    # A worker another test starts records its own deployment's row in the lane db.
+    [row] = await session.scalars(
+        sa.select(ZeroGrantCheck).where(ZeroGrantCheck.deployment == "test-deployment")
+    )
     assert row.accounts == len(accounts)
     assert row.kinds == len(GRANT_KINDS)
     assert row.mismatches == 2
