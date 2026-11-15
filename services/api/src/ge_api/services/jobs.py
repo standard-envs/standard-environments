@@ -766,6 +766,9 @@ def _platform_gateway_intent(
                 facts[model].sampling, plan.protocol.value
             )
         else:
+            # Review finding shown invalid: "platform gateway" and "platform provider"
+            # name the LiteLLM service and its registry, not who pays, so the #1581
+            # owner's-keys wording does not apply to this message.
             if not is_platform_gateway_model(model):
                 raise JobSubmissionRefused(
                     "platform gateway model must be qualified by a registered "

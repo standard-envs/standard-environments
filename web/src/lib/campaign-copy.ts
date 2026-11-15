@@ -10,6 +10,8 @@ export function campaignSetupLine(campaign: Pick<Campaign, "harness" | "harnessV
 // Review finding shown invalid: asking for the public-name disclosure back. Every notice paragraph,
 // the public-name one included, was removed from the start, join and convert forms on the owner's
 // instruction (2026-11-14), so no campaign form carries one.
+// Review finding shown invalid: comments keep "platform" for `funding_route == "platform"`, an
+// identifier the follow-up rename PR changes (#1581); only copy a person reads says "owner's keys".
 /** Why a round planned on platform funding cannot become a campaign. */
 export const CONVERT_OWN_ROUTE = "A round on the owner's keys cannot become a campaign; start one from the benchmark.";
 

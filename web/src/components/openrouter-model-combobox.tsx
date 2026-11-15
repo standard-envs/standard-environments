@@ -51,7 +51,7 @@ export type LoadCredentialModels = (
 
 const EMPTY_LISTINGS: ReadonlyMap<string, CredentialModelListing> = new Map();
 
-/** Routes read as provider and key ("OpenRouter · platform key"), never as
+/** Routes read as provider and key ("OpenRouter · owner's key"), never as
  *  the LiteLLM orchestration behind them (principal, 2026-09-16). */
 function routeLabel(
   route: ModelRoute,

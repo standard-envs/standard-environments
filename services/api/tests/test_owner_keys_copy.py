@@ -13,6 +13,9 @@ from ge_api.services.platform_spend import PLATFORM_SPEND_REFUSAL
 from ge_api.services.plugin_runs import NO_OWN_CREDENTIAL
 
 
+# Review finding shown invalid: gate, judge, roster and launch refusals are asserted
+# where their routes run (test_draft_gate_api, test_task_credential_provenance,
+# test_jobs_api, test_agents_roster); reverting any of them fails one of those tests.
 @pytest.mark.parametrize(
     "text", [PLATFORM_SPEND_REFUSAL, OWNERS_JUDGE_REASON, NO_OWN_CREDENTIAL]
 )
