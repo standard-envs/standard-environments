@@ -114,6 +114,8 @@ const taskKey = (task: { org: string; name: string }) => `${task.org}/${task.nam
  *  opening on the first; `sync` asks for that measure's part through *ask* until it arrives. */
 function taskPicker(doc: Document, ask: (measure: string) => void) {
   let picked: string | null = null;
+  // Once a measure's part has arrived the tile stays, so a switch to a measure no group has cannot strand its buttons.
+  let arrived = false;
   let again = () => {};
   const search = el(doc, "input", "taskSearch");
   search.type = "search";
@@ -126,6 +128,8 @@ function taskPicker(doc: Document, ask: (measure: string) => void) {
 
   return {
     node: el(doc, "div", "taskPick", search, select),
+    /** Whether any measure's part has arrived, after which the tile shows even for a measure no group has. */
+    arrived: () => arrived,
     /** The picked task and the search, which a redraw compares. */
     scene: () => `${picked}|${search.value}`,
     /** List the tasks of *measure*'s part in *sources*, asking for the part while it has not arrived, and keep the pick when
@@ -133,6 +137,7 @@ function taskPicker(doc: Document, ask: (measure: string) => void) {
     sync(measure: string, sources: Sources, redraw: () => void): void {
       again = redraw;
       if (sources.byTask?.measure !== measure) return ask(measure);
+      if (sources.byTask.part) arrived = true;
       const tasks = sources.byTask.part?.tasks ?? [];
       const shared = sharedNames(tasks);
       const query = search.value.trim().toLowerCase();
@@ -141,7 +146,8 @@ function taskPicker(doc: Document, ask: (measure: string) => void) {
         const label = taskLabel(task, shared);
         return means.length && label.toLowerCase().includes(query) ? [{ key: taskKey(task), label, spread: Math.max(...means) - Math.min(...means) }] : [];
       }).sort(/** The widest spread first, then the part's org-and-name order. */ (a, b) => b.spread - a.spread);
-      if (listed.length && !listed.some(/** Whether *task* is the pick. */ task => task.key === picked)) picked = listed[0].key;
+      // A search that lists nothing picks nothing, so no bars stay from a task it hides.
+      if (!listed.some(/** Whether *task* is the pick. */ task => task.key === picked)) picked = listed[0]?.key ?? null;
       select.replaceChildren(...listed.map(/** *task* as an option. */ task => {
         const option = el(doc, "option", "", task.label);
         option.value = task.key;
@@ -209,7 +215,9 @@ function barTile(doc: Document, title: string, measures: Measure[], pen: CanvasR
     chart!.resize();
     /** Bar *value* in as many figures as fit its slot. */
     const print = (value: number) => fitted([...measure.unit.labels(value)], layout.slot, pen, t.font);
-    chart!.setOption(barOption(bars, t, layout, { animate: !stillMotion(doc), print, axis: { min: 0 } }), true);
+    // As on the tile, a negative bar (a Score per $100 under a negative mean) leaves the axis to the chart, which holds 0.
+    const axis = bars.every(/** Whether *bar* is 0 or more. */ bar => bar.value >= 0) ? { min: 0 } : {};
+    chart!.setOption(barOption(bars, t, layout, { animate: !stillMotion(doc), print, axis }), true);
   }
 
   return {
@@ -224,7 +232,7 @@ function barTile(doc: Document, title: string, measures: Measure[], pen: CanvasR
      *  whose measures has a figure hides, and one whose chart cannot draw shows its table instead. Returns whether it drew. */
     draw(t: Tokens, sources: Sources, groups: PublicAnalysis["models"], again: () => void): boolean {
       picker?.sync(measure.key, sources, again);
-      node.hidden = measures.every(/** Whether *each* has no figure at all. */ each => !barRows(each, sources, groups).length);
+      node.hidden = picker ? !picker.arrived() : measures.every(/** Whether *each* has no figure at all. */ each => !barRows(each, sources, groups).length);
       if (node.hidden) return true;
       // The (i) is the app card's: a fixed key, or else the picked measure's.
       info.show(about ?? measure.key, about ? title : measure.button);

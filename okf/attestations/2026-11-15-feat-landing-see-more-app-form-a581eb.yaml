@@ -99,3 +99,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because it watches docs_seed/*.json. Only paragraph text and three controls-table rows (same block shape) changed in analyze.json and custom-benchmarks.json; no block type, id rule or seeding rule it describes. test_docs_seed passes (31/31). Body not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/landing-see-more-app-form"
+  at: "2026-11-15T22:59:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read the By task and axis sentences against analysis-more.ts taskPicker (arrived, the cleared pick) and barTile paint (axis); the three new tests in public-analysis-more.test.mjs failed before and pass after (63/63). The rest of the note was not re-read."
+  details: "By task stays once a part arrived, a search with no match draws no bars, and a negative Score per $100 leaves the axis's low end to the chart."

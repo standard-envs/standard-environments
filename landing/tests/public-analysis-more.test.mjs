@@ -943,6 +943,35 @@ test("By task's search narrows the tasks listed, and the bars follow its first m
   assert.deepEqual(values(barsOf(root, charts, BY_TASK).last.series[0].data), Array.from({ length: 10 }, /** 100 up by one. */ (_, index) => 100 + index));
 });
 
+test("By task switched to a measure no group has keeps its buttons and says so, so the visitor can switch back", /** Fails if an empty measure hides the tile with its switch. */ async () => {
+  const { root, view } = await opened();
+  view.setByTask("input_tokens", byTaskPart(TASKS));
+  measure(root, "Reasoning tokens", BY_TASK).click();
+  view.setByTask("reasoning_tokens", byTaskPart(TASKS.map(/** *task* with no trial on any group. */ task => ({ ...task, mean: () => null, n: () => 0 }))));
+  assert.equal(tile(root, BY_TASK).hidden, false);
+  assert.equal(tile(root, BY_TASK).querySelector(".noPairs").textContent, "No model has a reasoning tokens per trial yet.");
+  measure(root, "Input tokens", BY_TASK).click();
+  view.setByTask("input_tokens", byTaskPart(TASKS));
+  assert.equal(tile(root, BY_TASK).querySelector(".barFrame").hidden, false, "switching back draws its bars");
+});
+
+test("By task's search with no match picks no task and draws no bars", /** Fails if a search that lists nothing keeps the last task's bars. */ async () => {
+  const { root, view, window } = await opened();
+  view.setByTask("input_tokens", byTaskPart(TASKS));
+  const { search, select } = picker(root);
+  search.value = "nothing like it";
+  search.dispatchEvent(new window.Event("input"));
+  assert.deepEqual(optionLabels(select), []);
+  assert.equal(tile(root, BY_TASK).querySelector(".barFrame").hidden, true);
+});
+
+test("Score per $100 draws a group with a negative mean score below the line, as the tile draws a negative mean", /** Fails if the axis is held at 0 and a negative ratio falls off the plot. */ async () => {
+  const { root, charts } = await opened(listing(/** Group 0 scores below zero. */ index => (index === 0 ? { mean_score: -0.5 } : {})));
+  const option = scoreBars(root, charts).last;
+  assert.ok(option.series[0].data.some(/** Whether *bar* is negative. */ bar => bar.value < 0));
+  assert.notEqual(option.yAxis.min, 0, "the axis leaves its low end to the chart, which holds the negative bar");
+});
+
 test("By task stays hidden for a listing with no bytask part for the measure", /** Fails if an absent part draws an empty tile. */ async () => {
   const { root, view } = await opened();
   view.setByTask("input_tokens", null);

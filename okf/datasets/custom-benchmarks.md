@@ -610,8 +610,10 @@ recorded) leaves the group out, and a group with no cost or a $0 cost has no Sco
 so in one line, and a tile none of whose measures has a figure hides, on every lane: a listing with no `measures` part
 yet shows Per round and Score per $100 only, with Reasoning tokens saying no model has it. By task stays hidden until
 its measure's part arrives, and on every lane a listing with no `bytask` part for the measure (one built before the
-part existed) keeps it hidden; after a switch it shows no bars and no
-notice until the new part arrives. No tile carries a caption or
+part existed) keeps it hidden; once a part has arrived it stays, so a measure no group has says so with its switch still there, and
+after a switch it shows no bars and no notice until the new part arrives. A search matching no task picks none and draws
+no bars. A tile whose bars include a negative value (Score per $100 under a negative mean) leaves the axis's low end to
+the chart, as the tile does; every other tile's axis starts at 0. No tile carries a caption or
 note beyond its title and switch. These rules hold for every lane's rows alike. See more hides with the Analysis section,
 so a listing with no drawable `analysis` part shows no See more tile, on every lane, though its leaderboard has the
 figures. While open, a live update of either part redraws every tile in place; while closed or under a hidden section
