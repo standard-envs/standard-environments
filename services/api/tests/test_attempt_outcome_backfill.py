@@ -860,6 +860,36 @@ async def test_a_stored_failed_split_refusal_is_rescored(
     assert again.rescored_agent_exit_trial_ids == []
 
 
+async def test_a_stored_refusal_billed_with_zero_tokens_is_rescored(session, users):
+    """A stored refusal Claude Code metered as zero tokens but billed (trial f8adda3f)
+    made a model call, so the backfill gives its grade back."""
+    job_id = uuid4()
+    await _failed_split_agent_job(session, job_id=job_id)
+    billed = {
+        "n_input_tokens": 0,
+        "n_cache_tokens": 0,
+        "n_output_tokens": 0,
+        "cost_usd": 0.039318,
+        "model_usage": {"<synthetic>": {"cost_usd": None, "n_output_tokens": 0}},
+    }
+    trial_id = await _failed_split_agent_trial(
+        session, job_id=job_id, output_tokens=0, stored={"agent_result": billed}
+    )
+
+    report = await backfill_attempt_outcomes(
+        session, job_id=job_id, include_graded_timeouts=True
+    )
+
+    assert report.rescored_agent_exit_trial_ids == [trial_id]
+    assert report.repaired_job_ids == [job_id]
+    trial = await session.get(Trial, trial_id)
+    assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
+    assert sorted(await _reward_rows(session, trial_id)) == [
+        (0.0, "scored", None),
+        (0.375, "scored", None),
+    ]
+
+
 @pytest.mark.parametrize(
     ("error", "cleared"),
     [("AgentSafetyRefusalError", True), ("NonZeroAgentExitCodeError", False)],

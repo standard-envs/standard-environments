@@ -80,6 +80,12 @@ holds when the run is over.
   keeps its own accounts until the server joins them. Its test runs the
   plugin's own refresh and its `reader_token`, google-auth included. The code exchange and
   the consent page are not built (`world/google-sign-in.md`, "What the fake answers").
+  `fake_monitoring.py` is the ninth: one project's alerts and time series, read-only. It
+  applies the plugin's `open_time >=` cutoff and a small part of the time series filter
+  language (one metric type, label terms, `=` only), cuts each series to the asked
+  window, and takes a token the sign-in fake issued with `monitoring.read`. Its test drives
+  the plugin's own `MonitoringClient` over the recorded alerts and series
+  (`world/cloud-monitoring.md`, "What the fake answers").
 
 The layout follows `packages/plugins/benchmark-builder/evals/`: cases under `generator/`, and
 later a `generate.py` that writes one Harbor task per case into `tasks/`.
