@@ -468,8 +468,8 @@ async def _fan_out_group(
         jobs.append(job)
     # One flush writes every child's rows, a statement per table rather than per task.
     # Review finding shown invalid: this flush needs no rollback of its own. A job with
-    # gateway state (a prepared route) flushed in `submit_task_job`, and a failure here
-    # reaches `_release` or the request's rollback, as before.
+    # a prepared route flushed in `submit_task_job`, and a failure here reaches
+    # `_release` or the request's rollback.
     await session.flush()
     group = await finalize_run_group(
         session,

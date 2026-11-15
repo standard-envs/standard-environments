@@ -5,7 +5,7 @@ import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -17,10 +17,10 @@ from run_groups_api_support import (
     _stub_lane_reasons,
 )
 
-from ge_api.db.tables import RunGroupSummaryAsk, ScoreRefreshQueue
+from ge_api.db.tables import JobCredential, RunGroupSummaryAsk, ScoreRefreshQueue
 from ge_api.services.score_drain import set_score_drain_starter
 from ge_api.testing import as_user, seed_cli_listing, statement_log
-from ge_core.models.credential import CredentialProvider
+from ge_core.models.credential import CredentialProvider, CredentialRole
 from ge_core.ports.model_gateway import (
     GatewayKind,
     ModelPrice,
@@ -28,6 +28,20 @@ from ge_core.ports.model_gateway import (
     ModelRouteTarget,
     ProviderRuntimeRoute,
 )
+
+
+async def _bindings(session, response) -> list[dict[CredentialRole, UUID]]:
+    """Each child job's credentials by role, one entry per child the launch made."""
+    jobs = [UUID(child["job_id"]) for child in response.json()["children"]]
+    bound: dict[UUID, dict[CredentialRole, UUID]] = {job: {} for job in jobs}
+    rows = await session.execute(
+        sa.select(
+            JobCredential.job_id, JobCredential.role, JobCredential.credential_id
+        ).where(JobCredential.job_id.in_(jobs))
+    )
+    for job, role, credential in rows:
+        bound[job][role] = credential
+    return list(bound.values())
 
 
 @pytest.fixture
@@ -84,8 +98,8 @@ async def test_each_added_task_adds_no_statement(
         "ge_api.routers.run_groups.resolve_run_group_sandboxes", resolved_sandboxes
     )
 
-    async def launch(count: int) -> int:
-        """Launch the first *count* tasks and return the statements it ran."""
+    async def launch(count: int) -> tuple[int, list]:
+        """Launch the first *count* tasks; return its statements and child bindings."""
         # Earlier writes share this test's transaction; a production launch commits
         # its own, so it never projects scores or recalculates groups queued before it.
         await session.execute(sa.delete(ScoreRefreshQueue))
@@ -118,13 +132,20 @@ async def test_each_added_task_adds_no_statement(
         finally:
             gc.set_threshold(*thresholds)
         assert response.status_code == 202, response.text
-        return len([s for s in statements if "SAVEPOINT" not in s])
+        return (
+            len([s for s in statements if "SAVEPOINT" not in s]),
+            await _bindings(session, response),
+        )
 
     # The first launch pays one-time reads a running API already holds.
     await launch(1)
-    two, eight = await launch(2), await launch(8)
+    (two, _), (eight, bound) = await launch(2), await launch(8)
 
     assert eight == two
+    expected = {CredentialRole.AGENT: sign_in.credential_id}
+    if judged:
+        expected[CredentialRole.JUDGE] = UUID(judging["judge_credential_id"])
+    assert bound == [expected] * 8
 
 
 class _PricedOpenRouter:
@@ -198,8 +219,8 @@ async def test_an_exact_target_launch_lists_credentials_once(
         "ge_api.routers.run_groups.resolve_run_group_sandboxes", resolved_sandboxes
     )
 
-    async def launch(count: int) -> int:
-        """Launch the first *count* tasks and return how often it listed credentials."""
+    async def launch(count: int) -> tuple[int, list]:
+        """Launch the first *count* tasks; return its credential lists and bindings."""
         await session.execute(sa.delete(ScoreRefreshQueue))
         await session.execute(sa.delete(RunGroupSummaryAsk))
         body = {
@@ -235,14 +256,15 @@ async def test_an_exact_target_launch_lists_credentials_once(
             if "FROM user_credentials" in s
             and "ORDER BY user_credentials.created_at" in s
         ]
-        return len(listed)
+        return len(listed), await _bindings(session, response)
 
     # Each priced route still refreshes its key and inserts its rows per task, by
     # design, so only the list of stored credentials is held to one read.
     await launch(1)
-    two, eight = await launch(2), await launch(8)
+    (two, _), (eight, bound) = await launch(2), await launch(8)
 
     assert eight == two
+    assert bound == [{CredentialRole.AGENT: UUID(key.json()["credential_id"])}] * 8
 
 
 async def test_a_pinned_launch_reads_its_release_digests_once(
@@ -313,8 +335,8 @@ async def test_a_pinned_launch_reads_its_release_digests_once(
         "ge_api.routers.run_groups.resolve_run_group_sandboxes", resolved_sandboxes
     )
 
-    async def launch(count: int) -> int:
-        """Launch the first *count* tasks and return the statements it ran."""
+    async def launch(count: int) -> tuple[int, list]:
+        """Launch the first *count* tasks; return its statements and child bindings."""
         await session.execute(sa.delete(ScoreRefreshQueue))
         await session.execute(sa.delete(RunGroupSummaryAsk))
         body = {
@@ -344,10 +366,15 @@ async def test_a_pinned_launch_reads_its_release_digests_once(
         finally:
             gc.set_threshold(*thresholds)
         assert response.status_code == 202, response.text
-        return len([s for s in statements if "SAVEPOINT" not in s])
+        return (
+            len([s for s in statements if "SAVEPOINT" not in s]),
+            await _bindings(session, response),
+        )
 
     # The first launch pays one-time reads a running API already holds.
     await launch(1)
-    two, eight = await launch(2), await launch(8)
+    (two, _), (eight, bound) = await launch(2), await launch(8)
 
     assert eight == two
+    agy = UUID(sign_in.json()["credential_id"])
+    assert bound == [{CredentialRole.AGENT: agy}] * 8
