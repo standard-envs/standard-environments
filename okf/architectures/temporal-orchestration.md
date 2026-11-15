@@ -582,8 +582,8 @@ Local-lane image staging runs in the worker's launch, and its `LocalImageUnavail
 without retry (`ge_worker.service`); no workflow or activity contract changed.
 
 Every Worker, the job worker's and the orchestrator's, runs workflows with `WORKFLOW_RUNNER`
-(`ge_api/temporal_client.py`), which passes `ge_core` and pydantic through the sandbox so a new
-run does not re-import them on the event loop; that re-import caused the `TMPRL1101` deadlocks of
+(`ge_api/temporal_client.py`), which passes `ge_core`, pydantic, `pydantic_settings`, `dotenv` and `ge_worker.settings`
+through the sandbox so a new run does not re-import them on the event loop; that re-import caused the `TMPRL1101` deadlocks of
 issue #1075 (`okf/runbooks/worker-loop.md`, Workflow sandbox).
 
 ## Server

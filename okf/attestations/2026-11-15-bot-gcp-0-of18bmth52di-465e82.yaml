@@ -1,6 +1,14 @@
 - note: "okf/runbooks/worker-loop.md"
   by: "alert-triage/bot/gcp-0.of18bmth52di"
-  at: "2026-11-15T01:56:29Z"
+  at: "2026-11-15T01:57:58Z"
   kind: reread
   status: pass
-  method: "Re-read the Workflow sandbox section against services/api/src/ge_api/temporal_client.py's passthrough list and test_workflow_sandbox.py; ran both test files. Rest of the note not re-read."
+  method: "Re-read the sandbox passages against services/api/src/ge_api/temporal_client.py's passthrough list and test_workflow_sandbox.py; ran both test files. Rest of each note not re-read."
+  details: "Workflow sandbox passthrough list adds ge_worker.settings, pydantic_settings and dotenv."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "alert-triage/bot/gcp-0.of18bmth52di"
+  at: "2026-11-15T01:57:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sandbox passages against services/api/src/ge_api/temporal_client.py's passthrough list and test_workflow_sandbox.py; ran both test files. Rest of each note not re-read."
+  details: "Workflow sandbox passthrough list adds ge_worker.settings, pydantic_settings and dotenv."
