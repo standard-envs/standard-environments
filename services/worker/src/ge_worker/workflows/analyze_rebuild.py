@@ -71,6 +71,9 @@ class AnalyzeBoardRebuildWorkflow:
         gapped = workflow.patched(GAPPED_PASSES)
         for passes in range(PASSES_PER_EXECUTION):
             # The next execution opens with a pass, which answers any ask pending here.
+            # Review findings (a suggestion on a run's first task loops with no pass;
+            # asks inside one pass or gap grow the run unread) do not hold: that task
+            # holds four events, and no workflow code can refuse a signal mid-pass.
             if self._handed_over(passes):
                 break
             # Review finding (PR 1525, a starting run-finished ask is lost here) does
