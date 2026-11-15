@@ -29,6 +29,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Callable
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -7285,6 +7286,69 @@ async def test_a_regrade_launch_reads_no_source_capture_and_adds_none(
 
     assert job.log_redaction_by_pattern
     assert await _redaction_rows(session, job.job_id) == 0
+
+
+@asynccontextmanager
+async def _registry_lock_held_elsewhere(engine):
+    """Another transaction holding the vault registry lock until the block ends."""
+    from ge_api.services.credentials import lock_secret_registry
+
+    async with async_sessionmaker(engine)() as holder:
+        await lock_secret_registry(holder)
+        yield
+        await holder.rollback()
+
+
+async def test_a_capture_with_no_credential_to_fence_takes_no_registry_lock(
+    engine, session, users, bundle_storage, tmp_path
+) -> None:
+    """Nothing injected means no revoke to order against: a held lock stalls no launch."""
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "capture-lock",
+        storage=bundle_storage,
+    )
+    job = JobSubmission(
+        job_id=uuid4(), submitted_by="dev-contributor", harbor_job_config={}
+    )
+    session.add(job)
+    await session.flush()
+    await session.execute(sa.text("SET LOCAL lock_timeout = '500ms'"))
+
+    async with _registry_lock_held_elsewhere(engine):
+        await service._capture_log_redaction_context(
+            session, job, JobSpec(job_id=job.job_id, harbor_job_config={})
+        )
+
+    assert job.log_redaction_by_pattern
+
+
+async def test_a_capture_that_fences_a_credential_still_waits_on_the_registry_lock(
+    engine, session, users, bundle_storage, tmp_path
+) -> None:
+    """A task secret is fenced under the registry lock: a held lock stalls that launch."""
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "capture-fence",
+        storage=bundle_storage,
+    )
+    job = JobSubmission(
+        job_id=uuid4(), submitted_by="dev-contributor", harbor_job_config={}
+    )
+    session.add(job)
+    await session.flush()
+    await session.execute(sa.text("SET LOCAL lock_timeout = '500ms'"))
+
+    async with _registry_lock_held_elsewhere(engine):
+        with pytest.raises(sa.exc.DBAPIError, match="lock timeout"):
+            await service._capture_log_redaction_context(
+                session,
+                job,
+                JobSpec(job_id=job.job_id, harbor_job_config={}),
+                {uuid4()},
+            )
 
 
 async def test_a_mid_run_secret_replace_still_scrubs_the_injected_key(
