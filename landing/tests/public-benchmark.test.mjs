@@ -250,7 +250,10 @@ test("a name two orgs share shows each task's org, breaking after the slash, and
   assert.equal(third.querySelectorAll(".taskOrg").length, 0, "a name no other org uses stays bare");
   click(root, "Show all graded runs");
   view.setRuns(0, FIRST_RUNS());
-  assert.ok(table(root, `Graded runs of dev-admin/finqa-530 v${mine.version}`), "the runs table is named as its task reads");
+  const runs = table(root, `Graded runs of dev-admin/finqa-530 v${mine.version}`);
+  assert.ok(runs, "the runs table is named as its task reads");
+  assert.equal(runs.closest(".tableWrap").getAttribute("aria-label"), `Graded runs table of dev-admin/finqa-530 v${mine.version}`,
+    "the scroll region a screen reader may announce first names the task as its table does");
 });
 
 test("a name two orgs share shows each task's org when the two tasks sit on different pages and parts", /** Fails if shared names are found per page or per part, not over every stored part. */ () => {
