@@ -1,0 +1,63 @@
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/perf-runs-page-zero"
+  at: "2026-11-15T17:39:10Z"
+  kind: reread
+  status: pass
+  method: "Read all 174 lines against web/src/lib/zero-reads.tsx (useZeroRows and its three options, the run hooks) at head."
+  details: "Names the emptyIsPending, keepWhilePending and emptyIsAnswer options of useZeroRows and the three Runs-page hooks (2026-11-15)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/perf-runs-page-zero"
+  at: "2026-11-15T17:39:24Z"
+  kind: reread
+  status: pass
+  method: "Read all 103 lines against the diff to docs_seed/runs.json (one new section, The runs list, and one source_refs entry); the note makes no claim about the Runs guide's sections, targets or keys, and the seeding rules it states are unchanged."
+  details: "No text change: the Runs guide gains a section, which this note does not list."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/perf-runs-page-zero"
+  at: "2026-11-15T17:39:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for runs-table, runs-hooks, runs-client, useRuns, useActiveRuns, offset, paging and total; read lines 1130-1150 (task-batch scrolling, which has no Previous/Next) and 1308-1316 (reward cells). The hits are resource listings, older attestations and the task-batch read, none of which describes the Runs page's paging, count or live sources. The other ~2,000 lines were not read."
+  details: "Dependency-only: runs-table.tsx, runs-client.ts and runs-hooks.ts changed how the Runs page pages and where its rows come from; no outcome classification claim moves."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/perf-runs-page-zero"
+  at: "2026-11-15T17:40:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for live-events, user_runs, job_stage, runs page, run list, useRuns and /runs; the only hit is the frontmatter listing live-events.md as a resource, and no sentence relies on which subjects a run list holds. The rest was not read."
+  details: "Dependency-only: live-events.md gained a paragraph on what a run list holds while the replica answers."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/perf-runs-page-zero"
+  at: "2026-11-15T17:40:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for zero-display-sync, runs.list, runs.active, byIds, useRuns, useActiveRuns, run list and /runs. campaigns.md lists zero-display-sync.md as a resource and its line 117 describes run-group retry state reads (a different hook); the research note lists it as a source. Neither claims anything about the Runs page. The rest was not read."
+  details: "Dependency-only: zero-display-sync.md replaced 'No page calls these queries yet' with how the Runs page calls the run queries."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/perf-runs-page-zero"
+  at: "2026-11-15T17:40:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for zero-display-sync, runs.list, runs.active, byIds, useRuns, useActiveRuns, run list and /runs. campaigns.md lists zero-display-sync.md as a resource and its line 117 describes run-group retry state reads (a different hook); the research note lists it as a source. Neither claims anything about the Runs page. The rest was not read."
+  details: "Dependency-only: zero-display-sync.md replaced 'No page calls these queries yet' with how the Runs page calls the run queries."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/perf-runs-page-zero"
+  at: "2026-11-15T17:52:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the runbook for runs-client, /runs, retry-access, viewer-reads, fetchRuns and runs.list; read the Benchmark task-run batch reads section (lines 462-468). Only the resource listing and the POST /runs/by-tasks paragraph name the runs client, and neither claims anything about GET /runs/count or GET /runs/viewer-reads, which use the same bridge and principal. The rest was not read."
+  details: "Dependency-only: runs-client.ts gains fetchRunCount and fetchViewerReads reads and a Zero-args mapping; no auth, cookie bridge or role claim moves."
+- note: "okf/architectures/live-events.md"
+  by: "claude/perf-runs-page-zero"
+  at: "2026-11-15T17:58:58Z"
+  kind: reread
+  status: pass
+  method: "Read lines 244-316 (the user_runs, job_stage and run-list subscription paragraphs) against runs-hooks.ts (useRuns, useActiveRuns, useRunCount, useViewerReads, runListSubject) and its tests; searched the rest of the note for user_runs, job_stage, job: and runs. The other sections (trial, analysis, relay, docs and campaign events) were not read."
+  details: "Adds the paragraph on what a list holds while the replica answers: no REST page read and no job, job_stage or user subscription, only the count's user_runs (user under an active-status filter), and the window's viewer-reads, which hold no subject and are asked again only when the window's ids change; qualifies the useReplicatedStatus sentence as REST-only (2026-11-15)."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/perf-runs-page-zero"
+  at: "2026-11-15T18:04:10Z"
+  kind: reread
+  status: pass
+  method: "Read the run list rows paragraph (line 226, the stored-rows part and the Runs page part) against runs-hooks.ts (useRuns, useRunCount, useViewerReads keyed by the window's ids and the viewer, withViewerReads, withLiveRows), runs-client.ts (fetchViewerReads, runListZeroArgs, runActiveZeroArgs, zeroScope, ROUTE_ABSENT), runs-table.tsx (the Retry agent button; runs-activity.tsx names neither Retry nor a preference), zero-reads.tsx (the provider returns without a user id) and the REST branch's live_changes.py (user_runs is scope self); read the run group lists paragraph (line 224). The campaign, board, issue and server-authorization sections were not read."
+  details: "Replaces 'No page calls these queries yet' with how the Runs page calls runs.list, runs.active and runs.byIds, its count (and that it lags for a run another person submitted), the per-window GET /runs/viewer-reads read (asked again only when the window's ids change) and what a user sees until then, and what stays on REST (2026-11-15)."
