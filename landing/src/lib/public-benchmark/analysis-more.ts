@@ -226,6 +226,9 @@ export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule)
     const dots = points(t);
     pointTable.replaceChildren(modelTable(doc, "Mean score and cost per round by model", ["Model", "Mean score", "Cost per round"],
       dots.map(/** *dot* with its mean score and cost as cells. */ dot => ({ ...dot, cells: [dot.value[1].toFixed(2), costText(dot.value[0])] }))));
+    // The charts show before `paint` measures them, since a hidden box has no size to take.
+    barFrame.hidden = !bars.length;
+    pointBox.hidden = false;
     let failed = false;
     try {
       paint(t, bars, dots);
@@ -233,11 +236,10 @@ export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule)
     } catch (error) {
       console.error("The Analysis section cannot draw its further charts", error);
       failed = true;
+      drawn = null;
     }
     // As on the tile, charts that cannot draw are hidden and the screen-reader tables show in their place.
-    barFrame.hidden = failed || !bars.length;
-    pointBox.hidden = failed;
-    if (failed) legend.hidden = true;
+    if (failed) barFrame.hidden = pointBox.hidden = legend.hidden = true;
     for (const table of [barTable, pointTable]) table.className = failed ? "scoreTable" : "srOnly";
   }
 

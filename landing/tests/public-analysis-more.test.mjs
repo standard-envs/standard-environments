@@ -47,7 +47,7 @@ function fakeCharts(breaks = []) {
     init(box) {
       if (breaks.includes(state.inits++)) throw new Error("chart cannot start");
       const chart = {
-        box, options: [], merges: [], disposed: false,
+        box, options: [], merges: [], hiddenAtResize: [], disposed: false,
         /** Record *option* and whether it replaces the last one whole, and place its names as ECharts does while drawing. */
         setOption(option, notMerge = false) {
           if (state.broken) throw new Error("chart cannot draw");
@@ -63,8 +63,8 @@ function fakeCharts(breaks = []) {
         },
         /** Do nothing; the tests read options. */
         dispatchAction() {},
-        /** Do nothing; the tests read options, not sizes. */
-        resize() {},
+        /** Note whether the box was hidden when measured, since a hidden box has no size to take. */
+        resize() { this.hiddenAtResize.push(Boolean(this.box.closest("[hidden]"))); },
         /** A point's px on a 10px-per-dollar, 400px-per-score canvas. */
         convertToPixel(_finder, [x, y]) { return [x * 10, 400 - y * 400]; },
         /** Mark the chart thrown away. */
@@ -568,6 +568,52 @@ test("See more that cannot draw shows both tables in place of its charts, the sw
   measure(drawn.root, "Cost").click();
   assert.ok(tile(drawn.root, "Per round").querySelector("table").closest(".srOnly"), "a draw that works hides the table again");
   assert.equal(tile(drawn.root, "Per round").querySelector(".barFrame").hidden, false);
+});
+
+test("a failed draw is drawn again on switching back to the view that last drew", /** Fails if the last good scene stays cached through a failed draw, so the switch and charts stay stuck. */ async () => {
+  const drawn = page();
+  drawn.view.setParts(listing(), true);
+  await settle();
+  moreButton(drawn.root).click();
+  await settle();
+  await settle();
+  drawn.charts.state.broken = true;
+  const error = console.error;
+  console.error = /** Keep the expected report quiet. */ () => {};
+  try {
+    measure(drawn.root, "Total tokens").click();
+  } finally {
+    console.error = error;
+  }
+  drawn.charts.state.broken = false;
+  measure(drawn.root, "Cost").click();
+  assert.equal(measure(drawn.root, "Cost").getAttribute("aria-pressed"), "true", "the switch shows Cost again");
+  assert.equal(tile(drawn.root, "Per round").querySelector(".barFrame").hidden, false, "the bars show again");
+  assert.ok(tile(drawn.root, "Per round").querySelector("table[aria-label='Cost per round by model']").closest(".srOnly"));
+});
+
+test("charts recovering from a failed draw are shown before they are measured", /** Fails if a retry sizes the charts while their boxes are still hidden, leaving them sized to nothing. */ async () => {
+  const drawn = page();
+  drawn.view.setParts(listing(), true);
+  await settle();
+  drawn.charts.state.broken = true;
+  const mine = watches.length;
+  const error = console.error;
+  console.error = /** Keep the expected report quiet. */ () => {};
+  try {
+    moreButton(drawn.root).click();
+    await settle();
+    await settle();
+  } finally {
+    console.error = error;
+  }
+  const charts = drawn.charts.made.filter(/** See more's two charts. */ chart => chart.box.closest(".analysisMore"));
+  const from = charts.map(/** Resizes so far. */ chart => chart.hiddenAtResize.length);
+  drawn.charts.state.broken = false;
+  resizeAll(mine);
+  const later = charts.flatMap(/** Whether each resize after recovery found its box hidden. */ (chart, index) => chart.hiddenAtResize.slice(from[index]));
+  assert.ok(later.length >= 2, "both charts were measured again");
+  assert.deepEqual([...new Set(later)], [false], "each chart was visible when measured");
 });
 
 test("See more opened again while its first load is failing loads again instead of closing", /** Fails if a visitor's latest opening is lost to the earlier load's failure. */ async () => {

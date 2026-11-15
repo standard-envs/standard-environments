@@ -75,3 +75,10 @@
   status: unknown
   method: "Dependency-only: searched for see more, analysis-more, per round, costText, slotsBeside, public-analysis and landing/src/lib/public-benchmark: no match; the landing matches (lines 20, 67, 233) are the deploy workflow, the landing/** path map and the se-landing Worker. Rest not read."
   details: "Named only because landing files and tests map to it; none of its text describes the public Analysis charts."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/landing-analysis-see-more"
+  at: "2026-11-15T06:45:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read the See more paragraph's failure sentence against analysis-more.ts draw after this change (charts shown before paint, drawn cleared on a failed paint) and the two new tests in landing/tests/public-analysis-more.test.mjs. The rest of the note was not re-read."
+  details: "No text change needed: a failed paint still hides both chart boxes and shows the tables; the fix is when the boxes show (before measuring) and that a failed draw clears the cached scene."
