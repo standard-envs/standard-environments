@@ -830,6 +830,63 @@ def _item_keys(
     return [keys[_row_id(row)] for row in items]
 
 
+def _board_row_id(meta: Mapping[str, Any]) -> str:
+    """A stored board configuration's row identity, as `_row_id` gives its row."""
+    group = meta.get("group_id")
+    return str(meta["id"]) if group is None else f"group:{UUID(group).hex}"
+
+
+async def _stored_measures(
+    session: AsyncSession,
+    settings_id: UUID,
+    chosen: Mapping[str, Any],
+    keys: Collection[str],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]] | None:
+    """The setup's stored `configs` rows of *keys* and usage `rounds`, under *chosen*'s
+    keys, if its unmarked board counts each chosen row's trials exactly; else None."""
+    board = await session.scalar(
+        sa.select(AnalyzeModelStats.board_id).where(
+            AnalyzeModelStats.settings_id == settings_id
+        )
+    )
+    if board is None or await session.scalar(
+        sa.select(
+            sa.exists().where(
+                AnalyzeBoardPart.board_id == board, AnalyzeBoardPart.part == MARK
+            )
+        )
+    ):
+        return None
+    document = (await read_documents(session, [board], [("configs",), ("usage",)])).get(
+        board, {}
+    )
+    if "configs" not in document or "usage" not in document:
+        return None
+    # The same trials under the same row give the same cells, task versions and n; a
+    # row only the owner sees has no chosen key and is left out.
+    theirs = {_board_row_id(meta): meta for meta in document["configurations"]}
+    mine: dict[str, set[str]] = defaultdict(set)
+    for key, trial in zip(chosen["configs"], chosen["trials"], strict=True):
+        mine[key].add(str(trial))
+    renamed: dict[str, str] = {}
+    for key, row_id in chosen["row_ids"].items():
+        meta = theirs.get(row_id)
+        if meta is None or {str(t) for t in meta.get("trial_ids", ())} != mine[key]:
+            return None
+        renamed[meta["key"]] = key
+    configs = [
+        row | {"config": renamed[row["config"]]}
+        for row in document["configs"]
+        if row["config"] in renamed and row["key"] in keys
+    ]
+    rounds = [
+        row | {"config": renamed[row["config"]]}
+        for row in document["usage"]["rounds"]
+        if row["config"] in renamed
+    ]
+    return configs, rounds
+
+
 async def public_measures(
     session: AsyncSession,
     benchmark: CustomBenchmark,
@@ -838,21 +895,26 @@ async def public_measures(
     items: Sequence[BenchmarkLeaderboardRow],
     keys: Collection[str],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str], list[str]]:
-    """`_document`'s `configs` rows and usage `rounds` of *keys* over *viewer*'s page
-    *items*, with each item's config key and public key; the board is not read."""
+    """`_document`'s `configs` and usage `rounds` of *keys* over *viewer*'s page
+    *items*, with each item's config and public key; the stored board's if it may be."""
     chosen = await _page_selection(session, benchmark, settings_id, viewer, items)
-    params = _binds(chosen) | {"keys": sorted(keys)}
-    cells = [
-        dict(r._mapping) for r in await session.execute(sa.text(q.KEYED_CELLS), params)
-    ]
-    configs = [
-        dict(r._mapping)
-        for r in await session.execute(sa.text(q.KEYED_CONFIGS), params)
-    ]
-    _with_intervals(configs, params["medians"])
-    # The part carries no retried spend, so `RETRIED`, a third pass over the trials, is
-    # not read: a round's `total` and `tasks` come from the cells alone.
-    rounds = usage_totals(cells, [m["key"] for m in chosen["meta"]])["rounds"]
+    stored = await _stored_measures(session, settings_id, chosen, keys)
+    if stored is not None:
+        configs, rounds = stored
+    else:
+        params = _binds(chosen) | {"keys": sorted(keys)}
+        cells = [
+            dict(r._mapping)
+            for r in await session.execute(sa.text(q.KEYED_CELLS), params)
+        ]
+        configs = [
+            dict(r._mapping)
+            for r in await session.execute(sa.text(q.KEYED_CONFIGS), params)
+        ]
+        _with_intervals(configs, params["medians"])
+        # The part carries no retried spend, so `RETRIED`, a third pass over the trials,
+        # is not read: a round's `total` and `tasks` come from the cells alone.
+        rounds = usage_totals(cells, [m["key"] for m in chosen["meta"]])["rounds"]
     ids = [_row_id(row) for row in items]
     public = public_keys(ids)
     return (

@@ -454,10 +454,19 @@ no sector work. These rules hold on every lane alike.
 
 The `measures` part (2026-11-15) holds, per leaderboard row, the figures behind the app's Ranked, Per round, Reward
 against cost and wall time cards; no landing chart draws it yet, and the signed-out page query (`publicBenchmark.page`,
-every part but `runs:*`) syncs it with the page. `analyze_stats.public_measures` runs the board's own `CELLS` and
-`CONFIGS` queries, keyed (`KEYED_CELLS`, `KEYED_CONFIGS`) to read only the keys in `MEASURED`, and `usage_totals`
-over the stranger selection `public_sectors` takes (`_page_selection`), and never reads the stored board; it skips
-`RETRIED`, since the part carries no retried spend. The keyed read is opt-in: each `RAW` branch and `SPANS`' `mixed`
+every part but `runs:*`) syncs it with the page. It uses the board already computed and recomputes only when that board
+holds what a stranger may not see (the owner's rule). `analyze_stats.public_measures` first tries `_stored_measures`, the
+one place a public part reads a stored Analyze board: it copies the `configs` rows of `MEASURED` and the usage `rounds` from
+the setup's stored board (`analyze_model_stats` for the listing's `settings_id`, built as the owner), renamed to the
+stranger's config keys, when that board carries no mark and, for every row of the stranger selection `public_sectors` takes
+(`_page_selection`), the board's configuration with the same row id counts exactly the same trials, failed attempts
+included. The same trials under the same row give the same cells, task versions and task counts, and a row only the owner
+sees has no stranger row and is left out, so the copy holds no owner-only or draft-revision trial. A mark means a score the
+board has not taken yet, such as a regrade that changes values without changing trials. Any other board, an owner-only trial in a public
+group, or a board lagging the pass, takes the keyed read: the board's own `CELLS` and `CONFIGS` queries, keyed
+(`KEYED_CELLS`, `KEYED_CONFIGS`) to read only the keys in `MEASURED`, and `usage_totals` over that selection; it skips
+`RETRIED`, since the part carries no retried spend. The listing pass runs right after the owner's rebuild
+(`analyze_rebuild_pass`), so a settled board is the usual case. The keyed read is opt-in: each `RAW` branch and `SPANS`' `mixed`
 holds a slot that an unkeyed fill leaves empty, so every query the board runs is byte for byte what it was, and a
 judge branch runs only when a `judge:` key is bound. Each of `rows` names its leaderboard row as `models` does, with
 `group`, its public key from `analyze_cells.public_keys` (`config_keys`' shortest unique prefix, eight or more
@@ -465,8 +474,8 @@ characters, over a sha256 of the same saved model group id or configuration dige
 which a page joins on instead of position, and `scored` (the row's `covered_tasks`). `measures` lists every key in `MEASURED`: mean
 reward, cost and wall time per trial, and the Ranked card's token kinds, thinking share and cache hit rate. Each entry
 gives the registry's aggregate over task means as `value` (a median for the token kinds) and the tasks it was recorded
-on as `tasks` (the app's "recorded on N of M"). It also gives a mean's t interval as `low` and `high` (null for a
-median) and the task means' quartiles and range. A key no task recorded for that row has every figure null and
+on as `tasks` (the app's "recorded on N of M"), and the task means' `median`, which wall time draws. It carries no
+interval or quartile (owner, 2026-11-15: the page draws bars only, no whiskers or box). A key no task recorded for that row has every figure null and
 `tasks` 0, never a 0 figure. `rounds` gives `usage_totals`' one-round sum of each usage key and of total tokens, with the tasks summed. Figures are rounded to four decimals. It counts what the
 leaderboard counts: owner-only and draft-revision runs move no figure, and a run on a member's private newer version
 counts as it does on the leaderboard. The part is gated on the leaderboard's digest and held while a run is going, as

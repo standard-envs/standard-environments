@@ -40,3 +40,24 @@
   status: pass
   method: "Re-read the public listing hold passage (held parts, first build, none: marker, start-up ask, shape recorded only when nothing is held) against refresh_listing's waits/held/stale and shape lines and ask_unsourced_listings, and against test_a_held_measures_part_delays_the_shape_until_the_run_ends and test_an_absent_analysis_and_no_measures_on_an_older_shape_record_it_mid_run. Other sections were not re-read."
   details: "States that a built measures part now delays a mid-run older-shape listing's shape until the run's end, where a none: analysis marker alone recorded it at once, and that the start-up ask is the only reader of the unrecorded shape."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-measures"
+  at: "2026-11-15T16:22:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read the measures passages (custom-benchmarks' measures paragraph, security-threat-model's Public Benchmarks page entry, analyze-board's public measures bullet) against analyze_stats._stored_measures, _board_row_id and public_measures, public_benchmark_schemas.PublicMeasure and _measures, and the five copy tests in test_public_measures.py. Other sections were not re-read."
+  details: "The measures part is copied from the setup's stored board when it has no mark and each stranger row counts the same trials there, else read keyed; it now carries value, task count and median only, no interval or quartile."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/feat-public-measures"
+  at: "2026-11-15T16:22:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read the measures passages (custom-benchmarks' measures paragraph, security-threat-model's Public Benchmarks page entry, analyze-board's public measures bullet) against analyze_stats._stored_measures, _board_row_id and public_measures, public_benchmark_schemas.PublicMeasure and _measures, and the five copy tests in test_public_measures.py. Other sections were not re-read."
+  details: "The measures part is copied from the setup's stored board when it has no mark and each stranger row counts the same trials there, else read keyed; it now carries value, task count and median only, no interval or quartile."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-public-measures"
+  at: "2026-11-15T16:22:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read the measures passages (custom-benchmarks' measures paragraph, security-threat-model's Public Benchmarks page entry, analyze-board's public measures bullet) against analyze_stats._stored_measures, _board_row_id and public_measures, public_benchmark_schemas.PublicMeasure and _measures, and the five copy tests in test_public_measures.py. Other sections were not re-read."
+  details: "The measures part is copied from the setup's stored board when it has no mark and each stranger row counts the same trials there, else read keyed; it now carries value, task count and median only, no interval or quartile."

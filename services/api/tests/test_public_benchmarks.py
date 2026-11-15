@@ -121,7 +121,7 @@ def test_the_public_shape_digest_is_pinned():
     """Moves with the leaderboard, analysis or measures models or pydantic's schema, and
     each move asks every listing one pass at deployment: update it only on purpose."""
     assert public_benchmarks._SHAPE_DIGEST == (
-        "0f52cbdc1d003af30dd6153c7a0d6a2de2f660223187eec10e1f203a04adeaed"
+        "b9a98197d8e76ada76da62a601e1ce7c16a11f80458dbbee1cf26abcdceb749f"
     )
 
 

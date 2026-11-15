@@ -111,13 +111,7 @@ class PublicMeasure(_Closed):
     key: str
     value: float | None
     tasks: int
-    low: float | None
-    high: float | None
-    q1: float | None
     median: float | None
-    q3: float | None
-    lo: float | None
-    hi: float | None
 
 
 class PublicRound(_Closed):

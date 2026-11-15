@@ -679,29 +679,12 @@ def _measures(
         """Measure *key* of *config*, null on no task when none recorded it, never 0."""
         c = found.get((config, key))
         if c is None:
-            return PublicMeasure(
-                key=key,
-                value=None,
-                tasks=0,
-                low=None,
-                high=None,
-                q1=None,
-                median=None,
-                q3=None,
-                lo=None,
-                hi=None,
-            )
+            return PublicMeasure(key=key, value=None, tasks=0, median=None)
         return PublicMeasure(
             key=key,
             value=_rounded(c["value"]),
             tasks=c["n"],
-            low=_rounded(c["ci_low"]),
-            high=_rounded(c["ci_high"]),
-            q1=_rounded(c["q1"]),
             median=_rounded(c["median"]),
-            q3=_rounded(c["q3"]),
-            lo=_rounded(c["lo"]),
-            hi=_rounded(c["hi"]),
         )
 
     rows = []

@@ -606,7 +606,9 @@ The board build adds three sections to the document, and the status read adds on
   The public `measures` part (2026-11-15) carries the `configs` rows and usage `rounds` of the
   measures in `public_benchmarks.MEASURED`, over the same stranger pool: `public_sectors` and
   `analyze_stats.public_measures` share `_page_selection`, and `_document` and `public_measures`
-  share `_binds`. It reads `KEYED_CELLS` and `KEYED_CONFIGS`, `CELLS` and `CONFIGS` over
+  share `_binds`. It copies those rows from the setup's stored board (`_stored_measures`) when the
+  board has no mark and each stranger row's configuration counts the same trials there, and
+  otherwise reads `KEYED_CELLS` and `KEYED_CONFIGS`, `CELLS` and `CONFIGS` over
   `KEYED_BASE`, which binds `:keys` and limits each `RAW` branch and `SPANS`' `mixed` to them; a
   judge branch runs only when a `judge:` key is bound. The board's own reads fill those slots
   with nothing, so `BASE`, `CELLS`, `CONFIGS` and every other filled query, `analyze_cells.STORED`

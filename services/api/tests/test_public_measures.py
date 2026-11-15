@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from uuid import uuid4
 
 import sqlalchemy as sa
 from test_analyze_board import _copied, _metric_rows
-from test_custom_benchmark_rounds_api import OWNER, STRANGER
+from test_custom_benchmark_rounds_api import OWNER, STRANGER, _group, _trial
 from test_public_analysis import (
     _going_run,
     _labelled,
@@ -20,7 +22,13 @@ from test_public_analysis import (
 )
 from test_public_benchmarks import _listed, _parts, _refresh, _second_run, _settle
 
-from ge_api.db.tables import DraftRevision, DraftRevisionRun, PublicBenchmark
+from ge_api.db.tables import (
+    DraftRevision,
+    DraftRevisionRun,
+    JobSubmission,
+    PublicBenchmark,
+    Trial,
+)
 from ge_api.services import analyze_cells, analyze_stats, public_benchmarks
 from ge_api.services import analyze_queries as q
 from ge_api.services.analyze_stats import BoardSource, _document, _group_windows
@@ -54,18 +62,9 @@ _BOARD_QUERIES = {
 }
 _STORED = "1e816e08602e8fe8a26f2688256bda93e41d7c76c6f19b61fbeef33d8f32f95c"
 
-#: The figures each carried measure keeps from its `configs` row, by the part's name.
-_FIELDS = {
-    "value": "value",
-    "tasks": "n",
-    "low": "ci_low",
-    "high": "ci_high",
-    "q1": "q1",
-    "median": "median",
-    "q3": "q3",
-    "lo": "lo",
-    "hi": "hi",
-}
+#: The figures each carried measure keeps from its `configs` row, by the part's name:
+#: the page draws bars only, so no interval or quartile is carried.
+_FIELDS = {"value": "value", "tasks": "n", "median": "median"}
 
 
 #: A measure no task recorded, less its key: null figures on no task, never 0.
@@ -159,6 +158,8 @@ async def test_a_measure_a_group_never_recorded_is_null_with_no_tasks_never_0(
     for row in await _metric_rows(session, "model-a", "output_tokens"):
         session.add(_copied(row, "reasoning_tokens", 150))
     await session.flush()
+    # The score drain that writes metric values marks their boards, as this does.
+    await analyze_stats.mark_family_boards(session, {(t.org, t.name) for t in tasks})
     await _refresh(session, listing)
     rows = {r["model"]: r for r in (await _parts(session, listing))[MEASURES]["rows"]}
     found = {
@@ -399,3 +400,180 @@ def test_the_carried_measures_are_stored_board_metrics():
     """Every measure the part carries is one the board stores, so none stays empty."""
     stored = {m.key for m in analyze_stats.STORED_METRICS} | {"reward"}
     assert set(public_benchmarks.MEASURED) <= stored
+
+
+#: Text only the keyed read's statements carry: the measure-key limit on `RAW`.
+_KEYED = "metric_key = ANY(CAST("
+
+
+@contextmanager
+def _executed(session) -> Iterator[list[str]]:
+    """Every SQL text run on the test's shared connection inside the block."""
+    seen: list[str] = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        """Keep the statement's text."""
+        seen.append(statement)
+
+    target = session.bind.sync_connection
+    sa.event.listen(target, "before_cursor_execute", record)
+    try:
+        yield seen
+    finally:
+        sa.event.remove(target, "before_cursor_execute", record)
+
+
+def _keyed(seen: list[str]) -> bool:
+    """Whether the keyed `CELLS`/`CONFIGS` read ran among these statements."""
+    return any(_KEYED in statement for statement in seen)
+
+
+async def _measured(session, listing, benchmark):
+    """`public_measures` over the stranger's rows, with the statements it ran."""
+    items = await public_benchmarks._stranger_items(session, listing)
+    with _executed(session) as seen:
+        found = await analyze_stats.public_measures(
+            session,
+            benchmark,
+            listing.settings_id,
+            PUBLIC_VIEWER,
+            items,
+            public_benchmarks.MEASURED,
+        )
+    return found, seen
+
+
+def _unstored(monkeypatch) -> None:
+    """Leave `public_measures` no stored board to copy, so it reads keyed."""
+
+    async def unstored(*args, **kwargs):
+        """No stored board to copy."""
+        return None
+
+    monkeypatch.setattr(analyze_stats, "_stored_measures", unstored)
+
+
+async def test_a_settled_board_counting_the_same_trials_is_copied_with_no_read(
+    session, users
+):
+    """After the owner's rebuild, a board counting exactly the stranger's trials gives
+    the part, and the pass runs no keyed `CELLS` or `CONFIGS` statement."""
+    listing, benchmark, _ = await _labelled(session)
+    with _executed(session) as seen:
+        await _pass(session, listing, benchmark)
+    assert MEASURES in await _parts(session, listing)
+    assert not _keyed(seen)
+
+
+async def test_a_copied_part_equals_the_keyed_reads_part(session, users, monkeypatch):
+    """On one fixture the copy and the keyed read build the same part byte for byte,
+    the copy running no keyed statement."""
+    listing, benchmark, tasks = await _labelled(session)
+    for row in await _metric_rows(session, "model-a", "output_tokens"):
+        session.add(_copied(row, "reasoning_tokens", 150))
+    await session.flush()
+    await analyze_stats.mark_family_boards(session, {(t.org, t.name) for t in tasks})
+    await _pass(session, listing, benchmark)
+    items = await public_benchmarks._stranger_items(session, listing)
+    copied, seen = await _measured(session, listing, benchmark)
+    assert not _keyed(seen)
+    _unstored(monkeypatch)
+    read, seen = await _measured(session, listing, benchmark)
+    assert _keyed(seen)
+    built = [public_benchmarks._measures(*found, items) for found in (copied, read)]
+    # Byte for byte, order included: a path change must move no digest.
+    assert built[0].model_dump_json() == built[1].model_dump_json()
+    (row,) = [r for r in built[0].rows if r.model == "model-a"]
+    assert {m.key: m for m in row.measures}["reasoning_tokens"].value == 150
+
+
+async def test_an_owner_only_trial_in_a_public_group_takes_the_keyed_read(
+    session, users
+):
+    """The owner's board counts its owner-only trials, so the sets differ: the pass
+    reads keyed, and those trials move no figure and no task count of the part."""
+    listing, benchmark, tasks = await _labelled(session)
+    with _executed(session) as seen:
+        await _pass(session, listing, benchmark)
+    assert not _keyed(seen)
+    before = (await _parts(session, listing))[MEASURES]
+    group, jobs = await _second_run(session, benchmark, tasks, by=OWNER, reward=0.0)
+    group.owner_only = True
+    for job, trial in jobs:
+        job.harbor_job_config = {"owner_only": True}
+        trial.owner_only = True
+    await session.flush()
+    with _executed(session) as seen:
+        await _pass(session, listing, benchmark)
+    assert _keyed(seen)
+    assert (await _parts(session, listing))[MEASURES] == before
+
+
+async def test_a_group_only_the_owner_sees_is_absent_either_way(
+    session, users, monkeypatch
+):
+    """The owner's own group of a model no stranger sees is on the owner's board only:
+    the copy drops its row, the keyed read never reads it, and neither part names it."""
+    listing, benchmark, tasks = await _labelled(session)
+    group = await _group(session, benchmark, tasks, submitted_by=OWNER)
+    group.owner_only = True
+    for task in tasks:
+        job, trial = await _trial(session, group, task, model="model-c", reward=0.1)
+        job.harbor_job_config = {**(job.harbor_job_config or {}), "owner_only": True}
+        trial.owner_only = True
+    await session.flush()
+    await _pass(session, listing, benchmark)
+    items = await public_benchmarks._stranger_items(session, listing)
+    assert "model-c" not in {row.configuration.model_name for row in items}
+    for read in (False, True):
+        if read:
+            _unstored(monkeypatch)
+        (configs, rounds, keys, published), seen = await _measured(
+            session, listing, benchmark
+        )
+        assert _keyed(seen) is read
+        assert {c["config"] for c in configs} <= set(keys)
+        assert {r["config"] for r in rounds} <= set(keys)
+        part = public_benchmarks._measures(configs, rounds, keys, published, items)
+        assert "model-c" not in {row.model for row in part.rows}
+
+
+async def test_a_row_whose_trials_are_all_owner_only_takes_the_keyed_read(
+    session, users
+):
+    """A stranger's row the owner's board counts owner-only trials for has unequal
+    trial sets, so the pass reads keyed and the row carries no figure of theirs."""
+    listing, benchmark, _ = await _labelled(session)
+    for trial in await session.scalars(
+        sa.select(Trial).where(Trial.model_name == "model-b")
+    ):
+        trial.owner_only = True
+        job = await session.get(JobSubmission, trial.job_id)
+        job.harbor_job_config = {**(job.harbor_job_config or {}), "owner_only": True}
+    await session.flush()
+    await _pass(session, listing, benchmark)
+    items = await public_benchmarks._stranger_items(session, listing)
+    (configs, rounds, keys, _), seen = await _measured(session, listing, benchmark)
+    assert _keyed(seen)
+    hidden = {
+        key
+        for key, row in zip(keys, items, strict=True)
+        if row.configuration.model_name == "model-b"
+    }
+    assert {c["config"] for c in configs} <= set(keys) - hidden
+    assert {r["config"] for r in rounds} <= set(keys) - hidden
+
+
+async def test_a_board_that_lags_the_pass_takes_the_keyed_read(session, users):
+    """A score that marks the board before its rebuild sends the pass to the keyed
+    read, which counts the new trials the board does not have yet."""
+    listing, benchmark, tasks = await _labelled(session)
+    with _executed(session) as seen:
+        await _pass(session, listing, benchmark)
+    assert not _keyed(seen)
+    before = (await _parts(session, listing))[MEASURES]
+    await _second_run(session, benchmark, tasks, by=STRANGER, reward=0.9)
+    with _executed(session) as seen:
+        await _refresh(session, listing)
+    assert _keyed(seen)
+    assert (await _parts(session, listing))[MEASURES] != before
