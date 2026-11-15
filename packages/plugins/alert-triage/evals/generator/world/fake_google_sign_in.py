@@ -95,10 +95,10 @@ class GoogleSignIn:
             held = self._tokens.get(token)
             return held if held is not None and self._clock() < held.expiry else None
 
-    def allows(self, token: str, scope: str) -> bool:
-        """Whether a live token carries `scope`; the other Google fakes check their calls with this."""
+    def allows(self, token: str, scope: str, account: str | None = None) -> bool:
+        """Whether a live token carries `scope` and, when `account` is named, was issued to it."""
         held = self.holder(token)
-        return held is not None and scope in held.scopes
+        return held is not None and scope in held.scopes and account in (None, held.account)
 
     def state(self) -> dict[str, Any]:
         """What a verifier reads: every token issued, by holder and scopes and whether it is live, never a token."""
