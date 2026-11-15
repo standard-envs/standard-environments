@@ -17,7 +17,7 @@
   at: "2026-11-15T03:20:50Z"
   kind: reread
   status: pass
-  method: "Re-read the 'Stored run group rows' ask paragraph against fcc1fa9bc54b's upgrade (triggers, then the backfill through ASK_TABLES' groups SQL), run_group_summaries.drain_asks, ask_for_stale_rows, SHAPE and SPACING_SECONDS, trial_policy._run_tree_kept and the worker's _commit_terminal_proof; the 256 of 412 figure is a read-only count on the local production copy ge_test_calc_once_copy. The rest of the note was not re-read."
+  method: "Re-read the 'Stored run group rows' ask paragraph against fcc1fa9bc54b's upgrade (the job_provider_phases triggers, then the backfill through ASK_TABLES' groups SQL, then the job_submissions trigger swap last), run_group_summaries.drain_asks, ask_for_stale_rows, SHAPE and SPACING_SECONDS, trial_policy._run_tree_kept and the worker's _commit_terminal_proof; the 256 of 412 figure is a read-only count on the local production copy ge_test_calc_once_copy. The rest of the note was not re-read."
   details: "The ship ask revision's upgrade asks once for every group a grader row with an output_digest already feeds; output_dir and retained_output_ref need no such ask, with the reasons."
 - note: "okf/architectures/live-events.md"
   by: "claude/fix/summary-ask-provider-phases"
