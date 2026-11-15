@@ -169,7 +169,8 @@ class TaskShareAuthorizationListener:
         return True
 
     async def close(self) -> None:
-        """Stop the supervisor, leave every channel and close the connection."""
+        """Stop the supervisor and leave every channel; a channel that refuses is only
+        logged, so the connection still closes."""
         self.closed = True
         for disconnected in self._on_disconnect:
             disconnected()
@@ -186,6 +187,18 @@ class TaskShareAuthorizationListener:
             if connection is None or connection.is_closed():
                 return
             connection.remove_termination_listener(self._connection_terminated)
-            for channel, callback in self._channels.items():
-                await connection.remove_listener(channel, callback)
-            await connection.close()
+            try:
+                for channel, callback in self._channels.items():
+                    try:
+                        await connection.remove_listener(channel, callback)
+                    except Exception:
+                        logger.warning(
+                            "PostgreSQL listener could not leave channel %s",
+                            channel,
+                        )
+                await connection.close()
+            except asyncio.CancelledError:
+                connection.terminate()
+                raise
+            except Exception:
+                connection.terminate()

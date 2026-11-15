@@ -1,0 +1,33 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/bot-gcp-0.of1i75p7izns"
+  at: "2026-11-15T09:11:50Z"
+  kind: reread
+  status: pass
+  method: "Read the worker-cancellation section and the edited sentences against services/api/src/ge_api/services/task_share_invalidation.py close(), ge_worker/main.py run()/main(), and the new test; the other sentences were not re-read."
+  details: "close() logs a refused channel UNLISTEN as WARNING and still closes the connection; main-vm.md and worker-loop.md gain a note that a worker crashed line right after a release is this path."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/bot-gcp-0.of1i75p7izns"
+  at: "2026-11-15T09:11:50Z"
+  kind: reread
+  status: pass
+  method: "Read the worker-cancellation section and the edited sentences against services/api/src/ge_api/services/task_share_invalidation.py close(), ge_worker/main.py run()/main(), and the new test; the other sentences were not re-read."
+  details: "close() logs a refused channel UNLISTEN as WARNING and still closes the connection; main-vm.md and worker-loop.md gain a note that a worker crashed line right after a release is this path."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/bot-gcp-0.of1i75p7izns"
+  at: "2026-11-15T09:11:50Z"
+  kind: reread
+  status: pass
+  method: "Read the worker-cancellation section and the edited sentences against services/api/src/ge_api/services/task_share_invalidation.py close(), ge_worker/main.py run()/main(), and the new test; the other sentences were not re-read."
+  details: "close() logs a refused channel UNLISTEN as WARNING and still closes the connection; main-vm.md and worker-loop.md gain a note that a worker crashed line right after a release is this path."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/bot-gcp-0.of1i75p7izns"
+  at: "2026-11-15T09:11:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because it depends on task_share_invalidation.py; searched its listener mentions for close or UNLISTEN behaviour and found none that changed; the note was not re-read in full."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/bot-gcp-0.of1i75p7izns"
+  at: "2026-11-15T09:12:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because live-events.md, which it depends on, gained one sentence on listener close; searched in-app-docs.md for listener or close text and found none, and did not re-read the note in full."

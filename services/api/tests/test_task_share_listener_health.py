@@ -117,3 +117,69 @@ async def test_a_healthy_listener_connection_is_left_open(link):
         assert link.connections == 1
     finally:
         await listener.close()
+
+
+class _RefusingConnection:
+    """A connection that refuses UNLISTEN, as the Cloud SQL connector refuses cancel."""
+
+    def __init__(self) -> None:
+        """Start open, with no channel left and nothing closed or terminated."""
+        self.closed = False
+        self.terminated = False
+        self.unlisten_attempts: list[str] = []
+
+    def is_closed(self) -> bool:
+        """Whether the connection was closed or terminated."""
+        return self.closed or self.terminated
+
+    async def add_listener(self, channel, callback) -> None:
+        """Subscribe one channel."""
+
+    def add_termination_listener(self, callback) -> None:
+        """Accept the supervisor's termination callback."""
+
+    def remove_termination_listener(self, callback) -> None:
+        """Accept the supervisor's termination callback removal."""
+
+    async def remove_listener(self, channel, callback) -> None:
+        """Refuse every UNLISTEN with the error the connector raises."""
+        self.unlisten_attempts.append(channel)
+        raise ConnectionError("unexpected connection_lost() call")
+
+    async def close(self) -> None:
+        """Close the connection."""
+        self.closed = True
+
+    def terminate(self) -> None:
+        """Drop the connection without a close handshake."""
+        self.terminated = True
+
+
+async def test_a_refused_unlisten_does_not_escape_close(monkeypatch):
+    """A channel that refuses to be left is logged and the connection still ends, so
+    close() returns and the listener is closed."""
+    connection = _RefusingConnection()
+
+    async def connect(*_args, **_kwargs):
+        """Hand back the refusing connection."""
+        return connection
+
+    monkeypatch.setattr(invalidation, "connect_one", connect)
+    listener = invalidation.TaskShareAuthorizationListener(
+        "postgresql://unused",
+        channels={
+            "ge_live_changes": lambda *_args: None,
+            "ge_task_share_invalidation": lambda *_args: None,
+        },
+    )
+    await listener.start()
+    assert listener.connected
+
+    await listener.close()
+
+    assert listener.closed
+    assert connection.closed or connection.terminated
+    assert connection.unlisten_attempts == [
+        "ge_live_changes",
+        "ge_task_share_invalidation",
+    ]
