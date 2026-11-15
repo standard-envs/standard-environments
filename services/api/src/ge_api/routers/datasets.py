@@ -181,7 +181,8 @@ async def dataset_facets(
     session: DbSession,
     filters: Filters,
 ) -> DatasetFacets:
-    """Count current benchmarks per domain and capability from their stored pairs."""
+    """Count the current benchmarks the viewer may read per domain and capability, under
+    the same filters as the list."""
     return await benchmark_facets(principal, session, filters)
 
 

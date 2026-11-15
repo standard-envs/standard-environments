@@ -42578,7 +42578,7 @@
     },
     "/datasets/facets": {
       "get": {
-        "description": "Count current benchmarks per domain and capability from their stored pairs.",
+        "description": "Count the current benchmarks the viewer may read per domain and capability, under\nthe same filters as the list.",
         "operationId": "datasetFacets",
         "parameters": [
           {
