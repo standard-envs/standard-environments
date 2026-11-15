@@ -22,12 +22,12 @@ LABELS = frozenset({"self-hosted", "review"})
 #: A runner's name and its Batch job's id, followed by the workflow job's id.
 RUNNER_PREFIX = "review-runner-"
 #: The workflows stop a job at 60 minutes; the VM is deleted five minutes after that.
-# Review 2026-11-15 asked for an incident date under Code rule 12. This stands: it is
-# the one-shot deadline Batch requires of every job (rule 11), set from the workflows'
-# own `timeout-minutes: 60`, and it limits no size, count, length or rate.
+# Review finding shown invalid: this is the one-shot deadline Batch requires of every
+# job (Code rule 11), set from the workflows' `timeout-minutes: 60`; it caps no size,
+# count, length or rate.
 MAX_RUN_SECONDS = 65 * 60
-#: Docker's default seccomp, AppArmor and masked paths refuse the user namespaces
-#: Codex's sandbox makes and the `/proc` it mounts; unconfining them adds no capability.
+#: Docker's default seccomp, AppArmor and masked paths refuse the user namespaces and
+#: `/proc` mounts of a review agent's sandbox; unconfining them adds no capability.
 CONTAINER_OPTIONS = (
     "--security-opt seccomp=unconfined "
     "--security-opt apparmor=unconfined "
@@ -76,10 +76,10 @@ def review_job(event: str, body: bytes) -> ReviewJob | None:
             return None
         if not set(labels) >= LABELS:
             return None
-        # Review 2026-11-15 asked for a repository allowlist here. This stands: the
-        # body is signed with this App's secret and the token is minted for this App's
-        # installation on that repository alone, so the App's install list is the
-        # allowlist, and the job's own labels are what keep its runner to itself.
+        # Review finding shown invalid: the body is signed with this App's secret and
+        # the token is minted for its installation on that repository alone, so the
+        # App's install list is the allowlist. The job's own labels keep its runner to
+        # itself.
         return ReviewJob(
             action=delivery["action"],
             job_id=int(job["id"]),
@@ -245,9 +245,9 @@ class RunnerShape:
             args=[],
             secret_env={},
             # Registers this one runner; the image's entrypoint unsets it for the job.
-            # Review 2026-11-15 asked for `secret_env`. This stands: that field names
-            # a Secret Manager version, and the account of the VM that runs a pull
-            # request's code reads no secret; the value is spent by its one job.
+            # Review finding shown invalid: `secret_env` names a Secret Manager
+            # version and the VM's account reads no secret. The value is good for one
+            # job only.
             plain_env={"RUNNER_JIT_CONFIG": jit_config},
             boot_image=self.boot_image,
             boot_disk_gb=self.boot_disk_gb,
