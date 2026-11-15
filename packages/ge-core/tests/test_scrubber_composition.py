@@ -246,7 +246,8 @@ def test_text_builds_no_form_encoded_deeper_than_its_backslashes(
     assert Scrubber([credential])(text) == text
     assert scrub(text, [credential]) == text
     assert Scrubber([credential]).straddle(text, len(text)) is None
-    assert depths == [depth + 1, depth, depth + 1]
+    assert Scrubber([credential]).cut_head(text) == 0
+    assert depths == [depth + 1, depth, depth + 1, depth + 1]
 
 
 #: Keys whose every character is escaped by some JSON encoding.

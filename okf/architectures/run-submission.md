@@ -2968,8 +2968,8 @@ limit included (`Scrubber.straddle`); a preview whose first byte falls inside on
 key's end (`Scrubber.cut_head`); and a key that is a whole JSON string is masked inside its
 quotes, at every encoding depth, so the document still parses. A window is searched for a
 key's forms only as deep as its longest run of backslashes allows (a form JSON-encoded d
-times holds a run of 2^(d-1) or more; `_holdable_depth`), and one deeper at a cut, where
-only a form's first backslashes may be in the window. A key with a non-ASCII
+times holds a run of 2^(d-1) or more; `_holdable_depth`) plus one, since a cut or a
+preview's first byte can leave only part of a form's backslash run in the window. A key with a non-ASCII
 character is also matched as JSON spells it in ASCII (`\uXXXX`, hex in either case) and as
 its UTF-8 bytes read in a binary file. A buffer that is all the start of one registered key
 waits for the key's end instead of being cut at the 16 MiB limit. A saved key that is itself a

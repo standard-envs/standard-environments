@@ -777,14 +777,14 @@ class Scrubber:
     moves to whichever one was missed.
     """
 
-    __slots__ = ("_composites", "_form_limits", "_forms", "_json_texts", "_secrets")
+    __slots__ = ("_composites", "_form_bounds", "_forms", "_json_texts", "_secrets")
 
     def __init__(self, secrets: Iterable[str] = ()) -> None:
         self._secrets: list[str] = []
         self._composites: list[tuple[str, str]] = []
         self._json_texts: set[str] = set()
         self._forms: dict[str, tuple[str, ...]] = {}
-        self._form_limits: dict[str, tuple[int, int]] = {}
+        self._form_bounds: dict[str, tuple[int, int]] = {}
         for secret in secrets:
             self.register(secret)
 
@@ -799,7 +799,7 @@ class Scrubber:
         if secret not in self._secrets:
             self._secrets.append(secret)
             self._forms.pop(secret, None)
-            self._form_limits.pop(secret, None)
+            self._form_bounds.pop(secret, None)
             if _json_container_text(secret):
                 self._json_texts.add(secret)
             try:
@@ -820,19 +820,22 @@ class Scrubber:
     def _known_forms(self, secret: str, limit: int, depth: int) -> tuple[str, ...]:
         """*secret*'s encoded forms, at least those up to *limit* long and encoded
         *depth* times, built once for the longest and deepest text seen and kept."""
-        built_limit, built_depth = self._form_limits.get(secret, (-1, -1))
+        built_limit, built_depth = self._form_bounds.get(secret, (-1, -1))
         if built_limit < limit or built_depth < depth:
             limit, depth = max(limit, built_limit), max(depth, built_depth)
             self._forms[secret] = _encoded_secret_forms(
                 secret, max_length=limit, max_depth=depth
             )
-            self._form_limits[secret] = (limit, depth)
+            self._form_bounds[secret] = (limit, depth)
         return self._forms[secret]
 
     def __call__(self, text: str) -> str:
         masked = text
         exact_forms: list[tuple[str, str, bool]] = []
-        # One deeper than a whole form needs: `straddle` on this window shares the set.
+        # Review (pre-push), shown invalid: the probe runs with no secret saved and
+        # again in `straddle`, as it takes 0.5 to 12 ms on a 16 MiB window that takes
+        # 800 ms to scrub. One deeper than a whole form needs, so `straddle` and
+        # `cut_head` on this window share the set.
         depth = _holdable_depth(text) + 1
         for secret in self._secrets:
             marker = f"[redacted:{shape_label(secret)}]"
@@ -871,14 +874,14 @@ class Scrubber:
         was cut off before it; 0 when it opens on none. A tail window drops that end."""
         backwards = text[::-1]
         starts = []
+        # One encoding deeper than a form whole in the window, as in `straddle`: the
+        # window can open inside a form's backslash run, or on the letter after it.
+        depth = _holdable_depth(text) + 1
         for secret in self._secrets:
-            # Review (PR 1899), shown invalid: `straddle`'s bound is not used here, as a
-            # window opening on a deep form's end holds none of its backslashes. A form
-            # longer than the 4 MiB preview is not built: that is a 4 KiB key file
-            # JSON-encoded 18 times over.
+            # Review (PR 1899), shown invalid: a form longer than the 4 MiB preview is
+            # not built, as that is a 4 KiB key file JSON-encoded 18 times over.
             limit = max(len(text), len(secret))
-            # A form's length is at least 2^(d-1), so this depth leaves none out.
-            for form in self._known_forms(secret, limit, limit.bit_length()):
+            for form in self._known_forms(secret, limit, depth):
                 start = _split_start(backwards, len(text), form[::-1])
                 if start is not None:
                     starts.append(start)
