@@ -627,6 +627,14 @@ test("See more's module reads the row shape and cost text from a leaf module, ne
   assert.doesNotMatch(source, /from "\.\/render\.ts"/);
 });
 
+test("the whole-token count is formatted once, in the leaf module, for the leaderboard cell and See more alike", /** Fails if the page renderer or See more formats whole tokens on its own again, so the two can drift. */ async () => {
+  assert.equal((await import("../src/lib/public-benchmark/leaderboard.ts")).wholeTokens(1234.6), "1,235");
+  for (const file of ["render.ts", "analysis-more.ts"]) {
+    const source = readFileSync(new URL(`../src/lib/public-benchmark/${file}`, import.meta.url), "utf8");
+    assert.doesNotMatch(source, /toLocaleString/, `${file} uses the shared formatter`);
+  }
+});
+
 test("a cost under a hundredth of a cent keeps two figures, so a nonzero cost never reads as $0.0000", /** Fails if a tiny per-round cost rounds to zero in the hover card or table. */ () => {
   assert.equal(costText(0.0000123), "$0.000012");
   assert.deepEqual([12.345, 0.0042, 0].map(costText), ["$12.35", "$0.0042", "$0.0000"], "larger costs print as before");
@@ -900,7 +908,23 @@ test("a connector that would touch another one, end to end along one line, count
   assert.ok(second.x + 10 <= 488, `the second name goes left of its dot, not right (${second.x})`);
 });
 
-test("each name's connector line misses every other dot, every name and every other line", /** Fails if the placer's line checks regress, so a connector crosses a dot, a name or another connector. */ async () => {
+test("a connector that would run along the edge of another dot or another name counts as crossing it, so the name moves", /** Fails if a line only touching a box passes the placer's line check. */ async () => {
+  const { root, charts } = await opened();
+  const chart = scatter(root, charts);
+  const [series] = chart.last.series;
+  // A dot with no other dot within 40px to its left or right, so only its own top edge lies under the connector below.
+  const centres = series.data.map(/** *point*'s dot centre. */ point => chart.convertToPixel({ seriesIndex: 0 }, point.value));
+  const [cx, cy] = centres.find(/** Whether *c* has room on both sides. */ ([x, y]) => centres.every(/** Whether *o* is clear. */ ([ox, oy]) => (ox === x && oy === y) || Math.abs(ox - x) > 40 || Math.abs(oy - y) > 20));
+  // A dot 30px left of the found one's top edge; right of it, its connector runs along that edge to x cx + 12.
+  const near = series.labelLayout({ dataIndex: 0, rect: { x: cx - 36, y: cy - 12, width: 12, height: 12 }, labelRect: { x: cx + 12, y: cy - 20, width: 10, height: 28 } });
+  assert.notDeepEqual([near.x, near.y], [cx + 12, cy - 6], "the connector touching the other dot's top edge is refused");
+  // A name at x 518 to 568, y 286 to 314; a dot left of it whose connector would run along that name's top edge.
+  series.labelLayout({ dataIndex: 0, rect: { x: 500, y: 294, width: 12, height: 12 }, labelRect: { x: 518, y: 286, width: 50, height: 28 } });
+  const touching = series.labelLayout({ dataIndex: 1, rect: { x: 474, y: 280, width: 12, height: 12 }, labelRect: { x: 575, y: 272, width: 10, height: 28 } });
+  assert.notDeepEqual([touching.x, touching.y], [575, 286], "the connector touching the other name's top edge is refused");
+});
+
+test("each name's connector line misses every other dot, every name and every other line",/** Fails if the placer's line checks regress, so a connector crosses a dot, a name or another connector. */ async () => {
   const { root, charts } = await opened();
   const chart = scatter(root, charts);
   const [series] = chart.last.series;
@@ -915,13 +939,13 @@ test("each name's connector line misses every other dot, every name and every ot
     const end = [name.x > cx ? name.x : name.x + name.width, Math.min(Math.max(cy, name.y), name.y + name.height)];
     return { name, line: [[cx, cy], end] };
   });
-  /** The points every px along *line*, ends left out. */
+  /** The points every px along *line*, both ends included. */
   const along = ([[x1, y1], [x2, y2]]) => {
-    const steps = Math.max(2, Math.ceil(Math.hypot(x2 - x1, y2 - y1)));
-    return Array.from({ length: steps - 1 }, /** Point *n*. */ (_, n) => [x1 + ((x2 - x1) * (n + 1)) / steps, y1 + ((y2 - y1) * (n + 1)) / steps]);
+    const steps = Math.max(1, Math.ceil(Math.hypot(x2 - x1, y2 - y1)));
+    return Array.from({ length: steps + 1 }, /** Point *n*. */ (_, n) => [x1 + ((x2 - x1) * n) / steps, y1 + ((y2 - y1) * n) / steps]);
   };
-  /** Whether point *p* lies strictly inside *box*. */
-  const inside = ([x, y], box) => x > box.x && x < box.x + box.width && y > box.y && y < box.y + box.height;
+  /** Whether point *p* lies inside *box* or on its edge, since a connector touching a dot or name counts as crossing it. */
+  const inside = ([x, y], box) => x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height;
   /** Which side of line *l* point *p* is on. */
   const side = ([[x1, y1], [x2, y2]], [x, y]) => Math.sign((x2 - x1) * (y - y1) - (y2 - y1) * (x - x1));
   for (const [index, { line }] of placed.entries()) {

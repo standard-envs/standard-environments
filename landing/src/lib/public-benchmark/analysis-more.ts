@@ -8,7 +8,7 @@ import {
   stillMotion, tipFrame, tokens, type BarRow, type ChartModule, type MoreView, type PublicAnalysis, type Tokens,
 } from "./analysis.ts";
 import { button, el, redraw } from "./dom.ts";
-import { costText, type LeaderboardRow } from "./leaderboard.ts";
+import { costText, wholeTokens, type LeaderboardRow } from "./leaderboard.ts";
 
 // The tile's chart chunk registers bars and pies only; the scatter joins the same ECharts core here, so it loads with See more.
 use([ScatterChart]);
@@ -39,9 +39,7 @@ const MEASURES = [
   {
     field: "tokens_per_round", button: "Total tokens", words: "Total tokens per round",
     labels: /** *value* in three, two and one figures. */ (value: number) => FIGURES.map(/** *value* in *each*'s figures. */ each => each.count.format(value)),
-    // Review note: the leaderboard's cell prints this field rounded to whole tokens (render.ts `usageCells`, `exactTokens`),
-    // and the unit is a whole token, so a fractional figure here would disagree with the table above for the same row.
-    exact: /** *value* as a whole number of tokens. */ (value: number) => `${Math.round(value).toLocaleString("en-US")} tokens`,
+    exact: /** *value* as the leaderboard's exact token count. */ (value: number) => `${wholeTokens(value)} tokens`,
   },
 ] as const;
 type Measure = (typeof MEASURES)[number];

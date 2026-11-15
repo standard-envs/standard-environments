@@ -1,4 +1,4 @@
-// The leaderboard part's row and how a cost prints, read by the page renderer and by See more's lazy charts alike.
+// The leaderboard part's row and how a cost and an exact token count print, read by the page renderer and by See more's lazy charts alike.
 /** Two figures for a cost under a hundredth of a cent, which four places would print as $0.0000. */
 const tinyCost = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 2 });
 
@@ -8,6 +8,9 @@ export function costText(cost: number): string {
   if (cost > 0 && cost < 0.0001) return `$${tinyCost.format(cost)}`;
   return `$${cost.toFixed(4)}`;
 }
+
+/** A token count as the leaderboard's exact figure prints it: rounded to a whole token, with thousands separators. */
+export const wholeTokens = (tokens: number): string => Math.round(tokens).toLocaleString("en-US");
 
 export interface LeaderboardRow {
   rank: number | null; model: string; harness: string; reasoning: string; mean_score: number | null;

@@ -4,7 +4,7 @@
 import { fitFrame, markEdges, watchFrame } from "../data-table.ts";
 import { loadECharts, loadMoreCharts, mountAnalysis, type ChartLoader, type MoreLoader, type PublicAnalysis } from "./analysis.ts";
 import { button, el, redraw } from "./dom.ts";
-import { costText, type LeaderboardRow } from "./leaderboard.ts";
+import { costText, wholeTokens, type LeaderboardRow } from "./leaderboard.ts";
 
 const DASH = "—";
 const NOT_RECORDED = "Not recorded";
@@ -98,7 +98,7 @@ export function usageCells(row: LeaderboardRow): { tokens: string; exactTokens: 
   if (!row.rounds && !summedUsage(row)) return { tokens: DASH, exactTokens: null, duration: DASH, cost: DASH };
   return {
     tokens: tokens === null ? NOT_RECORDED : tokensText(tokens),
-    exactTokens: tokens === null ? null : Math.round(tokens).toLocaleString("en-US"),
+    exactTokens: tokens === null ? null : wholeTokens(tokens),
     duration: seconds === null ? NOT_RECORDED : formatDuration(seconds * 1000),
     cost: cost === null ? NOT_RECORDED : costText(cost),
   };
