@@ -121,12 +121,30 @@ describe("TaskSetTable", () => {
     expect(screen.queryByRole("button", { name: /Update to/ })).toBeNull();
   });
 
-  it("keeps the chip but no Update button, which pages offer from a row's menu or the task page", () => {
+  it("offers Update beside the chip, outside the row link, only where the server allows it", () => {
+    render(
+      <TaskSetTable
+        rows={[
+          { task: { ...task(1), forkOrigin: { version: 1, latestVersion: 3, canUpdate: true } } },
+          { task: { ...task(2), forkOrigin: { version: 1, latestVersion: 3, canUpdate: false } } },
+        ]}
+        columns={[]}
+        actions={() => null}
+      />,
+    );
+    const [, ownRow, sharedRow] = screen.getAllByRole("row");
+    const update = within(ownRow).getByRole("button", { name: "Update to v3" });
+    expect(update.closest("a")).toBeNull();
+    expect(within(sharedRow).queryByRole("button", { name: /Update to/ })).toBeNull();
+  });
+
+  it("leaves Update to the row's menu where the page draws one, keeping the chip", () => {
     render(
       <TaskSetTable
         rows={[{ task: { ...task(1), forkOrigin: { version: 1, latestVersion: 3, canUpdate: true } } }]}
         columns={[]}
         actions={() => null}
+        updateInRowMenu
       />,
     );
     const [, ownRow] = screen.getAllByRole("row");

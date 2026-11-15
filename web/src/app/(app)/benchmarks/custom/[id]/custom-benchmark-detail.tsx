@@ -942,6 +942,7 @@ function MemberTable({
               : undefined
           }
           rowProps={editable ? (row, part, expanded) => drag.rowProps(row.task.id, part, expanded) : undefined}
+          updateInRowMenu={editable}
           leadingColumns={[
             {
               heading: "#",

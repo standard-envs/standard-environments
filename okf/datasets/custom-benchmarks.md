@@ -1015,9 +1015,10 @@ refusals: the target moved past `to_version` since the preview; a version of the
 the merged digest, since `tasks.digest` is unique (so the chip stays when the fork already made every
 change the origin made, or when the origin returns to bytes an earlier fork version holds); the fork
 is superseded; the fork is current or not a fork. `test_fork_update.py` covers each rule. The Update
-button (`components/fork-update.tsx`) sits beside the chip in the task page header; a custom
-benchmark's Tasks tab opens the same dialog from a behind row's menu (third slice, below), and
-`TaskSetTable` rows show only the chip. It fetches the preview when its dialog opens, fetches it
+button (`components/fork-update.tsx`) sits beside the chip in the task page header and in every
+`TaskSetTable` row that has no "…" menu; where a row has one (a custom benchmark's Tasks tab while
+editable, `updateInRowMenu`), the menu's item opens the same dialog instead (third slice, below), so
+a row never shows both. It fetches the preview when its dialog opens, fetches it
 again after a refused save (keeping only kept conflicts the new preview still offers, and refreshing
 the page's chip), and opens the new version's task page after the save. The dialog renders on
 `document.body`: inside the task page header, whose backdrop blur contains fixed children, its

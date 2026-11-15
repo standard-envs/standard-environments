@@ -78,6 +78,17 @@ it("asks nothing of a published benchmark only an admin may change", async () =>
   expect(behind).not.toHaveBeenCalled();
 });
 
+it("keeps the inline Update on rows that have no menu", async () => {
+  serve([behindMember(1)]);
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockResolvedValue(
+    customBenchmark({ taskCount: 1, visibility: "public", locked: true }),
+  );
+  renderDetail();
+
+  expect(await screen.findByRole("button", { name: "Update to v2" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Actions for task-1-fork" })).toBeNull();
+});
+
 it("offers Update to latest version on behind rows only and stays on the benchmark after it", async () => {
   serve([behindMember(1), member(2)]);
   vi.spyOn(customBenchmarksApi, "fetchBehindForks").mockResolvedValue([behindFork(1)]);
@@ -90,6 +101,8 @@ it("offers Update to latest version on behind rows only and stays on the benchma
 
   await user.click(await screen.findByRole("button", { name: "Actions for task-2-fork" }));
   expect(screen.queryByRole("menuitem", { name: "Update to latest version" })).toBeNull();
+  // One control per row: the menu item, with no inline Update beside the chip.
+  expect(screen.queryByRole("button", { name: "Update to v2" })).toBeNull();
   await user.keyboard("{Escape}");
   await user.click(screen.getByRole("button", { name: "Actions for task-1-fork" }));
   await user.click(screen.getByRole("menuitem", { name: "Update to latest version" }));

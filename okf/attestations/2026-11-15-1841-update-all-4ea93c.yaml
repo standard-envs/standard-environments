@@ -73,3 +73,17 @@
   status: pass
   method: "Re-read the third-slice (Update all) paragraph against web components/fork-update.tsx (refreshAfterUpdate, UpdateAllDialog.updateAll) and custom-benchmark-detail.tsx (header Update all item, MemberTable row item and its dirty order); the rest of the note was not re-read."
   details: "Review fixes: refreshAfterUpdate also rereads each saved or refused member's task page and is shared by both dialogs; the row item needs the caller's own benchmark; both items are disabled while an unsaved order is held, as Archive is."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/1841-update-all"
+  at: "2026-11-15T20:19:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the TaskSetTable row passage and the task page header sentence in ui-lab-consoles.md, and the Update button sentence in custom-benchmarks.md, against task-set-table.tsx (updateInRowMenu, the inline ForkUpdateButton), custom-benchmark-detail.tsx (updateInRowMenu={editable}, the row menu item's conditions) and their tests. Did not re-read the notes' other sections."
+  details: "One Update control per row: the row menu item where a TaskSetTable row has a menu (custom benchmark Tasks tab while editable), the inline Update to vM button where it has none."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1841-update-all"
+  at: "2026-11-15T20:19:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the TaskSetTable row passage and the task page header sentence in ui-lab-consoles.md, and the Update button sentence in custom-benchmarks.md, against task-set-table.tsx (updateInRowMenu, the inline ForkUpdateButton), custom-benchmark-detail.tsx (updateInRowMenu={editable}, the row menu item's conditions) and their tests. Did not re-read the notes' other sections."
+  details: "One Update control per row: the row menu item where a TaskSetTable row has a menu (custom benchmark Tasks tab while editable), the inline Update to vM button where it has none."
