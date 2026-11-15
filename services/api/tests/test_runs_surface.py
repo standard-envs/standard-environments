@@ -2058,11 +2058,8 @@ async def test_an_orphan_run_that_succeeded_is_still_own_only(
 
 
 def test_the_owner_only_field_list_is_stated_once() -> None:
-    """`RunOwnerPart` is the one list of fields a non-owner reads in another form.
-
-    And it is deliberately short: the ruling is that a visible row is fully
-    public, so anything added there is a decision to publish less.
-    """
+    """`RunOwnerPart` is the one list of fields a non-owner reads in another form; a
+    visible row is fully public, so adding a field there decides to publish less."""
     from ge_api.services import runs
 
     assert not hasattr(runs, "REDACTED_FIELDS")
