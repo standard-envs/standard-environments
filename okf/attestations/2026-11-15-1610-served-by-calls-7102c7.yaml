@@ -89,3 +89,17 @@
   status: pass
   method: "Review round 1: read the changed last sentence of the job_serving_providers paragraph against archipelago_singleshot.py and test_litellm_openrouter_provider.py. The rest of the note was not re-read."
   details: "Review round 1: a streamed run (Archipelago Singleshot) gets no calls-only rows."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/1610-served-by-calls"
+  at: "2026-11-15T00:49:24Z"
+  kind: reread
+  status: pass
+  method: "Read the Archipelago Singleshot sentences against litellm 1.100.4's OpenRouterChatCompletionStreamingHandler.chunk_parser (builds ModelResponseStream without provider) and test_litellm_openrouter_provider.py, which now holds only the non-streamed counting test and passes. The rest of the note was not re-read."
+  details: "Review round 1, main's follow-up: the streaming exception cites #1894; the test checks only the non-streamed path."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/1610-served-by-calls"
+  at: "2026-11-15T00:49:25Z"
+  kind: reread
+  status: pass
+  method: "Read the archipelago_singleshot sentence against archipelago_singleshot.py and LiteLLM's chunk_parser. The rest of the note was not re-read."
+  details: "Review round 1, main's follow-up: the archipelago_singleshot exception cites #1894."
