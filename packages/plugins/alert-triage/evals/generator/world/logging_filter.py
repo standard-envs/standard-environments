@@ -12,7 +12,8 @@ from typing import Any
 Entry = dict[str, Any]
 Test = Callable[[Entry], bool]
 
-SPACE = re.compile(r"\s*")
+#: White space and comments, which run from two dashes to the end of their line.
+SPACE = re.compile(r"(?:\s+|--[^\n]*)*")
 STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
 #: A field path: names joined by dots, where a name with dots of its own is quoted.
 PATH = re.compile(r'[A-Za-z_]\w*(?:\.(?:[A-Za-z_][\w-]*|"(?:[^"\\]|\\.)*"))*')
@@ -96,7 +97,7 @@ def _compare(path: list[str], operator: str, value: str, bare: bool = False) -> 
     """One comparison of a field with one value; a field the entry lacks matches nothing, `!=` and `!~` included.
     `bare` says the value stood outside quotes, where `*` asks for presence and `NULL_VALUE` for a null."""
     exists, null = bare and operator == ":" and value == "*", bare and value == "NULL_VALUE"
-    if path in TIMES and operator != ":" and DAY.fullmatch(value):
+    if path in TIMES and operator in ("=", "!=", "<", "<=", ">", ">=") and DAY.fullmatch(value):
         value += "T00:00:00Z"  # Logging reads a day alone as its midnight in UTC
     with warnings.catch_warnings():
         # Logging's expressions are RE2, where `[[]` is plain; Python reads it the same and only warns.
@@ -146,9 +147,9 @@ def _compare(path: list[str], operator: str, value: str, bare: bool = False) -> 
 def _converts(path: list[str], held: Any, value: str) -> bool:
     """Whether a value can be read as what the field holds, where that is a time, a severity or a boolean.
     Logging fails the comparison, whatever its operator, when the value does not convert."""
-    if path in TIMES:  # Logging's page shows no time without a zone, so one is read as no time
+    if path in TIMES:  # Logging's page shows no time without a zone or with a space, so one is read as no time
         moment = instant(value)
-        return moment is not None and moment[0].tzinfo is not None
+        return moment is not None and moment[0].tzinfo is not None and " " not in value
     if path == ["severity"]:
         return value.upper() in SEVERITIES
     return not isinstance(held, bool) or _folded(value) in ("true", "false")
@@ -296,7 +297,9 @@ class _Reader:
         return lambda entry: gather(test(entry) for test in tests)
 
     def comparison(self, path: list[str], operator: str, value: str) -> Test:
-        """A comparison of the value just read, refused when its regular expression does not compile."""
+        """A comparison of the value just read, refused when its regular expression is unquoted or does not compile."""
+        if operator in ("=~", "!~") and not self.quoted:  # Logging wants the pattern in double quotes
+            raise Unparseable(f"Unparseable filter: syntax error at line 1, token '{value}'")
         try:
             return _compare(path, operator, value, bare=not self.quoted)
         except (re.error, OverflowError):  # a repetition count too large to compile
