@@ -9,6 +9,7 @@ import { mountPage } from "../src/lib/public-benchmark/render.ts";
 
 /** Every resize watch made, so a test can report a resize to all of them. */
 const watches = [];
+/** A stand-in for the browser's ResizeObserver that only records each watch's callback. */
 globalThis.ResizeObserver = class {
   /** Keep *callback* for `resizeAll`. */
   constructor(callback) { watches.push(callback); }
@@ -359,6 +360,27 @@ test("a first name ECharts has not measured still starts a new layout and sends 
   assert.equal(tile(root, "Score against cost").querySelector(".pointLegend").hidden, false, "the list names every group");
 });
 
+test("with no group holding both a mean score and a cost, Score against cost hides, and shows again once one does", /** Fails if an empty scatter draws a blank chart. */ async () => {
+  const { root, view } = await opened(listing(/** No group has a mean score. */ () => ({ mean_score: null })));
+  assert.equal(tile(root, "Score against cost").hidden, true, "nothing to plot, no tile");
+  assert.equal(tile(root, "Per round").hidden, false, "the bars still show");
+  view.setParts(listing(), true);
+  await settle();
+  assert.equal(tile(root, "Score against cost").hidden, false);
+});
+
+test("a name never covers a connector placed before it", /** Fails if a candidate name is checked against earlier names and dots but not earlier lines. */ async () => {
+  const { root, charts } = await opened();
+  const [series] = scatter(root, charts).last.series;
+  // Clear of every dot: the first name sits right of its dot, its connector along y = 50 from x 300 to 318.
+  const first = series.labelLayout({ dataIndex: 0, rect: { x: 294, y: 44, width: 12, height: 12 }, labelRect: { x: 318, y: 36, width: 50, height: 28 } });
+  assert.equal(first.x, 318);
+  // Right of its dot, the second name would sit at x 307 to 317, y 40 to 60, over that connector.
+  const second = series.labelLayout({ dataIndex: 1, rect: { x: 305, y: 74, width: 12, height: 12 }, labelRect: { x: 307, y: 40, width: 10, height: 20 } });
+  const box = { x: second.x, y: second.y - 10, width: 10, height: 20 };
+  assert.ok(box.x + box.width <= 300 || box.x >= 318 || box.y + box.height < 50 || box.y > 50, `the second name keeps off the first connector (${box.x}, ${box.y})`);
+});
+
 test("a mean score outside 0 to 1 gives Score against cost a score axis that fits every point", /** Fails if the 0-to-1 bounds clip an out-of-range score. */ async () => {
   const { root, charts } = await opened(listing(/** The first group scoring 1.2. */ index => (index === 0 ? { mean_score: 1.2 } : {})));
   const { yAxis } = scatter(root, charts).last;
@@ -611,9 +633,9 @@ test("See more that cannot draw shows both tables in place of its charts, the sw
     assert.equal(perRoundTile.querySelector(".barFrame").hidden, true);
     assert.equal(tile(drawn.root, "Score against cost").querySelector("table").closest(".srOnly"), null);
     assert.equal(tile(drawn.root, "Score against cost").querySelector(".scatterChart").hidden, true);
-    assert.doesNotThrow(() => measure(drawn.root, "Total tokens").click());
+    assert.doesNotThrow(/** Switch to total tokens. */ () => measure(drawn.root, "Total tokens").click());
     assert.ok(perRoundTile.querySelector("table[aria-label='Total tokens per round by model']"), "the switch still moves the table");
-    assert.doesNotThrow(() => resizeAll(mine), "See more's own resize watch reports instead of throwing");
+    assert.doesNotThrow(/** Report a resize to this page's watches. */ () => resizeAll(mine), "See more's own resize watch reports instead of throwing");
   } finally {
     console.error = error;
   }
@@ -751,4 +773,32 @@ test("each name's connector line misses every other dot, every name and every ot
       assert.ok(!crossing, `line ${index} misses line ${placed.findIndex(/** The other line. */ entry => entry.line === next)}`);
     }
   }
+});
+
+test("drawn through the real chart module, Score against cost prints every group's name with a connector to its dot", /** Fails if ECharts drops the scatter, its names or their label lines. */ async () => {
+  const { use } = await import("echarts/core");
+  const { SVGRenderer } = await import("echarts/renderers");
+  use([SVGRenderer]);
+  const { init } = await import("../src/lib/public-benchmark/analysis-charts.ts");
+  const { mountMore } = await import("../src/lib/public-benchmark/analysis-more.ts");
+  const parts = listing();
+  const { rows } = parts.find(/** Whether *part* is the leaderboard. */ part => part.part === "leaderboard").content;
+  const { models } = parts.find(/** Whether *part* is the analysis. */ part => part.part === "analysis").content;
+  const { document, window } = parseHTML("<!doctype html><html><body><div></div></body></html>");
+  window.getComputedStyle = /** Styles whose every token reads `var(name)`. */ () => ({ getPropertyValue: /** `var(name)`. */ name => `var(${name})` });
+  const made = [];
+  const size = { width: ROW_UNMEASURED, height: Math.max(360, rows.length * 32 + 64) };
+  /** A server-side SVG chart as wide as an unmeasured row and as tall as See more draws its scatter; with no box to read, a resize keeps that size. */
+  const ssr = () => {
+    const chart = init(null, null, { renderer: "svg", ssr: true, ...size });
+    const resize = chart.resize.bind(chart);
+    chart.resize = /** Resize to *size*. */ () => resize(size);
+    made.push(chart);
+    return chart;
+  };
+  mountMore(document, document.querySelector("div"), { init: ssr }).set(rows, models);
+  const svg = made[1].renderToSVGString();
+  made.forEach(/** Throw *chart* away. */ chart => chart.dispose());
+  for (const row of rows) assert.ok(svg.includes(`>${row.model}</text>`), `${row.model} is named`);
+  assert.equal((svg.match(/<polyline [^>]*stroke="var\(--rule\)"/g) ?? []).length, rows.length, "one label line per named dot");
 });

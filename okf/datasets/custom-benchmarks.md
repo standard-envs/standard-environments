@@ -513,9 +513,10 @@ the lowest score to a tenth above the highest, rounded out to tenths within 0 to
 shares the model, plus the reasoning when another shares both) right or left of its own dot, at most its own height off, clear of every
 name, dot and leader line, a line touching another or a box counting as crossing it (`meets`, `crosses`). Two groups at one
 cost and score share a dot, so `namePlacer` reports both as missed, as it does a label ECharts has not measured. The leader lines are ECharts' scatter `labelLine`,
-which 6.1.0 draws (probed on the running page, 2026-11-15). If any name has no such spot, `draw` redraws the dots unnamed and shows a list under the chart,
+which 6.1.0 draws (a real-chart SSR test holds it). If any name has no such spot, `draw` redraws the dots unnamed and shows a list under the chart,
 one row per group, cheapest first, with its colour, name, harness line, mean score and cost. Every group with the value is drawn, with no lineup control. A group whose value is null has no bar or dot, as a model with no mean has no bar on the
-tile, and a measure no group has says so in one line. Neither chart carries a caption or note beyond its title and switch.
+tile, and a measure no group has says so in one line. With no group holding both a mean score and a cost, the
+Score against cost tile hides, on every lane, as Analysis hides without its part. Neither chart carries a caption or note beyond its title and switch.
 These rules hold for every lane's rows alike. See more hides with the Analysis section, so a listing with no drawable
 `analysis` part shows neither chart, on every lane, though its leaderboard has the figures. While open, a live update
 redraws both charts in place; while closed or under a hidden section (`draw` returns on `host.closest("[hidden]")`), they

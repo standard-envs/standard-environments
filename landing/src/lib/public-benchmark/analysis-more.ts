@@ -94,8 +94,8 @@ function namePlacer(width: number, height: number, dots: () => Box[], missed: ()
   let lines: Line[] = [];
   /** Place the name of point *dataIndex*, its dot at *rect* and its label measured at *labelRect*. */
   return ({ dataIndex, rect, labelRect }: { dataIndex: number; rect: Box; labelRect: Box }) => {
-    // Review note: ECharts calls this per label in data order on every full draw (probed on 6.1.0), and each draw here
-    // is a `notMerge` one, so the first label starts a new layout.
+    // Review note: ECharts calls this per label in data order on every full draw, and each draw here is a `notMerge`
+    // one, so the first label starts a new layout.
     if (dataIndex === 0) [names, marks, lines] = [[], dots(), []];
     // A label ECharts has not measured has NaN coordinates, so no spot beside its dot can be checked.
     if (![rect.x, rect.y, labelRect.x, labelRect.y, labelRect.width, labelRect.height].every(Number.isFinite)) {
@@ -120,11 +120,11 @@ function namePlacer(width: number, height: number, dots: () => Box[], missed: ()
     const others = marks.filter(/** Whether *mark* is another point's dot. */ mark => !here(mark));
     /** The name's spots *shift* px down, right of the dot then left. */
     const spotsAt = (shift: number) => xs.map(/** The name at *x*, *shift* px down. */ x => ({ ...labelRect, x, y: labelRect.y + shift }));
-    /** Whether a name at *spot* stays on the canvas, off every name and dot, with a line crossing nothing. */
+    /** Whether a name at *spot* stays on the canvas, off every name, dot and earlier line, with its own line crossing nothing. */
     const free = (spot: Box) => spot.y >= 0 && spot.y + h <= height
       && [...names, ...marks].every(/** Whether the name clears *other*. */ other => clears(spot, other))
       && [...names, ...others].every(/** Whether the line misses *other*. */ other => !crosses(lineTo(spot), other))
-      && lines.every(/** Whether the line misses *line*. */ line => !meets(lineTo(spot), line));
+      && lines.every(/** Whether the line misses *line* and the name covers none of it. */ line => !meets(lineTo(spot), line) && !crosses(line, spot));
     const box = [0, -h / 2, h / 2, -h, h].flatMap(spotsAt).find(free);
     if (!box) {
       missed();
@@ -175,8 +175,8 @@ function scatterOption(points: Point[], t: Tokens, width: number, height: number
         formatter: /** The name beside dot *point*. */ (point: { data: Point }) => shortName(point.data, points),
       },
       ...(names ? { labelLayout: namePlacer(width, height - TICK_BAND, dots, names.missed) } : {}),
-      // Review note: ECharts 6.1.0 does draw `labelLine` on this scatter. Probed on the running page at 1440 on 2026-11-15:
-      // one polyline per named dot, none with `show: false`, and still one per dot with every name moved 40px off.
+      // Review note: ECharts 6.1.0 draws `labelLine` on a scatter series, one connector per named dot, which the
+      // real-chart test in public-analysis-more.test.mjs holds.
       labelLine: { show: !!names, lineStyle: { color: t.rule } },
       data: points,
     }],
@@ -209,9 +209,8 @@ export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule)
   const legend = el(doc, "ol", "pointLegend");
   legend.setAttribute("aria-hidden", "true");
   legend.hidden = true;
-  host.replaceChildren(
-    el(doc, "div", "moreTile", el(doc, "h3", "", "Per round"), switches, column),
-    el(doc, "div", "moreTile", el(doc, "h3", "", "Score against cost"), pointBox, legend, pointTable));
+  const pointTile = el(doc, "div", "moreTile", el(doc, "h3", "", "Score against cost"), pointBox, legend, pointTable);
+  host.replaceChildren(el(doc, "div", "moreTile", el(doc, "h3", "", "Per round"), switches, column), pointTile);
 
   /** The rows with a value of *measure*, fewest first, each as a bar in its tile colour. */
   function barRows(): BarRow[] {
@@ -257,6 +256,8 @@ export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule)
     // The charts show before `paint` measures them, since a hidden box has no size to take.
     barFrame.hidden = !bars.length;
     pointBox.hidden = false;
+    // With no group holding both a score and a cost there is nothing to plot, so the tile hides, as Analysis does without its part.
+    pointTile.hidden = !dots.length;
     let failed = false;
     try {
       paint(t, bars, dots);

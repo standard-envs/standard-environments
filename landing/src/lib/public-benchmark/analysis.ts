@@ -41,9 +41,17 @@ export const loadECharts: ChartLoader = () => import("./analysis-charts.ts");
 
 /** The charts See more opens under the tile, drawn into their host: told each new set of leaderboard rows, and to redraw
  *  when the theme switches. */
-export interface MoreView { set(rows: LeaderboardRow[], tile: PublicAnalysis["models"]): void; redraw(): void; }
+export interface MoreView {
+  /** Take the leaderboard's *rows* and the *tile*'s groups, whose colours they keep, and redraw. */
+  set(rows: LeaderboardRow[], tile: PublicAnalysis["models"]): void;
+  /** Draw again, as when the theme switches. */
+  redraw(): void;
+}
 /** What `analysis-more.ts` exports. */
-export interface MoreModule { mountMore(doc: Document, host: HTMLElement, charts: ChartModule): MoreView; }
+export interface MoreModule {
+  /** Build See more's tiles in *host* of *doc*, drawing with *charts*. */
+  mountMore(doc: Document, host: HTMLElement, charts: ChartModule): MoreView;
+}
 /** Loads See more's charts on its first opening. */
 export type MoreLoader = () => Promise<MoreModule>;
 /** The page's loader: `analysis-more.ts` as its own chunk, fetched when See more first opens. */
