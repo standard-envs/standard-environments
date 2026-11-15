@@ -110,3 +110,17 @@
   status: unknown
   method: "Dependency-only: searched each note for platform funding, platform-funded, platform key, platform's model keys, billed to the platform, platform revalidation, the changed constants (PLATFORM_SPEND_REFUSAL, OWNERS_JUDGE_REASON, NO_OWN_CREDENTIAL, CREDENTIAL_SOURCE_LABEL, CONVERT_OWN_ROUTE) and the route label helpers. Zero matches in docs-authoring, ui-lab-consoles, skill2env-authoring, task-qa, custom-benchmarks and oidc-byok-vaulting. Matches read in place and left unchanged: adr-0010 (5, a decision record of who may spend the owner's platform keys), local-workos-setup (2, inside earlier verification history) and dataset-taxonomy-publication (1, the internal platform-funding admission rule). The rest of each note was not read."
   details: "Named by the impact check because wording in code they depend on changed (user-visible text for the owner's keys, #1581); nothing these notes say is affected."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/1581-platform-funding-copy"
+  at: "2026-11-15T05:12:38Z"
+  kind: reread
+  status: pass
+  method: "Read the Converting a round bullet's new clause (a round planned on a self-hosted model) against CONVERT_SELF_HOSTED in campaign-copy.ts, planSelfHosted and the convert refusal chain in round-completion.tsx, the campaign refusal 'a campaign cannot run on a self-hosted model' in campaigns.py::_refuse_unsupported, and the new case in round-completion.test.tsx, which passes. The rest of the note was not read."
+  details: "A round planned on a self-hosted model cannot become a campaign either, and says so in a campaign's own words; it read as the owner's keys before."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/1581-platform-funding-copy"
+  at: "2026-11-15T05:12:42Z"
+  kind: reread
+  status: pass
+  method: "Read the agent-credential sentence group of the Complete-this-round paragraph (the 409 for a credential pick on a keyless round, and the confirm sentence) against _agent_credential in round_completion.py, planSelfHosted in round-completion.tsx, test_owner_keys_copy.py and the self-hosted confirm case in benchmarks-index.test.tsx, which pass. The rest of the note was not read."
+  details: "A pick on a round that ran on no credential is refused naming the owner's keys or a self-hosted model; the confirm names no payer for a self-hosted plan."
