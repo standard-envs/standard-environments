@@ -391,9 +391,12 @@ wakes the groups holding its task and no other, and sets each watched column to 
 value to hold that an unchanged value sends nothing.
 Its guard, `test_the_retry_read_uses_no_column_without_a_place`, captures every statement
 the read sends (with `statement_columns.py`) on a group where each branch runs, and fails on
-a table the statements name, or a column they join, filter or order on, that no list holds;
-a column only returned is held at table level, and a value Python reads off a loaded row is
-not seen.
+a table the statements name, or a column they join, filter, order on or return in a
+narrower projection, that no list holds; a whole row's columns are held at table level.
+It then runs the read again with each loaded row deferring its unplaced columns (not
+listed, not a primary key, its table not `row`) so that reading one raises, and fails
+naming the column; a joined eager load or a refresh that fills one past the deferral
+fails too. `RETRY_PLACES` merges the four lists for it.
 
 Migration `20261105_live_activity_notify` adds one function, `live_activity()`, which sends the
 bare subject `activity`. Its own registry, `ACTIVITY_TABLES`, triggers it on insert and delete

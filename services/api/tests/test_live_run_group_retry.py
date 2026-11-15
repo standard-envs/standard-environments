@@ -199,6 +199,12 @@ RETRY_ACCESS: dict[str, dict[str, str]] = {
         "owner_only": "an owner-only group shuts an admin out",
     },
 }
+_PLACED = (RETRY_READ, RETRY_FIXED, RETRY_ACCESS, RETRY_LOADED)
+#: Each table's columns with a place, a fact's leading word (`row` for the whole row).
+RETRY_PLACES: dict[str, set[str]] = {
+    table: {fact.split()[0] for place in _PLACED for fact in place.get(table, {})}
+    for table in set().union(*_PLACED)
+}
 
 
 async def test_a_retry_state_hears_the_groups_of_each_written_row(session) -> None:

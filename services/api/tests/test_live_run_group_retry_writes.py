@@ -13,15 +13,10 @@ import pytest
 import sqlalchemy as sa
 from run_groups_api_support import _benchmark as _library
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from statement_columns import statement_columns
+from statement_columns import raising_unplaced, statement_columns
 from test_custom_benchmark_rounds_api import OWNER, _benchmark, _digest, _group
 from test_live_changes import _heard, _sent
-from test_live_run_group_retry import (
-    RETRY_ACCESS,
-    RETRY_FIXED,
-    RETRY_LOADED,
-    RETRY_READ,
-)
+from test_live_run_group_retry import RETRY_PLACES, RETRY_READ
 
 from ge_api.db.base import Base
 from ge_api.db.tables import (
@@ -957,24 +952,24 @@ async def test_the_retry_read_uses_no_column_without_a_place(
             for into, found in ((named, sent.named), (used, sent.used)):
                 for table, columns in found.items():
                     into.setdefault(table, set()).update(columns)
-        state = await read_run_group_operator_retry_state(
-            reader, s.group.group_id, owner, storage
-        )
+    # Again, with each loaded row raising on a column it has no place for.
+    async with factory() as raising:
+        with raising_unplaced(raising, RETRY_PLACES):
+            for group_id in (library.group_id, s.group.group_id):
+                state = await read_run_group_operator_retry_state(
+                    raising, group_id, owner, storage
+                )
     # Every branch that sends a statement ran: a void rerun, a Regrade, a newer version.
     assert (state.void_rerun_count, state.regradable_count) == (1, 1)
     assert state.newer_version_task_ids == [newer.task_id]
-    places: dict[str, set[str]] = {}
-    for place in (RETRY_READ, RETRY_FIXED, RETRY_ACCESS, RETRY_LOADED):
-        for table, facts in place.items():
-            places.setdefault(table, set()).update(f.split()[0] for f in facts)
-    assert sorted(set(named) - set(places)) == []
+    assert sorted(set(named) - set(RETRY_PLACES)) == []
     # A row keeps its primary key for life.
     unplaced = sorted(
         f"{table}.{column}"
         for table, columns in used.items()
         for column in columns
-        - places[table]
+        - RETRY_PLACES[table]
         - {c.name for c in Base.metadata.tables[table].primary_key.columns}
-        if "row" not in places[table]
+        if "row" not in RETRY_PLACES[table]
     )
     assert unplaced == []

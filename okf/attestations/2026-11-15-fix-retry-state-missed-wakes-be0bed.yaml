@@ -68,3 +68,10 @@
   status: pass
   method: "reread"
   details: "Re-read the run_group_retry registry, write-naming and tests paragraphs against 20261115_retry_state_missed_wakes after the triggers moved to per statement: _create builds insert, delete and (where a column is watched) update triggers FOR EACH STATEMENT with transition tables retry_new/retry_old; _function pairs an update's rows by each table's primary key (held by test_every_retry_table_names_real_columns_and_has_its_triggers) and wakes only rows whose watched entries changed; _notify reduces rows to the r.<col> fields a subject reads before the lateral. Figures are the 2026-11-15 measurements: per row 16-27 s with against 4-10 s without at 100,000 members and 127 groups; per statement the trigger's own time 118-230 ms (EXPLAIN ANALYZE, three runs); 1,000 single-row trials updates within 10% either way, five rounds."
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix/retry-state-missed-wakes"
+  at: "2026-11-15T11:47:32Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the retry tests paragraph against statement_columns.py (projection rule, raising_unplaced) and the guard in test_live_run_group_retry_writes.py."
