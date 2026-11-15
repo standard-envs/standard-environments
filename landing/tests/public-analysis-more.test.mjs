@@ -17,7 +17,7 @@ globalThis.ResizeObserver = class {
 /** Report a resize to every watch made since the *from*th, as a browser does when a box changes size. */
 const resizeAll = (from = 0) => { for (const callback of watches.slice(from)) callback([]); };
 /** Node has no frames, so a deferred callback runs at once. */
-globalThis.requestAnimationFrame = callback => { callback(0); return 0; };
+globalThis.requestAnimationFrame = /** Run *callback* now. */ callback => { callback(0); return 0; };
 
 /** A stored document read from this folder's fixtures. */
 const fixture = name => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
@@ -27,9 +27,9 @@ const analysisContent = () => fixture("public-analysis-part.json");
 /** The page's parts with a leaderboard row per analysis model, each a copy of the stored row with *figures*(index) over it. */
 function listing(figures = () => ({}), content = analysisContent()) {
   const stored = fixture("public-benchmark-parts.json");
-  const board = stored.find(part => part.part === "leaderboard").content;
+  const board = stored.find(/** Whether *part* is the leaderboard. */ part => part.part === "leaderboard").content;
   const [row] = board.rows;
-  board.rows = content.models.map((model, index) => ({
+  board.rows = content.models.map(/** The stored row as *model*'s, ranked *index* + 1. */ (model, index) => ({
     ...row, rank: index + 1, model: model.model, harness: model.harness, reasoning: model.reasoning,
     mean_score: 0.5 + index / 40, cost_per_round: 10 + 7 * index, tokens_per_round: 1000 * (20 - index), ...figures(index),
   }));
@@ -75,14 +75,14 @@ function fakeCharts(breaks = []) {
       return chart;
     },
   };
-  return { made, state, load: async () => module };
+  return { made, state, load: /** The stand-in module. */ async () => module };
 }
 
 /** A page whose charts come from a stand-in, *breaks* as `fakeCharts` takes it, and whose "See more" module load is
  *  counted, the first *failedLoads* of them failing. */
 function page({ breaks = [], failedLoads = 0 } = {}) {
   const { document, window } = parseHTML("<!doctype html><html><body><main></main></body></html>");
-  window.getComputedStyle = () => ({ getPropertyValue: name => `var(${name})` });
+  window.getComputedStyle = /** Styles whose every token reads `var(name)`. */ () => ({ getPropertyValue: /** `var(name)`. */ name => `var(${name})` });
   const root = document.querySelector("main");
   const charts = fakeCharts(breaks);
   const more = { loads: 0 };
@@ -91,7 +91,7 @@ function page({ breaks = [], failedLoads = 0 } = {}) {
     more.loads += 1;
     return more.loads <= failedLoads ? Promise.reject(new Error("chunk failed")) : import("../src/lib/public-benchmark/analysis-more.ts");
   };
-  const view = mountPage(root, () => {}, charts.load, loadMore);
+  const view = mountPage(root, /** Ignore the runs parts asked for. */ () => {}, charts.load, loadMore);
   return { root, view, charts, more, document, window };
 }
 
@@ -113,6 +113,8 @@ const scatter = (root, charts) => chartIn(charts, tile(root, "Score against cost
 const tileBars = (root, charts) => chartIn(charts, section(root).querySelector(".analysisTile .barChart"));
 /** The switch button reading *text*. */
 const measure = (root, text) => [...tile(root, "Per round").querySelectorAll(".pairChip")].find(node => node.textContent === text);
+/** Each bar's value in *data*. */
+const values = data => data.map(/** *bar*'s value. */ bar => bar.value);
 
 /** Open "See more" on a page drawn from *parts*, made with *options* as `page` takes them. */
 async function opened(parts = listing(), options = {}) {
@@ -125,7 +127,7 @@ async function opened(parts = listing(), options = {}) {
   return drawn;
 }
 
-test("one See more button sits under the tile, closed, with no further chart and none of their code loaded", async () => {
+test("one See more button sits under the tile, closed, with no further chart and none of their code loaded", /** Fails if the charts' code loads with the page instead of on the first opening. */ async () => {
   const { root, view, more } = page();
   view.setParts(listing(), true);
   await settle();
@@ -138,14 +140,14 @@ test("one See more button sits under the tile, closed, with no further chart and
   assert.equal(more.loads, 0);
 });
 
-test("See more opens Per round then Score against cost under the tile, loads their code once, and closes again", async () => {
+test("See more opens Per round then Score against cost under the tile, loads their code once, and closes again", /** Fails if the button loses its expanded state or its link to the area it opens. */ async () => {
   const { root, more } = await opened();
   const button = moreButton(root);
   assert.equal(button.getAttribute("aria-expanded"), "true");
   assert.equal(button.textContent, "See less");
   const host = section(root).querySelector(".analysisMore");
   assert.equal(button.getAttribute("aria-controls"), host.id);
-  assert.deepEqual([...host.querySelectorAll(".moreTile h3")].map(node => node.textContent), ["Per round", "Score against cost"]);
+  assert.deepEqual([...host.querySelectorAll(".moreTile h3")].map(/** *node*'s title. */ node => node.textContent), ["Per round", "Score against cost"]);
   button.click();
   assert.equal(host.hidden, true);
   assert.equal(button.getAttribute("aria-expanded"), "false");
@@ -155,25 +157,26 @@ test("See more opens Per round then Score against cost under the tile, loads the
   assert.equal(more.loads, 1);
 });
 
-test("the opened tiles carry no caption or note: only each title, the switch and the charts", async () => {
+test("the opened tiles carry no caption or note: only each title, the switch and the charts", /** Fails if any visible text beyond a title or a switch button is added to either tile. */ async () => {
   const { root } = await opened();
   const host = section(root).querySelector(".analysisMore");
-  const words = [...host.querySelectorAll(".moreTile")].map(node => [...node.querySelectorAll("h3, button")].map(each => each.textContent));
+  const words = [...host.querySelectorAll(".moreTile")].map(
+    /** The titles and buttons *node* shows. */ node => [...node.querySelectorAll("h3, button")].map(/** *each*'s text. */ each => each.textContent));
   assert.deepEqual(words, [["Per round", "Cost", "Total tokens"], ["Score against cost"]]);
   for (const node of host.querySelectorAll(".moreTile p, .moreTile figcaption")) assert.ok(node.closest(".srOnly"), node.textContent);
 });
 
-test("Per round opens on Cost: the tile's upright bars, cheapest first, each printing its cost, on a linear axis from 0", async () => {
+test("Per round opens on Cost: the tile's upright bars, cheapest first, each printing its cost, on a linear axis from 0", /** Fails if a bar's printed cost outgrows three figures or the names stop leaning as the tile's do. */ async () => {
   const { root, charts } = await opened();
   assert.equal(measure(root, "Cost").getAttribute("aria-pressed"), "true");
   assert.equal(measure(root, "Total tokens").getAttribute("aria-pressed"), "false");
   const option = perRound(root, charts).last;
   const series = option.series[0];
   assert.equal(series.type, "bar");
-  assert.deepEqual(series.data.map(bar => bar.value), [10, 17, 24, 31, 38, 45, 52, 59, 66, 73]);
-  assert.deepEqual(series.data.map(bar => series.label.formatter({ value: bar.value })).slice(0, 2), ["$10", "$17"]);
+  assert.deepEqual(values(series.data), [10, 17, 24, 31, 38, 45, 52, 59, 66, 73]);
+  assert.deepEqual(series.data.map(/** *bar*'s printed value. */ bar => series.label.formatter({ value: bar.value })).slice(0, 2), ["$10", "$17"]);
   // Measured at 390px on 2026-11-15: "$229.25" outran the tile's 40px least slot and ran into its neighbour's value.
-  assert.deepEqual([13.61, 735.17, 0.0042].map(value => series.label.formatter({ value })), ["$13.6", "$735", "$0.0042"],
+  assert.deepEqual([13.61, 735.17, 0.0042].map(/** *value* as a bar prints it. */ value => series.label.formatter({ value })), ["$13.6", "$735", "$0.0042"],
     "each bar prints three figures, its exact cost staying in the hover card and table");
   assert.equal(option.yAxis.type, "value");
   assert.equal(option.yAxis.min, 0);
@@ -182,7 +185,7 @@ test("Per round opens on Cost: the tile's upright bars, cheapest first, each pri
   assert.deepEqual(Object.keys(option.xAxis.axisLabel.rich), Object.keys(tileOption.xAxis.axisLabel.rich));
 });
 
-test("the switch moves Per round to total tokens on the same chart, each bar printing its compact count", async () => {
+test("the switch moves Per round to total tokens on the same chart, each bar printing its compact count", /** Fails if the switch makes a new chart or the hover card drops the exact count. */ async () => {
   const { root, charts } = await opened();
   const chart = perRound(root, charts);
   const made = charts.made.length;
@@ -191,29 +194,29 @@ test("the switch moves Per round to total tokens on the same chart, each bar pri
   assert.equal(measure(root, "Total tokens").getAttribute("aria-pressed"), "true");
   assert.equal(measure(root, "Cost").getAttribute("aria-pressed"), "false");
   const series = chart.last.series[0];
-  assert.deepEqual(series.data.map(bar => bar.value), [11000, 12000, 13000, 14000, 15000, 16000, 17000, 18000, 19000, 20000]);
+  assert.deepEqual(values(series.data), [11000, 12000, 13000, 14000, 15000, 16000, 17000, 18000, 19000, 20000]);
   assert.equal(series.label.formatter({ value: 11000 }), "11K");
   assert.equal(series.label.formatter({ value: 1_477_000_000 }), "1.48B");
   assert.match(chart.last.tooltip.formatter({ data: series.data[0] }), /11,000 tokens per round/, "the hover card keeps the exact count");
 });
 
-test("a closed See more draws nothing, and opening it again shows figures that changed while it was closed", async () => {
+test("a closed See more draws nothing, and opening it again shows figures that changed while it was closed", /** Fails if a live update draws into the hidden, zero-height tiles. */ async () => {
   const { root, view, charts } = await opened();
   const chart = perRound(root, charts);
   moreButton(root).click();
   const drawn = chart.options.length;
-  view.setParts(listing(index => ({ cost_per_round: 100 + index })), true);
+  view.setParts(listing(/** Costs from 100 up. */ index => ({ cost_per_round: 100 + index })), true);
   await settle();
   // Measured at 1440px on 2026-11-15: drawing into the closed, zero-height boxes made ECharts warn once per chart.
   assert.equal(chart.options.length, drawn, "nothing is drawn into the closed tiles");
   moreButton(root).click();
-  assert.deepEqual(chart.last.series[0].data.map(bar => bar.value).slice(0, 2), [100, 101]);
+  assert.deepEqual(values(chart.last.series[0].data).slice(0, 2), [100, 101]);
 });
 
-test("each model group keeps its tile colour in Per round and in Score against cost", async () => {
+test("each model group keeps its tile colour in Per round and in Score against cost", /** Fails if either chart colours its groups by their own order instead of the tile's. */ async () => {
   const { root, charts } = await opened();
   /** Each bar's or point's colour by its model. */
-  const colours = data => Object.fromEntries(data.map(item => [item.model, item.itemStyle.color]));
+  const colours = data => Object.fromEntries(data.map(/** *item*'s model and colour. */ item => [item.model, item.itemStyle.color]));
   const own = colours(tileBars(root, charts).last.series[0].data);
   const bars = colours(perRound(root, charts).last.series[0].data);
   const points = colours(scatter(root, charts).last.series[0].data);
@@ -221,23 +224,23 @@ test("each model group keeps its tile colour in Per round and in Score against c
   for (const [model, colour] of Object.entries(points)) assert.equal(colour, own[model], model);
 });
 
-test("each model group keeps its tile colour when the leaderboard lists other groups than the tile", async () => {
+test("each model group keeps its tile colour when the leaderboard lists other groups than the tile", /** Fails if colours follow row position, or a group the tile lacks reuses a tile group's colour. */ async () => {
   // Measured at 1024px on 2026-11-15: claude-opus-5-5 was orange in the tile and teal under See more.
   const parts = listing();
-  const board = parts.find(part => part.part === "leaderboard").content;
-  board.rows = board.rows.filter((_row, index) => index % 3 !== 0);
+  const board = parts.find(/** Whether *part* is the leaderboard. */ part => part.part === "leaderboard").content;
+  board.rows = board.rows.filter(/** Drop every third row. */ (_row, index) => index % 3 !== 0);
   board.rows.push({ ...board.rows[0], model: "aaa-only-on-the-board", mean_score: 0.4, cost_per_round: 5, tokens_per_round: 900 });
   const { root, charts } = await opened(parts);
   /** Each bar's or point's colour by its model, harness and reasoning. */
-  const colours = data => new Map(data.map(item => [`${item.model}|${item.harness}|${item.reasoning}`, item.itemStyle.color]));
+  const colours = data => new Map(data.map(/** *item*'s group and colour. */ item => [`${item.model}|${item.harness}|${item.reasoning}`, item.itemStyle.color]));
   const own = colours(tileBars(root, charts).last.series[0].data);
   const seen = [...colours(perRound(root, charts).last.series[0].data), ...colours(scatter(root, charts).last.series[0].data)];
   for (const [group, colour] of seen) if (own.has(group)) assert.equal(colour, own.get(group), group);
-  const extra = seen.find(([group]) => group.startsWith("aaa-only-on-the-board"))[1];
+  const extra = seen.find(/** Whether this is the board-only group. */ ([group]) => group.startsWith("aaa-only-on-the-board"))[1];
   assert.ok(![...own.values()].includes(extra), "a group the tile lacks takes a colour no tile group has");
 });
 
-test("See more whose code fails to load closes again, and the next opening loads it", async () => {
+test("See more whose code fails to load closes again, and the next opening loads it", /** Fails if a failed load leaves an empty area open or is never retried. */ async () => {
   const { root, more } = await opened(listing(), { failedLoads: 1 });
   const button = moreButton(root);
   assert.equal(section(root).querySelector(".analysisMore").hidden, true, "no empty area is left open");
@@ -249,7 +252,7 @@ test("See more whose code fails to load closes again, and the next opening loads
   assert.ok(tile(root, "Per round"), "the second opening draws the tiles");
 });
 
-test("See more whose second chart cannot start throws the first away and closes again", async () => {
+test("See more whose second chart cannot start throws the first away and closes again", /** Fails if a half-made pair of charts leaks the first one. */ async () => {
   // The tile makes charts 0 and 1; See more makes 2 and 3.
   const { root, charts } = await opened(listing(), { breaks: [3] });
   assert.equal(charts.made.length, 3);
@@ -257,7 +260,7 @@ test("See more whose second chart cannot start throws the first away and closes 
   assert.equal(section(root).querySelector(".analysisMore").hidden, true);
 });
 
-test("See more that cannot draw keeps its charts, and opening it again draws into them instead of making more", async () => {
+test("See more that cannot draw keeps its charts, and opening it again draws into them instead of making more", /** Fails if every failed draw adds another pair of charts and resize watches. */ async () => {
   const drawn = page();
   drawn.view.setParts(listing(), true);
   await settle();
@@ -273,7 +276,7 @@ test("See more that cannot draw keeps its charts, and opening it again draws int
   assert.ok(perRound(drawn.root, drawn.charts).last, "the kept chart draws on the next opening");
 });
 
-test("opening See more again draws each chart once, though its box resizes as it opens and as it is drawn", async () => {
+test("opening See more again draws each chart once, though its box resizes as it opens and as it is drawn", /** Fails if a resize to an unchanged width redraws the same scene. */ async () => {
   const { root, charts } = await opened();
   const chart = perRound(root, charts);
   moreButton(root).click();
@@ -284,39 +287,39 @@ test("opening See more again draws each chart once, though its box resizes as it
   assert.equal(chart.options.length, drawn, "a resize to the same width draws nothing new");
 });
 
-test("a theme switch that See more cannot draw is reported, and the tile still redraws", async () => {
+test("a theme switch that See more cannot draw is reported, and the tile still redraws", /** Fails if See more's throw is swallowed or stops the tile's own redraw. */ async () => {
   const { root, charts, document, window } = await opened();
-  for (const chart of [perRound(root, charts), scatter(root, charts)]) chart.setOption = () => { throw new Error("chart cannot draw"); };
+  for (const chart of [perRound(root, charts), scatter(root, charts)]) chart.setOption = /** Fail to draw. */ () => { throw new Error("chart cannot draw"); };
   const errors = [];
   const error = console.error;
-  console.error = (...args) => errors.push(args[0]);
+  console.error = /** Keep the message logged. */ (...args) => errors.push(args[0]);
   try {
     const tileChart = tileBars(root, charts);
     const before = tileChart.options.length;
-    window.getComputedStyle = () => ({ getPropertyValue: name => `var(${name}-dark)` });
+    window.getComputedStyle = /** Dark styles. */ () => ({ getPropertyValue: /** `var(name-dark)`. */ name => `var(${name}-dark)` });
     document.documentElement.dataset.theme = "dark";
     await settle();
-    assert.ok(errors.some(message => /further charts/.test(message)), errors.join(" | "));
+    assert.ok(errors.some(/** Whether *message* reports See more. */ message => /further charts/.test(message)), errors.join(" | "));
     assert.ok(tileChart.options.length > before, "the tile redrew");
   } finally {
     console.error = error;
   }
 });
 
-test("a name whose label box ECharts has not measured is left where ECharts put it", async () => {
+test("a name whose label box ECharts has not measured is left where ECharts put it", /** Fails if an unmeasured label is placed at NaN or sends the search looping. */ async () => {
   const { root, charts } = await opened();
   const [series] = scatter(root, charts).last.series;
   const nan = { x: Number.NaN, y: Number.NaN, width: Number.NaN, height: Number.NaN };
   assert.deepEqual(series.labelLayout({ dataIndex: 0, rect: nan, labelRect: nan }), {});
 });
 
-test("Score against cost puts one named point per model group at its cost and mean score, with no whiskers, every name kept", async () => {
+test("Score against cost puts one named point per model group at its cost and mean score, with no whiskers, every name kept", /** Fails if a second series such as error bars appears, or the names stop matching the tile's. */ async () => {
   const { root, charts } = await opened();
   const option = scatter(root, charts).last;
-  assert.deepEqual(option.series.map(series => series.type), ["scatter"]);
+  assert.deepEqual(option.series.map(/** *series*'s type. */ series => series.type), ["scatter"]);
   const [series] = option.series;
   assert.equal(series.data.length, 10);
-  const first = series.data.find(point => point.model === "model-6");
+  const first = series.data.find(/** Whether *point* is model-6's. */ point => point.model === "model-6");
   assert.deepEqual(first.value, [10, 0.5]);
   assert.equal(series.label.show, true);
   assert.deepEqual(series.label.formatter({ data: first }).split("\n"), ["{name|model-6}", "{meta|codex / 1.0.0 · high}"], "named as the tile names its bars");
@@ -331,11 +334,11 @@ test("with room, Score against cost names each dot beside itself, off every othe
   const chart = scatter(root, charts);
   const [series] = chart.last.series;
   assert.equal(series.label.show, true, "every name fits beside its own dot, so the dots keep their names");
-  const dots = series.data.map(point => {
+  const dots = series.data.map(/** *point*'s dot box. */ point => {
     const [x, y] = chart.convertToPixel({ seriesIndex: 0 }, point.value);
     return { x: x - 6, y: y - 6, width: 12, height: 12 };
   });
-  const names = dots.map((dot, dataIndex) => {
+  const names = dots.map(/** The box the placer gives dot *dataIndex*'s name. */ (dot, dataIndex) => {
     const placed = series.labelLayout({ dataIndex, rect: dot, labelRect: { x: dot.x + 18, y: dot.y - 8, width: 50, height: 28 } });
     return { x: placed.x, y: placed.y - 14, width: 50, height: 28 };
   });
@@ -356,7 +359,7 @@ test("a name with no room beside its own dot, or one wider than the chart, makes
   const series = scatter(root, charts).last.series[0];
   const placed = series.labelLayout({ dataIndex: 0, rect: { x: 100, y: 200, width: 12, height: 12 }, labelRect: { x: 118, y: 192, width: ROW_UNMEASURED, height: 28 } });
   assert.deepEqual(placed, {}, "a name wider than the chart is not placed at all");
-  const crowd = [0, 1, 2, 3].map(dataIndex => series.labelLayout({ dataIndex, rect: { x: 300, y: 200, width: 12, height: 12 }, labelRect: { x: 318, y: 192, width: 140, height: 28 } }));
+  const crowd = [0, 1, 2, 3].map(/** Place name *dataIndex* on the shared spot. */ dataIndex => series.labelLayout({ dataIndex, rect: { x: 300, y: 200, width: 12, height: 12 }, labelRect: { x: 318, y: 192, width: 140, height: 28 } }));
   assert.deepEqual(crowd.at(-1), {}, "names stacked on one spot run out of room beside it");
 });
 
@@ -364,6 +367,7 @@ test("below the width where every name fits beside its dot, Score against cost d
   const mine = watches.length;
   const { root, charts } = await opened();
   const scatterTile = tile(root, "Score against cost");
+  /** The list under the chart. */
   const legend = () => scatterTile.querySelector(".pointLegend");
   assert.ok(!legend() || legend().hidden, "with room the dots carry their names and no list shows");
   const host = section(root).querySelector(".analysisMore");
@@ -382,7 +386,8 @@ test("below the width where every name fits beside its dot, Score against cost d
     assert.equal(item.querySelector(".pointSwatch").style.background, point.itemStyle.color, `row ${index} wears its dot's colour`);
     assert.match(item.textContent, new RegExp(`${point.model}.*${point.harness}.*${point.value[1].toFixed(2)}`));
   }
-  assert.deepEqual(series.data.map(point => point.value[0]), [...series.data.map(point => point.value[0])].sort((a, b) => a - b), "cheapest first");
+  const costs = series.data.map(/** *point*'s cost. */ point => point.value[0]);
+  assert.deepEqual(costs, [...costs].sort(/** Cheapest first. */ (a, b) => a - b), "cheapest first");
   for (const box of [host, scatterTile.querySelector(".scatterChart")]) Object.defineProperty(box, "clientWidth", { value: 0, configurable: true });
   charts.state.labelWidth = 50;
   resizeAll(mine);
@@ -398,7 +403,7 @@ test("Score against cost fits its score axis to the points, a tenth past each, a
   assert.deepEqual([yAxis.min({ min: 0.05, max: 0.97 }), yAxis.max({ min: 0.05, max: 0.97 })], [0, 1], "never past 0 or 1");
 });
 
-test("Score against cost spends no width on a reserved name margin and prints short cost ticks that drop where they would collide", async () => {
+test("Score against cost spends no width on a reserved name margin and prints short cost ticks that drop where they would collide", /** Fails if a right margin is kept for names or cost ticks print in full. */ async () => {
   // Measured at 390px on 2026-11-15: a margin kept for the longest name left a 200px plot whose ticks ran together.
   const { root, charts } = await opened();
   const option = scatter(root, charts).last;
@@ -407,44 +412,46 @@ test("Score against cost spends no width on a reserved name margin and prints sh
   assert.equal(option.xAxis.axisLabel.hideOverlap, true, "a tick label that would collide is dropped; names never are");
 });
 
-test("a model group with no cost has no bar and no point, and one with no tokens has no tokens bar, as the tile skips a model with no mean", async () => {
+test("a model group with no cost has no bar and no point, and one with no tokens has no tokens bar, as the tile skips a model with no mean", /** Fails if a missing value draws as a zero bar or point, or hides the group on the other measure. */ async () => {
   const content = analysisContent();
-  const parts = listing(index => (index === 0 ? { cost_per_round: null } : index === 1 ? { tokens_per_round: null } : {}), content);
+  const parts = listing(/** No cost for the first group, no tokens for the second. */ index => (index === 0 ? { cost_per_round: null } : index === 1 ? { tokens_per_round: null } : {}), content);
   const { root, charts } = await opened(parts);
-  const [noCost, noTokens] = content.models.map(model => model.model);
-  const bars = () => perRound(root, charts).last.series[0].data.map(bar => bar.model);
+  const [noCost, noTokens] = content.models.map(/** *model*'s name. */ model => model.model);
+  /** The models Per round shows bars for. */
+  const bars = () => perRound(root, charts).last.series[0].data.map(/** *bar*'s model. */ bar => bar.model);
   assert.ok(!bars().includes(noCost));
   assert.ok(bars().includes(noTokens));
-  assert.ok(!scatter(root, charts).last.series[0].data.some(point => point.model === noCost));
+  assert.ok(!scatter(root, charts).last.series[0].data.some(/** Whether *point* is the costless group's. */ point => point.model === noCost));
   measure(root, "Total tokens").click();
   assert.ok(!bars().includes(noTokens));
   assert.ok(bars().includes(noCost));
 });
 
-test("a live update redraws both charts in place with the new figures", async () => {
+test("a live update redraws both charts in place with the new figures", /** Fails if a live update rebuilds the charts or leaves either one on the old figures. */ async () => {
   const { root, view, charts } = await opened();
   const made = charts.made.length;
-  view.setParts(listing(index => ({ cost_per_round: 100 + index })), true);
+  view.setParts(listing(/** Costs from 100 up. */ index => ({ cost_per_round: 100 + index })), true);
   await settle();
   assert.equal(charts.made.length, made, "no chart is rebuilt");
-  assert.deepEqual(perRound(root, charts).last.series[0].data.map(bar => bar.value).slice(0, 3), [100, 101, 102]);
-  assert.ok(scatter(root, charts).last.series[0].data.some(point => point.value[0] === 109));
+  assert.deepEqual(values(perRound(root, charts).last.series[0].data).slice(0, 3), [100, 101, 102]);
+  assert.ok(scatter(root, charts).last.series[0].data.some(/** Whether *point* has the new top cost. */ point => point.value[0] === 109));
 });
 
-test("screen readers get each chart's figures as a hidden table", async () => {
+test("screen readers get each chart's figures as a hidden table", /** Fails if either table shows on screen, loses a row or renames its columns. */ async () => {
   const { root } = await opened();
   const costs = tile(root, "Per round").querySelector("table[aria-label='Cost per round by model']");
   assert.ok(costs.closest(".srOnly"));
   assert.equal(costs.querySelectorAll("tbody tr").length, 10);
   const points = tile(root, "Score against cost").querySelector("table[aria-label='Mean score and cost per round by model']");
   assert.ok(points.closest(".srOnly"));
-  assert.deepEqual([...points.querySelectorAll("thead th")].map(cell => cell.textContent), ["Model", "Mean score", "Cost per round"]);
+  assert.deepEqual([...points.querySelectorAll("thead th")].map(/** *cell*'s text. */ cell => cell.textContent), ["Model", "Mean score", "Cost per round"]);
 });
 
-test("Per round lays its bars out with the tile's own sizing, in its stacked form since no ring shares its row", () => {
+test("Per round lays its bars out with the tile's own sizing, in its stacked form since no ring shares its row", /** Fails if a ring-less row keeps the ring row's 64px slot, or a phone row differs from the tile's. */ () => {
   // Measured at 1440px on 2026-11-15: held to the ring row's 64px slot, the bars filled 55% of the tile and left the rest empty.
-  assert.deepEqual(
-    (({ stacked, slot, bar, left, barsWidth, frameWidth, plot }) => ({ stacked, slot, bar, left, barsWidth, frameWidth, plot }))(analysisLayout(1254, 11, false, 0, true)),
+  /** The layout fields this test checks. */
+  const sizes = ({ stacked, slot, bar, left, barsWidth, frameWidth, plot }) => ({ stacked, slot, bar, left, barsWidth, frameWidth, plot });
+  assert.deepEqual(sizes(analysisLayout(1254, 11, false, 0, true)),
     { stacked: true, slot: 96, bar: 72, left: 8, barsWidth: 1072, frameWidth: 1072, plot: 240 });
   assert.ok(analysisLayout(1254, 11).slot <= 64, "a row beside the ring keeps the ring row's slot");
   const mid = analysisLayout(880, 11, false, 0, true);
