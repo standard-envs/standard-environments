@@ -113,9 +113,10 @@ export function useRunTrialSummaries(userId: string, trialIds: readonly string[]
 // when a run enters or leaves the active list, which re-reads that list anyway. Run rows
 // carry no submitter, so the viewer's own jobs cannot be dropped in favour of `user_runs:`.
 function activeJobSubjects(page: RunPage | null | undefined, staged: (jobId: string) => boolean = () => false): (string | null)[] {
-  // A run whose status the replica carries waits only on the columns its row reads from REST.
+  // A run the replica carries waits only on its stage; any other also hears the stored row's
+  // write, the read after the job's own write that brings its new values.
   return (page?.items ?? []).filter((run) => isActiveRunStatus(run.status))
-    .map((run) => (staged(run.jobId) ? liveSubject.jobStage : liveSubject.job)(run.jobId));
+    .flatMap((run) => (staged(run.jobId) ? [liveSubject.jobStage(run.jobId)] : [liveSubject.job(run.jobId), liveSubject.jobStage(run.jobId)]));
 }
 
 /** A page with each listed active run's replica status laid over its REST row, and which runs the replica
@@ -143,11 +144,11 @@ function useReplicatedStatus(page: RunPage | null | undefined): { data: RunPage 
   return { data: { ...page, items }, staged };
 }
 
-/** The subject that says a list changed: a run moving adds a row to a list filtered to an active
- *  status and reorders one sorted by status, which `user_runs:` leaves out. */
-function runListSubject(devUserId: string, query: RunQuery) {
+/** The subjects that say a list changed: a run moving adds a row to a list filtered to an active
+ *  status and reorders one sorted by status, so that list also hears `user:`, before the stored row moves. */
+function runListSubjects(devUserId: string, query: RunQuery) {
   const moves = query.sort === "status" || [query.status ?? []].flat().some(isActiveRunStatus);
-  return moves ? liveSubject.user(devUserId) : liveSubject.userRuns(devUserId);
+  return moves ? [liveSubject.user(devUserId), liveSubject.userRuns(devUserId)] : [liveSubject.userRuns(devUserId)];
 }
 
 /** The runs a stored row set holds as REST lists them; undefined where a row the web code cannot parse leaves the page to REST. */
@@ -278,7 +279,7 @@ export function useRuns(
   const count = useRunCount(devUserId, query, (window?.items ?? []).map((run) => run.jobId).join(","), enabled && next !== undefined);
   // The viewer's runs appearing, finishing or going, plus each run REST still shows moving:
   // a replica showing it finished must not drop the subject whose notice brings the final read.
-  useLiveSubjects(viaRest && !searchLive ? [enabled && runListSubject(devUserId, query), ...activeJobSubjects(rest, live.staged)] : [], queryKey);
+  useLiveSubjects(viaRest && !searchLive ? [...(enabled ? runListSubjects(devUserId, query) : []), ...activeJobSubjects(rest, live.staged)] : [], queryKey);
   // Same result object with the window or the replica's statuses laid over it; the data's type is unchanged.
   if (window) {
     const lowerBound = next !== undefined && count === undefined;
@@ -334,7 +335,7 @@ export function useActiveRuns(devUserId: string, query: RunQuery = {}) {
     enabled: viaRest,
   });
   const live = useReplicatedStatus(viaRest ? active.data : undefined);
-  useLiveSubjects(viaRest ? [runListSubject(devUserId, query), ...activeJobSubjects(active.data, live.staged)] : [], queryKey);
+  useLiveSubjects(viaRest ? [...runListSubjects(devUserId, query), ...activeJobSubjects(active.data, live.staged)] : [], queryKey);
   // Same result object with the replica's set or its statuses laid over the rows; the data's type is unchanged.
   if (window) return { ...active, data: window, error: null } as typeof active;
   return { ...active, data: live.data } as typeof active;

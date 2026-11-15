@@ -78,8 +78,8 @@ describe("run lists wait on runs appearing, finishing or going", () => {
   it.each([
     ["a settled page", () => vi.spyOn(api, "fetchRuns").mockResolvedValue(page([settled])),
       () => useRuns(VIEWER), [RUNS]],
-    ["a page with a run still moving, which keeps its job's subject", () => vi.spyOn(api, "fetchRuns").mockResolvedValue(page([moving])),
-      () => useRuns(VIEWER), ["job:job-moving", RUNS]],
+    ["a page with a run still moving, which keeps its job's subjects", () => vi.spyOn(api, "fetchRuns").mockResolvedValue(page([moving])),
+      () => useRuns(VIEWER), ["job:job-moving", "job_stage:job-moving", RUNS]],
     ["an empty active list, which a new run interrupts", () => vi.spyOn(api, "fetchActiveRuns").mockResolvedValue(page([])),
       () => useActiveRuns(VIEWER), [RUNS]],
     ["a task's graded runs", () => vi.spyOn(api, "fetchTaskRunBatch").mockResolvedValue(new Map() as Awaited<ReturnType<typeof api.fetchTaskRunBatch>>),
@@ -99,23 +99,37 @@ describe("run lists wait on runs appearing, finishing or going", () => {
     expect(read).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps a list filtered to an active status on `user:`, where a run starting adds a row", async () => {
+  it("hears a list filtered to an active status on `user:` and on the stored row's write, where a run starting adds a row", async () => {
     const read = vi.spyOn(api, "fetchRuns").mockResolvedValue(page([]));
     const { Wrapper } = liveWrapper();
     renderHook(() => useRuns(VIEWER, { status: "running" }), { wrapper: Wrapper });
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-    expect(streamSubjects()).toEqual([`user:${VIEWER}`]);
+    expect(streamSubjects()).toEqual([`user:${VIEWER}`, RUNS]);
 
     await act(async () => { emitChange([`user:${VIEWER}`]); await vi.advanceTimersByTimeAsync(1); });
     expect(read).toHaveBeenCalledTimes(2);
+    await act(async () => { emitChange([RUNS]); await vi.advanceTimersByTimeAsync(1); });
+    expect(read).toHaveBeenCalledTimes(3);
   });
 
-  it("keeps a list sorted by status on `user:`, where a run starting on another page moves its rows", async () => {
+  it("hears a list sorted by status on `user:` and on the stored row's write, where a run starting on another page moves its rows", async () => {
     vi.spyOn(api, "fetchRuns").mockResolvedValue(page([]));
     const { Wrapper } = liveWrapper();
     renderHook(() => useRuns(VIEWER, { sort: "status" }), { wrapper: Wrapper });
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-    expect(streamSubjects()).toEqual([`user:${VIEWER}`]);
+    expect(streamSubjects()).toEqual([`user:${VIEWER}`, RUNS]);
+  });
+
+  it("re-reads a run still moving when its stored row is written, after its job's own write", async () => {
+    const read = vi.spyOn(api, "fetchRuns").mockResolvedValue(page([moving]));
+    const { Wrapper } = liveWrapper();
+    renderHook(() => useRuns(VIEWER), { wrapper: Wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+
+    await act(async () => { emitChange(["job:job-moving"]); await vi.advanceTimersByTimeAsync(1); });
+    expect(read).toHaveBeenCalledTimes(2);
+    await act(async () => { emitChange(["job_stage:job-moving"]); await vi.advanceTimersByTimeAsync(1); });
+    expect(read).toHaveBeenCalledTimes(3);
   });
 });
 
@@ -162,7 +176,7 @@ describe("a listed run's status comes from the replica once it delivers", () => 
     const { Wrapper } = liveWrapper();
     renderHook(() => useRuns(VIEWER), { wrapper: Wrapper });
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-    expect(streamSubjects()).toEqual(["job:job-moving", "job_stage:job-queued", RUNS]);
+    expect(streamSubjects()).toEqual(["job:job-moving", "job_stage:job-moving", "job_stage:job-queued", RUNS]);
   });
 
   it("never moves a settled REST row back to an active status from a replica behind the read", async () => {
