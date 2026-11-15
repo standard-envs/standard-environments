@@ -5,3 +5,10 @@
   status: pass
   method: "Read the front matter and the Initial guides section (lines 48-70) against getting-started.json's roles table, test_docs_seed.py's roles-table check and load_seed_guides in docs_seed.py, and ran test_owner_keys_copy.py and test_docs_seed.py. Saw lines 34-43 and 81-102 only through a search; did not read the editing, publication or revision sections."
   details: "Added two lines to Initial guides: the admin row of the Getting started roles table says only the owner runs on the owner's keys, and no checked-in guide may say platform key or platform funding, held by test_owner_keys_copy.py (#1581)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1581-getting-started-owner-keys"
+  at: "2026-11-15T15:46:09Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraph I added (Initial guides, lines 62-64) against test_owner_keys_copy.py as now written (block_map text, the _PLATFORM_FUNDING pattern and the four-case test), after the headless review found the note overstated the first version of the test. Did not re-read the rest of the note."
+  details: "Reworded the added lines: the guard covers variants such as platform-funded and reads each block's text with styled runs joined (headless review finding, #1581)."
