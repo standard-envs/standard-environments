@@ -820,6 +820,9 @@ class Scrubber:
         for secret in self._secrets:
             # The forms `__call__` masks, plus those up to the secret's own length: a
             # window shorter than a secret still holds the start of it.
+            # Review (PR 1899), shown invalid: an encoded form longer than both is not
+            # held back. A streamed window is 1 MiB or more (`FLUSH_CHARS`), so that
+            # takes a megabyte-long form: 16 nested JSON encodings of a 4 KiB key file.
             for form in self._known_forms(secret, max(len(text), len(secret))):
                 start = _split_start(text, cut, form)
                 if start is not None:
