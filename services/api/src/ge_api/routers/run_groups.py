@@ -389,8 +389,8 @@ async def _fan_out_group(
     skill_overlay = await launch_overlay_record(
         session, principal, launch.skill_overlay_id
     )
-    # A session holds loaded rows weakly; holding the launch's keys here lets each
-    # child's `session.get` find them rather than read them again after collection.
+    # The session holds loaded rows weakly, so after GC each child's `session.get`
+    # would read the launch's keys again; holding them here keeps it to one read.
     _held_keys = [
         await session.get(UserCredential, credential_id)
         for credential_id in (launch.credential_id, launch.judge_credential_id)

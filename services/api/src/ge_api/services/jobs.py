@@ -4409,10 +4409,10 @@ async def submit_task_job(
         ),
     )
     session.add(job)
-    # A fan-out writes its jobs in one flush, but a priced route rolls back here before
-    # it is abandoned, and no relationship orders a draft run's row after its job.
+    # A fan-out defers this flush. A priced route flushes so a failed insert rolls back
+    # before cleanup, and a draft run does because nothing orders its row after the job.
     # Review finding shown invalid: an unflushed job loses nothing. Its id is made
-    # here, no caller reads a server default before the flush, and RETURNING fills them.
+    # here, no caller reads a server default before the flush, and RETURNING fills it.
     flush = flush or prepared_route is not None or draft_revision_id is not None
     try:
         if flush:

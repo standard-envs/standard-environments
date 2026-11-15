@@ -91,7 +91,7 @@ async def test_each_added_task_adds_no_statement(
                 **judging,
             },
         }
-        # A busy API collects often, dropping rows the session holds weakly.
+        # A busy API runs GC often, which drops rows the session holds weakly.
         thresholds = gc.get_threshold()
         gc.set_threshold(1, 1, 1)
         try:

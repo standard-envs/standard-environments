@@ -370,8 +370,8 @@ class JobSubmission(Base):
         ),
     )
 
-    #: Ours, made at submit time, before Harbor has any id; it indexes every other
-    #: table, and as the client-made sentinel it lets one flush insert many jobs.
+    #: Ours, made at submit time before Harbor has any id; every table keys on it.
+    #: Made in Python as the insert sentinel, so one flush can insert many jobs.
     job_id: Mapped[UUID] = mapped_column(
         sa.Uuid,
         primary_key=True,

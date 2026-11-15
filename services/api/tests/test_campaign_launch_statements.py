@@ -33,8 +33,8 @@ async def _counted(client, session, url: str, body: dict) -> tuple[dict, int]:
     await session.execute(sa.delete(RunGroupSummaryAsk))
     # The suite drains scores before each route; production's worker does that.
     session.info["score_projector"] = False
-    # A long-running API collects cycles often, which drops rows the identity map holds
-    # weakly; collecting at every allocation makes that happen here too.
+    # A busy API runs GC often, which drops rows the session holds weakly. A threshold
+    # of 1 makes GC run that often here.
     thresholds = gc.get_threshold()
     gc.set_threshold(1, 1, 1)
     try:
@@ -50,7 +50,7 @@ async def test_a_start_runs_no_statement_per_pledged_task(
     client, session, users, fake_catalogs, drain_starter
 ) -> None:
     """2026-11-14: two production starts ran 2,396 and 2,399 statements and took 72
-    and 78 s, because each pledged task's job, credential and judge rows went alone."""
+    and 78 s, because each pledged task's job, credential and env rows went in alone."""
     dataset_id, run = await _bench(client, session, fake_catalogs, count=8)
     run = {**run, "env": OWN_JUDGE}
 
