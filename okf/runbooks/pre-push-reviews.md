@@ -77,6 +77,15 @@ The hook judges a receipt with `scripts/review_receipt.py` from the pushing chec
 because that checkout's `CLAUDE.md` decides what its session writes. A branch with no
 copy of the script gets the one beside the hook.
 
+The hook hands every push to the `pre-push` task in the `mise.toml` beside it
+(`mise run pre-push`), which finds the interpreter uv gives that checkout's
+`.python-version` and runs the hook's checks with it from the pushing checkout, so none
+of them runs on the calling shell's `python3` and PATH is left alone. For that push
+the hook trusts the `mise.toml` of its own checkout, so a worktree needs no
+`mise trust`, and installs none of its pinned tools. It refuses a push when mise is not
+installed. mise forwards SIGTERM and SIGHUP to the hook, and a terminal's Ctrl-C reaches
+it directly; a SIGINT sent to mise's process alone depends on mise's own Ctrl-C handler.
+
 Codex's native stream does not report the served model or reviewed commit scope;
 the receipt records those values from the actual invocation. The checker validates
 the command and scope, the transcript hash, one native thread and a completed turn

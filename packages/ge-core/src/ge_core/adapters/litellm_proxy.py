@@ -694,12 +694,55 @@ class LiteLlmProxyClient:
         )
 
     async def revoke_virtual_key_alias(self, alias: str) -> None:
-        await self._request(
-            "POST",
-            "/key/delete",
-            json={"key_aliases": [alias]},
-            accept_missing_key=True,
-        )
+        """Delete every key under `alias` when /key/list finds one. LiteLLM logs a
+        delete that finds no key as two ERROR tracebacks, so none is sent then."""
+        # A found key is deleted by alias, so a mint since the lookup goes too; a mint
+        # after an empty lookup needs its caller to ask again, as stop_se_key does.
+        if await self._alias_has_key(alias):
+            await self._request(
+                "POST",
+                "/key/delete",
+                json={"key_aliases": [alias]},
+                accept_missing_key=True,
+            )
+
+    async def _alias_has_key(self, alias: str) -> bool:
+        """Whether /key/list holds a key whose alias is exactly `alias`, reading
+        each page of at most 100, LiteLLM's own limit, until one is found."""
+        page = 1
+        while True:
+            query = (
+                f"key_alias={quote(alias, safe='')}&size=100&page={page}"
+                "&return_full_object=true&substring_matching=false"
+            )
+            response = await self._request("GET", f"/key/list?{query}")
+            data = self._json_object(response, endpoint="/key/list")
+            keys, pages = data.get("keys"), data.get("total_pages")
+            # bool subclasses int; a boolean or negative page count must not end it.
+            if (
+                not isinstance(keys, list)
+                or not isinstance(pages, int)
+                or isinstance(pages, bool)
+                or pages < 0
+            ):
+                raise LiteLlmProxyContractError(
+                    "LiteLLM /key/list returned no key list"
+                )
+            # A row whose alias is missing cannot be confirmed, so the revoke fails.
+            aliases = [
+                key.get("key_alias") if isinstance(key, Mapping) else None
+                for key in keys
+            ]
+            if not all(isinstance(found, str) for found in aliases):
+                raise LiteLlmProxyContractError(
+                    "LiteLLM /key/list returned no key list"
+                )
+            # A gateway that matched the alias loosely must not cause a delete.
+            if alias in aliases:
+                return True
+            if page >= pages:
+                return False
+            page += 1
 
     async def _best_effort_revoke(self, identifier: str, *, alias: str) -> None:
         try:

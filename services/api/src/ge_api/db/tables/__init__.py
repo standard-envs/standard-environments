@@ -95,8 +95,13 @@ from ge_api.db.tables.compute_usage import (
     ComputePrice,
     ComputeUsageAmount,
     ComputeUsageAttempt,
+    ComputeUsageAttemptNumbers,
     ComputeUsageClose,
+    ComputeUsageDayAsk,
     ComputeUsageMeasurement,
+    ComputeUsageMonthAsk,
+    ComputeUsageMonthLines,
+    ComputeUsageNumberAsk,
 )
 from ge_api.db.tables.configuration_efforts import ConfigurationObservedEfforts
 from ge_api.db.tables.content_scans import ContentScan
@@ -386,8 +391,13 @@ __all__ = [
     "ComputePrice",
     "ComputeUsageAmount",
     "ComputeUsageAttempt",
+    "ComputeUsageAttemptNumbers",
     "ComputeUsageClose",
+    "ComputeUsageDayAsk",
     "ComputeUsageMeasurement",
+    "ComputeUsageMonthAsk",
+    "ComputeUsageMonthLines",
+    "ComputeUsageNumberAsk",
     "CostAttribution",
     "JobServingProvider",
     "Dataset",
@@ -518,6 +528,8 @@ __all__ = [
     "RepoImportTask",
     "RepoSource",
     "SiteCounts",
+    "BenchmarkFacetPair",
+    "BenchmarkFacetStale",
     "CatalogSearchIndexVersion",
     "Skill2EnvGeneration",
     "Skill2EnvShareRequest",
@@ -557,6 +569,7 @@ __all__ = [
     "ZeroPublicationRevision",
 ]
 
+from ge_api.db.tables.benchmark_facets import BenchmarkFacetPair, BenchmarkFacetStale
 from ge_api.db.tables.catalog_search import CatalogSearchIndexVersion
 from ge_api.db.tables.leaderboard_model_groups import (
     LeaderboardModelGroup,

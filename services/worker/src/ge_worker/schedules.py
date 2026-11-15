@@ -64,6 +64,8 @@ def housekeeping(
         Sweep("score-drain-ask", timedelta(minutes=5), "ask_for_score_drain"),
         # One timer over Analyze marks: it retries a rebuild start lost after a commit.
         Sweep("analyze-rebuild-ask", timedelta(minutes=5), "ask_for_analyze_rebuilds"),
+        # The one timer over compute usage asks: its consumer's backoff has no ceiling.
+        Sweep("compute-usage-asks", timedelta(minutes=5), "wake_compute_usage_asks"),
         Sweep("campaign-reconcile", timedelta(minutes=5), "reconcile_campaigns"),
         Sweep(
             "image-build-progress", timedelta(minutes=1), "recover_image_build_progress"

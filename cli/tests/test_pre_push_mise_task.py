@@ -1,0 +1,393 @@
+"""The pre-push hook hands each push to the `pre-push` mise task, which finds uv's
+Python and runs the hook with it from the pushed checkout."""
+
+from __future__ import annotations
+
+import json
+import os
+import select
+import shutil
+import signal
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+import pytest
+
+from cli.tests.test_repo_tooling import _hook_make_calls_for_change
+
+ROOT = Path(__file__).parents[2]
+#: Two refs in one push, as git lists them: one line each.
+UPDATES = (
+    "refs/heads/topic 1111 refs/heads/topic 0000\n"
+    "refs/heads/other 2222 refs/heads/other 0000\n"
+)
+#: A pinned tool no release provides, as a machine that never ran `mise install` has.
+MISSING_TOOL = '[tools]\n"aqua:cli/cli" = "0.0.1-not-a-release"\n'
+
+
+def _hook_repo(tmp_path: Path) -> Path:
+    """A git repository holding a copy of the real hook, as a checkout does."""
+    repo = tmp_path / "repo"
+    (repo / ".githooks").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    shutil.copy2(ROOT / ".githooks" / "pre-push", repo / ".githooks" / "pre-push")
+    return repo
+
+
+def _command(folder: Path, name: str, body: str) -> Path:
+    """Write an executable Python command called *name* into *folder*."""
+    folder.mkdir(parents=True, exist_ok=True)
+    command = folder / name
+    command.write_text(f"#!{sys.executable}\n{body}")
+    command.chmod(0o755)
+    return command
+
+
+def _task_script() -> str:
+    """The `pre-push` task's script, as `mise.toml` defines it."""
+    return tomllib.loads((ROOT / "mise.toml").read_text())["tasks"]["pre-push"]["run"]
+
+
+def _real_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, checkout: Path = ROOT
+) -> list[str]:
+    """The command that runs *checkout*'s task through the real mise and uv as the hook
+    does, with a failing `python3` first on PATH; skips where either tool is missing."""
+    if shutil.which("mise") is None or shutil.which("uv") is None:
+        pytest.skip("mise or uv is not installed")
+    _command(
+        tmp_path / "shell", "python3", "raise SystemExit('the shell python ran')\n"
+    )
+    monkeypatch.delenv("GE_PRE_PUSH_PYTHON")
+    monkeypatch.setenv("PATH", f"{tmp_path / 'shell'}:{os.environ['PATH']}")
+    monkeypatch.setenv("GE_PRE_PUSH_ROOT", str(tmp_path))
+    monkeypatch.setenv("MISE_TRUSTED_CONFIG_PATHS", str(checkout))
+    monkeypatch.setenv("MISE_TASK_RUN_AUTO_INSTALL", "false")
+    return ["mise", "--cd", str(checkout), "run", "--quiet", "pre-push", "--"]
+
+
+def test_the_hook_hands_the_push_to_the_mise_task(tmp_path, monkeypatch) -> None:
+    """Called by git, the hook runs `mise run pre-push` from its own checkout with the
+    pushed checkout, that checkout's trust, no tool install, git's arguments, refs."""
+    repo = _hook_repo(tmp_path)
+    record = tmp_path / "mise-call.json"
+    _command(
+        tmp_path / "bin",
+        "mise",
+        "import json, os, sys\n"
+        "names = ('GE_PRE_PUSH_ROOT', 'MISE_TRUSTED_CONFIG_PATHS',\n"
+        "         'MISE_TASK_RUN_AUTO_INSTALL', 'GE_PRE_PUSH_PYTHON')\n"
+        f"with open({str(record)!r}, 'w') as out:\n"
+        "    json.dump({'argv': sys.argv[1:], 'stdin': sys.stdin.read(),\n"
+        "               'env': {name: os.environ.get(name) for name in names}}, out)\n"
+        "raise SystemExit(5)\n",
+    )
+    monkeypatch.delenv("GE_PRE_PUSH_PYTHON")
+    hook = repo / ".githooks" / "pre-push"
+
+    done = subprocess.run(
+        [str(hook), "origin", "https://example.invalid/repo.git"],
+        cwd=repo,
+        env=os.environ
+        | {
+            "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+            "MISE_TRUSTED_CONFIG_PATHS": "/already/trusted",
+        },
+        input=UPDATES,
+        capture_output=True,
+        text=True,
+    )
+
+    call = json.loads(record.read_text())
+    argv: list[str] = call["argv"]
+    checkout, script, rest = argv[1], argv[6], argv[7:]
+    assert done.returncode == 5, done.stderr
+    assert argv[0] == "--cd" and Path(checkout).resolve() == repo.resolve()
+    assert argv[2:6] == ["run", "--quiet", "pre-push", "--"]
+    assert Path(script).resolve() == hook.resolve()
+    assert rest == ["origin", "https://example.invalid/repo.git"]
+    assert call["stdin"] == UPDATES
+    assert Path(call["env"].pop("GE_PRE_PUSH_ROOT")).resolve() == repo.resolve()
+    assert call["env"] == {
+        "MISE_TRUSTED_CONFIG_PATHS": f"{checkout}:/already/trusted",
+        "MISE_TASK_RUN_AUTO_INSTALL": "false",
+        "GE_PRE_PUSH_PYTHON": None,
+    }
+
+
+def test_a_push_without_mise_is_refused_and_says_why(tmp_path, monkeypatch) -> None:
+    """With no mise on PATH the hook stops the push and names what to install."""
+    repo = _hook_repo(tmp_path)
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for name in ("git", "dirname", "basename"):
+        found = shutil.which(name)
+        assert found is not None
+        (tools / name).symlink_to(found)
+    monkeypatch.delenv("GE_PRE_PUSH_PYTHON")
+
+    done = subprocess.run(
+        [str(repo / ".githooks" / "pre-push"), "origin", "unused"],
+        cwd=repo,
+        env=os.environ | {"PATH": str(tools)},
+        input=UPDATES,
+        capture_output=True,
+        text=True,
+    )
+
+    assert done.returncode == 1
+    assert "pre-push: mise is not on PATH" in done.stderr
+
+
+def _run_task_script(
+    tmp_path: Path, uv_body: str, *command: str
+) -> subprocess.CompletedProcess[str]:
+    """Run the task's script as mise does, with a fake `uv`, a `python3` only uv knows
+    of, and another `python3` first on PATH standing in for the calling shell's."""
+    _command(tmp_path / "shell", "python3", "print('the shell python')\n")
+    _command(tmp_path / "shell", "uv", uv_body)
+    _command(tmp_path / "uv-python", "python3", "print('the uv python')\n")
+    pushed = tmp_path / "pushed"
+    pushed.mkdir(exist_ok=True)
+    return subprocess.run(
+        ["sh", "-c", _task_script(), "pre-push", *command],
+        cwd=tmp_path,
+        env=os.environ
+        | {
+            "PATH": f"{tmp_path / 'shell'}:{os.environ['PATH']}",
+            "GE_PRE_PUSH_ROOT": str(pushed),
+        },
+        input=UPDATES,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_the_task_hands_the_hook_uvs_python_in_the_pushed_checkout(tmp_path) -> None:
+    """The task's command is given uv's interpreter by path, with PATH as the shell had
+    it, the pushed checkout as its folder and git's whole ref list."""
+    uv = (
+        "import sys\n"
+        "lookup = ['run', '--quiet', '--no-project', 'python']\n"
+        "assert sys.argv[1:5] == lookup, sys.argv\n"
+        "assert sys.stdin.read() == '', 'uv was handed the ref list'\n"
+        f"print({str(tmp_path / 'uv-python' / 'python3')!r})\n"
+    )
+
+    done = _run_task_script(
+        tmp_path, uv, "sh", "-c", '"$GE_PRE_PUSH_PYTHON"; python3; pwd; cat'
+    )
+
+    assert done.returncode == 0, done.stderr
+    handed, on_path, folder, *updates = done.stdout.splitlines()
+    assert (handed, on_path) == ("the uv python", "the shell python")
+    assert Path(folder).resolve() == (tmp_path / "pushed").resolve()
+    assert "".join(line + "\n" for line in updates) == UPDATES
+    assert _run_task_script(tmp_path, uv, "sh", "-c", "exit 7").returncode == 7
+
+
+def test_the_task_stops_when_uv_finds_no_python(tmp_path) -> None:
+    """A uv that cannot name a Python fails the push before the gate's command runs."""
+    done = _run_task_script(
+        tmp_path, "raise SystemExit(3)\n", "sh", "-c", "echo the gate ran"
+    )
+
+    assert done.returncode != 0
+    assert "the gate ran" not in done.stdout
+
+
+def test_mise_runs_the_task_on_the_pinned_python(tmp_path, monkeypatch) -> None:
+    """Through the real mise and uv, a command handed to the task is given the Python
+    `.python-version` pins, though a failing `python3` leads the caller's PATH."""
+    task = _real_task(tmp_path, monkeypatch)
+    version = "import sys; print('%d.%d.%d' % sys.version_info[:3])"
+
+    done = subprocess.run(
+        [*task, "sh", "-c", f'"$GE_PRE_PUSH_PYTHON" -c "{version}"; pwd; cat'],
+        cwd=tmp_path,
+        input=UPDATES,
+        capture_output=True,
+        text=True,
+    )
+
+    assert done.returncode == 0, done.stderr
+    python, folder, *updates = done.stdout.splitlines()
+    assert python == (ROOT / ".python-version").read_text().strip()
+    assert Path(folder).resolve() == tmp_path.resolve()
+    assert "".join(line + "\n" for line in updates) == UPDATES
+
+
+def test_the_real_task_installs_no_missing_tool(tmp_path, monkeypatch) -> None:
+    """The helper runs mise as the hook does: a pinned tool no release provides is left
+    alone and the task's command still runs."""
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    task_file = (ROOT / "mise.toml").read_text()
+    assert task_file.count("[tools]\n") == 1
+    (checkout / "mise.toml").write_text(task_file.replace("[tools]\n", MISSING_TOOL))
+    for name in ("mise.lock", ".python-version"):
+        shutil.copy2(ROOT / name, checkout / name)
+    task = _real_task(tmp_path, monkeypatch, checkout)
+
+    done = subprocess.run(
+        [*task, "sh", "-c", "echo the command ran"],
+        cwd=tmp_path,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+    )
+
+    assert (done.returncode, done.stdout) == (0, "the command ran\n"), done.stderr
+
+
+def _signalled_task(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    own_group: bool,
+    start_seconds: float = 120,
+) -> subprocess.Popen[str]:
+    """Start the real task on a command that names the stop signal it is sent and exits
+    7, and return mise's process once that command has said it is ready."""
+    task = _real_task(tmp_path, monkeypatch)
+    # Blocked before "started" and read with sigwait, so an early signal is kept.
+    waits = (
+        "import signal\n"
+        "stops = {signal.SIGTERM, signal.SIGHUP, signal.SIGINT}\n"
+        "signal.pthread_sigmask(signal.SIG_BLOCK, stops)\n"
+        "print('started', flush=True)\n"
+        "print(signal.Signals(signal.sigwait(stops)).name, flush=True)\n"
+        "raise SystemExit(7)\n"
+    )
+    process = subprocess.Popen(
+        [*task, "sh", "-c", 'exec "$GE_PRE_PUSH_PYTHON" -c "$1"', "sh", waits],
+        cwd=tmp_path,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        start_new_session=own_group,
+    )
+    try:
+        assert process.stdout is not None
+        # The start has one deadline, so a stalled mise or uv fails the test.
+        ready, _, _ = select.select([process.stdout], [], [], start_seconds)
+        started = process.stdout.readline() if ready else ""
+        assert started == "started\n", f"{started!r} in {start_seconds} s"
+    except BaseException:
+        process.kill()
+        process.wait()
+        raise
+    return process
+
+
+def test_a_task_that_never_starts_fails_the_test_and_is_stopped(
+    tmp_path, monkeypatch
+) -> None:
+    """A task that stalls before its command is ready fails the test at the deadline
+    and is not left running."""
+    stalled = ["sh", "-c", "exec sleep 600", "stalled"]
+    monkeypatch.setattr(sys.modules[__name__], "_real_task", lambda *_args: [*stalled])
+    spawned: list[subprocess.Popen[str]] = []
+    popen = subprocess.Popen
+
+    def recorded(*args, **kwargs) -> subprocess.Popen[str]:
+        """Start the process as `subprocess.Popen` does and keep it for the check."""
+        spawned.append(popen(*args, **kwargs))
+        return spawned[-1]
+
+    monkeypatch.setattr(subprocess, "Popen", recorded)
+
+    with pytest.raises(AssertionError, match="'' in 1 s"):
+        _signalled_task(tmp_path, monkeypatch, own_group=False, start_seconds=1)
+
+    assert spawned[0].returncode == -signal.SIGKILL
+
+
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP"])
+def test_mise_forwards_a_stop_signal_to_the_task(tmp_path, monkeypatch, name) -> None:
+    """A stop signal sent to the process git started, which is mise, arrives at the
+    command the task runs, as the hook's own traps need."""
+    # SIGINT is the next test's: mise hands it to its Ctrl-C handler, not this
+    # forwarding thread, and on a heavily loaded machine that path can lose it.
+    process = _signalled_task(tmp_path, monkeypatch, own_group=False)
+    try:
+        process.send_signal(getattr(signal, name))
+        output, _ = process.communicate(timeout=30)
+    finally:
+        process.kill()
+
+    assert output == f"{name}\n"
+    assert process.returncode == 7
+
+
+def test_a_ctrl_c_reaches_the_task_from_the_terminal(tmp_path, monkeypatch) -> None:
+    """SIGINT sent to mise's whole process group, as a terminal sends Ctrl-C, arrives at
+    the command the task runs without mise passing it on."""
+    process = _signalled_task(tmp_path, monkeypatch, own_group=True)
+    try:
+        os.killpg(process.pid, signal.SIGINT)
+        output, _ = process.communicate(timeout=30)
+    finally:
+        process.kill()
+
+    assert output == "SIGINT\n"
+    assert process.returncode == 7
+
+
+def test_a_push_from_a_shell_with_an_unusable_python_reaches_the_gate(
+    tmp_path, monkeypatch
+) -> None:
+    """The real hook, mise and uv carry a push to the gate though the shell's `python3`
+    cannot run the hook's scripts (Python 3.9) and a pinned tool is gone."""
+    real_uv = shutil.which("uv")
+    if shutil.which("mise") is None or real_uv is None:
+        pytest.skip("mise or uv is not installed")
+    monkeypatch.delenv("GE_PRE_PUSH_PYTHON")
+    ran = tmp_path / "shell-python-ran"
+
+    def push(
+        repo: Path, env: dict[str, str], updates: str
+    ) -> subprocess.CompletedProcess[str]:
+        """Run the hook as git does: the task file beside it, a failing `python3` first
+        on PATH, and the real uv answering only the task's interpreter lookup."""
+        task_file = (ROOT / "mise.toml").read_text()
+        assert task_file.count("[tools]\n") == 1
+        (repo / "mise.toml").write_text(task_file.replace("[tools]\n", MISSING_TOOL))
+        for name in ("mise.lock", ".python-version"):
+            shutil.copy2(ROOT / name, repo / name)
+        doubles = repo.parent / "bin"
+        for double in doubles.iterdir():
+            body = double.read_text().removeprefix("#!/usr/bin/env python3\n")
+            double.write_text(f"#!{sys.executable}\n{body}")
+        gate_uv = doubles / "uv-in-the-gate"
+        (doubles / "uv").rename(gate_uv)
+        (doubles / "uv").write_text(
+            "#!/bin/sh\n"
+            f'[ "$1 $3" = "run --no-project" ] && exec {real_uv} "$@"\n'
+            f'exec {gate_uv} "$@"\n'
+        )
+        (doubles / "uv").chmod(0o755)
+        _command(
+            tmp_path / "shell",
+            "python3",
+            f"open({str(ran)!r}, 'w').close()\nraise SystemExit(1)\n",
+        )
+        return subprocess.run(
+            [str(repo / ".githooks" / "pre-push"), "origin", "unused"],
+            cwd=repo,
+            env=env | {"PATH": f"{tmp_path / 'shell'}:{env['PATH']}"},
+            input=updates,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+
+    _calls, output = _hook_make_calls_for_change(
+        tmp_path, "cli/tests/test_commands.py", hook_runner=push
+    )
+
+    assert not ran.exists(), output
+    assert "running 1 touched Python test files" in output

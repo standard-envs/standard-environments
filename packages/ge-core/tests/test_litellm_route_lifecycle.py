@@ -7,6 +7,7 @@ from uuid import UUID
 
 import httpx
 import pytest
+from litellm_gateway_replies import key_list, missing_key
 from pydantic import SecretStr
 
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
@@ -37,6 +38,7 @@ JOB_ID = UUID("11111111-1111-1111-1111-111111111111")
 
 REAL_MODEL = "cheaperinference/gpt-4.1-nano"
 LOGIN_ENTRY = "ge-own-22222222222222222222222222222222-0123456789ab"
+KEY_ALIAS = f"ge-job-{JOB_ID}"
 
 
 def _own_key_request() -> GatewayRouteRequest:
@@ -63,20 +65,6 @@ def _login_registration() -> LoginModelRegistration:
     )
 
 
-def _missing_key_response() -> httpx.Response:
-    return httpx.Response(
-        404,
-        json={
-            "error": {
-                "message": "{'error': 'No keys found'}",
-                "type": "internal_server_error",
-                "param": "None",
-                "code": "404",
-            }
-        },
-    )
-
-
 async def test_first_activation_mints_after_absent_alias_cleanup(
     tmp_path: Path,
 ) -> None:
@@ -84,8 +72,10 @@ async def test_first_activation_mints_after_absent_alias_cleanup(
 
     def respond(request: httpx.Request) -> httpx.Response:
         calls.append(request.url.path)
+        if request.url.path == "/key/list":
+            return key_list(KEY_ALIAS)
         if request.url.path == "/key/delete":
-            return _missing_key_response()
+            return missing_key()
         return httpx.Response(
             200, json={"key": "sk-run-secret", "token_id": "hashed-token-id"}
         )
@@ -106,7 +96,56 @@ async def test_first_activation_mints_after_absent_alias_cleanup(
         )
 
     assert route.token_id == "hashed-token-id"
-    assert calls == ["/key/delete", "/key/generate"]
+    assert calls == ["/key/list", "/key/generate"]
+
+
+async def test_activation_deletes_a_key_a_dead_worker_left_before_minting(
+    tmp_path: Path,
+) -> None:
+    """A key minted before its token was saved is found and deleted by alias."""
+    left_behind = "9f" * 32
+    calls: list[tuple[str, object]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Answer as a gateway still holding the earlier worker's key."""
+        sent: object = (
+            dict(request.url.params)
+            if request.method == "GET"
+            else json.loads(request.read())
+        )
+        calls.append((request.url.path, sent))
+        if request.url.path == "/key/list":
+            return key_list(KEY_ALIAS, left_behind)
+        if request.url.path == "/key/delete":
+            return httpx.Response(200, json={"deleted_keys": [left_behind]})
+        return httpx.Response(
+            200, json={"key": "sk-run-secret", "token_id": "hashed-token-id"}
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        lifecycle = LiteLlmRouteLifecycle(
+            proxy=LiteLlmProxyClient(
+                base_url="https://gateway.test", master_key="sk-master", http=http
+            ),
+            secrets=LocalFileSecretStore(tmp_path / "secrets"),
+        )
+        await lifecycle.prepare(
+            GatewayRouteRequest(
+                job_id=JOB_ID,
+                user_id="contributor-7",
+                model="openrouter/openai/gpt-4.1",
+            )
+        )
+
+    assert [path for path, _ in calls] == ["/key/list", "/key/delete", "/key/generate"]
+    assert calls[0][1] == {
+        "key_alias": KEY_ALIAS,
+        "size": "100",
+        "page": "1",
+        "return_full_object": "true",
+        "substring_matching": "false",
+    }
+    assert calls[1][1] == {"key_aliases": [KEY_ALIAS]}
 
 
 async def test_job_route_persists_only_opaque_identity_and_materializes_runtime(
@@ -116,6 +155,8 @@ async def test_job_route_persists_only_opaque_identity_and_materializes_runtime(
 
     def respond(request: httpx.Request) -> httpx.Response:
         calls.append((request.url.path, request.read()))
+        if request.url.path == "/key/list":
+            return key_list(KEY_ALIAS)
         return httpx.Response(
             200,
             json={"key": "sk-run-secret", "token_id": "hashed-token-id"},
@@ -146,7 +187,7 @@ async def test_job_route_persists_only_opaque_identity_and_materializes_runtime(
         "OPENAI_API_KEY": "sk-run-secret",
         "OPENAI_BASE_URL": "https://gateway.test/v1",
     }
-    assert [call[0] for call in calls] == ["/key/delete", "/key/generate"]
+    assert [call[0] for call in calls] == ["/key/list", "/key/generate"]
     assert b'"job_id":"11111111-1111-1111-1111-111111111111"' in calls[1][1]
     assert b'"trial_id"' not in calls[1][1]
 
@@ -169,6 +210,8 @@ async def test_release_revokes_before_destroying_local_material(tmp_path: Path) 
 
     def respond(request: httpx.Request) -> httpx.Response:
         calls.append(request.url.path)
+        if request.url.path == "/key/list":
+            return key_list(KEY_ALIAS)
         if request.url.path == "/key/generate":
             return httpx.Response(
                 200, json={"key": "sk-run-secret", "token_id": "hashed-token-id"}
@@ -192,7 +235,7 @@ async def test_release_revokes_before_destroying_local_material(tmp_path: Path) 
         )
         await lifecycle.release(route)
 
-    assert calls == ["/key/delete", "/key/generate", "/key/delete"]
+    assert calls == ["/key/list", "/key/generate", "/key/delete"]
     assert route.secret_ref is not None
     with pytest.raises(SecretNotFound):
         await secrets.get(route.secret_ref)
@@ -216,6 +259,8 @@ async def test_release_retries_secret_deletion_after_key_is_already_absent(
 
     def respond(request: httpx.Request) -> httpx.Response:
         nonlocal revoke_calls
+        if request.url.path == "/key/list":
+            return key_list(KEY_ALIAS)
         if request.url.path == "/key/generate":
             return httpx.Response(
                 200, json={"key": "sk-run-secret", "token_id": "hashed-token-id"}
@@ -223,7 +268,7 @@ async def test_release_retries_secret_deletion_after_key_is_already_absent(
         revoke_calls += 1
         if revoke_calls == 1:
             return httpx.Response(200, json={"deleted_keys": ["hashed-token-id"]})
-        return _missing_key_response()
+        return missing_key()
 
     secrets = TransientDeleteStore(tmp_path / "secrets")
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
@@ -270,6 +315,8 @@ async def test_prepare_compensates_when_secret_storage_fails() -> None:
 
     def respond(request: httpx.Request) -> httpx.Response:
         calls.append(request.url.path)
+        if request.url.path == "/key/list":
+            return key_list(KEY_ALIAS)
         if request.url.path == "/key/generate":
             return httpx.Response(
                 200, json={"key": "sk-run-secret", "token_id": "hashed-token-id"}
@@ -292,7 +339,7 @@ async def test_prepare_compensates_when_secret_storage_fails() -> None:
                 )
             )
 
-    assert calls == ["/key/delete", "/key/generate", "/key/delete"]
+    assert calls == ["/key/list", "/key/generate", "/key/delete"]
 
 
 async def test_prepare_reuses_the_durable_job_scoped_secret_reference(
@@ -306,6 +353,8 @@ async def test_prepare_reuses_the_durable_job_scoped_secret_reference(
     )
 
     def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/key/list":
+            return key_list(KEY_ALIAS)
         if request.url.path == "/key/generate":
             return httpx.Response(200, json=next(generated))
         return httpx.Response(200)
@@ -578,6 +627,8 @@ async def test_own_key_activation_only_mints_a_key_that_maps_the_real_model(
     def respond(request: httpx.Request) -> httpx.Response:
         """Record the gateway call and answer as the proxy would."""
         calls.append((request.url.path, request.read()))
+        if request.url.path == "/key/list":
+            return key_list(KEY_ALIAS)
         if request.url.path == "/key/generate":
             return httpx.Response(
                 200, json={"key": "sk-virtual", "token_id": "token-id"}
@@ -597,7 +648,7 @@ async def test_own_key_activation_only_mints_a_key_that_maps_the_real_model(
         await lifecycle.release(route)
 
     assert [path for path, _ in calls] == [
-        "/key/delete",
+        "/key/list",
         "/key/generate",
         "/key/delete",
     ]
@@ -615,6 +666,8 @@ async def test_a_shared_key_route_mints_a_key_with_no_mapping(tmp_path: Path) ->
 
     def respond(request: httpx.Request) -> httpx.Response:
         """Record the gateway call and answer as the proxy would."""
+        if request.url.path == "/key/list":
+            return key_list(KEY_ALIAS)
         if request.url.path == "/key/generate":
             bodies.append(request.read())
             return httpx.Response(
@@ -798,6 +851,8 @@ async def test_own_key_mint_failure_leaves_the_login_entry_alone(
     def respond(request: httpx.Request) -> httpx.Response:
         """Record the gateway call and answer as the proxy would."""
         calls.append(request.url.path)
+        if request.url.path == "/key/list":
+            return key_list(KEY_ALIAS)
         if request.url.path == "/key/generate":
             return httpx.Response(503, json={"error": {"message": "unavailable"}})
         return httpx.Response(200, json={"ok": True})

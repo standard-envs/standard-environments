@@ -13,9 +13,11 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, Timestamp, created_at, pg_enum
@@ -260,6 +262,12 @@ class ComputeUsageAmount(Base):
         sa.Index("ix_compute_usage_amounts_attempt", "attempt_id", "kind"),
         sa.Index("ix_compute_usage_amounts_month", "booked_month", "account"),
         sa.Index(
+            "ix_compute_usage_amounts_allocation_day",
+            "allocation_service",
+            "allocation_date",
+            postgresql_where=sa.text("kind = 'allocated'"),
+        ),
+        sa.Index(
             "uq_compute_usage_amounts_estimate",
             "attempt_id",
             unique=True,
@@ -328,3 +336,81 @@ class ComputeMonthClose(Base):
     )
     latest_usage_date: Mapped[date | None] = mapped_column(sa.Date)
     closed_at: Mapped[datetime] = created_at()
+
+
+# Derived from the books, not part of them: the worker rewrites these rows whenever a
+# books insert asks (`services/compute_usage_stored.py`).
+
+
+class ComputeUsageAttemptNumbers(Base):
+    """One attempt's estimate, billed and allocated cents and its parts, rewritten from
+    its amounts whenever an amount touching it is added."""
+
+    __tablename__ = "compute_usage_attempt_numbers"
+
+    attempt_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("compute_usage_attempts.attempt_id", ondelete="RESTRICT"),
+        primary_key=True,
+    )
+    estimate_cents: Mapped[int | None] = mapped_column(sa.BigInteger)
+    billed_cents: Mapped[int | None] = mapped_column(sa.BigInteger)
+    allocated_cents: Mapped[int | None] = mapped_column(sa.BigInteger)
+    #: `{part: [billed, allocated]}`, each null when that part has no such amount.
+    parts: Mapped[dict[str, list[int | None]]] = mapped_column(JSONB, nullable=False)
+    #: The calculation that wrote this row; a reader recalculates a row of another.
+    version: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    computed_at: Mapped[datetime] = mapped_column(
+        Timestamp, nullable=False, server_default=sa.func.now()
+    )
+
+
+class ComputeUsageNumberAsk(Base):
+    """A request to rewrite one attempt's numbers, appended in the writing commit."""
+
+    __tablename__ = "compute_usage_number_asks"
+
+    ask_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.Identity(always=True), primary_key=True
+    )
+    attempt_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False, index=True)
+
+
+class ComputeUsageDayAsk(Base):
+    """A new allocation run's (service, day): the worker rewrites every attempt any run
+    of that day gave a share to."""
+
+    __tablename__ = "compute_usage_day_asks"
+
+    ask_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.Identity(always=True), primary_key=True
+    )
+    allocation_service: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    allocation_date: Mapped[date] = mapped_column(sa.Date, nullable=False)
+
+
+class ComputeUsageMonthLines(Base):
+    """One month's lines and Cloud Run pools, rewritten when a bill line or an
+    allocation lands in it."""
+
+    __tablename__ = "compute_usage_month_lines"
+
+    month: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    lines: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    #: The newest usage day booked into the month; the month list reads it.
+    latest_usage_date: Mapped[date | None] = mapped_column(sa.Date)
+    version: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    computed_at: Mapped[datetime] = mapped_column(
+        Timestamp, nullable=False, server_default=sa.func.now()
+    )
+
+
+class ComputeUsageMonthAsk(Base):
+    """A request to rewrite one month's lines, appended in the writing commit."""
+
+    __tablename__ = "compute_usage_month_asks"
+
+    ask_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.Identity(always=True), primary_key=True
+    )
+    month: Mapped[str] = mapped_column(sa.Text, nullable=False, index=True)
