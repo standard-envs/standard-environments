@@ -164,13 +164,13 @@ RETRY_FIXED: dict[str, dict[str, str]] = {
     },
 }
 
-#: Tables the read's statements name only because SQLAlchemy loads them with each job
-#: (`selectin`): no value of theirs is read, so no write to them matters.
+#: Tables SQLAlchemy loads with each job (`selectin`) on their join column; no other
+#: column has a place, so the guard's raising pass fails if the read uses a value.
 RETRY_LOADED: dict[str, dict[str, str]] = {
-    "job_credentials": {"row": "loaded with each job; no value read"},
-    "job_env": {"row": "loaded with each job; no value read"},
-    "job_sandbox_gpus": {"row": "loaded with each job; no value read"},
-    "job_sandbox_images": {"row": "loaded with each job; no value read"},
+    "job_credentials": {"job_id": "loaded with each job; no value read"},
+    "job_env": {"job_id": "loaded with each job; no value read"},
+    "job_sandbox_gpus": {"job_id": "loaded with each job; no value read"},
+    "job_sandbox_images": {"job_id": "loaded with each job; no value read"},
 }
 
 #: The asker's access wakes nothing: each read checks it and so does every action, and

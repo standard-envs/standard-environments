@@ -16,6 +16,7 @@ from sqlalchemy.orm import (
     Mapper,
     ORMExecuteState,
     QueryContext,
+    defaultload,
     defer,
     object_mapper,
 )
@@ -160,6 +161,26 @@ def _unplaced(
     ]
 
 
+def _defers(
+    entity: Any, places: Mapping[str, set[str]], seen: frozenset[Mapper[Any]]
+) -> list[Any]:
+    """Options deferring, raising, *entity*'s unplaced columns and, through each
+    relationship it loads eagerly, those of the rows that load returns."""
+    mapper = sa.inspect(entity).mapper
+    options: list[Any] = [
+        defer(getattr(entity, prop.key), raiseload=True)
+        for prop in _unplaced(mapper, places)
+    ]
+    for relation in mapper.relationships:
+        if relation.lazy in ("selectin", "joined") and relation.mapper not in seen:
+            inner = _defers(relation.mapper.class_, places, seen | {mapper})
+            if inner:
+                options.append(
+                    defaultload(getattr(entity, relation.key)).options(*inner)
+                )
+    return options
+
+
 @contextmanager
 def raising_unplaced(session, places: Mapping[str, set[str]]) -> Iterator[None]:
     """Run the block with each entity *session* loads deferring its unplaced columns,
@@ -170,10 +191,10 @@ def raising_unplaced(session, places: Mapping[str, set[str]]) -> Iterator[None]:
         if not state.is_select or not isinstance(state.statement, sa.Select):
             return
         options = [
-            defer(getattr(entity, prop.key), raiseload=True)
+            option
             for found in state.statement.column_descriptions
             if (entity := found.get("entity")) is not None and found["expr"] is entity
-            for prop in _unplaced(sa.inspect(entity).mapper, places)
+            for option in _defers(entity, places, frozenset())
         ]
         if options:
             state.statement = state.statement.options(*options)

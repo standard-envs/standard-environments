@@ -25,8 +25,12 @@ from ge_api.db.tables import (
     CustomBenchmark,
     CustomBenchmarkTask,
     Job,
+    JobCredential,
+    JobEnv,
     JobGatewayRoute,
     JobProviderPhase,
+    JobSandboxGpu,
+    JobSandboxImage,
     JobSubmission,
     RunGroup,
     RunGroupAttemptCurrentExecution,
@@ -40,10 +44,16 @@ from ge_api.db.tables import (
     Trial,
     TrialReward,
     User,
+    UserCredential,
 )
 from ge_api.services.run_group_retries import read_run_group_operator_retry_state
 from ge_api.services.run_outputs import LOCAL_SHIP_PHASE
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.models.credential import (
+    CredentialKind,
+    CredentialProvider,
+    CredentialRole,
+)
 from ge_core.models.task import TaskVisibility
 from ge_core.models.trial import CredentialSource
 from ge_core.ports.identity import Principal, Role
@@ -896,6 +906,29 @@ async def test_the_retry_read_uses_no_column_without_a_place(
         j3.status, j3.finished_at = RunStatus.SUCCEEDED, sa.func.now()
         j3.harbor_job_config = {"agents": [{"name": "codex"}]}
         seed.add(Job(job_id=j3.job_id, harbor_payload={}))
+        # Each job's loaded rows exist, so the raising pass can catch a read of a value.
+        credential = UserCredential(
+            user_id=OWNER,
+            provider=CredentialProvider.ANTHROPIC,
+            kind=CredentialKind.OAUTH_SUBSCRIPTION,
+            label="agent_sub",
+            secret_ref=f"test:{uuid4().hex}",
+            fingerprint=uuid4().hex,
+            hint="claude",
+        )
+        seed.add(credential)
+        await seed.flush()
+        for loaded in (j1, j3):
+            loaded.env.append(JobEnv(name="REWARDKIT_JUDGE", value="codex"))
+            loaded.credentials.append(
+                JobCredential(
+                    role=CredentialRole.AGENT, credential_id=credential.credential_id
+                )
+            )
+            loaded.sandbox_images.append(
+                JobSandboxImage(reference="env:1", registry_reference="registry/env@1")
+            )
+            loaded.sandbox_gpus.append(JobSandboxGpu(phase="agent", count=1))
         void = _trial_of(j3, s.t2, "void")
         void.exception_type = "AgentTimeoutError"
         seed.add(void)

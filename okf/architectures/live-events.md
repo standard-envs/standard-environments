@@ -382,7 +382,8 @@ window.
 The tests live in two modules. `test_live_run_group_retry.py` places each fact the read uses
 in one of `RETRY_READ` (with a reason each), `RETRY_FIXED` (no later write can change it,
 each naming its writers), `RETRY_ACCESS` or `RETRY_LOADED` (the four tables SQLAlchemy
-loads with each job, whose values the read never uses). It holds the head's triggers to
+loads with each job, placed on their `job_id` join column alone, so a value of theirs
+that the read uses fails the guard). It holds the head's triggers to
 the registry, each per statement with its transition tables, and the downgrade's to
 `f0d2dd002eee`'s, and checks that one member reorder wakes each group on the benchmark
 once. `test_live_run_group_retry_writes.py` writes each watched table and column for real
@@ -393,10 +394,12 @@ Its guard, `test_the_retry_read_uses_no_column_without_a_place`, captures every 
 the read sends (with `statement_columns.py`) on a group where each branch runs, and fails on
 a table the statements name, or a column they join, filter, order on or return in a
 narrower projection, that no list holds; a whole row's columns are held at table level.
-It then runs the read again with each loaded row deferring its unplaced columns (not
-listed, not a primary key, its table not `row`) so that reading one raises, and fails
-naming the column; a joined eager load or a refresh that fills one past the deferral
-fails too. `RETRY_PLACES` merges the four lists for it.
+It then runs the read again with each loaded row, and each row an eager (`selectin` or
+joined) relationship loads with it, deferring its unplaced columns (not listed, not a
+primary key, its table not `row`) so that reading one raises, and fails naming the
+column; a joined eager load or a refresh that fills one past the deferral fails too.
+The guard's group holds one row of each `RETRY_LOADED` table on its slots' jobs, so
+that pass has rows to defer. `RETRY_PLACES` merges the four lists for it.
 
 Migration `20261105_live_activity_notify` adds one function, `live_activity()`, which sends the
 bare subject `activity`. Its own registry, `ACTIVITY_TABLES`, triggers it on insert and delete

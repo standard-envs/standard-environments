@@ -75,3 +75,10 @@
   status: pass
   method: "reread"
   details: "Reread the retry tests paragraph against statement_columns.py (projection rule, raising_unplaced) and the guard in test_live_run_group_retry_writes.py."
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix/retry-state-missed-wakes"
+  at: "2026-11-15T13:38:21Z"
+  kind: reread
+  status: pass
+  method: "Reread the run_group_retry tests paragraph against RETRY_LOADED in test_live_run_group_retry.py (each of the four tables places only job_id), _defers and raising_unplaced in statement_columns.py (defaultload chains defer the unplaced columns of rows a selectin or joined relationship loads) and the guard in test_live_run_group_retry_writes.py (one row of each loaded table on j1 and j3); the rest of the note was not re-read."
+  details: "RETRY_LOADED places job_id, not row; the raising pass defers eagerly loaded rows' columns and the guard seeds those rows. Red with job_env.value read off a loaded job: read job_env.value; green with the placement as row."
