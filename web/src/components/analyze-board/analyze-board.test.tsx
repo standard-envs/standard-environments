@@ -741,7 +741,7 @@ it("keeps the Sector section, and its docs anchor, on a board stored before sect
   expect(within(section).getByText("This board was stored before sectors; it is rebuilt with them.")).toBeTruthy();
 });
 
-it("anchors every board section for the docs, each bound to a heading of the Analyze guide that carries its name", () => {
+it("anchors every board section for the docs, each bound to a heading of the Analyze guide that carries its name", /** The SECTORS entries, the registry rows and the guide headings must agree, so none can drift. */ () => {
   // Vitest always starts in web/ (every test command here cds there); docs-context.test.tsx reads the seed the same way.
   const seedRoot = resolve(process.cwd(), "../services/api/src/ge_api");
   const guide = JSON.parse(readFileSync(resolve(seedRoot, "docs_seed/analyze.json"), "utf8")) as {

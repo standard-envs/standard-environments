@@ -2200,7 +2200,7 @@ it("still opens members of an archived benchmark", async () => {
   );
 });
 
-it("anchors its tab strip for the docs, so a click on any tab follows to the Tabs guide section", async () => {
+it("anchors its tab strip for the docs, so a click on any tab follows to the Tabs guide section", /** The tab strip is the custom-benchmark-tabs anchor and takes focus only from a reveal. */ async () => {
   serve([member(1)]);
 
   renderDetail();

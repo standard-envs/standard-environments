@@ -157,7 +157,7 @@ it("lets the reader resize the transcript and grading panes, keeping the split p
   expect(localStorage.getItem("ge.trial-pane-share")).toBe("48");
 });
 
-it("anchors the transcript pane, the grades pane and the SE analyze control for the docs", async () => {
+it("anchors the transcript pane, the grades pane and the SE analyze control for the docs", /** Each anchor takes focus only from a reveal, and the SE analyze one holds its control. */ async () => {
   renderPage(TRIAL);
   await screen.findByRole("button", { name: "SE analyze" });
 
@@ -168,7 +168,7 @@ it("anchors the transcript pane, the grades pane and the SE analyze control for 
   expect(document.querySelector('[data-docs-target="trial-analyze"]')).toContainElement(screen.getByRole("button", { name: "SE analyze" }));
 });
 
-it("leaves the SE analyze anchor empty, so the docs treat it as hidden, while the reader has no control", async () => {
+it("leaves the SE analyze anchor empty, so the docs treat it as hidden, while the reader has no control", /** An empty anchor hides itself, so a reveal shows its notice instead of focusing nothing. */ async () => {
   renderPage(TRIAL, undefined, {}, "off");
 
   const anchor = await waitFor(() => {
