@@ -20,6 +20,9 @@ vi.mock("@/data/runs-hooks", () => ({
   useRetryAgentRun: () => ({ retry: vi.fn(), pendingIds: new Set(), errors: new Map() }),
 }));
 
+/** The table's Only mine filter, at the default the Runs lists open with. */
+const MINE = { mineOnly: true, onMineOnlyChange: vi.fn() };
+
 /** A run with the nullable fields the list API returns in production. */
 function run(index: number, overrides: Partial<Run> = {}): Run {
   return {
@@ -72,7 +75,7 @@ it.each([undefined, { dataset: "example/bench-1" }])("shows four complete archiv
     lastError: index === 0 || index === 3 ? `diagnostic ${index + 1}` : null,
   }));
   vi.mocked(hooks.useRuns).mockReturnValue({ data: { ...page(items), total: 100 }, error: null } as ReturnType<typeof hooks.useRuns>);
-  render(<RunsTable devUserId="viewer" scope={scope} />);
+  render(<RunsTable devUserId="viewer" {...MINE} scope={scope} />);
 
   const viewport = screen.getByRole("region", { name: "runs" });
   expect(viewport).toHaveStyle({ maxHeight: "240px" });
@@ -102,7 +105,7 @@ it("reads a personal org in the Runs table and the activity list as the person",
   vi.mocked(hooks.useActiveRuns).mockReturnValue({ data: page([mine]), error: null } as ReturnType<typeof hooks.useActiveRuns>);
   nameDevContributor();
 
-  render(<><RunsTable devUserId="viewer" /><RunsActivity devUserId="viewer" /></>);
+  render(<><RunsTable devUserId="viewer" {...MINE} /><RunsActivity devUserId="viewer" /></>);
 
   const link = screen.getByRole("link", { name: "Dev Contributor/q3-ledger-reconcile-1-fork" });
   expect(link).toHaveAttribute("title", "dev-contributor/q3-ledger-reconcile-1-fork");
@@ -121,7 +124,7 @@ it("keeps the raw org/name on hover for a person's run that links nowhere", () =
   vi.mocked(hooks.useRuns).mockReturnValue({ data: page([theirs]), error: null } as ReturnType<typeof hooks.useRuns>);
   nameDevContributor();
 
-  render(<RunsTable devUserId="viewer" />);
+  render(<RunsTable devUserId="viewer" {...MINE} />);
 
   const person = screen.getByText("Dev Contributor");
   expect(person.closest("a")).toBeNull();
@@ -134,7 +137,7 @@ it("names a multi-trial run's preference without linking it to one of its trials
     trialIds: ["20000000-0000-4000-8000-000000000001", "20000000-0000-4000-8000-000000000002"] });
   const one = run(2, { humanPreference: { role: "execution_integrity", reviewEnabled: true, preferred: 1, decided: 1, leading: true } });
   vi.mocked(hooks.useRuns).mockReturnValue({ data: page([both, one]), error: null } as ReturnType<typeof hooks.useRuns>);
-  render(<RunsTable devUserId="viewer" />);
+  render(<RunsTable devUserId="viewer" {...MINE} />);
   const [shared, own] = screen.getAllByText("Preferred 1 of 1 · Leading");
   expect(shared!.closest("a")).toBeNull();
   // A one-trial run opens its votes under the row instead of linking away.
@@ -145,7 +148,7 @@ it("names a multi-trial run's preference without linking it to one of its trials
 it("reads a reviewed run's preference when its grader wrote no reward", () => {
   const reviewed = run(1, { reward: null, humanPreference: { role: "execution_integrity", reviewEnabled: true, preferred: 1, decided: 1, leading: true } });
   vi.mocked(hooks.useRuns).mockReturnValue({ data: page([reviewed]), error: null } as ReturnType<typeof hooks.useRuns>);
-  render(<RunsTable devUserId="viewer" />);
+  render(<RunsTable devUserId="viewer" {...MINE} />);
   expect(screen.getByRole("button", { name: "Preferred 1 of 1 · Leading: show votes" })).toBeInTheDocument();
   expect(screen.queryByText("not graded")).toBeNull();
 });
@@ -162,7 +165,7 @@ it("opens a reviewed run's votes in a row under it without opening the run", asy
     leaders: [{ ...picked, preferred_count: 1, decided_count: 1 }],
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><RunsTable devUserId="viewer" /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><RunsTable devUserId="viewer" {...MINE} /></QueryClientProvider>);
   fireEvent.click(screen.getByRole("button", { name: "Preferred 1 of 1 · Leading: show votes" }));
   const votes = await screen.findByRole("table", { name: "Votes" });
   expect(within(votes).getByText("Favorite")).toBeInTheDocument();

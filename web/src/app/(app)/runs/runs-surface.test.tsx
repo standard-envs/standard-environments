@@ -104,6 +104,12 @@ function lastListQuery(): runsApi.RunQuery {
   return calls[calls.length - 1]?.[0] as runsApi.RunQuery;
 }
 
+/** The last query object the in-progress strip sent. */
+function lastActiveQuery(): runsApi.RunQuery {
+  const calls = vi.mocked(runsApi.fetchActiveRuns).mock.calls;
+  return calls[calls.length - 1]?.[0] as runsApi.RunQuery;
+}
+
 beforeEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(EMPTY);
@@ -304,6 +310,38 @@ describe("RunsSurface table", () => {
         q: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
       }),
     );
+  });
+
+  // A retry, replacement or regrade link names a job another account may have submitted.
+  it("opens a linked job's search with Only mine clear, so another account's run is found", async () => {
+    await renderRunsPage(
+      Promise.resolve({ q: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10" }),
+    );
+
+    expect(await screen.findByLabelText("Only mine")).not.toBeChecked();
+    await waitFor(() =>
+      expect(lastListQuery().q).toBe("3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10"),
+    );
+    expect(lastListQuery().submittedBy).toBeUndefined();
+    expect(lastActiveQuery().submittedBy).toBeUndefined();
+  });
+
+  // A retry or replacement link on the open page changes only `q`, and Next keeps the page
+  // mounted, so the lists must take the new search and clear Only mine as a fresh load does.
+  it("takes a linked job's search on the open page and clears Only mine", async () => {
+    const linked = "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
+    const { rerender } = renderRuns();
+    expect(await screen.findByLabelText("Only mine")).toBeChecked();
+
+    rerender(<RunsSurface initialSearch={linked} />);
+
+    await waitFor(() =>
+      expect(screen.getByLabelText("Only mine")).not.toBeChecked(),
+    );
+    expect(screen.getByLabelText("Search")).toHaveValue(linked);
+    await waitFor(() => expect(lastListQuery().q).toBe(linked));
+    expect(lastListQuery().submittedBy).toBeUndefined();
+    expect(lastActiveQuery().submittedBy).toBeUndefined();
   });
 
   it("formats run times in the viewer's timezone", () => {
@@ -715,14 +753,19 @@ describe("RunsSurface table", () => {
     await waitFor(() => expect(lastListQuery().status).toBe("failed"));
   });
 
-  it("narrows to the caller's own runs on request, without hiding the rest by default", async () => {
+  // Issue 1830 (2026-11-14): the page opens on the viewer's own runs, others' one click away.
+  it("opens the list and the in-progress strip on the caller's own runs, and widens both on request", async () => {
     renderRuns();
 
-    expect(lastListQuery().submittedBy).toBeUndefined();
-
-    await userEvent.click(await screen.findByLabelText("Only mine"));
-
+    const mine = await screen.findByLabelText("Only mine");
+    expect(mine).toBeChecked();
     await waitFor(() => expect(lastListQuery().submittedBy).toBe(VIEWER));
+    expect(lastActiveQuery().submittedBy).toBe(VIEWER);
+
+    await userEvent.click(mine);
+
+    await waitFor(() => expect(lastListQuery().submittedBy).toBeUndefined());
+    await waitFor(() => expect(lastActiveQuery().submittedBy).toBeUndefined());
   });
 
   it("sorts on the server and flips the order on a second click", async () => {

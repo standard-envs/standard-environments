@@ -5,9 +5,8 @@ import type { BenchmarkSource } from "@/data/run-groups-client";
 import type { RunQuery } from "@/data/runs-client";
 import { useIdentity } from "@/lib/identity";
 
-import { RunsActivity } from "./runs-activity";
 import { RunGroupsTable } from "./run-groups-table";
-import { RunsTable } from "./runs-table";
+import { RunsLists } from "./runs-lists";
 
 export function BenchmarkRuns({
   source,
@@ -35,8 +34,7 @@ export function BenchmarkRuns({
           initialGroupId={initialGroupId}
         />
       )}
-      <RunsActivity devUserId={identity.userId} scope={scope} />
-      <RunsTable devUserId={identity.userId} scope={scope} title="individual runs" />
+      <RunsLists devUserId={identity.userId} scope={scope} title="individual runs" />
     </div>
   );
 }

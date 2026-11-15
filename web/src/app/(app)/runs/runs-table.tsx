@@ -101,11 +101,15 @@ export function RunsTable({
   scope = {},
   title = "runs",
   initialSearch = "",
+  mineOnly,
+  onMineOnlyChange,
 }: {
   devUserId: string;
   scope?: RunQuery;
   title?: string;
   initialSearch?: string;
+  mineOnly: boolean;
+  onMineOnlyChange: (mineOnly: boolean) => void;
 }) {
   const router = useRouter();
   const [search, setSearch] = useState(initialSearch);
@@ -119,7 +123,6 @@ export function RunsTable({
    * page the reader is on.
    */
   const [since, setSince] = useState<string | undefined>(undefined);
-  const [mineOnly, setMineOnly] = useState(false);
   const [sort, setSort] = useState<RunSort>("submitted_at");
   const [order, setOrder] = useState<RunSortOrder>("desc");
   const [offset, setOffset] = useState(0);
@@ -229,7 +232,7 @@ export function RunsTable({
           <input
             type="checkbox"
             checked={mineOnly}
-            onChange={(event) => narrow(() => setMineOnly(event.target.checked))}
+            onChange={(event) => narrow(() => onMineOnlyChange(event.target.checked))}
           />
           Only mine
         </label>
