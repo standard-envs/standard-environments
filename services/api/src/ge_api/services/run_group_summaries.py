@@ -137,9 +137,8 @@ async def _newer_versions(session: AsyncSession, group: RunGroup) -> list[UUID] 
     # the submitter's own; ending, unpublish, archive and delete all cancel the group.
     submitter = await owner_principal(session, group.submitted_by)
     # Review finding shown invalid (recompute cost, also in `store_answer`): an ask row
-    # does not record what changed, so each pass recomputes the list. That costs 2
-    # statements on a quiet campaign group and 7 on a failed one, after a control route
-    # commits its action; no delay was measured.
+    # does not record what changed, so each pass recomputes the list; a quiet group
+    # sends only the settled-slot reads, and a control route has already committed.
     return await newer_version_task_ids(session, group, submitter, ran=ran)
 
 
