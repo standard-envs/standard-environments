@@ -120,8 +120,22 @@ async def run() -> None:
         watchdog.stop()
 
 
+async def _ask_unsourced_listings(sessionmaker: Any) -> None:
+    """Ask each listing pass a part or shape owes; a failure is logged and the worker
+    serves on, with no retry until its next start."""
+    from ge_api.services.public_benchmarks import ask_unsourced_listings
+
+    try:
+        asked = await ask_unsourced_listings(sessionmaker)
+    except Exception as exc:  # noqa: BLE001 -- the next worker start retries it
+        logger.warning("unsourced listing ask failed type=%s", type(exc).__name__)
+        return
+    logger.info("asked unsourced listing passes listings=%d", asked)
+
+
 async def serve(settings: WorkerSettings) -> None:
-    """Start the worker: take the queue locks, check the schema and serve its queues."""
+    """Start the worker: take the queue locks, check the schema and serve its queues; a
+    control worker also asks, once per start, each listing pass a part or shape owes."""
     if not settings.kinds:
         raise WorkerFailFast("GE_WORKER_KINDS is empty; a worker must name its kinds")
     # Job queues, the dispatcher and its sweeps are this deployment's alone.
@@ -288,7 +302,6 @@ async def serve(settings: WorkerSettings) -> None:
 
     from ge_api.services.cli_evidence_storage import build_private_evidence_storage
     from ge_api.services.display_preparation import run_display_preparation
-    from ge_api.services.public_benchmarks import ask_unsourced_listings
     from ge_api.services.run_group_summaries import run_group_summaries
     from ge_api.services.score_projection import project_queued
     from ge_api.services.se_key_access import run_gateway_sync
@@ -408,7 +421,7 @@ async def serve(settings: WorkerSettings) -> None:
             # One pass per start: a deploy that adds a listing part or field asks each
             # listing's pass here, where the release has already stopped the old runner.
             listing_asks = (
-                asyncio.create_task(ask_unsourced_listings(sessionmaker))
+                asyncio.create_task(_ask_unsourced_listings(sessionmaker))
                 if "control" in queues
                 else None
             )

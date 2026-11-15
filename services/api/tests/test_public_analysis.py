@@ -836,24 +836,33 @@ async def test_a_listing_on_an_older_shape_mid_run_keeps_its_held_analysis(
     assert await _startup(session, monkeypatch) == set()
 
 
-async def test_the_score_queue_start_up_asks_no_listing_pass(
-    session, users, monkeypatch
+@pytest.mark.parametrize(
+    ("dropped", "stored"),
+    [(LEADERBOARD, None), (public_benchmarks.SHAPE, None), (None, "older-shape")],
+)
+async def test_only_the_control_start_asks_an_owed_listing_pass(
+    session, users, monkeypatch, dropped, stored
 ):
-    """Only the control worker's start asks listing passes; one asked from the score
-    worker's could run on an older release's control worker mid-deploy."""
+    """A listing missing a `SOURCED` digest or the shape, or on an older shape, is asked
+    by the control worker's start alone; once its pass records them, nothing is."""
     listing, benchmark, _ = await _labelled(session)
     await _pass(session, listing, benchmark)
-    listing.source_digests = {
-        part: source
-        for part, source in listing.source_digests.items()
-        if part != public_benchmarks.SHAPE
-    }
+    digests = {k: v for k, v in listing.source_digests.items() if k != dropped}
+    if stored:
+        digests[public_benchmarks.SHAPE] = stored
+    listing.source_digests = digests
     await session.flush()
     step = analyze_stats.backfill_board_sections
     assert await _startup(session, monkeypatch, step) == set()
     assert await _startup(session, monkeypatch) == {
         ("benchmark", benchmark.benchmark_id)
     }
+    await _pass(session, listing, benchmark)
+    assert listing.source_digests[public_benchmarks.SHAPE] == (
+        public_benchmarks._SHAPE_DIGEST
+    )
+    assert LEADERBOARD in listing.source_digests
+    assert await _startup(session, monkeypatch) == set()
 
 
 async def test_a_listing_on_the_current_shape_is_never_asked(

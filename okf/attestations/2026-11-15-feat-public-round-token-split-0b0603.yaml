@@ -95,3 +95,17 @@
   status: pass
   method: "Re-read the start-up ask passages after moving ask_unsourced_listings out of analyze_stats.backfill_board_sections into ge_worker.main's control-queue start (listing_asks), against main.py, ge-release.sh's plain compose up, and a local Compose v5.6.1 recreate run that logged the old container's stop before the new one's start; worker-loop.md's per-start pass list read alongside."
   details: "The listing ask now runs once per control worker start, so a release's asked pass runs on that release; repeat passes during a run write only moved parts."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-round-token-split"
+  at: "2026-11-15T04:43:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start-up ask sentences against ge_worker.main._ask_unsourced_listings (catches, logs 'unsourced listing ask failed type=', returns; logs 'asked unsourced listing passes listings=' on success) and its control-only task; no timer in either. test_a_failed_listing_ask_is_logged_and_the_worker_serves_on red on 1451ecd4d7's main.py, green now."
+  details: "A failed listing ask is logged and the worker serves on; the next start asks again."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-public-round-token-split"
+  at: "2026-11-15T04:43:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start-up ask sentences against ge_worker.main._ask_unsourced_listings (catches, logs 'unsourced listing ask failed type=', returns; logs 'asked unsourced listing passes listings=' on success) and its control-only task; no timer in either. test_a_failed_listing_ask_is_logged_and_the_worker_serves_on red on 1451ecd4d7's main.py, green now."
+  details: "A failed listing ask is logged and the worker serves on; the next start asks again."

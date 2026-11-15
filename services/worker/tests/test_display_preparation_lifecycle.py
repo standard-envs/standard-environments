@@ -1,6 +1,7 @@
 """The control worker owns and supervises preparation consumers until shutdown."""
 
 import asyncio
+import logging
 import signal
 from collections.abc import Callable
 from datetime import timedelta
@@ -466,6 +467,31 @@ async def test_unsourced_listings_are_asked_once_by_the_process_serving_control(
             lifecycle.listing_asks.assert_not_called()
         lifecycle.signals[signal.SIGTERM]()
         await asyncio.wait_for(running, 2)
+    finally:
+        if not running.done():
+            running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+
+
+async def test_a_failed_listing_ask_is_logged_and_the_worker_serves_on(
+    lifecycle, caplog
+):
+    """A start whose listing ask raises logs it, keeps serving, sets no retry timer and
+    stops cleanly; the next start asks again."""
+    lifecycle.settings.serves = ["control"]
+    lifecycle.listing_asks.side_effect = RuntimeError("database gone")
+    caplog.set_level(logging.WARNING, logger="ge_worker")
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(lifecycle.entered.wait(), 2)
+        await asyncio.sleep(0.05)
+        lifecycle.listing_asks.assert_awaited_once()
+        assert not running.done()
+        assert "unsourced listing ask failed type=RuntimeError" in caplog.text
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 2)
+        assert running.exception() is None
+        lifecycle.listing_asks.assert_awaited_once()
     finally:
         if not running.done():
             running.cancel()

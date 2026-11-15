@@ -771,6 +771,7 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
     # it once; a listing with no part yet builds from the scores so far, then holds.
     # A held part keeps its own `models`, which can differ from the live leaderboard's
     # rows; `means` index those `models`, never leaderboard rows.
+
     # A part stored under an older shape lacks the new fields, so it is rebuilt; a held
     # analysis still waits for the run's end, and the shape is recorded only after it.
     moved = listing.source_digests.get(SHAPE) != _SHAPE_DIGEST
