@@ -127,16 +127,6 @@ from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 
-#: Withheld from a caller who does not own the run. **Not the error, and not
-#: the cost** -- the principal's ruling is that a visible run row is fully
-#: public, error text and spend included, because a run nobody can read the
-#: failure of is a row that explains nothing. What stays back is the operator's
-#: machine: `external_ref` is a pid or a GKE job name, and `env` carries the
-#: reviewed per-job selectors. Neither is a fact about the run's outcome, and
-#: the `harbor_job_config` bundle paths are never projected onto a row at all,
-#: for anyone.
-REDACTED_FIELDS = ("external_ref",)
-
 
 def _retry_execution_access(principal: Principal | None) -> sa.ColumnElement[bool]:
     """Project current task or owned draft execution access in the existing read."""
@@ -462,8 +452,8 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
 
 
 class RunOwnerPart(BaseModel):
-    """What only a run's owner or an admin reads, laid over `run_public_read`; a stored
-    run row keeps it in a column no list publishes."""
+    """The one list of what only a run's owner or an admin reads, laid over
+    `run_public_read`, which sets none of these but a load-settings fingerprint."""
 
     external_ref: str | None
     env: JobEnvSelectors
@@ -505,7 +495,7 @@ def run_public_read(row: RunRow) -> RunRead:
     fields are the ones *row* was hydrated for."""
     job = row.job
     agents, models = config_agents(job.harbor_job_config)
-    read = RunRead(
+    return RunRead(
         job_id=job.job_id,
         kind=job.kind,
         status=str(job.status),
@@ -583,9 +573,6 @@ def run_public_read(row: RunRow) -> RunRead:
         ),
         redacted=True,
     )
-    for field in REDACTED_FIELDS:
-        setattr(read, field, None)
-    return read
 
 
 # --------------------------------------------------------------------------

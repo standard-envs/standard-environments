@@ -2057,15 +2057,78 @@ async def test_an_orphan_run_that_succeeded_is_still_own_only(
     assert str(orphan.job_id) not in _ids(await _page(client, STRANGER))
 
 
-def test_the_redacted_field_list_is_stated_once() -> None:
-    """The projection reads one constant, not a literal per field.
+def test_the_owner_only_field_list_is_stated_once() -> None:
+    """`RunOwnerPart` is the one list of fields a non-owner reads in another form.
 
-    And the constant is deliberately short: the ruling is that a visible row is
-    fully public, so anything added here is a decision to publish less.
+    And it is deliberately short: the ruling is that a visible row is fully
+    public, so anything added there is a decision to publish less.
     """
-    from ge_api.services.runs import REDACTED_FIELDS
+    from ge_api.services import runs
 
-    assert set(REDACTED_FIELDS) == {"external_ref"}
+    assert not hasattr(runs, "REDACTED_FIELDS")
+    assert set(runs.RunOwnerPart.model_fields) == {
+        "external_ref",
+        "env",
+        "refused_env_names",
+        "refused_env_count",
+        "skill_overlay",
+        "model_load_settings",
+    }
+
+
+async def test_only_the_owner_part_reads_differently_for_the_owner(
+    client, session: AsyncSession, users, corpus
+) -> None:
+    """Each `RunOwnerPart` field reaches a stranger withheld or fingerprinted and the
+    owner as written, over two rows: shown and refused selectors never share one."""
+    from ge_api.db.tables import JobGatewayRoute
+    from ge_api.services.runs import RunOwnerPart
+
+    shown = corpus["bench_failed"]
+    shown.harbor_job_config = {
+        **shown.harbor_job_config,
+        "skill_overlay": {
+            "overlay_id": "8e37a62f-4dc0-4ad3-99b4-76f0f3e24110",
+            "manifest_digest": "sha256:" + "d" * 64,
+            "folders": ["review-security"],
+            "label": "unreleased security prompt",
+        },
+    }
+    session.add(
+        JobGatewayRoute(
+            job_id=shown.job_id,
+            gateway_id="https://gateway.example",
+            key_alias=f"ge-job-{shown.job_id}",
+            model="sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66",
+            model_load_settings={"llama_extra_args": ("--api-key", "sk-SECRET")},
+            protocol="openai_compatible",
+            secret_ref=f"secret://gateway/{shown.job_id}",
+        )
+    )
+    refused = await _run(
+        session,
+        task=corpus["benchmark_task"],
+        submitted_by=RUNNER,
+        status=RunStatus.FAILED,
+        with_env=True,
+    )
+    # Claude Code's effort beside the codex judge: a reviewed pair the mapping refuses.
+    session.add(
+        JobEnv(job_id=refused.job_id, name="CLAUDE_CODE_MODEL_EFFORT", value="high")
+    )
+    await session.commit()
+
+    mine, theirs = await _page(client, RUNNER), await _page(client, STRANGER)
+    differs = {
+        name
+        for run in (shown, refused)
+        for name, value in _row(mine, run).items()
+        if value != _row(theirs, run)[name]
+    }
+    # Retry permission is asked per viewer, outside the owner part.
+    assert differs - {"can_retry_agent"} == set(RunOwnerPart.model_fields) | {
+        "redacted"
+    }
 
 
 def test_run_ids_are_uuids(corpus) -> None:
