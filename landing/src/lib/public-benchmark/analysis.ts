@@ -41,7 +41,7 @@ export const loadECharts: ChartLoader = () => import("./analysis-charts.ts");
 
 /** The charts See more opens under the tile, drawn into their host: told each new set of leaderboard rows, and to redraw
  *  when the theme switches. */
-export interface MoreView { set(rows: LeaderboardRow[]): void; redraw(): void; }
+export interface MoreView { set(rows: LeaderboardRow[], tile: PublicAnalysis["models"]): void; redraw(): void; }
 /** What `analysis-more.ts` exports. */
 export interface MoreModule { mountMore(doc: Document, host: HTMLElement, charts: ChartModule): MoreView; }
 /** Loads See more's charts on its first opening. */
@@ -192,6 +192,23 @@ export const rowSlots = (rows: { model: string; harness: string; reasoning: stri
   .map((row, index) => ({ key: rowKey(row), index }))
   .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : a.index - b.index))
   .map(({ index }, slot) => [index, slot]));
+
+/** Each of *rows*' colour slot: the one `rowSlots` gives the same identity in *tile*, so a group keeps its tile colour;
+ *  a row the tile lacks, or a further copy of an identity, takes the next slot past the tile's, in `rowSlots` order. */
+export function slotsBeside(tile: Parameters<typeof rowSlots>[0], rows: Parameters<typeof rowSlots>[0]): Map<number, number> {
+  const tileSlots = rowSlots(tile);
+  const taken = new Map<string, number[]>();
+  for (let index = 0; index < tile.length; index += 1) {
+    const key = rowKey(tile[index]);
+    taken.set(key, [...(taken.get(key) ?? []), tileSlots.get(index)!]);
+  }
+  const order: number[] = [];
+  for (const [index, slot] of rowSlots(rows)) order[slot] = index;
+  const slots = new Map<number, number>();
+  let next = tile.length;
+  for (const index of order) slots.set(index, taken.get(rowKey(rows[index]))?.shift() ?? next++);
+  return slots;
+}
 
 /** A hover card's frame in the page's raised panel. */
 export function tipFrame(t: Tokens) {
@@ -409,32 +426,47 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
     el(doc, "div", "analysisTile", chips, row, domainTable), moreButton, moreHost);
   section.hidden = true;
 
-  /** Open or close See more, loading its charts the first time it opens and redrawing them on each later opening. */
-  function toggleMore(): void {
-    const open = moreHost.hidden;
+  /** Show See more's host *open* or closed, its button saying which. */
+  function showMore(open: boolean): void {
     moreHost.hidden = !open;
     moreButton.textContent = open ? "See less" : "See more";
     moreButton.setAttribute("aria-expanded", String(open));
-    if (open && !more) void openMore();
-    else if (open) more?.redraw();
   }
 
-  /** Load See more's module and the chart module, then draw its charts from the held rows; a failed load is reported and
-   *  asked for again on the next opening. */
+  /** Open or close See more, loading its charts the first time it opens and redrawing them on each later opening. */
+  function toggleMore(): void {
+    const open = Boolean(moreHost.hidden);
+    showMore(open);
+    if (open && !more) void openMore();
+    else if (open) drawMore(() => more?.redraw());
+  }
+
+  /** Run *draw* on See more's charts, reporting a failure rather than letting it stop the caller. */
+  function drawMore(draw: () => void): void {
+    try {
+      draw();
+    } catch (error) {
+      console.error("The Analysis section cannot draw its further charts", error);
+    }
+  }
+
+  /** Load See more's module and the chart module, then draw its charts from the held rows; a failed load closes See more
+   *  and is asked for again on the next opening, while charts that fail to draw are kept for the next. */
   async function openMore(): Promise<void> {
     if (opening) return;
     opening = true;
     try {
       const [module, echarts] = await Promise.all([loadMore(), loadCharts()]);
       more = module.mountMore(doc, moreHost, echarts);
-      more.set(board);
     } catch (error) {
       console.error("The Analysis section cannot open its further charts", error);
-      more = null;
       moreHost.replaceChildren();
+      showMore(false);
+      return;
     } finally {
       opening = false;
     }
+    drawMore(() => more!.set(board, data?.models ?? []));
   }
 
   /** The domains as a table: the ring's text for a screen reader, and shown in its place when the charts fail. */
@@ -594,26 +626,23 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
     near.observe(section);
   }
 
-  // This redraw needs no catch or disconnect: `render` returns at once while no drawable part is held,
-  // and the page mounts once per document.
-  new doc.defaultView!.MutationObserver(() => { render(); more?.redraw(); })
+  // The tile's redraw needs no catch or disconnect: `render` returns at once while no drawable part is held,
+  // and the page mounts once per document. See more draws first, so a throw from the tile cannot leave it unthemed.
+  new doc.defaultView!.MutationObserver(() => { drawMore(() => more?.redraw()); render(); })
     .observe(doc.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 
   return {
     section,
     /** Take the listing's `analysis` part, or none, and its leaderboard *rows* for See more; a part the section cannot
      *  draw hides it and leaves the rest of the page drawn. */
+    // Review note: no rows means no leaderboard, which is what the page's one caller passes then (`rows ?? []`).
     set(part: PublicAnalysis | null, rows: LeaderboardRow[] = []): void {
-      // See more redraws in place only when the rows' text changes, as the tile does for its part.
-      const rowsText = JSON.stringify(rows);
+      // See more redraws in place only when its rows' or the tile's groups' text changes, as the tile does for its part.
+      const rowsText = JSON.stringify([rows, part?.models ?? []]);
       if (rowsText !== shownBoard) {
         shownBoard = rowsText;
         board = rows;
-        try {
-          more?.set(board);
-        } catch (error) {
-          console.error("The Analysis section cannot draw its further charts", error);
-        }
+        drawMore(() => more?.set(board, part?.models ?? []));
       }
       // Zero may hand over a fresh copy of an unchanged part, so its text, not its identity, tells whether to
       // redraw and ask again; the part is a few KB.
@@ -631,6 +660,7 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
         // A part that goes keeps the charts and their resize watch rather than disposing them: `fit` and `render` return
         // at once while no part is held, a part that returns redraws into the same charts with `setOption`, and the
         // page mounts once per document, so the two charts and one observer never multiply.
+        // Review note: See more hides with the section, as it opens under the tile; with no tile there is nothing to open.
         section.hidden = !data;
         if (data) askCharts();
       }

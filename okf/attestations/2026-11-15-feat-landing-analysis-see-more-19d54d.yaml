@@ -26,3 +26,17 @@
   status: unknown
   method: "Dependency-only: searched for see more, analysis-more, scatter, per round, cost_per_round, tokens_per_round, public-benchmark, benchmarks page and landing/: no match."
   details: "Named only through its dependency on custom-benchmarks.md; the builder note does not describe the public listing page's charts. Rest not read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/landing-analysis-see-more"
+  at: "2026-11-15T03:58:23Z"
+  kind: reread
+  status: pass
+  method: "Re-read the See more paragraph against analysis.ts (set, openMore, showMore, drawMore, slotsBeside, section.hidden) and analysis-more.ts (set, draw's scene check, namePlacer), and the new tests in landing/tests/public-analysis-more.test.mjs. The rest of the note was not re-read."
+  details: "See more: each group keeps its tile colour through slotsBeside, a group the tile lacks takes a slot past the tile's; See more hides with the Analysis section on every lane; a failed load closes it and the next opening retries."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat/landing-analysis-see-more"
+  at: "2026-11-15T04:00:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for barOption, landing, upright, sideways, public benchmarks and per round bar; the two matches (lines 65 and 96) use 'tile' and 'landing page' for the Campaigns tab, not the landing site or its bars."
+  details: "Named only through its dependency on analyze-board.md, whose one corrected clause is about landing's barOption orientation; campaigns.md says nothing about it. Rest not read."

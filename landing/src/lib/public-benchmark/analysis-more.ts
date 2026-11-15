@@ -4,8 +4,8 @@ import { ScatterChart } from "echarts/charts";
 import { use } from "echarts/core";
 import { watchFrame } from "../data-table.ts";
 import {
-  analysisLayout, barFill, barOption, card, groupName, longestName, modelTable, namePen, nameRich, rowSlots, ROW_UNMEASURED,
-  stillMotion, tipFrame, tokens, type BarRow, type ChartModule, type MoreView, type Tokens,
+  analysisLayout, barFill, barOption, card, groupName, longestName, modelTable, namePen, nameRich, ROW_UNMEASURED, slotsBeside,
+  stillMotion, tipFrame, tokens, type BarRow, type ChartModule, type MoreView, type PublicAnalysis, type Tokens,
 } from "./analysis.ts";
 import { button, el, redraw } from "./dom.ts";
 import { costText, type LeaderboardRow } from "./render.ts";
@@ -50,8 +50,12 @@ const clears = (a: Box, b: Box) => a.x + a.width <= b.x || b.x + b.width <= a.x
 function namePlacer(width: number, height: number, dots: () => Box[]) {
   let names: Box[] = [];
   let marks: Box[] = [];
+  /** Place the name of point *dataIndex*, its dot at *rect* and its label measured at *labelRect*. */
   return ({ dataIndex, rect, labelRect }: { dataIndex: number; rect: Box; labelRect: Box }) => {
-    // ECharts calls this per label in data order, so the first label starts a new layout.
+    // A label ECharts has not measured would step forever, so it stays where ECharts put it.
+    if (![rect.x, rect.y, labelRect.x, labelRect.y, labelRect.width, labelRect.height].every(Number.isFinite)) return {};
+    // Review note: ECharts calls this per label in data order on every full draw (probed on 6.1.0), and each draw here
+    // is a `notMerge` one, so the first label starts a new layout.
     if (dataIndex === 0) [names, marks] = [[], dots()];
     const left = rect.x - NAME_GAP - labelRect.width;
     const inward = Math.max(0, Math.min(labelRect.x, width - labelRect.width));
@@ -112,7 +116,9 @@ function scatterOption(points: Point[], t: Tokens, width: number, height: number
  *  Score against cost, each redrawn in place by `set` and `redraw`. */
 export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule): MoreView {
   let rows: LeaderboardRow[] = [];
+  let tile: PublicAnalysis["models"] = [];
   let measure: Measure = MEASURES[0];
+  let drawn: string | null = null;
   const pen = namePen(doc);
 
   const switches = el(doc, "div", "pairChips");
@@ -134,7 +140,7 @@ export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule)
 
   /** The rows with a value of *measure*, fewest first, each as a bar in its tile colour. */
   function barRows(): BarRow[] {
-    const slots = rowSlots(rows);
+    const slots = slotsBeside(tile, rows);
     return rows.flatMap((row, index) => {
       const value = row[measure.field];
       return value === null ? [] : [{ ...row, value, slot: slots.get(index)!, figures: `${measure.exact(value)} per round` }];
@@ -143,7 +149,7 @@ export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule)
 
   /** The rows with a mean score and a cost per round, cheapest first so names are placed left to right, each as a dot in its tile colour. */
   function points(t: Tokens): Point[] {
-    const slots = rowSlots(rows);
+    const slots = slotsBeside(tile, rows);
     return rows.flatMap((row, index) => (row.mean_score === null || row.cost_per_round === null ? [] : [{
       value: [row.cost_per_round, row.mean_score] as [number, number], model: row.model, harness: row.harness, reasoning: row.reasoning,
       figures: `Mean score ${row.mean_score.toFixed(2)} · ${costText(row.cost_per_round)} per round`, itemStyle: barFill(slots.get(index)!, t),
@@ -155,6 +161,9 @@ export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule)
     // A closed host has no size to draw into; opening it again calls `redraw`.
     if (host.hidden) return;
     const t = tokens(host);
+    // Opening fires `redraw` and a resize, and drawing resizes the host again; an unchanged scene is drawn only once.
+    const scene = JSON.stringify([host.clientWidth, measure.field, t, rows, tile]);
+    if (scene === drawn) return;
     const animate = !stillMotion(doc);
     redraw(switches, ...MEASURES.map(each => {
       const chip = button(doc, "pairChip", each.button, () => { measure = each; draw(); });
@@ -193,20 +202,28 @@ export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule)
       .filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y))
       .map(([x, y]) => ({ x: x - DOT / 2, y: y - DOT / 2, width: DOT, height: DOT }));
     pointChart.setOption(scatterOption(dots, t, pointBox.clientWidth || ROW_UNMEASURED, height, dotBoxes, animate), true);
+    drawn = scene;
   }
 
   // Both boxes get a size before their charts start, so ECharts never starts on a zero-height box.
   barBox.style.height = `${analysisLayout(ROW_UNMEASURED, 0, false, 0, true).height}px`;
   pointBox.style.height = `${SCATTER.min}px`;
   const barChart = charts.init(barBox);
-  const pointChart = charts.init(pointBox);
+  let pointChart: ReturnType<ChartModule["init"]>;
+  try {
+    pointChart = charts.init(pointBox);
+  } catch (error) {
+    barChart.dispose();
+    throw error;
+  }
   // A closed host reads 0 wide, but watchFrame observes it, so each opening lays the tiles out again at their width.
   watchFrame(draw, host);
 
   return {
-    /** Take the leaderboard's rows and redraw both charts in place. */
-    set(next: LeaderboardRow[]): void {
+    /** Take the leaderboard's rows and the tile's groups, whose colours they keep, and redraw both charts in place. */
+    set(next: LeaderboardRow[], groups: PublicAnalysis["models"]): void {
       rows = next;
+      tile = groups;
       draw();
     },
     /** Redraw both charts, as after a theme switch. */

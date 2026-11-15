@@ -6,10 +6,16 @@ import { parseHTML } from "linkedom";
 import { analysisLayout, ROW_UNMEASURED } from "../src/lib/public-benchmark/analysis.ts";
 import { mountPage } from "../src/lib/public-benchmark/render.ts";
 
+/** Every resize watch made, so a test can report a resize to all of them. */
+const watches = [];
 globalThis.ResizeObserver = class {
-  /** Keep nothing; no test resizes a chart. */
+  /** Keep *callback* for `resizeAll`. */
+  constructor(callback) { watches.push(callback); }
+  /** Keep nothing; `resizeAll` reports a resize to every watch. */
   observe() {}
 };
+/** Report a resize to every watch, as a browser does when a box changes size. */
+const resizeAll = () => { for (const callback of watches) callback([]); };
 /** Node has no frames, so a deferred callback runs at once. */
 globalThis.requestAnimationFrame = callback => { callback(0); return 0; };
 
@@ -30,24 +36,31 @@ function listing(figures = () => ({}), content = analysisContent()) {
   return [...stored, { listingId: "l", part: "analysis", digest: "d", content }];
 }
 
-/** A stand-in for the ECharts module that keeps every chart made with its options. */
-function fakeCharts() {
+/** A stand-in for the ECharts module that keeps every chart made with its options; *breaks* lists which `init` calls,
+ *  counted from 0, throw, and `state.broken` makes every chart's draw throw while it is true. */
+function fakeCharts(breaks = []) {
   const made = [];
+  const state = { broken: false, inits: 0 };
   const module = {
     /** A chart on *box* that records its options. */
     init(box) {
+      if (breaks.includes(state.inits++)) throw new Error("chart cannot start");
       const chart = {
-        box, options: [], merges: [],
+        box, options: [], merges: [], disposed: false,
         /** Record *option* and whether it replaces the last one whole. */
-        setOption(option, notMerge = false) { this.options.push(option); this.merges.push(notMerge); },
+        setOption(option, notMerge = false) {
+          if (state.broken) throw new Error("chart cannot draw");
+          this.options.push(option);
+          this.merges.push(notMerge);
+        },
         /** Do nothing; the tests read options. */
         dispatchAction() {},
         /** Do nothing; the tests read options, not sizes. */
         resize() {},
         /** A point's px on a 10px-per-dollar, 400px-per-score canvas. */
         convertToPixel(_finder, [x, y]) { return [x * 10, 400 - y * 400]; },
-        /** Do nothing; no chart is thrown away here. */
-        dispose() {},
+        /** Mark the chart thrown away. */
+        dispose() { this.disposed = true; },
         /** The option set last. */
         get last() { return this.options.at(-1); },
       };
@@ -55,19 +68,24 @@ function fakeCharts() {
       return chart;
     },
   };
-  return { made, load: async () => module };
+  return { made, state, load: async () => module };
 }
 
-/** A page whose charts come from a stand-in and whose "See more" module load is counted. */
-function page() {
+/** A page whose charts come from a stand-in, *breaks* as `fakeCharts` takes it, and whose "See more" module load is
+ *  counted, the first *failedLoads* of them failing. */
+function page({ breaks = [], failedLoads = 0 } = {}) {
   const { document, window } = parseHTML("<!doctype html><html><body><main></main></body></html>");
   window.getComputedStyle = () => ({ getPropertyValue: name => `var(${name})` });
   const root = document.querySelector("main");
-  const charts = fakeCharts();
+  const charts = fakeCharts(breaks);
   const more = { loads: 0 };
-  const loadMore = () => { more.loads += 1; return import("../src/lib/public-benchmark/analysis-more.ts"); };
+  /** Count a load of See more's module, failing the first *failedLoads*. */
+  const loadMore = () => {
+    more.loads += 1;
+    return more.loads <= failedLoads ? Promise.reject(new Error("chunk failed")) : import("../src/lib/public-benchmark/analysis-more.ts");
+  };
   const view = mountPage(root, () => {}, charts.load, loadMore);
-  return { root, view, charts, more };
+  return { root, view, charts, more, document, window };
 }
 
 /** Let pending loads finish. */
@@ -89,9 +107,9 @@ const tileBars = (root, charts) => chartIn(charts, section(root).querySelector("
 /** The switch button reading *text*. */
 const measure = (root, text) => [...tile(root, "Per round").querySelectorAll(".pairChip")].find(node => node.textContent === text);
 
-/** Open "See more" on a page drawn from *parts*. */
-async function opened(parts = listing()) {
-  const drawn = page();
+/** Open "See more" on a page drawn from *parts*, made with *options* as `page` takes them. */
+async function opened(parts = listing(), options = {}) {
+  const drawn = page(options);
   drawn.view.setParts(parts, true);
   await settle();
   moreButton(drawn.root).click();
@@ -194,6 +212,95 @@ test("each model group keeps its tile colour in Per round and in Score against c
   const points = colours(scatter(root, charts).last.series[0].data);
   for (const [model, colour] of Object.entries(bars)) assert.equal(colour, own[model], model);
   for (const [model, colour] of Object.entries(points)) assert.equal(colour, own[model], model);
+});
+
+test("each model group keeps its tile colour when the leaderboard lists other groups than the tile", async () => {
+  // Measured at 1024px on 2026-11-15: claude-opus-5-5 was orange in the tile and teal under See more.
+  const parts = listing();
+  const board = parts.find(part => part.part === "leaderboard").content;
+  board.rows = board.rows.filter((_row, index) => index % 3 !== 0);
+  board.rows.push({ ...board.rows[0], model: "aaa-only-on-the-board", mean_score: 0.4, cost_per_round: 5, tokens_per_round: 900 });
+  const { root, charts } = await opened(parts);
+  /** Each bar's or point's colour by its model, harness and reasoning. */
+  const colours = data => new Map(data.map(item => [`${item.model}|${item.harness}|${item.reasoning}`, item.itemStyle.color]));
+  const own = colours(tileBars(root, charts).last.series[0].data);
+  const seen = [...colours(perRound(root, charts).last.series[0].data), ...colours(scatter(root, charts).last.series[0].data)];
+  for (const [group, colour] of seen) if (own.has(group)) assert.equal(colour, own.get(group), group);
+  const extra = seen.find(([group]) => group.startsWith("aaa-only-on-the-board"))[1];
+  assert.ok(![...own.values()].includes(extra), "a group the tile lacks takes a colour no tile group has");
+});
+
+test("See more whose code fails to load closes again, and the next opening loads it", async () => {
+  const { root, more } = await opened(listing(), { failedLoads: 1 });
+  const button = moreButton(root);
+  assert.equal(section(root).querySelector(".analysisMore").hidden, true, "no empty area is left open");
+  assert.deepEqual([button.textContent, button.getAttribute("aria-expanded")], ["See more", "false"]);
+  button.click();
+  await settle();
+  await settle();
+  assert.equal(more.loads, 2);
+  assert.ok(tile(root, "Per round"), "the second opening draws the tiles");
+});
+
+test("See more whose second chart cannot start throws the first away and closes again", async () => {
+  // The tile makes charts 0 and 1; See more makes 2 and 3.
+  const { root, charts } = await opened(listing(), { breaks: [3] });
+  assert.equal(charts.made.length, 3);
+  assert.equal(charts.made[2].disposed, true, "the chart already made is thrown away");
+  assert.equal(section(root).querySelector(".analysisMore").hidden, true);
+});
+
+test("See more that cannot draw keeps its charts, and opening it again draws into them instead of making more", async () => {
+  const drawn = page();
+  drawn.view.setParts(listing(), true);
+  await settle();
+  drawn.charts.state.broken = true;
+  moreButton(drawn.root).click();
+  await settle();
+  await settle();
+  drawn.charts.state.broken = false;
+  const made = drawn.charts.made.length;
+  moreButton(drawn.root).click();
+  moreButton(drawn.root).click();
+  assert.equal(drawn.charts.made.length, made, "no further chart or resize watch is made");
+  assert.ok(perRound(drawn.root, drawn.charts).last, "the kept chart draws on the next opening");
+});
+
+test("opening See more again draws each chart once, though its box resizes as it opens and as it is drawn", async () => {
+  const { root, charts } = await opened();
+  const chart = perRound(root, charts);
+  moreButton(root).click();
+  moreButton(root).click();
+  const drawn = chart.options.length;
+  resizeAll();
+  resizeAll();
+  assert.equal(chart.options.length, drawn, "a resize to the same width draws nothing new");
+});
+
+test("a theme switch that See more cannot draw is reported, and the tile still redraws", async () => {
+  const { root, charts, document, window } = await opened();
+  for (const chart of [perRound(root, charts), scatter(root, charts)]) chart.setOption = () => { throw new Error("chart cannot draw"); };
+  const errors = [];
+  const error = console.error;
+  console.error = (...args) => errors.push(args[0]);
+  try {
+    const tileChart = tileBars(root, charts);
+    const before = tileChart.options.length;
+    window.getComputedStyle = () => ({ getPropertyValue: name => `var(${name}-dark)` });
+    document.documentElement.dataset.theme = "dark";
+    await settle();
+    assert.ok(errors.some(message => /further charts/.test(message)), errors.join(" | "));
+    assert.ok(tileChart.options.length > before, "the tile redrew");
+  } finally {
+    console.error = error;
+  }
+});
+
+test("a name whose label box ECharts has not measured is left where ECharts put it", async () => {
+  const { root, charts } = await opened();
+  const [series] = scatter(root, charts).last.series;
+  const nan = { x: Number.NaN, y: Number.NaN, width: Number.NaN, height: Number.NaN };
+  assert.deepEqual(series.labelLayout({ dataIndex: 0, rect: nan, labelRect: nan }), {});
 });
 
 test("Score against cost puts one named point per model group at its cost and mean score, with no whiskers, every name kept", async () => {

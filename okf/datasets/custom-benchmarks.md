@@ -496,14 +496,17 @@ loaded is fetched again when the part next changes.
 Under the tile, one See more button, closed on load, opens two more charts drawn from the `leaderboard` part's rows, not
 from `analysis`. Their code (`landing/src/lib/public-benchmark/analysis-more.ts`, which also registers ECharts' scatter)
 loads only on that first opening. Per round draws each model group's `cost_per_round` as the tile's own bars, through
-the same `barOption` and `analysisLayout`, cheapest first, each in the group's tile colour (`rowSlots` over the rows) with
+the same `barOption` and `analysisLayout`, cheapest first, each in the group's tile colour (`slotsBeside`: the slot
+`rowSlots` gives the same identity among the tile's `analysis.models`, and a group the tile lacks takes a slot past them) with
 its value printed above it in three figures on a linear axis from 0, the exact value in its hover card and table. A Cost and
 Total tokens switch, Cost picked first, moves the same chart to `tokens_per_round`. Score against cost puts one named dot per
 group at its `cost_per_round` and `mean_score`, with no whiskers. A `labelLayout` callback places each name clear of every
 name placed before it and inside the canvas, and clear of every dot where the canvas has room, and none is dropped. Every group with the value is drawn, with no lineup control. A group whose value is null has no bar or dot, as a model with no mean has no bar on the
 tile, and a measure no group has says so in one line. Neither chart carries a caption or note beyond its title and switch.
-These rules hold for every lane's rows alike. While open, a live update redraws both charts in place; while closed, they draw
-nothing and show the latest rows when opened again. A hidden table gives each chart's figures to a screen reader.
+These rules hold for every lane's rows alike. See more hides with the Analysis section, so a listing with no drawable
+`analysis` part shows neither chart, on every lane, though its leaderboard has the figures. While open, a live update
+redraws both charts in place; while closed, they draw nothing and show the latest rows when opened again. A failed load of
+their code closes See more and the next opening loads it again. A hidden table gives each chart's figures to a screen reader.
 
 The worker refreshes a listing at the end of a benchmark's rebuild pass (`refresh_listed`), in its own transaction,
 after the watched-group check and even when that check raised, so a launch that keeps breaking cannot hold the page
