@@ -90,11 +90,34 @@ it("sends the conflicts the owner keeps and says the new version is a draft", as
   const update = vi.spyOn(forkApi, "updateFork").mockResolvedValue({ id: UPDATED, version: 3, state: "accepted" });
 
   const dialog = await openDialog();
-  fireEvent.click(within(dialog).getByRole("checkbox", { name: "Keep my copy" }));
+  fireEvent.click(within(dialog).getByRole("checkbox", { name: "Keep my copy of instruction.md" }));
   expect(within(dialog).getByRole("status")).toHaveTextContent("draft");
   fireEvent.click(within(dialog).getByRole("button", { name: "Update to v2" }));
 
   await waitFor(() => expect(update).toHaveBeenCalledWith(FORK, 2, ["instruction.md"]));
+});
+
+it("names each conflict's keep checkbox by its file path", async () => {
+  vi.spyOn(forkApi, "fetchForkUpdatePlan").mockResolvedValue({
+    ...PLAN,
+    files: [
+      { path: "instruction.md", source: "conflict" },
+      { path: "tests/test.sh", source: "conflict" },
+    ],
+  });
+  const update = vi.spyOn(forkApi, "updateFork").mockResolvedValue({ id: UPDATED, version: 3 });
+
+  const dialog = await openDialog();
+  const instruction = within(dialog).getByRole("checkbox", { name: "Keep my copy of instruction.md" });
+  const tests = within(dialog).getByRole("checkbox", { name: "Keep my copy of tests/test.sh" });
+  expect(instruction).not.toBeChecked();
+  expect(tests).not.toBeChecked();
+  fireEvent.click(tests);
+  expect(instruction).not.toBeChecked();
+  expect(tests).toBeChecked();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Update to v2" }));
+
+  await waitFor(() => expect(update).toHaveBeenCalledWith(FORK, 2, ["tests/test.sh"]));
 });
 
 it("says a fork-only edit makes the new version a draft before anything is kept", async () => {
@@ -163,7 +186,7 @@ it("rereads the update after a refusal, keeping only the copies it still offers"
     .mockResolvedValueOnce({ id: UPDATED, version: 4, state: "accepted" });
 
   const dialog = await openDialog();
-  fireEvent.click(within(dialog).getByRole("checkbox", { name: "Keep my copy" }));
+  fireEvent.click(within(dialog).getByRole("checkbox", { name: "Keep my copy of instruction.md" }));
   fireEvent.click(within(dialog).getByRole("button", { name: "Update to v2" }));
 
   await within(dialog).findByText("Update from origin v1 to v3");
@@ -332,4 +355,65 @@ it("keeps an open dialog when a reread turns the update off, so a refusal's reas
   const dialog = screen.getByRole("dialog", { name: "Update fork" });
   expect(within(dialog).getByText("Update from origin v1 to v2")).toBeTruthy();
   expect(screen.getAllByRole("button", { name: "Update to v2" }).every((b) => dialog.contains(b))).toBe(true);
+});
+
+it("closes the dialog as it opens the new version", async () => {
+  vi.spyOn(forkApi, "fetchForkUpdatePlan").mockResolvedValue(PLAN);
+  vi.spyOn(forkApi, "updateFork").mockResolvedValue({ id: UPDATED, version: 2 });
+
+  const dialog = await openDialog();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Update to v2" }));
+
+  await waitFor(() => expect(push).toHaveBeenCalledWith(taskPageHref(UPDATED)));
+  expect(screen.queryByRole("dialog", { name: "Update fork" })).toBeNull();
+});
+
+it.each(["Close", "Escape"])("keeps a pending update open when dismissed with %s", async (dismiss) => {
+  vi.spyOn(forkApi, "fetchForkUpdatePlan").mockResolvedValue(PLAN);
+  const saved = Promise.withResolvers<{ id: string; version: number }>();
+  vi.spyOn(forkApi, "updateFork").mockReturnValue(saved.promise);
+
+  const dialog = await openDialog();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Update to v2" }));
+  await within(dialog).findByRole("button", { name: "Updating…" });
+  if (dismiss === "Close") fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  else fireEvent.keyDown(dialog, { key: "Escape" });
+
+  expect(screen.getByRole("dialog", { name: "Update fork" })).toBe(dialog);
+  expect(within(dialog).getByRole("button", { name: "Close" })).toBeDisabled();
+  expect(push).not.toHaveBeenCalled();
+  saved.resolve({ id: UPDATED, version: 3 });
+
+  await waitFor(() => expect(push).toHaveBeenCalledWith(taskPageHref(UPDATED)));
+  expect(screen.queryByRole("dialog", { name: "Update fork" })).toBeNull();
+});
+
+it.each(["Close", "Escape"])("allows dismissal with %s after an update fails", async (dismiss) => {
+  vi.spyOn(forkApi, "fetchForkUpdatePlan").mockResolvedValue(PLAN);
+  vi.spyOn(forkApi, "updateFork").mockRejectedValue(new Error("the origin changed"));
+
+  const dialog = await openDialog();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Update to v2" }));
+  await within(dialog).findByRole("alert");
+  expect(within(dialog).getByRole("button", { name: "Close" })).toBeEnabled();
+  if (dismiss === "Close") fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  else fireEvent.keyDown(dialog, { key: "Escape" });
+
+  expect(screen.queryByRole("dialog", { name: "Update fork" })).toBeNull();
+  expect(push).not.toHaveBeenCalled();
+});
+
+it("keeps the refusal shown when the reread plan fails to load", async () => {
+  vi.spyOn(forkApi, "fetchForkUpdatePlan")
+    .mockResolvedValueOnce(PLAN)
+    .mockRejectedValueOnce(new Error("Could not load the update"));
+  vi.spyOn(forkApi, "updateFork").mockRejectedValue(
+    new Error("the origin's newest accepted version is now 3, not 2; review the update again"),
+  );
+
+  const dialog = await openDialog();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Update to v2" }));
+
+  expect(await within(dialog).findByText("Could not load the update")).toBeVisible();
+  expect(within(dialog).getByText(/Update failed: .*now 3, not 2/)).toBeVisible();
 });

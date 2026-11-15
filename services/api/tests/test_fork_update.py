@@ -392,8 +392,6 @@ async def test_a_file_both_changed_takes_the_origins_copy_unless_the_owner_keeps
     assert kept_files["tests/test.sh"] == origin_files["tests/test.sh"]
 
 
-# Code review (#1968): each path merged on its own, so a file one side put where the
-# other has a folder picked both, a manifest nothing can encode, and every choice 409ed.
 @pytest.mark.parametrize("keep", [False, True])
 async def test_a_folder_the_origin_made_a_file_is_one_conflict_over_its_subtree(
     session, client, users, bundle_storage, tmp_path: Path, keep: bool
@@ -461,8 +459,6 @@ async def test_a_file_the_fork_added_where_the_origin_added_a_folder_is_one_conf
     assert held == (["tests/assets"] if keep else ["tests/assets/data.json"])
 
 
-# Code review (#1968): every unknown kept path was collected, sorted and joined into the
-# refusal; each is now checked against the conflicts, which the manifest bounds.
 async def test_a_kept_path_that_is_no_conflict_is_refused_by_that_path_alone(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:
@@ -476,8 +472,6 @@ async def test_a_kept_path_that_is_no_conflict_is_refused_by_that_path_alone(
     assert await _line_versions(session, fork_id) == 1
 
 
-# Code review (#1968): Harbor's digest hashes paths and bytes, not modes, so a draft
-# whose only edit was a mode passed as clean and the update replaced that revision.
 async def test_a_draft_that_changed_only_a_files_mode_holds_the_update(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:

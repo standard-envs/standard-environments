@@ -180,3 +180,17 @@
   status: pass
   method: "Read the Update save paragraph against fork_updates._sources and _update_benchmarks (one lock_in_id_order over the target's granting benchmarks and the owner's benchmarks holding the fork), repoint_members' owner filter, forks.fork_for_user's union lock, and test_two_owners_updating_forks_of_each_others_origins_both_commit, which deadlocked before the change."
   details: "Reciprocal-grant deadlock (2026-11-15): the save paragraph now says the update locks every benchmark it touches in one sorted pass, as fork_for_user does, so reciprocal Edit grants serialize two updates instead of deadlocking them."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T21:18:59Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Re-read the edited-fork pick sentence against benchmark_builder_tools.BuilderTools._unedited (distinct forked_from_digest count equals version, and no source_draft_revision_id in the line) and test_an_update_keeping_a_draft_made_forks_edit_is_forked_again; the rest of the note was not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T21:19:01Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Re-read the refusal list and the Update button passage against fork_updates.apply_update (already-held refusal now says 'already has exactly this content') and fork-update.tsx (onClose before router.push; apply.error rendered outside the plan block), with their tests."

@@ -168,7 +168,11 @@ export function ForkUpdateDialog({
       refreshAfterUpdate(queryClient, identity.userId, [taskId]);
       if (!mounted.current) return;
       if (onSaved) onSaved();
-      else router.push(taskPageHref(updated.id));
+      else {
+        // The task page may keep this button mounted across the push, so close first.
+        onClose();
+        router.push(taskPageHref(updated.id));
+      }
     },
     onError: () => {
       // A refusal may mean the origin or the fork moved on, so reread the update and
@@ -187,13 +191,19 @@ export function ForkUpdateDialog({
     plan?.files.some((file) => file.source === "fork" || keep.has(file.path)) ?? false;
 
   return (
-    <Overlay label="Update fork" dialogRef={dialogRef} onClose={onClose}>
+    <Overlay
+      label="Update fork"
+      dialogRef={dialogRef}
+      onClose={() => {
+        if (!apply.isPending) onClose();
+      }}
+    >
       <div className="mb-3 flex items-center gap-3">
         <h2 className="text-[15px] font-semibold">
           {plan ? `Update from origin v${plan.fromVersion} to v${plan.toVersion}` : "Update fork"}
         </h2>
         <div className="flex-1" />
-        <Button onClick={onClose}>Close</Button>
+        <Button disabled={apply.isPending} onClick={onClose}>Close</Button>
       </div>
 
       {state.kind === "loading" ? (
@@ -202,6 +212,12 @@ export function ForkUpdateDialog({
       {state.kind === "failed" ? (
         <p role="alert" className="font-mono text-[11.5px] text-err">
           {state.message}
+        </p>
+      ) : null}
+      {/* Outside the plan, so a refusal stays shown when the reread plan fails to load. */}
+      {apply.error ? (
+        <p role="alert" className="mb-3 font-mono text-[11.5px] text-err">
+          Update failed: {apply.error.message}
         </p>
       ) : null}
       {plan ? (
@@ -217,6 +233,7 @@ export function ForkUpdateDialog({
                   <label className="flex items-center gap-1.5">
                     <input
                       type="checkbox"
+                      aria-label={`Keep my copy of ${file.path}`}
                       checked={keep.has(file.path)}
                       disabled={apply.isPending}
                       onChange={(event) => {
@@ -235,11 +252,6 @@ export function ForkUpdateDialog({
           {keepsEdits ? (
             <p role="status" className="font-mono text-[11.5px] text-muted">
               Your edits make the new version a draft, as a private save is.
-            </p>
-          ) : null}
-          {apply.error ? (
-            <p role="alert" className="font-mono text-[11.5px] text-err">
-              Update failed: {apply.error.message}
             </p>
           ) : null}
           <div>
