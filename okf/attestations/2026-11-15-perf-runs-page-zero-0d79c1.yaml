@@ -61,3 +61,10 @@
   status: pass
   method: "Read the run list rows paragraph (line 226, the stored-rows part and the Runs page part) against runs-hooks.ts (useRuns, useRunCount, useViewerReads keyed by the window's ids and the viewer, withViewerReads, withLiveRows), runs-client.ts (fetchViewerReads, runListZeroArgs, runActiveZeroArgs, zeroScope, ROUTE_ABSENT), runs-table.tsx (the Retry agent button; runs-activity.tsx names neither Retry nor a preference), zero-reads.tsx (the provider returns without a user id) and the REST branch's live_changes.py (user_runs is scope self); read the run group lists paragraph (line 224). The campaign, board, issue and server-authorization sections were not read."
   details: "Replaces 'No page calls these queries yet' with how the Runs page calls runs.list, runs.active and runs.byIds, its count (and that it lags for a run another person submitted), the per-window GET /runs/viewer-reads read (asked again only when the window's ids change) and what a user sees until then, and what stays on REST (2026-11-15)."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/perf-runs-page-zero"
+  at: "2026-11-15T22:08:59Z"
+  kind: reread
+  status: pass
+  method: "After moving onto the Zero rows head f2ed15f8c9: read the run group lists and run list rows paragraphs (lines 224-226) against queries.ts (runScope without family, visibleRuns less ctx.runWithheld, runs.byIds), runs-hooks.ts (useRuns, withLiveRows keeps REST's row for an id runs.byIds leaves out, useViewerReads), runs-client.ts (zeroScope, fetchViewerReads) and routers/runs.py (count_runs_route, viewer_reads_route). The campaign, board, issue and server-authorization sections were not read."
+  details: "Keeps the Zero rows text for the stored rows and grafts the Runs page part onto it: the page's window and in-flight strip leave out withheld runs as GET /runs/count does, a search keeps REST's row for a withheld run, and GET /runs/viewer-reads answers an asked run live (2026-11-15)."
