@@ -1,0 +1,35 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/alert-triage-gcp-0-of204rlrtbsw"
+  at: "2026-11-15T22:34:00Z"
+  kind: reread
+  status: pass
+  method: "Read the AnalyzeBoardRebuildWorkflow entry (the continue-as-new sentence) against analyze_rebuild.py's run loop, the history-check patch and the test file; the rest of the note was not re-read."
+  details: "The continue-as-new sentence now gives the 50-pass bound for runs begun after the analyze-rebuild-history-check patch, a suggested rollover checked before each pass after the first, and the 100-pass bound kept for earlier runs."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/alert-triage-gcp-0-of204rlrtbsw"
+  at: "2026-11-15T22:34:02Z"
+  kind: reread
+  status: pass
+  method: "Read the new 'Analyze rebuild run length' section against analyze_rebuild.py; the rest of the runbook was not re-read."
+  details: "Adds the Analyze rebuild run-length section: 50 passes or a suggested rollover for runs begun after the patch, 100 for earlier runs."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/alert-triage-gcp-0-of204rlrtbsw"
+  at: "2026-11-15T22:34:05Z"
+  kind: reread
+  status: pass
+  method: "Read the rebuild paragraph and checked it against analyze_rebuild.py's history-check branch; the rest of the note was not re-read."
+  details: "The rebuild paragraph now gives the 50-pass and suggested-rollover end for runs begun after the patch, and that a pending ask carries into the new run's first pass."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/alert-triage-gcp-0-of204rlrtbsw"
+  at: "2026-11-15T22:34:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for AnalyzeBoardRebuildWorkflow, the rebuild and Analyze board passages; the note is named because analyze-board.md, which it depends on, changed. Bodies not re-read."
+  details: "Named by the impact check because analyze-board.md's rebuild paragraph gained the 50-pass and suggested-rollover sentence; campaigns.md itself is unchanged."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/alert-triage-gcp-0-of204rlrtbsw"
+  at: "2026-11-15T22:35:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for continue-as-new, history size and the Temporal workflow passages; the note is named because temporal-orchestration.md, which it depends on, changed. Bodies not re-read."
+  details: "Named by the impact check because temporal-orchestration.md's AnalyzeBoardRebuildWorkflow entry gained the 50-pass and suggested-rollover sentence; capacity-model.md itself is unchanged."

@@ -581,6 +581,9 @@ event for on-demand, which has no earlier signal — distinct from `running_at`
 stages, `acquiring_capacity` and `booting`, replacing the old single
 `scheduled` stage.
 
+## Analyze rebuild run length (2026-11-15)
+`AnalyzeBoardRebuildWorkflow` runs for one owner can grow their history with each ask, since every ask adds a signal event to the open run. A run begun after the `analyze-rebuild-history-check` patch continues as new after 50 passes, or as soon as Temporal suggests a rollover, checked before each pass after the first. Runs begun before the patch keep the 100-pass bound and replay as they were. On a failure that names `workflow didn't yield` or failed evictions for an `AnalyzeBoardRebuildWorkflow` run, check its history size in the Temporal UI before blaming the pass. The cause is likely from the 2026-11-15 evidence and has not been reproduced.
+
 ## Recovery and diagnosis
 
 - A dead worker's step moves to another process after its heartbeat timeout

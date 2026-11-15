@@ -5,23 +5,29 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import timedelta
 from uuid import uuid4
 
 import pytest
 from temporalio import activity, workflow
+from temporalio.api.enums.v1 import EventType
 from temporalio.client import Client, WorkflowFailureError
 from temporalio.common import WorkflowIDConflictPolicy
+from temporalio.exceptions import ActivityError
 from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
-from temporalio.worker import Replayer, Worker
+from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
+from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner
 
 from ge_worker import analyze_rebuild
 from ge_worker.workflows.analyze_rebuild import (
+    GAPPED_PASSES,
     PASSES_PER_EXECUTION,
+    REBUILD_GAP,
     AnalyzeBoardRebuildWorkflow,
     AnalyzeRebuildInput,
 )
+from ge_worker.workflows.retry import THREE_ATTEMPTS
 
 QUEUE = "analyze-rebuild-test"
 
@@ -53,17 +59,44 @@ class Passes:
 
 
 @asynccontextmanager
-async def _running(passes: Passes) -> AsyncIterator[Client]:
+async def _running(
+    passes: Passes, *, unsandboxed: bool = False
+) -> AsyncIterator[Client]:
     """A time-skipping Temporal client with a worker serving the scripted pass."""
+    runner = UnsandboxedWorkflowRunner() if unsandboxed else None
     async with await WorkflowEnvironment.start_time_skipping() as env:
         worker = Worker(
             env.client,
             task_queue=QUEUE,
             workflows=[AnalyzeBoardRebuildWorkflow],
             activities=[passes.run],
+            workflow_runner=runner or SandboxedWorkflowRunner(),
         )
         async with worker:
             yield env.client
+
+
+class _Suggested:
+    """Workflow info with Temporal's continue-as-new suggestion switched on."""
+
+    def __init__(self, info: workflow.Info) -> None:
+        """Keep the real info for every other field."""
+        self._info = info
+
+    def is_continue_as_new_suggested(self) -> bool:
+        """Always suggest it, as a busy run's history would."""
+        return True
+
+    def __getattr__(self, name: str):
+        """Read every other field from the real info."""
+        return getattr(self._info, name)
+
+
+def _suggest_continue_as_new(monkeypatch) -> None:
+    """The test server never suggests a rollover, so set the suggestion on the info.
+    Only an unsandboxed run sees this patch, since the sandbox re-imports Temporal."""
+    real_info = workflow.info
+    monkeypatch.setattr(workflow, "info", lambda: _Suggested(real_info()))
 
 
 async def _start(client: Client, owner: str, *, run_finished: bool = False):
@@ -268,6 +301,106 @@ async def test_a_run_that_keeps_finding_marks_continues_as_new() -> None:
         handle = await _start(client, str(uuid4()))
         await handle.result(follow_runs=True)
     assert len(passes.calls) == PASSES_PER_EXECUTION + 2
+
+
+async def test_a_run_continues_as_new_when_temporal_suggests_it(monkeypatch) -> None:
+    """A suggested rollover ends the run after the pass that found a mark, before 100
+    passes. The test server never suggests one, so the test sets it on the info."""
+    _suggest_continue_as_new(monkeypatch)
+    passes = Passes([True, True, True, False])
+    async with _running(passes, unsandboxed=True) as client:
+        first = await _start(client, str(uuid4()))
+        first_run = first.result_run_id
+        await first.result(follow_runs=True)
+        closed = await client.get_workflow_handle(
+            first.id, run_id=first_run
+        ).fetch_history()
+    assert len(passes.calls) == 4
+    last = closed.events[-1]
+    assert last.event_type == EventType.EVENT_TYPE_WORKFLOW_EXECUTION_CONTINUED_AS_NEW
+
+
+async def test_an_ask_during_a_rollover_runs_a_pass_in_the_new_run(monkeypatch) -> None:
+    """An ask that arrives during a pass is still pending when the run rolls over; the
+    new run's first pass serves it, so the ask is not lost in the rollover."""
+    _suggest_continue_as_new(monkeypatch)
+    passes = Passes([False])
+    passes.gate.clear()
+    async with _running(passes, unsandboxed=True) as client:
+        owner = str(uuid4())
+        handle = await _start(client, owner)
+        while not passes.calls:
+            await asyncio.sleep(0.01)
+        await _start(client, owner)
+        await handle.describe()
+        passes.gate.set()
+        await handle.result(follow_runs=True)
+    assert len(passes.calls) == 2
+
+
+@workflow.defn(name="AnalyzeBoardRebuildWorkflow", sandboxed=False)
+class PriorRebuildWorkflow:
+    """The run loop as it stood before the history check, copied so its history can be
+    recorded and replayed against the current workflow."""
+
+    def __init__(self) -> None:
+        """No ask has arrived yet."""
+        self.asked = False
+        self.run_finished = False
+
+    @workflow.signal
+    def ask(self, run_finished: bool = False) -> None:
+        """Run one more pass."""
+        self.asked = True
+        self.run_finished = self.run_finished or run_finished
+
+    @workflow.run
+    async def run(self, request: AnalyzeRebuildInput) -> None:
+        """Rebuild the owner's marked boards, with the gap, and no history check."""
+        gapped = workflow.patched(GAPPED_PASSES)
+        for _ in range(PASSES_PER_EXECUTION):
+            self.asked = False
+            self.run_finished = False
+            try:
+                again = await workflow.execute_activity(
+                    "analyze_rebuild_pass",
+                    request,
+                    start_to_close_timeout=timedelta(minutes=30),
+                    heartbeat_timeout=timedelta(seconds=request.heartbeat_seconds),
+                    retry_policy=THREE_ATTEMPTS,
+                    result_type=bool,
+                )
+            except ActivityError:
+                if self.asked:
+                    continue
+                raise
+            if gapped:
+                with suppress(TimeoutError):
+                    await workflow.wait_condition(
+                        lambda: self.run_finished, timeout=REBUILD_GAP
+                    )
+            if not (again or self.asked):
+                return
+        workflow.continue_as_new(request)
+
+
+async def test_a_history_recorded_before_the_history_check_replays() -> None:
+    """A run begun before the history check keeps the path it took: its history replays
+    under the current workflow, which reads the new marker as not patched."""
+    passes = Passes([True, False])
+    async with (
+        await WorkflowEnvironment.start_time_skipping() as env,
+        Worker(
+            env.client,
+            task_queue=QUEUE,
+            workflows=[PriorRebuildWorkflow],
+            activities=[passes.run],
+        ),
+    ):
+        handle = await _start(env.client, str(uuid4()))
+        await handle.result()
+        history = await handle.fetch_history()
+    await Replayer(workflows=[AnalyzeBoardRebuildWorkflow]).replay_workflow(history)
 
 
 async def test_a_pass_lost_with_its_worker_times_out_on_its_heartbeat() -> None:

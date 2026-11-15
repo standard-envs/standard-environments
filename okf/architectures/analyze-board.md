@@ -1031,7 +1031,7 @@ or not anyone is viewing the board; before it, only a reader's REST read or Zero
 `analyze-rebuild-{kind}-{owner}` with `USE_EXISTING` and an `ask` signal, so any number of asks
 share one run. The first ask runs at once. After each pass the run stays open for `REBUILD_GAP`
 (30 s), so the asks of a run's job ends share the next pass, and a mark or an ask that arrived
-by then runs it. A job whose commit leaves its run with nothing going says so (`runs_ended`),
+by then runs it. A run begun after the `analyze-rebuild-history-check` patch also ends after 50 passes, or at a suggested rollover checked before each pass after the first, so its history stays short; a pending ask carries into the new run's first pass. A job whose commit leaves its run with nothing going says so (`runs_ended`),
 and that ask ends the gap at once; a job in no run never skips it. The read takes the
 per-run advisory lock (`watched-run:<run>`) the watched-groups check takes, held to the
 end of the job's commit: a job's own commit projects it, so without the lock two last
