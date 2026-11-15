@@ -1,4 +1,5 @@
 // The public Benchmarks page: the app's values, stored sort orders, paging, and nothing that opens further.
+// Review note: each test's title is its callback's description, so the callbacks carry no docstring to say it twice.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -258,16 +259,28 @@ test("a name two orgs share shows each task's org when the two tasks sit on diff
   const first = part(stored, "tasks:0");
   const [mine] = first.content.tasks;
   Object.assign(mine, { org: "dev-admin", name: "finqa-530" });
-  first.content.tasks = [mine, ...Array.from({ length: 100 }, (_, n) => ({ ...mine, ordinal: mine.ordinal + 1 + n, name: `filler-${n}` }))];
+  first.content.tasks = [mine, ...Array.from({ length: 100 }, /** Filler task *n*, after `mine`. */ (_, n) => ({ ...mine, ordinal: mine.ordinal + 1 + n, name: `filler-${n}` }))];
   stored.push({ ...first, part: "tasks:1", content: { tasks: [{ ...mine, ordinal: mine.ordinal + 101, org: "acme" }] } });
   const { root, view } = page();
   view.setParts(stored, true);
   /** The org on the cell of the task named *name* on the page on screen. */
   const orgOf = name => [...table(root, "Benchmark tasks").querySelectorAll("tbody td.taskCell")]
-    .find(cell => cell.querySelector(".taskName").textContent === name)?.querySelector(".taskOrg")?.textContent;
+    .find(/** Whether *cell* names *name*. */ cell => cell.querySelector(".taskName").textContent === name)?.querySelector(".taskOrg")?.textContent;
   assert.equal(orgOf("finqa-530"), "dev-admin/", "page 1 holds only dev-admin's task, and it still shows its org");
   click(root, "Next page");
   assert.equal(orgOf("finqa-530"), "acme/", "page 2's task, from another part, shows its org too");
+});
+
+test("versions of one org's task share its name and stay bare, since no other org uses it", () => {
+  const stored = parts();
+  const [first, second] = part(stored, "tasks:0").content.tasks;
+  Object.assign(first, { org: "dev-admin", name: "finqa-530", version: 1 });
+  Object.assign(second, { org: "dev-admin", name: "finqa-530", version: 2 });
+  const { root, view } = page();
+  view.setParts(stored, true);
+  const [one, two] = table(root, "Benchmark tasks").querySelectorAll("tbody td.taskCell");
+  assert.deepEqual([one.querySelectorAll(".taskOrg").length, two.querySelectorAll(".taskOrg").length], [0, 0]);
+  assert.deepEqual([one.querySelector(".taskVersion").textContent, two.querySelector(".taskVersion").textContent], ["v1", "v2"]);
 });
 
 test("a row with no rank shows a dash and keeps its stored order", () => {
