@@ -40,7 +40,7 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.selectable import Select, Subquery
@@ -126,16 +126,6 @@ from ge_core.models.sampling import SamplingValues
 from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
-
-#: Withheld from a caller who does not own the run. **Not the error, and not
-#: the cost** -- the principal's ruling is that a visible run row is fully
-#: public, error text and spend included, because a run nobody can read the
-#: failure of is a row that explains nothing. What stays back is the operator's
-#: machine: `external_ref` is a pid or a GKE job name, and `env` carries the
-#: reviewed per-job selectors. Neither is a fact about the run's outcome, and
-#: the `harbor_job_config` bundle paths are never projected onto a row at all,
-#: for anyone.
-REDACTED_FIELDS = ("external_ref",)
 
 
 def _retry_execution_access(principal: Principal | None) -> sa.ColumnElement[bool]:
@@ -449,21 +439,55 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
     `/trials/{id}`, and duplicating that rule here would create a second place
     for it to be wrong.
     """
+    read = run_public_read(row)
+    if not viewer_owns(row.job, principal):
+        return read
+    return run_viewer_overlay(read, run_owner_part(row))
+
+
+class RunOwnerPart(BaseModel):
+    """The one list of what only a run's owner or an admin reads, laid over
+    `run_public_read`, which sets none of these but a load-settings fingerprint."""
+
+    external_ref: str | None
+    env: JobEnvSelectors
+    refused_env_names: list[str]
+    refused_env_count: int
+    skill_overlay: RunSkillOverlayRead | None
+    model_load_settings: dict[str, str | list[str]]
+
+
+def run_owner_part(row: RunRow) -> RunOwnerPart:
+    """The run's owner part: the operator's machine, the reviewed env selectors, the
+    skill overlay and the load settings' own text, where others read a fingerprint."""
     job = row.job
-    agents, models = config_agents(job.harbor_job_config)
-    owns = viewer_owns(job, principal)
     raw_env = {entry.name: entry.value for entry in job.env}
     refused = sorted(refused_job_env_selector_names(raw_env))
-    # Arguments are the submitter's own text; anyone else reads a fingerprint.
-    load_settings: dict[str, str | list[str]] = (
-        {
+    return RunOwnerPart(
+        external_ref=job.external_ref,
+        env=JobEnvSelectors.from_mapping(safe_job_env_selectors(raw_env)),
+        refused_env_names=refused,
+        refused_env_count=len(refused),
+        skill_overlay=skill_overlay_read(job.harbor_job_config),
+        model_load_settings={
             name: value if isinstance(value, str) else list(value)
             for name, value in (row.model_load_settings or {}).items()
-        }
-        if owns
-        else {**published_load_settings(row.model_load_settings)}
+        },
     )
-    read = RunRead(
+
+
+def run_viewer_overlay(read: RunRead, owner: RunOwnerPart) -> RunRead:
+    """*read* with *owner* laid over it, for a viewer the caller found owns the run
+    (`viewer_owns`); anyone else reads *read* as it is."""
+    return read.model_copy(update={**dict(owner), "redacted": False})
+
+
+def run_public_read(row: RunRow) -> RunRead:
+    """What every viewer of a run reads, the owner part withheld; the viewer-dependent
+    fields are the ones *row* was hydrated for."""
+    job = row.job
+    agents, models = config_agents(job.harbor_job_config)
+    return RunRead(
         job_id=job.job_id,
         kind=job.kind,
         status=str(job.status),
@@ -491,11 +515,10 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
         model_quantization=row.model_quantization,
         model_reasoning=row.model_reasoning,
         model_sampling=row.model_sampling,
-        model_load_settings=load_settings,
+        # Arguments are the submitter's own text; anyone else reads a fingerprint.
+        model_load_settings={**published_load_settings(row.model_load_settings)},
         model_parallel_slots=row.model_parallel_slots,
         continuation=_continuation_read(job.harbor_job_config),
-        # The overlay is owner-only, so its record is too.
-        skill_overlay=skill_overlay_read(job.harbor_job_config) if owns else None,
         submitted_by=job.submitted_by,
         submitted_at=job.submitted_at,
         started_at=job.started_at,
@@ -540,20 +563,8 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
         evaluation_configuration_unrecorded=list(
             row.evaluation_configuration_unrecorded
         ),
-        external_ref=job.external_ref,
-        env=JobEnvSelectors.from_mapping(safe_job_env_selectors(raw_env)),
-        refused_env_names=refused,
-        refused_env_count=len(refused),
+        redacted=True,
     )
-    if owns:
-        return read
-    for field in REDACTED_FIELDS:
-        setattr(read, field, None)
-    read.env = JobEnvSelectors()
-    read.refused_env_names = []
-    read.refused_env_count = 0
-    read.redacted = True
-    return read
 
 
 # --------------------------------------------------------------------------

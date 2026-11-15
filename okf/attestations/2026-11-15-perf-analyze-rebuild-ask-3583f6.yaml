@@ -1,0 +1,73 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/perf/analyze-rebuild-ask"
+  at: "2026-11-15T01:00:24Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages (analyze-board 'Marks and the rebuild', live-events launcher-timer bullet, temporal-orchestration housekeeping list, zero-display-sync Analyze-rebuild paragraph) against schedules.housekeeping, JobService.ask_for_analyze_rebuilds, analyze_rebuild.ask_owed_rebuilds/start_rebuilds and analyze_stats.marked_owners; the rest of each note was not re-read."
+  details: "Name the analyze-rebuild-ask housekeeping row (every 5 minutes) as the shared recovery for a rebuild start lost after its commit; the 5 s Zero re-check is no longer the only retry."
+- note: "okf/architectures/live-events.md"
+  by: "claude/perf/analyze-rebuild-ask"
+  at: "2026-11-15T01:00:24Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages (analyze-board 'Marks and the rebuild', live-events launcher-timer bullet, temporal-orchestration housekeeping list, zero-display-sync Analyze-rebuild paragraph) against schedules.housekeeping, JobService.ask_for_analyze_rebuilds, analyze_rebuild.ask_owed_rebuilds/start_rebuilds and analyze_stats.marked_owners; the rest of each note was not re-read."
+  details: "Name the analyze-rebuild-ask housekeeping row (every 5 minutes) as the shared recovery for a rebuild start lost after its commit; the 5 s Zero re-check is no longer the only retry."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/perf/analyze-rebuild-ask"
+  at: "2026-11-15T01:00:24Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages (analyze-board 'Marks and the rebuild', live-events launcher-timer bullet, temporal-orchestration housekeeping list, zero-display-sync Analyze-rebuild paragraph) against schedules.housekeeping, JobService.ask_for_analyze_rebuilds, analyze_rebuild.ask_owed_rebuilds/start_rebuilds and analyze_stats.marked_owners; the rest of each note was not re-read."
+  details: "Name the analyze-rebuild-ask housekeeping row (every 5 minutes) as the shared recovery for a rebuild start lost after its commit; the 5 s Zero re-check is no longer the only retry."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/perf/analyze-rebuild-ask"
+  at: "2026-11-15T01:00:24Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages (analyze-board 'Marks and the rebuild', live-events launcher-timer bullet, temporal-orchestration housekeeping list, zero-display-sync Analyze-rebuild paragraph) against schedules.housekeeping, JobService.ask_for_analyze_rebuilds, analyze_rebuild.ask_owed_rebuilds/start_rebuilds and analyze_stats.marked_owners; the rest of each note was not re-read."
+  details: "Name the analyze-rebuild-ask housekeeping row (every 5 minutes) as the shared recovery for a rebuild start lost after its commit; the 5 s Zero re-check is no longer the only retry."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/perf/analyze-rebuild-ask"
+  at: "2026-11-15T01:00:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a note they depend on changed; searched each for housekeeping, lost start, rebuild start, retransform, start_marked, score-drain-ask, Sweep( and marked_owners with no match; the notes were not otherwise read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/perf/analyze-rebuild-ask"
+  at: "2026-11-15T01:00:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a note they depend on changed; searched each for housekeeping, lost start, rebuild start, retransform, start_marked, score-drain-ask, Sweep( and marked_owners with no match; the notes were not otherwise read."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/perf/analyze-rebuild-ask"
+  at: "2026-11-15T01:00:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a note they depend on changed; searched each for housekeeping, lost start, rebuild start, retransform, start_marked, score-drain-ask, Sweep( and marked_owners with no match; the notes were not otherwise read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/perf/analyze-rebuild-ask"
+  at: "2026-11-15T01:00:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a note they depend on changed; searched each for housekeeping, lost start, rebuild start, retransform, start_marked, score-drain-ask, Sweep( and marked_owners with no match; the notes were not otherwise read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/perf-analyze-rebuild-ask"
+  at: "2026-11-15T05:26:11Z"
+  kind: reread
+  status: pass
+  method: "Re-read the analyze-rebuild-ask passage against ask_owed_rebuilds and marked_owners(owed=True) in analyze_rebuild.py and analyze_stats.py (marked_model_group_owners) and the dirty writes in leaderboard_model_refresh.py; the rest of the note not re-read."
+  details: "Names both durable demands the sweep reads: a board mark, and a dirty LeaderboardModelSettings row for a setup-only owner."
+- note: "okf/architectures/live-events.md"
+  by: "claude/perf-analyze-rebuild-ask"
+  at: "2026-11-15T05:26:12Z"
+  kind: reread
+  status: pass
+  method: "Re-read the analyze-rebuild-ask passage against ask_owed_rebuilds and marked_owners(owed=True) in analyze_rebuild.py and analyze_stats.py (marked_model_group_owners) and the dirty writes in leaderboard_model_refresh.py; the rest of the note not re-read."
+  details: "Names both durable demands the sweep reads: a board mark, and a dirty LeaderboardModelSettings row for a setup-only owner."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/perf-analyze-rebuild-ask"
+  at: "2026-11-15T05:26:13Z"
+  kind: reread
+  status: pass
+  method: "Re-read the analyze-rebuild-ask passage against ask_owed_rebuilds and marked_owners(owed=True) in analyze_rebuild.py and analyze_stats.py (marked_model_group_owners) and the dirty writes in leaderboard_model_refresh.py; the rest of the note not re-read."
+  details: "Names both durable demands the sweep reads: a board mark, and a dirty LeaderboardModelSettings row for a setup-only owner."

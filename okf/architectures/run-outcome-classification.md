@@ -313,7 +313,7 @@ failed it or Harbor's error policy row for the exception says a retry can help
 while `AddTestsDirError`, `DownloadVerifierDirError` and any exception the table does not
 name, such as `JudgeCliStaleError`, are. The job's `last_error` carries `<type>: <message>`, so the runs page
 shows Harbor's own words under the label. Like any `last_error`, that text is public
-wherever the run row is (`run_read`), though it can name the operator's checkout paths or a
+wherever the run row is (`run_public_read`, the part of `run_read` every viewer gets), though it can name the operator's checkout paths or a
 command's output: the principal ruled on 2026-10-27 that a public run's error is meant to be
 read. Trial pages and the trial stream still blank attempt messages for non-owners on every lane (`trial_read`, `_attempt_failure` in `trial_stream.py`): a reader through a share sees the code and phase. Only a failure with no recorded exception keeps
 `grader_transport` ("its connection failed"). Before 2026-10-27 every grader failure got it;
