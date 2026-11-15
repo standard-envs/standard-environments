@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 from urllib.parse import parse_qs
 
-from exchange import Answer, Call, Log
+from exchange import Answer, Call, Log, google_refusal
 
 ME = "/gmail/v1/users/me"
 MESSAGE = re.compile(r"/messages/([^/]+)")
@@ -19,14 +19,8 @@ MODIFY = re.compile(r"/messages/([^/]+)/modify")
 ARRIVING = ("UNREAD", "INBOX")
 
 
-def _refusal(status: int, reason: str, message: str, name: str) -> Answer:
-    """A refusal in the envelope Gmail's recorded 403 and 404 use."""
-    errors = [{"message": message, "domain": "global", "reason": reason}]
-    return Answer(status, {"error": {"code": status, "message": message, "errors": errors, "status": name}})
-
-
 #: Gmail's recorded answer to a history cursor it no longer keeps and to a message that is gone.
-NOT_FOUND = _refusal(404, "notFound", "Requested entity was not found.", "NOT_FOUND")
+NOT_FOUND = google_refusal(404, "NOT_FOUND", "Requested entity was not found.", "notFound")
 
 
 class Gmail:
@@ -69,9 +63,12 @@ class Gmail:
     def deliver(self, message: dict[str, Any], labels: Iterable[str]) -> int:
         """Put one mail in the mailbox under these label names; return the history id it was added at."""
         with self._lock:
+            label_ids = [*ARRIVING, *(self._labels[name] for name in labels)]
+            if message["id"] in self._messages:
+                raise ValueError(f"the mailbox already holds a message {message['id']}")
             self._history_id += 1
             stored = copy.deepcopy(message)
-            stored["labelIds"] = [*ARRIVING, *(self._labels[name] for name in labels)]
+            stored["labelIds"] = label_ids
             stored["historyId"] = str(self._history_id)
             stored.setdefault("threadId", stored["id"])
             stored.setdefault("internalDate", str(int(self._clock() * 1000)))
@@ -98,14 +95,14 @@ class Gmail:
     def answer(self, call: Call) -> Answer:
         """Answer one request, one at a time, so the log's order is the order the mailbox changed."""
         scheme, _, bearer = call.headers.get("authorization", "").partition(" ")
-        authorized = scheme == "Bearer" and self._authorized(bearer)
         with self._lock:
+            authorized = scheme == "Bearer" and self._authorized(bearer)
             if call.host not in self.HOSTS:
                 entry: dict[str, Any] = {"method": "unknown_host", "host": call.host, "path": call.path}
                 answer = NOT_FOUND
             elif not authorized:
                 entry = {"method": "unauthorized", "verb": call.method, "path": call.path}
-                answer = _refusal(401, "authError", "Invalid Credentials", "UNAUTHENTICATED")
+                answer = google_refusal(401, "UNAUTHENTICATED", "Invalid Credentials", "authError")
             else:
                 entry, answer = self._route(call)
             self._log.add("gmail", {**entry, "authorized": authorized, "status": answer.status})
@@ -133,7 +130,7 @@ class Gmail:
             case ("GET", "/messages") if set(query) <= {"labelIds", "q", "pageToken"} and "labelIds" in query:
                 return self._list(query)
             case ("POST", _) if modify:
-                return self._modify(modify[1], sent)
+                return self._modify(modify[1], sent if isinstance(body, dict) else {"addLabelIds": None})
             case ("GET", _) if message and query.get("format") == "full":
                 found = self._messages.get(message[1])
                 return {"method": "messages.get", "message": message[1]}, Answer(200, found) if found else NOT_FOUND
@@ -153,9 +150,9 @@ class Gmail:
         """Add a label; a name the mailbox has is the 409 the plugin recovers from."""
         entry = {"method": "labels.create", "label": name}
         if not isinstance(name, str) or not name:
-            return entry, _refusal(400, "invalidArgument", "Invalid label name", "INVALID_ARGUMENT")
+            return entry, google_refusal(400, "INVALID_ARGUMENT", "Invalid label name", "invalidArgument")
         if name in self._labels:
-            return entry, _refusal(409, "aborted", "Label name exists or conflicts", "ABORTED")
+            return entry, google_refusal(409, "ABORTED", "Label name exists or conflicts", "aborted")
         return entry, Answer(200, {"id": self._new_label(name), "name": name})
 
     def _start_watch(self, sent: dict[str, Any]) -> tuple[dict[str, Any], Answer]:
@@ -164,9 +161,9 @@ class Gmail:
         entry = {"method": "watch", "topic": topic, "labels": self._names(label_ids)}
         known = [*self._labels.values()]
         if not isinstance(label_ids, list) or not all(label_id in known for label_id in label_ids):
-            return entry, _refusal(400, "invalidArgument", "Invalid watch request", "INVALID_ARGUMENT")
+            return entry, google_refusal(400, "INVALID_ARGUMENT", "Invalid watch request", "invalidArgument")
         if not isinstance(topic, str) or not topic or sent.get("labelFilterBehavior") != "include":
-            return entry, _refusal(400, "invalidArgument", "Invalid watch request", "INVALID_ARGUMENT")
+            return entry, google_refusal(400, "INVALID_ARGUMENT", "Invalid watch request", "invalidArgument")
         self._watch = {"topicName": topic, "labelIds": list(label_ids)}
         expires = int((self._clock() + 7 * 24 * 3600) * 1000)
         return entry, Answer(200, {"historyId": str(self._history_id), "expiration": str(expires)})
@@ -179,8 +176,10 @@ class Gmail:
             "label": self._name(query.get("labelId")),
         }
         if not query.get("startHistoryId", "").isdigit() or query.get("historyTypes") != "messageAdded":
-            return entry, _refusal(400, "invalidArgument", "Invalid history request", "INVALID_ARGUMENT")
+            return entry, google_refusal(400, "INVALID_ARGUMENT", "Invalid history request", "invalidArgument")
         start = int(query["startHistoryId"])
+        # Review (headless, 2026-11-15), not changed: a cursor ahead of the mailbox gets an empty page.
+        # What Gmail answers to one is not recorded, and the plugin only sends cursors Gmail gave it.
         if start < self._floor:
             return entry, NOT_FOUND
         records = [
@@ -190,7 +189,7 @@ class Gmail:
                 "messagesAdded": [{"message": record["message"]}],
             }
             for record in self._history
-            if record["id"] > start and query.get("labelId") in record["message"]["labelIds"]
+            if record["id"] > start and query.get("labelId", "INBOX") in record["message"]["labelIds"]
         ]
         body: dict[str, Any] = {"history": records} if records else {}
         return entry, Answer(200, {**body, "historyId": str(self._history_id)})
@@ -200,7 +199,7 @@ class Gmail:
         entry = {"method": "messages.list", "label": self._name(query["labelIds"]), "q": query.get("q")}
         after = re.fullmatch(r"after:(\d+)", query.get("q", "after:0"))
         if after is None:
-            return entry, _refusal(400, "invalidArgument", "This fake reads `after:` only", "INVALID_ARGUMENT")
+            return entry, google_refusal(400, "INVALID_ARGUMENT", "This fake reads `after:` only", "invalidArgument")
         found = [
             message
             for message in self._messages.values()
@@ -225,9 +224,9 @@ class Gmail:
         known = [*self._labels.values(), *ARRIVING]
         listed = isinstance(add, list) and isinstance(remove, list)
         if not listed or not all(label_id in known for label_id in [*add, *remove]):
-            return entry, _refusal(400, "invalidArgument", "Invalid label", "INVALID_ARGUMENT")
+            return entry, google_refusal(400, "INVALID_ARGUMENT", "Invalid label", "invalidArgument")
         kept = [label_id for label_id in message["labelIds"] if label_id not in remove]
-        message["labelIds"] = [*kept, *(label_id for label_id in add if label_id not in kept)]
+        message["labelIds"] = [*kept, *(label_id for label_id in dict.fromkeys(add) if label_id not in kept)]
         return entry, Answer(200, {**_ref(message), "labelIds": list(message["labelIds"])})
 
     def _name(self, label_id: Any) -> Any:

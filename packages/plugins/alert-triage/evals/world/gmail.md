@@ -45,7 +45,9 @@ Error handling (`client.py:46-52`): the plugin reads `error.message` and `error.
 - One page only: no answer carries `nextPageToken`.
 - A cursor below the history id the mailbox started at is Gmail's recorded 404 (`history-too-old.json`), and so is a message that is not there.
 - Not recorded from Gmail, so the fake's own reading: the 401 body, the 409 on a label that exists, the 400 for a label id the mailbox lacks or a malformed watch or history request, and the answers to label create and `modify`.
-- `modify` adds no history record.
+- `modify` adds no history record, and stores a label named twice in one call once.
+- `deliver` refuses a label name the mailbox lacks and a message id it already holds, and changes nothing.
+- A history cursor ahead of the mailbox gets an empty page. What Gmail answers to one is not recorded.
 - No quota refusal can be asked for yet.
 
 ## What a verifier can read back

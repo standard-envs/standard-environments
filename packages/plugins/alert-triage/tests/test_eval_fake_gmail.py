@@ -207,6 +207,7 @@ def test_a_call_without_a_token_the_world_issued_reads_and_changes_nothing(wired
 BAD_MODIFIES = [
     b"",
     b"[1]",
+    b'{"removeLabelIds": {"a": 1}}',
     b'{"addLabelIds": "Label_1"}',
     b'{"addLabelIds": [{"a": 1}]}',
     b'{"addLabelIds": ["Label_99"]}',
@@ -215,14 +216,50 @@ BAD_MODIFIES = [
 
 @pytest.mark.parametrize("body", BAD_MODIFIES)
 def test_a_modify_that_names_no_label_the_mailbox_has_changes_nothing(wired, body):
-    """400 for a label id the mailbox lacks or a body that is not a list of ids; an empty change is a no-op."""
+    """400 for a label id the mailbox lacks, ids that are not a list, or a body that is not an object."""
     wired.fake.deliver(mail("m1"), [SOURCE])
     before = wired.fake.state()
     path = f"{client._ME}/messages/m1/modify"
     answer = wired.fake.answer(Call("POST", "gmail.googleapis.com", path, {"authorization": f"Bearer {TOKEN}"}, body))
 
-    assert answer.status == (200 if body in (b"", b"[1]") else 400)
+    assert answer.status == 400
     assert wired.fake.state() == before and wired.logged()[0]["method"] == "messages.modify"
+
+
+def test_a_label_added_twice_in_one_modify_is_on_the_mail_once(wired):
+    """Gmail never lists a label twice on a message, so a repeated id is stored once."""
+    wired.fake.deliver(mail("m1"), [SOURCE])
+    label_id = wired.fake.state()["labels"]["Aikidio"]
+    body = json.dumps({"addLabelIds": [label_id, label_id, "INBOX"]}).encode()
+    path, bearer = f"{client._ME}/messages/m1/modify", {"authorization": f"Bearer {TOKEN}"}
+    answer = wired.fake.answer(Call("POST", "gmail.googleapis.com", path, bearer, body))
+
+    assert answer.body["labelIds"] == ["UNREAD", "INBOX", wired.fake.state()["labels"][SOURCE], label_id]
+
+
+def test_mail_the_world_cannot_deliver_leaves_the_mailbox_as_it_was(wired):
+    """A label the mailbox lacks, or an id it already holds, is the scenario's mistake and changes nothing."""
+    wired.fake.deliver(mail("m1"), [SOURCE])
+    before = wired.fake.state()
+    with pytest.raises(KeyError):
+        wired.fake.deliver(mail("m2"), ["Typo label"])
+    with pytest.raises(ValueError, match="already holds a message m1"):
+        wired.fake.deliver(mail("m1"), ["Aikidio"])
+
+    assert wired.fake.state() == before
+    with wired.client() as gmail:
+        assert gmail.added_since(1000, gmail.label_id(SOURCE)).message_ids == ["m1"]
+
+
+def test_history_asked_for_without_a_label_is_the_inboxes(wired):
+    """Gmail filters by `labelId` only when one is sent; all delivered mail is in the inbox."""
+    wired.fake.deliver(mail("m1"), [SOURCE])
+    wired.fake.deliver(mail("m2"), ["Aikidio"])
+    path, bearer = f"{client._ME}/history", {"authorization": f"Bearer {TOKEN}"}
+    query = "startHistoryId=1000&historyTypes=messageAdded"
+    answer = wired.fake.answer(Call("GET", "gmail.googleapis.com", path, bearer, b"", query))
+
+    assert [record["messages"][0]["id"] for record in answer.body["history"]] == ["m1", "m2"]
 
 
 def test_the_calls_this_fake_does_not_answer_yet_are_logged_404s(wired):
