@@ -93,6 +93,10 @@ holds when the run is over.
   filters recorded from the project. Its test drives the plugin's own `LoggingClient` and
   its continuation merge over the recorded entries (`world/cloud-logging.md`, "What the
   fake answers").
+  `fake_resource_manager.py` is the eleventh: one project's IAM policy behind
+  `getIamPolicy`, read-only, with conditions only at policy version 3. Its test drives the
+  plugin's own `IamClient` over the recorded policy as it stands
+  (`world/resource-manager.md`, "What the fake answers").
 
 The layout follows `packages/plugins/benchmark-builder/evals/`: cases under `generator/`, and
 later a `generate.py` that writes one Harbor task per case into `tasks/`.
