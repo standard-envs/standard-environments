@@ -2042,7 +2042,8 @@ async def test_concurrent_sessions_replay_one_active_principal_task_job(
 
     try:
         first_task = asyncio.create_task(submit_once())
-        await asyncio.wait_for(meter.entered.wait(), timeout=2)
+        # Bounds a hang only; 2 s ran out at load average ~150 (pre-push, 2026-11-14).
+        await asyncio.wait_for(meter.entered.wait(), timeout=30)
         second_task = asyncio.create_task(submit_once())
         await asyncio.sleep(0.05)
         meter.release.set()
