@@ -49,7 +49,10 @@ async def test_qa_github_transport_has_no_open_request_transaction(
         args = (principal, db, api_app.state.github_app, bundle_storage)
         if operation == "create":
             result = await routes.start_session(
-                QaCreate(benchmark_id=benchmark), *args, api_app.state.services, None
+                QaCreate(benchmark_id=benchmark),
+                *args,
+                api_app.state.services,
+                api_app.state.model_catalogs,
             )
         elif operation == "read":
             result = await routes.read_session(UUID(row["session_id"]), *args)
@@ -206,7 +209,7 @@ async def test_picked_prompts_change_after_discovery_requires_reload(
                     QaCreate(benchmark_id=benchmark),
                     *args,
                     api_app.state.services,
-                    None,
+                    api_app.state.model_catalogs,
                 )
             if operation == "update":
                 return await routes.update_context(

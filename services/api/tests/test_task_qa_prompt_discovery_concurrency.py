@@ -57,7 +57,7 @@ async def test_prompt_discovery_precedes_session_write_locks(
                     api_app.state.github_app,
                     bundle_storage,
                     api_app.state.services,
-                    None,
+                    api_app.state.model_catalogs,
                 )
             else:
                 result = await routes.update_context(
@@ -145,7 +145,7 @@ async def test_prompt_import_switch_after_discovery_requires_reload(
                     QaCreate(benchmark_id=benchmark),
                     *args,
                     api_app.state.services,
-                    None,
+                    api_app.state.model_catalogs,
                 )
             if operation == "update":
                 return await routes.update_context(
@@ -328,7 +328,7 @@ async def test_import_switch_waits_for_qa_projection_commit(
                     QaCreate(benchmark_id=benchmark),
                     *args,
                     api_app.state.services,
-                    None,
+                    api_app.state.model_catalogs,
                 )
             elif operation == "update":
                 result = await routes.update_context(

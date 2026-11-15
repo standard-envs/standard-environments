@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-red-main-harbor-env-and-qa-fixtures"
+  at: "2026-11-15T06:03:23Z"
+  kind: reread
+  status: pass
+  method: "Read the API-key gateway passage (lines 206-209: an API-key session goes through the gateway, create_session refuses with 409 where there is no gateway or user-funded routing is off, and freezes a plugin_run_gateway_routes row on the session id and default role) against task_qa.create_session, plugin_runs.freeze_gateway_route, routers/task_qa_sessions.start_session and deps.get_model_catalogs. Not read: generation key minting, revocation and the rest of the note."
+  details: "Test-only change: the two Task QA concurrency tests pass the app's catalog service to start_session, as FastAPI does, in place of None; the behavior the note states is unchanged."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-red-main-harbor-env-and-qa-fixtures"
+  at: "2026-11-15T06:03:27Z"
+  kind: reread
+  status: pass
+  method: "Read the output-member quota passage (declared outputs indexed once in manifest order with deduplication; unmatched or refused artifacts do not consume the member quota; only the root artifacts/manifest.json is excluded) against trial_artifacts.py output indexing (_manifest_entry, the declarations loop, _stat_entry skips before MAX_OUTPUT_MEMBERS) and Harbor's ArtifactHandler mount checks. Not read: the rest of the note."
+  details: "Test-only change: the trial-output test's fake environment gains Harbor's unmounted is_path_mounted and writable_host_mount_paths answers; the behavior the note states is unchanged."
