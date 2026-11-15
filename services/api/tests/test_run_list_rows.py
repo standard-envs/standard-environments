@@ -234,6 +234,30 @@ def test_upgrade_locks_the_busiest_tables_last_and_before_it_makes_its_tables(
     assert writes == sorted(writes), order
 
 
+def test_upgrade_runs_every_registry_rows_ask_sql_and_no_other(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The ask functions and triggers `upgrade()` executes are the live `ask_sql` of
+    every registry row, whole statements: none skipped and none beside them."""
+    installed = _migration()
+    steps = MagicMock()
+    monkeypatch.setattr(installed, "op", steps)
+    installed.upgrade()
+
+    asks = ("CREATE FUNCTION run_list_ask_", "CREATE TRIGGER run_list_ask_")
+    ran = sorted(
+        args[0]
+        for name, args, _kwargs in steps.mock_calls
+        if name == "execute" and args[0].startswith(asks)
+    )
+    expected = sorted(
+        statement
+        for table, seeds, columns in stored.ASK_TABLES
+        for statement in stored.ask_sql(table, stored.ask_key(table), seeds, columns)
+    )
+    assert ran == expected
+
+
 async def _regrade(
     session, group: RunGroup, task: Task, source: Trial
 ) -> JobSubmission:
@@ -723,10 +747,6 @@ async def test_every_asked_table_asks_from_a_real_write(
             )
         )
         if columns:
-            # Review: "no watched column changes per table" was shown invalid: each
-            # update trigger is the one `ask_sql` template, held to the registry by
-            # `test_the_migration_installed_the_registry_and_its_templates`; the four
-            # tests after this one move read columns and keys through that template.
             same = ", ".join(f"{c} = {c}" for c in columns)
             try:
                 async with session.begin_nested():
