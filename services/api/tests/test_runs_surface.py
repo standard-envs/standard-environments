@@ -34,8 +34,10 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import re
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
@@ -3087,3 +3089,61 @@ async def test_large_trial_inventory_stays_deferred_and_details_stay_bounded(
     )
     assert response.status_code == 200, response.text
     assert len(response.json()) == 100
+
+
+#: Every viewer's `/runs` rows as the code before the read split served them, ids and
+#: times masked by `_normalized`; a change to any field of any row fails here.
+PAYLOADS = Path(__file__).parent / "fixtures" / "run_read_payloads.json"
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})?")
+
+
+def _numbered(text: str) -> str:
+    """*text* with each distinct id replaced by its order of first use."""
+    ids: dict[str, str] = {}
+    return _UUID.sub(lambda m: ids.setdefault(m.group(), f"<id{len(ids)}>"), text)
+
+
+def _normalized(page: dict) -> list[str]:
+    """Each row as canonical JSON with its ids numbered and times masked, sorted, so
+    rows compare whatever ids and tie order a corpus run drew."""
+    return sorted(
+        _numbered(_TIME.sub("<time>", json.dumps(item, sort_keys=True)))
+        for item in page["items"]
+    )
+
+
+async def test_every_viewer_reads_each_whole_row_as_before_the_read_split(
+    client, session, corpus, visitors
+) -> None:
+    """A visitor, a member, the submitter and an admin each read every field of every
+    row exactly as `run_read` served it before its public and owner parts split."""
+    shown = await _run(
+        session,
+        task=corpus["benchmark_task"],
+        submitted_by=RUNNER,
+        status=RunStatus.SUCCEEDED,
+        submitted_at=NOW - timedelta(minutes=30),
+    )
+    await _stats(session, shown, cost_usd=0.9)
+    trial = await _trial(
+        session,
+        job=shown,
+        task=corpus["benchmark_task"],
+        submitted_by=RUNNER,
+        rewards={"reward": 0.5},
+    )
+    trial.finished_at = NOW
+    trial.harbor_payload = {"_ge_evidence_authority": "host_attested"}
+    await session.flush()
+
+    visitor = await client.get("/runs")
+    assert visitor.status_code == 200, visitor.text
+    pages = {
+        "visitor": visitor.json(),
+        **{who: await _page(client, who) for who in (STRANGER, RUNNER, ADMIN)},
+    }
+
+    read = {who: _normalized(page) for who, page in pages.items()}
+    assert all(read.values()), "every viewer reads at least one row"
+    assert read == json.loads(PAYLOADS.read_text())
