@@ -4,12 +4,12 @@ import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel, fmt, gapN, graderName, labelFor, meta, pIs, rawP, say, whatWhy } from "./board-model";
 import { CARDS, SECTORS } from "./board-cards";
-import { curveLine, curves, frontierScatter, outliers, spread, taskDifficulty, stacked, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, metricRows, outcomes, rankChart, ranked, taskCorr, taskGrid, taskQuality, tick, type Option, type View, pairScores, sectorPie, type SectorAxis } from "./board-charts";
-import { PALETTE, SECTOR_HUES } from "./board-theme";
+import { curveLine, curves, frontierScatter, outliers, spread, taskDifficulty, stacked, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, metricRows, outcomes, rankChart, ranked, taskCorr, taskGrid, taskQuality, tick, type Option, type View, pairScores, rowFit, sectorPie, type SectorAxis } from "./board-charts";
+import { contrast, PALETTE, SECTOR_HUES, SECTOR_SECOND_STEPS } from "./board-theme";
 import stored from "./fixtures/stored-board.json";
 
 const ATTACK = `<img src=x onerror="alert(1)">`;
-const T = { ink: "#000", muted: "#666", rule: "#ccc", panel: "#fff", grey: "#999", dot: "#333", font: "sans-serif", mono: "monospace" };
+const T = { ink: "#000", muted: "#666", rule: "#ccc", panel: "#fff", bg: "#fff", grey: "#999", dot: "#333", font: "sans-serif", mono: "monospace" };
 /** The `draw` a table card is handed, for the cards that draw no chart. */
 const noDraw = () => null;
 
@@ -218,10 +218,10 @@ it("captions the frontier without a shared-task caveat, since it ranks the means
   const running = stored.configurations.map((c) => (c.key === "c1" ? { ...c, complete: false } : c));
   const v = patched({ configurations: [...running, { ...stored.configurations[1], id: "sha256:third", key: "c2", model: "model-c" }],
     compared: { configs: ["c0", "c1", "c2"], tasks: 2 } });
-  for (const id of ["c-frontier", "t-frontier"]) expect(CARDS.find((c) => c.id === id)!.sub(v, "", "0.5")).not.toContain("judged on");
+  for (const id of ["c-frontier", "t-frontier"]) expect(CARDS.find((c) => c.id === id)!.sub!(v, "", "0.5")).not.toContain("judged on");
   // A hollow point may sit cheaper and higher than the step, so the caption names complete groups only.
-  expect(CARDS.find((c) => c.id === "c-frontier")!.sub(v, "", "0.5")).toContain("where no cheaper complete run group scores higher");
-  expect(CARDS.find((c) => c.id === "t-frontier")!.sub(v, "", "0.5")).toContain("where no faster complete run group scores higher");
+  expect(CARDS.find((c) => c.id === "c-frontier")!.sub!(v, "", "0.5")).toContain("where no cheaper complete run group scores higher");
+  expect(CARDS.find((c) => c.id === "t-frontier")!.sub!(v, "", "0.5")).toContain("where no faster complete run group scores higher");
 });
 
 it("leaves the coverage curve's thresholds their fractional ticks", () => {
@@ -273,14 +273,14 @@ it("draws the weakest discriminating task at the top", () => {
 
 it("says a reliability measure needs reruns only when a single-attempt run group lacks it", () => {
   const card = CARDS.find((c) => c.id === "r-measures")!;
-  expect(card.sub(patched({}), "cvar20", "0.5")).not.toMatch(/no value/);
-  expect(card.sub(patched({}), "stable_share", "0.5")).toMatch(/no value/);
+  expect(card.sub!(patched({}), "cvar20", "0.5")).not.toMatch(/no value/);
+  expect(card.sub!(patched({}), "stable_share", "0.5")).toMatch(/no value/);
 });
 
 it("says a reliability measure with no better direction is ordered by size alone", () => {
   const card = CARDS.find((c) => c.id === "r-measures")!;
-  expect(card.sub(patched({}), "retry_gain", "0.5")).toMatch(/order is by size alone/);
-  expect(card.sub(patched({}), "consistency", "0.5")).not.toMatch(/order is by size alone/);
+  expect(card.sub!(patched({}), "retry_gain", "0.5")).toMatch(/order is by size alone/);
+  expect(card.sub!(patched({}), "consistency", "0.5")).not.toMatch(/order is by size alone/);
 });
 
 it("names its run group on every point of a curve, the dashed pass^k line included", () => {
@@ -319,8 +319,8 @@ it("says a ranking of a measure with no better direction orders by size alone", 
   const v = patched({});
   for (const id of ["q-rank", "c-rank", "b-rank"]) {
     const card = CARDS.find((c) => c.id === id)!;
-    expect(card.sub(v, "turns", "0.5")).toContain("Neither direction is better");
-    expect(card.sub(v, "reward", "0.5")).not.toContain("Neither direction is better");
+    expect(card.sub!(v, "turns", "0.5")).toContain("Neither direction is better");
+    expect(card.sub!(v, "reward", "0.5")).not.toContain("Neither direction is better");
   }
 });
 
@@ -407,8 +407,8 @@ it("puts each line's median by its name, and a measured count only where it fall
 
 it("names the field's range and order on a by-task card only where the board stores them", () => {
   const card = CARDS.find((c) => c.id === "q-task")!;
-  expect(card.sub(patched({}), "reward", "0.5")).toMatch(/field/);
-  expect(card.sub(patched({ task_field: [] }), "reward", "0.5")).not.toMatch(/field/);
+  expect(card.sub!(patched({}), "reward", "0.5")).toMatch(/field/);
+  expect(card.sub!(patched({ task_field: [] }), "reward", "0.5")).not.toMatch(/field/);
 });
 
 it("describes the agent failure rate as the per-task average the board stores", () => {
@@ -417,8 +417,8 @@ it("describes the agent failure rate as the per-task average the board stores", 
 
 it("orders the task heatmap by field mean only where the board stores one, and says so", () => {
   const card = CARDS.find((c) => c.id === "k-grid")!;
-  expect(card.sub(patched({}), "reward", "0.5")).toMatch(/highest field mean/);
-  expect(card.sub(patched({ task_field: [] }), "reward", "0.5")).toMatch(/highest mean across the run groups that ran them/);
+  expect(card.sub!(patched({}), "reward", "0.5")).toMatch(/highest field mean/);
+  expect(card.sub!(patched({ task_field: [] }), "reward", "0.5")).toMatch(/highest mean across the run groups that ran them/);
 });
 
 it("reads a judge criterion above 1 as a count from any run group's cells, complete or not", () => {
@@ -868,7 +868,7 @@ it("prints a fraction under 0.001 with one significant digit, not rounded up to 
 
 it("counts the run groups that record a failure signal over every run group, complete or not", () => {
   const v = patched({ configurations: stored.configurations.map((c) => ({ ...c, complete: false })) });
-  expect(CARDS.find((c) => c.id === "r-fail")!.sub(v, "agent_failure", "0.5")).toContain("Recorded for 2 of 2 run groups");
+  expect(CARDS.find((c) => c.id === "r-fail")!.sub!(v, "agent_failure", "0.5")).toContain("Recorded for 2 of 2 run groups");
 });
 
 it("offers only the reliability measures some run group has a value for, and says who reran only some tasks", () => {
@@ -877,7 +877,7 @@ it("offers only the reliability measures some run group has a value for, and say
   const card = CARDS.find((c) => c.id === "r-measures")!;
   expect(card.list!(v, null)).toContain("run_sd");
   expect(card.list!(v, null)).not.toContain("retry_gain");
-  expect(card.sub(v, "retry_gain", "0.5")).toContain("did not rerun every task");
+  expect(card.sub!(v, "retry_gain", "0.5")).toContain("did not rerun every task");
 });
 
 it("says pass@k needs every task rerun when none of the lineup did", () => {
@@ -911,7 +911,7 @@ it("prints a partial run group's ranked value with no coverage caveat beside it"
 });
 
 it("states the time split's denominator as the three phases, not wall time", () => {
-  const sub = CARDS.find((c) => c.id === "t-split")!.sub(patched({}), "", "0.5");
+  const sub = CARDS.find((c) => c.id === "t-split")!.sub!(patched({}), "", "0.5");
   expect(sub).toMatch(/out of the three together/);
   expect(sub).not.toMatch(/share of the trial's wall time/i);
 });
@@ -990,9 +990,9 @@ it("names the compared set in the significance captions, and takes the complete 
   const d = threeGroups({ tasks: 2, configs: 3, holm_family: 3, friedman_chi2: 1, friedman_df: 2, friedman_p: 0.6, kendall_w: 0.25, anova_f: 1, anova_df: [2, 2], anova_p: 0.5 }, 0).m.d;
   const v = patched({ ...d, configurations: d.configurations.map((c) => ({ ...c, complete: false })), compared: { configs: ["c0", "c1", "c2"], tasks: 2 } });
   expect(v.m.compared).toEqual(["c0", "c1", "c2"]);
-  expect(CARDS.find((c) => c.id === "s-omnibus")!.sub(v, "", "0.5")).toMatch(/^Over 3 run groups on 2 shared tasks, those covering the most tasks, as fewer than three ran every task; the lineup does not change it\./);
+  expect(CARDS.find((c) => c.id === "s-omnibus")!.sub!(v, "", "0.5")).toMatch(/^Over 3 run groups on 2 shared tasks, those covering the most tasks, as fewer than three ran every task; the lineup does not change it\./);
   // Discrimination reads the compared set, and is drawn against each task's field mean on it.
-  expect(CARDS.find((c) => c.id === "k-diff")!.sub(v, "", "0.5")).toMatch(/^Over 3 run groups on 2 shared tasks[\s\S]*discrimination across the compared run groups against its field mean reward/);
+  expect(CARDS.find((c) => c.id === "k-diff")!.sub!(v, "", "0.5")).toMatch(/^Over 3 run groups on 2 shared tasks[\s\S]*discrimination across the compared run groups against its field mean reward/);
   expect(patched({}).m.compared).toEqual(patched({}).m.complete);
 });
 
@@ -1004,7 +1004,7 @@ it("names a rank in its hover as taken on the shared tasks", () => {
 
 it("names the heatmap's tasks outside the compared set whatever the lineup holds, as it draws every run group", () => {
   const v = partlyFielded(), [, , t2] = modelTasks();
-  const sub = (x: View) => CARDS.find((c) => c.id === "k-grid")!.sub(x, "", "0.5");
+  const sub = (x: View) => CARDS.find((c) => c.id === "k-grid")!.sub!(x, "", "0.5");
   expect(sub({ ...v, lineup: [] })).toMatch(/then the tasks outside the compared set/);
   // c0 has no value on the unfielded task, which the heatmap still draws for the other run groups.
   const lacks = patched({ ...v.m.d, cells: v.m.d.cells.filter((c) => !(c.config === "c0" && c.key === "reward" && c.task === t2)) });
@@ -1014,7 +1014,7 @@ it("names the heatmap's tasks outside the compared set whatever the lineup holds
 it("says By task orders the tasks with no field median by the lineup, only where the lineup drew one", () => {
   // RandomBench (2026-11-02): read_edit_ratio has a lineup value but no field row on 6 shared tasks; grader criteria have no value off their tasks.
   /** The cost sector's By task subtitle for *v*, read on reward. */
-  const rest = (v: View) => CARDS.find((c) => c.id === "c-task")!.sub(v, "reward", "0.5");
+  const rest = (v: View) => CARDS.find((c) => c.id === "c-task")!.sub!(v, "reward", "0.5");
   const v = partlyFielded(), [, , t2] = modelTasks();
   expect(rest(v)).toMatch(/then the tasks with no field median by the lineup's own median/);
   expect(rest(patched({ ...v.m.d, cells: v.m.d.cells.filter((c) => !(c.key === "reward" && c.task === t2)) }))).not.toMatch(/then the tasks/);
@@ -1033,7 +1033,7 @@ it("names a model board's compared set as its groups with attempts in the help, 
 it("names a model board's compared set in the significance captions, with no Standard fallback", () => {
   const d = threeGroups({ tasks: 2, configs: 3, holm_family: 3, friedman_chi2: 1, friedman_df: 2, friedman_p: 0.6, kendall_w: 0.25, anova_f: 1, anova_df: [2, 2], anova_p: 0.5 }, 0).m.d;
   const v = patched({ ...d, group: { ...d.group, kind: "model" }, configurations: d.configurations.map((c) => ({ ...c, complete: false, compared: true })), compared: { configs: ["c0", "c1", "c2"], tasks: 2 } });
-  expect(CARDS.find((c) => c.id === "s-omnibus")!.sub(v, "", "0.5")).toMatch(/^Over 3 model groups with attempts on 2 shared tasks; the lineup does not change it\. Run before/);
+  expect(CARDS.find((c) => c.id === "s-omnibus")!.sub!(v, "", "0.5")).toMatch(/^Over 3 model groups with attempts on 2 shared tasks; the lineup does not change it\. Run before/);
 });
 
 /** The stored board as a model board: each row a saved model group, as #1382's builder writes it. */
@@ -1089,12 +1089,12 @@ it("says a tied rank is tied, and that its chance of first counts the ties", () 
 
 it("says a high task correlation may be chance when few run groups stand behind it", () => {
   const card = CARDS.find((c) => c.id === "k-corr")!;
-  expect(card.sub(patched({}), "", "0.5")).toMatch(/may duplicate each other; with few run groups, unrelated pairs reach that by chance/);
+  expect(card.sub!(patched({}), "", "0.5")).toMatch(/may duplicate each other; with few run groups, unrelated pairs reach that by chance/);
   expect(whatWhy(patched({}).m, "task_corr").what).not.toMatch(/behave like duplicates/);
 });
 
 it("says one round sums the counted attempts and leaves retried ones to their own card", () => {
-  for (const id of ["c-round", "c-shared"]) expect(CARDS.find((c) => c.id === id)!.sub(patched({}), "cost_usd", "0.5")).toMatch(/counted attempts/);
+  for (const id of ["c-round", "c-shared"]) expect(CARDS.find((c) => c.id === id)!.sub!(patched({}), "cost_usd", "0.5")).toMatch(/counted attempts/);
   expect(whatWhy(patched({}).m, "round_total").what).toMatch(/Retried attempts are left out/);
   expect(whatWhy(patched({}).m, "retried_total").what).toMatch(/on top of Per round/);
 });
@@ -1227,7 +1227,7 @@ it("divides the attempt-level agent failure rate by counted attempts only, as th
 
 it("counts every attempt in Trial outcomes and gives Failure signals the attempt-level rate beside the task average", () => {
   const v = patched({ outcomes: [...stored.outcomes, { config: "c0", outcome_class: "failed", fclass: "agent_error", no_answer: false, trials: 1, tasks: 1 }] });
-  expect(CARDS.find((c) => c.id === "r-outcomes")!.sub(v, "", "0.5")).toContain("including those a retry replaced");
+  expect(CARDS.find((c) => c.id === "r-outcomes")!.sub!(v, "", "0.5")).toContain("including those a retry replaced");
   expect(tooltipHtml(CARDS.find((c) => c.id === "r-fail")!.build!(v, { scope: "all", metric: "agent_failure", tau: "0.5" }, null).opt)).toContain("Attempt-level rate");
 });
 
@@ -1243,23 +1243,94 @@ it("draws length bias one series per run group, in each group's colour", () => {
   expect(series[0].itemStyle.color).not.toEqual(series[1].itemStyle.color);
 });
 
-it("draws every sector of an axis as a slice in the board's order, stripes the ninth on and names small slices on hover only", () => {
-  const v = view();
-  // Sector terms as `analyze_sectors` stores them: largest first, so the hues run in their validated order.
+/** An axis of ten sectors stored as `analyze_sectors` writes them: largest first, so the hues run in their validated order. */
+function tenSectors(): SectorAxis {
   const term = (key: string, tasks: number) => ({ key, label: key, tasks, thin: tasks < 5, task_keys: [] });
-  const sizes = [40, 20, 12, 9, 6, 4, 3, 2, 2, 1];
-  const axis: SectorAxis = { axis: "domain", primaries: true, unlabelled: 1, overall_order: [], cells: [], marks: [], ranks: [], balanced: [],
-    terms: sizes.map((n, i) => term(`s${i}`, n)) };
-  const [series] = sectorPie(v, axis).opt.series as { data: { name: string; value: number; label: { show: boolean }; itemStyle: { color: string; decal?: unknown } }[] }[];
-  expect(series.data.map((d) => d.name)).toEqual([...sizes.map((_, i) => `s${i}`), "No label"]);
-  expect(series.data.map((d) => d.itemStyle.color)).toEqual([...SECTOR_HUES.light, SECTOR_HUES.light[0], SECTOR_HUES.light[1], T.grey]);
-  expect(series.data.map((d) => d.itemStyle.decal !== undefined)).toEqual([...Array(8).fill(false), true, true, false]);
-  // 100 tasks: 4 or more is labelled on the slice.
-  expect(series.data.map((d) => d.label.show)).toEqual([true, true, true, true, true, true, false, false, false, false, false]);
-  // The hover card shows no unsure-label or secondary count.
-  expect(tooltipHtml(sectorPie(v, axis).opt)).not.toMatch(/Unsure labels|Also tagged here/);
-  // The registry's definition, when the board has it, says what the sector means.
-  expect(tooltipHtml(sectorPie(v, axis, new Map([["domain|s0", "Create or review software."]])).opt)).toContain("Create or review software.");
+  return { axis: "domain", primaries: true, unlabelled: 1, overall_order: [], cells: [], marks: [], ranks: [], balanced: [],
+    terms: [40, 20, 12, 9, 6, 4, 3, 2, 2, 1].map((n, i) => term(`s${i}`, n)) };
+}
+/** The ring's one series as `sectorPie` builds it. */
+type Ring = { type: string; radius: string[]; startAngle: number; minShowLabelAngle: number; labelLayout: { hideOverlap: boolean };
+  label: { show: boolean; position: string; formatter: (p: { value: number }) => string; textBorderColor?: string; textBorderWidth?: number };
+  data: { name: string; value: number; cfg?: string; itemStyle: { color: string; decal?: unknown; borderWidth?: number } }[] };
+
+// Review finding (move the ring and upright cases out of this oversized file) does not hold: they build on this file's
+// `view`, `patched` and `T` fixtures, which a split would copy, and no repository rule caps a test file's length.
+it("draws every sector of an axis as a solid slice of a ring in the board's order: the eight hues, then their second steps", () => {
+  const v = view();
+  const [series] = sectorPie(v, tenSectors(), 320).opt.series as Ring[];
+  expect(series.data.map((d) => d.name)).toEqual([...Array.from({ length: 10 }, (_, i) => `s${i}`), "No label"]);
+  expect(series.data.map((d) => d.itemStyle.color)).toEqual([...SECTOR_HUES.light, SECTOR_SECOND_STEPS.light[0], SECTOR_SECOND_STEPS.light[1], T.grey]);
+  expect(series.data.every((d) => d.itemStyle.decal === undefined)).toBe(true);
+  // Sixteen sectors, the most the taxonomy has on a ring axis (capability), get sixteen different colours in each theme.
+  const sixteen = { ...tenSectors(), unlabelled: 0, terms: Array.from({ length: 16 }, (_, i) => ({ key: `s${i}`, label: `s${i}`, tasks: 16 - i, thin: false, task_keys: [] })) };
+  for (const T2 of [T, { ...T, panel: "#1f2329" }]) {
+    const colours = (sectorPie({ ...v, T: T2 }, sixteen, 320).opt.series as Ring[])[0].data.map((d) => d.itemStyle.color);
+    expect(new Set(colours).size).toBe(16);
+  }
+  // A slice is no click target, so it carries no key and no slice is outlined as a pick.
+  expect(series.data.every((d) => d.cfg === undefined && d.itemStyle.borderWidth === undefined)).toBe(true);
+});
+
+it("draws the ring at the size it is given with each slice's share on it, leaving a label off a slice too narrow to hold it", () => {
+  const v = view();
+  const built = sectorPie(v, tenSectors(), 480);
+  const [series] = built.opt.series as Ring[];
+  expect(built.h).toBe(480);
+  expect([series.type, series.radius, series.startAngle, series.label.show, series.label.position]).toEqual(["pie", ["56%", "88%"], 90, true, "inside"]);
+  // 40 of the axis's 100 tasks, as the slice's own label.
+  expect(series.label.formatter({ value: 40 })).toBe("40%");
+  // Solid slices need no outline round their labels.
+  expect([series.label.textBorderColor, series.label.textBorderWidth]).toEqual([undefined, undefined]);
+  expect(series.labelLayout.hideOverlap).toBe(true);
+  // The angle a label needs falls as the ring grows, since the same label spans less of a wider arc.
+  const small = (sectorPie(v, tenSectors(), 240).opt.series as Ring[])[0].minShowLabelAngle;
+  expect(series.minShowLabelAngle).toBeGreaterThan(0);
+  expect(small).toBeCloseTo(series.minShowLabelAngle * 2, 5);
+});
+
+it("works out WCAG contrast, laying a translucent colour over the panel under it", () => {
+  expect(contrast("#000", "#fff")).toBeCloseTo(21, 5);
+  expect(contrast("#777777", "#777777")).toBeCloseTo(1, 5);
+  // Half-clear black over white is the mid grey #808080 (3.95:1 against white).
+  expect(contrast("#fff", "rgba(0,0,0,0.5)", "#fff")).toBeCloseTo(contrast("#fff", "#808080"), 1);
+});
+
+it("prints each slice's share in whichever of the text colour and the darker background reads better on it, in both themes", () => {
+  const v = view();
+  // The app's page, panel and text tokens as the canvas resolves them, light then dark: the dark page is darker than its
+  // panel, so it is the dark theme's dark candidate; the light page is white, lighter than the panel, so the panel stays.
+  const themes = [{ ...T, bg: "rgb(255,255,255)", panel: "rgb(252,253,254)", ink: "rgb(13,24,36)", grey: "rgba(91,107,122,0.4)" },
+    { ...T, bg: "rgb(25,31,35)", panel: "rgb(33,40,46)", ink: "rgb(237,243,247)", grey: "rgba(150,163,175,0.4)" }];
+  const deep = [themes[0].panel, themes[1].bg];
+  const sixteen = { ...tenSectors(), terms: Array.from({ length: 16 }, (_, i) => ({ key: `s${i}`, label: `s${i}`, tasks: 16 - i, thin: false, task_keys: [] })) };
+  themes.forEach((T2, t) => {
+    const [series] = sectorPie({ ...v, T: T2 }, sixteen, 320).opt.series as Ring[];
+    for (const d of series.data) {
+      const ink = (d as { label?: { color?: string } }).label?.color ?? "";
+      const other = ink === deep[t] ? T2.ink : deep[t];
+      expect([deep[t], T2.ink]).toContain(ink);
+      expect(contrast(ink, d.itemStyle.color, T2.panel)).toBeGreaterThanOrEqual(contrast(other, d.itemStyle.color, T2.panel));
+    }
+  });
+  // The dark theme's pale blue second step (#92c1fd) takes the page colour, not the panel's.
+  const [dark] = sectorPie({ ...v, T: themes[1] }, sixteen, 320).opt.series as Ring[];
+  expect((dark.data[8] as { label?: { color?: string } }).label?.color).toBe(themes[1].bg);
+  // Amber (#eda100) took white ink at about 2.2:1 before; dark text reads on it.
+  const [light] = sectorPie({ ...v, T: themes[0] }, sixteen, 320).opt.series as Ring[];
+  expect((light.data[3] as { label?: { color?: string } }).label?.color).toBe(themes[0].ink);
+});
+
+it("names the hovered slice's sector in a card with its definition, tasks and share, as the original pie did", () => {
+  const v = view();
+  const built = sectorPie(v, tenSectors(), 320, new Map([["domain|s1", "What s1 covers."]]));
+  const tip = built.opt.tooltip as { formatter: (p: unknown) => string };
+  const [series] = built.opt.series as Ring[];
+  const card = tip.formatter({ data: series.data[1] });
+  expect(card).toContain("s1");
+  expect(card).toContain("What s1 covers.");
+  expect(card).toMatch(/Tasks.*20/);
+  expect(card).toMatch(/Share.*20%/);
 });
 
 /** The stored board with one domain and capability pair of six tasks holding *cells*, parsed as the page parses it. */
@@ -1268,8 +1339,8 @@ const withPair = (cells: Record<string, unknown>[]) => patched({ sectors: {
   cross: [{ domain: "s1", capability: "s1", tasks: 6, cells }] } });
 /** A pair's bars: each bar's label as drawn and its hover card, by run group. */
 function pairBars(v: View) {
-  const built = pairScores(v, v.m.d.sectors!.cross[0], "all");
-  const series = (built.opt.series as { data: { cfg: string; value: number }[]; label: { formatter: (p: unknown) => string } }[])[0];
+  const built = pairScores(v, v.m.d.sectors!.cross[0], "all", (n, chars) => rowFit(n, 1440, true, chars));
+  const series =(built.opt.series as { data: { cfg: string; value: number }[]; label: { formatter: (p: unknown) => string } }[])[0];
   const tooltip = built.opt.tooltip as { formatter: (p: unknown) => string };
   return Object.fromEntries(series.data.map((d, dataIndex) =>
     [d.cfg, { label: series.label.formatter({ dataIndex, value: d.value }), tip: tooltip.formatter({ dataIndex, data: d }) }]));
@@ -1283,6 +1354,124 @@ it("labels a pair's bar with its value alone, and gives every bar its scored-tas
   expect(bars[a].label).toBe("0.50");
   expect(bars[b].tip).toMatch(/Scored tasks[\s\S]*1 of 6/);
   expect(bars[a].tip).toMatch(/Scored tasks[\s\S]*6 of 6/);
+});
+
+it("draws a pair's bars upright as the public page does: best first from the left, in each run group's colour, value above", () => {
+  const [a, b] = stored.configurations.map((c) => c.key);
+  const v = withPair([{ config: a, mean: 0.5, n_tasks: 6 }, { config: b, mean: 0.9, n_tasks: 6 }]);
+  const colours: Record<string, string> = { [a]: PALETTE[3], [b]: PALETTE[5] };
+  const built = pairScores({ ...v, colorOf: (id) => colours[id] ?? null }, v.m.d.sectors!.cross[0], "all", (n, chars) => rowFit(n, 1440, true, chars));
+  const x = built.opt.xAxis as { type: string; data: string[]; axisLabel: { rotate: number; interval: number; overflow: string; width?: number; formatter: (name: string) => string } };
+  const y = built.opt.yAxis as { type: string; min: number; max: number; interval: number; axisLabel: { show: boolean } };
+  // Names stand whole under the axis, leaning 20 degrees off upright to one row of swatches under it: no width to cut them to.
+  expect([x.type, x.data, x.axisLabel.rotate, x.axisLabel.interval]).toEqual(["category", [v.m.label[b], v.m.label[a]], 70, 0]);
+  expect([x.axisLabel.overflow, x.axisLabel.width]).toEqual(["none", undefined]);
+  // The swatch ends the name, so with the name turned to read up every swatch sits at the axis.
+  expect(x.axisLabel.formatter(v.m.label[b])).toMatch(new RegExp(`^\\{[bn]u\\|${v.m.label[b]}\\}\\{s5\\|\\}$`));
+  const rich = x.axisLabel as unknown as { rich: Record<string, { padding: number[] }> };
+  expect([rich.rich.nu.padding, rich.rich.bu.padding]).toEqual([[0, 6, 0, 0], [0, 6, 0, 0]]);
+  expect([y.type, y.min, y.max, y.interval, y.axisLabel.show]).toEqual(["value", 0, 1, 0.25, false]);
+  const [bars] = built.opt.series as { type: string; barWidth: number; barMaxWidth?: number; label: { position: string }; data: { cfg: string; itemStyle: { color: string; borderRadius: number[] } }[] }[];
+  expect([bars.type, bars.barWidth, bars.barMaxWidth, bars.label.position]).toEqual(["bar", 48, undefined, "top"]);
+  expect(bars.data.map((d) => [d.cfg, d.itemStyle.color, d.itemStyle.borderRadius])).toEqual([[b, PALETTE[5], [3, 3, 0, 0]], [a, PALETTE[3], [3, 3, 0, 0]]]);
+  // Two 64 px slots, the plot's 8 px sides and the first names' lean: the chart is as wide as its bars need, as tall as the row.
+  const fit = rowFit(2, 1440, true, [v.m.label[b].length, v.m.label[a].length]);
+  expect([built.w, built.h, built.fit]).toEqual([2 * 64 + 16 + fit.lean, 472, fit]);
+  // The plot starts past the lean, and the names are held inside the canvas rather than inside the plot.
+  const grid = built.opt.grid as { left: number; containLabel?: boolean; outerBoundsMode: string };
+  expect([grid.left, grid.containLabel, grid.outerBoundsMode]).toEqual([8 + fit.lean, undefined, "auto"]);
+});
+
+it("grows the upright chart for a name too long for the row, so the plot keeps its least height under the means", () => {
+  const [a, b] = stored.configurations.map((c) => c.key);
+  const v = withPair([{ config: a, mean: 0.5, n_tasks: 6 }, { config: b, mean: 0.9, n_tasks: 6 }]);
+  /** The pair's upright chart with run group *a* named *name*. */
+  const named = (name: string) => pairScores({ ...v, m: { ...v.m, label: { ...v.m.label, [a]: name } } }, v.m.d.sectors!.cross[0], "all", (n, chars) => rowFit(n, 1440, true, chars));
+  // A 31 character name fits the 472 px row.
+  expect(named("Opus 5.5 high · antigravity-cli").h).toBe(472);
+  // An 80 character name takes 7 px a character plus its gap and swatch, leaning 20 degrees, and half its 14 px line;
+  // the chart grows so 200 px of plot stay above it, under the 26 px the means use and the 10 px margin.
+  const lean = Math.PI / 9;
+  expect(named("x".repeat(80)).h).toBe(Math.ceil(26 + 200 + 10 + Math.cos(lean) * (80 * 7 + 6 + 9) + Math.sin(lean) * 7));
+});
+
+it("sizes the card's row by run group count and width: the bars as wide as they need against the right edge, the ring the rest", () => {
+  // [groups, row width, beside, slot, bar, gap, ring, scrolls]; widths are the row's own, not the page's.
+  const table = [
+    [1, 390, 0, 64, 48, 16, 390, 0], [5, 390, 0, 64, 48, 16, 390, 0], [11, 390, 0, 40, 30, 10, 390, 1],
+    [15, 390, 0, 40, 30, 10, 390, 1], [20, 390, 0, 40, 30, 10, 390, 1], [30, 390, 0, 40, 30, 10, 390, 1],
+    [1, 1024, 1, 64, 48, 16, 472, 0], [5, 1024, 1, 64, 48, 16, 472, 0], [11, 1024, 1, 58, 44, 14, 330, 0],
+    [15, 1024, 1, 43, 32, 11, 323, 0], [20, 1024, 1, 40, 30, 10, 320, 1], [30, 1024, 1, 40, 30, 10, 320, 1],
+    [1, 1440, 1, 64, 48, 16, 472, 0], [5, 1440, 1, 64, 48, 16, 472, 0], [11, 1440, 1, 64, 48, 16, 472, 0],
+    [15, 1440, 1, 64, 48, 16, 424, 0], [20, 1440, 1, 53, 40, 13, 324, 0], [30, 1440, 1, 40, 30, 10, 320, 1],
+    [1, 1920, 1, 64, 48, 16, 472, 0], [5, 1920, 1, 64, 48, 16, 472, 0], [11, 1920, 1, 64, 48, 16, 472, 0],
+    [15, 1920, 1, 64, 48, 16, 472, 0], [20, 1920, 1, 64, 48, 16, 472, 0], [30, 1920, 1, 51, 38, 13, 334, 0],
+  ];
+  for (const [n, width, ...want] of table) {
+    const f = rowFit(n, width);
+    expect([n, width, Number(f.beside), f.slot, f.bar, f.gap, f.ring, Number(f.scrolls)]).toEqual([n, width, ...want]);
+    // Beside the ring, the ring, the 40 px gap and the bars fill the row exactly, with no band left empty after the bars;
+    // stacked on a phone, each takes the row's width or less.
+    expect(f.chart).toBe(n * f.slot + 16);
+    expect(f.bars).toBe(Math.min(f.chart, f.beside ? width - 360 : width));
+    if (f.beside) expect(f.ring <= width - 40 - f.bars && (f.ring === 472 || f.ring === width - 40 - f.bars)).toBe(true);
+    else expect(f.ring).toBeLessThanOrEqual(width);
+  }
+  // A 1440 px page's row is 1376 px wide: 20 run groups fit unscrolled at 50 px a slot, with the ring at its least.
+  expect(rowFit(20, 1376)).toMatchObject({ slot: 50, bar: 38, gap: 12, ring: 320, scrolls: false });
+  expect(rowFit(11, 1376)).toMatchObject({ slot: 64, bar: 48, gap: 16, ring: 472, scrolls: false });
+  // With no ring the bars measure their slots against the whole row; with no bars the ring takes the row.
+  expect(rowFit(30, 1440, false)).toMatchObject({ beside: false, slot: 47, ring: 0, scrolls: false });
+  expect(rowFit(0, 1440)).toMatchObject({ beside: true, bars: 0, chart: 0, ring: 472 });
+});
+
+it("reserves a leaning name's reach left of the bars out of the ring's room, never out of the slots", () => {
+  // A 31 character name first reaches sin 20 deg of its 232 px plus cos 20 deg of half its line left of its tick: 86 px,
+  // past the first half slot and the plot's 8 px side by 46 px at 64 px slots, and by 54 px at 49 px slots.
+  const long = [31, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20];
+  expect(rowFit(11, 1374, true, long)).toMatchObject({ slot: 64, bar: 48, lean: 46, chart: 11 * 64 + 16 + 46, bars: 766, ring: 472, scrolls: false });
+  const twenty = [31, 31, ...Array(18).fill(20)];
+  expect(rowFit(20, 1374)).toMatchObject({ slot: 49, ring: 338, scrolls: false });
+  expect(rowFit(20, 1374, true, twenty)).toMatchObject({ slot: 49, lean: 54, chart: 20 * 49 + 16 + 54, bars: 1050, ring: 338 - 54, scrolls: false });
+  // Stacked on a phone the bars keep the row's width and scroll; a name that ends past the first slots adds nothing.
+  expect(rowFit(11, 390, true, long)).toMatchObject({ beside: false, slot: 40, lean: 58, bars: 390, ring: 390, scrolls: true });
+  expect(rowFit(11, 1374, true, [6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 31])).toMatchObject({ lean: 0, chart: 11 * 64 + 16 });
+  // Neighbouring names lie slot x cos 20 deg apart across their lines: past their 14 px line by 20 px or more at every fit.
+  for (const [n, width] of [[11, 1374], [15, 1374], [20, 1374], [11, 390], [30, 390]])
+    expect(rowFit(n, width).slot * Math.cos(Math.PI / 9) - 14).toBeGreaterThan(20);
+});
+
+it("opens an upright chart's hover card whole: left of the pointer beside the ring, centred on stacked bars, confined when they scroll", () => {
+  const v = view();
+  const rows = v.m.ids.map((config) => ({ config, value: 0.4 }));
+  type Tip = { confine: boolean; extraCssText: string; position?: (pt: number[], p: unknown, d: unknown, r: unknown, size: { contentSize: number[]; viewSize: number[] }) => number[] };
+  // Beside the ring the bars sit against the card's right edge, so the card opens to their left, centred on the pointer.
+  const beside = ranked(v, rows, "reward", { unit: "fraction", upright: (n, chars) => rowFit(n, 1440, true, chars) }).opt.tooltip as Tip;
+  expect(beside.confine).toBe(false);
+  // The card sits inside an 80 px chart, which would squeeze it to that width; it takes its own width, up to 340 px.
+  expect(beside.extraCssText).toMatch(/max-width:340px;.*width:max-content;$/);
+  expect(beside.position!([40, 200], null, null, null, { contentSize: [150, 60], viewSize: [80, 472] })).toEqual([40 - 150 - 12, 170]);
+  // Stacked under the ring on a phone the bars are centred in the row, so the card centres on them.
+  const stacked = ranked(v, rows, "reward", { unit: "fraction", upright: (n, chars) => rowFit(n, 390, true, chars) }).opt.tooltip as Tip;
+  expect([stacked.confine, stacked.extraCssText.endsWith("width:max-content;")]).toEqual([false, true]);
+  expect(stacked.position!([40, 200], null, null, null, { contentSize: [150, 60], viewSize: [80, 472] })).toEqual([(80 - 150) / 2, 170]);
+  // Scrolling bars keep the card inside the chart, as before.
+  for (const width of [60, 1024]) {
+    const fit = (n: number, chars: number[]) => rowFit(width === 1024 ? 30 : n, width, true, chars);
+    const kept = ranked(v, rows, "reward", { unit: "fraction", upright: fit }).opt.tooltip as Tip;
+    expect([width, kept.confine, kept.position]).toEqual([width, true, undefined]);
+  }
+});
+
+it("hangs a negative upright bar below the line with its value under it, and leaves both ends of an unbounded axis to the chart", () => {
+  const v = view();
+  const [first, ...rest] = v.m.ids;
+  const built = ranked(v, [{ config: first, value: -0.3 }, ...rest.map((config) => ({ config, value: 0.4 }))], "reward", { unit: "fraction", upright: (n, chars) => rowFit(n, 1440, true, chars) });
+  const [bars] = built.opt.series as { data: { cfg: string; label?: { position: string }; itemStyle: { borderRadius: number[] } }[] }[];
+  const low = bars.data.find((d) => d.cfg === first)!;
+  expect([low.label?.position, low.itemStyle.borderRadius]).toEqual(["bottom", [0, 0, 3, 3]]);
+  const y = built.opt.yAxis as { min?: number; max?: number };
+  expect([y.min, y.max]).toEqual([undefined, undefined]);
 });
 
 it("draws a pair's bars with no count on a board stored before its cells carried one", () => {
