@@ -61,3 +61,10 @@
   status: pass
   method: "Re-read the stored-facet paragraph on the snapshot rerun against services/dataset_facets.py benchmark_facets and _counts (MARKED and STAMPED arms, the loop that switches to _live_pairs); the rest of the note was not re-read."
   details: "The facet count also returns the taxonomy stamp its own snapshot holds and runs live when a newer release's rebuild moved it after the first read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/perf-dataset-facets"
+  at: "2026-11-15T05:52:26Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against test_benchmark_facets.py (the five new trigger cases and the existing delete, truncate and label cases) and test_benchmark_facet_plans.py; the rest of the note was not re-read."
+  details: "Review round (2026-11-15): the stored facet pairs paragraph names one post-build test per trigger and the plan tests' new file."
