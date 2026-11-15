@@ -718,11 +718,12 @@ class LiteLlmProxyClient:
             response = await self._request("GET", f"/key/list?{query}")
             data = self._json_object(response, endpoint="/key/list")
             keys, pages = data.get("keys"), data.get("total_pages")
-            # bool subclasses int, and a boolean page count must not end the lookup.
+            # bool subclasses int; a boolean or negative page count must not end it.
             if (
                 not isinstance(keys, list)
                 or not isinstance(pages, int)
                 or isinstance(pages, bool)
+                or pages < 0
             ):
                 raise LiteLlmProxyContractError(
                     "LiteLLM /key/list returned no key list"

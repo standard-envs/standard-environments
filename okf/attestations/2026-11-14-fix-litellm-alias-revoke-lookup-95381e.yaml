@@ -47,3 +47,10 @@
   status: pass
   method: "Re-read the alias-revoke paragraph against LiteLlmProxyClient._alias_has_key after the boolean total_pages fix; the rest of the note was not re-read this round."
   details: "A boolean total_pages now fails the revoke closed, alongside a missing or non-integer one."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/fix-litellm-alias-revoke-lookup"
+  at: "2026-11-15T15:49:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read the alias-revoke paragraph against LiteLlmProxyClient._alias_has_key after the negative total_pages fix; the rest of the note was not re-read this round."
+  details: "A negative total_pages now fails the revoke closed, alongside a boolean, missing or non-integer one."

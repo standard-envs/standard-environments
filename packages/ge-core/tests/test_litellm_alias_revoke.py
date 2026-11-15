@@ -183,6 +183,18 @@ def _row_without_alias() -> httpx.Response:
             ),
             "/key/list returned no key list",
         ),
+        (
+            httpx.Response(
+                200,
+                json={
+                    "keys": [],
+                    "total_count": 0,
+                    "current_page": 1,
+                    "total_pages": -1,
+                },
+            ),
+            "/key/list returned no key list",
+        ),
     ),
     ids=(
         "unreachable",
@@ -191,6 +203,7 @@ def _row_without_alias() -> httpx.Response:
         "no-alias",
         "no-total-pages",
         "boolean-total-pages",
+        "negative-total-pages",
     ),
 )
 async def test_an_alias_lookup_that_fails_raises_and_deletes_nothing(
