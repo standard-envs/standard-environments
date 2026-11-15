@@ -60,6 +60,9 @@ SE analyze report opens; Read a trial's section table lists what the trial page 
 and SE analyze headings are bound. Custom benchmarks' Tabs heading is bound to the tab strip (issue #1658, first
 slice). `test_docs_seed.py` checks the Round row, that the roles table has one row for each `Role`, the readers table's
 first and last rows, that the Run on row names every lane in `EXECUTION_LANES`, and the report location.
+The admin row of that roles table says only the owner runs on the owner's keys (the gateway's provider keys). No
+checked-in guide may call them "platform keys" or "platform funding", or a variant such as "platform-funded";
+`test_owner_keys_copy.py` fails on any of these in a guide's title or block text, styled runs read as one sentence (#1581).
 Run setup's Who pays section (issue #1658, second slice) is a cost table (model calls on the user's own
 credential, on the owner's keys and on a self-hosted server, GCP Batch and Local Docker compute, plugin runs and
 Task QA chats), a table of who pays for an attempt, and The owner's keys with the words each surface shows for
