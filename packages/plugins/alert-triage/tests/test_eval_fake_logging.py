@@ -129,7 +129,7 @@ METRIC_RULES = [
 
 @pytest.mark.parametrize("number", range(5))
 def test_every_log_based_metrics_filter_in_the_project_finds_what_its_rule_in_python_finds(wired, number):
-    """The agent is told to read a metric's filter from the repository and send it; each of the five is held to its entries."""
+    """The agent is told to read a metric's filter from the repository and send it; each is held to its entries."""
     assert len(METRIC_FILTERS) == len(METRIC_RULES)
     want = [
         entry["insertId"]
