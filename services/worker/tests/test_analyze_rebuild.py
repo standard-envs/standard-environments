@@ -148,8 +148,7 @@ async def test_an_ask_during_a_pass_runs_one_more_pass() -> None:
     async with _running(passes) as client:
         owner = str(uuid4())
         handle = await _start(client, owner)
-        while not passes.calls:
-            await asyncio.sleep(0.01)
+        await _passes_reach(passes, 1)
         await _start(client, owner)
         await handle.describe()
         passes.gate.set()
@@ -264,8 +263,7 @@ async def test_an_ask_during_a_pass_that_runs_out_of_tries_runs_one_more() -> No
     async with _running(passes) as client:
         owner = str(uuid4())
         handle = await _start(client, owner)
-        while not passes.calls:
-            await asyncio.sleep(0.01)
+        await _passes_reach(passes, 1)
         await _start(client, owner)
         await handle.describe()
         passes.gate.set()
@@ -344,8 +342,7 @@ async def test_an_ask_during_a_rollover_runs_a_pass_in_the_new_run(monkeypatch) 
         owner = str(uuid4())
         handle = await _start(client, owner)
         first_run = handle.result_run_id
-        while not passes.calls:
-            await asyncio.sleep(0.01)
+        await _passes_reach(passes, 1)
         await _start(client, owner)
         await handle.describe()
         passes.gate.set()
