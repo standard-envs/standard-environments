@@ -459,7 +459,9 @@ checking the write marks its publication and the counts move; the index plans of
 rebuild and the read are checked in `tests/test_benchmark_facet_plans.py`. A writer
 adds no mark for a publication that already has an unlocked one: it takes a key-share
 lock on that mark instead, so marks stay at about one per publication even when no pass
-drains them. After its recount, each pass takes an advisory lock, deletes the committed
+drains them; two writers whose first writes to a publication are both uncommitted each
+add a mark, and a pass deletes both, as `tests/test_benchmark_facets.py` holds. After
+its recount, each pass takes an advisory lock, deletes the committed
 marks no open writer holds and rebuilds only those publications' pairs in the same
 transaction. A held mark stays for the pass that the writer's commit sends. Neither the
 writer nor the pass waits on the other. The first pass after migration `20261114_benchmark_facet_pairs`

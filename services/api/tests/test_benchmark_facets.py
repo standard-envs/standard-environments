@@ -807,6 +807,33 @@ async def test_a_writer_relying_on_a_mark_and_a_rebuild_never_wait_on_each_other
     assert await _committed_marks(isolated_engine, dataset_id) == 1
 
 
+async def test_two_first_writers_to_a_publication_each_add_a_mark_and_neither_waits(
+    isolated_engine,
+) -> None:
+    """Two open transactions making a publication's first facet writes each add a mark
+    and neither waits; one rebuild deletes both, and the pairs match a live read."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    dataset_id, tasks = await _committed_catalog(sessions)
+    terms = ("coding_software_maintenance", "research_information_retrieval")
+    async with isolated_engine.connect() as first, isolated_engine.connect() as second:
+        for writer, task, term in zip((first, second), tasks, terms, strict=True):
+            await writer.begin()
+            await writer.execute(sa.text("SET LOCAL lock_timeout = '1s'"))
+            await writer.execute(_capability_of(task).values(term_key=term))
+        await first.commit()
+        await second.commit()
+    assert await _committed_marks(isolated_engine, dataset_id) == 2
+    async with sessions() as reader:
+        live = await _live_statement(None, reader, PublicationFilters())
+        assert await benchmark_facets(None, reader, PublicationFilters()) == live
+        await rebuild_benchmark_facets(reader)
+        await reader.commit()
+    assert await _committed_marks(isolated_engine, dataset_id) == 0
+    async with sessions() as after:
+        stored = await benchmark_facets(None, after, PublicationFilters())
+        assert stored == await _live_statement(None, after, PublicationFilters())
+
+
 def _membership(dataset_id: UUID, ordinal: int, task: Task) -> dict[str, Any]:
     """The columns of a membership pinning *task* at *ordinal*, as publish writes them
     for a task with no apps."""

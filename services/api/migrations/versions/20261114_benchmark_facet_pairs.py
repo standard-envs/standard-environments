@@ -13,8 +13,8 @@ down_revision: str | None = "e9cb8dc66a24"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-#: A writer adds no mark where an unlocked one names the publication, and locks that one
-#: so a rebuild skips it until the writer commits; no writer or rebuild waits.
+#: A writer adds no mark where an unlocked one names the publication and locks it so
+#: rebuilds skip it; two first writers each add one, a rebuild deletes both; none wait.
 _MARK = """
 CREATE FUNCTION mark_benchmark_facets_stale(dataset_ids uuid[]) RETURNS void
 LANGUAGE plpgsql AS $$

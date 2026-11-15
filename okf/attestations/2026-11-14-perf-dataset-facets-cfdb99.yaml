@@ -68,3 +68,10 @@
   status: pass
   method: "Read the added sentence against test_benchmark_facets.py (the five new trigger cases and the existing delete, truncate and label cases) and test_benchmark_facet_plans.py; the rest of the note was not re-read."
   details: "Review round (2026-11-15): the stored facet pairs paragraph names one post-build test per trigger and the plan tests' new file."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/perf-dataset-facets"
+  at: "2026-11-15T15:26:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sentence on marks per publication against the migration's mark function (the NOT EXISTS ... FOR KEY SHARE SKIP LOCKED insert, no unique index on dataset_id), dataset_facets.rebuild_benchmark_facets (deletes unheld marks by mark_id) and the reader's distinct aggregation of marked ids, and checked it with test_two_first_writers_to_a_publication_each_add_a_mark_and_neither_waits; the rest of the note was not re-read."
+  details: "Two writers whose first writes to a publication are both uncommitted each add a mark, and a pass deletes both; 'about one per publication' no longer reads as an invariant."
