@@ -310,6 +310,11 @@ default, the roster no longer hides the native path. Each item carries:
   caller's OpenRouter key, and an xAI sign-in arrives only as a choice. The
   launcher lists such a choice beside the primary route's credentials, and
   picking it switches the target's provider, kinds and model list to that choice.
+  A model row keeps the provider's native `provider_model_id` separate from
+  its Harbor-qualified `harbor_model_name`; `choices` can list the latter.
+  For a credential-scoped native pick, the launcher checks an absent model
+  through OpenRouter search only when the selected credential is OpenRouter;
+  an OpenRouter primary catalog cannot confirm an xAI choice as delisted.
 - `credential_choice_required`: true when no choice is preferred. The agent is
   `available`, `satisfying_credential_id` is null, the agent-level `model_catalog`
   stays empty (nothing is selected for the caller), and the launcher refuses to
