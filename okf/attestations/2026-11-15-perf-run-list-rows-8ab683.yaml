@@ -130,3 +130,10 @@
   status: pass
   method: "Read the 'Stored run rows' paragraph on the two cases that differ from REST against run_list_rows._readers and _trial_facts (open from job_evidence_allowed(None), user key only while unpurged), and ran both cases of test_an_admins_own_trial_read_only_by_ownership_has_no_key_once_purged (rrr6/C_verify.log, 2 passed). Did not re-read the rest of the note."
   details: "The purged-run ownership difference now names its second form, any trial of a purged owner_only run its admin submitter reads, and the renamed two-case test."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/perf-run-list-rows"
+  at: "2026-11-15T22:28:26Z"
+  kind: reread
+  status: pass
+  method: "Read the changed 'Stored run rows' consumer and cost paragraphs against run_list_rows.drain_run_asks, _answer and RUN_BATCH, and ran test_a_pass_answers_the_queue_in_batches_of_runs_oldest_ask_first (rrr7/batch_red.log failed, rrr7/batch_green.log 1 passed). Did not re-read the rest of the note."
+  details: "The pass answers its asks in commits of RUN_BATCH (500) runs, oldest ask first, with the per-run fallback per failing batch; the one-pass figure is now the basis for the batch size."
