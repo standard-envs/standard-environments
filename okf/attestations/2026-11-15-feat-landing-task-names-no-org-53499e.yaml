@@ -1,0 +1,28 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-task-names-no-org"
+  at: "2026-11-15T02:42:16Z"
+  kind: reread
+  status: pass
+  method: "Read the public task-list sentences against taskCell in landing/src/lib/public-benchmark/render.ts and the task-cell tests in landing/tests/public-benchmark.test.mjs. The rest of the note was not re-read."
+  details: "Public Benchmarks page: the task list names each task by its name and version with no org before them, on every lane; the part still carries org."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-landing-task-names-no-org"
+  at: "2026-11-15T02:47:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for taskOrg, taskCell, org/name, render.ts, public-benchmark and 'task name': no match."
+  details: "Named only because landing files map to it; the change is the public task cell's text, no deploy or VM behaviour. Rest of the note not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-landing-task-names-no-org"
+  at: "2026-11-15T02:47:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for taskOrg, taskCell, org/name, render.ts, public-benchmark and 'task name'; read lines 488, 775, 896 and 1164-1165."
+  details: "Those lines describe the app's Analyze board and its org/name keys and axis labels, which this change does not touch; the public task list is in custom-benchmarks.md. Rest not read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-landing-task-names-no-org"
+  at: "2026-11-15T02:47:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for taskOrg, taskCell, org/name, render.ts, public-benchmark and 'task name': no match."
+  details: "Named only through its dependency on custom-benchmarks.md; the edited sentence covers the public task list alone. Rest not read."

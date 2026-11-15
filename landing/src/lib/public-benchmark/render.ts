@@ -288,10 +288,10 @@ function runsTable(doc: Document, task: PublicTask, rows: PublicRun[], start: nu
   return el(doc, "div", "", el(doc, "div", "passPager", previous, next), host);
 }
 
-/** The task cell: org, name and version, with the title beneath when it differs from the name. */
+/** The task cell: name and version, with no org before them, and the title beneath when it differs from the name. */
 function taskCell(doc: Document, task: PublicTask): HTMLTableCellElement {
   return el(doc, "td", "taskCell",
-    el(doc, "span", "taskOrg", `${task.org}/`), el(doc, "wbr", ""), el(doc, "span", "taskName", task.name), el(doc, "span", "taskVersion", `v${task.version}`),
+    el(doc, "span", "taskName", task.name), el(doc, "span", "taskVersion", `v${task.version}`),
     ...(task.title && task.title !== task.name ? [el(doc, "div", "taskTitle", task.title)] : []));
 }
 

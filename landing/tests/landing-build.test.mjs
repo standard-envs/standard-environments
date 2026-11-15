@@ -85,8 +85,8 @@ test("a sort heading has no border but tints on hover and keyboard focus, so it 
   assert.match(css, /\.tableWrap \.sortButton:focus-visible\{[^}]*outline:2px solid/, "the focus ring stays");
 });
 
-test("a task's owner prefix never breaks inside itself, even at its own hyphen", () => {
-  assert.match(readAssets(site.out, ".css"), /\.taskOrg\{[^}]*white-space:nowrap/);
+test("the built page ships no style for a task's org, since the page prints none", () => {
+  assert.doesNotMatch(readAssets(site.out, ".css"), /\.taskOrg\b/);
 });
 
 test("a table frame contains its absolutely placed text, so screen-reader counts never widen the page", () => {

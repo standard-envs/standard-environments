@@ -202,7 +202,7 @@ test("the task list shows the app's columns, with its running position", () => {
   const tasks = table(root, "Benchmark tasks");
   assert.deepEqual(heads(tasks), ["#", "Task", "Benchmark", "Domain", "Capability", "Graded trials"]);
   const [first] = part(parts(), "tasks:0").content.tasks;
-  assert.deepEqual(cells(tasks)[0], ["1", `${first.org}/${first.name}v${first.version}${first.title}`, "—", "—", "—", "1"]);
+  assert.deepEqual(cells(tasks)[0], ["1", `${first.name}v${first.version}${first.title}`, "—", "—", "—", "1"]);
 });
 
 test("a task's title line shows only when it says something the name does not", () => {
@@ -214,21 +214,23 @@ test("a task's title line shows only when it says something the name does not", 
   view.setParts(stored, true);
   const [first, second] = table(root, "Benchmark tasks").querySelectorAll("tbody td.taskCell");
   assert.equal(first.querySelector(".taskTitle"), null, "a title equal to the name would print the name twice");
-  assert.equal(first.textContent, `${same.org}/${same.name}v${same.version}`);
+  assert.equal(first.textContent, `${same.name}v${same.version}`);
   assert.equal(second.querySelector(".taskTitle").textContent, "Stride piano in G major");
 });
 
-test("a long task name breaks after its owner's slash, never inside a hyphenated owner", () => {
+test("a task reads by its name and version alone, with no org before it", () => {
   const stored = parts();
   const [task] = part(stored, "tasks:0").content.tasks;
   task.org = "dev-admin";
-  task.name = "earth_science.farquhar_ballberry_photosynthesis__seed31415-fork";
+  task.name = "finqa-530-fork";
+  task.version = 1;
   const { root, view } = page();
   view.setParts(stored, true);
-  const owner = table(root, "Benchmark tasks").querySelector("tbody td.taskCell .taskOrg");
-  assert.equal(owner.textContent, "dev-admin/");
-  // Measured at 1440px on 2026-11-13: with no break point after the slash, Chrome split "dev-" from "admin/".
-  assert.equal(owner.nextSibling?.nodeName, "WBR", "the slash offers no break point, so the owner's hyphen takes it");
+  const cell = table(root, "Benchmark tasks").querySelector("tbody td.taskCell");
+  assert.equal(cell.querySelectorAll(".taskOrg").length, 0);
+  assert.equal(cell.firstChild.className, "taskName");
+  assert.doesNotMatch(cell.textContent, /dev-admin/);
+  assert.equal(`${cell.querySelector(".taskName").textContent} ${cell.querySelector(".taskVersion").textContent}`, "finqa-530-fork v1");
 });
 
 test("a row with no rank shows a dash and keeps its stored order", () => {
