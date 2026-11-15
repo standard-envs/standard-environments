@@ -82,14 +82,30 @@ const runGroupSummaries = table('runGroupSummaries').from('run_group_summaries')
   customBenchmarkId: string().from('custom_benchmark_id').optional(), createdAt: number().from('created_at'),
   summary: json(),
 }).primaryKey('groupId');
+// Named columns only: the owner part, the search text, the digest, the shape and `live_check` stay behind REST.
+const runList = table('runList').from('run_list_rows').columns({
+  jobId: string().from('job_id'), row: json(), submittedBy: string().from('submitted_by').optional(),
+  submittedAt: number().from('submitted_at'), status: string(), statusRank: number().from('status_rank'),
+  hasReward: boolean().from('has_reward'), bestReward: number().from('best_reward').optional(),
+  taskId: string().from('task_id').optional(), grouped: boolean(), graded: boolean(), purged: boolean(),
+  computedAt: number().from('computed_at'),
+}).primaryKey('jobId');
+// The keys a run is read through: the audiences, owner and shares that open it, and the values it filters by.
+const runListKeys = table('runListKeys').from('run_list_keys').columns({
+  jobId: string().from('job_id'), key: string(),
+}).primaryKey('jobId', 'key');
 const trialDisplayRelations = relationships(trialDisplay, ({many}) => ({
   currentScrubOwner: many({sourceField: ['scrubOwnerId', 'scrubGeneration'], destField: ['userId', 'displayScrubGeneration'], destSchema: scrubOwners}),
 }));
+const runListRelations = relationships(runList, /** A run's keys: the `runListKeys` rows that share its job id. */ ({many}) => ({
+  keys: many({sourceField: ['jobId'], destField: ['jobId'], destSchema: runListKeys}),
+}));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, taskDisplay, trialDisplay, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analysisFiles, analyzeBoardParts, campaigns, campaignTasks, improvementIssues, runGroupSummaries, publicBenchmarkParts],
-  relationships: [trialDisplayRelations]});
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, taskDisplay, trialDisplay, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analysisFiles, analyzeBoardParts, campaigns, campaignTasks, improvementIssues, runGroupSummaries, runList, runListKeys, publicBenchmarkParts],
+  relationships: [trialDisplayRelations, runListRelations]});
 export type Schema = typeof schema;
-export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]; listedGroups?: string[]; ownGroups?: string[]; allowedIssues?: string[]; allowedLeaderboardPages?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedBoards?: string[]; allowedCampaigns?: string[]};
+export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]; listedGroups?: string[]; ownGroups?: string[]; allowedIssues?: string[]; allowedLeaderboardPages?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedBoards?: string[]; allowedCampaigns?: string[];
+  runKeys?: string[]; runExtras?: string[]; runBenchmarkFilters?: string[]; runWithheld?: string[]};
 export const zql = createBuilder(schema);
 
 declare module '@rocicorp/zero' {
