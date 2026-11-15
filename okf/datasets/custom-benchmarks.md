@@ -481,7 +481,8 @@ a chip for every pair the part lists ("Domain · Capability" and its task count,
 domain ring beside the picked pair's bars, or chips, ring, bars stacked on a phone. `analysisLayout` in
 `landing/src/lib/public-benchmark/analysis.ts` sizes that row from its width and bar count: the bars frame against the right edge
 as wide as its bars need, each slot 40 to 64px (a bar three quarters of it), the ring 300 to 460px centred left of it, and bars
-past the 40px floor scroll inside their frame. The names lean 20 degrees off upright (`NAME_LEAN`), so the bars block keeps
+past the 40px floor scroll inside their frame. Bars with no ring in their row (`alone`) take the stacked form, their slots
+growing up to 96px (`SLOT.alone`) to fill the width. The names lean 20 degrees off upright (`NAME_LEAN`), so the bars block keeps
 sin(20°) of the longest name on its left, taken from the ring's room and never from a slot, and the names band under the
 plot is cos(20°) of it. The bars column is as tall as the ring, its plot never under 240px,
 with a shorter ring centred against it. The chips are the tile's only control.
@@ -506,6 +507,36 @@ redraws the charts in place, so a pair that grows past the shown one does not ta
 when the section comes within 300px of the screen (`landing/DESIGN.md` § Charts). If that code cannot load or start, the
 section stays: the domains and scores show as visible tables in place of the ring and bars, and code that never
 loaded is fetched again when the part next changes.
+
+Under the tile, one See more button, closed on load, opens two more charts drawn from the `leaderboard` part's rows, not
+from `analysis`. Their code (`landing/src/lib/public-benchmark/analysis-more.ts`, which also registers ECharts' scatter)
+loads only on that first opening. Per round draws each model group's `cost_per_round` as the tile's own bars, through
+the same `barOption` and `analysisLayout`, cheapest first, each in the group's tile colour (`slotsBeside`: the slot
+`rowSlots` gives the same identity among the tile's `analysis.models`, and a group the tile lacks takes the next slot past
+them whose fill no group on the chart wears, wrapping only once all sixteen fills are worn) with
+its value printed above it on a linear axis from 0, the exact value in its hover card and table. `fitted` prints the first of
+three, two and one figures, then "<1¢" for a cost under a cent, no wider than the bar's slot (`analysisLayout`'s `slot`),
+measured at the value's 600 12px font or estimated at `NAME_CHAR` a character, so no value outruns its slot. Groups
+are matched to tile slots by model, harness and reasoning, in leaderboard order when two share all three, until the API
+publishes a stable group key. `costText` (`leaderboard.ts`, shared by the page renderer and See more) prints a cost in
+cents, four places under a cent, and two significant figures under a hundredth of a cent. A Cost and
+Total tokens switch, Cost picked first, moves the same chart to `tokens_per_round`. Score against cost puts one named dot per
+group at its `cost_per_round` and `mean_score`, with no whiskers, its cost axis from 0 and its score axis from a tenth below
+the lowest score to a tenth above the highest, rounded out to tenths within 0 to 1, as the app's card fits it. A
+`labelLayout` callback (`namePlacer`) puts each one-line name (`shortName`: the model, plus the harness when another group
+shares the model, plus the reasoning when another shares both) right or left of its own dot, at most its own height off, clear of every
+name, dot and leader line, a line touching another or a box counting as crossing it (`meets`, `crosses`). Two groups at one
+cost and score share a dot, so `namePlacer` reports both as missed, as it does a label ECharts has not measured. The leader lines are ECharts' scatter `labelLine`,
+which 6.1.0 draws (a real-chart SSR test holds it). If any name has no such spot, `draw` redraws the dots unnamed and shows a list under the chart,
+one row per group, cheapest first, with its colour, name, harness line, mean score and cost. Every group with the value is drawn, with no lineup control. A group whose value is null has no bar or dot, as a model with no mean has no bar on the
+tile, and a measure no group has says so in one line. With no group holding both a mean score and a cost, the
+Score against cost tile hides, on every lane, as Analysis hides without its part. Neither chart carries a caption or note beyond its title and switch.
+These rules hold for every lane's rows alike. See more hides with the Analysis section, so a listing with no drawable
+`analysis` part shows neither chart, on every lane, though its leaderboard has the figures. While open, a live update
+redraws both charts in place; while closed or under a hidden section (`draw` returns on `host.closest("[hidden]")`), they
+draw nothing and show the latest rows when shown again. A failed load of their code closes See more and the next opening
+loads it again; an opening made while that load was pending loads again when it fails, if See more is still open. A hidden table gives each chart's figures
+to a screen reader, and when `paint` throws, `draw` hides both chart boxes and shows those tables in their place.
 
 The worker refreshes a listing at the end of a benchmark's rebuild pass (`refresh_listed`), in its own transaction,
 after the watched-group check and even when that check raised, so a launch that keeps breaking cannot hold the page

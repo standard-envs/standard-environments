@@ -1345,8 +1345,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   `n` bars drawn and their names' lengths, and comes back on `Built.fit`, so colours (`colorOf`, by the run group's
   place on the board, grey only for an id not on it), labels, lineup marks and cross-card
   hover match every other chart. Since 2026-11-14 the bars stand upright, taken from the
-  upright bar design drafted for the public Benchmarks page (main's landing `barOption`
-  still draws its bars sideways, so the two share no code): best first from the left, the
+  upright bar design drafted for the public Benchmarks page (landing's `barOption` draws the
+  same upright form, but the two share no code): best first from the left, the
   mean above each bar (below one under zero, which hangs from the line), each run group's
   whole name hanging under it, leaning to read up (`NAME_LEAN`, 20 degrees off vertical, so ECharts
   rotates it 70; never cut) and ending
