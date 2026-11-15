@@ -53,6 +53,8 @@ function SectorRing({ v, axis, defs, lit, size, control }: { v: View; axis: Sect
   // tasks every domain and capability label has one primary and no environment label has one (2026-11-04).
   const total = axis.terms.reduce((s, t) => s + t.tasks, 0) + axis.unlabelled;
   const slices = sectorSlices(v, axis, defs);
+  /** A slice in words for a screen reader: its name, tasks and share of the board's tasks. */
+  const slice = (s: { name: string; tasks: number }) => `${s.name}: ${s.tasks} task${s.tasks === 1 ? "" : "s"}, ${fmt("percent", s.tasks / total)}.`;
   /** Step the hover card one slice on with ArrowRight or back with ArrowLeft, round from either end; only the ring's own keys. */
   const step = (e: KeyboardEvent<HTMLDivElement>) => {
     const by = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
@@ -66,7 +68,9 @@ function SectorRing({ v, axis, defs, lit, size, control }: { v: View; axis: Sect
     <EChart built={built} hub={hub} label={`What the benchmark is made of, by ${axis.axis}`} onPick={() => undefined}
       highlight={lit} tip={tip} labelOf={(key) => key} configOf={() => null} />
     {/* Every slice in words, the ring's description for a screen reader; hidden, so it widens nothing. */}
-    <ul id={said} hidden>{slices.map((s) => <li key={s.key || "none"}>{`${s.name}: ${s.tasks} tasks, ${fmt("percent", s.tasks / total)}.${s.definition ? ` ${s.definition}` : ""}`}</li>)}</ul>
+    <ul id={said} hidden>{slices.map((s) => <li key={s.key || "none"}>{`${slice(s)}${s.definition ? ` ${s.definition}` : ""}`}</li>)}</ul>
+    {/* The slice the arrow keys reached, for a screen reader to announce once idle; visually hidden, so nothing on the page changes. */}
+    <span aria-live="polite" className="sr-only">{tip === null || !slices[tip] ? "" : slice(slices[tip])}</span>
     {/* The hole passes hovers through to the ring; only the switch in it takes clicks. */}
     <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
       <strong aria-hidden className="text-3xl font-semibold tabular-nums sm:text-4xl">{total}</strong><span aria-hidden className="text-sm text-muted">tasks</span>
@@ -82,6 +86,13 @@ function pairSlice(axis: Axis, pair: SectorPair | undefined): number | null {
   const term = axis.axis === "domain" || axis.axis === "capability" ? pair?.[axis.axis] : undefined;
   const at = axis.terms.findIndex((t) => t.key === term);
   return at >= 0 ? at : null;
+}
+
+/** The bars wrapper's class: fitted bars keep their width; a chart with no bars takes the free share beside the ring, or the
+    stacked row's whole width. */
+function barsWrapper(built: Built, beside: boolean): string {
+  if (built.fit) return "max-w-full shrink-0";
+  return beside ? "min-w-0 flex-1" : "w-full";
 }
 
 /** What the benchmark is made of: a chip per domain and capability pair, then one row of the chosen axis's ring, with the
@@ -136,7 +147,7 @@ export function SectorMix({ v, scope, draw }: { v: View; scope: string; draw: (b
       {/* Beside a chart with no bars, which shares the row evenly, the ring's column still holds the whole ring. */}
       {axis ? <div className={`flex justify-center ${fit.beside ? "min-w-0 flex-1" : "w-full"}`} style={fit.beside ? { minWidth: fit.ring } : undefined}>
         <SectorRing v={v} axis={axis} defs={defs} lit={pairSlice(axis, pair)} size={fit.ring} control={control} /></div> : null}
-      {built ? <div className={built.fit ? "max-w-full shrink-0" : "min-w-0 flex-1"} style={built.fit ? { width: fit.bars } : undefined}>{draw(built)}</div> : null}
+      {built ? <div className={barsWrapper(built, fit.beside)} style={built.fit ? { width: fit.bars } : undefined}>{draw(built)}</div> : null}
     </div>
   </div>;
 }

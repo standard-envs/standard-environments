@@ -172,6 +172,9 @@ const held = (n: number | null | undefined) => (bad(n) ? n : Math.min(1, Math.ma
 const UPRIGHT_HEIGHT = 472;
 /** The ring's least size beside the bars: a layout size that limits no data. */
 const RING_MIN = 320;
+/** The least ring the names' lean may leave beside the bars: a layout size that limits no data. The Axis labels' text needs
+    a 270 px ring to stay inside the hole (measured on RandomBench, 2026-11-14), so 280 keeps them clear of the slices. */
+const RING_FLOOR = 280;
 /** The gap between the ring and the bars beside it, in pixels. */
 export const ROW_GAP = 40;
 /** A run group's slot under upright bars, least and most: layout sizes that limit no data, since past the least the bars
@@ -200,10 +203,17 @@ function nameReach(chars: number) {
 /** How the composition card's row is laid out: ring beside the bars or over them, each slot's bar and gap, the px the names
     lean past the bars' left side, the bars' chart and frame widths, the ring's size, and whether the bars scroll. */
 export interface RowFit { beside: boolean; slot: number; bar: number; gap: number; lean: number; chart: number; bars: number; ring: number; scrolls: boolean }
-/** The row for *n* upright bars named *chars* characters long, left to right, in a row *width* px wide: the bars as wide as they need
-    against the right edge, a ring (when *ringed*) in the space left, beside them once the row holds twice its least size and the gap. */
+/** The row for *n* bars named *chars* long in *width* px: the bars as wide as they need at the right edge, a ring (when *ringed*) left of
+    them once the row holds twice its least size and the gap, else stacked, as it is when the names' lean leaves the ring under `RING_FLOOR`. */
 export function rowFit(n: number, width: number, ringed = true, chars: number[] = []): RowFit {
-  const beside = ringed && width >= 2 * RING_MIN + ROW_GAP;
+  const side = place(n, width, ringed, chars, ringed && width >= 2 * RING_MIN + ROW_GAP);
+  // The names' lean comes out of the ring's room beside the bars; once it would take the ring under its floor, the row stacks.
+  // Review finding (a hard switch at the floor wants hysteresis) does not hold: the layout is a function of the row's width
+  // and names alone, so a board always lays out the same way; hysteresis would make it depend on what was drawn before.
+  return side.beside && side.ring < RING_FLOOR ? place(n, width, ringed, chars, false) : side;
+}
+/** The row for *n* bars named *chars* long in *width* px, with the ring *beside* them or over them. */
+function place(n: number, width: number, ringed: boolean, chars: number[], beside: boolean): RowFit {
   const room = beside ? width - RING_MIN - ROW_GAP : width;
   const slot = n ? Math.min(SLOT_MAX, Math.max(SLOT_MIN, Math.floor((room - BARS_PAD) / n))) : SLOT_MAX;
   // A leaning name reaches left of its tick; what the first names reach past the plot's side widens the bars, beside a ring
@@ -920,8 +930,10 @@ const RING_RADIUS = [56, 88] as const;
 /** One slice of a sector ring: the sector, its primary tasks, its solid colour, and its registry definition. */
 export interface SectorSlice { key: string; name: string; tasks: number; color: string; definition?: string }
 
-/** Every sector of one axis as a ring slice, largest first as the table lists them, then the unlabelled tasks in grey.
-    Each takes its registry definition from *definitions*, keyed `axis|key`, which the ring's hover card shows. */
+/** Every sector of one axis as a ring slice in `axis.terms`' stored order (`analyze_sectors` writes most tasks first), then the
+    unlabelled tasks in grey; each takes its registry definition from *definitions*, keyed `axis|key`, for the hover card. */
+// Review finding (the guide's "largest first" may not hold) does not hold: `analyze_sectors` sorts every board's terms by
+// task count, and the ring reads them unfiltered by the lineup.
 export function sectorSlices(v: View, axis: SectorAxis, definitions?: ReadonlyMap<string, string>): SectorSlice[] {
   const theme = isDark(v.T) ? "dark" : "light";
   // Colour by place, not by sector: the hues pass only as neighbours in this order (palette checker, 2026-11-06), and the

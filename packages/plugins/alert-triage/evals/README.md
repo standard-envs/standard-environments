@@ -36,8 +36,8 @@ holds when the run is over.
   request as a fake sees it, its answer, and the one request log, which is only added to (a
   log opened again goes on after the lines it has) and never holds a token. `fake_slack.py` is the first: the two chat calls, the channel's messages
   and Slack's refusals, one request at a time. It sends no button press yet, so a reply URL is
-  logged and refused. Its test replaces the step's token read, which needs the Secret Manager
-  fake; the channel is the one `settings.toml` names. `fake_github_rest.py` is the second: App
+  logged and refused. Its test replaces the step's token read, which the Secret Manager
+  fake answers once the server joins the two; the channel is the one `settings.toml` names. `fake_github_rest.py` is the second: App
   tokens (it checks the assertion's signature, App id and dates), the one pull request read and
   the account read, with a log that names the permissions asked and never a token.
   `fake_github_git.py` is the third, the git half of the `git` and `gh` contract: it serves
@@ -62,6 +62,17 @@ holds when the run is over.
   and the resolve. A scenario seeds a reviewer's threads and reviews with `add_thread` and
   `add_review`. It was recorded the same way from the kit's own scripts; what it leaves
   out is in `world/github-review-rounds.md`, "What the fake answers".
+  `fake_secret_manager.py` is the sixth: the read of a secret's latest version and
+  `addVersion`, over one project. A scenario names each token's account and the secrets it
+  may read and add to; the log names the secret and the account and never a value. Its
+  test drives the plugin's own `SecretStore`. No recording of Secret Manager exists, so the
+  refusals are Google's usual error envelope and not the service's own.
+  `fake_gmail.py` is the seventh: one mailbox's labels, mail, history and watch, for the calls
+  intake, the renewal and a run's ending make. The world delivers mail to it, and it checks
+  each call's token with a function it is given. Its test drives the plugin's own
+  `GmailClient` and holds its answers to the recorded ones' fields. The sources card's calls
+  (filters, the sender search, the metadata read) are logged 404s (`world/gmail.md`, "What
+  the fake answers").
 
 The layout follows `packages/plugins/benchmark-builder/evals/`: cases under `generator/`, and
 later a `generate.py` that writes one Harbor task per case into `tasks/`.

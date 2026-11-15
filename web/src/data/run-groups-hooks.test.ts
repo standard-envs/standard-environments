@@ -11,6 +11,7 @@ import {
   useRunGroupCohort,
   useRunGroupLineage,
   useRunGroupRetryState,
+  useRunGroupRetryStates,
   useRunGroups,
 } from "./run-groups-hooks";
 
@@ -62,7 +63,7 @@ describe("run group reads wait for their run group's changes", () => {
     ["its lineage", () => vi.spyOn(api, "fetchRunGroupLineage").mockResolvedValue({ items: [{ status: "running", isCurrent: true }] } as unknown as api.RunGroupLineagePage),
       () => useRunGroupLineage("dev-contributor", GROUP, { limit: 20, cursor: null }, true), [`run_group:${GROUP}`]],
     ["its retry state", () => vi.spyOn(api, "fetchRunGroupRetryState").mockResolvedValue({ activeCount: 1, pendingCount: 0 } as unknown as api.RunGroupOperatorRetryState),
-      () => useRunGroupRetryState("dev-contributor", GROUP, true), [`run_group:${GROUP}`]],
+      () => useRunGroupRetryState("dev-contributor", GROUP, true), [`run_group_retry:${GROUP}`]],
   ] as const)("re-reads %s on a change event, never on a timer", async (_name, spy, hook, subjects) => {
     const fetch = spy();
     const { Wrapper } = liveWrapper();
@@ -116,5 +117,61 @@ describe("run group reads wait for their run group's changes", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
     await act(async () => { window.dispatchEvent(new Event("visibilitychange")); window.dispatchEvent(new Event("focus")); await vi.advanceTimersByTimeAsync(1); });
     expect(fetch).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("retry state reads wait for what can change a retry state", () => {
+  const GROUPS = ["0b6c4f0e-0000-4c3e-9d2a-00000000000a", "0b6c4f0e-0000-4c3e-9d2a-00000000000b", "0b6c4f0e-0000-4c3e-9d2a-00000000000c"];
+  /** Answer each group's retry-state read after *ms*, as a busy database does, counting reads per group. */
+  function slowRetryStates(ms: number) {
+    const reads = new Map<string, number>();
+    vi.spyOn(api, "fetchRunGroupRetryState").mockImplementation(async (groupId: string) => {
+      reads.set(groupId, (reads.get(groupId) ?? 0) + 1);
+      await new Promise((resolve) => setTimeout(resolve, ms));
+      return { activeCount: 1, pendingCount: 0, newerVersionTaskIds: [] } as unknown as api.RunGroupOperatorRetryState;
+    });
+    return reads;
+  }
+
+  it("re-reads only the group whose retry state changed, however fast its changes arrive", async () => {
+    // 2026-11-14: a campaign viewer's groups re-read together in a loop, 6,219 reads in 50 minutes.
+    const reads = slowRetryStates(2_000);
+    const { Wrapper } = liveWrapper();
+    const view = renderHook(() => useRunGroupRetryStates("dev-contributor", GROUPS, true), { wrapper: Wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_001); });
+    expect([...reads.values()]).toEqual([1, 1, 1]);
+    const [first, second] = [0, 1].map((index) => streamSubjects().find((subject) => subject.endsWith(GROUPS[index])));
+    // One change a second for the first group, for ten seconds: the server's batched cadence.
+    for (let tick = 0; tick < 10; tick += 1) {
+      await act(async () => { emitChange([first!]); await vi.advanceTimersByTimeAsync(1_000); });
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+    // One read at a time: reads start at 0, 2, 4, 6 and 8 s, each with a change waiting, and one
+    // more at 10 s for the change at 9 s; a change during a read asks for one read after it.
+    expect([...reads.values()]).toEqual([1 + 6, 1, 1]);
+    // The second group's change re-reads that group alone.
+    await act(async () => { emitChange([second!]); await vi.advanceTimersByTimeAsync(2_001); });
+    expect([...reads.values()]).toEqual([1 + 6, 2, 1]);
+    view.unmount();
+  });
+
+  it.each([
+    ["the campaign's groups", () => useRunGroupRetryStates("dev-contributor", GROUPS, true)],
+    ["a Runs row", () => useRunGroupRetryState("dev-contributor", GROUPS[0], true)],
+  ] as const)("leaves %s alone on a running group's routine changes, and re-reads on a retry-state change", async (_name, hook) => {
+    const reads = slowRetryStates(0);
+    const { Wrapper } = liveWrapper();
+    const view = renderHook(hook as () => unknown, { wrapper: Wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(reads.get(GROUPS[0])).toBe(1);
+    // A stage move, a placement or stockout mark, a cost or token tick: `run_group:` alone.
+    for (let second = 0; second < 30; second += 1) {
+      await act(async () => { emitChange([`run_group:${GROUPS[0]}`]); await vi.advanceTimersByTimeAsync(1_000); });
+    }
+    expect(reads.get(GROUPS[0])).toBe(1);
+    // A slot ending failed, a retry decided or landing, a cancel or reopen: re-read at once.
+    await act(async () => { emitChange([`run_group_retry:${GROUPS[0]}`]); await vi.advanceTimersByTimeAsync(1); });
+    expect(reads.get(GROUPS[0])).toBe(2);
+    view.unmount();
   });
 });

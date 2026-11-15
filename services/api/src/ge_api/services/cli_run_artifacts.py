@@ -869,7 +869,9 @@ def _newest_non_errored_candidate(
         if candidate.result.get("exception_info") and not scored_error:
             continue
         if classify_step_failures(
-            candidate.result, agent_record=candidate.evidence.agent_record
+            candidate.result,
+            agent_record=candidate.evidence.agent_record,
+            reward_errors=candidate.evidence.reward_errors,
         ):
             continue
         if scored_error:
@@ -1241,13 +1243,11 @@ def _inventory_dataset(
 
 
 def _scored_error(payload: Mapping[str, Any], evidence: _TrialEvidence | None) -> bool:
-    """`scored_agent_error` with every input the evidence carries, its typed calls
-    included; admin import validation binds those calls before they are trusted."""
+    """`scored_agent_error` with the evidence's agent record and reward errors."""
     return scored_agent_error(
         payload,
         agent_record=evidence.agent_record if evidence else None,
         reward_errors=evidence.reward_errors if evidence else None,
-        model_calls=evidence.agent_model_calls if evidence else None,
     )
 
 
@@ -1258,7 +1258,6 @@ def _scored_result(candidate: _TrialCandidate) -> Mapping[str, Any]:
         cast(Mapping[str, Any], candidate.result),
         agent_record=evidence.agent_record,
         reward_errors=evidence.reward_errors,
-        model_calls=evidence.agent_model_calls,
     )
 
 
@@ -1270,7 +1269,11 @@ def _completed_grade_attempt_failure(
     evidence = candidate.evidence
     return (
         (None if graded_error else classify_agent_record(evidence.agent_record))
-        or classify_step_failures(payload, agent_record=evidence.agent_record)
+        or classify_step_failures(
+            payload,
+            agent_record=evidence.agent_record,
+            reward_errors=evidence.reward_errors,
+        )
         or classify_agent_phase(
             evidence.agent_record if evidence.agent_record is not None else payload,
             final_message=evidence.agent_final_message,
@@ -1295,7 +1298,6 @@ def _validate_completed_grade(candidate: _TrialCandidate) -> None:
         payload,
         agent_record=evidence.agent_record,
         reward_errors=evidence.reward_errors,
-        model_calls=evidence.agent_model_calls,
     )
     if payload.get("exception_info") and not scored_error:
         raise ValueError("trial failed or has no result")
