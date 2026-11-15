@@ -362,6 +362,14 @@ async def test_refused_collected_outputs_do_not_spend_member_quota(
 
         os = TaskOS.LINUX
 
+        def is_path_mounted(self, environment_path, host_path) -> bool:
+            """Nothing is bind-mounted, as Harbor's base returns when unmounted."""
+            return False
+
+        def writable_host_mount_paths(self) -> list[Path]:
+            """No host path is writable from the sandbox, so none is refused."""
+            return []
+
         async def service_is_dir(self, source, **kwargs):
             """Report the fixture source type to Harbor's collector."""
             return Path(source).is_dir()
