@@ -299,3 +299,19 @@ it("stops after the member in flight when the dialog closes", async () => {
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(update).toHaveBeenCalledTimes(1);
 });
+
+it("keeps an open dialog when a reread turns the update off, so a refusal's reason stays", async () => {
+  vi.spyOn(forkApi, "fetchForkUpdatePlan").mockResolvedValue(PLAN);
+  const client = new QueryClient();
+  const stable = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  const { rerender } = render(<ForkUpdateButton taskId={FORK} origin={BEHIND} />, { wrapper: stable });
+  fireEvent.click(screen.getByRole("button", { name: "Update to v2" }));
+  await within(screen.getByRole("dialog", { name: "Update fork" })).findByText("Update from origin v1 to v2");
+
+  rerender(<ForkUpdateButton taskId={FORK} origin={{ ...BEHIND, canUpdate: false }} />);
+  const dialog = screen.getByRole("dialog", { name: "Update fork" });
+  expect(within(dialog).getByText("Update from origin v1 to v2")).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: "Update to v2" }).every((b) => dialog.contains(b))).toBe(true);
+});

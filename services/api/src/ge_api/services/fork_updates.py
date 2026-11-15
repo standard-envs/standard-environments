@@ -14,13 +14,15 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
+    CustomBenchmark,
+    CustomBenchmarkTask,
     DraftRevision,
     EnvironmentImage,
     Task,
     TaskDraft,
     TaskEnvironmentImage,
 )
-from ge_api.services.benchmark_access import lock_task_benchmark_grants
+from ge_api.services.benchmark_access import lock_in_id_order
 from ge_api.services.bundles import (
     BundleError,
     PreparedBundle,
@@ -37,7 +39,12 @@ from ge_api.services.custom_benchmarks import (
     repoint_members,
 )
 from ge_api.services.forks import ForkRefused, fork_state, renamed_task_toml
-from ge_api.services.task_access import runnable_to, visible_to
+from ge_api.services.task_access import (
+    benchmark_grant,
+    public_benchmark,
+    runnable_to,
+    visible_to,
+)
 from ge_api.services.task_images import inherit_image_bindings
 from ge_api.services.task_reads import fork_origins
 from ge_core.bundle import (
@@ -129,19 +136,35 @@ def _is_file(entry: LayerEntry | None) -> bool:
     return entry is not None and not entry.directory
 
 
-def _within(path: str, root: str) -> bool:
-    """Whether *path* is *root* or lies under it."""
-    return path == root or path.startswith(f"{root}/")
+def _parents(path: str) -> list[str]:
+    """Each folder above *path*, nearest first."""
+    return [parent.as_posix() for parent in list(PurePosixPath(path).parents)[:-1]]
+
+
+def _root_of(path: str, roots: set[str]) -> str | None:
+    """The root in *roots* that *path* is or lies under, if any."""
+    return next((held for held in (path, *_parents(path)) if held in roots), None)
 
 
 def _folders(entries: Mapping[str, LayerEntry]) -> set[str]:
     """Every folder in *entries*: each directory entry and each path's parents."""
     held = {path for path, entry in entries.items() if entry.directory}
     for path in entries:
-        held.update(
-            parent.as_posix() for parent in list(PurePosixPath(path).parents)[:-1]
-        )
+        held.update(_parents(path))
     return held
+
+
+def _touched(
+    paths: list[str], base: Mapping[str, LayerEntry], side: Mapping[str, LayerEntry]
+) -> set[str]:
+    """Each path *side* edited and every folder above one, so one lookup answers
+    whether it edited at or under a path."""
+    return {
+        held
+        for path in paths
+        if side.get(path) != base.get(path)
+        for held in (path, *_parents(path))
+    }
 
 
 def _clashes(
@@ -149,25 +172,25 @@ def _clashes(
     base: Mapping[str, LayerEntry],
     fork: Mapping[str, LayerEntry],
     compared: Mapping[str, LayerEntry],
-) -> list[str]:
+) -> set[str]:
     """Each outermost path that is a file on one side and a folder on the other where
     both sides edited at or under it, which no per-path pick can encode."""
     mine, theirs = _folders(fork), _folders(compared)
-    fork_edits = [path for path in paths if fork.get(path) != base.get(path)]
-    origin_edits = [path for path in paths if compared.get(path) != base.get(path)]
-    roots: list[str] = []
+    fork_edits, origin_edits = (
+        _touched(paths, base, fork),
+        _touched(paths, base, compared),
+    )
+    roots: set[str] = set()
     for path in paths:
-        if any(_within(path, root) for root in roots):
+        if _root_of(path, roots) is not None:
             continue
         if not (
             (_is_file(fork.get(path)) and path in theirs)
             or (_is_file(compared.get(path)) and path in mine)
         ):
             continue
-        if any(_within(edit, path) for edit in fork_edits) and any(
-            _within(edit, path) for edit in origin_edits
-        ):
-            roots.append(path)
+        if path in fork_edits and path in origin_edits:
+            roots.add(path)
     return roots
 
 
@@ -193,7 +216,7 @@ def merge_paths(
             source = "fork"
         elif theirs != was:
             source = "origin"
-        root = next((root for root in roots if _within(path, root)), None)
+        root = _root_of(path, roots)
         merged[path] = PathMerge(
             fork=mine,
             origin=origin.get(path),
@@ -202,6 +225,32 @@ def merge_paths(
             under=root if root not in (None, path) else None,
         )
     return merged
+
+
+def _update_benchmarks(
+    fork: Task, target: Task, principal: Principal
+) -> tuple[sa.ColumnElement[bool], sa.ColumnElement[bool]]:
+    """The benchmarks an update locks, and which exclusively: the owner's that hold the
+    fork, and those opening *target* to the caller (Edit grants, not publications)."""
+
+    def holding(task: Task) -> sa.Select[tuple[UUID]]:
+        """The benchmarks holding *task*."""
+        return sa.select(CustomBenchmarkTask.benchmark_id).where(
+            CustomBenchmarkTask.task_id == task.task_id
+        )
+
+    mine = sa.and_(
+        CustomBenchmark.owner_id == fork.contributor_id,
+        CustomBenchmark.benchmark_id.in_(holding(fork)),
+    )
+    if principal.is_admin or target.contributor_id == principal.user_id:
+        return mine, sa.true()
+    edit = benchmark_grant(principal, CustomBenchmark.benchmark_id, edit=True)
+    sources = sa.and_(
+        CustomBenchmark.benchmark_id.in_(holding(target)),
+        sa.or_(edit, public_benchmark()),
+    )
+    return sa.or_(mine, sources), sa.or_(mine, edit)
 
 
 async def _sources(
@@ -262,9 +311,9 @@ async def _sources(
             f"{fork.qualified_name} is current with its origin; nothing to update"
         )
     # Copying the newer version into an owned copy needs the access forking would need,
-    # checked under the benchmark grant locks that fork_for_user takes for its check.
+    # checked under the benchmark locks, taken with repoint_members' in one id order.
     if lock:
-        await lock_task_benchmark_grants(session, target, principal)
+        await lock_in_id_order(session, *_update_benchmarks(fork, target, principal))
     if not await session.scalar(
         sa.select(
             sa.exists().where(Task.task_id == target.task_id, runnable_to(principal))

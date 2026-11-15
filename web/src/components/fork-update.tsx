@@ -32,21 +32,21 @@ export function ForkUpdateButton({
 }) {
   const { capabilities } = useIdentity();
   const [open, setOpen] = useState(false);
-  if (!origin?.canUpdate || origin.latestVersion === null) return null;
+  const latest = origin?.canUpdate ? origin.latestVersion : null;
+  // An open dialog outlives a reread that turns the update off, so a refusal's reason shows.
+  if (latest === null && !open) return null;
   return (
     <>
-      <Button
-        size="sm"
-        disabled={!capabilities.canWrite}
-        title={
-          capabilities.canWrite
-            ? `Bring origin v${origin.latestVersion}'s changes into this fork`
-            : "Read-only identity"
-        }
-        onClick={() => setOpen(true)}
-      >
-        Update to v{origin.latestVersion}
-      </Button>
+      {latest !== null ? (
+        <Button
+          size="sm"
+          disabled={!capabilities.canWrite}
+          title={capabilities.canWrite ? `Bring origin v${latest}'s changes into this fork` : "Read-only identity"}
+          onClick={() => setOpen(true)}
+        >
+          Update to v{latest}
+        </Button>
+      ) : null}
       {open ? <ForkUpdateDialog taskId={taskId} onClose={() => setOpen(false)} /> : null}
     </>
   );

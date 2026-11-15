@@ -173,3 +173,10 @@
   status: pass
   method: "Re-read the fork Update paragraphs (first and second slice) against fork_updates.py (_clashes, merge_paths, PathMerge.under, _prepare, _sources lock, _require_saved_draft, apply_update keep_fork loop), benchmark_access.lock_task_benchmark_grants, forks.fork_for_user's lock order, web/src/data/client.ts forkOriginWireSchema and fork-update.tsx onError. Did not re-read the note's other sections."
   details: "#1968 review fixes: a file/folder clash is one conflict over its subtree; keep_fork refuses the first non-conflict path alone with no cap; the save locks the target's benchmark grants before runnable_to; a clean draft is matched by manifest digest so a mode-only edit holds the update; a missing can_update reads as false; a refused save rereads benchmark rows."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T20:49:20Z"
+  kind: reread
+  status: pass
+  method: "Read the Update save paragraph against fork_updates._sources and _update_benchmarks (one lock_in_id_order over the target's granting benchmarks and the owner's benchmarks holding the fork), repoint_members' owner filter, forks.fork_for_user's union lock, and test_two_owners_updating_forks_of_each_others_origins_both_commit, which deadlocked before the change."
+  details: "Reciprocal-grant deadlock (2026-11-15): the save paragraph now says the update locks every benchmark it touches in one sorted pass, as fork_for_user does, so reciprocal Edit grants serialize two updates instead of deadlocking them."

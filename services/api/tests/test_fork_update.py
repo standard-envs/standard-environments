@@ -25,8 +25,10 @@ from ge_api.db.tables import (
 )
 from ge_api.services.authoring import manifest_entries_at
 from ge_api.services.bundles import ingest_bundle
+from ge_api.services.fork_updates import merge_paths
 from ge_api.testing import SHARED_TASK_BUNDLE_DIR, as_user, write_bundle
 from ge_core.harbor.authoring_schema import task_authoring_schema
+from ge_core.layer_manifest import LayerEntry
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -674,3 +676,27 @@ async def test_runs_on_the_old_version_stay_where_they_are(
     assert applied.status_code == 201, applied.text
     assert await counts(fork.task_id) == before
     assert await counts(UUID(applied.json()["task_id"])) == [0, 0, 0]
+
+
+def test_merge_paths_makes_each_outermost_file_folder_clash_one_conflict() -> None:
+    """Each clash root is one conflict its subtree follows; "a-b" beside root "a" and
+    the paths only one side changed keep their own sources."""
+
+    def tree(files: dict[str, str]) -> dict[str, LayerEntry]:
+        """Layer entries for *files*, path to digest."""
+        return {path: LayerEntry(path=path, digest=d) for path, d in files.items()}
+
+    base = tree({"a/x": "1", "b": "1", "c/y": "1", "a-b": "1", "d": "1"})
+    fork = tree({"a": "2", "b/z": "2", "c/y": "2", "a-b": "2", "d": "1"})
+    origin = tree({"a/x": "3", "a/w": "3", "b": "3", "c/y": "1", "a-b": "1", "d": "3"})
+    merged = merge_paths(base, fork, origin)
+    assert {path: (merge.source, merge.under) for path, merge in merged.items()} == {
+        "a": ("conflict", None),
+        "a/w": ("origin", "a"),
+        "a/x": ("conflict", "a"),
+        "a-b": ("fork", None),
+        "b": ("conflict", None),
+        "b/z": ("fork", "b"),
+        "c/y": ("fork", None),
+        "d": ("origin", None),
+    }

@@ -1003,9 +1003,13 @@ file with entries below it. A conflict takes the origin's copy unless `keep_fork
 `keep_fork` path is checked, in the order sent, against the preview's conflicts, which the manifest
 bounds; the first that is no conflict is refused with 422, naming that path alone. No count cap
 applies (Code rule 12). There is no text merge. The save locks both identities (sorted), then the
-fork and target rows, then the target's benchmark grants (`lock_task_benchmark_grants`: Edit grants
-exclusively, publications shared) before its `runnable_to` check, as `fork_for_user` locks its
-source benchmarks before its own, so a grant downgrade either waits for the update or refuses it.
+fork and target rows, then, in one `lock_in_id_order` pass before its `runnable_to` check, every
+benchmark it touches: those opening the target to the caller (Edit grants exclusively, publications
+shared; none for an admin or the target's owner) and the owner's benchmarks that hold the fork,
+which `repoint_members` later moves. That is `fork_for_user`'s single sorted source-and-destination
+lock, so a grant downgrade either waits for the update or refuses it, and two owners updating forks
+of each other's origins through reciprocal Edit grants run one after the other instead of
+deadlocking (`test_fork_update_locks.py`).
 Then it locks the draft and writes the fork line's next version directly, with no draft step:
 `index_prepared_bundle(..., forked_from_digest=target.digest, extend_line=True)`. `extend_line` lets a
 row with a lineage digest take an identity that already has versions, which forking refuses. State
