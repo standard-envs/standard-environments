@@ -455,6 +455,9 @@ async def backfill_grader_refusals(
             )
             details = attested[0] if attested is not None else None
             failure = classify_grader_refusal(details)
+            if failure is not None and failure.message and attested is not None:
+                # The reason is the grader's own words: masked with the run's keys.
+                failure = failure._replace(message=attested[1](failure.message))
             if readable and details is None:
                 # Review (PR 1846): unread files may hide a refusal, so the trial is
                 # named and the CLI stops before a later pass promotes its job.

@@ -4107,9 +4107,9 @@ async def _run_score_projection_check(args: argparse.Namespace) -> int:
 async def _backfill_trials(
     args: argparse.Namespace,
     find: Callable[[AsyncSession], Awaitable[list[UUID]]],
-    saver: TrialSaver,
+    make_saver: Callable[[], TrialSaver],
 ) -> int:
-    """Run *saver* over the trials *find* lists and print how each ended."""
+    """Run the saver *make_saver* returns over the trials *find* lists."""
     if (args.limit is not None and args.limit <= 0) or args.concurrency <= 0:
         print("error: --limit and --concurrency must be positive", file=sys.stderr)
         return 2
@@ -4122,7 +4122,7 @@ async def _backfill_trials(
     outcomes = await refresh_trials(
         session_scope,
         trial_ids,
-        saver=saver,
+        saver=make_saver(),
         storage=storage,
         lane_output_storage=lane_output_storage_for(get_settings(), storage),
         concurrency=args.concurrency,
@@ -4142,7 +4142,7 @@ async def _run_trace_metrics_backfill(args: argparse.Namespace) -> int:
         """The trials with no current metrics."""
         return await trials_missing_metrics(session, limit=args.limit)
 
-    return await _backfill_trials(args, find, save_trial_metrics)
+    return await _backfill_trials(args, find, lambda: save_trial_metrics)
 
 
 async def _run_trial_records_backfill(args: argparse.Namespace) -> int:
@@ -4159,10 +4159,12 @@ async def _run_trial_records_backfill(args: argparse.Namespace) -> int:
             session, task_ids=task_ids, limit=args.limit
         )
 
-    secrets = build_secret_store(get_settings())
-    return await _backfill_trials(
-        args, find, partial(save_trial_records, secrets=secrets)
-    )
+    def make_saver() -> TrialSaver:
+        """The record saver bound to a secret store built only when saving."""
+        secrets = build_secret_store(get_settings())
+        return partial(save_trial_records, secrets=secrets)
+
+    return await _backfill_trials(args, find, make_saver)
 
 
 async def _run_pricing_backfill(args: argparse.Namespace) -> int:
@@ -4544,7 +4546,11 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
         async with session_scope() as session:
             refusals = await backfill_grader_refusals(
                 session,
-                resolve or _admin_trial_resolver("attempt-outcome-backfill"),
+                # With the secret store: a stored reason is masked by exact value.
+                _admin_trial_resolver(
+                    "attempt-outcome-backfill",
+                    secrets=build_secret_store(get_settings()),
+                ),
                 task_bundle_root=get_settings().bundle_root,
                 job_id=args.job_id,
                 dry_run=args.dry_run,

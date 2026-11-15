@@ -1163,7 +1163,8 @@ async def test_a_dry_run_prints_what_the_applied_run_then_does(
         yield session
 
     monkeypatch.setattr(cli, "session_scope", session_scope)
-    monkeypatch.setattr(cli, "_admin_trial_resolver", lambda _name: resolve)
+    monkeypatch.setattr(cli, "_admin_trial_resolver", lambda _name, **_kw: resolve)
+    monkeypatch.setattr(cli, "build_secret_store", lambda _settings: None)
     monkeypatch.setattr(cli, "build_object_storage", lambda _settings: None)
     monkeypatch.setattr(cli, "get_settings", lambda: SimpleNamespace(bundle_root=None))
     printed = []
@@ -1208,7 +1209,7 @@ def _opaque_rationale(tmp_path: Path, trial: Trial) -> None:
 async def test_the_runs_exact_scrubber_masks_the_text_the_backfill_stores(
     session, users, tmp_path, attested, stored
 ) -> None:
-    """Review (PR 1899): a key with no known shape was stored as written, because the
+    """A key with no known shape was stored as written, because the
     backfill masked by shape only; the resolved run's own scrubber now masks it."""
     trial = await _stored_trial(session)
     resolve = _resolver(tmp_path, trial, stored=stored)
@@ -1229,6 +1230,36 @@ async def test_the_runs_exact_scrubber_masks_the_text_the_backfill_stores(
     assert row.reasoning is not None
     assert OPAQUE_KEY not in row.reasoning
     assert "[redacted:" in row.reasoning
+
+
+async def test_the_runs_exact_scrubber_masks_a_stored_refusal_reason(
+    session, users, tmp_path, attested
+) -> None:
+    """A crashed grader's message quoting a key no shape matches is stored masked: the
+    refusal pass masks the reason with the resolved run's own scrubber."""
+    from ge_api.services.verifier_details_backfill import backfill_grader_refusals
+    from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY
+
+    trial = await _stored_trial(session)
+    await _stored_crash_row(session, trial)
+    resolve = _resolver(tmp_path, trial, stored=False)
+    _crash_retained_grade(tmp_path, trial, f"LLM grading failed: key {OPAQUE_KEY}")
+
+    async def exact(trial_id: UUID) -> ResolvedTrialArtifacts | None:
+        """The resolve a secret store gives: the run's exact credential scrubber."""
+        resolved = await resolve(trial_id)
+        assert resolved is not None
+        return dataclasses.replace(resolved, scrubber=Scrubber([OPAQUE_KEY]))
+
+    report = await backfill_grader_refusals(
+        session, exact, task_bundle_root=None, job_id=trial.job_id
+    )
+
+    assert list(report.refused) == [trial.trial_id]
+    assert OPAQUE_KEY not in report.refused[trial.trial_id].message
+    message = trial.harbor_payload[ATTEMPT_FAILURE_KEY]["message"]
+    assert OPAQUE_KEY not in message
+    assert "[redacted:" in message
 
 
 async def test_a_run_whose_credentials_cannot_be_masked_stores_nothing(

@@ -1058,7 +1058,10 @@ criterion row is a candidate; its retained grader files, read through the
 details registry and re-attested as the criteria backfill reads them, decide.
 A refusal it reclassifies gets the same rewrite live ingest does
 (`fail_stored_attempt`): errored `agent_failed` rewards, the failure on the
-payload, criterion rows cleared, and the message scrubbed as ingest scrubs it. It
+payload, criterion rows cleared, and the message scrubbed as ingest scrubs it. The
+reason is first masked with the run's exact credential scrubber, which the command's
+resolver builds from the secret store; a run whose scrubber cannot be built is
+reported failed like any trial whose files cannot be read. It
 re-reads each trial under a row lock before writing and keeps an outcome another
 writer set meanwhile. Each trial commits on its own, dry run included, so no lock
 is held across the next trial's tree read. An error on a later trial leaves earlier

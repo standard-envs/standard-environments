@@ -456,7 +456,10 @@ async def test_the_outcome_backfill_hands_grader_refusals_the_store_resolver(
         yield
 
     monkeypatch.setattr(cli, "session_scope", session_scope)
-    monkeypatch.setattr(cli, "_admin_trial_resolver", lambda _user: "resolver")
+    monkeypatch.setattr(
+        cli, "_admin_trial_resolver", lambda _user, secrets=None: ("resolver", secrets)
+    )
+    monkeypatch.setattr(cli, "build_secret_store", lambda _settings: "store")
     monkeypatch.setattr(cli, "build_object_storage", lambda _settings: "storage")
     monkeypatch.setattr(cli, "get_settings", lambda: SimpleNamespace(bundle_root=None))
     monkeypatch.setattr(cli, "backfill_attempt_outcomes", backfill)
@@ -475,7 +478,8 @@ async def test_the_outcome_backfill_hands_grader_refusals_the_store_resolver(
 
     assert await cli._run_attempt_outcome_backfill(args) == 0
     # Review (1545): task trees held in object storage, as the criteria backfill reads.
-    assert seen["refusals"] == ("resolver", job_id, True, "storage")
+    # The refusal pass stores a reason, so its resolver holds the secret store.
+    assert seen["refusals"] == (("resolver", "store"), job_id, True, "storage")
     # Review (PR 1846): refusals land before the graded-timeout pass may promote a job,
     # and every refused trial is named, with no display cap.
     assert order == ["refusals", "outcomes"]
@@ -516,7 +520,8 @@ async def test_a_refusal_left_unread_stops_before_the_other_passes(
         return GraderRefusalBackfillReport(failed_trial_ids=[unread])
 
     monkeypatch.setattr(cli, "session_scope", session_scope)
-    monkeypatch.setattr(cli, "_admin_trial_resolver", lambda _user: "resolver")
+    monkeypatch.setattr(cli, "_admin_trial_resolver", lambda _user, **_kw: "resolver")
+    monkeypatch.setattr(cli, "build_secret_store", lambda _settings: "store")
     monkeypatch.setattr(cli, "build_object_storage", lambda _settings: "storage")
     monkeypatch.setattr(cli, "get_settings", lambda: SimpleNamespace(bundle_root=None))
     monkeypatch.setattr(cli, "backfill_attempt_outcomes", untouched)
@@ -567,7 +572,8 @@ async def test_grader_refusals_refuse_a_page_they_would_ignore(
 
     monkeypatch.setattr(cli, "backfill_attempt_outcomes", untouched)
     monkeypatch.setattr(cli, "backfill_grader_refusals", untouched)
-    monkeypatch.setattr(cli, "_admin_trial_resolver", lambda _user: "resolver")
+    monkeypatch.setattr(cli, "_admin_trial_resolver", lambda _user, **_kw: "resolver")
+    monkeypatch.setattr(cli, "build_secret_store", lambda _settings: "store")
     args = Namespace(
         limit=limit,
         job_id=None,
@@ -2079,7 +2085,7 @@ async def test_timeout_repair_leaves_a_trial_whose_step_failed(session, users):
 async def test_the_admin_resolver_hands_the_resolve_the_secret_store_it_was_given(
     monkeypatch,
 ) -> None:
-    """Review (PR 1899): a resolve masks by a run's exact credentials only when it is
+    """A resolve masks by a run's exact credentials only when it is
     given a secret store, so the resolver must pass the one it was built with."""
     import contextlib
     from types import SimpleNamespace
@@ -2115,7 +2121,7 @@ async def test_the_admin_resolver_hands_the_resolve_the_secret_store_it_was_give
 async def test_the_verifier_details_command_resolves_with_a_secret_store(
     monkeypatch,
 ) -> None:
-    """Review (PR 1899): its criteria text is stored and served to users, so the
+    """Its criteria text is stored and served to users, so the
     command builds its resolver with the secret store and not the shape-only default."""
     import contextlib
     from argparse import Namespace
@@ -2162,7 +2168,7 @@ async def test_the_verifier_details_command_resolves_with_a_secret_store(
 async def test_the_criteria_pass_never_reuses_the_score_reason_resolver(
     monkeypatch,
 ) -> None:
-    """Review (PR 1899): with score reasons asked for, that shape-only resolver must
+    """With score reasons asked for, that shape-only resolver must
     not also read the criteria text it stores; the criteria pass builds its own."""
     import contextlib
     from argparse import Namespace

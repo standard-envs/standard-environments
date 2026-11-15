@@ -110,3 +110,17 @@
   status: pass
   method: "PR 1899 review round 2, second push (2026-11-15): read only the added sentence on regrades against job_logs.run_scrubber (it builds the scrubber of the job and of its source_agent_job_id, combines them, and returns None when either fails) and human_review_artifacts.review_scrubber, which now calls it; test_regrade_preparation_scrubs_original_agent_and_current_grader_material fails before and passes after. The rest of the note was not re-read."
   details: "A regrade's run scrubber joins its source agent run's, and withholds when either cannot be built."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/download-exact-scrub"
+  at: "2026-11-15T07:07:20Z"
+  kind: reread
+  status: pass
+  method: "PR 1899 review round 3 (2026-11-15): read only the added sentence on the refusal reason against verifier_details_backfill.backfill_grader_refusals (the classified failure's message goes through the resolved run's scrubber before it is recorded or stored; a raising resolve lands in the loop's except and the trial is reported failed) and cli._run_attempt_outcome_backfill (the refusal pass's resolver is built with build_secret_store); test_the_runs_exact_scrubber_masks_a_stored_refusal_reason fails before and passes after. The rest of the note was not re-read."
+  details: "A stored refusal reason is masked with the run's exact scrubber."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/download-exact-scrub"
+  at: "2026-11-15T07:07:21Z"
+  kind: reread
+  status: pass
+  method: "PR 1899 review round 3 (2026-11-15): read only the changed sentences on uppercase hex and on a key longer than the buffer against scrubber._encoded_secret_forms (each layer adds the uppercase-hex spelling of its escapes) and file_scrub.scrubbed_text_chunks (a forced cut whose hold-back leaves nothing continues reading); test_a_non_ascii_key_escaped_with_uppercase_hex_is_masked and test_a_secret_longer_than_the_buffer_limit_is_held_until_it_is_whole fail before and pass after. The rest of the note was not re-read."
+  details: "Uppercase-hex escapes are forms too, and a buffer that is all one key's start waits for its end."
