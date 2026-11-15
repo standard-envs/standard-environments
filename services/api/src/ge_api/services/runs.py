@@ -385,7 +385,7 @@ def text_search(q: str) -> sa.ColumnElement[bool]:
     return sa.or_(*(field.ilike(pattern) for field in search_fields()))
 
 
-def search_fields() -> tuple[sa.ColumnElement[Any], ...]:
+def search_fields() -> tuple[sa.SQLColumnExpression[Any], ...]:
     """What `text_search` matches: the task's org, name and title, the job ID, and the
     agent and model name arrays, over `job_submissions` outer-joined to `tasks`."""
     agent_names = sa.func.jsonb_path_query_array(
