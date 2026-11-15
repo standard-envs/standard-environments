@@ -341,7 +341,7 @@ async def test_legacy_passing_gate_without_exact_evidence_reports_ineligible(
 async def test_owner_keys_required_revalidation_fails_closed_without_provider(
     session, users, client, policy: str
 ) -> None:
-    """The pre-#1581 spelling `platform_required` still means the same policy."""
+    """The old spelling `platform_required` still means the same policy."""
     task = await _task(session)
     job_submission_count_before = await session.scalar(
         sa.select(sa.func.count()).select_from(JobSubmission)

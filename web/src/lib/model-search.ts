@@ -159,8 +159,8 @@ export function ownerKeysModelOptions(
       );
     }
   }
-  // An unstamped owner's-key row (choices-only catalog, retained smoke model) is
-  // the owner's key's provider (Codex, PR 412 r2; PR 413 r14).
+  // An unstamped owner's-key row (choices-only catalog, retained smoke model) takes
+  // the owner's keys provider.
   const smoke = gatewayModelId(agent);
   const stamped = options.map((option) =>
     option.provider ? option : { ...option, provider: OWNER_KEYS_PROVIDER },

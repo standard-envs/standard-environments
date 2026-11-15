@@ -235,7 +235,7 @@ class CredentialSource(StrEnum):
     """
 
     #: The owner's keys on our LiteLLM gateway. We meter both spend and compute. The
-    #: stored and wire label stays "platform"; renaming it needs a migration (#1581).
+    #: stored and wire label stays "platform"; renaming it needs a migration.
     OWNER_KEYS = "platform"
     #: The contributor's OAuth token -- a subscription they already pay for.
     #: The primary BYO path (R24). We meter compute only.

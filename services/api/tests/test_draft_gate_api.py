@@ -174,7 +174,7 @@ async def test_post_requires_an_expected_revision_without_writing(
 async def test_owner_keys_required_is_private_and_writes_nothing(
     client, session, users, policy: str
 ) -> None:
-    """The pre-#1581 spelling `platform_required` still means the same policy."""
+    """The old spelling `platform_required` still means the same policy."""
     draft = await _create_draft(client, users, name="owner-keys-private")
     request = {
         **_gate_request(draft["current"]["revision_id"]),

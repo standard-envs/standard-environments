@@ -567,9 +567,8 @@ function gateErrorCode(error: AuthoringRequestError): ComparisonGateRunErrorCode
   ) {
     return error.code;
   }
-  // By design (#1581): the API sends the old code until a later PR flips it, so both
-  // read as the same refusal. API tests pin the old code, web tests both; drop the old
-  // branch only after the API sends the new one.
+  // The API still sends the old `platform_revalidation_unavailable`, so read it and
+  // the new code as the same refusal.
   if (
     error.code === "owner_keys_revalidation_unavailable" ||
     error.code === "platform_revalidation_unavailable"

@@ -289,10 +289,9 @@ class GateCredentialPolicy(StrEnum):
 
     @classmethod
     def _missing_(cls, value: object) -> GateCredentialPolicy | None:
-        """Accept the pre-#1581 spelling `platform_required` for one more release.
+        """Accept `platform_required`, the old spelling, while older clients send it.
 
-        Left out of the OpenAPI enum on purpose: new clients send `owner_keys_required`,
-        and the later #1581 cleanup removes this."""
+        The OpenAPI enum lists only `owner_keys_required`."""
         return cls.OWNER_KEYS_REQUIRED if value == "platform_required" else None
 
 

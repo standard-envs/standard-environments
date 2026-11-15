@@ -1275,7 +1275,7 @@ export function AgentSelector({
           const embeddedRow = (agent.gatewayModels?.models ?? []).find(
             (model) => model.providerModelId === target.providerModelId,
           );
-          // An unstamped embedded row is the owner's key's (PR 413 r14).
+          // An unstamped embedded row is the owner's key's.
           const targetProvider =
             (embeddedRow ? (embeddedRow.provider ?? OWNER_KEYS_PROVIDER) : undefined) ??
             liveModels[target.providerModelId ?? ""]?.provider ??
