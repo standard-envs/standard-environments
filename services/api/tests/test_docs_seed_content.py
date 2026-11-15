@@ -104,7 +104,8 @@ _AUDIENCE_ROWS = {
 
 
 def test_getting_started_run_readers_table_states_each_audiences_rule():
-    """Every reader row and its rule, with the audience rows following AUDIENCES."""
+    """Every reader row and its rule, with the audience rows widest first, which is
+    AUDIENCES reversed."""
     rows = _table("getting-started", "getting-started-run-readers-table")
     assert list(rows) == list(_RUN_READERS)
     for reader, words in _RUN_READERS.items():

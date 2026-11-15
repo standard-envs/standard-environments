@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: named because analyze-board.md changed. Searched the note for analyze-board, Analyze board, data-docs-target, SECTORS and docsTarget; the only hit is its sources list entry. The change adds one sentence to the Sector section anchor paragraph of analyze-board.md about a test, so nothing in this note is affected. Did not read the rest of the note."
   details: "No change to this note."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1941-1956-docs-test-followups"
+  at: "2026-11-15T22:41:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Initial guides sentence that says how the readers table's audience rows are ordered against test_docs_seed_content.py (the test compares the rows with reversed(AUDIENCES)) and run_visibility.py (AUDIENCES is public, signed_in, evidence, each holding the ones before it). Did not re-read the rest of the note."
+  details: "The audience rows are now described as widest first, the reverse of the order AUDIENCES lists them in; the earlier text said they follow AUDIENCES."

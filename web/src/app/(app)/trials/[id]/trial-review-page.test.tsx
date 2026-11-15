@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import type { Transcript } from "@/contracts";
@@ -60,6 +60,23 @@ function renderPage(trialId: string, transcript?: Transcript, detail: Record<str
     </QueryClientProvider>,
   );
   return { ...page, queries };
+}
+
+/** Resolve once *client*'s launch options query has an answer, on the cache's own notification, then let React hear it. */
+async function launchOptionsAnswered(client: QueryClient) {
+  const answered = () => client.getQueryCache().findAll({ queryKey: ["analyses", "launch-options"] }).some((query) => query.state.status !== "pending");
+  if (!answered()) {
+    await new Promise<void>((resolve) => {
+      const stop = client.getQueryCache().subscribe(() => {
+        if (answered()) {
+          stop();
+          resolve();
+        }
+      });
+    });
+  }
+  // One timer, queued after the observers' own notify timer, so the DOM shows the answer once act flushes.
+  await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 it("mounts SE analyze on an API trial's page, beside Harbor's controls", async () => {
@@ -178,9 +195,8 @@ it("leaves the SE analyze anchor empty, so the docs treat it as hidden, while th
     return node as HTMLElement;
   });
   await waitFor(() => expect(analysesApi.fetchAnalysisLaunchOptions).toHaveBeenCalled());
-  // The anchor is empty while the launch options load too, so wait until they have settled. The cache settles before
-  // React hears of it, but waitFor then drains a timer queued after the client's notify, so the DOM is current.
-  await waitFor(() => expect(queries.isFetching()).toBe(0));
+  // The anchor is empty while the launch options load too, so wait for the cache to answer them.
+  await act(() => launchOptionsAnswered(queries));
 
   expect(anchor).toBeEmptyDOMElement();
   expect(anchor).toHaveClass("empty:hidden");

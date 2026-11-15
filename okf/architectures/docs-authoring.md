@@ -61,9 +61,9 @@ SE analyze report opens; Read a trial's section table lists what the trial page 
 and SE analyze headings are bound. Custom benchmarks' Tabs heading is bound to the tab strip (issue #1658, first
 slice). `test_docs_seed.py` holds the import and update tests. `test_docs_seed_content.py` holds the checks of what
 the guides say and runs without the database. It checks the Round row, that the roles table has one row for each
-`Role`, every row of the readers table and the words of its rule (the audience rows in the order `AUDIENCES` gives,
-the admin row naming each role in `ADMIN_ROLES`), that the Run on row names every lane in `EXECUTION_LANES`, and the
-report location.
+`Role`, every row of the readers table and the words of its rule (the audience rows widest first, the reverse of
+the order `AUDIENCES` lists them in, and the admin row naming each role in `ADMIN_ROLES`), that the Run on row names
+every lane in `EXECUTION_LANES`, and the report location.
 The admin row of that roles table says only the owner runs on the owner's keys (the gateway's provider keys). No
 checked-in guide may call them "platform keys" or "platform funding", or a variant such as "platform-funded";
 `test_owner_keys_copy.py` fails on any of these in a guide's title or block text, styled runs read as one sentence (#1581).
