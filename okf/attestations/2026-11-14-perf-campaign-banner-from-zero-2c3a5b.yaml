@@ -197,3 +197,17 @@
   status: pass
   method: "Read the e9cb8dc66a24 paragraph against ASK_TABLES, _function and upgrade() in 20261114_campaign_newer_version_asks.py, and the measurement run on a test database."
   details: "Codex security on #1938 (2026-11-15): campaign_tasks and custom_benchmark_tasks now ask once per group per statement, the update pairing old and new rows on (owner, task_id); the paragraph says so with the 500-tile, 14-group numbers (7,000 asks as a row trigger, 14 now). The rest of the note was not re-read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-15T14:43:35Z"
+  kind: reread
+  status: pass
+  method: "Read the e9cb8dc66a24 paragraph (campaign_tasks and custom_benchmark_tasks asks, the run_groups and retry-decision asks, the no-campaigns-ask sentence) against ASK_TABLES, ROW_ASKS, _function and upgrade() in 20261114_campaign_newer_version_asks.py after ordinal joined the member columns. The 500-tile, 14-group timings were not re-measured and the rest of the note was not re-read."
+  details: "Review of #1938 (2026-11-15): a member reorder rewrites only ordinal, which the stored list's order follows, so ordinal is watched and a reorder asks; the paragraph no longer says it asks nothing."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/perf/campaign-banner-from-zero"
+  at: "2026-11-15T14:43:36Z"
+  kind: reread
+  status: pass
+  method: "Read the stored-list passage and the e9cb8dc66a24 sentence against _newer_versions, store_run_group and ASK_TABLES in 20261114_campaign_newer_version_asks.py after ordinal joined the member columns. The statement counts were not re-measured and the rest of the note was not re-read."
+  details: "Review of #1938 (2026-11-15): the migration sentence says a benchmark member also asks when it is reordered."
