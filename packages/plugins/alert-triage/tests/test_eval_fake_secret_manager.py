@@ -142,17 +142,25 @@ def test_a_token_nobody_holds_a_missing_secret_and_another_project_are_refused(w
     ]
 
 
+NEW_CLIENT = '{"web": {"client_id": "new", "client_secret": "new-client-secret"}}'
+#: Every field a log line may carry; none of them holds what a caller sent or a secret stores.
+LOG_FIELDS = {"seq", "time", "app", "method", "secret", "version", "account", "status", "verb", "path", "host"}
+
+
 def test_the_log_never_holds_a_token_or_a_secrets_value(wired):
     """Reads, adds and refusals leave names and accounts in the log, never what was sent or stored."""
     with wired.store(WIDE) as secrets:
         secrets.read(store.SLACK_TOKEN_SECRET)
         secrets.add_version(store.GMAIL_TOKEN_SECRET, "1//new-refresh")
+        secrets.add_version(store.GMAIL_CLIENT_SECRET, NEW_CLIENT)
     with wired.store("ya29.stranger") as secrets, pytest.raises(store.SecretError):
         secrets.add_version(store.GMAIL_TOKEN_SECRET, "1//planted-refresh")
 
     text = wired.log.path.read_text()
-    for kept_out in (WIDE, "ya29.stranger", SLACK_VALUE, "1//new-refresh", "1//planted-refresh", "MS8v"):
+    values = (SLACK_VALUE, "1//new-refresh", "1//planted-refresh", NEW_CLIENT, "new-client-secret")
+    for kept_out in (WIDE, "ya29.stranger", *values, *(base64.b64encode(value.encode()).decode() for value in values)):
         assert kept_out not in text
+    assert all(set(line) <= LOG_FIELDS for line in wired.logged())
 
 
 BAD_PAYLOADS = [
