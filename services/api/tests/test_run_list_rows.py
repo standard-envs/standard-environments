@@ -1,0 +1,1145 @@
+"""Stored run rows: every write the calculator reads asks for its runs, and a pass
+stores exactly what the live list reads (runs plan §11, PR 2)."""
+
+# Review finding (split the 1,060-line module) not taken: the owner ruled it a nit on
+# 2026-11-15, and 148 test modules on `main` are over 1,000 lines.
+from __future__ import annotations
+
+import importlib.util
+import itertools
+import re
+from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import MagicMock
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
+from test_custom_benchmark_rounds_api import ADMIN, _benchmark, _group
+from test_custom_benchmark_rounds_api import _trial as _graded_trial
+from test_dataset_reads_api import _digest as _dataset_digest
+from test_dataset_reads_api import _publication
+from test_human_review_results import _save, _trial_of
+from test_human_reviews import OWNER, _cohort, _open
+from test_run_audience_keys import STATES, VIEWERS, _corpus, _grant_state
+
+from ge_api.db.base import Base
+from ge_api.db.tables import (
+    CanonicalDatasetTask,
+    CustomBenchmarkTask,
+    DatasetPipelineDefinition,
+    DatasetPipelineRun,
+    JobEnv,
+    JobGatewayRoute,
+    JobSubmission,
+    RunGroup,
+    RunGroupJob,
+    RunListAsk,
+    RunListKey,
+    RunListPart,
+    RunListRow,
+    Task,
+    Trial,
+    TrialReward,
+)
+from ge_api.db.tables.jobs import ADDITIONAL_GRADING, REPLACE_GRADING
+from ge_api.services import run_list_rows as stored
+from ge_api.services.benchmark_access import shared_job
+from ge_api.services.custom_benchmarks import _rewrite_members
+from ge_api.services.jobs import task_job_config
+from ge_api.services.run_visibility import viewer_run_keys
+from ge_api.services.runs import (
+    list_runs,
+    run_read,
+    search_fields,
+    text_search,
+    viewer_owns,
+    visitor_run_rows,
+)
+from ge_api.services.score_projection import drain_queued, project_family
+from ge_api.testing import worker_sessions
+from ge_core.models.task import TaskVisibility
+from ge_core.ports.runner import RunStatus
+
+#: Tables the calculator reads that ask for nothing, each with the reason; none today.
+NO_ASK: dict[str, str] = {}
+#: Evidence tables whose guard refuses every update, and the refusals' SQLSTATEs.
+IMMUTABLE_TABLES = [
+    "human_review_samples",
+    "human_review_presentations",
+    "human_review_candidates",
+    "human_review_decisions",
+]
+IMMUTABLE, POINTED_AT = "23514", ("23503", "23001")
+MIGRATION = Path("services/api/migrations/versions/20261114_run_list_rows.py")
+
+
+async def _reviewed_regrade(
+    client, session, users, monkeypatch, bundle_storage, api_app
+) -> list[UUID]:
+    """A reviewed launch with a saved decision and a regrade of its chosen trial: the
+    fixture that runs every statement the calculator sends."""
+    _benchmark, group_id, task_id, _rows = await _cohort(
+        client,
+        session,
+        users,
+        monkeypatch,
+        bundle_storage,
+        api_app,
+        role="execution_integrity",
+    )
+    path, opened = await _open(client, group_id, task_id)
+    favorite = opened["candidates"][0]["candidate_id"]
+    await _save(client, path, opened, "favorite", [favorite])
+    source = await session.get(Trial, await _trial_of(session, favorite))
+    task = await session.get(Task, task_id)
+    # As `retry_grading_job` writes the job and the score projection its grade row.
+    job, _regrade = await _graded_trial(
+        session,
+        await session.get(RunGroup, group_id),
+        task,
+        member=False,
+        submitted_by=OWNER,
+    )
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == job.job_id)
+        .values(
+            retry_of_trial_id=source.trial_id,
+            source_agent_job_id=source.job_id,
+            grading_purpose=REPLACE_GRADING,
+        )
+    )
+    await project_family(session, task.org, task.name)
+    await session.flush()
+    launched = await session.scalars(
+        sa.select(JobSubmission.job_id).where(JobSubmission.task_id == task_id)
+    )
+    return sorted({*launched, job.job_id})
+
+
+def _columns_read(statements: list[str]) -> dict[str, set[str]]:
+    """Each table and the columns *statements* name on it, aliases resolved."""
+    known = set(Base.metadata.tables)
+    sql = "\n".join(statements)
+    aliases = {
+        alias: table
+        for table, alias in re.findall(r"\b([a-z_]+) AS ([a-z_0-9]+)\b", sql)
+        if table in known
+    }
+    read: dict[str, set[str]] = {}
+    for name, column in re.findall(r"\b([a-z_0-9]+)\.([a-z_]+)\b", sql):
+        table = aliases.get(name, name)
+        if table in known:
+            read.setdefault(table, set()).add(column)
+    return read
+
+
+async def test_the_calculator_reads_no_column_without_an_ask_or_a_reason(
+    client, session, users, monkeypatch, bundle_storage, api_app
+) -> None:
+    """A table or column the calculator starts reading fails here until it has an ask
+    row, or a stated reason it never changes; a row no read needs fails too."""
+    job_ids = await _reviewed_regrade(
+        client, session, users, monkeypatch, bundle_storage, api_app
+    )
+    statements: list[str] = []
+    connection = (await session.connection()).sync_connection
+
+    def capture(_conn, _cursor, statement, _params, _context, _many) -> None:
+        """Keep each read the calculator sends."""
+        statements.append(statement)
+
+    sa.event.listen(connection, "before_cursor_execute", capture)
+    try:
+        calculated = await stored.calculate_runs(session, job_ids)
+    finally:
+        sa.event.remove(connection, "before_cursor_execute", capture)
+
+    assert len(calculated) == len(job_ids) == 2
+    read = _columns_read(statements)
+    registry: dict[str, Any] = {
+        table: set(cols) for table, _s, cols in stored.ASK_TABLES
+    }
+    assert set(read) - set(registry) == set(NO_ASK)
+    assert not set(registry) - set(read), "a registry row no read needs"
+    for table, columns in registry.items():
+        # A row keeps its key for life: an insert or delete asks for that.
+        missing = read[table] - columns - set(stored.ask_key(table))
+        assert not missing, (table, sorted(missing))
+
+
+def _migration() -> Any:
+    """The run rows migration module, loaded from its file."""
+    spec = importlib.util.spec_from_file_location(MIGRATION.stem, MIGRATION)
+    assert spec and spec.loader
+    installed = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(installed)
+    return installed
+
+
+def test_the_migration_installed_the_registry_and_its_templates() -> None:
+    """The migration is a frozen copy: it installed the live registry's rows on the
+    tables' keys with the same trigger SQL, so a change to either copy alone fails."""
+    installed = _migration()
+
+    assert installed.ASK_TABLES == stored.ASK_TABLES
+    for table, seeds, columns in stored.ASK_TABLES:
+        key = stored.ask_key(table)
+        assert installed.ASK_KEYS[table] == key
+        assert installed.ask_sql(table, key, seeds, columns) == stored.ask_sql(
+            table, key, seeds, columns
+        )
+
+
+#: Rows written per asked table over 18 days in production (sample of 2026-11-15);
+#: every other asked table wrote under 12,000.
+PRODUCTION_WRITES = {
+    "tasks": 594_774,
+    "job_submissions": 479_707,
+    "job_outcomes": 268_620,
+    "trial_grades": 194_387,
+    "dataset_pipeline_definitions": 143_620,
+    "canonical_dataset_tasks": 113_280,
+    "trials": 37_181,
+    "trial_rewards": 25_051,
+    "job_env": 20_484,
+    "jobs": 12_941,
+}
+
+
+def test_upgrade_locks_the_busiest_tables_last_and_before_it_makes_its_tables(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CREATE TRIGGER blocks a table's writers until the commit, so the triggers go on
+    the least written tables first, before the new tables whose key locks a busy one."""
+    installed = _migration()
+    steps = MagicMock()
+    monkeypatch.setattr(installed, "op", steps)
+    installed.upgrade()
+
+    order: list[str] = []
+    made_tables = False
+    for name, args, _kwargs in steps.mock_calls:
+        found = re.match(r"CREATE TRIGGER run_list_ask_\w+ AFTER \w+ ON (\w+)", args[0])
+        if name == "execute" and found:
+            assert not made_tables, "a trigger on an existing table after a new table"
+            if found[1] not in order:
+                order.append(found[1])
+        made_tables = made_tables or name == "create_table"
+
+    assert set(order) == {table for table, _seeds, _columns in stored.ASK_TABLES}
+    writes = [PRODUCTION_WRITES.get(table, 0) for table in order]
+    assert writes == sorted(writes), order
+
+
+def test_upgrade_runs_every_registry_rows_ask_sql_and_no_other(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The ask functions and triggers `upgrade()` executes are the live `ask_sql` of
+    every registry row, whole statements: none skipped and none beside them."""
+    installed = _migration()
+    steps = MagicMock()
+    monkeypatch.setattr(installed, "op", steps)
+    installed.upgrade()
+
+    asks = ("CREATE FUNCTION run_list_ask_", "CREATE TRIGGER run_list_ask_")
+    ran = sorted(
+        args[0]
+        for name, args, _kwargs in steps.mock_calls
+        if name == "execute" and args[0].startswith(asks)
+    )
+    expected = sorted(
+        statement
+        for table, seeds, columns in stored.ASK_TABLES
+        for statement in stored.ask_sql(table, stored.ask_key(table), seeds, columns)
+    )
+    assert ran == expected
+
+
+async def _regrade(
+    session, group: RunGroup, task: Task, source: Trial
+) -> JobSubmission:
+    """A regrade of *source*, written as `retry_grading_job` writes it and graded by the
+    score projection."""
+    job, _trial = await _graded_trial(session, group, task, member=False)
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == job.job_id)
+        .values(
+            retry_of_trial_id=source.trial_id,
+            source_agent_job_id=source.job_id,
+            grading_purpose=REPLACE_GRADING,
+        )
+    )
+    await project_family(session, task.org, task.name)
+    return job
+
+
+async def _parity_corpus(session):
+    """`_corpus` with a trial only its submitter reads in the shared run, and a regrade
+    of the private shared run's trial, which no one else reads."""
+    jobs, benchmark, successor = await _corpus(session)
+    group = await session.scalar(
+        sa.select(RunGroup)
+        .join(RunGroupJob, RunGroupJob.group_id == RunGroup.group_id)
+        .where(RunGroupJob.job_id == jobs["launched"].job_id)
+    )
+    old = await session.get(Task, jobs["launched"].task_id)
+    jobs["owner-only trial"], trial = await _graded_trial(session, group, old)
+    trial.owner_only = True
+    source = await session.scalar(
+        sa.select(Trial).where(Trial.job_id == jobs["private in shared run"].job_id)
+    )
+    jobs["regrade of a hidden trial"] = await _regrade(session, group, old, source)
+    orphan, _trial = await _graded_trial(session, group, old)
+    jobs["submitter deleted"] = orphan
+    # As deleting the submitter leaves the run and its trial (`ondelete="SET NULL"`).
+    for table in (JobSubmission, Trial):
+        await session.execute(
+            sa.update(table)
+            .where(table.job_id == orphan.job_id)
+            .values(submitted_by=None)
+        )
+    await session.flush()
+    return jobs, benchmark, successor
+
+
+async def _stored(session) -> tuple[dict[UUID, Any], dict[UUID, list[RunListPart]]]:
+    """Every run stored, then each stored row and its parts by run."""
+    every = list(await session.scalars(sa.select(JobSubmission.job_id)))
+    await stored.store_runs(session, every)
+    rows = {row.job_id: row.row for row in await session.scalars(sa.select(RunListRow))}
+    parts: dict[UUID, list[RunListPart]] = {}
+    for part in await session.scalars(sa.select(RunListPart)):
+        parts.setdefault(part.job_id, []).append(part)
+    return rows, parts
+
+
+@pytest.mark.parametrize("state", STATES)
+@pytest.mark.parametrize("viewer", list(VIEWERS))
+async def test_each_viewer_reads_its_row_and_unlocked_parts_as_rest_reads_the_run(
+    session, users, viewer, state
+) -> None:
+    """Row plus the parts a viewer's keys unlock, and the owner part where the viewer
+    owns the run, is the whole `RunRead` REST sends, purged runs included."""
+    jobs, benchmark, successor = await _parity_corpus(session)
+    await _grant_state(session, benchmark, successor, state)
+    principal = VIEWERS[viewer]
+    rest, _total = await list_runs(
+        session, principal, include_purged=principal is not None, limit=500, offset=0
+    )
+    rows, parts = await _stored(session)
+    keys = set(await viewer_run_keys(session, principal))
+    if principal is not None:
+        # The live check the reader runs for a share `run_live_checks` names.
+        live = await session.scalars(
+            sa.select(JobSubmission.job_id).where(
+                shared_job(principal, JobSubmission.job_id)
+            )
+        )
+        keys |= {f"live:{job_id}" for job_id in live}
+    names = {job.job_id: name for name, job in jobs.items()}
+    assert rest
+    for row in rest:
+        job_id = row.job.job_id
+        expected = run_read(row, principal).model_dump(mode="json")
+        bodies = [
+            part.body
+            for part in parts.get(job_id, [])
+            if part.part != "owner_part" and part.key in keys
+        ]
+        if viewer_owns(row.job, principal):
+            bodies += [p.body for p in parts[job_id] if p.part == "owner_part"]
+        assembled = stored.assemble_run(rows[job_id], bodies)
+        # The one per-viewer field never stored; the reader computes it per request.
+        assembled["can_retry_agent"] = expected["can_retry_agent"]
+        assert assembled == expected, names.get(job_id, job_id)
+
+
+async def test_the_parity_corpus_stores_each_kind_of_part(session, users) -> None:
+    """The parity corpus reaches each part the readers lay over a row: a hidden trial,
+    a purged run's evidence, a hidden regrade source and a share answered live."""
+    jobs, benchmark, successor = await _parity_corpus(session)
+    await _grant_state(session, benchmark, successor, "successor readable")
+    rows, parts = await _stored(session)
+
+    def held(name: str) -> dict[str, dict]:
+        """The parts of fixture run *name*, by `part key`."""
+        return {f"{p.part} {p.key}": p.body for p in parts[jobs[name].job_id]}
+
+    owner_only = held("owner-only trial")
+    assert rows[jobs["owner-only trial"].job_id]["trial_rewards"] == {}
+    assert set(owner_only) == {
+        f"owner_part {stored.OWNER_KEY}",
+        f"submitter_part user:{OWNER}",
+    }
+    purged = held("purged")
+    assert rows[jobs["purged"].job_id]["trial_rewards"] == {}
+    assert purged[f"evidence_part {stored.EVIDENCE_KEY}"]["trial_rewards"]
+    regrade = held("regrade of a hidden trial")
+    assert regrade[f"submitter_part user:{OWNER}"]["human_preference"] is not None
+    live = jobs["retry of legacy parent"].job_id
+    assert held("retry of legacy parent")[f"share_part live:{live}"]["trial_rewards"]
+
+
+async def test_the_stored_keys_name_each_viewers_runs_and_each_runs_filters(
+    session, users
+) -> None:
+    """Each viewer's keys find the stored runs REST lists it, shares answered live
+    aside, and a run's filter keys are its datasets, benchmarks, families and agents."""
+    jobs, benchmark, successor = await _parity_corpus(session)
+    await _grant_state(session, benchmark, successor, "successor readable")
+    launched, returned = jobs["launched"], jobs["returned fork"]
+    old = await session.get(Task, launched.task_id)
+    fork = await session.get(Task, returned.task_id)
+    parent = await session.get(Task, jobs["visitor graded"].task_id)
+    assert old is not None and fork is not None and parent is not None
+    # As a publication and a benchmark pin their members, and a launch its agents.
+    dataset = await _publication(session, name="keyed", seed="keyed", task_count=2)
+    session.add_all(
+        CanonicalDatasetTask(
+            dataset_id=dataset,
+            ordinal=ordinal,
+            source_task_id=f"upstream-keyed-{ordinal}",
+            harbor_name=f"harbor/keyed-{ordinal}",
+            bundle_path=f"tasks/keyed/{ordinal}",
+            task_id=task.task_id,
+            task_digest=task.digest,
+            bundle_manifest_digest=_dataset_digest(f"keyed-bundle-{ordinal}"),
+            step_count=1,
+            verifier_environment_mode="separate",
+            environment_type="docker",
+            criterion_count=1,
+            dimensions=["reward"],
+            app_identities=[],
+        )
+        for ordinal, task in enumerate((old, parent))
+    )
+    pinned, _none = await _benchmark(session, 0)
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=pinned.benchmark_id,
+            ordinal=0,
+            task_id=old.task_id,
+            task_digest=old.digest,
+        )
+    )
+    launched.harbor_job_config = task_job_config(
+        old, agents=["codex", "claude-code"], models=["model-a", "model-b"]
+    )
+    await session.flush()
+    await _stored(session)
+    held: dict[UUID, set[str]] = {}
+    for job_id, key in await session.execute(
+        sa.select(RunListKey.job_id, RunListKey.key)
+    ):
+        held.setdefault(job_id, set()).add(key)
+
+    for viewer, principal in VIEWERS.items():
+        rest, _total = await list_runs(
+            session,
+            principal,
+            include_purged=principal is not None,
+            limit=500,
+            offset=0,
+        )
+        listed = {row.job.job_id for row in rest}
+        keys = set(await viewer_run_keys(session, principal))
+        keyed = {job_id for job_id, have in held.items() if have & keys}
+        lent: set[UUID] = set()
+        if principal is not None:
+            # A live-checked run holds no audience key; the reader asks `shared_job`.
+            lent = set(
+                await session.scalars(
+                    sa.select(JobSubmission.job_id)
+                    .join(RunListRow, RunListRow.job_id == JobSubmission.job_id)
+                    .where(
+                        RunListRow.live_check,
+                        shared_job(principal, JobSubmission.job_id),
+                    )
+                )
+            )
+        assert listed
+        assert keyed <= listed, viewer
+        assert listed - keyed <= lent, viewer
+
+    def filters(job: JobSubmission, *prefixes: str) -> set[str]:
+        """The stored keys of *job* that start with one of *prefixes*."""
+        return {key for key in held[job.job_id] if key.startswith(prefixes)}
+
+    assert filters(launched, "dataset:", "cb:", "family:", "agent:") == {
+        f"dataset:{dataset}",
+        f"cb:{pinned.benchmark_id}",
+        f"family:{old.org}/{old.name}",
+        "agent:claude-code",
+        "agent:codex",
+    }
+    # A returned fork's runs count as its parent's too, at the parent's version.
+    assert filters(returned, "dataset:", "family:") == {
+        f"dataset:{dataset}",
+        f"family:{fork.org}/{fork.name}",
+        f"family:{parent.org}/{parent.name}",
+    }
+
+
+def test_every_key_a_trial_reader_set_holds_is_taken_by_a_part() -> None:
+    """Over each combination of the facts `_readers` reads, every key it emits maps to
+    the part its prefix names; a prefix missing from `PARTS` fails here."""
+    shares = {"bench:b", "bench_owner:b", "live:j"}
+    expected = {
+        stored.EVIDENCE_KEY: "evidence_part",
+        "bench:b": "share_part",
+        "bench_owner:b": "share_part",
+        "live:j": "share_part",
+        "user:u": "submitter_part",
+    }
+    emitted: set[str] = set()
+    for public, purged, owner_only, opened, own in itertools.product(
+        [True, False], repeat=5
+    ):
+        fact = SimpleNamespace(
+            public=public,
+            purged=purged,
+            owner_only=owner_only,
+            open=opened,
+            run_submitter="u" if own else "other",
+            submitted_by="u",
+        )
+        emitted |= stored._readers(fact, shares) or set()
+    assert emitted == set(expected)
+    assert {key: stored._part_of(key) for key in emitted} == expected
+
+
+def test_a_key_no_part_takes_is_an_error_naming_it() -> None:
+    """A key outside every `PARTS` prefix raises an error that names the key, not a
+    bare StopIteration from the lookup."""
+    with pytest.raises(ValueError, match="mystery:1"):
+        stored._part_of("mystery:1")
+
+
+async def _both_reads(session, principal, job_id: UUID) -> tuple[dict, dict]:
+    """*job_id* as REST reads it for *principal*, and as its stored row and the parts
+    that principal's keys unlock assemble."""
+    listed, _total = await list_runs(
+        session, principal, include_purged=principal is not None, limit=500, offset=0
+    )
+    row = next(row for row in listed if row.job.job_id == job_id)
+    rows, parts = await _stored(session)
+    keys = set(await viewer_run_keys(session, principal))
+    held = parts.get(job_id, [])
+    bodies = [p.body for p in held if p.part != "owner_part" and p.key in keys]
+    if viewer_owns(row.job, principal):
+        bodies += [p.body for p in held if p.part == "owner_part"]
+    expected = run_read(row, principal).model_dump(mode="json")
+    assembled = stored.assemble_run(rows[job_id], bodies)
+    # The one per-viewer field never stored; the reader computes it per request.
+    assembled["can_retry_agent"] = expected["can_retry_agent"]
+    return expected, assembled
+
+
+@pytest.mark.parametrize("private", ["owner-only trial", "owner-only run"])
+async def test_an_admins_own_trial_read_only_by_ownership_has_no_key_once_purged(
+    session, users, private
+) -> None:
+    """REST difference 1 (`run-submission.md`): an admin reads their own trial that only
+    ownership opens, owner-only or in a private run, of a purged run; `user:` stops."""
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _group(session, benchmark, tasks, submitted_by=ADMIN)
+    job, trial = await _graded_trial(session, group, tasks[0], submitted_by=ADMIN)
+    if private == "owner-only trial":
+        trial.owner_only = True
+    else:
+        job.harbor_job_config = {"owner_only": True}
+    await session.flush()
+    admin, reward = VIEWERS["operator"], {str(trial.trial_id): 1.0}
+
+    expected, assembled = await _both_reads(session, admin, job.job_id)
+    assert expected["trial_rewards"] == assembled["trial_rewards"] == reward
+
+    job.purged_at = datetime.now(UTC)
+    await session.flush()
+    expected, assembled = await _both_reads(session, admin, job.job_id)
+    assert expected["trial_rewards"] == reward
+    assert assembled["trial_rewards"] == {}
+
+
+async def test_the_stored_row_has_no_redirect_to_a_purged_source_for_a_visitor(
+    client, session, users, monkeypatch, bundle_storage, api_app
+) -> None:
+    """REST difference 2 (`run-submission.md`): only REST's visitor path points a
+    public regrade at its purged source (no unpurged check); other readers match."""
+    job_ids = await _reviewed_regrade(
+        client, session, users, monkeypatch, bundle_storage, api_app
+    )
+    regrade, source_id, task_id = (
+        await session.execute(
+            sa.select(
+                JobSubmission.job_id,
+                JobSubmission.source_agent_job_id,
+                JobSubmission.task_id,
+            ).where(
+                JobSubmission.job_id.in_(job_ids),
+                JobSubmission.retry_of_trial_id.is_not(None),
+            )
+        )
+    ).one()
+    task = await session.get(Task, task_id)
+    assert task is not None
+    task.visibility = TaskVisibility.BENCHMARK
+    await session.flush()
+    viewers = ("visitor", "grant-less account", "operator")
+    for name in viewers:
+        expected, assembled = await _both_reads(session, VIEWERS[name], regrade)
+        assert expected["human_preference"] == assembled["human_preference"], name
+
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == source_id)
+        .values(purged_at=datetime.now(UTC))
+    )
+    for name in viewers[1:]:
+        expected, assembled = await _both_reads(session, VIEWERS[name], regrade)
+        assert expected["human_preference"] == assembled["human_preference"], name
+    expected, assembled = await _both_reads(session, VIEWERS["visitor"], regrade)
+    assert expected["human_preference"] is not None
+    assert assembled["human_preference"] is None
+
+
+async def _runs(session, count: int) -> list[tuple[JobSubmission, Trial]]:
+    """*count* listed runs of one task, each with a graded trial."""
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _group(session, benchmark, tasks)
+    runs = [await _graded_trial(session, group, tasks[0]) for _ in range(count)]
+    await session.flush()
+    return runs
+
+
+async def test_a_failed_pass_answers_each_run_alone_and_keeps_the_failed_runs_asks(
+    session, users, monkeypatch
+) -> None:
+    """When the pass over every ask fails, each run is answered alone: the failing run
+    keeps its asks and stores no row, the other stores its row and clears its asks."""
+    (broken, _), (healthy, _) = await _runs(session, 2)
+    calculate = stored.calculate_runs
+    passes: list[set[UUID]] = []
+
+    async def breaks_one(db, job_ids):
+        """Fail every pass that includes the broken run."""
+        passes.append(set(job_ids))
+        if broken.job_id in job_ids:
+            raise RuntimeError("the pass broke")
+        return await calculate(db, job_ids)
+
+    monkeypatch.setattr(stored, "calculate_runs", breaks_one)
+    # A worker commit drains queued score refreshes, whose writes ask for runs too.
+    await drain_queued(worker_sessions(session))
+
+    outcome = await stored.drain_run_asks(worker_sessions(session))
+
+    assert outcome == (True, True)
+    assert passes[0] >= {broken.job_id, healthy.job_id}
+    assert {broken.job_id} in passes[1:] and {healthy.job_id} in passes[1:]
+    asked = await _asked(session)
+    assert broken.job_id in asked
+    assert healthy.job_id not in asked
+    assert set(await session.scalars(sa.select(RunListRow.job_id))) == {healthy.job_id}
+
+
+async def test_an_ask_committed_during_a_pass_outlives_it_and_the_next_answers_it(
+    session, users, monkeypatch
+) -> None:
+    """A pass clears only the asks it read: one another session commits while the pass
+    stores rows stays queued, and the next drain answers it."""
+    (first, _), (second, _) = await _runs(session, 2)
+    factory = worker_sessions(session)
+    # A worker commit drains queued score refreshes, whose writes ask for runs too.
+    await drain_queued(factory)
+    await _asked(session)
+    session.add(RunListAsk(job_id=first.job_id))
+    await session.flush()
+    store = stored.store_runs
+
+    async def asked_meanwhile(db, job_ids):
+        """Commit a write that asks for the other run, then store the asked runs."""
+        async with factory() as other, other.begin():
+            await other.execute(
+                sa.update(JobSubmission)
+                .where(JobSubmission.job_id == second.job_id)
+                .values(status=RunStatus.RUNNING, finished_at=None)
+            )
+        return await store(db, job_ids)
+
+    monkeypatch.setattr(stored, "store_runs", asked_meanwhile)
+    assert await stored.drain_run_asks(factory) == (True, False)
+    assert set(await session.scalars(sa.select(RunListAsk.job_id))) == {second.job_id}
+    assert set(await session.scalars(sa.select(RunListRow.job_id))) == {first.job_id}
+
+    monkeypatch.setattr(stored, "store_runs", store)
+    assert await stored.drain_run_asks(factory) == (True, False)
+    assert not set(await session.scalars(sa.select(RunListAsk.job_id)))
+    status = await session.scalar(
+        sa.select(RunListRow.status).where(RunListRow.job_id == second.job_id)
+    )
+    assert status == RunStatus.RUNNING
+
+
+async def test_a_pass_answers_the_queue_in_batches_of_runs_oldest_ask_first(
+    session, users, monkeypatch
+) -> None:
+    """More asked runs than one batch are stored over several commits, oldest ask first,
+    none above the batch, until every run has its row and no ask is left."""
+    made = [job.job_id for job, _trial in await _runs(session, 5)]
+    factory = worker_sessions(session)
+    # A worker commit drains queued score refreshes, whose writes ask for runs too.
+    await drain_queued(factory)
+    await _asked(session)
+    for job_id in reversed(made):
+        session.add(RunListAsk(job_id=job_id))
+        await session.flush()
+    store = stored.store_runs
+    batches: list[set[UUID]] = []
+
+    async def recorded(db, job_ids):
+        """Note each batch the pass stores, then store it."""
+        batches.append(set(job_ids))
+        return await store(db, job_ids)
+
+    monkeypatch.setattr(stored, "store_runs", recorded)
+    monkeypatch.setattr(stored, "RUN_BATCH", 2, raising=False)
+
+    assert await stored.drain_run_asks(factory) == (True, False)
+    assert batches == [{made[4], made[3]}, {made[2], made[1]}, {made[0]}]
+    assert set(await session.scalars(sa.select(RunListRow.job_id))) == set(made)
+    assert not set(await session.scalars(sa.select(RunListAsk.job_id)))
+
+
+async def test_a_run_that_leaves_the_listed_set_loses_its_row_keys_and_parts(
+    session, users
+) -> None:
+    """A stored run that becomes another judge's added grade is no longer listed: the
+    next pass deletes its row with its keys and parts, and keeps the other run's."""
+    (kept, kept_trial), (left, _) = await _runs(session, 2)
+    both = [kept.job_id, left.job_id]
+    assert await stored.store_runs(session, both) == 2
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == left.job_id)
+        .values(
+            grading_purpose=ADDITIONAL_GRADING, retry_of_trial_id=kept_trial.trial_id
+        )
+    )
+
+    await stored.store_runs(session, both)
+
+    for table in (RunListRow, RunListKey, RunListPart):
+        held = set(await session.scalars(sa.select(table.job_id)))
+        assert held == {kept.job_id}, table.__tablename__
+
+
+async def test_worker_start_asks_for_each_run_with_no_row_or_an_older_shape(
+    session, users
+) -> None:
+    """The start ask names a listed run with no row and one with a row of another
+    shape; a run with a current row and a judge's added grade are left alone."""
+    (missing, _), (older, _), (current, trial), (grade, _) = await _runs(session, 4)
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == grade.job_id)
+        .values(grading_purpose=ADDITIONAL_GRADING, retry_of_trial_id=trial.trial_id)
+    )
+    await stored.store_runs(session, [missing.job_id, older.job_id, current.job_id])
+    await session.execute(
+        sa.delete(RunListRow).where(RunListRow.job_id == missing.job_id)
+    )
+    await session.execute(
+        sa.update(RunListRow)
+        .where(RunListRow.job_id == older.job_id)
+        .values(shape="sha256:older")
+    )
+    # A worker commit drains queued score refreshes, whose writes ask for runs too.
+    await drain_queued(worker_sessions(session))
+    await _asked(session)
+
+    await stored.ask_for_stale_rows(worker_sessions(session))
+
+    assert await _asked(session) == {missing.job_id, older.job_id}
+
+
+async def _asked(session) -> set[UUID]:
+    """The runs asked for since the last clear, then clear them."""
+    asked = set(await session.scalars(sa.select(RunListAsk.job_id)))
+    await session.execute(sa.delete(RunListAsk))
+    return asked
+
+
+async def test_every_asked_table_asks_from_a_real_write(
+    client, session, users, monkeypatch, bundle_storage, api_app
+) -> None:
+    """For each registry row: an update that moves no asked column asks nothing, and
+    deleting a row asks at least the runs its seeds name, through the installed SQL."""
+    # Review: "insert asks are not exercised" was shown invalid: dropped insert triggers
+    # fail `test_a_failed_pass_answers_each_run_alone_and_keeps_the_failed_runs_asks`,
+    # and all come from one `ask_sql` template, held to the registry by
+    # `test_the_migration_installed_the_registry_and_its_templates`.
+    await _reviewed_regrade(
+        client, session, users, monkeypatch, bundle_storage, api_app
+    )
+    jobs, _benchmark, _successor = await _parity_corpus(session)
+    await _rarer_sources(session, jobs)
+    await _asked(session)
+    unreached: list[str] = []
+    held: list[str] = []
+    for table, seeds, columns in stored.ASK_TABLES:
+        key = [c.name for c in Base.metadata.tables[table].primary_key]
+        reached = seeds.format(r="r")
+        found = (
+            await session.execute(
+                sa.text(
+                    f"SELECT {', '.join(f'r.{c}' for c in key)} FROM {table} r WHERE "
+                    f"EXISTS (SELECT 1 FROM ({reached}) seed(job_id) "
+                    "WHERE seed.job_id IS NOT NULL) LIMIT 1"
+                )
+            )
+        ).first()
+        if found is None:
+            unreached.append(table)
+            continue
+        match = " AND ".join(f"{c} = :{c}" for c in key)
+        values = dict(zip(key, found, strict=True))
+        on_row = " AND ".join(f"r.{c} = :{c}" for c in key)
+        named = set(
+            await session.scalars(
+                sa.text(
+                    f"SELECT seed.job_id FROM {table} r CROSS JOIN LATERAL "
+                    f"({reached}) seed(job_id) WHERE {on_row}"
+                ),
+                values,
+            )
+        )
+        if columns:
+            same = ", ".join(f"{c} = {c}" for c in columns)
+            try:
+                async with session.begin_nested():
+                    await session.execute(
+                        sa.text(f"UPDATE {table} SET {same} WHERE {match}"), values
+                    )
+            except sa.exc.IntegrityError as refused:
+                # The table's own guard refuses every update, so none ever asks.
+                assert getattr(refused.orig, "sqlstate", None) == IMMUTABLE, (
+                    table,
+                    refused,
+                )
+                held.append(table)
+            assert not await _asked(session), table
+        try:
+            async with session.begin_nested() as deleted:
+                await session.execute(
+                    sa.text(f"DELETE FROM {table} WHERE {match}"), values
+                )
+                asked = set(await session.scalars(sa.select(RunListAsk.job_id)))
+                await deleted.rollback()
+        except sa.exc.IntegrityError as refused:
+            # Rows still point at it or it is evidence; its insert asked when written.
+            assert getattr(refused.orig, "sqlstate", None) in (
+                *POINTED_AT,
+                IMMUTABLE,
+            ), (table, refused)
+            continue
+        assert named - {None} <= asked, table
+    assert unreached == [], unreached
+    assert held == IMMUTABLE_TABLES, held
+
+
+async def test_an_update_asks_only_when_a_read_column_moves(session, users) -> None:
+    """A run's lease timer moving asks nothing; the run finishing, as the worker writes
+    it later by update, asks for it and the runs its lineage reaches."""
+    jobs, _benchmark, _successor = await _parity_corpus(session)
+    job = jobs["regrade of a hidden trial"]
+    await session.flush()
+    await _asked(session)
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == job.job_id)
+        .values(look_at=sa.func.now() + sa.text("interval '5 minutes'"))
+    )
+    assert await _asked(session) == set()
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == job.job_id)
+        .values(status=RunStatus.RUNNING, finished_at=None)
+    )
+    asked = await _asked(session)
+    assert {job.job_id, jobs["private in shared run"].job_id} <= asked
+
+
+async def test_an_update_that_changes_a_key_asks_for_the_runs_it_left_and_joined(
+    session, users
+) -> None:
+    """Renaming a reward asks its run, moving it asks the run it left and the run it
+    joined, and an update matching no row asks nothing and does not fail."""
+    jobs, _benchmark, _successor = await _parity_corpus(session)
+    left, joined = jobs["visitor graded"], jobs["accepted, not listed"]
+    mine, theirs = [
+        await session.scalar(
+            sa.select(Trial.trial_id).where(Trial.job_id == job.job_id)
+        )
+        for job in (left, joined)
+    ]
+    await session.flush()
+    await _asked(session)
+
+    rename = sa.update(TrialReward).where(TrialReward.trial_id == mine)
+    await session.execute(rename.values(dimension="renamed"))
+    assert await _asked(session) == {left.job_id}
+    await session.execute(rename.values(trial_id=theirs))
+    assert await _asked(session) >= {left.job_id, joined.job_id}
+    await session.execute(sa.update(TrialReward).where(sa.false()).values(value=0.5))
+    assert await _asked(session) == set()
+
+
+async def test_a_task_write_asks_for_a_run_that_names_the_task_only_through_its_trial(
+    session, users
+) -> None:
+    """An imported run has no submission task but its trial names one: a write to that
+    task, or to the trial's task, asks for the run that reads it through the trial."""
+    benchmark, tasks = await _benchmark(session, 2)
+    group = await _group(session, benchmark, tasks)
+    imported, trial = await _graded_trial(session, group, tasks[0], member=False)
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == imported.job_id)
+        .values(task_id=None)
+    )
+    await session.flush()
+    before, _keys, _parts = (await stored.calculate_runs(session, [imported.job_id]))[
+        imported.job_id
+    ]
+    await _asked(session)
+
+    await session.execute(
+        sa.update(Task)
+        .where(Task.task_id == tasks[0].task_id)
+        .values(visibility=TaskVisibility.PRIVATE)
+    )
+
+    assert imported.job_id in await _asked(session)
+    after, _keys, _parts = (await stored.calculate_runs(session, [imported.job_id]))[
+        imported.job_id
+    ]
+    # The trial's reward leaves the part every viewer reads once its task is private.
+    assert str(trial.trial_id) in before["row"]["trial_rewards"]
+    assert str(trial.trial_id) not in after["row"]["trial_rewards"]
+    await session.execute(
+        sa.update(Trial)
+        .where(Trial.trial_id == trial.trial_id)
+        .values(task_id=tasks[1].task_id)
+    )
+    assert imported.job_id in await _asked(session)
+
+
+async def test_reordering_a_benchmark_asks_nothing_and_repointing_asks_both_tasks(
+    session, users
+) -> None:
+    """A reorder moves only positions, so no run's row changes and none is asked for;
+    repointing a member to a newer version asks for the runs of the old and the new."""
+    benchmark, tasks = await _benchmark(session, 3)
+    _other, (newer,) = await _benchmark(session, 1)
+    group = await _group(session, benchmark, [*tasks, newer])
+    runs = {
+        task.task_id: (await _graded_trial(session, group, task))[0].job_id
+        for task in [*tasks, newer]
+    }
+    await session.flush()
+    await _asked(session)
+
+    await _rewrite_members(
+        session, benchmark.benchmark_id, [task.task_id for task in reversed(tasks)]
+    )
+    assert await _asked(session) == set()
+
+    await session.execute(
+        sa.update(CustomBenchmarkTask)
+        .where(
+            CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id,
+            CustomBenchmarkTask.task_id == tasks[0].task_id,
+        )
+        .values(task_id=newer.task_id, task_digest=newer.digest)
+    )
+    assert await _asked(session) >= {runs[tasks[0].task_id], runs[newer.task_id]}
+
+
+async def _rarer_sources(session, jobs: dict[str, JobSubmission]) -> None:
+    """Rows `_corpus` never writes, each as production writes it: an env selector, a
+    gateway route and a dataset's pipeline (its draft-slot group has the revision)."""
+    launched = jobs["launched"]
+    session.add_all(
+        [
+            JobEnv(job_id=launched.job_id, name="REWARDKIT_JUDGE", value="claude-code"),
+            JobGatewayRoute(
+                job_id=launched.job_id,
+                gateway_id="https://gateway.example",
+                key_alias=f"ge-job-{launched.job_id}",
+                model="model-a",
+                secret_ref=f"secret://gateway/{launched.job_id}",
+            ),
+        ]
+    )
+    definition = DatasetPipelineDefinition(
+        definition_id=uuid4(),
+        catalog_dataset_id="example",
+        dataset_root="bundle",
+        tasks_path="bundle/tasks",
+        manifest_path="bundle/tasks/dataset.toml",
+        task_index_path="bundle/task-index.json",
+        source_id="example/source",
+        source_revision="r1",
+        family="example",
+        readiness="runnable",
+        task_count=1,
+        adapter_name="catalog-adoption",
+        adapter_version="1",
+        mapping_digest="sha256:" + "a" * 64,
+        catalog_digest="sha256:" + "b" * 64,
+        blocked_reasons=[],
+    )
+    session.add(definition)
+    await session.flush()
+    # A pipeline run names its publication only once it publishes, by update.
+    run = DatasetPipelineRun(
+        run_id=uuid4(),
+        definition_id=definition.definition_id,
+        requested_by=OWNER,
+        conversion_identity="sha256:" + "c" * 64,
+    )
+    session.add(run)
+    await session.flush()
+    dataset = await session.scalar(
+        sa.select(CanonicalDatasetTask.dataset_id)
+        .join(JobSubmission, JobSubmission.task_id == CanonicalDatasetTask.task_id)
+        .limit(1)
+    )
+    members = set(
+        await session.scalars(
+            sa.select(JobSubmission.job_id)
+            .join(
+                CanonicalDatasetTask,
+                CanonicalDatasetTask.task_id == JobSubmission.task_id,
+            )
+            .where(CanonicalDatasetTask.dataset_id == dataset)
+        )
+    )
+    assert members
+    await _asked(session)
+    run.publication_dataset_id = dataset
+    await session.flush()
+    assert await _asked(session) >= members, "a publication asks for its members' runs"
+
+
+async def test_a_rebuild_leaves_rows_the_session_already_holds_whole(
+    session, users
+) -> None:
+    """A run, its task and its dataset loaded whole before a rebuild still read every
+    column after it: the projection must not narrow objects another caller holds."""
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _group(session, benchmark, tasks)
+    job, _trial = await _graded_trial(session, group, tasks[0], member=True)
+    await session.flush()
+    session.expunge_all()
+    held = await session.get(JobSubmission, job.job_id)
+    task = await session.get(Task, tasks[0].task_id)
+    assert held is not None and task is not None
+    await visitor_run_rows(session, [job.job_id])
+    # Columns the projection never loads.
+    assert held.sandbox_region == held.sandbox_region
+    assert task.created_at is not None
+
+
+async def test_each_stored_search_text_is_its_search_fields_on_separate_lines(
+    session, users
+) -> None:
+    """The joined text the trigram index narrows by is the stored fields, one per line,
+    and the lowered text `text_search` matches live."""
+    await _parity_corpus(session)
+    await _stored(session)
+    live = dict(
+        (
+            await session.execute(
+                sa.select(
+                    JobSubmission.job_id,
+                    sa.func.lower(sa.func.concat_ws("\n", *search_fields())),
+                ).outerjoin(Task, Task.task_id == JobSubmission.task_id)
+            )
+        ).all()
+    )
+    rows = (
+        await session.execute(
+            sa.select(
+                RunListRow.job_id, RunListRow.search_text, RunListRow.search_fields
+            )
+        )
+    ).all()
+    assert rows
+    for job_id, text, fields in rows:
+        assert text == "\n".join(fields) == live[job_id]
+
+
+def test_the_facts_statement_builds_each_search_field_once() -> None:
+    """The agent and model name arrays, the costly fields, appear once each in the facts
+    statement: the joined text is made from the stored fields, not computed again."""
+    sql = str(stored._facts([uuid4()]).compile(dialect=postgresql.dialect()))
+    assert sql.count("jsonb_path_query_array") == 2
+
+
+async def test_the_stored_match_names_the_runs_text_search_names(
+    session, users
+) -> None:
+    """For each `q`, the stored match names the stored runs the live per-field match
+    names; a `q` spanning two fields, which the joined text holds, matches neither."""
+    jobs, _benchmark, _successor = await _parity_corpus(session)
+    rows, _parts = await _stored(session)
+    task = await session.get(Task, jobs["launched"].task_id)
+    assert task is not None
+    across = f"{task.org}\n{task.name}"
+    queries = [task.org, task.name[1:], task.title.upper(), across, "%", "no-such-run"]
+    queries.append(str(jobs["launched"].job_id)[:13])
+    live_runs = sa.select(JobSubmission.job_id).outerjoin(
+        Task, Task.task_id == JobSubmission.task_id
+    )
+    for q in queries:
+        live = set(await session.scalars(live_runs.where(text_search(q))))
+        found = set(
+            await session.scalars(
+                sa.select(RunListRow.job_id).where(stored.stored_text_search(q))
+            )
+        )
+        assert found == live & set(rows), q
+    assert not set(await session.scalars(live_runs.where(text_search(across))))
+
+
+async def test_the_joined_text_never_narrows_the_per_field_match(
+    session, users
+) -> None:
+    """A `q` ending in one backslash escapes the closing `%`, so a field ending in `%`
+    matches it; the joined text, where no field ends, must pass it too."""
+    jobs, _benchmark, _successor = await _parity_corpus(session)
+    task = await session.get(Task, jobs["launched"].task_id)
+    assert task is not None
+    task.title = "Ends in %"
+    await session.flush()
+    rows, _parts = await _stored(session)
+    live_runs = sa.select(JobSubmission.job_id).outerjoin(
+        Task, Task.task_id == JobSubmission.task_id
+    )
+    for q in ("\\", "in \\"):
+        live = set(await session.scalars(live_runs.where(text_search(q))))
+        found = set(
+            await session.scalars(
+                sa.select(RunListRow.job_id).where(stored.stored_text_search(q))
+            )
+        )
+        assert jobs["launched"].job_id in live, q
+        assert found == live & set(rows), q
