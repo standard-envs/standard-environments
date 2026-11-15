@@ -114,6 +114,11 @@ def test_unknown_usage_proves_nothing() -> None:
     )
 
 
+def test_a_count_too_large_for_a_float_proves_nothing() -> None:
+    """A counter no float can hold is unknown usage, never a crash."""
+    assert classify_agent_phase(_result(n_output_tokens=10**1000)) is None
+
+
 def test_a_recorded_cost_is_a_model_call_whatever_the_counters_say() -> None:
     """Claude Code billed a refused reply and counted no tokens (trial f8adda3f); the
     cost is the agent's total or one model's, and an empty trajectory adds nothing."""
@@ -127,7 +132,8 @@ def test_a_recorded_cost_is_a_model_call_whatever_the_counters_say() -> None:
 
 
 @pytest.mark.parametrize(
-    "cost", [None, 0, 0.0, -0.01, True, "0.04", float("inf"), float("nan")]
+    "cost",
+    [None, 0, 0.0, -0.01, True, "0.04", float("inf"), float("nan"), 10**1000],
 )
 def test_only_a_positive_finite_cost_is_a_model_call(cost: object) -> None:
     """Nothing billed, or a cost that is no amount, leaves zero counters a failure."""

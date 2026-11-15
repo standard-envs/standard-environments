@@ -136,7 +136,10 @@ def _amount(value: object) -> float | None:
     """*value* as a finite number, else None: a usage count or cost Harbor recorded."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float(value) if math.isfinite(value) else None
+    try:
+        return float(value) if math.isfinite(value) else None
+    except OverflowError:
+        return None
 
 
 def _recorded_costs(agent_result: Mapping[str, Any]) -> list[object]:
@@ -198,9 +201,8 @@ def classify_agent_phase(
         return None
     # A provider bills only a call it answered, so a recorded cost is a model call:
     # Claude Code meters a reply it refused as zero tokens (trial f8adda3f).
-    # Review (2026-11-15): a trajectory with no model step never failed an attempt
-    # (token counters outrank it the same way), and no stored trial has an estimated
-    # cost: 1 of 10,718 has zero tokens with a cost, the refusal above.
+    # Review (2026-11-15): a trajectory with no model step never failed an attempt,
+    # and no stored trial has an estimated cost (1 of 10,718 is the refusal above).
     if any((_amount(cost) or 0) > 0 for cost in costs):
         return None
     if any(_amount(count) is None for count in counts):
