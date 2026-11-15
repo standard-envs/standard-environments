@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/bot-gcp-0.of17ig5inuip"
+  at: "2026-11-15T01:25:06Z"
+  kind: reread
+  status: pass
+  method: "Read the Alerts section of main-vm.md (GE failed jobs bullet, verifier_not_scored paragraph); read infra/control-plane/dev/alerting.tf user_caused_failure_reasons and the job_failures policy; read classify_agent_record in packages/ge-core/src/ge_core/harbor/attempt_outcome.py (any non-transient agent-record exception maps to agent_environment_error, retryable=True) and NONRETRYABLE_AGENT_EXCEPTIONS in retry_policy.py; read services/worker/tests/test_job_submission.py around the agent_environment_error assertion (AgentAuthenticationError is not retryable). Searched the repo for EnvironmentStartTimeoutError and agent_environment_error. Not read: the rest of the note, and the Batch VM start path (no repository copy of the start timeout)."
+  details: "Adds the agent_environment_error paragraph after verifier_not_scored in the GE failed jobs bullet: the alert pages by design, retryable= on the job failed line decides retry, error=... names the cause, one 2026-11-15 cause from the triage log search, and the repeated-firings note."
