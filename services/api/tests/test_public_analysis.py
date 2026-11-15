@@ -747,6 +747,59 @@ async def test_a_gate_failed_listing_is_asked_one_pass_across_two_startups(
     assert await _startup(session, monkeypatch) == set()
 
 
+async def test_a_listing_on_an_older_shape_is_asked_once_and_gains_the_new_fields(
+    session, users, monkeypatch
+):
+    """A listing stored before the per-round token split is asked once at start-up; its
+    pass adds the fields with the page digest unchanged, and then nothing is asked."""
+    added = (
+        "input_tokens_per_round",
+        "cached_tokens_per_round",
+        "output_tokens_per_round",
+    )
+    listing, benchmark, _ = await _labelled(session)
+    await _pass(session, listing, benchmark)
+    board = (await _parts(session, listing))[LEADERBOARD]
+    for row in board["rows"]:
+        for field in added:
+            del row[field]
+    await session.execute(
+        sa.update(PublicBenchmarkPart)
+        .where(
+            PublicBenchmarkPart.listing_id == listing.listing_id,
+            PublicBenchmarkPart.part == LEADERBOARD,
+        )
+        .values(content=board, digest=public_benchmarks._digest(board))
+    )
+    # A listing's digests as every pass wrote them before the shape key existed.
+    listing.source_digests = {
+        part: source
+        for part, source in listing.source_digests.items()
+        if part != public_benchmarks.SHAPE
+    }
+    page = listing.source_digests[LEADERBOARD]
+    await session.flush()
+    assert await _startup(session, monkeypatch) == {
+        ("benchmark", benchmark.benchmark_id)
+    }
+    await _pass(session, listing, benchmark)
+    rows = (await _parts(session, listing))[LEADERBOARD]["rows"]
+    assert rows and all(set(added) <= set(row) for row in rows)
+    assert listing.source_digests[LEADERBOARD] == page
+    assert await _startup(session, monkeypatch) == set()
+    assert await _refresh(session, listing) == 0
+
+
+async def test_a_listing_on_the_current_shape_is_never_asked(
+    session, users, monkeypatch
+):
+    """A pass records the current shape, so a start-up after it asks no pass."""
+    listing, benchmark, _ = await _labelled(session)
+    await _pass(session, listing, benchmark)
+    assert listing.source_digests[public_benchmarks.SHAPE]
+    assert await _startup(session, monkeypatch) == set()
+
+
 async def test_a_listing_asked_mid_run_builds_once_then_holds(
     session, users, monkeypatch
 ):

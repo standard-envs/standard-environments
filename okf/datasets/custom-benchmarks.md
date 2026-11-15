@@ -416,7 +416,14 @@ marks every board holding a family it ran, and the pass that mark asks for build
 build is never held: a listing with no part yet builds once from the scores so far, then holds. Existing listings
 get a new part on the first deployment that writes it, without waiting for a run: the start-up step asks one pass,
 marking no board, of each listing missing the digest of a part `SOURCED` names (`leaderboard`, `analysis`), and every
-pass that commits keeps each one's digest or `none:` marker (`ask_unsourced_listings`). With no run going, the pass that rewrites the `leaderboard` part rewrites this one too. This
+pass that commits keeps each one's digest or `none:` marker (`ask_unsourced_listings`). The same step asks a pass of
+each listing whose `shape` digest is missing or differs from `_SHAPE_DIGEST`, the hash of the `PublicLeaderboard` and
+`PublicAnalysis` JSON schemas with their titles and descriptions removed, so a field or type change moves it and a
+docstring edit does not. That pass rebuilds both parts whatever their source digests say, the `analysis` part from the
+scores so far even while a run is going, as a listing's first build is, and every pass that commits records the
+current shape. The `tasks` and `runs` parts are not covered: a field added to `PublicTaskChunk` asks no pass at
+start-up and lands on a listing's next pass for any reason, since every pass rebuilds the `tasks` parts, and one added
+to `PublicRunChunk` lands only when that chunk's fingerprint moves. With no run going, the pass that rewrites the `leaderboard` part rewrites this one too. This
 delays a result a signed-out visitor expects, on every lane alike: while any such run on a member's family is going, the
 public Benchmarks page's Analysis charts keep their figures from before it (models, means, counts and wording) while the
 Leaderboard above them moves, and a gate-failed listing stays absent until the run ends. The `status` part does not say
@@ -438,8 +445,9 @@ no sector work. These rules hold on every lane alike.
 The page hides the same results on every lane. Owner-only runs and draft-revision runs are neither counted nor
 listed, as for any other account. The page never shows a saved model group's name or a Group column, and a row names
 its model, harness and reasoning instead. Another account's run that a stranger can see does count, and it moves the public
-numbers. Details, trial links, votes, selection, task contents, files, the Queued line and the token breakdown stay
-in the app. Tokens and cost on a run are finished text, because their wording carries how much was recorded. A run
+numbers. Details, trial links, votes, selection, task contents, files, the Queued line and a run's token breakdown stay
+in the app. Each `leaderboard` row carries its tokens per round split into input, cached and output (2026-11-14), which
+the page does not draw yet, and no reasoning tokens, since a leaderboard row's usage (`LeaderboardRoundUsage`) records none. Tokens and cost on a run are finished text, because their wording carries how much was recorded. A run
 row of several rounds shows "N rounds" under Run elapsed, as the app does.
 
 On every lane, `render.ts` lays out the leaderboard part's values differently from the app's table
@@ -491,7 +499,7 @@ after the watched-group check and even when that check raised, so a launch that 
 back. A refresh failure raises for the pass's retry and keeps `refreshed_at`, so an admin sees the stale time and presses "Refresh public page"; a `ge-ingest` command that fails its refresh logs that step. A pass locks its listing row (`FOR NO KEY UPDATE`) before it reads, so the worker's pass and a command's run in turn and the later one builds on what the first committed; the weaker lock leaves the row's key check free, so the status trigger can insert a listing's first `status` part while a pass holds it. A pass rewrites only the parts whose content changed. A leaderboard rebuild is gated on a digest
 of the stored page and orders, and a `runs` part on a fingerprint of its members' places and runs and of which benchmarks running those tasks are
 published; the `analysis` part is gated on the leaderboard's digest plus the labels of each member version and the
-registry's wording of its terms, and held while a run is going. All of these hashes live in `public_benchmarks.source_digests`,
+registry's wording of its terms, and held while a run is going; the `shape` key holds the models' shape the last pass built under. All of these hashes live in `public_benchmarks.source_digests`,
 which Zero does not replicate. The `public_benchmark_status` triggers copy the setup's `scores_updating` and `scores_stale` flags into the
 `status` part in the transaction that changes either, and when the setup's stored page row is inserted or deleted (no row
 reads as neither), so "Updating", or the app's "Scores may be stale: their last update failed." after a failed score

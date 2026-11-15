@@ -1,0 +1,42 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/public-round-token-split"
+  at: "2026-11-15T03:24:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the public listing passages (start-up ask, hold, hidden results, digests in source_digests) against services/api/src/ge_api/services/public_benchmarks.py refresh_listing, ask_unsourced_listings, _SHAPE_DIGEST and public_benchmark_schemas.py; the note's other sections (forks, membership, publishing) were not re-read."
+  details: "Adds the shape key: the start-up step asks a pass of a listing on an older shape of the leaderboard and analysis models, that pass rebuilds both parts, and tasks/runs parts are not covered. Each leaderboard row carries tokens per round split into input, cached and output; no reasoning tokens."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/feat/public-round-token-split"
+  at: "2026-11-15T03:24:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Public Benchmarks page entry against public_benchmark_schemas.PublicLeaderboardRow and public_benchmarks._public_row; the note's other sections were not re-read."
+  details: "The leaderboard's published usage now includes each row's tokens per round split into input, cached and output."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/public-round-token-split"
+  at: "2026-11-15T03:26:55Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start-up step passage (backfill_board_sections, ask_unsourced_listings) and the listing-refresh passage against public_benchmarks.ask_unsourced_listings and analyze_stats.backfill_board_sections; the rest of the note was not re-read."
+  details: "The start-up step also asks a pass of a listing stored under an older shape of the public models."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat/public-round-token-split"
+  at: "2026-11-15T03:26:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only as dependencies of custom-benchmarks.md and security-threat-model.md. Searched each for source_digests, public_benchmark, PublicLeaderboard, tokens_per_round, per round, shape, ask_unsourced and listing: the hits are a dataset listing page, an RFQ listing guard and VM or bundle shapes, none about the public listing parts. Bodies were not otherwise read."
+  details: "No change: neither note describes the public listing's parts or its start-up ask."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat/public-round-token-split"
+  at: "2026-11-15T03:26:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only as dependencies of custom-benchmarks.md and security-threat-model.md. Searched each for source_digests, public_benchmark, PublicLeaderboard, tokens_per_round, per round, shape, ask_unsourced and listing: the hits are a dataset listing page, an RFQ listing guard and VM or bundle shapes, none about the public listing parts. Bodies were not otherwise read."
+  details: "No change: neither note describes the public listing's parts or its start-up ask."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat/public-round-token-split"
+  at: "2026-11-15T03:27:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only as a dependency of analyze-board.md. Searched for source_digests, public_benchmark, ask_unsourced, public listing, start-up step and backfill_board_sections: the one hit is a public_benchmark mention in the campaign read rule, unrelated to the listing's start-up ask. Body not otherwise read."
+  details: "No change: the note does not describe the public listing's start-up ask."

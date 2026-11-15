@@ -114,6 +114,14 @@ async def _refresh(session, listing) -> int:
     return await refresh_listing(session, listing)
 
 
+def test_the_public_shape_digest_is_pinned():
+    """A change asks every listing one pass at the next deployment, so update this hash
+    only with a deliberate change to the leaderboard or analysis models."""
+    assert public_benchmarks._SHAPE_DIGEST == (
+        "d3599dba1ce96e2172c7f802069355c7a71b9351a7cb7157a29c0ae3ad216308"
+    )
+
+
 async def test_a_listing_stores_every_column_the_page_shows(session, users):
     """A benchmark with two tasks and a ranked row writes all of its parts."""
     listing, benchmark, tasks, _ = await _listed(session)
@@ -136,6 +144,12 @@ async def test_a_listing_stores_every_column_the_page_shows(session, users):
     assert row["mean_score"] == pytest.approx(0.75)
     assert (row["rounds"], row["covered_tasks"], row["task_count"]) == (1, 2, 2)
     assert row["tokens_per_round"] == pytest.approx(2400)
+    # Each trial recorded 1,000 input, 400 cached and 200 output tokens, over two tasks.
+    assert (
+        row["input_tokens_per_round"],
+        row["cached_tokens_per_round"],
+        row["output_tokens_per_round"],
+    ) == (pytest.approx(2000), pytest.approx(800), pytest.approx(400))
     assert row["cost_per_round"] == pytest.approx(0.5)
     assert row["completion_seconds_per_round"] == pytest.approx(120)
     assert set(board["orders"]) >= {"rank:asc", "mean_score:desc", "cost:asc"}
