@@ -130,6 +130,10 @@ export const queries = defineQueries({
     // The server always passes the list, empty when nothing is listed.
     forSource: defineQuery(groupListArgs, ({args, ctx}) => sourceRows(args, ctx.listedGroups)),
     // The viewer's own groups of a source alone, so a page reading its own rows syncs no other person's.
+    // Review finding shown invalid (client result wider than the grant): a client has no `ctx.ownGroups`,
+    // so rows `forSource` synced for another page can appear here, but nothing more syncs. The one reader,
+    // `useStoredNewerVersions`, keeps only the campaign's `viewerGroupIds`; the campaign board test that
+    // syncs another person's row of the benchmark holds it.
     ownForSource: defineQuery(groupListArgs, ({args, ctx}) => sourceRows(args, ctx.ownGroups)),
   },
 });

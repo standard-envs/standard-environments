@@ -1317,6 +1317,25 @@ describe("joining", () => {
     expect(read).not.toHaveBeenCalled();
   });
 
+  it("counts and reruns only the viewer's group when another person's row of the benchmark is synced", async () => {
+    // A client evaluates `ownForSource` without the server's list, so a row synced for another
+    // page can reach it; the hook keeps only the campaign's `viewerGroupIds`.
+    const moved: Record<string, string[]> = { mine: ["t2"], theirs: ["t3", "t4"] };
+    synced(moved);
+    const read = vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockImplementation((groupId) =>
+      Promise.resolve(retryState(moved[groupId] ?? [])),
+    );
+    const rerun = vi.spyOn(runGroupsApi, "rerunRunGroup").mockResolvedValue({} as never);
+    renderBoard(community(["mine"]), [tile(0), OPEN_TILE]);
+
+    expect(await screen.findByText("1 of your failed tasks has a newer version.")).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Use latest version" }));
+
+    await waitFor(() => expect(rerun).toHaveBeenCalledTimes(1));
+    expect(read.mock.calls.map(([groupId]) => groupId)).toEqual(["mine"]);
+    expect(rerun.mock.calls.map(([groupId]) => groupId)).toEqual(["mine"]);
+  });
+
   it("reads no group rows for Use latest version when no tile is open, or off a custom benchmark", async () => {
     const read = vi.spyOn(runGroupsApi, "fetchRunGroupRetryState");
     synced({ g1: ["t1"], g2: ["t2"] });
