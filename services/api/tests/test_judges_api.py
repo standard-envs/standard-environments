@@ -245,7 +245,7 @@ async def test_cheaperinference_judge_serves_the_platform_gateway_catalog(
         return httpx.Response(200, json=_recorded_catalog_now())
 
     class _PlatformCatalog:
-        async def platform_models(self, provider):
+        async def platform_models(self, provider, *, on_change=None):
             assert provider.id == "cheaperinference"
             return (
                 CatalogModel(
@@ -294,7 +294,7 @@ async def test_a_platform_billed_judge_is_the_owners_when_identities_are_real(
     import dataclasses
 
     class _PlatformCatalog:
-        async def platform_models(self, provider):
+        async def platform_models(self, provider, *, on_change=None):
             raise AssertionError("a non-owner's picker never lists the owner's rows")
 
     api_app.state.services = dataclasses.replace(
@@ -335,7 +335,7 @@ async def test_judge_picker_makes_no_cheaperinference_account_request(
         return httpx.Response(200, json=_recorded_catalog_now())
 
     class _PlatformCatalog:
-        async def platform_models(self, provider):
+        async def platform_models(self, provider, *, on_change=None):
             return (
                 CatalogModel(
                     provider_model_id="cheaperinference/glm-5.3-flash",
@@ -491,7 +491,7 @@ async def test_a_non_owner_with_their_own_key_can_pick_the_platform_billed_row(
     class _PlatformCatalog:
         """Fails the test if the picker reaches for the owner's platform rows."""
 
-        async def platform_models(self, provider):
+        async def platform_models(self, provider, *, on_change=None):
             """Never called for a non-owner's picker."""
             raise AssertionError("a non-owner's picker never lists the owner's rows")
 

@@ -484,7 +484,7 @@ async def test_agents_endpoint_surfaces_registered_platform_provider_models(
         def __init__(self) -> None:
             self.providers: list[str] = []
 
-        async def platform_models(self, provider):
+        async def platform_models(self, provider, *, on_change=None):
             self.providers.append(provider.id)
             return (
                 CatalogModel(
@@ -552,7 +552,7 @@ async def test_a_deepseek_key_adds_its_own_byok_route_to_gateway_agents(
         )
 
     class _PlatformCatalog:
-        async def platform_models(self, provider):
+        async def platform_models(self, provider, *, on_change=None):
             return ()
 
     async def accept(*args, **kwargs):
@@ -657,7 +657,7 @@ async def test_the_roster_lists_only_the_preferred_and_named_own_keys(
     class _PlatformCatalog:
         """A gateway with no operator-funded models."""
 
-        async def platform_models(self, provider):
+        async def platform_models(self, provider, *, on_change=None):
             """No platform models."""
             return ()
 
@@ -803,7 +803,7 @@ async def test_an_anthropic_key_adds_an_own_key_route_except_where_it_is_native(
     class _PlatformCatalog:
         """A gateway with no operator-funded models."""
 
-        async def platform_models(self, provider):
+        async def platform_models(self, provider, *, on_change=None):
             """No platform models."""
             return ()
 
@@ -1128,7 +1128,7 @@ async def test_agents_keep_platform_and_cheaperinference_byok_routes_distinct(
         )
 
     class _PlatformCatalog:
-        async def platform_models(self, provider):
+        async def platform_models(self, provider, *, on_change=None):
             return (
                 CatalogModel(
                     provider_model_id="cheaperinference/gpt-4.1-nano",
