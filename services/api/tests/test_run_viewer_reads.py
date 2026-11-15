@@ -4,6 +4,8 @@ signed-in viewer in a constant number of statements."""
 from __future__ import annotations
 
 import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
@@ -30,11 +32,14 @@ from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
     RunGroupJob,
+    RunListPart,
     RunListRow,
     Task,
     TaskDraft,
 )
+from ge_api.schemas import HumanPreferenceRead
 from ge_api.services import run_list_rows as stored
+from ge_api.services.run_list_reads import _viewer
 from ge_api.services.runs import list_runs, run_read
 
 PRINCIPALS = {
@@ -263,6 +268,83 @@ async def test_the_statements_sent_do_not_grow_with_the_runs_asked(
     one, fifty = await statements(job_ids[:1]), await statements(job_ids)
 
     assert (len(one), len(fifty)) == ASKED_STATEMENTS[who], "\n".join(fifty)
+
+
+@asynccontextmanager
+async def _bound(session) -> AsyncIterator[list[tuple[str, Any]]]:
+    """The statements the session's connection sends, each with its bound values."""
+    seen: list[tuple[str, Any]] = []
+    connection = (await session.connection()).sync_connection
+
+    def capture(_conn, _cursor, statement, parameters, _context, _many) -> None:
+        """Keep each statement and the values it was sent with."""
+        seen.append((statement, parameters))
+
+    sa.event.listen(connection, "before_cursor_execute", capture)
+    try:
+        yield seen
+    finally:
+        sa.event.remove(connection, "before_cursor_execute", capture)
+
+
+def _values(parameters: Any) -> set[str]:
+    """Every value in *parameters*, lists and tuples flattened, as text."""
+    if isinstance(parameters, list | tuple | set):
+        return {text for inner in parameters for text in _values(inner)}
+    return {str(parameters)}
+
+
+async def _live_shared(session, who: str) -> list[UUID]:
+    """The live-checked runs `shared_job` shares with *who*, among every stored run."""
+    return (await _viewer(session, PRINCIPALS[who])).live
+
+
+async def test_the_share_check_reads_the_asked_runs_not_every_live_checked_run(
+    client, session, users
+) -> None:
+    """Asking about one run checks that run's share and no other live-checked run's."""
+    session.info["score_projector"] = False  # the harness's drain moves rows read live
+    await _built_corpus(session, "successor readable")
+    shared = await _live_shared(session, "grantee")
+    assert len(shared) > 1, "the premise: the grantee shares several live-checked runs"
+
+    async with _bound(session) as seen:
+        await _ask(client, "grantee", [shared[0]])
+
+    [checked] = [
+        parameters for sql, parameters in seen if "run_list_rows.live_check" in sql
+    ]
+    sent = _values(checked)
+    assert str(shared[0]) in sent
+    assert not sent & {str(job_id) for job_id in shared[1:]}
+
+
+async def test_a_part_keyed_by_a_source_run_is_unlocked_by_that_runs_live_share(
+    client, session, users
+) -> None:
+    """A regrade's part is keyed `live:<its source>`; asking about the regrade alone
+    still checks the source's share, so the viewer is told the part's preference."""
+    session.info["score_projector"] = False  # the harness's drain moves rows read live
+    ctx = await _built_corpus(session, "successor readable")
+    shared = await _live_shared(session, "grantee")
+    asked = ctx.jobs["grantee's own"].job_id
+    source = next(job_id for job_id in shared if job_id != asked)
+    told = HumanPreferenceRead(
+        machine_result_role="task_score", review_enabled=True, preferred_count=7
+    ).model_dump(mode="json")
+    session.add(
+        RunListPart(
+            job_id=asked,
+            part="share_part",
+            key=f"live:{source}",
+            body={"human_preference": told},
+        )
+    )
+    await session.flush()
+
+    assert (await _ask(client, "grantee", [asked]))["human_preference"] == {
+        str(asked): told
+    }
 
 
 @pytest.mark.parametrize("who", list(PRINCIPALS))

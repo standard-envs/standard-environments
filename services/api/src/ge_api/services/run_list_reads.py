@@ -46,6 +46,9 @@ from ge_core.ports.runner import RunStatus
 
 logger = logging.getLogger(__name__)
 
+#: The prefix of a part's key for a share only `shared_job`'s check can answer.
+LIVE = "live:"
+
 
 @dataclass(frozen=True, slots=True)
 class RunFilters:
@@ -80,24 +83,38 @@ class Viewer(NamedTuple):
         prefixes = tuple(prefix for part in PARTS for prefix in part.keys)
         return [
             *(key for key in self.keys if key.startswith(prefixes)),
-            *(f"live:{job_id}" for job_id in self.live),
+            *(f"{LIVE}{job_id}" for job_id in self.live),
         ]
 
 
-async def _viewer(session: AsyncSession, principal: Principal | None) -> Viewer:
-    """The keys *principal* holds, and the live-checked runs `shared_job` shares with
-    them; a visitor and an operator hold no such share."""
+async def _viewer(
+    session: AsyncSession,
+    principal: Principal | None,
+    job_ids: Sequence[UUID] | None = None,
+) -> Viewer:
+    """The keys *principal* holds and the live-checked runs `shared_job` shares with
+    them, among those *job_ids* and their parts name if given; a visitor has none."""
     keys = await viewer_run_keys(session, principal)
     if principal is None or principal.is_admin:
         return Viewer(principal, keys, [])
+    where = [
+        RunListRow.live_check,
+        AUDIENCES["evidence"](),
+        shared_job(principal, JobSubmission.job_id),
+    ]
+    if job_ids is not None:
+        asked = uuid_array(job_ids)
+        # A part is keyed by the run its share was checked for, which may be a source.
+        named = sa.select(
+            sa.cast(sa.func.substr(RunListPart.key, len(LIVE) + 1), sa.Uuid)
+        ).where(RunListPart.job_id == sa.any_(asked), RunListPart.key.startswith(LIVE))
+        where.append(
+            sa.or_(RunListRow.job_id == sa.any_(asked), RunListRow.job_id.in_(named))
+        )
     live = await session.scalars(
         sa.select(RunListRow.job_id)
         .join(JobSubmission, JobSubmission.job_id == RunListRow.job_id)
-        .where(
-            RunListRow.live_check,
-            AUDIENCES["evidence"](),
-            shared_job(principal, JobSubmission.job_id),
-        )
+        .where(*where)
     )
     return Viewer(principal, keys, list(live))
 
@@ -324,8 +341,8 @@ async def viewer_reads(
     and each preference that differs from the row's; live until a build finished."""
     if not job_ids:
         return ViewerReadsRead(can_retry_agent=[], human_preference={})
-    viewer = await _viewer(session, principal)
     if await _built(session):
+        viewer = await _viewer(session, principal, job_ids)
         readable, changed = await _stored_viewer_reads(
             session, principal, viewer, job_ids
         )
