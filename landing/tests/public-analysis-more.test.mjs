@@ -14,8 +14,8 @@ globalThis.ResizeObserver = class {
   /** Keep nothing; `resizeAll` reports a resize to every watch. */
   observe() {}
 };
-/** Report a resize to every watch, as a browser does when a box changes size. */
-const resizeAll = () => { for (const callback of watches) callback([]); };
+/** Report a resize to every watch made since the *from*th, as a browser does when a box changes size. */
+const resizeAll = (from = 0) => { for (const callback of watches.slice(from)) callback([]); };
 /** Node has no frames, so a deferred callback runs at once. */
 globalThis.requestAnimationFrame = callback => { callback(0); return 0; };
 
@@ -40,18 +40,25 @@ function listing(figures = () => ({}), content = analysisContent()) {
  *  counted from 0, throw, and `state.broken` makes every chart's draw throw while it is true. */
 function fakeCharts(breaks = []) {
   const made = [];
-  const state = { broken: false, inits: 0 };
+  const state = { broken: false, inits: 0, labelWidth: 50 };
   const module = {
     /** A chart on *box* that records its options. */
     init(box) {
       if (breaks.includes(state.inits++)) throw new Error("chart cannot start");
       const chart = {
         box, options: [], merges: [], disposed: false,
-        /** Record *option* and whether it replaces the last one whole. */
+        /** Record *option* and whether it replaces the last one whole, and place its names as ECharts does while drawing. */
         setOption(option, notMerge = false) {
           if (state.broken) throw new Error("chart cannot draw");
           this.options.push(option);
           this.merges.push(notMerge);
+          for (const series of option.series ?? []) {
+            series.data?.forEach(/** Lay out point *dataIndex*'s name, *state.labelWidth* px wide, right of its dot. */ (point, dataIndex) => {
+              if (series.type !== "scatter" || !series.labelLayout) return;
+              const [x, y] = this.convertToPixel({ seriesIndex: 0 }, point.value);
+              series.labelLayout({ dataIndex, rect: { x: x - 6, y: y - 6, width: 12, height: 12 }, labelRect: { x: x + 12, y: y - 14, width: state.labelWidth, height: 28 } });
+            });
+          }
         },
         /** Do nothing; the tests read options. */
         dispatchAction() {},
@@ -318,60 +325,77 @@ test("Score against cost puts one named point per model group at its cost and me
   assert.equal(option.xAxis.min, 0);
 });
 
-test("Score against cost moves every name clear of the others and keeps it on the chart, even when all of them start on one spot", async () => {
-  // Measured at 1440px on 2026-11-15: ECharts 6.1.0's moveOverlap shiftY moved no scatter name, so the names overlapped.
-  const { root, charts } = await opened();
-  const chart = scatter(root, charts);
-  const height = parseFloat(tile(root, "Score against cost").querySelector(".scatterChart").style.height);
-  const [series] = chart.last.series;
-  const boxes = series.data.map((_point, dataIndex) => {
-    const placed = series.labelLayout({ dataIndex, rect: { x: 300, y: 200, width: 12, height: 12 }, labelRect: { x: 318, y: 192, width: 140, height: 28 } });
-    assert.equal(placed.align, "left");
-    assert.equal(placed.verticalAlign, "middle");
-    return { x: placed.x, y: placed.y - 14, width: 140, height: 28 };
-  });
-  for (const [index, box] of boxes.entries()) {
-    assert.ok(box.x >= 0 && box.y >= 0 && box.y + box.height <= height - 28, `name ${index} stays on the chart, above the cost ticks`);
-    for (const other of boxes.slice(index + 1)) {
-      assert.ok(box.x + box.width <= other.x || other.x + other.width <= box.x || box.y + box.height <= other.y || other.y + other.height <= box.y,
-        `names ${index} and ${boxes.indexOf(other)} do not overlap`);
-    }
-  }
-  // Measured at 390px on 2026-11-15: one column of 11 names ran past the canvas and grok-4.7's name was cut off.
-  const column = series.data.map((_point, dataIndex) => series.labelLayout({
-    dataIndex, rect: { x: 182, y: 200, width: 12, height: 12 }, labelRect: { x: 200, y: 192, width: 180, height: 28 } }));
-  for (const [index, placed] of column.entries()) {
-    assert.ok(placed.x >= 0, `name ${index} stays across`);
-    assert.ok(placed.y - 14 >= 0 && placed.y + 14 <= height - 28, `name ${index} stays above the cost ticks in one column`);
-  }
-  const alone = series.labelLayout({ dataIndex: 0, rect: { x: 300, y: 200, width: 12, height: 12 }, labelRect: { x: 318, y: 192, width: 140, height: 28 } });
-  assert.deepEqual([alone.x, alone.y], [318, 206], "a name with room keeps its place right of its dot, the layout restarting at the first label");
-  // An unmeasured box is laid out at ROW_UNMEASURED wide, as the tile's own rows are.
-  const edge = series.labelLayout({ dataIndex: 0, rect: { x: ROW_UNMEASURED - 20, y: 200, width: 12, height: 12 }, labelRect: { x: ROW_UNMEASURED - 2, y: 192, width: 140, height: 28 } });
-  assert.ok(edge.x >= 0 && edge.x + 140 <= ROW_UNMEASURED, "a name with no room right of its dot moves left onto the chart");
-  const middle = series.labelLayout({ dataIndex: 0, rect: { x: 150, y: 200, width: 12, height: 12 }, labelRect: { x: 168, y: 192, width: ROW_UNMEASURED - 100, height: 28 } });
-  assert.ok(middle.x >= 0 && middle.x + ROW_UNMEASURED - 100 <= ROW_UNMEASURED, "a name too wide for either side slides inward to fit");
-});
-
-test("Score against cost keeps every name off every dot where the chart has room", async () => {
-  // Measured at 1024px on 2026-11-15: names cleared each other but covered other groups' dots ("gemini-4-hydro●gen").
+test("with room, Score against cost names each dot beside itself, off every other dot and name, with no line crossing", /** Fails if a name strays more than its own height from its dot, or lands on a dot, a name or a line. */ async () => {
+  // Measured at 390px on 2026-11-15: names stepped a chart-height away and their lines crossed other dots.
   const { root, charts } = await opened();
   const chart = scatter(root, charts);
   const [series] = chart.last.series;
+  assert.equal(series.label.show, true, "every name fits beside its own dot, so the dots keep their names");
   const dots = series.data.map(point => {
     const [x, y] = chart.convertToPixel({ seriesIndex: 0 }, point.value);
     return { x: x - 6, y: y - 6, width: 12, height: 12 };
   });
-  const names = series.data.map((_point, dataIndex) => {
-    const dot = dots[dataIndex];
-    const placed = series.labelLayout({ dataIndex, rect: dot, labelRect: { x: dot.x + 18, y: dot.y - 8, width: 140, height: 28 } });
-    return { x: placed.x, y: placed.y - 14, width: 140, height: 28 };
+  const names = dots.map((dot, dataIndex) => {
+    const placed = series.labelLayout({ dataIndex, rect: dot, labelRect: { x: dot.x + 18, y: dot.y - 8, width: 50, height: 28 } });
+    return { x: placed.x, y: placed.y - 14, width: 50, height: 28 };
   });
   /** Whether boxes *a* and *b* share any px. */
   const meet = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
   for (const [index, name] of names.entries()) {
-    for (const [other, dot] of dots.entries()) assert.ok(!meet(name, dot), `name ${index} keeps off dot ${other}`);
+    const dot = dots[index];
+    assert.ok(Math.abs(name.y + 14 - (dot.y + 6)) <= 28, `name ${index} sits within its own height of its dot`);
+    assert.ok(name.x >= dot.x + 12 || name.x + 50 <= dot.x, `name ${index} sits beside its dot, not over it`);
+    for (const [other, box] of dots.entries()) assert.ok(!meet(name, box), `name ${index} keeps off dot ${other}`);
+    for (const other of names.slice(index + 1)) assert.ok(!meet(name, other), `name ${index} keeps off name ${names.indexOf(other)}`);
   }
+});
+
+test("a name with no room beside its own dot, or one wider than the chart, makes Score against cost list the groups instead", /** Fails if a name is forced away from its dot, slid inward or cut off rather than handed to the legend. */ async () => {
+  // Measured at 390px on 2026-11-15: three names ran past the right edge and grok-4.7's sat on the cost axis.
+  const { root, charts } = await opened();
+  const series = scatter(root, charts).last.series[0];
+  const placed = series.labelLayout({ dataIndex: 0, rect: { x: 100, y: 200, width: 12, height: 12 }, labelRect: { x: 118, y: 192, width: ROW_UNMEASURED, height: 28 } });
+  assert.deepEqual(placed, {}, "a name wider than the chart is not placed at all");
+  const crowd = [0, 1, 2, 3].map(dataIndex => series.labelLayout({ dataIndex, rect: { x: 300, y: 200, width: 12, height: 12 }, labelRect: { x: 318, y: 192, width: 140, height: 28 } }));
+  assert.deepEqual(crowd.at(-1), {}, "names stacked on one spot run out of room beside it");
+});
+
+test("below the width where every name fits beside its dot, Score against cost drops the names and lists the groups under the chart, cheapest first", /** Fails if the narrow chart keeps its names, or the list loses a group, its colour, its order or its figures. */ async () => {
+  const mine = watches.length;
+  const { root, charts } = await opened();
+  const scatterTile = tile(root, "Score against cost");
+  const legend = () => scatterTile.querySelector(".pointLegend");
+  assert.ok(!legend() || legend().hidden, "with room the dots carry their names and no list shows");
+  const host = section(root).querySelector(".analysisMore");
+  for (const box of [host, scatterTile.querySelector(".scatterChart")]) Object.defineProperty(box, "clientWidth", { value: 200, configurable: true });
+  charts.state.labelWidth = 140;
+  resizeAll(mine);
+  const chart = scatter(root, charts);
+  const [series] = chart.last.series;
+  assert.equal(series.label.show, false, "the dots drop their names");
+  assert.equal(series.labelLayout, undefined);
+  assert.equal(legend().hidden, false);
+  const items = [...legend().querySelectorAll("li")];
+  assert.equal(items.length, series.data.length, "one row per model group");
+  for (const [index, item] of items.entries()) {
+    const point = series.data[index];
+    assert.equal(item.querySelector(".pointSwatch").style.background, point.itemStyle.color, `row ${index} wears its dot's colour`);
+    assert.match(item.textContent, new RegExp(`${point.model}.*${point.harness}.*${point.value[1].toFixed(2)}`));
+  }
+  assert.deepEqual(series.data.map(point => point.value[0]), [...series.data.map(point => point.value[0])].sort((a, b) => a - b), "cheapest first");
+  for (const box of [host, scatterTile.querySelector(".scatterChart")]) Object.defineProperty(box, "clientWidth", { value: 0, configurable: true });
+  charts.state.labelWidth = 50;
+  resizeAll(mine);
+  assert.equal(scatter(root, charts).last.series[0].label.show, true, "wide again, the names come back");
+  assert.equal(legend().hidden, true);
+});
+
+test("Score against cost fits its score axis to the points, a tenth past each, as the app's card does", /** Fails if the axis spans 0 to 1 again, so points between 0.59 and 0.73 share one band. */ async () => {
+  // Measured at 1440px on 2026-11-15: an axis from 0 to 1.00 left every point between 0.59 and 0.73 and two thirds of the tile blank.
+  const { root, charts } = await opened();
+  const { yAxis } = scatter(root, charts).last;
+  assert.deepEqual([yAxis.min({ min: 0.59, max: 0.73 }), yAxis.max({ min: 0.59, max: 0.73 })], [0.4, 0.9]);
+  assert.deepEqual([yAxis.min({ min: 0.05, max: 0.97 }), yAxis.max({ min: 0.05, max: 0.97 })], [0, 1], "never past 0 or 1");
 });
 
 test("Score against cost spends no width on a reserved name margin and prints short cost ticks that drop where they would collide", async () => {
@@ -418,9 +442,12 @@ test("screen readers get each chart's figures as a hidden table", async () => {
 });
 
 test("Per round lays its bars out with the tile's own sizing, in its stacked form since no ring shares its row", () => {
-  // A row with no ring is the tile's stacked row: the bars take the whole width, slotted against it, the plot 240px.
+  // Measured at 1440px on 2026-11-15: held to the ring row's 64px slot, the bars filled 55% of the tile and left the rest empty.
   assert.deepEqual(
     (({ stacked, slot, bar, left, barsWidth, frameWidth, plot }) => ({ stacked, slot, bar, left, barsWidth, frameWidth, plot }))(analysisLayout(1254, 11, false, 0, true)),
-    { stacked: true, slot: 64, bar: 48, left: 8, barsWidth: 720, frameWidth: 720, plot: 240 });
+    { stacked: true, slot: 96, bar: 72, left: 8, barsWidth: 1072, frameWidth: 1072, plot: 240 });
+  assert.ok(analysisLayout(1254, 11).slot <= 64, "a row beside the ring keeps the ring row's slot");
+  const mid = analysisLayout(880, 11, false, 0, true);
+  assert.ok(mid.slot > 64 && mid.barsWidth <= 880 && mid.barsWidth > 880 - 11, "short of the widest bar, the slots grow until the bars fill the tile");
   assert.equal(analysisLayout(316, 11, false, 0, true).slot, analysisLayout(316, 11).slot, "at a phone's width it is the tile's own stacked row");
 });

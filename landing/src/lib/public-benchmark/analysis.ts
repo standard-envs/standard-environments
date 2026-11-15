@@ -69,8 +69,8 @@ const STEP_ORDER = [0, 1, 3, 4, 2, 5, 6, 7];
 /** The sector hues under 3:1 against the tile, by place; a bar in one is outlined in its second step, which holds 3:1. */
 const FAINT_HUES = { light: [2, 3, 4], dark: [] as number[] };
 // The row's sizes are layout sizes that limit no data: bars past the frame scroll inside it, and the ring holds every slice.
-/** The narrowest and widest bar slot in px, the bar and the gap beside it. */
-const SLOT = { min: 40, max: 64 } as const;
+/** The narrowest and widest bar slot in px, the bar and the gap beside it; with no ring in the row, the widest is *alone*'s. */
+const SLOT = { min: 40, max: 64, alone: 96 } as const;
 /** The share of a slot its bar takes. */
 const BAR_SHARE = 0.75;
 /** The smallest and largest ring beside the bars, in px; the largest keeps the tile from towering over the page. */
@@ -102,9 +102,8 @@ const RING_LABEL_PX = 28;
 /** The relative luminance above which a slice takes the darker ink for its share; below it, the lighter. */
 const DARK_INK_ABOVE = 0.2;
 
-/** How the row sits at *width* px with *rows* bars whose longest name line runs *longest* px, or a *notice* in their place:
- *  bars against the right edge, as wide as they and their names need and as tall as the ring, the ring left of them.
- *  Bars *alone*, with no ring in their row, take its stacked form at every width. */
+/** The row at *width* px for *rows* bars with *longest* px names, or a *notice*: bars right of the ring and as tall as it;
+ *  bars *alone* take the stacked form, their slots growing to the wider *alone* size to fill the width. */
 export function analysisLayout(width: number, rows: number, notice = false, longest = 0, alone = false) {
   const narrow = alone || width < 2 * RING.min + ROW_GAP;
   const room = narrow ? width : width - RING.min - ROW_GAP;
@@ -115,7 +114,8 @@ export function analysisLayout(width: number, rows: number, notice = false, long
   /** The px the bars block keeps left of its first slot so the first name, leaning from a *slot* px slot, stays inside it. */
   const leftOf = (slot: number) => Math.max(BAR_SIDE, Math.ceil(reach - slot / 2));
   // The slot is sized against the reserve a floor slot needs, so a wider slot's smaller reserve still fits the room.
-  const slot = Math.min(SLOT.max, Math.max(SLOT.min, rows ? Math.floor((room - BAR_SIDE - leftOf(SLOT.min)) / rows) : SLOT.max));
+  const widest = alone ? SLOT.alone : SLOT.max;
+  const slot = Math.min(widest, Math.max(SLOT.min, rows ? Math.floor((room - BAR_SIDE - leftOf(SLOT.min)) / rows) : widest));
   const left = leftOf(slot);
   const barsWidth = rows * slot + BAR_SIDE + left;
   const frameWidth = rows ? Math.min(barsWidth, room) : notice ? room : 0;

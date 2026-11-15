@@ -45,36 +45,58 @@ interface Box { x: number; y: number; width: number; height: number }
 const clears = (a: Box, b: Box) => a.x + a.width <= b.x || b.x + b.width <= a.x
   || a.y + a.height + NAME_GAP / 3 <= b.y || b.y + b.height + NAME_GAP / 3 <= a.y;
 
-/** A `labelLayout` callback putting each name at the first spot beside its dot (right, left, else slid inward), stepping up
- *  and down, that clears earlier names and, where room allows, every dot from *dots* on a *width* by *height* canvas. */
-function namePlacer(width: number, height: number, dots: () => Box[]) {
+/** A line from one point to another on the canvas, in px. */
+interface Line { x1: number; y1: number; x2: number; y2: number }
+
+/** Whether line *line* passes through box *box*, by clipping the line to the box's edges. */
+function crosses(line: Line, box: Box): boolean {
+  const [dx, dy] = [line.x2 - line.x1, line.y2 - line.y1];
+  let [enter, leave] = [0, 1];
+  for (const [p, q] of [[-dx, line.x1 - box.x], [dx, box.x + box.width - line.x1], [-dy, line.y1 - box.y], [dy, box.y + box.height - line.y1]]) {
+    if (p === 0 && q < 0) return false;
+    if (p !== 0) [enter, leave] = p < 0 ? [Math.max(enter, q / p), leave] : [enter, Math.min(leave, q / p)];
+  }
+  return enter < leave;
+}
+
+/** Whether lines *a* and *b* cross each other. */
+function meets(a: Line, b: Line): boolean {
+  /** Which side of line *l* point (*x*, *y*) lies on. */
+  const side = (l: Line, x: number, y: number) => Math.sign((l.x2 - l.x1) * (y - l.y1) - (l.y2 - l.y1) * (x - l.x1));
+  return side(a, b.x1, b.y1) * side(a, b.x2, b.y2) < 0 && side(b, a.x1, a.y1) * side(b, a.x2, a.y2) < 0;
+}
+
+/** A `labelLayout` callback putting each name right or left of its own dot, at most its own height up or down, on a *width*
+ *  by *height* canvas, clear of names, *dots* and lines; a name with no such spot calls *missed* and is not placed. */
+function namePlacer(width: number, height: number, dots: () => Box[], missed: () => void) {
   let names: Box[] = [];
   let marks: Box[] = [];
+  let lines: Line[] = [];
   /** Place the name of point *dataIndex*, its dot at *rect* and its label measured at *labelRect*. */
   return ({ dataIndex, rect, labelRect }: { dataIndex: number; rect: Box; labelRect: Box }) => {
-    // A label ECharts has not measured would step forever, so it stays where ECharts put it.
+    // A label ECharts has not measured would be placed at nothing, so it stays where ECharts put it.
     if (![rect.x, rect.y, labelRect.x, labelRect.y, labelRect.width, labelRect.height].every(Number.isFinite)) return {};
     // Review note: ECharts calls this per label in data order on every full draw (probed on 6.1.0), and each draw here
     // is a `notMerge` one, so the first label starts a new layout.
-    if (dataIndex === 0) [names, marks] = [[], dots()];
+    if (dataIndex === 0) [names, marks, lines] = [[], dots(), []];
+    const own = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
     const left = rect.x - NAME_GAP - labelRect.width;
-    const inward = Math.max(0, Math.min(labelRect.x, width - labelRect.width));
-    const xs = [...(labelRect.x + labelRect.width <= width ? [labelRect.x] : []), ...(left >= 0 ? [left] : []), inward];
-    const step = labelRect.height + NAME_GAP / 3;
-    /** The first spot inside the canvas clear of *others*; with *beyond*, the search goes on down past the canvas until one is clear. */
-    const find = (others: Box[], beyond: boolean): Box | undefined => {
-      for (let k = 0; ; k += 1) {
-        const ys = k === 0 ? [labelRect.y] : [labelRect.y + k * step, labelRect.y - k * step];
-        const inside = ys.filter(y => y >= 0 && y + labelRect.height <= height);
-        const spent = labelRect.y - k * step < 0 && labelRect.y + k * step + labelRect.height > height;
-        const box = (inside.length ? inside : spent && beyond ? [ys[0]] : [])
-          .flatMap(y => xs.map(x => ({ ...labelRect, x, y }))).find(spot => others.every(other => clears(spot, other)));
-        if (box || (spent && !beyond)) return box;
-      }
-    };
-    // When no spot on the canvas clears the dots too, a name may cross a dot; it never overlaps another name.
-    const box = find([...names, ...marks], false) ?? find(names, true)!;
+    const xs = [...(labelRect.x + labelRect.width <= width ? [labelRect.x] : []), ...(left >= 0 ? [left] : [])];
+    const h = labelRect.height;
+    /** The line from the dot's centre to the near edge of a name at *spot*. */
+    const lineTo = (spot: Box): Line => ({
+      x1: own.x, y1: own.y, x2: spot.x > own.x ? spot.x : spot.x + spot.width, y2: Math.min(Math.max(own.y, spot.y), spot.y + h),
+    });
+    const others = marks.filter(mark => mark.x + mark.width / 2 !== own.x || mark.y + mark.height / 2 !== own.y);
+    const box = [0, -h / 2, h / 2, -h, h].flatMap(shift => xs.map(x => ({ ...labelRect, x, y: labelRect.y + shift })))
+      .find(spot => spot.y >= 0 && spot.y + h <= height && [...names, ...marks].every(other => clears(spot, other))
+        && [...names, ...others].every(other => !crosses(lineTo(spot), other)) && lines.every(line => !meets(lineTo(spot), line)));
+    if (!box) {
+      missed();
+      return {};
+    }
     names.push(box);
+    lines.push(lineTo(box));
     return { x: box.x, y: box.y + box.height / 2, align: "left", verticalAlign: "middle" };
   };
 }
@@ -85,9 +107,10 @@ interface Point {
   itemStyle: ReturnType<typeof barFill>;
 }
 
-/** The scatter on a *width* by *height* canvas: one named dot per model group in its own colour, on linear axes from 0, each
- *  name placed clear of the others and of the dots *dots* gives, none dropped; a hover card gives its mean score and cost. */
-function scatterOption(points: Point[], t: Tokens, width: number, height: number, dots: () => Box[], animate: boolean) {
+/** The scatter on a *width* by *height* canvas: a dot per model group in its colour, cost from 0, the score fitted to the dots;
+ *  *names* puts each name beside its dot, calling *missed* if one has no room. A hover card gives the figures. */
+function scatterOption(points: Point[], t: Tokens, width: number, height: number, dots: () => Box[], animate: boolean,
+  names: { missed: () => void } | null) {
   const bounded = points.every(point => point.value[1] >= 0 && point.value[1] <= 1);
   /** An axis's labels and dotted gridlines in the tile's muted ink. */
   const axis = (print: (value: number) => string) => ({
@@ -98,15 +121,22 @@ function scatterOption(points: Point[], t: Tokens, width: number, height: number
     animation: animate,
     grid: { left: 8, right: 16, top: 20, bottom: 8, containLabel: true },
     xAxis: { type: "value", min: 0, ...axis(value => shortCost.format(value)) },
-    yAxis: { type: "value", ...(bounded ? { min: 0, max: 1, interval: 0.25 } : {}), ...axis(value => value.toFixed(2)) },
+    // A tenth past the lowest and highest score, as the app's Score against cost card fits its axis, so close scores spread out.
+    yAxis: {
+      type: "value", ...axis(value => value.toFixed(2)),
+      ...(bounded ? {
+        min: (extent: { min: number }) => Math.max(0, (Math.floor(extent.min * 10) - 1) / 10),
+        max: (extent: { max: number }) => Math.min(1, (Math.ceil(extent.max * 10) + 1) / 10),
+      } : { scale: true }),
+    },
     tooltip: {
       ...tipFrame(t), trigger: "item",
       formatter: (point: { data: Point }) => card(point.data.model, `${point.data.harness} · ${point.data.reasoning}`, point.data.figures),
     },
     series: [{
       type: "scatter", id: "points", symbolSize: DOT, itemStyle: { borderColor: t.raised, borderWidth: 2 },
-      label: { show: true, position: "right", distance: 6, lineHeight: 14, formatter: (point: { data: Point }) => groupName(point.data), rich: nameRich(t, "left") },
-      labelLayout: namePlacer(width, height - TICK_BAND, dots), labelLine: { show: true, lineStyle: { color: t.rule } },
+      label: { show: !!names, position: "right", distance: 6, lineHeight: 14, formatter: (point: { data: Point }) => groupName(point.data), rich: nameRich(t, "left") },
+      ...(names ? { labelLayout: namePlacer(width, height - TICK_BAND, dots, names.missed) } : {}), labelLine: { show: !!names, lineStyle: { color: t.rule } },
       data: points,
     }],
   };
@@ -134,9 +164,13 @@ export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule)
   const pointBox = el(doc, "div", "scatterChart");
   pointBox.setAttribute("aria-hidden", "true");
   const pointTable = el(doc, "div", "srOnly");
+  // The hidden table already gives screen readers these figures, so the list is for the eye only.
+  const legend = el(doc, "ol", "pointLegend");
+  legend.setAttribute("aria-hidden", "true");
+  legend.hidden = true;
   host.replaceChildren(
     el(doc, "div", "moreTile", el(doc, "h3", "", "Per round"), switches, column),
-    el(doc, "div", "moreTile", el(doc, "h3", "", "Score against cost"), pointBox, pointTable));
+    el(doc, "div", "moreTile", el(doc, "h3", "", "Score against cost"), pointBox, legend, pointTable));
 
   /** The rows with a value of *measure*, fewest first, each as a bar in its tile colour. */
   function barRows(): BarRow[] {
@@ -201,7 +235,18 @@ export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule)
     const dotBoxes = () => dots.map(dot => pointChart.convertToPixel({ seriesIndex: 0 }, dot.value))
       .filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y))
       .map(([x, y]) => ({ x: x - DOT / 2, y: y - DOT / 2, width: DOT, height: DOT }));
-    pointChart.setOption(scatterOption(dots, t, pointBox.clientWidth || ROW_UNMEASURED, height, dotBoxes, animate), true);
+    const width = pointBox.clientWidth || ROW_UNMEASURED;
+    let missed = false;
+    pointChart.setOption(scatterOption(dots, t, width, height, dotBoxes, animate, { missed: () => { missed = true; } }), true);
+    // A name with no room beside its own dot puts every name in the list under the chart, cheapest first, as the dots run.
+    if (missed) pointChart.setOption(scatterOption(dots, t, width, height, dotBoxes, animate, null), true);
+    legend.hidden = !missed;
+    legend.replaceChildren(...(missed ? dots.map(dot => {
+      const swatch = el(doc, "span", "pointSwatch");
+      swatch.style.background = dot.itemStyle.color;
+      return el(doc, "li", "", swatch, el(doc, "span", "pointName", dot.model, el(doc, "span", "", `${dot.harness} · ${dot.reasoning}`)),
+        el(doc, "span", "pointFigures", dot.figures));
+    }) : []));
     drawn = scene;
   }
 
