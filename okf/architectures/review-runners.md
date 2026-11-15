@@ -77,7 +77,7 @@ The route serves every repository the App is installed on, and the App is instal
 
 ## The runner image
 
-`images/review-runner/Dockerfile` builds on Ubuntu 24.04 by digest, the release `ubuntu-latest` is. It holds the Actions runner 2.338.2 (SHA256 from its release notes), Node from `.nvmrc` through the web image's installer, and git, Python, jq, make, curl, sudo, tar, unzip, xz and zstd. The `runner` user has uid 1001 and passwordless sudo, and owns `/opt/node`, so `npm install -g` needs no sudo. The actions the workflows call install the rest themselves.
+`images/review-runner/Dockerfile` builds on Ubuntu 24.04 by digest, the release `ubuntu-latest` is. It holds the Actions runner 2.338.2 (SHA256 from its release notes), Node from `.nvmrc` through the web image's installer, and git, Python, jq, make, curl, tar, unzip, xz and zstd. The `runner` user has uid 1001, has no sudo and owns `/opt/node`, so `npm install -g` works without it. A step that needs root fails here, unlike on a hosted runner. The actions the workflows call install the rest themselves.
 
 The image is built by hand for `linux/amd64` and named by digest in `GE_API_REVIEW_RUNNERS_IMAGE`; no release rebuilds it. The entrypoint unsets `RUNNER_JIT_CONFIG` before it starts the runner, so job steps do not inherit it.
 
@@ -87,7 +87,7 @@ The Batch job is the trial lane's shape with three differences, set in `RunnerSh
 
 - **Bridged network.** The trial runner uses the host network to keep the VM's token. The review container is bridged, so the VM's `DOCKER-USER` rule drops its TCP to the metadata address and it cannot get the VM's token.
 - **No host path.** The Docker socket and `/work` are not bound, so the container cannot start other containers or read the host.
-- **Three security options.** `seccomp`, `apparmor` and `systempaths` are unconfined because Codex's sandbox creates user namespaces and mounts `/proc` in them, which Docker's defaults refuse. They add no capability: the `runner` user's effective set is empty.
+- **Four security options.** `seccomp`, `apparmor` and `systempaths` are unconfined because Codex's sandbox creates user namespaces and mounts `/proc` in them, which Docker's defaults refuse. They add no capability: the `runner` user's effective set is empty. Unmasked, `/proc/sys` is writable by root in the container, and `kernel.core_pattern` there runs a program as root on the VM. So the image has no sudo and `no-new-privileges` stops a setuid binary from raising the user, which leaves the job no way to become root. `open-code-review.yml` calls `sudo -n sysctl` only when `kernel.apparmor_restrict_unprivileged_userns` reads 1, so it needs no root while the VM's host has it at 0 or absent.
 
 The VM is `STANDARD`, never Spot, has a 65-minute limit (the workflows stop at 60) and no retry. It runs as `ge-review-runner` (`infra/control-plane/dev/review_runners.tf`), which reports to Batch, writes logs and reads the `ge` image repository. `test_review_runner_access.py` fails if any other Terraform file names that account. The Batch worker account submits the job and may act as the runner account.
 
@@ -112,9 +112,10 @@ Each step changes production and needs the principal's yes.
 
 ## Not yet proven on GitHub (2026-11-15)
 
-The tests use stand-ins for GitHub and Batch. Four things are GitHub's own behavior and are checked by the first run on a scratch branch, before either workflow is switched:
+The tests use stand-ins for GitHub and Batch. These five are checked by the first run on a scratch branch, before either workflow is switched:
 
 - that an installation token with `administration: write` may call `generate-jitconfig`;
 - that a just-in-time runner carries only the labels it was given;
 - that GitHub answers 422 when asked to delete a runner that is running a job;
-- how long a Batch VM takes to start, which delays the review's start by that much.
+- how long a Batch VM takes to start, which delays the review's start by that much;
+- that `kernel.apparmor_restrict_unprivileged_userns` is 0 or absent on the VM's Debian 12 host, and that the image built without sudo runs the runner (no image was built after the sudo was dropped).

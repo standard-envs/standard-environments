@@ -23,14 +23,12 @@ LABEL org.opencontainers.image.title="ge-review-runner" \
 ARG RUNNER_VERSION=2.338.2
 ARG RUNNER_SHA256=baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40
 # The tools the two workflows call that no setup action installs, and the archivers those
-# actions unpack with. The `runner` user has GitHub's uid and its passwordless sudo.
+# actions unpack with. The `runner` user has GitHub's uid and no sudo, so it cannot become root.
 RUN set -eux; \
     apt-get update; \
     DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
-      ca-certificates curl git jq make python3 sudo tar unzip xz-utils zstd; \
+      ca-certificates curl git jq make python3 tar unzip xz-utils zstd; \
     useradd --create-home --uid 1001 --shell /bin/bash runner; \
-    echo "runner ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/runner; \
-    chmod 0440 /etc/sudoers.d/runner; \
     mkdir /home/runner/actions-runner; \
     curl -fsSL --retry 8 -o /home/runner/runner.tar.gz "https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/actions-runner-linux-x64-${RUNNER_VERSION}.tar.gz"; \
     echo "${RUNNER_SHA256}  /home/runner/runner.tar.gz" | sha256sum -c -; \

@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -29,6 +30,7 @@ from ge_api.services.review_runners import (
 from ge_api.settings import get_api_settings
 from ge_core.gcp_batch.client import BatchJobExists, BatchJobRequest
 
+ROOT = Path(__file__).resolve().parents[3]
 SECRET = "whsec_review_runner_fixture"
 REPOSITORY = "acme/widgets"
 IMAGE = "us-east1-docker.pkg.dev/proj/ge/review-runner@sha256:" + "a" * 64
@@ -222,6 +224,14 @@ async def test_a_queued_review_job_starts_one_runner_vm(client, api_app) -> None
     assert request.container_volumes == ()
     assert request.region == "us-east1"
     assert batch.deleted == []
+
+
+def test_the_job_cannot_become_root_in_its_container() -> None:
+    """Unmasked system paths make container root the VM's root, so none is offered."""
+    assert "--security-opt no-new-privileges" in CONTAINER_OPTIONS
+    lines = (ROOT / "images/review-runner/Dockerfile").read_text().splitlines()
+    code = [line for line in lines if not line.lstrip().startswith("#")]
+    assert not [line for line in code if "sudo" in line]
 
 
 async def test_a_redelivery_starts_nothing_twice(client, api_app) -> None:

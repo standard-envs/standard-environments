@@ -58,3 +58,17 @@
   status: pass
   method: "Re-read the Flow and answers sections against launch, _take_back and remove_unused in services/review_runners.py and the route in routers/review_runners.py after the pre-push review's fixes; test_review_runners.py (40 passing) covers the busy runner, the failed take-back and the listing query. The image, VM and settings sections were not re-read."
   details: "Adds the busy check, the logged failed take-back, why the work runs before the answer, and the two accepted exposures (install list as allowlist, the configuration in plain environment)."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runners"
+  at: "2026-11-15T22:36:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read the image paragraph, the Four security options bullet and the Not yet proven list against images/review-runner/Dockerfile (no sudo package, no sudoers line), CONTAINER_OPTIONS in services/review_runners.py (no-new-privileges added) and open-code-review.yml's sudo step; test_the_job_cannot_become_root_in_its_container failed before and passes. The image was not rebuilt, so the claim that it runs without sudo is listed as unproven."
+  details: "The image has no sudo and the container sets no-new-privileges, so the job cannot become root where unmasked /proc/sys is writable; the cost and the unproven image build are stated."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/review-runners"
+  at: "2026-11-15T22:36:36Z"
+  kind: reread
+  status: pass
+  method: "Re-read the TM-37 controls sentence against CONTAINER_OPTIONS in services/review_runners.py and the Dockerfile; the rest of the note was not re-read."
+  details: "TM-37 now says the image has no sudo and no-new-privileges is set, so the unconfined options add no capability and the job cannot reach root's writable /proc/sys."

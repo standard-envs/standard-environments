@@ -26,12 +26,13 @@ RUNNER_PREFIX = "review-runner-"
 # job (Code rule 11), set from the workflows' `timeout-minutes: 60`; it caps no size,
 # count, length or rate.
 MAX_RUN_SECONDS = 65 * 60
-#: Docker's default seccomp, AppArmor and masked paths refuse the user namespaces and
-#: `/proc` mounts of a review agent's sandbox; unconfining them adds no capability.
+#: The first three unconfine what a review agent's sandbox needs and add no capability;
+#: with no sudo in the image, `no-new-privileges` keeps the job out of root's procfs.
 CONTAINER_OPTIONS = (
     "--security-opt seccomp=unconfined "
     "--security-opt apparmor=unconfined "
-    "--security-opt systempaths=unconfined"
+    "--security-opt systempaths=unconfined "
+    "--security-opt no-new-privileges"
 )
 
 
