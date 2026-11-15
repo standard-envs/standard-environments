@@ -203,8 +203,8 @@ function nameReach(chars: number) {
 /** How the composition card's row is laid out: ring beside the bars or over them, each slot's bar and gap, the px the names
     lean past the bars' left side, the bars' chart and frame widths, the ring's size, and whether the bars scroll. */
 export interface RowFit { beside: boolean; slot: number; bar: number; gap: number; lean: number; chart: number; bars: number; ring: number; scrolls: boolean }
-/** The row for *n* upright bars named *chars* characters long, left to right, in a row *width* px wide: the bars as wide as they need
-    against the right edge, a ring (when *ringed*) in the space left, beside them once the row holds twice its least size and the gap. */
+/** The row for *n* bars named *chars* long in *width* px: the bars as wide as they need at the right edge, a ring (when *ringed*) left of
+    them once the row holds twice its least size and the gap, else stacked, as it is when the names' lean leaves the ring under `RING_FLOOR`. */
 export function rowFit(n: number, width: number, ringed = true, chars: number[] = []): RowFit {
   const side = place(n, width, ringed, chars, ringed && width >= 2 * RING_MIN + ROW_GAP);
   // The names' lean comes out of the ring's room beside the bars; once it would take the ring under its floor, the row stacks.
