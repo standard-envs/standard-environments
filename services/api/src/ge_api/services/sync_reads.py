@@ -183,6 +183,9 @@ class SyncAuthorizationRequest(BaseModel):
     # At most 100: a Zero request names no more queries (`wireRequest`, handler.ts),
     # so a longer list came straight here (review finding, PR 1567; principal's yes).
     group_lists: list[GroupListSelection] = Field(default_factory=list, max_length=100)
+    # Review finding (no maximum, unlike `group_lists`) does not hold: Code rule 12
+    # allows no cap without a dated incident, and a Zero request names at most 100
+    # queries (`wireRequest`, handler.ts), so the list is bounded before it arrives.
     run_lists: list[RunListSelection] = Field(default_factory=list)
 
 
@@ -397,6 +400,9 @@ async def readable_run_lists(
         return [], []
     keys = await viewer_run_keys(session, principal)
     extras = await viewer_run_extras(session, principal)
+    # Review finding (CWE-200, withheld ids reach a stranger) does not hold:
+    # `withheld_runs` names only a run holding one of this caller's keys or its live
+    # share, one it read at the last pass; held by the `_answer_ids` tests.
     withheld = sorted(await session.scalars(withheld_runs(principal, keys, extras)))
     named = {s.custom_benchmark_id for s in lists if s.custom_benchmark_id is not None}
     filters: list[UUID] = []

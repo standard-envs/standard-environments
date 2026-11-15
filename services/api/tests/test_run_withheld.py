@@ -20,6 +20,7 @@ from ge_api.db.tables import (
     RunListRow,
     Task,
     Trial,
+    User,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services import run_list_rows as stored
@@ -30,7 +31,12 @@ from ge_api.services.run_visibility import (
     withheld_runs,
 )
 from ge_api.services.score_projection import drain_queued
-from ge_api.services.sync_reads import RunListSelection, readable_run_lists
+from ge_api.services.sync_reads import (
+    RunListSelection,
+    SyncAuthorizationRequest,
+    authorize,
+    readable_run_lists,
+)
 from ge_api.testing import worker_sessions
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
@@ -428,3 +434,51 @@ async def test_a_runs_selection_names_no_withheld_run_the_caller_cannot_reach(
             session, principal, [RunListSelection()]
         )
         assert {r.id for r in resources if r.kind == "run_withheld"} == expected
+
+
+async def _answer_ids(session, principal) -> set[str]:
+    """Every id the `/sync/authorize` answer for a runs ask carries for *principal*, in
+    `allowed`, whatever its kind."""
+    if await session.get(User, principal.user_id) is None:
+        session.add(User(user_id=principal.user_id, role=principal.role))
+        await session.flush()
+    answer = await authorize(
+        session,
+        principal.user_id,
+        SyncAuthorizationRequest(run_lists=[RunListSelection()]),
+    )
+    assert answer is not None
+    return {resource["id"] for resource in answer["allowed"]}
+
+
+async def test_the_answer_never_names_a_run_to_a_stranger_who_holds_no_key_of_it(
+    session, users
+) -> None:
+    """A run with no task holds no key a stranger has and no share lends it, though its
+    row shows a reward since made owner-only: the stranger's whole answer omits its
+    id in every kind, and its submitter's names it."""
+    job, trial, _task = await _public_run(session)
+    job.task_id = None
+    await session.flush()
+    await _answer_asks(session)
+    trial.owner_only = True
+    await session.flush()
+    assert job.job_id in await _asked(session)
+    assert not await _live(session, NON_OWNER, job.job_id)
+
+    assert str(job.job_id) not in await _answer_ids(session, NON_OWNER)
+    assert str(job.job_id) in await _answer_ids(session, SUBMITTER)
+
+
+async def test_the_answer_names_a_withheld_run_only_to_a_reader_who_read_it_before(
+    session, users
+) -> None:
+    """The one stranger told a run is withheld holds a key of its stored row, so the
+    live rule let it read the run at the last pass: the id is one it already had."""
+    job, _trial, task = await _public_run(session)
+    assert await _live(session, NON_OWNER, job.job_id)
+    task.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+
+    assert str(job.job_id) in await _answer_ids(session, NON_OWNER)
+    assert not await _live(session, NON_OWNER, job.job_id)
