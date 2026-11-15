@@ -142,7 +142,7 @@ class Gmail:
         return {
             "emailAddress": self._address,
             "messagesTotal": total,
-            "threadsTotal": total,
+            "threadsTotal": len({message["threadId"] for message in self._messages.values()}),
             "historyId": str(self._history_id),
         }
 

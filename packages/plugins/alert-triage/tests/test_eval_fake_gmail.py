@@ -162,6 +162,16 @@ def test_a_labels_mail_is_listed_newest_first_and_from_a_time_when_asked(wired):
     assert (everything, recent, nothing) == (["new", "old"], ["new"], [])
 
 
+def test_the_profile_counts_two_mails_of_one_thread_as_one_thread(wired):
+    """`deliver` keeps a mail's own `threadId`, so a reply is a second message and not a second thread."""
+    wired.fake.deliver(mail("m1"), [SOURCE])
+    wired.fake.deliver({**mail("m2"), "threadId": "m1"}, [SOURCE])
+    path, bearer = f"{client._ME}/profile", {"authorization": f"Bearer {TOKEN}"}
+    profile = wired.fake.answer(Call("GET", "gmail.googleapis.com", path, bearer, b"")).body
+
+    assert (profile["messagesTotal"], profile["threadsTotal"]) == (2, 1)
+
+
 def test_a_watch_is_kept_and_starts_at_the_mailboxes_current_history_id(wired):
     """The renewal's call: the fake keeps the topic and labels, the only place a verifier can read them."""
     wired.fake.deliver(mail("m1"), [SOURCE])
