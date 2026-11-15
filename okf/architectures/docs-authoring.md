@@ -61,7 +61,9 @@ and SE analyze headings are bound. Custom benchmarks' Tabs heading is bound to t
 slice). `test_docs_seed.py` checks the Round row, that the roles table has one row for each `Role`, the readers table's
 first and last rows, that the Run on row names every lane in `EXECUTION_LANES`, and the report location.
 `validate-and-push` states what stops `se push` (a structure failure or a flagged credential stops
-it; a missing `[ge]` profile or canary only prints a note) and how `--allow` globs clear a checked file.
+it; a missing `[ge]` profile or canary only prints a note), how `--allow` globs clear a checked file,
+and that `--repo` says after the upload whether that GitHub repository is connected (`repo-sources.md`);
+the `cli` guide's options table lists `--repo` beside `--trust` and `--allow`.
 The API keys guide's Call models section (`settings-api-keys-call-models`) gives the gateway
 address, header, model and level, one `curl` per protocol and each refusal. Its examples name
 `https://gateway.standardenvs.com`, and one note before the first example says an installation with
