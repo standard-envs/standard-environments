@@ -166,6 +166,9 @@ GRANT_INPUTS: tuple[GrantInput, ...] = (
         ("dataset_id", "task_id", "task_digest"),
         "ARRAY['dataset:' || r.dataset_id, 'task:' || r.task_id]",
     ),
+    # Review finding (any analyses column queues a regrant) stands: the rule loads the
+    # whole row and Python reads its attributes, so no test could hold a column list,
+    # and a missed column is a stale allow; each write regrants only its analysis.
     GrantInput("analyses", "analyses", None, "ARRAY['analysis:' || r.analysis_id]"),
     GrantInput(
         "analysis_jobs", "analysis_jobs", None, "ARRAY['analysis:' || r.analysis_id]"

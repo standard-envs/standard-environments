@@ -13,6 +13,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import array as pg_array
 from sqlalchemy.dialects.postgresql import array_agg
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_session, async_sessionmaker
 from sqlalchemy.orm import Session, aliased
 from sqlalchemy.util import await_only
@@ -155,9 +156,34 @@ def _benchmark_groups(ids: list[UUID]) -> sa.Select[tuple[UUID]]:
     return sa.select(RunGroup.group_id).where(_in(RunGroup.custom_benchmark_id, ids))
 
 
+def _descendants(reach: sa.Select[Any] | sa.CompoundSelect[Any]) -> sa.Select[Any]:
+    """*reach*'s jobs and each job that retried, graded or came from one: `_job_holders`
+    walks that lineage up, so a holder change there moves each of them."""
+    child, source = aliased(JobSubmission), aliased(Trial)
+    tree = sa.select(reach.subquery().c[0].label("job_id")).cte(recursive=True)
+    tree = tree.union(
+        sa.select(child.job_id)
+        .outerjoin(source, source.trial_id == child.retry_of_trial_id)
+        .join(
+            tree,
+            sa.or_(
+                child.retry_of_job_id == tree.c.job_id,
+                child.source_agent_job_id == tree.c.job_id,
+                source.job_id == tree.c.job_id,
+            ),
+        )
+    )
+    return sa.select(tree.c.job_id)
+
+
+def _descending(fanout: Fanout) -> Fanout:
+    """*fanout* with the lineage `_descendants` adds."""
+    return lambda ids: _descendants(fanout(ids))
+
+
 def _job_subjects() -> dict[str, Fanout]:
     """Every subject that moves a job's rule, as the job ids it reaches."""
-    return {
+    direct: dict[str, Fanout] = {
         "job": _ids(JobSubmission.job_id),
         "trial": _via(Trial.job_id, Trial.trial_id),
         "task": _jobs_of_tasks,
@@ -166,6 +192,7 @@ def _job_subjects() -> dict[str, Fanout]:
             sa.select(_benchmark_groups(ids).subquery().c[0])  # type: ignore[arg-type]
         ).union(_jobs_of_tasks(sa.select(_benchmark_tasks(ids).subquery().c[0]))),  # type: ignore[arg-type]
     }
+    return {p: _descending(f) for p, f in direct.items()}
 
 
 def _trial_subjects() -> dict[str, Fanout]:
@@ -184,8 +211,10 @@ def _trial_subjects() -> dict[str, Fanout]:
             sa.select(Trial.trial_id).where(_in(Trial.trial_id, ids)),
             sa.select(Trial.trial_id).where(
                 Trial.job_id.in_(
-                    sa.select(JobSubmission.job_id).where(
-                        _in(JobSubmission.retry_of_trial_id, ids)
+                    _descendants(
+                        sa.select(JobSubmission.job_id).where(
+                            _in(JobSubmission.retry_of_trial_id, ids)
+                        )
                     )
                 )
             ),
@@ -841,7 +870,7 @@ async def sync_grantees(session: AsyncSession, principals: list[Principal]) -> N
         )
     if want - have:
         await session.execute(
-            sa.insert(ZeroGrantee),
+            pg_insert(ZeroGrantee).on_conflict_do_nothing(),
             [{"grantee": g, "user_id": u} for g, u in sorted(want - have)],
         )
 
@@ -870,6 +899,9 @@ async def expected_grants(
 ) -> set[tuple[str, UUID, bool]]:
     """The (grantee, id, allow) rows *kind*'s rule implies: each class's probe row, a
     holder's allow where it reads beyond its class, and its deny where it reads less."""
+    # Review finding (a capability-bearing non-holder gets no row) stands: no read rule
+    # branches on an account capability (only review actions check `principal.has`),
+    # and one that did would show as missing in the account check, never as extra.
     probes = {
         cls: await kind.rule(session, probe, ids) for cls, probe in PROBES.items()
     }
@@ -942,8 +974,13 @@ async def regrant(session: AsyncSession, kind: GrantKind, ids: Iterable[UUID]) -
             )
         )
     if new:
+        # A commit settling the same id may have written the row since this one read.
+        upsert = pg_insert(ZeroReadGrant)
         await session.execute(
-            sa.insert(ZeroReadGrant),
+            upsert.on_conflict_do_update(
+                index_elements=["grantee", "kind", "resource_id"],
+                set_={"allow": upsert.excluded.allow},
+            ),
             [
                 {"grantee": g, "kind": kind.kind, "resource_id": r, "allow": a}
                 for g, r, a in new
@@ -976,15 +1013,16 @@ async def _held(
     return {UUID(str(r)) for r in await session.scalars(query.distinct())}
 
 
-async def _beyond_class(
-    session: AsyncSession, kind: GrantKind, principal: Principal
+async def _held_by(
+    session: AsyncSession, kind: GrantKind, users: set[str]
 ) -> set[UUID]:
-    """The ids where *principal* answers apart from its class's probe, which only
-    per-account rows can grant or deny."""
-    probe = PROBES[ADMINS if principal.is_admin else MEMBERS]
-    every = set(await session.scalars(kind.every))
-    own = await kind.rule(session, principal, every)
-    return own ^ await kind.rule(session, probe, every)
+    """The *kind* ids *users* hold: `expected_grants` writes an account's rows for its
+    holdings alone, so an account change moves no other id."""
+    if kind.holders is None:
+        return set()
+    held = sa.union(*kind.holders(kind.every)).subquery()
+    found = sa.select(held.c[0]).where(held.c[1] == sa.any_(text_array(users)))
+    return {UUID(str(r)) for r in await session.scalars(found)}
 
 
 #: Subject prefixes naming accounts rather than resource ids.
@@ -992,40 +1030,37 @@ ACCOUNT = frozenset({"user", "role", "all"})
 
 
 async def settle(session: AsyncSession, subjects: Iterable[str]) -> int:
-    """Bring every grant the dirty *subjects* reach up to date; an account change
-    syncs grantees, and a role change or `all:` regrants everything."""
+    """Bring every grant the dirty *subjects* reach up to date; an account or role
+    change syncs grantees and regrants its holdings, and `all:` regrants everything."""
     grouped: dict[str, set[str]] = defaultdict(set)
     for subject in subjects:
         prefix, _, value = subject.partition(":")
         grouped[prefix].add(value)
     named = {UUID(v) for p, vs in grouped.items() if p not in ACCOUNT for v in vs}
-    accounts: list[Principal] = []
+    users = grouped["user"] | grouped["role"]
     if grouped.keys() & ACCOUNT:
         await sync_grantees(session, await active_principals(session))
-        accounts = await active_principals(session, grouped["user"])
     changed = 0
     for kind in GRANT_KINDS:
-        if grouped.keys() & {"role", "all"}:
+        if "all" in grouped:
             ids = set(await session.scalars(kind.every))
             ids |= await _held(session, kind, None)
         else:
             ids = await _reached(session, kind, grouped)
             ids |= await _held(session, kind, named) if named else set()
-            if "user" in grouped:
-                # An account that joins, leaves or returns changes its own rows and
-                # the ids where it alone answers apart from its class.
+            if users:
+                # An account that joins, leaves, returns or changes role moves its own
+                # rows and those of the ids it holds.
                 ids |= {
                     UUID(str(r))
                     for r in await session.scalars(
                         sa.select(ZeroReadGrant.resource_id).where(
                             ZeroReadGrant.kind == kind.kind,
-                            ZeroReadGrant.grantee
-                            == sa.any_(text_array(grouped["user"])),
+                            ZeroReadGrant.grantee == sa.any_(text_array(users)),
                         )
                     )
                 }
-                for principal in accounts:
-                    ids |= await _beyond_class(session, kind, principal)
+                ids |= await _held_by(session, kind, users)
         if ids:
             changed += await regrant(session, kind, ids)
     return changed
@@ -1118,6 +1153,13 @@ async def check_drift(sessions: async_sessionmaker[AsyncSession]) -> int:
 
 async def settle_own(session: AsyncSession) -> int:
     """Settle the subjects this transaction's writes queued, removing them."""
+    # `before_commit` runs before the commit's own flush, so pending writes go first.
+    await session.flush()
+    if (
+        await session.scalar(sa.select(sa.func.pg_current_xact_id_if_assigned()))
+        is None
+    ):
+        return 0
     subjects = list(
         await session.scalars(
             sa.delete(ZeroGrantDirty)
@@ -1137,18 +1179,27 @@ def settle_on_commit(sync_session: Session) -> None:
     session = async_session(sync_session)
     if session is None or sync_session.in_nested_transaction():
         return
+    # Review finding (a settle error aborts the write) stands: grants commit with their
+    # write, so a revoke never lands while its stale allow stays readable until the
+    # reconcile; the upsert in `regrant` removes the key race the review named.
     await_only(settle_own(session))
 
 
-async def reconcile(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Settle the subjects commits outside an async session left queued (the first
-    pass after the migration drains `all:`, the backfill), then check for drift."""
+async def settle_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Settle every queued subject; a drain that starts while another runs waits on the
+    rows that one took, so it returns once all queued before it has committed."""
     async with sessions() as session, session.begin():
         left = list(
             await session.scalars(
                 sa.delete(ZeroGrantDirty).returning(ZeroGrantDirty.subject)
             )
         )
-        changed = await settle(session, left) if left else 0
+        return await settle(session, left) if left else 0
+
+
+async def reconcile(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Settle the subjects commits outside an async session left queued (the first
+    pass after the migration drains `all:`, the backfill), then check for drift."""
+    changed = await settle_queued(sessions)
     await check_drift(sessions)
     return changed

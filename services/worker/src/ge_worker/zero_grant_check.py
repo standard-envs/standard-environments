@@ -14,7 +14,12 @@ from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 
 from ge_api.db.tables import ZeroGrantCheck
-from ge_api.services.zero_grants import GRANT_KINDS, AccountCheck, account_drift
+from ge_api.services.zero_grants import (
+    GRANT_KINDS,
+    AccountCheck,
+    account_drift,
+    settle_queued,
+)
 from ge_worker.activity_heartbeat import heartbeating
 from ge_worker.workflows.zero_grant_check import ZeroGrantCheckInput
 
@@ -32,8 +37,9 @@ class ZeroGrantCheckActivities:
 
     @activity.defn(name="zero_grant_account_check")
     async def check(self) -> int:
-        """Check every active account, resuming after the last one a previous attempt
-        reported; record the result and return its mismatches."""
+        """Settle what is queued (the migration's `all:` included), then check every
+        active account after the last one a previous attempt reported; record it."""
+        await settle_queued(self.sessions)
         details = activity.info().heartbeat_details
         progress = AccountCheck(**details[0]) if details else AccountCheck()
         async with heartbeating(lambda: dataclasses.asdict(progress)):

@@ -3,6 +3,7 @@ committed write, and every table a read rule reads queues the grants it decides.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -11,6 +12,8 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 from sqlalchemy.sql import visitors
 from test_analyze_board_public import _dataset, _round
 from test_analyze_board_public import _group as _pool_group
@@ -26,6 +29,7 @@ from test_custom_benchmark_rounds_api import (
 from test_improvement_issues import _analysis, _issue
 from test_stored_leaderboard_page import _saved
 
+from ge_api.db import session as db_session
 from ge_api.db.tables import (
     Analysis,
     AnalysisSource,
@@ -438,6 +442,30 @@ async def _regrade(session, w) -> None:  # noqa: ANN001
     await session.flush()
 
 
+async def _tasks_private(session, w) -> None:  # noqa: ANN001
+    """The benchmark's tasks are private, so only its people read their runs."""
+    await session.execute(
+        sa.update(Task)
+        .where(Task.task_id.in_([t.task_id for t in w.tasks]))
+        .values(visibility=TaskVisibility.PRIVATE)
+    )
+
+
+async def _owner_regrade(session, w) -> None:  # noqa: ANN001
+    """The owner drops a run's task from the benchmark, then adds a judge's grading of
+    the run; a sharer reads the grading only through the graded run's group."""
+    await session.execute(
+        sa.delete(CustomBenchmarkTask).where(
+            CustomBenchmarkTask.benchmark_id == w.bench.benchmark_id,
+            CustomBenchmarkTask.task_id == w.tasks[0].task_id,
+        )
+    )
+    job, _ = await _trial(session, w.group, w.tasks[0], member=False)
+    job.grading_purpose = ADDITIONAL_GRADING
+    job.retry_of_trial_id = w.trial.trial_id
+    await session.flush()
+
+
 #: Every branch the rules take on data (Python-side or by an owner's account), set up
 #: together so the input-coverage test reads the statements each branch runs.
 BRANCHES: tuple[Step, ...] = (
@@ -461,6 +489,8 @@ MUTATIONS: dict[str, tuple[Step, ...]] = {
     "stored page dropped": (_share_saved, _page_dropped),
     "share": (_share,),
     "revoke": (_share, _unshare),
+    "revoke after a re-grade": (_tasks_private, _share, _owner_regrade, _unshare),
+    "share after a re-grade": (_tasks_private, _owner_regrade, _share),
     "revoke in the commit of a write": (_share, _unshare_with_a_run),
     "task goes public": (_task_public,),
     "benchmark goes public": (_bench_public,),
@@ -487,6 +517,91 @@ async def test_grants_equal_the_rule_after_every_commit(client, session, name) -
         await step(session, w)
         await session.commit()
         assert await _gaps(session) == [], step.__name__
+
+
+async def test_two_commits_writing_the_same_missing_grant_both_commit(
+    client, session
+) -> None:  # noqa: ANN001
+    """A writer that read no row before another commit wrote it still commits: the
+    later insert takes the row the first one wrote."""
+    w = await _world(client, session)
+    [kind] = [k for k in GRANT_KINDS if k.kind == "job"]
+    ids = {w.job.job_id}
+    await session.execute(
+        sa.delete(ZeroReadGrant).where(
+            ZeroReadGrant.kind == "job", ZeroReadGrant.resource_id == str(w.job.job_id)
+        )
+    )
+    await session.commit()
+    reached, go = asyncio.Event(), asyncio.Event()
+    async with AsyncSession(session.bind) as first, AsyncSession(session.bind) as late:
+        execute = late.execute
+
+        async def held(statement, *args, **kwargs):  # noqa: ANN001, ANN202
+            """Hold the late writer's insert until the first writer has committed."""
+            if isinstance(statement, sa.Insert):
+                reached.set()
+                await go.wait()
+            return await execute(statement, *args, **kwargs)
+
+        late.execute = held  # type: ignore[method-assign]
+        pending = asyncio.create_task(zero_grants.regrant(late, kind, ids))
+        await reached.wait()
+        await zero_grants.regrant(first, kind, ids)
+        await first.commit()
+        go.set()
+        await pending
+        await late.commit()
+    assert await _gaps(session) == []
+
+
+async def test_a_write_left_unflushed_commits_its_grants(client, session) -> None:  # noqa: ANN001
+    """The grant listener flushes the commit's pending writes itself, so it does not
+    rely on another `before_commit` listener having flushed them first."""
+    w = await _world(client, session)
+    await session.commit()
+    sa.event.remove(Session, "before_commit", db_session._project_scores)
+    try:
+        await _share(session, w)
+        await session.commit()
+        assert await _gaps(session) == []
+    finally:
+        sa.event.listen(
+            Session, "before_commit", db_session._project_scores, insert=True
+        )
+
+
+@pytest.mark.parametrize("prefix", ["user", "role"])
+async def test_an_account_change_runs_rules_over_its_holdings_alone(
+    client, session, monkeypatch, prefix
+) -> None:  # noqa: ANN001
+    """An account or role change regrants the account's holdings alone, so no rule
+    run reads more ids than it holds, where it once read every id of each kind."""
+    await _world(client, session)
+    await session.commit()
+    held, every = {}, {}
+    for kind in zero_grants.GRANT_KINDS:
+        every[kind.kind] = set(await session.scalars(kind.every))
+        holders = await zero_grants.holdings(session, kind, every[kind.kind])
+        held[kind.kind] = next((h for p, h in holders if p.user_id == STRANGER), set())
+    assert any(len(every[k]) > len(held[k]) for k in held)
+    calls: list[tuple[str, int]] = []
+
+    def counted(kind):  # noqa: ANN001, ANN202
+        """*kind* noting each rule run."""
+
+        async def rule(s, principal, ids):  # noqa: ANN001, ANN202
+            """Note the run, then answer."""
+            calls.append((kind.kind, len(ids)))
+            return await kind.rule(s, principal, ids)
+
+        return dataclasses.replace(kind, rule=rule)
+
+    monkeypatch.setattr(
+        zero_grants, "GRANT_KINDS", tuple(counted(k) for k in zero_grants.GRANT_KINDS)
+    )
+    await zero_grants.settle(session, [f"{prefix}:{STRANGER}"])
+    assert [(k, n) for k, n in calls if n > len(held[k])] == []
 
 
 async def test_a_deactivated_account_reads_as_no_grantee(client, session) -> None:  # noqa: ANN001

@@ -65,6 +65,7 @@ from ge_api.services import (
     analyze_stats,
     owned_run_deletion,
     task_deletion,
+    zero_grants,
 )
 from ge_api.services.analyze_rebuild import rebuild_all_marked
 from ge_api.services.custom_benchmarks import (
@@ -2681,6 +2682,8 @@ async def test_a_refresh_named_for_one_benchmark_loads_that_benchmark_alone(
     await session.flush()
     # The commits of the rebuild project any queued family, which loads every holder.
     await drain_score_queue(session, rebuild=False)
+    # The setup's own commit would settle its grant subjects; the rebuild's must not.
+    await zero_grants.settle_own(session)
     session.expunge_all()
     sa.event.listen(CustomBenchmark, "load", on_load)
     try:

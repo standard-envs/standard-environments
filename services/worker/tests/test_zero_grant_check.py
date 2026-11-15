@@ -11,9 +11,12 @@ import sqlalchemy as sa
 from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.testing import ActivityEnvironment
 
-from ge_api.db.tables import ZeroGrantCheck
+from ge_api.db.tables import Task, ZeroGrantCheck
+from ge_api.db.tables.zero_grants import ZeroGrantDirty, ZeroReadGrant
 from ge_api.services.zero_grants import GRANT_KINDS, active_principals, reconcile
 from ge_api.testing import worker_sessions
+from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_worker.zero_grant_check import ZeroGrantCheckActivities, ensure_zero_grant_check
 
 pytestmark = pytest.mark.usefixtures("users")
@@ -80,3 +83,36 @@ async def test_a_deployment_starts_the_check_until_one_finishes(session) -> None
     await session.flush()
     await ensure_zero_grant_check(client, "control", **start)  # type: ignore[arg-type]
     assert len(client.starts) == 1
+
+
+async def test_the_check_settles_the_migrations_queue_before_comparing(
+    session, users
+) -> None:  # noqa: ANN001
+    """A check started before the reconcile's first pass compares the grants the
+    queued `all:` fills, not the empty table the migration left."""
+    sessions = worker_sessions(session)
+    session.add(
+        Task(
+            org="zero-grants",
+            name="queued",
+            version=1,
+            digest="sha256:" + "a" * 64,
+            archive_digest="sha256:" + "b" * 64,
+            contributor_id=next(iter(users.values())),
+            title="Queued",
+            domain="testing",
+            state=ReviewState.ACCEPTED,
+            provenance=TaskProvenance.BENCHMARK_REFERENCE,
+            visibility=TaskVisibility.BENCHMARK,
+        )
+    )
+    await session.flush()
+    # As the migration leaves it: no grants, and only `all:` queued.
+    await session.execute(sa.delete(ZeroReadGrant))
+    await session.execute(sa.delete(ZeroGrantDirty))
+    session.add(ZeroGrantDirty(subject="all:", xid="0"))
+    await session.flush()
+    mismatches = await ActivityEnvironment().run(
+        ZeroGrantCheckActivities(sessions, "test-deployment").check
+    )
+    assert mismatches == 0
