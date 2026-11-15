@@ -426,6 +426,14 @@ Rules that keep it honest:
   only when every counter is present and zero, or when the gateway's own
   count of *answered* requests for the job is zero. A request the provider
   refused (`failed_requests`) reached no model and is not evidence.
+- **A recorded cost is a model call.** A provider bills only a call it answered, so
+  `classify_agent_phase` names no agent failure when an agent record holds a positive,
+  finite `cost_usd`, as its total or under one model in `model_usage`, whatever its
+  token counters or a trajectory with no model step say. Claude Code meters a reply it refused
+  under the model `<synthetic>` with every counter zero (trial f8adda3f, 2026-11-14,
+  $0.039); that refusal keeps its grade like any other, live and in
+  `attempt-outcome-backfill`, on every lane. A gateway count of zero answered
+  requests still outranks the cost, and zero counters with no cost still fail.
 - **A step that started no agent is not a missing agent.** Harbor sets
   `agent_skipped` on a step whose `setup.sh` exits 78, and
   `ge_core.harbor.step_agents` states that rule once. `classify_agent_phase`
@@ -728,6 +736,12 @@ from the judge selectors in its grader env; an empty selector there means unset,
 a direct judge whose provider has one sign-in kind (agy) is read as signed in with it,
 except on a GCP agent run before 2026-09-22 (`predates_gcp_role_isolation`), where
 a missing judge binding stays unproven and the run unresolved.
+A grader env's `REWARDKIT_MODEL` equal to an API judge's selector, on a job that named
+no judge model, is the runner's fill (`api_judge_model_fill`; see the verifier handoff
+in run-submission) and leaves the record and round as they were before the fill; a job
+with no judge rows reads its judge from the grader env with that fill left out. Any
+other judge selector the job never named leaves the trial unrecorded as
+`agent_option_not_accepted`, on the local Docker lane and the GCP Batch lane alike.
 Distinct agent and judge credentials remain comparable because the runner delivers
 them through separate role channels, so the judge credential never reaches the
 contributed agent container. Historical GCP runs submitted before 2026-09-22 remain
