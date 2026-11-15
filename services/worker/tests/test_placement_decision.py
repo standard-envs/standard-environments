@@ -1600,8 +1600,8 @@ def _ssd(gb: float) -> FakeCapacity:
 
 
 async def test_a_groups_seed_fits_the_disk_its_launch_derives(session, users) -> None:
-    """PR 1890 review: the seed counted the 50 GB default while the launch derived
-    100 GB; 500 GB of SSD holds five of six such VMs, so the group is wave-paced."""
+    """The seed counts the 100 GB disk the launch derives, not the 50 GB default, so
+    500 GB of SSD holds five of six VMs and the group is wave-paced."""
     group_id, jobs = await _seed_group(session, count=6)
     await session.commit()
     runner = _DerivedDiskRunner(capacity=_ssd(500.0))
@@ -1617,8 +1617,8 @@ async def test_a_groups_seed_fits_the_disk_its_launch_derives(session, users) ->
 async def test_a_groups_re_pick_fits_the_deciding_jobs_handle_disk(
     session, users
 ) -> None:
-    """PR 1890 review: the observer's re-pick counted the 50 GB default, not the
-    125 GB the deciding job's handle names, so four fit in 500 GB and none in 100."""
+    """The observer's re-pick counts the 125 GB disk the deciding job's handle names,
+    so four VMs fit in 500 GB and none in 100."""
     _, [job] = await _seed_group(session, count=1)
     await session.commit()
     await session.refresh(job, ["sandbox_gpus", "sandbox_images"])

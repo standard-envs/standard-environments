@@ -418,8 +418,8 @@ def test_bridge_safe_compose_sizes_for_a_vm_lane(name):
 
 
 def test_a_limited_sidecar_adds_its_own_cpus_and_memory():
-    """PR 1890 review: a tuple comparison passed with the wrong memory; a 10-CPU, 16 GiB
-    sidecar beside a 2-CPU, 4 GiB main needs 12 CPUs and 20 GiB, each counted."""
+    """A 10-CPU, 16 GiB sidecar beside a 2-CPU, 4 GiB main needs 12 CPUs and 20 GiB,
+    each counted and checked on its own."""
     limited = DEALBENCH.replace(
         "    networks: [dealbench]\n",
         "    networks: [dealbench]\n    cpus: 10\n    mem_limit: 16g\n",
