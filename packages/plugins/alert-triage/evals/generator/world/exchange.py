@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -47,6 +48,28 @@ class Answer:
     status: int
     body: Any
     headers: Mapping[str, str] = field(default_factory=dict)
+
+
+def whole(text: str) -> int | None:
+    """A whole number written in ASCII digits, or None; a run of digits too long for `int()` is not one."""
+    try:
+        return int(text) if re.fullmatch(r"[0-9]+", text, re.ASCII) else None
+    except ValueError:
+        return None
+
+
+def path_number(text: str) -> int:
+    """A number taken from a path; one that `whole` cannot read is -1, which names nothing a fake holds."""
+    number = whole(text)
+    return -1 if number is None else number
+
+
+def google_refusal(status: int, name: str, message: str, reason: str = "") -> Answer:
+    """A refusal in the envelope Google's APIs use; `reason` adds the `errors` list Gmail's recorded ones carry."""
+    error: dict[str, Any] = {"code": status, "message": message, "status": name}
+    if reason:
+        error["errors"] = [{"message": message, "domain": "global", "reason": reason}]
+    return Answer(status, {"error": error})
 
 
 class Log:

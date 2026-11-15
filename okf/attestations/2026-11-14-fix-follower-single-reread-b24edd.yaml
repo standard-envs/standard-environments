@@ -1,0 +1,12 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix/follower-single-reread"
+  at: "2026-11-14T18:20:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md changed; searched both for useRestFollowsStoredRow, follower, re-read and listener: no mention of the REST follower or its cache listeners. Not re-read in full."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/fix/follower-single-reread"
+  at: "2026-11-14T18:20:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md changed; searched both for useRestFollowsStoredRow, follower, re-read and listener: no mention of the REST follower or its cache listeners. Not re-read in full."

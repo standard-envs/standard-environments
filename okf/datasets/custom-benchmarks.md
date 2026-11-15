@@ -848,7 +848,7 @@ Tokens (input includes cache, as Harbor reports it), cost
 and runtime are sums over the trials that reported them, shown with a covered count; a
 null stays a dash. Reward per dollar and the cache ratio use only trials reporting both
 terms. Retry rate is `(attempts - tasks) / tasks`; timeout rate counts scored timeouts
-(`_ge_timeout_zero`), never a non-zero exit's graded 0 (`_ge_agent_error_zero`, 2026-11-02); error rate counts a target's failed or ungraded trials against its
+(`_ge_timeout_zero`), the only agent error scored 0 (issue 1863); error rate counts a target's failed or ungraded trials against its
 graded ones. A failed trial that never resolved an evaluation config belongs to no
 target, so the page reports those per run group as unattributed failures, shown even
 when no round has graded yet and limited to the requested group under `group_id`; the page reads the rounds 500 at a time until it holds

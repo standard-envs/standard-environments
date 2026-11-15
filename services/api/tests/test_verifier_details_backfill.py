@@ -233,7 +233,7 @@ async def test_a_rescored_agent_exit_gets_back_the_criteria_ingest_deleted(
         ATTEMPT_FAILURE_KEY: {
             "code": "agent_environment_error",
             "phase": "agent",
-            "message": "NonZeroAgentExitCodeError: Agent command failed (exit 1)",
+            "message": "AgentSafetyRefusalError: Agent command failed (exit 1)",
         },
     }
     await session.execute(

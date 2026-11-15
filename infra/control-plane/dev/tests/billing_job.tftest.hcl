@@ -46,6 +46,38 @@ run "the_job_runs_one_pass_and_keeps_its_released_image" {
   }
 }
 
+run "a_failed_or_timed_out_pass_reaches_the_operator" {
+  command = plan
+
+  # Review note: as every "reaches the operator" run in main_vm.tftest.hcl; the tfvars value has its own run.
+  variables {
+    alert_email = "ops@example.com"
+  }
+
+  # The mock leaves a channel id unknown at plan, so give it one to compare against.
+  override_resource {
+    target          = google_monitoring_notification_channel.alerts
+    override_during = plan
+    values = {
+      id = "projects/test/notificationChannels/ops"
+    }
+  }
+
+  assert {
+    condition = (
+      google_monitoring_alert_policy.billing_failures["ge-dev-main"].notification_channels == tolist([google_monitoring_notification_channel.alerts["primary"].id])
+      && google_monitoring_notification_channel.alerts["primary"].labels.email_address == "ops@example.com"
+      && google_monitoring_alert_policy.billing_failures["ge-dev-main"].conditions[0].condition_threshold[0].filter == "resource.type = \"cloud_run_job\" AND resource.labels.job_name = \"ge-billing\" AND metric.type = \"run.googleapis.com/job/completed_execution_count\" AND metric.label.result = \"failed\""
+      && google_monitoring_alert_policy.billing_failures["ge-dev-main"].conditions[0].condition_threshold[0].comparison == "COMPARISON_GT"
+      && google_monitoring_alert_policy.billing_failures["ge-dev-main"].conditions[0].condition_threshold[0].threshold_value == 0
+      && google_monitoring_alert_policy.billing_failures["ge-dev-main"].conditions[0].condition_threshold[0].duration == "0s"
+      && google_monitoring_alert_policy.billing_failures["ge-dev-main"].conditions[0].condition_threshold[0].aggregations[0].alignment_period == "300s"
+      && google_monitoring_alert_policy.billing_failures["ge-dev-main"].conditions[0].condition_threshold[0].aggregations[0].per_series_aligner == "ALIGN_SUM"
+    )
+    error_message = "Cloud Run counts a timed-out execution as failed, so one failed execution of either kind emails the operator."
+  }
+}
+
 run "the_schedule_follows_the_worker_sweep" {
   command = plan
 

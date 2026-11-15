@@ -231,6 +231,43 @@ resource "google_monitoring_alert_policy" "cost_line_jump" {
   depends_on = [google_project_service.required]
 }
 
+# On 2026-11-14 three passes failed (two timed out, one exited 1) and nothing paged. Cloud Run
+# records a timed-out execution as result "failed", though its task exits 0.
+resource "google_monitoring_alert_policy" "billing_failures" {
+  for_each              = local.main_vm
+  display_name          = "GE billing pass failed"
+  combiner              = "OR"
+  notification_channels = local.alert_channels
+  conditions {
+    display_name = "A ge-billing execution failed or timed out"
+    # Review note: the metric counts ended executions, so a timeout pages at six hours;
+    # cloud_sql_cpu and cloud_sql_lock_waits are the early pages for a stuck statement.
+    condition_threshold {
+      filter = join(" AND ", [
+        "resource.type = \"cloud_run_job\"",
+        "resource.labels.job_name = \"${google_cloud_run_v2_job.billing[each.key].name}\"",
+        "metric.type = \"run.googleapis.com/job/completed_execution_count\"",
+        "metric.label.result = \"failed\"",
+      ])
+      comparison      = "COMPARISON_GT"
+      threshold_value = 0
+      duration        = "0s"
+      aggregations {
+        alignment_period   = "300s"
+        per_series_aligner = "ALIGN_SUM"
+      }
+    }
+  }
+  alert_strategy {
+    auto_close = "1800s"
+  }
+  documentation {
+    content   = "A `ge-billing` execution ended failed: its container exited non-zero or it reached the six-hour timeout, and its execution's message in Cloud Run says which. Nothing is lost, since the next pass starts from the import's watermark, but a timeout means the pass waited six hours, on a Postgres statement, the import's advisory lock or the BigQuery export query; the runbook says how to tell which. ${local.runbook}"
+    mime_type = "text/markdown"
+  }
+  depends_on = [google_project_service.required]
+}
+
 resource "google_monitoring_uptime_check_config" "public" {
   for_each     = var.main_vm_enabled ? local.uptime_paths : {}
   display_name = "GE ${each.value.name}: https://${var.public_web_host}${each.value.path}"

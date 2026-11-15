@@ -1,0 +1,133 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1863-refusal-follows-harbor"
+  at: "2026-11-14T23:25:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the outcome table rows (failed attempt agent and step, graded and ungraded agent error), the grader-stage job failure paragraph, the graded and ungraded agent error paragraphs and the attempt-outcome-backfill paragraph against error_policy.py, attempt_outcome.py, retry_policy.py, results.py, attempt_outcome_backfill.py and the pinned harbor/models/trial/error_policy.py on this branch; the rest of the note was not re-read."
+  details: "Issue 1863: graded agent errors are Harbor's reward_valid error policy rows (budget or refusal), a non-zero exit never counts, only a timeout scores 0 (_ge_agent_error_zero removed), retry flags follow Harbor's rows, and the backfill rescores stored refusals and no longer selects stored non-zero exits."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/1863-refusal-follows-harbor"
+  at: "2026-11-14T23:25:33Z"
+  kind: reread
+  status: pass
+  method: "Re-read the graded agent error paragraph against attempt_outcome.py and the worker's _promote_graded_agent_errors; the rest of the note was not re-read."
+  details: "Issue 1863: the counted agent errors are Harbor's error policy rows whose reward counts; only a timeout with no reward scores 0."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1863-refusal-follows-harbor"
+  at: "2026-11-14T23:25:34Z"
+  kind: reread
+  status: pass
+  method: "Re-read the timeout rate sentence against dataset_leaderboard.py's TIMEOUT_ZERO_KEY reads; the rest of the note was not re-read."
+  details: "Issue 1863: the timeout rate sentence no longer names the removed _ge_agent_error_zero mark."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/1863-refusal-follows-harbor"
+  at: "2026-11-14T23:25:36Z"
+  kind: reread
+  status: pass
+  method: "Re-read the CLI import graded agent error paragraph against cli_run_import.py (_status, _typed_calls_rescue_usage) and cli_run_artifacts.py (_validate_completed_grade, _scored_error); the rest of the note was not re-read."
+  details: "Issue 1863: imports count an agent error only where Harbor counts its reward, mark a non-zero exit failed, and read only a timeout without a reward as a graded 0."
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/1863-refusal-follows-harbor"
+  at: "2026-11-14T23:25:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Moving this repo's pin section and its test table against HARBOR_READERS in scripts/run_touched_tests.py and packages/ge-core/tests/test_error_policy.py; the rest of the runbook was not re-read."
+  details: "Issue 1863: the pin-move set gains test_error_policy.py (nine tests) with its measured time and table row."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/1863-refusal-follows-harbor"
+  at: "2026-11-14T23:25:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the uv.lock HARBOR_READERS sentence against scripts/run_touched_tests.py and cli/tests/test_prepush_scope.py; the rest of the runbook was not re-read."
+  details: "Issue 1863: a uv.lock change selects nine Harbor readers, test_error_policy.py among them."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/1863-refusal-follows-harbor"
+  at: "2026-11-14T23:25:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through a dependency only. Searched each for NonZeroAgentExit, non-zero exit, _ge_agent_error_zero, GRADED_AGENT, graded agent error, AgentSafetyRefusal, refusal, RETRYABLE_GRADING, NONRETRYABLE, VerifierTimeoutError, read-a-trial, _ge_timeout_zero, timeout rate, agent_environment_error and retryable outside frontmatter: no hits. The bodies were not otherwise read."
+  details: "Issue 1863 changes no text these notes carry."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/1863-refusal-follows-harbor"
+  at: "2026-11-14T23:25:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through a dependency only. Searched each for NonZeroAgentExit, non-zero exit, _ge_agent_error_zero, GRADED_AGENT, graded agent error, AgentSafetyRefusal, refusal, RETRYABLE_GRADING, NONRETRYABLE, VerifierTimeoutError, read-a-trial, _ge_timeout_zero, timeout rate, agent_environment_error and retryable outside frontmatter: no hits. The bodies were not otherwise read."
+  details: "Issue 1863 changes no text these notes carry."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/1863-refusal-follows-harbor"
+  at: "2026-11-14T23:25:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through a dependency only. Searched each for NonZeroAgentExit, non-zero exit, _ge_agent_error_zero, GRADED_AGENT, graded agent error, AgentSafetyRefusal, refusal, RETRYABLE_GRADING, NONRETRYABLE, VerifierTimeoutError, read-a-trial, _ge_timeout_zero, timeout rate, agent_environment_error and retryable outside frontmatter: no hits. The bodies were not otherwise read."
+  details: "Issue 1863 changes no text these notes carry."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/1863-refusal-follows-harbor"
+  at: "2026-11-14T23:25:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through a dependency only. Searched each for NonZeroAgentExit, non-zero exit, _ge_agent_error_zero, GRADED_AGENT, graded agent error, AgentSafetyRefusal, refusal, RETRYABLE_GRADING, NONRETRYABLE, VerifierTimeoutError, read-a-trial, _ge_timeout_zero, timeout rate, agent_environment_error and retryable outside frontmatter: no hits. The bodies were not otherwise read."
+  details: "Issue 1863 changes no text these notes carry."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1863-refusal-follows-harbor"
+  at: "2026-11-14T23:25:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through a dependency only. Searched each for NonZeroAgentExit, non-zero exit, _ge_agent_error_zero, GRADED_AGENT, graded agent error, AgentSafetyRefusal, refusal, RETRYABLE_GRADING, NONRETRYABLE, VerifierTimeoutError, read-a-trial, _ge_timeout_zero, timeout rate, agent_environment_error and retryable outside frontmatter: no hits. The bodies were not otherwise read."
+  details: "Issue 1863 changes no text these notes carry."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/1863-refusal-follows-harbor"
+  at: "2026-11-14T23:25:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through a dependency only. Searched each for NonZeroAgentExit, non-zero exit, _ge_agent_error_zero, GRADED_AGENT, graded agent error, AgentSafetyRefusal, refusal, RETRYABLE_GRADING, NONRETRYABLE, VerifierTimeoutError, read-a-trial, _ge_timeout_zero, timeout rate, agent_environment_error and retryable outside frontmatter: no hits. The bodies were not otherwise read."
+  details: "Issue 1863 changes no text these notes carry."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "claude/1863-refusal-follows-harbor"
+  at: "2026-11-14T23:25:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through a dependency only. Searched each for NonZeroAgentExit, non-zero exit, _ge_agent_error_zero, GRADED_AGENT, graded agent error, AgentSafetyRefusal, refusal, RETRYABLE_GRADING, NONRETRYABLE, VerifierTimeoutError, read-a-trial, _ge_timeout_zero, timeout rate, agent_environment_error and retryable outside frontmatter: no hits. The bodies were not otherwise read."
+  details: "Issue 1863 changes no text these notes carry."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1863-refusal-follows-harbor"
+  at: "2026-11-14T23:46:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the multi-step sentence in the graded agent error paragraph against _step_failure, ungraded_agent_error and classify_agent_record after the headless review; the rest of the note was not re-read again."
+  details: "Review fix: a refused or timed-out step does not fail a graded multi-step attempt; without a reward a refused step fails (not retried, per Harbor's row) and a timed-out one scores 0."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1863-refusal-follows-harbor"
+  at: "2026-11-15T01:08:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the failed attempt (step) table row and the graded agent error paragraph's multi-step sentence against _step_failure, classify_step_failures, _holds_primary_reward and ungraded_agent_error after PR 1895 review; the rest of the note was not re-read again."
+  details: "PR 1895 review fix: a counted step error is spared only beside the trial's primary reward; without it only a timed-out step is spared (the 0 rule), so a rewardless refused or limit-exhausted step fails."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/1863-refusal-follows-harbor"
+  at: "2026-11-15T01:08:46Z"
+  kind: reread
+  status: pass
+  method: "Re-read the import status and grade admission paragraph (graded agent errors, multi-step, grader refusal sentences) against cli_run_import._status and classify_step_failures after PR 1895 review; the rest of the note was not re-read again."
+  details: "PR 1895 review fix: the multi-step sentence now says a counted step error is spared only beside the trial's reward, and import status reads a split run's agent record error, failed (cancelled for a cancellation) as live ingest fails it."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1863-refusal-follows-harbor"
+  at: "2026-11-15T01:54:33Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'failed attempt (step)' row of run-outcome-classification.md and the multi-step import paragraph of dataset-loading-pipeline.md against classify_step_failures, _successful_grade and graded_agent_error in attempt_outcome.py and the classify_step_failures callers in results.py, cli_run_import.py and cli_run_artifacts.py; the rest of each note was not re-read."
+  details: "PR 1895 review round 2: a counted step error is spared only beside the grade graded_agent_error accepts (primary reward, finite dimensions, aggregate-only reward errors); live ingest, import status, grade admission and analysis selection pass their reward errors."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/1863-refusal-follows-harbor"
+  at: "2026-11-15T01:54:33Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'failed attempt (step)' row of run-outcome-classification.md and the multi-step import paragraph of dataset-loading-pipeline.md against classify_step_failures, _successful_grade and graded_agent_error in attempt_outcome.py and the classify_step_failures callers in results.py, cli_run_import.py and cli_run_artifacts.py; the rest of each note was not re-read."
+  details: "PR 1895 review round 2: a counted step error is spared only beside the grade graded_agent_error accepts (primary reward, finite dimensions, aggregate-only reward errors); live ingest, import status, grade admission and analysis selection pass their reward errors."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1863-refusal-follows-harbor"
+  at: "2026-11-15T02:01:18Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'failed attempt (agent)' row against results.py live ingest (classify_agent_record(None), classify_agent_phase declining a trial-level exception), trial_policy.py outcome_class, void_trial and regradable_trial, run_group_retries.py _operator_regrade_candidates and the replacement's operator rerun, and the worker test keeping a one-machine exit's job failed; other rows were not re-read for this stamp."
+  details: "PR 1895 review round 2: a one-machine NonZeroAgentExitCodeError beside a reward reads void, its job fails as grader_exception, and the group offers Regrade beside Retry failed; one-machine parity with split Batch is issue 1908."
