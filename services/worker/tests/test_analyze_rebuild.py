@@ -424,6 +424,34 @@ async def test_a_history_recorded_before_the_history_check_replays() -> None:
     await Replayer(workflows=[AnalyzeBoardRebuildWorkflow]).replay_workflow(history)
 
 
+async def test_a_pre_patch_run_keeps_its_100_pass_bound_on_replay() -> None:
+    """A run begun before the history check passes 100 times, then continues as new.
+    Its recorded history replays under the current workflow, so a fallback to the
+    50-pass bound would diverge from it after pass 50 and fail replay."""
+    passes = Passes([True] * (PASSES_PER_EXECUTION + 1))
+    async with (
+        await WorkflowEnvironment.start_time_skipping() as env,
+        Worker(
+            env.client,
+            task_queue=QUEUE,
+            workflows=[PriorRebuildWorkflow],
+            activities=[passes.run],
+        ),
+    ):
+        handle = await _start(env.client, str(uuid4()))
+        first_run = handle.result_run_id
+        await handle.result(follow_runs=True)
+        history = await env.client.get_workflow_handle(
+            handle.id, run_id=first_run
+        ).fetch_history()
+    completed = [
+        e for e in history.events
+        if e.event_type == EventType.EVENT_TYPE_ACTIVITY_TASK_COMPLETED
+    ]  # fmt: skip
+    assert len(completed) == PASSES_PER_EXECUTION
+    await Replayer(workflows=[AnalyzeBoardRebuildWorkflow]).replay_workflow(history)
+
+
 async def test_a_pass_lost_with_its_worker_times_out_on_its_heartbeat() -> None:
     """A deploy kills a pass mid-run: its heartbeat timeout frees the owner's rebuild,
     where the start-to-close timeout would hold every later ask for 30 minutes."""

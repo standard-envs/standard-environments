@@ -64,12 +64,18 @@ class AnalyzeBoardRebuildWorkflow:
         """Rebuild the owner's marked boards until a pass and its gap saw no mark and no
         ask."""
         gapped = workflow.patched(GAPPED_PASSES)
-        counted = workflow.patched(HISTORY_CHECK)
-        passes = PASSES_WITH_HISTORY_CHECK if counted else PASSES_PER_EXECUTION
+        history_check_enabled = workflow.patched(HISTORY_CHECK)
+        passes = (
+            PASSES_WITH_HISTORY_CHECK if history_check_enabled else PASSES_PER_EXECUTION
+        )
         for index in range(passes):
             # Only a pass after the first runs with a mark or ask pending. A run that
             # rolls over here starts its next pass at once, which reads the marks.
-            if counted and index and workflow.info().is_continue_as_new_suggested():
+            if (
+                history_check_enabled
+                and index
+                and workflow.info().is_continue_as_new_suggested()
+            ):
                 workflow.continue_as_new(request)
             # Review finding (PR 1525, a starting run-finished ask is lost here) does
             # not hold: that ask's pass runs next, with no gap before it, and reads
