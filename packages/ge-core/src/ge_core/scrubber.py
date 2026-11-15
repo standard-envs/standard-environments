@@ -881,7 +881,8 @@ class Scrubber:
             return None
         try:
             canonical = _canonical_json(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, RecursionError):
+            # Nested past the stack is no credential: each was canonicalised when saved.
             return None
         for registered, marker in self._composites:
             if registered == canonical:

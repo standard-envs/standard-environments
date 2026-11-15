@@ -1074,6 +1074,32 @@ def test_a_streamed_trajectory_masks_a_saved_json_login_whole():
             assert "41fa0659" not in streamed and "[redacted:" in streamed
 
 
+def test_a_streamed_trajectory_nested_past_the_stack_still_streams():
+    """With a JSON login saved, a trajectory nested deeper than Python recurses streams
+    as it does with none saved, and a login at the bottom of it is still one marker."""
+    from ge_api.services import trial_artifacts
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    ((scope, entry),) = SAVED_LOGIN.items()
+    # A signed session token as issued runs past a kilobyte, so 600 levels fit its size.
+    login = {scope: {**entry, "key": entry["key"] + "c2lnbmF0dXJl" * 60}}
+    run, _ = scrubber_for_materials([json.dumps(login, indent=2)])
+
+    def streamed(text: str, scrubber) -> str:
+        """*text* through the streamed scrub, in 64-character chunks."""
+        chunks = [text[start : start + 64] for start in range(0, len(text), 64)]
+        tokens = trial_artifacts._JsonTokens(chunks)
+        return "".join(trial_artifacts._scrubbed_json_tokens(tokens, scrubber))
+
+    for depth in (600, 3000):
+        opened, closed = '{"steps":[{"observation":' + "[" * depth, "]" * depth + "}]}"
+        assert streamed(f"{opened}0{closed}", run) == streamed(
+            f"{opened}0{closed}", lambda text: text
+        )
+        masked = streamed(opened + json.dumps(login) + closed, run)
+        assert "someone@example.com" not in masked and "[redacted:" in masked
+
+
 def test_a_streamed_scrub_holds_no_more_than_a_saved_json_login():
     """With a JSON login saved, a large trajectory still streams in bounded memory: a
     container is held only while it is no larger than that login."""

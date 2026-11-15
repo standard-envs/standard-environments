@@ -210,6 +210,17 @@ def test_a_key_cut_short_where_its_opening_first_appears_needs_no_table(
     assert scrubber._split_start(text, len(text), form) == len("log line\n")
 
 
+def test_a_value_nested_past_the_stack_is_no_registered_credential() -> None:
+    """A parsed value too deep to canonicalise equals no saved JSON credential: it is
+    answered as no match, so the caller goes on to its contents."""
+    credential = json.dumps({"access_token": BLOB_TOKENS[2]})
+    nested: list = []
+    for _ in range(2000):
+        nested = [nested]
+
+    assert Scrubber([credential]).scrub_composite(nested) is None
+
+
 def test_plain_text_builds_no_encoded_form_it_cannot_hold(monkeypatch) -> None:
     """A megabyte with no backslash builds no megabyte-long encoding of a JSON key."""
     limits = []
