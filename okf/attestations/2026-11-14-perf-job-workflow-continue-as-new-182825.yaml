@@ -19,3 +19,10 @@
   status: pass
   method: "Searched the note for JobWorkflow, continue-as-new, wake, replay and history; read the parameter table rows s and e and the Refreshing the numbers list; the rest of the note was not read."
   details: "The s/e refresh method now sums every run of a job's continue-as-new chain; measured values unchanged and marked as pre-change."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/perf-job-workflow-continue-as-new"
+  at: "2026-11-15T02:01:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 2026-11-14 TMPRL1101 paragraph against services/worker/tests/test_job_workflow_continue_as_new.py after the tests moved there; other sections not re-read."
+  details: "The paragraph now names the module the continue-as-new tests live in."
