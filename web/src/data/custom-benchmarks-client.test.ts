@@ -522,6 +522,11 @@ it("raises the server's refusal of an update", async () => {
   );
 });
 
+it("refuses an update answer whose review state is not a task state", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => json(201, { ...taskWire(8), state: "published" })));
+  await expect(updateFork(taskId(7), 2, [])).rejects.toThrow();
+});
+
 it("lists a benchmark's members behind their origin", async () => {
   const fetchMock = vi.fn<(url: string) => Promise<Response>>(async () =>
     json(200, [

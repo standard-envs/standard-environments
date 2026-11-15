@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { useState, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import type { BehindFork, ForkUpdatePlan } from "@/contracts";
+import type { BehindFork, ForkUpdatePlan, TaskState } from "@/contracts";
 import * as forkApi from "@/data/custom-benchmarks-client";
 import { queryKeys } from "@/data/hooks";
 import { taskPageHref } from "@/lib/task-links";
@@ -208,6 +208,7 @@ const BEHIND_FORKS: readonly BehindFork[] = [
   { taskId: B, org: "dev-contributor", name: "gadget-fork", fromVersion: 1, toVersion: 3 },
   { taskId: C, org: "dev-contributor", name: "sprocket-fork", fromVersion: 2, toVersion: 3 },
 ];
+/** A plan from origin `fromVersion` to `toVersion` that changes one file, with no conflict. */
 const CLEAN = (fromVersion: number, toVersion: number): ForkUpdatePlan => ({
   fromVersion,
   toVersion,
@@ -267,6 +268,8 @@ it("previews every behind member, then updates each with the origin's copy of ea
   await waitFor(() =>
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["run-groups", expect.any(String)] }),
   );
+  // Use latest version reads its own query, so it must reread too or it offers stale versions.
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ["run-group-retry-state", expect.any(String)] });
   // Each version it saved or tried rereads its page, as the single dialog's save and refusal do.
   for (const taskId of [A, C]) {
     expect(invalidate).toHaveBeenCalledWith({
@@ -279,7 +282,7 @@ it("stops after the member in flight when the dialog closes", async () => {
   vi.spyOn(forkApi, "fetchForkUpdatePlan").mockImplementation((taskId) =>
     Promise.resolve(CLEAN(1, taskId === A ? 2 : 3)),
   );
-  const first = held<{ id: string; version: number; state: string }>();
+  const first = held<{ id: string; version: number; state: TaskState }>();
   const update = vi.spyOn(forkApi, "updateFork").mockReturnValueOnce(first.promise);
   /** Mounts the dialog until its Close is pressed, as the benchmark header does. */
   function Opener() {

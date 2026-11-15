@@ -1060,8 +1060,9 @@ conflict, and each row shows its new version and state or its refusal; one refus
 the rest. Each request starts when the previous one answers, with no timer or concurrency setting,
 and closing the dialog stops after the save in flight. One refresh at the end (`refreshAfterUpdate`,
 which the single dialog's save also calls) rereads each saved or refused member's task page, the task
-lists, the benchmark's queries (members and the behind list) and the run groups, whose Use latest
-version (`run_group_retries.newer_version_task_ids`) then offers the moved members' new versions on
+lists, the benchmark's queries (members and the behind list), the run groups, and each group's
+retry state (`run-group-retry-state`), whose Use latest version
+(`run_group_retries.newer_version_task_ids`) then offers the moved members' new versions on
 a run that failed them. A behind row's menu on the Tasks tab ("Update to latest version", rows whose
 `fork_origin.can_update` is true on a benchmark the caller owns and may edit, the header item's
 conditions) opens the single-fork dialog with `onSaved`, which closes it and stays on the benchmark

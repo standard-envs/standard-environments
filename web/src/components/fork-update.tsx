@@ -53,7 +53,7 @@ export function ForkUpdateButton({
 }
 
 /** Rereads what a saved update changes: each updated version's page, task lists, benchmark
- *  members and the behind list, and run groups, whose Use latest version follows moves. */
+ *  members and the behind list, run groups, and the retry state behind their Use latest version. */
 function refreshAfterUpdate(queryClient: QueryClient, userId: string, taskIds: readonly string[]): void {
   for (const taskId of taskIds) {
     void queryClient.invalidateQueries({ queryKey: queryKeys.previewWorkspace(taskId, userId) });
@@ -62,6 +62,7 @@ function refreshAfterUpdate(queryClient: QueryClient, userId: string, taskIds: r
   void queryClient.invalidateQueries({ queryKey: ["custom-benchmarks", userId] });
   void queryClient.invalidateQueries({ queryKey: ["run-groups", userId] });
   void queryClient.invalidateQueries({ queryKey: ["run-group", userId] });
+  void queryClient.invalidateQueries({ queryKey: ["run-group-retry-state", userId] });
 }
 
 /** A dialog over the page, on document.body: a header's backdrop blur makes it the
@@ -297,9 +298,8 @@ export function UpdateAllDialog({
   useEffect(() => {
     const controller = new AbortController();
     void (async () => {
-      // Review note (#1841 slice 3): one request at a time, each started by the previous
-      // answer, on purpose: no timer or concurrency setting (Code rules 10, 12); the walk's
-      // timing decides whether planning moves into the behind-forks route.
+      // One request at a time, each started by the previous answer: no timer or concurrency
+      // setting (Code rules 10, 12).
       for (const fork of members) {
         try {
           const plan = await fetchForkUpdatePlan(fork.taskId, controller.signal);

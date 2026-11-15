@@ -1,7 +1,7 @@
 import { benchmarkFetch } from "@/lib/benchmark-cache/client";
 import { z } from "zod";
 
-import type { BehindFork, ForkUpdatePlan } from "@/contracts";
+import type { BehindFork, ForkUpdatePlan, TaskState } from "@/contracts";
 import { API_BASE_URL } from "@/lib/api-base";
 
 import { requestErrorDetail, taskReadWireSchema } from "./client";
@@ -574,13 +574,15 @@ export async function updateFork(
   forkTaskId: string,
   toVersion: number,
   keepFork: readonly string[],
-): Promise<{ readonly id: string; readonly version: number; readonly state: string }> {
-  const wire = z.object({ task_id: z.string(), version: z.number().int(), state: z.string() }).parse(
-    await fetchCustomBenchmarkJson(`/forks/${encodeURIComponent(forkTaskId)}/update`, {
-      method: "POST",
-      body: JSON.stringify({ to_version: toVersion, keep_fork: keepFork }),
-    }),
-  );
+): Promise<{ readonly id: string; readonly version: number; readonly state: TaskState }> {
+  const wire = z
+    .object({ task_id: z.string(), version: z.number().int(), state: taskReadWireSchema.shape.state })
+    .parse(
+      await fetchCustomBenchmarkJson(`/forks/${encodeURIComponent(forkTaskId)}/update`, {
+        method: "POST",
+        body: JSON.stringify({ to_version: toVersion, keep_fork: keepFork }),
+      }),
+    );
   return { id: wire.task_id, version: wire.version, state: wire.state };
 }
 

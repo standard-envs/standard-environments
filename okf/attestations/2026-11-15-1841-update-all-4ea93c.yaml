@@ -101,3 +101,10 @@
   status: pass
   method: "read against code"
   details: "Re-read the Update button placement and UpdateAllDialog passages against custom-benchmark-detail.tsx updateInMenu and fork-update.tsx targets map (row arrow shows the preview's toVersion), with their vitests."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1841-update-all"
+  at: "2026-11-15T21:04:11Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Re-read the Update all refresh sentence against fork-update.tsx refreshAfterUpdate, which now also invalidates run-group-retry-state (data/run-groups-hooks.ts key), asserted in fork-update.test.tsx."
