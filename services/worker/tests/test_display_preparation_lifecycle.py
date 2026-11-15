@@ -789,6 +789,13 @@ async def test_stored_run_rows_are_served_by_the_control_worker(
         await asyncio.gather(running, return_exceptions=True)
 
 
+async def test_run_list_rows_consumer_exit_stops_worker(lifecycle, monkeypatch):
+    """A dead run list rows consumer cannot leave a healthy-looking control worker."""
+    monkeypatch.setattr("ge_api.services.run_list_rows.run_list_rows", AsyncMock())
+    with pytest.raises(WorkerFailFast, match="run list rows consumer stopped"):
+        await asyncio.wait_for(main.run(), 2)
+
+
 async def test_cli_consumer_exit_stops_worker(lifecycle, monkeypatch):
     """A dead listing consumer cannot leave a healthy-looking control worker."""
     lifecycle.services.settings.cli_model_listing_enabled = True
