@@ -301,6 +301,10 @@ async def benchmark_facets(
         marked = read or []
         if built != TAXONOMY_REGISTRY.version:
             source = _live_pairs(principal, filters)
+    # Review: "no retry bound" was shown invalid: a rerun needs a mark not yet in
+    # `marked`, which only grows, so passes are at most one per publication plus one;
+    # once live, `_counts` returns no mark or stamp rows and the next pass breaks.
+    # No cap: no measured incident needs one (Code rule 12).
     while True:
         statement = _counts(
             principal,
