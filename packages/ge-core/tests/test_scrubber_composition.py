@@ -67,3 +67,29 @@ def test_a_key_right_after_a_dash_is_still_masked(token):
     """Only the upload scan skips a token glued to a `-`; masking keeps the policy's
     `\\b`, so a key in a hyphenated label never shows where run files are read."""
     assert token not in scrub(f"label-{token} rest")
+
+
+def test_a_key_that_is_a_whole_json_string_leaves_the_json_valid() -> None:
+    """The quotes around a masked JSON string stay, at every encoding depth, so a
+    document served as text still parses."""
+    import json
+
+    key = "opaque-provider-key-0123456789abcdef"
+    scrubber = Scrubber([key])
+    document = json.dumps({"message": key, "nested": json.dumps({"inner": key})})
+
+    served = json.loads(scrubber(document))
+
+    assert served["message"] == "[redacted:credential]"
+    assert json.loads(served["nested"]) == {"inner": "[redacted:credential]"}
+
+
+def test_a_tail_window_that_opens_on_the_end_of_a_key_says_where_it_ends() -> None:
+    """A preview cut through a key holds only its end, which no exact match sees;
+    `cut_head` returns how much of the window's start is that end."""
+    key = "opaque-provider-key-0123456789abcdef"
+    scrubber = Scrubber([key])
+
+    assert scrubber.cut_head(key[20:] + " then text") == len(key) - 20
+    assert scrubber.cut_head("ordinary text " + key) == 0
+    assert scrubber.cut_head(key + " whole keys are the scrub's job") == 0

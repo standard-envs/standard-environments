@@ -494,20 +494,40 @@ def _encoded_secret_forms(secret: str, *, max_length: int) -> tuple[str, ...]:
     forms = {secret} if len(secret) <= max_length else set()
     encoded = secret
     while True:
-        encoded = json.dumps(encoded, ensure_ascii=False)
-        # Shell-escaped JSON usually carries the encoded contents without the
-        # outer JSON string quotes.
-        shell_encoded = (
-            encoded[1:-1]
-            if encoded.startswith('"') and encoded.endswith('"')
-            else encoded
-        )
-        if len(shell_encoded) > max_length:
+        # Each layer escapes the contents and leaves the quotes around them in the
+        # text, so a JSON string masked whole is still a JSON string at every depth.
+        escaped = json.dumps(encoded, ensure_ascii=False)[1:-1]
+        if escaped == encoded or len(escaped) > max_length:
             break
-        forms.add(shell_encoded)
-        if len(encoded) <= max_length:
-            forms.add(encoded)
+        forms.add(escaped)
+        encoded = escaped
     return tuple(sorted(forms, key=len, reverse=True))
+
+
+#: The leading characters of a form that `_split_start` searches a window for.
+_FORM_SEED_CHARS = 32
+
+
+def _split_start(text: str, cut: int, form: str) -> int | None:
+    """Where *form* starts before *cut* and runs past it, whole or cut short by the end
+    of *text*; None when it does neither. One search per form, not one per offset."""
+    first = max(0, cut - len(form) + 1)
+    whole = text.find(form, first, cut - 1 + len(form))
+    if whole >= 0:
+        return whole
+    # Cut short: the text ends inside the form, so its tail is the form's head.
+    first = max(first, len(text) - len(form) + 1)
+    seed = form[:_FORM_SEED_CHARS]
+    start = text.find(seed, first, cut - 1 + len(seed))
+    while start >= 0:
+        if form.startswith(text[start:]):
+            return start
+        start = text.find(seed, start + 1, cut - 1 + len(seed))
+    # A tail shorter than the seed is compared whole.
+    for start in range(max(first, len(text) - len(seed) + 1), cut):
+        if form.startswith(text[start:]):
+            return start
+    return None
 
 
 def _canonical_json(value: Any) -> str:
@@ -664,18 +684,23 @@ class Scrubber:
                 return
             self._composites.append((canonical, f"[redacted:{shape_label(secret)}]"))
 
+    def _known_forms(self, secret: str, limit: int) -> tuple[str, ...]:
+        """*secret*'s encoded forms, at least those up to *limit* long, built once for
+        the longest text seen and kept."""
+        if self._form_limits.get(secret, -1) < limit:
+            self._forms[secret] = _encoded_secret_forms(secret, max_length=limit)
+            self._form_limits[secret] = limit
+        return self._forms[secret]
+
     def __call__(self, text: str) -> str:
         masked = text
         exact_forms: list[tuple[str, str]] = []
         for secret in self._secrets:
-            if self._form_limits.get(secret, -1) < len(text):
-                self._forms[secret] = _encoded_secret_forms(
-                    secret, max_length=len(text)
-                )
-                self._form_limits[secret] = len(text)
             marker = f"[redacted:{shape_label(secret)}]"
             exact_forms.extend(
-                (form, marker) for form in self._forms[secret] if len(form) <= len(text)
+                (form, marker)
+                for form in self._known_forms(secret, len(text))
+                if len(form) <= len(text)
             )
         for form, marker in sorted(
             exact_forms, key=lambda item: len(item[0]), reverse=True
@@ -690,17 +715,25 @@ class Scrubber:
         windowed scrub can cut before it; None when no secret spans *cut*."""
         starts = []
         for secret in self._secrets:
-            # Bounded as `__call__` bounds its forms; a tail that starts a form counts,
-            # since a secret the buffer holds only the start of continues past it.
-            for form in _encoded_secret_forms(secret, max_length=len(text)):
-                for start in range(max(0, cut - len(form) + 1), cut):
-                    tail = text[start : start + len(form)]
-                    if tail == form or (
-                        len(tail) < len(form) and form.startswith(tail)
-                    ):
-                        starts.append(start)
-                        break
+            # The forms `__call__` masks, plus those up to the secret's own length: a
+            # window shorter than a secret still holds the start of it.
+            for form in self._known_forms(secret, max(len(text), len(secret))):
+                start = _split_start(text, cut, form)
+                if start is not None:
+                    starts.append(start)
         return min(starts, default=None)
+
+    def cut_head(self, text: str) -> int:
+        """How much of *text*'s start is the end of a registered secret whose start
+        was cut off before it; 0 when it opens on none. A tail window drops that end."""
+        backwards = text[::-1]
+        starts = []
+        for secret in self._secrets:
+            for form in self._known_forms(secret, max(len(text), len(secret))):
+                start = _split_start(backwards, len(text), form[::-1])
+                if start is not None:
+                    starts.append(start)
+        return len(text) - min(starts, default=len(text))
 
     def scrub_composite(self, value: Any) -> str | None:
         """Mask a parsed object/list equal to a registered JSON credential.

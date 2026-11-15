@@ -143,7 +143,10 @@ def scrubbed_text_chunks(
             if cut is None:
                 if len(buffer) < max_buffer_chars:
                     continue
-                cut = len(buffer)
+                # No safe newline in a full buffer: cut at its end, holding back the
+                # start of a registered secret the end falls inside.
+                end = len(buffer)
+                cut = _before_registered_secret(buffer, end, scrubber) or end
             yield scrubber(buffer[:cut])
             buffer = buffer[cut:]
     if buffer:

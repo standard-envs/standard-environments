@@ -147,3 +147,60 @@ def test_a_registered_multi_line_secret_is_never_split_across_windows() -> None:
     served = "".join(windows)
     assert "first-half" not in served and "second-half" not in served
     assert served.endswith("\nafter\n") and len(windows) > 1
+
+
+OPAQUE = "opaque-provider-key-0123456789abcdef"
+
+
+def test_a_cut_forced_at_the_buffer_limit_never_splits_a_registered_secret() -> None:
+    """TM-03: a line with no safe newline is cut at the buffer limit; a key crossing
+    that cut is held for the next window, where it is masked whole."""
+    from ge_core.scrubber import Scrubber
+
+    text = "x" * 50 + OPAQUE + "y" * 50
+    windows = list(
+        scrubbed_text_chunks(
+            [text],
+            read_bytes=10,
+            flush_chars=20,
+            max_buffer_chars=60,
+            scrubber=Scrubber([OPAQUE]),
+        )
+    )
+    served = "".join(windows)
+    assert served == "x" * 50 + "[redacted:credential]" + "y" * 50
+    assert len(windows) > 1
+
+
+def test_a_secret_longer_than_the_window_is_not_cut_at_a_newline_inside_it() -> None:
+    """A window shorter than a multi-line key holds only its start: the cut moves
+    before that start, and the key is masked once the buffer holds all of it."""
+    from ge_core.scrubber import Scrubber
+
+    secret = "\n".join(f"line-{index}-Qx7vR2mT9pLw4ZbN" for index in range(6))
+    text = "a\n" * 4 + secret + "\nafter\n"
+    scrubber = Scrubber([secret])
+    assert scrubber.straddle(text[:40], 30) == 8
+    served = "".join(
+        scrubbed_text_chunks([text], read_bytes=8, flush_chars=24, scrubber=scrubber)
+    )
+    assert served == "a\n" * 4 + "[redacted:credential]\nafter\n"
+
+
+def test_a_boundary_check_over_a_megabyte_of_log_lines_reads_each_form_once() -> None:
+    """One search per encoded form, never one comparison per offset: a megabyte of
+    ordinary lines is checked in well under the time its own scrub takes."""
+    import time
+
+    from ge_core.scrubber import Scrubber
+
+    line = "2026-11-15T01:00:00Z INFO worker step=%d status=ok duration_ms=412\n"
+    text = "".join(line % index for index in range(16_000))
+    scrubber = Scrubber([OPAQUE])
+    started = time.perf_counter()
+    scrubber(text)
+    scrub_seconds = time.perf_counter() - started
+    started = time.perf_counter()
+    assert scrubber.straddle(text, text.rfind("\n") + 1) is None
+    assert scrubber.straddle(text, len(text)) is None
+    assert time.perf_counter() - started < max(scrub_seconds, 0.05)
