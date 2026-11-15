@@ -21,13 +21,15 @@ from logging.config import fileConfig
 from pathlib import Path
 
 from alembic import context
-from sqlalchemy import Connection, engine_from_config, event, pool, text
+from sqlalchemy import engine_from_config, event, pool, text
 
 _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from ge_api.db.migration_retry import (  # noqa: E402
+    bound_lock_waits,
+    oldest_lock_holder,
     replay_only_if_nothing_committed,
     upgrade_until_applied,
 )
@@ -43,14 +45,6 @@ if config.config_file_name is not None:
 
 target_metadata = Base.metadata
 MIGRATION_LOCK_ID = 20046916911228754
-
-
-def _bound_lock_waits(connection: Connection) -> None:
-    """Give a migration transaction a 30 s lock wait; autocommit DDL keeps none.
-
-    2026-10-27: a migration held `tasks` while blocked by a leaked txn."""
-    if connection.get_execution_options().get("isolation_level") != "AUTOCOMMIT":
-        connection.exec_driver_sql("SET LOCAL lock_timeout = '30s'")
 
 
 def _sync_url() -> str:
@@ -106,12 +100,17 @@ def run_migrations_online() -> None:
                 )
                 # After the advisory lock, so migrators still queue for each other;
                 # `begin` reapplies it once an autocommit block reopens a transaction.
-                _bound_lock_waits(connection)
-                event.listen(connection, "begin", _bound_lock_waits)
+                bound_lock_waits(connection)
+                event.listen(connection, "begin", bound_lock_waits)
                 watch_publication()
                 context.run_migrations()
 
-    upgrade_until_applied(upgrade)
+    def lock_winner() -> str:
+        """Name the lost wait's likely winner over a fresh connection."""
+        with connectable.connect() as connection:
+            return oldest_lock_holder(connection)
+
+    upgrade_until_applied(upgrade, holder=lock_winner)
 
 
 if context.is_offline_mode():

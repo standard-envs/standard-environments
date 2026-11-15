@@ -919,3 +919,23 @@ async def test_a_reconnect_runs_its_callbacks_but_the_first_connect_does_not(
     await _wait_until(lambda: listener._connection is replacement)
     assert resyncs == [None]
     await listener.close()
+
+
+async def test_a_platform_listing_refresh_wakes_every_viewers_pickers(
+    isolated_engine, session, users
+) -> None:
+    """Devin, PR 1906: a platform listing refreshed after a roster or judge read
+    answered sends `platform_models`, which any signed-in viewer may hear."""
+    from ge_api.services.live_changes import wake_platform_model_pages
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with _heard(isolated_engine) as heard:
+        await wake_platform_model_pages(factory)
+        sent = await asyncio.wait_for(heard.get(), timeout=5)
+
+    assert sent == "platform_models"
+    for who in ("dev-admin", "dev-dev", "dev-contributor"):
+        viewer = await DatabasePrincipalRepository.read_principal(session, who)
+        assert viewer is not None
+        allowed = await readable_subjects(session, viewer, ["platform_models"])
+        assert allowed == {"platform_models"}, who

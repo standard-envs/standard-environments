@@ -1,0 +1,46 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/fix-migration-lock-waits"
+  at: "2026-11-15T16:42:21Z"
+  kind: reread
+  status: pass
+  method: "Re-read Lock pile-ups (main-vm.md) and the lock-wait/retry paragraphs (approved-database-migrations.md) against migration_retry.py (MIGRATION_LOCK_TIMEOUT_SECONDS=2, RETRY_DELAYS_SECONDS, oldest_lock_holder, upgrade_until_applied holder=), migrations/env.py (lock_winner) and the read-only pg_has_role check for ge-dev-migrator; incident facts from the logbook evidence (migrate run 43697706906, 09:07-09:26 UTC)."
+  details: "Lock limit 30 s -> 2 s; retry pause 5 s -> 5/10/20/40 then 60 s; each lost attempt prints the oldest other table-lock holder; 2026-11-15 pile-up and long CLI readers recorded."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/fix-migration-lock-waits"
+  at: "2026-11-15T16:42:21Z"
+  kind: reread
+  status: pass
+  method: "Re-read Lock pile-ups (main-vm.md) and the lock-wait/retry paragraphs (approved-database-migrations.md) against migration_retry.py (MIGRATION_LOCK_TIMEOUT_SECONDS=2, RETRY_DELAYS_SECONDS, oldest_lock_holder, upgrade_until_applied holder=), migrations/env.py (lock_winner) and the read-only pg_has_role check for ge-dev-migrator; incident facts from the logbook evidence (migrate run 43697706906, 09:07-09:26 UTC)."
+  details: "Lock limit 30 s -> 2 s; retry pause 5 s -> 5/10/20/40 then 60 s; each lost attempt prints the oldest other table-lock holder; 2026-11-15 pile-up and long CLI readers recorded."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-migration-lock-waits"
+  at: "2026-11-15T16:42:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the score-projection-check paragraphs against cli.py _run_score_projection_check (one session_scope per family for projection_differences, rescore_report(scope, ...) one scope per family, unknown_tool_names in its own scope)."
+  details: "score-projection-check and --reward-map read each family in its own transaction."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-migration-lock-waits"
+  at: "2026-11-15T16:42:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the score-projection-check paragraphs against cli.py _run_score_projection_check (one session_scope per family for projection_differences, rescore_report(scope, ...) one scope per family, unknown_tool_names in its own scope)."
+  details: "score-projection-check and --reward-map read each family in its own transaction."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-migration-lock-waits"
+  at: "2026-11-15T16:42:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because score_projection.py, test_migrations.py and run-outcome-classification.md changed. Searched each note for score_projection, projection_differences, harbor_run_families, migration_retry and lock_timeout: analyze-board names score_projection.drain/lineage_jobs/queue_unstarted_receipts (unchanged); skill2env lists test_migrations.py as a source (only the lock-limit assertion constant changed); the survey links the reward contract (its reward text unchanged). Notes not re-read in full."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-migration-lock-waits"
+  at: "2026-11-15T16:42:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because score_projection.py, test_migrations.py and run-outcome-classification.md changed. Searched each note for score_projection, projection_differences, harbor_run_families, migration_retry and lock_timeout: analyze-board names score_projection.drain/lineage_jobs/queue_unstarted_receipts (unchanged); skill2env lists test_migrations.py as a source (only the lock-limit assertion constant changed); the survey links the reward contract (its reward text unchanged). Notes not re-read in full."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/fix-migration-lock-waits"
+  at: "2026-11-15T16:42:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because score_projection.py, test_migrations.py and run-outcome-classification.md changed. Searched each note for score_projection, projection_differences, harbor_run_families, migration_retry and lock_timeout: analyze-board names score_projection.drain/lineage_jobs/queue_unstarted_receipts (unchanged); skill2env lists test_migrations.py as a source (only the lock-limit assertion constant changed); the survey links the reward contract (its reward text unchanged). Notes not re-read in full."

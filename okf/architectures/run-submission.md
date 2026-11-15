@@ -441,6 +441,12 @@ Alembic's `RevisionMap` names the head. The control-plane image stages those scr
 More than one head refuses to start. `services/api/migrations/HEAD` repeats the head, and
 `test_the_head_file_names_the_scripts_head` keeps it equal, so two migration PRs made off
 one head conflict on that line instead of both merging (2026-11-07, Q3); the code never reads it.
+Since 2026-11-15 the pre-push hook runs that test for every new or changed file under
+`migrations/versions/` (`SHARED_GUARD_INPUTS`). Before then the hook never selected it for a
+revision, because no test names one. #1907 added `c7d2e5a19f43` without moving the file and
+merged beside #1896's `b5e81d0c4a37`; both revised `e9cb8dc66a24`, so main's migrate (run
+43753669719) refused the two heads. #1973 put `c7d2e5a19f43` after `b5e81d0c4a37` but left the
+file at `b5e81d0c4a37`; it now names `c7d2e5a19f43`.
 
 ## Inline launch presentation
 
@@ -553,7 +559,9 @@ Page-absence is not permanent leniency, though: `useDelistedTargetConfirmation`
 confirms an absent-but-selected pick with one exact live lookup per id per
 roster refresh, deduped, and never blocking on a failed lookup or on one whose
 catalog came back `stale` or `unavailable` (2026-10-07: only a fresh catalog can
-say a model is gone). Once that
+say a model is gone). A native pick uses the selected credential's provider and
+catalog: OpenRouter search cannot delist an xAI sign-in's model because the harness
+also has an OpenRouter route (2026-11-15). Once that
 lookup comes back with no match, the pick is refused with `"no longer
 offered"` instead of staying silently current until the provider itself
 rejects it at execution time.
@@ -1003,7 +1011,10 @@ since in production they were mostly quotas that reset hours later.
   the second through `retry_of_trial_id`, and `regrade.recorded_version_refusal` reads
   both inside `regrade.task_toml_regrade_reasons`. So the version choices, the submit
   admission and a round's regrade plan all apply it, and the run-group panel's count
-  reads it for every slot that kept a trial, with no bundle read. Other versions stay
+  reads it for every slot that kept a trial, with no bundle read. `regrade_task_choices`
+  reads every version's bundle after its queries, and the trial detail route
+  (`GET /trials/{trial_id}`) passes `before_io=session.close` so the pooled connection is
+  released across those reads. Other versions stay
   open, since only Harbor can judge their declared inputs. A record nothing has refused
   is still asked of Harbor once. Before this, seven Gemini trials whose agent never ran
   each booted a grader VM that Harbor refused.
@@ -2339,11 +2350,19 @@ every task's `task.toml` facts in one batch, before the credential preflight, an
 the preflight for the longest run any task declares. No credential is then refreshed after
 the launch wrote a job row naming it (ADR-0008 says why that deadlocked). A per-request
 `ModelAdmission` checks the models against the bound credential's lists once per distinct
-input, not once per task, and the slots go in as one INSERT (`RunGroupAttemptSlot.slot_id`
-is an insert sentinel). Each added task now costs only its own rows: its job and credential
-inserts, plus a `job_env` insert when the launch sets env. The test's codex launch went
-from 7 statements per task to 2 (`test_each_added_task_adds_only_its_job_and_credential_rows`),
-and a measured launch with a judge and a RewardKit env went from 8 to 3. Comparisons share
+input, not once per task, and since 2026-11-15 also runs `select_credentials_for_job` once per
+distinct input, so a launch that names no credential lists the stored ones once (an exact OpenRouter-target launch included, through `ModelAdmission.stored`; each of its priced routes still refreshes the key, takes its admission lock and flushes its own rows per task), and `ModelAdmission.digests` reads a pinned harness's recorded release digests once per distinct set of pins (antigravity-cli's `version_digests`), and the slots go in as one INSERT (`RunGroupAttemptSlot.slot_id`
+is an insert sentinel). Each added task then still cost its own job, credential and
+`job_env` inserts, because `submit_task_job` flushed once per job. Since 2026-11-14
+`_fan_out_group` passes `flush=False` and flushes once after its loop, so each table gets
+one INSERT for the whole launch (`JobSubmission.job_id` takes a client `uuid4` default and
+is the insert sentinel). A job on a priced gateway route still flushes on its own, so a
+failed insert rolls back before its route is abandoned, and so does a job running a draft
+revision, since no relationship orders its `DraftRevisionRun` insert after the job. The loop also holds the launch's
+agent and judge credential rows, since a session holds rows weakly and each child's
+`session.get` would otherwise read a collected row again. An added task now adds no statement
+(`test_each_added_task_adds_no_statement`): a local 500-task campaign start with a judge
+went from 1,591 statements to 94, and production starts ran about 2,400 (2026-11-14). Comparisons share
 the same cover and admission across their versions.
 
 The `docker` row is ready when a worker serves the lane and `docker info`, run by

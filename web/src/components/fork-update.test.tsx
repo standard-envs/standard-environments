@@ -291,6 +291,8 @@ it("previews every behind member, then updates each with the origin's copy of ea
   await waitFor(() =>
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["run-groups", expect.any(String)] }),
   );
+  // The benchmark prefix refreshes both member rows and the behind list after the saves.
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ["custom-benchmarks", "dev-contributor"] });
   // Use latest version reads its own query, so it must reread too or it offers stale versions.
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ["run-group-retry-state", expect.any(String)] });
   // Each saved or refused member's preview workspace is invalidated, including preview refusals.
@@ -344,6 +346,62 @@ it("shows when a bulk update saves kept edits as a draft", async () => {
 
   expect(await within(dialog).findByText("updated to v5, a draft")).toBeVisible();
   expect(update).toHaveBeenCalledWith(A, 4, []);
+});
+
+/** Opens the bulk dialog from a button and unmounts it when Close is pressed. */
+function UpdateAllOpener() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>
+        Update all to latest version
+      </button>
+      {open ? <UpdateAllDialog forks={BEHIND_FORKS} onClose={() => setOpen(false)} /> : null}
+    </>
+  );
+}
+
+it("aborts the pending preview when Close unmounts the bulk dialog", async () => {
+  const first = Promise.withResolvers<ForkUpdatePlan>();
+  const preview = vi.spyOn(forkApi, "fetchForkUpdatePlan").mockImplementation((_taskId, signal) => {
+    signal?.addEventListener("abort", () => first.reject(new DOMException("Aborted", "AbortError")));
+    return first.promise;
+  });
+  render(<UpdateAllOpener />, { wrapper: providers });
+  fireEvent.click(screen.getByRole("button", { name: "Update all to latest version" }));
+
+  const dialog = screen.getByRole("dialog", { name: "Update all to latest version" });
+  expect(preview).toHaveBeenCalledTimes(1);
+  const signal = preview.mock.calls[0][1];
+  expect(signal?.aborted).toBe(false);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  expect(signal?.aborted).toBe(true);
+  await act(async () => {
+    await first.promise.catch(() => undefined);
+  });
+
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(preview.mock.calls.map(([taskId]) => taskId)).toEqual([A]);
+});
+
+it("starts no later preview when a completed request races with closing the bulk dialog", async () => {
+  const first = Promise.withResolvers<ForkUpdatePlan>();
+  const preview = vi.spyOn(forkApi, "fetchForkUpdatePlan").mockImplementation((_taskId, signal) =>
+    signal?.aborted ? Promise.reject(signal.reason) : first.promise,
+  );
+  render(<UpdateAllOpener />, { wrapper: providers });
+  fireEvent.click(screen.getByRole("button", { name: "Update all to latest version" }));
+
+  const dialog = screen.getByRole("dialog", { name: "Update all to latest version" });
+  expect(preview).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    first.resolve(CLEAN(1, 2));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  });
+
+  expect(preview.mock.calls[0][1]?.aborted).toBe(true);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(preview.mock.calls.map(([taskId]) => taskId)).toEqual([A]);
 });
 
 it("stops after the member in flight when the dialog closes", async () => {

@@ -98,7 +98,7 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
 | Plugin protocol | `ge_core/relay/plugin_protocol.py` | frp HTTP plugin request/response for `Login`, `NewProxy`, `CloseProxy`, `Ping` |
 | Plugin route | `ge_api/routers/relay_plugin.py` → `services/relay_plugin.py` | `POST /relay/plugin/<token>`; constant-time token checks; decides every login and proxy |
 | Slot allocator | `ge_api/services/relay_slots.py` | `SELECT … FOR UPDATE SKIP LOCKED` on the lowest free port in the configured range; release on revoke |
-| Endpoint service | `ge_api/services/endpoints.py` | create, list, read, revoke, refresh (probe + register), update (label, URL, token; re-probe on URL/token change), re-probe stale public endpoints on a run-surface read (30-minute window, one 4-second deadline over resolver, probe and gateway registration, try-lock, 2-minute failure backoff, change-only gateway registration, unconfirmed registrations hidden not dropped, vanished-model detaches under the same deadline, every candidate rotating past the user's last-tried endpoint, re-registered in full when undated under the lock, freshness rechecked under the lock, candidate pass reads endpoint columns only), certify judge, catalog projection |
+| Endpoint service | `ge_api/services/endpoints.py` | create, list, read, revoke, refresh (probe + register), update (label, URL, token; re-probe on URL/token change), re-probe stale public endpoints beside a run-surface read (`GET /agents`, `GET /judges/models`; Dave, 2026-11-14: an endpoint that is off or not found is never a bottleneck): the read selects, from endpoint columns only, the caller's unrevoked public endpoints that are connected, carry no `probe_reason` and were probed over 30 minutes ago, and hands one re-probe per endpoint to its `defer(fn, *args)` callback, which the routes set to `BackgroundTasks.add_task` so it starts after the response (`start_beside` in `db/background.py`); the read never probes or waits. A re-probe holds no database connection while it probes or waits (PR 1906: sixteen slow servers held the whole 10 + 5 pool): a short session takes the endpoint lock without waiting, checks the endpoint is still a candidate (`_reprobe_candidate`) and reads its address and key reference; the probe then runs with no session and no deadline; then the re-probe takes the process's one re-probe gate (`_reprobe_gate`, one per event loop), opens a fresh session, takes the lock again, checks again, and merges, registers and deletes in it, dating the catalog from when its probe began, not from the merge. The gate covers every gateway call of that merge, deletes included, so no two re-probes in a process write to the gateway at once, whichever reads started them; an owner's own refresh does not take it. A re-probe stands down when either check fails (dated fresh, edited or failed by another request), registers only changed rows, is started at most once per 2 minutes per process and never twice at once. A failed probe leaves the endpoint disconnected; a registration the gateway did not confirm restores the old date and stores `GATEWAY_UNCONFIRMED_REASON`; any other error stores `REPROBE_FAILED_REASON` ("the background re-check failed; refresh models") unless another write settled the endpoint first; in every case reads leave it alone until its owner refreshes it. Certify judge, catalog projection |
 | Probe | `ge_core/adapters/self_hosted_probe.py` | Ordered `KIND_PROBES`; pinned-IP transport, no redirects, 2 MiB cap; `/v1/messages` dialect check; safe llama.cpp build facts from `/v1/models`, `/props`, and `/slots` |
 | Judge certification | `ge_core/adapters/self_hosted_judge.py` | The exact RewardKit-shaped request through the gateway under a scoped, immediately revoked key |
 | LiteLLM client | `ge_core/adapters/litellm_proxy.py` | `add_model` / `delete_model` (`store_model_in_db`), `mint_scoped_key`, `extra_models` on route requests |
@@ -221,17 +221,18 @@ rows are never rewritten.
    `drop_params = true`, costs `0.0`, the owner's sampling values when set,
    `model_info` tagged with user and endpoint) through `POST /model/update`, falling back to `/model/new` only
    when the gateway reports the model missing; delete models that
-   disappeared. Within one refresh without a deadline, models register one at a
+   disappeared. Within one refresh, models register one at a
    time (`_GATEWAY_CONCURRENCY = 1`): each gateway write reloads that pod's whole
-   router, and overlapping reloads made LiteLLM report saved models as not live. A
-   deadline-bound on-read reprobe keeps up to 8 in flight
-   (`_BOUNDED_GATEWAY_CONCURRENCY`) so a full catalog fits its 4 s budget. Separate
+   router, and overlapping reloads made LiteLLM report saved models as not live.
+   The background re-probe registers the same way; its earlier 4 s on-read budget
+   with 8 in flight timed out a 12-model Studio catalog on every read
+   (2026-11-13/14), so its rows never registered. Separate
    refreshes and catalog syncs can still overlap; LiteLLM's "Model update was saved
    to the database, but …" 500 counts as registered, since the write is durable and
    every pod reloads on its own interval. A refusal message names models by their display
    name, never the internal alias. A model the gateway refuses is logged by alias with the
    gateway's own error text (scrubbed and capped at 300 characters,
-   `LiteLlmProxyError.detail`); one it does not answer for before the deadline
+   `LiteLlmProxyError.detail`); one whose call times out
    is logged by alias alone, since there is no response. Each log line names the
    deployment that failed, the current alias or the legacy one. A refused model
    first seen in this refresh is removed; a refused existing one, and any

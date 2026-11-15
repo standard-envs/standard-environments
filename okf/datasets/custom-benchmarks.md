@@ -1057,7 +1057,9 @@ the same statements for one behind member or many (`test_fork_origin.py`). The h
 (`RowMenu label="Benchmark actions"`) shows "Update all to latest version" only when the benchmark is
 the caller's, `editable` (live, and unpublished unless the caller is an admin), and the list is not
 empty: `repoint_members`'s conditions, so the members always move. The list is read on every tab,
-under those conditions only. `UpdateAllDialog` (`components/fork-update.tsx`, on `document.body`)
+under those conditions only. A failed list read shows an error with Retry on the eligible owner's
+page, keeping the loaded benchmark and members available; Retry rereads the list. A successful
+empty list still leaves out the bulk action. `UpdateAllDialog` (`components/fork-update.tsx`, on `document.body`)
 keeps the list it opened with and previews each member in turn through `GET /forks/{id}/update`; a
 row shows its conflict count, with the paths on hover, or the preview's refusal, and from then
 on its arrow names the preview's `to_version`, the one the save sends, even if the origin moved past
@@ -1065,7 +1067,8 @@ the listed one. "Update all" then
 posts each previewed member in turn with `keep_fork` empty, so the origin's copy wins every
 conflict, and each row shows its new version and state or its refusal; one refusal does not stop
 the rest. Each request starts when the previous one answers, with no timer or concurrency setting,
-and closing the dialog stops after the save in flight. A refused preview invalidates that member's
+and closing during preview aborts the current read and stops the remaining previews. Closing during
+a save stops after the save in flight. A refused preview invalidates that member's
 stored task workspace immediately, even if no member can be saved, so returning to the task rereads
 its update status. One refresh after the save loop (`refreshAfterUpdate`, which the single dialog's
 save also calls) rereads each attempted member's task page, the task lists, the benchmark's queries

@@ -1,0 +1,21 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/grok-campaign-offering"
+  at: "2026-11-15T20:38:59Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Joining, Credential Choices and launch-gate paragraphs against campaign-target.lockedModelId, lockedTarget and useDelistedTargetConfirmation, plus their selected-credential catalog helpers; read the focused red/green and campaign component test output. The remaining sections were not reverified."
+  details: "Campaign joins restore native provider model IDs from selected-credential model metadata; native delisting confirmation uses that credential provider so an OpenRouter primary route cannot delist xAI models."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/grok-campaign-offering"
+  at: "2026-11-15T20:38:59Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Joining, Credential Choices and launch-gate paragraphs against campaign-target.lockedModelId, lockedTarget and useDelistedTargetConfirmation, plus their selected-credential catalog helpers; read the focused red/green and campaign component test output. The remaining sections were not reverified."
+  details: "Campaign joins restore native provider model IDs from selected-credential model metadata; native delisting confirmation uses that credential provider so an OpenRouter primary route cannot delist xAI models."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/grok-campaign-offering"
+  at: "2026-11-15T20:38:59Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Joining, Credential Choices and launch-gate paragraphs against campaign-target.lockedModelId, lockedTarget and useDelistedTargetConfirmation, plus their selected-credential catalog helpers; read the focused red/green and campaign component test output. The remaining sections were not reverified."
+  details: "Campaign joins restore native provider model IDs from selected-credential model metadata; native delisting confirmation uses that credential provider so an OpenRouter primary route cannot delist xAI models."

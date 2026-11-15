@@ -49516,6 +49516,7 @@
     },
     "/judges/models": {
       "get": {
+        "description": "Each judge source's catalog; stale public endpoints are re-probed only after\nthe response is sent.",
         "operationId": "judgeModelCatalogs",
         "parameters": [
           {

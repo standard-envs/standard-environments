@@ -66,6 +66,28 @@ it("leaves Update all out while no member is behind", async () => {
   expect(screen.queryByRole("menuitem", { name: "Update all to latest version" })).toBeNull();
 });
 
+it("shows a behind-forks read failure and retries without losing the loaded benchmark", async () => {
+  serve([behindMember(1)]);
+  const behind = vi
+    .spyOn(customBenchmarksApi, "fetchBehindForks")
+    .mockRejectedValueOnce(new Error("Could not check for updates"))
+    .mockResolvedValue([behindFork(1)]);
+  const user = userEvent.setup();
+  renderDetail();
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not check for updates");
+  expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+  expect(screen.getByRole("link", { name: /task-1-fork/ })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Tuning set" })).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  await user.click(await screen.findByRole("button", { name: "Benchmark actions" }));
+  expect(await screen.findByRole("menuitem", { name: "Update all to latest version" })).toBeVisible();
+  expect(behind).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole("link", { name: /task-1-fork/ })).toBeVisible();
+});
+
 it("asks nothing of a published benchmark only an admin may change", async () => {
   serve([behindMember(1)]);
   vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockResolvedValue(
@@ -114,8 +136,8 @@ it("offers Update to latest version on behind rows only and stays on the benchma
   expect(push).not.toHaveBeenCalled();
 });
 
-// Code review, #1841 slice 3: `repoint_members` moves only the owner's benchmarks, so a
-// shared editor gets the fork's own inline Update (which opens the new version) instead.
+// `repoint_members` moves only the owner's benchmarks, so a shared editor gets the fork's
+// own inline Update (which opens the new version) instead.
 it("keeps the inline Update for a reader who may edit the benchmark but does not own it", async () => {
   serve([behindMember(1)]);
   vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockResolvedValue(
@@ -132,8 +154,8 @@ it("keeps the inline Update for a reader who may edit the benchmark but does not
   expect(screen.getByRole("button", { name: "Update to v2" })).toBeVisible();
 });
 
-// Code review, #1841 slice 3: an update repoints a member to its new version while an
-// unsaved order still holds the old id, which Save order would then post back.
+// An update repoints a member to its new version while an unsaved order still holds the old
+// id, which Save order would then post back.
 it("holds both updates while the order is unsaved, as Archive is held", async () => {
   serve([behindMember(1), member(2)]);
   vi.spyOn(customBenchmarksApi, "fetchBehindForks").mockResolvedValue([behindFork(1)]);

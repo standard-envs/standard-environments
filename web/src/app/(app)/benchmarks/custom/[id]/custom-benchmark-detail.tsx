@@ -398,6 +398,9 @@ function CustomBenchmarkDetailView({
           {benchmark.error ? (
             <LoadError error={benchmark.error} onRetry={() => void benchmark.refetch()} />
           ) : null}
+          {editable && owned && behind.error ? (
+            <LoadError error={behind.error} onRetry={() => void behind.refetch()} />
+          ) : null}
           {archived && !rechecking ? (
             <p
               role="status"
@@ -623,9 +626,9 @@ function LoadError({ error, onRetry }: { error: Error; onRetry: () => void }) {
   return (
     <p role="alert" className="px-4 py-3 font-mono text-[11.5px] text-err">
       {error.message}{" "}
-      <button type="button" className="underline" onClick={onRetry}>
+      <Button type="button" size="sm" onClick={onRetry}>
         Retry
-      </button>
+      </Button>
     </p>
   );
 }

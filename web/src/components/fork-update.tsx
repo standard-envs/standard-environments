@@ -315,6 +315,7 @@ export function UpdateAllDialog({
       for (const fork of members) {
         try {
           const plan = await fetchForkUpdatePlan(fork.taskId, controller.signal);
+          if (controller.signal.aborted) return;
           setTargets((current) => new Map(current).set(fork.taskId, plan.toVersion));
           const conflicts = plan.files.filter((file) => file.source === "conflict");
           mark(fork.taskId, {
@@ -405,9 +406,9 @@ export function UpdateAllDialog({
 function MemberStatus({ state }: { state: MemberState }) {
   switch (state.kind) {
     case "checking":
-      return <span className="font-mono text-[11px] text-faint">checking…</span>;
+      return <span className="font-mono text-[11px] text-accent">checking…</span>;
     case "saving":
-      return <span className="font-mono text-[11px] text-faint">updating…</span>;
+      return <span className="font-mono text-[11px] text-accent">updating…</span>;
     case "ready":
       return state.conflicts.length > 0 ? (
         <Chip tone="warn" title={`The origin's copy wins: ${state.conflicts.join(", ")}`}>
