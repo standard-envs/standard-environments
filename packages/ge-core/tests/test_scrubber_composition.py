@@ -179,3 +179,15 @@ def test_a_repeated_embedded_json_credential_is_masked_in_linear_time() -> None:
 
     assert json.loads(mask(3)) == [{"auth": "[masked]"}] * 3
     assert grows_linearly(mask, 2000)
+
+
+def test_a_key_cut_short_where_its_opening_first_appears_needs_no_table(
+    monkeypatch,
+) -> None:
+    """The usual split, at the first place the key's opening appears, is found by
+    one comparison; the table pass is for a window that repeats the opening."""
+    form = "opaque-key-" + "0123456789abcdef" * 8
+    text = "log line\n" + form[:70]
+    monkeypatch.setattr(scrubber, "_head_overlap", None)
+
+    assert scrubber._split_start(text, len(text), form) == len("log line\n")

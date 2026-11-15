@@ -566,8 +566,12 @@ def _split_start(text: str, cut: int, form: str) -> int | None:
     # Cut short: the text ends inside the form, so its tail is the form's head.
     first = max(first, len(text) - len(form) + 1)
     seed = form[:_FORM_SEED_CHARS]
-    if text.find(seed, first, cut - 1 + len(seed)) >= 0:
-        start = len(text) - _head_overlap(text, first, form)
+    start = text.find(seed, first, cut - 1 + len(seed))
+    if start >= 0:
+        # The usual split is where the opening first appears; a miss there means the
+        # window repeats the opening, which one pass over the table settles.
+        if not form.startswith(text[start:]):
+            start = len(text) - _head_overlap(text, first, form)
         return start if start < cut else None
     # A tail shorter than the seed is compared whole.
     for start in range(max(first, len(text) - len(seed) + 1), cut):
@@ -610,6 +614,9 @@ def _mask_json_text(text: str, secret: str, marker: str) -> str:
             or previous in ("[", ",")
             or text[after : after + 1] in (",", "}", "]")
         )
+        # Review (PR 1899), shown invalid: text that is only the secret keeps the bare
+        # marker. Nothing there tells a JSON document from a line of text that is the
+        # key, and no other content is left to keep parseable.
         parts += (text[end:start], f'"{marker}"' if value else marker)
         end = start + len(secret)
     return "".join((*parts, text[end:]))
