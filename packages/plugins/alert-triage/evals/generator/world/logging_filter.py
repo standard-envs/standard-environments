@@ -20,6 +20,8 @@ SEGMENT = re.compile(r'"((?:[^"\\]|\\.)*)"|[^."]+')
 OPERATOR = re.compile(r">=|<=|!=|=~|!~|=|:|>|<")
 BARE = re.compile(r'[^\s()"]+')
 WORD = re.compile(r"(AND|OR|NOT)\b")
+#: The fraction of a second in a time; Logging keeps nine digits and `datetime` only six.
+FRACTION = re.compile(r"(?<=:\d\d)\.(\d+)")
 SEVERITIES = ("DEFAULT", "DEBUG", "INFO", "NOTICE", "WARNING", "ERROR", "CRITICAL", "ALERT", "EMERGENCY")
 
 
@@ -41,12 +43,14 @@ def _strings(value: Any) -> list[str]:
     return [] if value is None else [str(value)]
 
 
-def _moment(text: str) -> datetime | None:
-    """An RFC 3339 time, or None when the text is not one."""
+def _moment(text: str) -> tuple[datetime, int] | None:
+    """An RFC 3339 time as its whole second and its nanoseconds, or None when the text is not one."""
+    cut = FRACTION.search(text)
     try:
-        return datetime.fromisoformat(text)
+        second = datetime.fromisoformat(FRACTION.sub("", text, count=1))
     except ValueError:
         return None
+    return second, int(cut[1].ljust(9, "0")[:9]) if cut else 0
 
 
 def _ordered(path: list[str], held: Any, operator: str, value: str) -> bool:
@@ -57,7 +61,9 @@ def _ordered(path: list[str], held: Any, operator: str, value: str) -> bool:
     if path == ["severity"] and left.upper() in SEVERITIES and value.upper() in SEVERITIES:
         left, right = SEVERITIES.index(left.upper()), SEVERITIES.index(value.upper())
     elif (
-        moments[0] is not None and moments[1] is not None and (moments[0].tzinfo is None) == (moments[1].tzinfo is None)
+        moments[0] is not None
+        and moments[1] is not None
+        and (moments[0][0].tzinfo is None) == (moments[1][0].tzinfo is None)
     ):
         left, right = moments
     else:
@@ -78,6 +84,8 @@ def _compare(path: list[str], operator: str, value: str) -> Test:
         held: Any = entry
         for name in path:
             held = held.get(name) if isinstance(held, dict) else None
+        if held is None and path == ["severity"]:
+            held = "DEFAULT"  # Logging leaves the lowest severity out of an entry's JSON
         if held is None:
             return operator in ("!=", "!~")
         if operator == ":":
@@ -87,11 +95,23 @@ def _compare(path: list[str], operator: str, value: str) -> Test:
         if pattern is not None:
             return (pattern.search(str(held)) is not None) == (operator == "=~")
         if operator in ("=", "!="):
-            same = str(held).lower() == value.lower() or (path == ["timestamp"] and _same_time(str(held), value))
+            same = (
+                _same_number(held, value)
+                if isinstance(held, int | float) and not isinstance(held, bool)
+                else str(held).lower() == value.lower() or (path == ["timestamp"] and _same_time(str(held), value))
+            )
             return same == (operator == "=")
         return _ordered(path, held, operator, value)
 
     return test
+
+
+def _same_number(held: float, value: str) -> bool:
+    """Whether a number an entry holds equals a value; a value that is no number equals none."""
+    try:
+        return held == float(value)
+    except ValueError:
+        return False
 
 
 def _same_time(left: str, right: str) -> bool:
@@ -110,8 +130,8 @@ class _Reader:
     def fail(self) -> Unparseable:
         """The refusal for where the reader stands, worded as the recorded one is."""
         self.skip()
-        found = BARE.match(self.text, self.at) or re.compile(r".").match(self.text, self.at)
-        token = found[0] if found else "<EOF>"
+        found = BARE.match(self.text, self.at)
+        token = found[0] if found else self.text[self.at : self.at + 1] or "<EOF>"
         return Unparseable(f"Unparseable filter: syntax error at line 1, token '{token}'")
 
     def skip(self) -> None:
@@ -127,8 +147,11 @@ class _Reader:
         return found
 
     def literal(self, text: str) -> bool:
-        """Read one literal character sequence here."""
-        return self.take(re.compile(re.escape(text))) is not None
+        """Read one literal character sequence here, past any white space."""
+        self.skip()
+        found = self.text.startswith(text, self.at)
+        self.at += len(text) if found else 0
+        return found
 
     def word(self, *names: str) -> str | None:
         """Read one of the words `AND`, `OR`, `NOT` here, when it is one of `names`."""
@@ -139,26 +162,25 @@ class _Reader:
         self.at = found.end()
         return found[1]
 
-    def either(self) -> Test:
-        """Terms joined by `OR`."""
-        tests = [self.every()]
-        while self.word("OR"):
-            tests.append(self.every())
-        return lambda entry: any(test(entry) for test in tests)
-
     def every(self) -> Test:
-        """Terms joined by `AND`, or by nothing at all."""
-        tests = [self.term()]
+        """Groups joined by `AND`, or by nothing at all; `AND` binds last, as Logging ranks it."""
+        tests = [self.either()]
         while True:
             if self.word("AND"):
-                tests.append(self.term())
+                tests.append(self.either())
                 continue
             self.skip()
-            ahead = WORD.match(self.text, self.at)
-            if self.at == len(self.text) or self.text[self.at] == ")" or (ahead is not None and ahead[1] == "OR"):
+            if self.at == len(self.text) or self.text[self.at] == ")":
                 break
-            tests.append(self.term())
+            tests.append(self.either())
         return lambda entry: all(test(entry) for test in tests)
+
+    def either(self) -> Test:
+        """Terms joined by `OR`, which binds before `AND` and after `NOT`."""
+        tests = [self.term()]
+        while self.word("OR"):
+            tests.append(self.term())
+        return lambda entry: any(test(entry) for test in tests)
 
     def term(self) -> Test:
         """A negation, a group in brackets, a comparison, or text searched for in the whole entry."""
@@ -166,7 +188,7 @@ class _Reader:
             inner = self.term()
             return lambda entry: not inner(entry)
         if self.literal("("):
-            inner = self.either()
+            inner = self.every()
             if not self.literal(")"):
                 raise self.fail()
             return inner
@@ -225,7 +247,10 @@ def compiled(text: str) -> Test:
     reader.skip()
     if reader.at == len(text):
         return lambda entry: True
-    test = reader.either()
+    try:
+        test = reader.every()
+    except RecursionError:
+        raise Unparseable("Unparseable filter: syntax error at line 1, token '('") from None
     reader.skip()
     if reader.at != len(text):
         raise reader.fail()

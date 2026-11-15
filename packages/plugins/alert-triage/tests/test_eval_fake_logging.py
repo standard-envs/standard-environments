@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -107,6 +107,10 @@ def test_the_error_metrics_own_filter_finds_the_recorded_error_lines(wired):
     assert line["returned"] == [e["insertId"] for e in sorted(errors, key=_when)]
 
 
+#: Python keeps six digits of a second and Logging nine, so a window ending on an entry's own time needs one more.
+MICRO = timedelta(microseconds=1)
+
+
 def _when(entry: dict) -> datetime:
     """An entry's time."""
     return datetime.fromisoformat(entry["timestamp"])
@@ -126,7 +130,7 @@ def test_a_traceback_comes_back_whole_and_in_order_for_the_plugin_to_merge(wired
     container = context[0]["jsonPayload"]["container"]["id"]
     with wired.client() as client:
         text = f'logName="{DOCKER}" AND jsonPayload.container.id="{container}"'
-        found = client.entries(text, start=min(map(_when, context)), end=max(map(_when, context)))
+        found = client.entries(text, start=min(map(_when, context)), end=max(map(_when, context)) + MICRO)
 
     assert [entry.timestamp for entry in found] == sorted(entry.timestamp for entry in found)
     assert len(found) == len({(e["insertId"], e["timestamp"]) for e in context})
@@ -134,10 +138,10 @@ def test_a_traceback_comes_back_whole_and_in_order_for_the_plugin_to_merge(wired
 
 
 def test_the_window_keeps_an_entry_on_either_edge(wired):
-    """The plugin's wrapper is `timestamp>=` and `timestamp<=`, so both ends are inside."""
+    """The plugin's wrapper is `timestamp>=` and `timestamp<=`; the end is rounded up past the entry's nanoseconds."""
     times = sorted(_when(entry) for entry in ENTRIES)
     with wired.client() as client:
-        found = client.entries("textPayload:* OR jsonPayload.message:*", start=times[3], end=times[5])
+        found = client.entries("textPayload:* OR jsonPayload.message:*", start=times[3], end=times[5] + MICRO)
 
     assert [entry.timestamp for entry in found] == [moment for moment in times if times[3] <= moment <= times[5]]
 
@@ -249,6 +253,8 @@ def test_newest_first_is_given_when_asked(wired):
         ({"resourceNames": f"projects/{PROJECT}"}, 400),
         ({"resourceNames": [f"projects/{PROJECT}"], "filter": 7}, 400),
         ({"resourceNames": [f"projects/{PROJECT}"], "orderBy": "severity"}, 400),
+        ({"resourceNames": [f"projects/{PROJECT}"], "orderBy": ["timestamp asc"]}, 400),
+        ({"resourceNames": [f"projects/{PROJECT}"], "orderBy": {"timestamp": "asc"}}, 400),
         ({"resourceNames": ["projects/another-project"]}, 403),
         ({"resourceNames": [f"projects/{PROJECT}", "projects/another-project"]}, 403),
     ],
@@ -338,3 +344,46 @@ def test_the_log_holds_the_filter_and_what_came_back_and_never_a_token(wired):
     first = wired.logged()[0]
     assert first["filter"] == 'textPayload="ping"' and set(first["returned"]) == {"ping"}
     assert TOKEN not in wired.log.path.read_text() and "ya29." not in wired.log.path.read_text()
+
+
+SMALL = [
+    {"insertId": "a", "severity": "ERROR", "textPayload": "boom", "jsonPayload": {"n": 5}},
+    {"insertId": "b", "severity": "INFO", "textPayload": "boom", "jsonPayload": {"n": 7}},
+    {"insertId": "c", "textPayload": "calm", "jsonPayload": {"n": 5.5}, "timestamp": "2026-11-05T19:00:00.123456789Z"},
+]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("severity=ERROR OR textPayload:calm AND jsonPayload.n=5", ["a"]),
+        ("jsonPayload.n=5 AND severity=ERROR OR severity=INFO", ["a"]),
+        ("severity=ERROR OR (textPayload:boom AND jsonPayload.n=7)", ["a", "b"]),
+        ("severity=INFO OR NOT textPayload:boom", ["b", "c"]),
+        ("jsonPayload.n=5.0", ["a"]),
+        ("jsonPayload.n!=5.0", ["b", "c"]),
+        ('jsonPayload.n="5"', ["a"]),
+        ("jsonPayload.n=five", []),
+        ("severity=DEFAULT", ["c"]),
+        ("severity<=DEBUG", ["c"]),
+        ("severity<ERROR", ["b", "c"]),
+        ("severity!=DEFAULT", ["a", "b"]),
+        ('timestamp>"2026-11-05T19:00:00.123456Z"', ["c"]),
+        ('timestamp="2026-11-05T19:00:00.123456788Z"', []),
+        ('timestamp="2026-11-05T19:00:00.123456789Z"', ["c"]),
+        ('timestamp<="2026-11-05T19:00:00.123456788Z"', []),
+    ],
+)
+def test_the_reader_follows_loggings_own_rules_where_the_recordings_are_silent(text, expected):
+    """`OR` binds before `AND`, a number is compared as one, no severity is DEFAULT, a time keeps its nanoseconds."""
+    passes = filters.compiled(text)
+
+    assert [entry["insertId"] for entry in SMALL if passes(entry)] == expected
+
+
+def test_a_filter_nested_deeper_than_the_reader_can_follow_is_a_400_and_logged(wired):
+    """The reader runs out of depth before Logging's own 20,000 characters; the call is still answered."""
+    answer = wired.post({"resourceNames": [f"projects/{PROJECT}"], "filter": "(" * 9000 + "a" + ")" * 9000})
+
+    assert answer.status == 400 and "Unparseable" in answer.body["error"]["message"]
+    assert [line["status"] for line in wired.logged()] == [400]

@@ -72,7 +72,13 @@ class Logging:
         names, text, order = sent.get("resourceNames"), sent.get("filter", ""), sent.get("orderBy", "timestamp asc")
         entry: dict[str, Any] = {"method": "entries.list", "resources": names, "filter": text, "order": order}
         invalid = google_refusal(400, "INVALID_ARGUMENT", "Request contains an invalid argument.")
-        if not isinstance(names, list) or not names or not isinstance(text, str) or order not in ORDERS:
+        if (
+            not isinstance(names, list)
+            or not names
+            or not isinstance(text, str)
+            or not isinstance(order, str)
+            or order not in ORDERS
+        ):
             return entry, invalid
         if names != [f"projects/{self._project}"]:
             return entry, google_refusal(403, "PERMISSION_DENIED", "The caller does not have permission")
