@@ -243,6 +243,7 @@ def test_the_recorded_unparseable_filter_gets_the_recorded_refusal(wired):
         "logName=(a OR b AND c)",
         'logName=("a" "b")',
         "AND",
+        'textPayload=~"a{9999999999}"',
         "= 3",
         'logName="a" AND OR logName="b"',
         "NOT",
@@ -381,7 +382,7 @@ SMALL = [
     {
         "insertId": "c",
         "textPayload": "calm * sea",
-        "jsonPayload": {"n": 5.5},
+        "jsonPayload": {"n": 5.5, "street": "Straße"},
         "timestamp": "2026-11-05T19:00:00.123456789Z",
         "receiveTimestamp": "2026-11-05T19:00:01.5Z",
     },
@@ -434,6 +435,13 @@ SMALL = [
         ("jsonPayload.n!=NULL_VALUE", ["a", "b", "c"]),
         ("jsonPayload.gone!=NULL_VALUE", []),
         ("jsonPayload.n>NULL_VALUE", []),
+        ("jsonPayload.street=STRASSE", ["c"]),
+        ("jsonPayload.street!=STRASSE", []),
+        ("jsonPayload.street:strasse", ["c"]),
+        ("STRASSE", ["c"]),
+        ("jsonPayload.street>=strasse", ["c"]),
+        ('timestamp<="2026-11-05T19:00:00.123456789Z"', ["c"]),
+        ('timestamp>="2026-11-05T19:00:00.123456789Z"', ["c"]),
         ("jsonPayload.tags=None", []),
         ("jsonPayload.tags=~None", []),
         ("jsonPayload.n!=five", []),
@@ -490,3 +498,15 @@ def test_entries_of_one_moment_come_back_in_the_order_of_their_ids(tmp_path):
     answer = fake.answer(Call("POST", HOST, "/v2/entries:list", {"authorization": "Bearer x"}, body))
 
     assert [entry["insertId"] for entry in answer.body["entries"]] == ["a", "m", "z"]
+
+
+def test_newest_first_keeps_entries_of_one_moment_in_the_order_of_their_ids(tmp_path):
+    """Only the times turn round; the reference orders equal times by `insertId` and names no second direction."""
+    when = "2026-11-05T19:00:00.5Z"
+    seeds = [{"insertId": name, "timestamp": when, "textPayload": name} for name in ("z", "a")]
+    seeds.append({"insertId": "k", "timestamp": "2026-11-05T19:00:01Z", "textPayload": "k"})
+    fake = FakeLogging(Log(tmp_path / "calls.jsonl"), project=PROJECT, authorized=lambda _: True, entries=seeds)
+    body = json.dumps({"resourceNames": [f"projects/{PROJECT}"], "orderBy": "timestamp desc"}).encode()
+    answer = fake.answer(Call("POST", HOST, "/v2/entries:list", {"authorization": "Bearer x"}, body))
+
+    assert [entry["insertId"] for entry in answer.body["entries"]] == ["k", "a", "z"]

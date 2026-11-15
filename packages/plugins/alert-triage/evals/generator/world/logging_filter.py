@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 import warnings
 from collections.abc import Callable
 from datetime import datetime
@@ -36,6 +37,11 @@ class Unparseable(ValueError):
 ESCAPES = {"n": "\n", "t": "\t", "r": "\r"}
 
 
+def _folded(text: str) -> str:
+    """Text as Logging compares it outside a regular expression: NFKC with case folded, so `Straße` is `strasse`."""
+    return unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", text).casefold())
+
+
 def _unescaped(text: str) -> str:
     """A quoted string's content with its backslash escapes read."""
     return re.sub(r"\\(.)", lambda found: ESCAPES.get(found[1], found[1]), text)
@@ -63,8 +69,8 @@ def instant(text: str) -> tuple[datetime, int] | None:
 def _ordered(path: list[str], held: Any, operator: str, value: str) -> bool:
     """`<`, `<=`, `>`, `>=` by what the entry holds: a time, a severity's rank, a number, else text without case.
     A value that cannot be read as the held number is no match, as a failed conversion is in Logging."""
-    left: Any = str(held).lower()
-    right: Any = value.lower()
+    left: Any = _folded(str(held))
+    right: Any = _folded(value)
     moments = instant(str(held)), instant(value)
     if path == ["severity"] and left.upper() in SEVERITIES and right.upper() in SEVERITIES:
         left, right = SEVERITIES.index(left.upper()), SEVERITIES.index(right.upper())
@@ -108,7 +114,7 @@ def _compare(path: list[str], operator: str, value: str, bare: bool = False) -> 
         if held is ABSENT:
             return False
         if operator == ":":
-            return any(value.lower() in text.lower() for text in _strings(held))
+            return any(_folded(value) in _folded(text) for text in _strings(held))
         if isinstance(held, list):  # Logging compares each member and takes any that passes
             return any(one(member) for member in held if not isinstance(member, dict | list))
         return False if isinstance(held, dict) else one(held)
@@ -123,7 +129,7 @@ def _compare(path: list[str], operator: str, value: str, bare: bool = False) -> 
             if isinstance(held, int | float) and not isinstance(held, bool):
                 number = _number(value)
                 return number is not None and (held == number) == (operator == "=")
-            same = str(held).lower() == value.lower() or (path in TIMES and _same_time(str(held), value))
+            same = _folded(str(held)) == _folded(value) or (path in TIMES and _same_time(str(held), value))
             return same == (operator == "=")
         return _ordered(path, held, operator, value)
 
@@ -132,6 +138,8 @@ def _compare(path: list[str], operator: str, value: str, bare: bool = False) -> 
 
 def _number(value: str) -> float | None:
     """A value as a number, or None: a comparison whose conversion fails is false, `!=` included."""
+    # Review (bot, 2026-11-15), not changed: the value is read as a float. Logging types an unquoted
+    # payload number as a double, so a whole number past 2**53 is not told from its neighbour there either.
     try:
         return float(value)
     except ValueError:
@@ -224,7 +232,7 @@ class _Reader:
         if path is None or operator is None:
             self.at = start
             text = self.value()
-            return lambda entry: any(text.lower() in found.lower() for found in _strings(entry))
+            return lambda entry: any(_folded(text) in _folded(found) for found in _strings(entry))
         names = [_unescaped(part[1]) if part[1] is not None else part[0] for part in SEGMENT.finditer(path[0])]
         return self.right_side(names, operator[0])
 
@@ -264,7 +272,7 @@ class _Reader:
         """A comparison of the value just read, refused when its regular expression does not compile."""
         try:
             return _compare(path, operator, value, bare=not self.quoted)
-        except re.error:
+        except (re.error, OverflowError):  # a repetition count too large to compile
             raise Unparseable(f"Unparseable filter: syntax error at line 1, token '{value}'") from None
 
 

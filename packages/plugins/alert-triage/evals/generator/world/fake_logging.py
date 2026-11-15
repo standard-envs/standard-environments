@@ -97,7 +97,7 @@ class Logging:
             return entry, google_refusal(
                 400, "INVALID_ARGUMENT", "Unparseable filter: syntax error at line 1, token '('"
             )
-        if ORDERS[order]:
-            found.reverse()
+        if ORDERS[order]:  # a stable sort: newest first, and entries of one time still by `insertId`
+            found.sort(key=_stamped, reverse=True)
         returned = [held["insertId"] for held in found]
         return {**entry, "returned": returned}, Answer(200, {"entries": found} if found else {})
