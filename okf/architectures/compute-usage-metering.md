@@ -165,8 +165,8 @@ hours from Cloud Scheduler with its own CPU and connections: it imports the bill
 prices the books. It starts half an hour after the worker's `usage-close` sweep, which
 stays on the worker because only the worker reads a lane's phase report. Accounting left
 the worker on 2026-10-30, after a pass starved the dispatcher and no job started for 22
-minutes. A failed execution shows only in the job's execution list; the next pass starts
-from the import's watermark.
+minutes. Since 2026-11-14 a failed or timed-out execution emails the "GE billing pass
+failed" alert in `alerting.tf`; the next pass starts from the import's watermark.
 
 The import writes each window with one bulk insert, and `write_billed` reads every
 waiting line's attempts in one query, so neither costs a round trip per row.
@@ -175,6 +175,11 @@ waiting line's attempts in one query, so neither costs a round trip per row.
 Postgres hash-joins all three reads. Written with `NOT IN`, the list of 212,000 matched
 lines outgrew the 4 MB `work_mem` on 2026-11-14 and Postgres scanned it again for each
 bill line, so two passes ran to the job's six-hour timeout with the database at 100% CPU.
+Since then `billing_sessions` (`billing_job.py`) gives every connection the job opens a
+5-minute `statement_timeout`, set when the connection opens, so no pass statement can hold
+the database longer: Postgres cancels it, the pass raises, the execution fails, and the
+next pass resumes from the import's watermark. The limit is the job's own: the API and the
+worker open their connections without it.
 
 The import reads the detailed export through BigQuery REST,
 a day of export time per window, partition-filtered on export day (the partitions

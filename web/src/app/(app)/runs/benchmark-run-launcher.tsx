@@ -333,11 +333,17 @@ function BenchmarkRunLauncherIntent({
   const totalTasks = controlled
     ? (controlledTotalCount ?? 0)
     : (page?.total ?? 0);
-  const selectedCount = controlled
+  const liveCount = controlled
     ? (controlledSelectedCount ?? 0)
     : selectionMode === "all"
       ? totalTasks
       : selectedIds.size;
+  // A join's launch claims the tasks its count came from, so a live count falls to 0 as it runs;
+  // the count it started with stands while its selection does. Review finding shown invalid:
+  // campaign-join's `approved` is the cap a retry sends, not the count shown here, and its form
+  // closes on success, so no zero shows after a launch.
+  const [held, setHeld] = useState<{ count: number; key: string | null } | null>(null);
+  const selectedCount = held && held.key === controlledSelectionKey ? held.count : liveCount;
   const plannedTrials = selectedCount * targets.length * rounds;
   const confirmedDelisted = useDelistedTargetConfirmation(
     devUserId,
@@ -698,6 +704,7 @@ function BenchmarkRunLauncherIntent({
       writePendingLaunch(pendingSlot, { key: decided, fingerprint, savedAt: Date.now() });
       return decided;
     };
+    setHeld({ count: selectedCount, key: controlledSelectionKey });
     setIsSubmitting(true);
     setError(null);
     let created: readonly RunGroup[] = [];
@@ -781,6 +788,7 @@ function BenchmarkRunLauncherIntent({
       }
       // Launch stays disabled until the request settles, even after a selection change.
       setIsSubmitting(false);
+      setHeld(null);
     }
   }
 
