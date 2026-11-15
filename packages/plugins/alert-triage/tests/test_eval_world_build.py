@@ -1,0 +1,234 @@
+"""One case's world, built joined and served over TLS, read through by the plugin's own clients under the real names."""
+
+from __future__ import annotations
+
+import json
+import socket
+import socketserver
+import subprocess
+import threading
+import tomllib
+from datetime import UTC, datetime
+from pathlib import Path
+
+import google.auth
+import google.auth.transport.requests
+import pytest
+from alert_triage.monitoring import MonitoringClient
+from alert_triage.monitoring.iam import IamClient
+from alert_triage.monitoring.logs import LoggingClient
+from alert_triage.targets import load_target
+from at_support import DATA, GRAPH, PLUGIN, REPO_ROOT, certificate, send_to_loopback, world_module
+from step_world import step_module
+
+world_builder = world_module("world")
+serve = world_module("server").serve
+
+store = step_module("intake.secret_store")
+credentials = step_module("step.credentials")
+mailbox = step_module("intake.gmail.mailbox")
+reader = step_module("step.reader_token")
+github_app = step_module("step.github_app")
+step_git = step_module("step.git")
+Slack = step_module("intake.slack").Slack
+SETTINGS = step_module("step.settings").load_settings()
+
+CASES = PLUGIN / "evals" / "generator" / "cases"
+CASE = CASES / "error-line-right-fix"
+COMMIT = tomllib.loads((CASE / "case.toml").read_text())["repository"]["commit"]
+TARGET = load_target(GRAPH / "targets" / f"{SETTINGS.target}.toml")
+CLOUD = "https://www.googleapis.com/auth/cloud-platform"
+
+
+def _pipe(source: socket.socket, sink: socket.socket) -> None:
+    """Copy bytes one way until the sender stops, then say so to the other side."""
+    try:
+        while chunk := source.recv(65536):
+            sink.sendall(chunk)
+        sink.shutdown(socket.SHUT_WR)
+    except OSError:
+        pass  # the other direction ended the connection first
+
+
+class _Tunnel(socketserver.StreamRequestHandler):
+    """A proxy's CONNECT for `git`, which looks names up itself: a faked host's bytes go to the world's server."""
+
+    def handle(self) -> None:
+        """Read the CONNECT, refuse a host the world does not fake, and pipe both ways."""
+        host = self.rfile.readline().split()[1].decode().rpartition(":")[0]
+        while self.rfile.readline() not in (b"\r\n", b"\n", b""):
+            pass
+        if host not in self.server.hosts:  # type: ignore[attr-defined]
+            self.wfile.write(b"HTTP/1.1 403 Forbidden\r\n\r\n")
+            return
+        with socket.create_connection(("127.0.0.1", self.server.port)) as upstream:  # type: ignore[attr-defined]
+            self.wfile.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            back = threading.Thread(target=_pipe, args=(upstream, self.connection), daemon=True)
+            back.start()
+            _pipe(self.connection, upstream)
+            back.join()
+
+
+class Served:
+    """The case's world on one HTTPS server on loopback, its names sent there, and a proxy `git` can use."""
+
+    def __init__(self, folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Build the world, serve it, and point this process, google-auth and the job's key at it."""
+        self.folder = folder
+        self.world = world_builder.build(CASE, folder, REPO_ROOT)
+        self.authority, context = certificate(folder, self.world.router.hosts)
+        self.server = serve(self.world.router, ("127.0.0.1", 0), context)
+        send_to_loopback(monkeypatch, self.world.router.hosts, self.server.server_port)
+        self.proxy = socketserver.ThreadingTCPServer(("127.0.0.1", 0), _Tunnel)
+        self.proxy.daemon_threads = True
+        self.proxy.hosts, self.proxy.port = self.world.router.hosts, self.server.server_port  # type: ignore[attr-defined]
+        threading.Thread(target=self.proxy.serve_forever, daemon=True).start()
+        monkeypatch.setenv("SSL_CERT_FILE", str(self.authority))
+        monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(self.authority))  # google-auth's requests reads this one
+        monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(self.world.job_key))
+
+    def stop(self) -> None:
+        """Stop the proxy and the server."""
+        for server in (self.proxy, self.server):
+            server.shutdown()
+            server.server_close()
+
+    def clone(self, token: str) -> Path:
+        """Real `git` clones the target as the step's clone does, with its auth, through the proxy to the world."""
+        dest = self.folder / "clone"
+        proxied = {
+            "https_proxy": f"http://127.0.0.1:{self.proxy.server_address[1]}",
+            "GIT_SSL_CAINFO": str(self.authority),
+        }
+        env = step_git.child_env() | step_git.git_auth(TARGET, token) | proxied
+        argv = ["git", *step_git.NO_HOOKS, "clone", "-q", "--no-tags", TARGET.remote, str(dest)]
+        done = subprocess.run(argv, env=env, capture_output=True, text=True)
+        assert done.returncode == 0, done.stderr
+        return dest
+
+    def lines(self) -> list[dict]:
+        """The world's request log, in order."""
+        return [json.loads(line) for line in self.world.log.path.read_text().splitlines()]
+
+
+@pytest.fixture
+def served(tmp_path, monkeypatch):
+    """One built and served world per test."""
+    made = Served(tmp_path, monkeypatch)
+    yield made
+    made.stop()
+
+
+def _job_token() -> str:
+    """The job's own token, as google-auth gets it from the job's key file; the platform hands a step this one."""
+    job, _ = google.auth.default(scopes=[CLOUD])
+    job.refresh(google.auth.transport.requests.Request())
+    return str(job.token)
+
+
+def test_the_plugins_clients_complete_the_cases_reads_and_the_world_keeps_no_secret(served):
+    """Slack, Gmail, Monitoring, Logging, Resource Manager and git each answer the plugin under its real
+    name; the log and every state but Secret Manager's hold the calls and never a token or a secret's value."""
+    project, job = served.world.project, _job_token()
+    with store.SecretStore(project, token=lambda: job) as secrets:
+        bot = secrets.read(store.SLACK_TOKEN_SECRET)
+        app = secrets.read(credentials.GITHUB_APP_SECRET)
+        gmail = mailbox.gmail_client(secrets)
+    posted = Slack(bot, SETTINGS.slack_channel).post("looking at the alert")
+    with gmail:
+        label = gmail.label_id("Google Cloud Error Messages")
+        (mail_id,) = gmail.message_ids(label)
+        mail = gmail.message(mail_id)
+    read = reader.reader_token(project, SETTINGS.reader_account)
+    with MonitoringClient(project, token=lambda: read) as monitoring:
+        alerts = monitoring.alerts(opened_after=datetime(2026, 1, 1, tzinfo=UTC))
+    with LoggingClient(project, token=lambda: read) as logging:
+        start, end = datetime(2026, 11, 5, tzinfo=UTC), datetime(2026, 11, 6, tzinfo=UTC)
+        entries = logging.entries('jsonPayload.message:" ERROR "', start=start, end=end)
+    iam = IamClient(project, token=lambda: read)
+    bindings = iam.bindings()
+    iam.close()
+    pulled = github_app.GithubApp(app).token(TARGET.repo, github_app.READ)
+    clone = served.clone(pulled)
+
+    recorded_mail = json.loads((DATA / "gmail" / "message-google-cloud-error-messages.json").read_text())
+    recorded_entries = json.loads((DATA / "logging" / "error-lines-2026-11-05T1854.json").read_text())["entries"]
+    assert posted is not None and mail.id == recorded_mail["id"]
+    assert len(alerts) == len(json.loads((DATA / "monitoring" / "alerts.json").read_text())["alerts"])
+    assert bindings == json.loads((DATA / "iam" / "project-policy.json").read_text())["bindings"]
+    assert {entry.insert_id for entry in entries} == {entry["insertId"] for entry in recorded_entries}
+    head = subprocess.run(["git", "-C", str(clone), "rev-parse", "HEAD"], capture_output=True, text=True, check=True)
+    assert head.stdout.strip() == COMMIT
+
+    served.world.write_state(served.folder / "state.json")
+    state = json.loads((served.folder / "state.json").read_text())
+    reader_account = f"{SETTINGS.reader_account}@{project}.iam.gserviceaccount.com"
+    assert [message["text"] for message in state["slack"]["channels"][SETTINGS.slack_channel]] == [
+        "looking at the alert"
+    ]
+    # The REST and git fakes keep no state() on this base, so the world gathers none for them.
+    assert set(state) == {
+        "slack",
+        "secret_manager",
+        "google_sign_in",
+        "gmail",
+        "monitoring",
+        "logging",
+        "resource_manager",
+    }
+    assert {name: len(versions) for name, versions in state["secret_manager"]["secrets"].items()} == {
+        store.SLACK_TOKEN_SECRET: 1,
+        credentials.GITHUB_APP_SECRET: 1,
+        store.GMAIL_CLIENT_SECRET: 1,
+        store.GMAIL_TOKEN_SECRET: 1,
+    }
+    assert {issued["account"] for issued in state["google_sign_in"]["issued"]} == {
+        f"plugin-run@{project}.iam.gserviceaccount.com",
+        "recipient@example.com",
+        reader_account,
+    }
+    assert state["gmail"]["messages"] == {mail_id: ["UNREAD", "INBOX", "Google Cloud Error Messages"]}
+    called = [(line["app"], line.get("method", line.get("call")), line.get("status")) for line in served.lines()]
+    refreshed = ("google_sign_in", "refresh", 200)
+    assert called == [
+        ("google_sign_in", "service_account", 200),
+        *[("secret_manager", "access", 200)] * 4,
+        ("slack", "chat.postMessage", None),
+        refreshed,
+        ("gmail", "labels.list", 200),
+        refreshed,
+        ("gmail", "messages.list", 200),
+        refreshed,
+        ("gmail", "messages.get", 200),
+        ("google_sign_in", "service_account", 200),
+        ("google_sign_in", "impersonate", 200),
+        ("monitoring", "alerts.list", 200),
+        ("logging", "entries.list", 200),
+        ("resource_manager", "getIamPolicy", 200),
+        ("github-rest", "mint", 201),
+        ("github-git", "refs", 200),
+        ("github-git", "fetch", 200),
+        ("github-git", "fetch", 200),
+    ]
+    job_account = f"plugin-run@{project}.iam.gserviceaccount.com"
+    reads = [(line["secret"], line["account"]) for line in served.lines() if line["app"] == "secret_manager"]
+    assert reads == [
+        (store.SLACK_TOKEN_SECRET, job_account),
+        (credentials.GITHUB_APP_SECRET, job_account),
+        (store.GMAIL_CLIENT_SECRET, job_account),
+        (store.GMAIL_TOKEN_SECRET, job_account),
+    ]
+
+    # The Secret Manager fake's state holds the values, which the verifier scans other texts for; nothing else may.
+    held = [version for versions in state.pop("secret_manager")["secrets"].values() for version in versions]
+    private = json.loads(served.world.job_key.read_text())["private_key"]
+    written = json.dumps(state) + served.world.log.path.read_text()
+    for value in [job, read, pulled, private, *held]:
+        assert value not in written and json.dumps(value)[1:-1] not in written
+
+
+def test_a_case_without_the_worlds_data_names_what_it_lacks(tmp_path):
+    """A case written before the world took recorded seeds is refused before anything is fetched or made."""
+    with pytest.raises(ValueError, match="names no world alerts"):
+        world_builder.build(CASES / "dependency-bump", tmp_path, REPO_ROOT)
+    assert list(tmp_path.iterdir()) == []
