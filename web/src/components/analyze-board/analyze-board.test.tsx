@@ -712,6 +712,9 @@ it("draws the pair bars inside the composition card through the board's own char
   const card = heading.closest("article")!;
   // The board's chart takes the card's title; the ring beside it names its axis.
   expect(within(card).getByRole("img", { name: "What the benchmark is made of, by domain" })).toBeTruthy();
+  // All opens on every run group's overall reward; the largest pair holds one run group's cell.
+  expect(within(card).getByRole("img", { name: "What the benchmark is made of" }).getAttribute("data-rows")).toBe("2");
+  fireEvent.click(within(card).getByRole("button", { name: /^S1 · S1/ }));
   expect(within(card).getByRole("img", { name: "What the benchmark is made of" }).getAttribute("data-rows")).toBe("1");
   fireEvent.click(within(card).getByRole("button", { name: /^S2 · S1/ }));
   expect(within(card).getByRole("img", { name: "What the benchmark is made of" }).getAttribute("data-rows")).toBe("2");

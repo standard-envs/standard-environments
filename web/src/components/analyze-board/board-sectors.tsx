@@ -1,6 +1,6 @@
 import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTaxonomyRegistry } from "@/data/custom-benchmarks-hooks";
-import { pairScores, ROW_GAP, rowFit, sectorPie, sectorSlices, type Built, type SectorAxis, type SectorPair, type View } from "./board-charts";
+import { overallScores, pairScores, ROW_GAP, rowFit, sectorPie, sectorSlices, type Built, type SectorAxis, type SectorPair, type View } from "./board-charts";
 import { bad, fmt, meta, say, signed } from "./board-model";
 import { chip, Swatch, Table } from "./board-ui";
 import { type ChartHub, EChart } from "./echart";
@@ -95,8 +95,8 @@ function barsWrapper(built: Built, beside: boolean): string {
   return beside ? "min-w-0 flex-1" : "w-full";
 }
 
-/** What the benchmark is made of: a chip per domain and capability pair, then one row of the chosen axis's ring, with the
-    picked pair's slice lit, beside each run group's mean reward on that pair as bars. *scope* is the All / Lineup switch. */
+/** What the benchmark is made of: an All chip and a chip per domain and capability pair, then the chosen axis's ring, the picked
+    pair's slice lit, beside each run group's mean reward overall or on that pair. *scope* is the card's All / Lineup switch. */
 export function SectorMix({ v, scope, draw }: { v: View; scope: string; draw: (built: Built) => ReactNode }) {
   // Only on an axis with primaries do the slices sum to the board's tasks, so only those axes get a ring.
   const rings = (v.m.d.sectors?.axes ?? []).filter((a) => a.primaries && a.terms.length > 0);
@@ -108,7 +108,9 @@ export function SectorMix({ v, scope, draw }: { v: View; scope: string; draw: (b
   const cross = v.m.d.sectors?.cross ?? [];
   // Review finding (the pick carries to another board) is the board's rule, not this card's: a switch to a board whose
   // read is cached keeps every card mounted, so every card's metric, axis and All / Lineup pick carries the same way.
-  const pair = cross.find((p) => pairKey(p) === picked) ?? cross[0];
+  // No pick, or a pick a rebuild dropped, is All.
+  const pair = cross.find((p) => pairKey(p) === picked);
+  const tasks = v.m.d.sectors?.gate.tasks;
   const row = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   // Measured before paint, so the row is laid out once at its real width.
@@ -125,7 +127,12 @@ export function SectorMix({ v, scope, draw }: { v: View; scope: string; draw: (b
   }, []);
   const ringed = axis !== undefined;
   // Keyed on the view, whose lineup and colours the bars read, the pair and scope, and the row they are sized to.
-  const built = useMemo(() => (pair ? pairScores(v, pair, scope, (n, chars) => rowFit(n, width, ringed, chars)) : null), [v, pair, scope, width, ringed]);
+  const built = useMemo(() => {
+    if (!cross.length) return null;
+    /** The bars' row fit at the measured width. */
+    const fit = (n: number, chars: number[]) => rowFit(n, width, ringed, chars);
+    return pair ? pairScores(v, pair, scope, fit) : overallScores(v, scope, fit);
+  }, [v, cross.length, pair, scope, width, ringed]);
   const fit = built?.fit ?? rowFit(0, width, ringed);
   const labels = new Map((v.m.d.sectors?.axes ?? []).flatMap((a) => a.terms.map((t) => [`${a.axis}|${t.key}`, t.label] as const)));
   /** A term's label on *axis*: the board's, else the registry's (a pair outlives an axis under half the tasks carry), else its key. */
@@ -135,7 +142,10 @@ export function SectorMix({ v, scope, draw }: { v: View; scope: string; draw: (b
   return <div className="space-y-3">
     {/* Review finding (the chip row has no cap) does not hold: Code rule 12 allows no cap without a
         measured incident, none is recorded for pairs, and the row wraps rather than overflows. */}
-    {pair ? <div role="group" aria-label="Domain and capability" className="flex flex-wrap gap-1">{cross.map((p, i) => <Fragment key={pairKey(p)}>
+    {cross.length ? <div role="group" aria-label="Domain and capability" className="flex flex-wrap gap-1">
+      <button type="button" aria-pressed={!pair} aria-label={`All, ${tasks} tasks`} className={chip(!pair, true)} onClick={() => setPicked(undefined)}>
+        All<span className="ml-1 text-muted">{tasks}</span></button>
+      {cross.map((p, i) => <Fragment key={pairKey(p)}>
       <button type="button" aria-pressed={p === pair} aria-label={`${labelOf("domain", p.domain)} · ${labelOf("capability", p.capability)}, ${p.tasks} tasks`}
         aria-describedby={meaning(p) ? `${described}-${i}` : undefined} className={chip(p === pair, true)} onClick={() => setPicked(pairKey(p))}>
         <SectorName defs={defs} axis="domain" term={p.domain} label={labelOf("domain", p.domain)} /> · <SectorName

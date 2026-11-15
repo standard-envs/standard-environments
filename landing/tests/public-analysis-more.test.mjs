@@ -380,6 +380,8 @@ test("each model group keeps its tile colour when the leaderboard lists other gr
   const { root, charts } = await opened(parts);
   /** Each bar's or point's colour by its model, harness and reasoning. */
   const colours = data => new Map(data.map(/** *item*'s group and colour. */ item => [`${item.model}|${item.harness}|${item.reasoning}`, item.itemStyle.color]));
+  // The tile's own groups are a pair's: All draws the leaderboard's rows, the board-only group among them.
+  section(root).querySelectorAll(".analysisTile .pairChip")[1].click();
   const own = colours(tileBars(root, charts).last.series[0].data);
   const seen = [...colours(perRound(root, charts).last.series[0].data), ...colours(scatter(root, charts).last.series[0].data)];
   for (const [group, colour] of seen) if (own.has(group)) assert.equal(colour, own.get(group), group);

@@ -991,3 +991,14 @@ export function pairScores(v: View, pair: SectorPair, scope: string, fit: (n: nu
   });
   return ranked(v, rows, "reward", { upright: fit });
 }
+
+/** The All chip's bars: each run group's mean reward over the board in *scope*, the Outcome card's figure, drawn as a pair's
+    bars are, with its scored tasks of the board's on hover. */
+export function overallScores(v: View, scope: string, fit: (n: number, chars: number[]) => RowFit): Built {
+  const of = v.m.d.sectors?.gate.tasks;
+  const rows = scopeIds(v, scope).flatMap((id) => {
+    const r = v.m.row("reward", id);
+    return r ? [{ config: id, value: r.value, extra: [["Scored tasks", `${r.n} of ${of}`]] as [string, string][] }] : [];
+  });
+  return ranked(v, rows, "reward", { upright: fit });
+}

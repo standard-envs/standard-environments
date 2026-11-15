@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { buildModel } from "./board-model";
-import { rowFit, type Built, type View } from "./board-charts";
+import { metricRows, rowFit, type Built, type View } from "./board-charts";
 import { SectorBalanced, SectorGate, SectorGrid, SectorMarks, SectorMix, SectorRanks } from "./board-sectors";
 import { CARDS } from "./board-cards";
 import stored from "./fixtures/stored-board.json";
@@ -144,6 +144,7 @@ function rowWidth(width: number) {
 it("draws one card: tight pair chips on top, then a row of the ring (its axis switch in its hole) beside the bars at the right edge", () => {
   rowWidth(1376);
   const { container } = render(<SectorMix v={view()} scope="all" draw={draw} />);
+  fireEvent.click(chips()[1]);
   const chipRow = screen.getByRole("group", { name: "Domain and capability" });
   const axisSwitch = screen.getByRole("group", { name: "Axis" });
   const ringChart = screen.getByRole("img", { name: "What the benchmark is made of, by domain" });
@@ -170,7 +171,7 @@ it("draws one card: tight pair chips on top, then a row of the ring (its axis sw
   expect([ringBox.style.width, ringBuilt().h]).toEqual([`${fit.ring}px`, 472]);
   expect(ringBox.parentElement!.className.split(" ")).toEqual(expect.arrayContaining(["flex-1", "justify-center"]));
   // 20 + 8 + 3 sector tasks and 2 unlabelled.
-  expect(screen.getByText("33").nextSibling?.textContent).toBe("tasks");
+  expect(within(ringBox).getByText("33").nextSibling?.textContent).toBe("tasks");
   // Nothing in the ring's part is a click target: no table of sectors and no card naming one.
   expect(container.querySelector("table")).toBeNull();
   expect(screen.queryByRole("group", { name: "Sector shown" })).toBeNull();
@@ -180,6 +181,7 @@ it("draws one card: tight pair chips on top, then a row of the ring (its axis sw
 it("stacks the ring over the bars on a phone, each sized by the same rule against the phone's width", () => {
   rowWidth(324);
   render(<SectorMix v={view()} scope="all" draw={draw} />);
+  fireEvent.click(chips()[1]);
   const row = screen.getByRole("img", { name: "Bars" }).closest<HTMLElement>("[data-sector-row]")!;
   expect(row.className.split(" ")).toEqual(expect.arrayContaining(["flex", "flex-col", "items-center"]));
   const fit = rowFit(1, 324, true, barChars());
@@ -201,6 +203,7 @@ it("lays the row out again when its width changes: beside at a desktop width, st
   });
   try {
     render(<SectorMix v={view()} scope="all" draw={draw} />);
+    fireEvent.click(chips()[1]);
     /** The ring's box as drawn now. */
     const ringBox = () => screen.getByRole("img", { name: "What the benchmark is made of, by domain" }).parentElement!;
     /** The card's row as drawn now. */
@@ -288,9 +291,11 @@ it("says a one-task slice has 1 task, in the live region and the hidden list ali
 
 it("hands the ring the picked pair's slice to highlight: its domain on the Domain axis, its capability on the Capability axis", () => {
   render(<SectorMix v={view()} scope="all" draw={draw} />);
-  // The first pair (s1, s1) is picked; its domain is the first slice.
-  expect(ring().highlight).toBe(0);
+  // All is picked on open and lights no slice; the first pair's domain (s1) is the first slice.
+  expect(ring().highlight).toBeNull();
   fireEvent.click(chips()[1]);
+  expect(ring().highlight).toBe(0);
+  fireEvent.click(chips()[2]);
   expect(ring().highlight).toBe(1);
   fireEvent.click(screen.getByRole("button", { name: "Capability" }));
   expect(ring().label).toBe("What the benchmark is made of, by capability");
@@ -301,8 +306,8 @@ it("lets a slice name its sector only on hover: a click on the ring picks nothin
   render(<SectorMix v={view()} scope="all" draw={draw} />);
   expect(ring().configOf(undefined, undefined, "s2")).toBeNull();
   act(() => ring().onPick("s2"));
-  expect(chips().map((c) => c.getAttribute("aria-pressed"))).toEqual(["true", "false"]);
-  expect(ring().highlight).toBe(0);
+  expect(chips().map((c) => c.getAttribute("aria-pressed"))).toEqual(["true", "false", "false"]);
+  expect(ring().highlight).toBeNull();
   // The hover card carries what the card under the old ring held.
   const tip = ringBuilt().opt.tooltip as { formatter: (p: unknown) => string };
   const [series] = ringBuilt().opt.series as { data: unknown[] }[];
@@ -322,7 +327,7 @@ it("keeps the built ring when only the lineup, pass line or picked pair changes,
   const v = view();
   const { rerender } = render(<SectorMix v={v} scope="all" draw={draw} />);
   const first = ringBuilt();
-  fireEvent.click(chips()[1]);
+  fireEvent.click(chips()[2]);
   rerender(<SectorMix v={{ ...v, lineup: v.lineup.slice(0, 1), tau: "0.8" }} scope="all" draw={draw} />);
   expect(ringBuilt()).toBe(first);
 });
@@ -347,20 +352,36 @@ it("offers only the axes whose tasks have a primary, since only their shares sum
   v.m.d.sectors!.axes[0].primaries = false;
   rerender(<SectorMix v={{ ...v }} scope="all" draw={draw} />);
   expect(screen.queryByRole("img", { name: /What the benchmark is made of/ })).toBeNull();
-  expect(chips()).toHaveLength(2);
+  expect(chips()).toHaveLength(3);
   expect(screen.getByRole("img", { name: "Bars" })).toBeTruthy();
   // The bars then measure their slots against the whole row, with no ring's room held back.
-  expect(screen.getByRole("img", { name: "Bars" }).parentElement!.style.width).toBe(`${rowFit(1, 1376, false, barChars()).bars}px`);
+  expect(screen.getByRole("img", { name: "Bars" }).parentElement!.style.width).toBe(`${rowFit(bars().length, 1376, false, barChars()).bars}px`);
   expect(screen.getByRole("img", { name: "Bars" }).closest("[data-sector-row]")!.className).toMatch(/flex-col/);
 });
 
-it("offers a chip per domain and capability pair with its tasks, starts on the largest and draws its bars", () => {
+it("offers All first with the board's tasks, then a chip per domain and capability pair with its tasks, and starts on All", () => {
+  render(<SectorMix v={view()} scope="all" draw={draw} />);
+  expect(chips().map((c) => [c.textContent, c.getAttribute("aria-pressed")])).toEqual([["All33", "true"],
+    ["First sector · First sector6", "false"], ["Second sector · First sector5", "false"]]);
+  // The count is a word apart in the chip's name, so a screen reader never runs it into the capability.
+  expect(screen.getByRole("button", { name: "All, 33 tasks" })).toBe(chips()[0]);
+  expect(screen.getByRole("button", { name: "Second sector · First sector, 5 tasks" })).toBe(chips()[2]);
+});
+
+it("draws on All each run group's mean reward over the board, the figure the Outcome card ranks, best first", () => {
   const v = view();
   render(<SectorMix v={v} scope="all" draw={draw} />);
-  expect(chips().map((c) => [c.textContent, c.getAttribute("aria-pressed")])).toEqual([["First sector · First sector6", "true"], ["Second sector · First sector5", "false"]]);
+  const outcome = metricRows(v, "reward", "all").map((r) => [r.config, r.value] as [string, number]).sort((x, y) => y[1] - x[1]);
+  expect(outcome.length).toBe(2);
+  expect(bars()).toEqual(outcome);
+});
+
+it("draws on the largest pair exactly what the card drew on open before All", () => {
+  const v = view();
+  render(<SectorMix v={v} scope="all" draw={draw} />);
+  fireEvent.click(chips()[1]);
+  expect(chips().map((c) => c.getAttribute("aria-pressed"))).toEqual(["false", "true", "false"]);
   expect(bars()).toEqual([[v.m.order[0], 0.9]]);
-  // The count is a word apart in the chip's name, so a screen reader never runs it into the capability.
-  expect(screen.getByRole("button", { name: "Second sector · First sector, 5 tasks" })).toBe(chips()[1]);
 });
 
 it("describes each pair chip by both terms' definitions, which a title nested in a button never exposes", () => {
@@ -379,9 +400,10 @@ it("redraws the bars for the pair clicked, best first, and leaves out a run grou
   const v = view();
   const [a, b] = v.m.order;
   render(<SectorMix v={v} scope="all" draw={draw} />);
-  expect(bars().map(([id]) => id)).not.toContain(b);
   fireEvent.click(chips()[1]);
-  expect(chips().map((c) => c.getAttribute("aria-pressed"))).toEqual(["false", "true"]);
+  expect(bars().map(([id]) => id)).not.toContain(b);
+  fireEvent.click(chips()[2]);
+  expect(chips().map((c) => c.getAttribute("aria-pressed"))).toEqual(["false", "false", "true"]);
   expect(bars()).toEqual([[b, 0.7], [a, 0.4]]);
 });
 
@@ -389,9 +411,9 @@ it("keeps the chosen pair when only the lineup or the pass line changes", () => 
   const v = view();
   const [a, b] = v.m.order;
   const { rerender } = render(<SectorMix v={v} scope="all" draw={draw} />);
-  fireEvent.click(chips()[1]);
+  fireEvent.click(chips()[2]);
   rerender(<SectorMix v={{ ...v, lineup: [a], tau: "0.8" }} scope="all" draw={draw} />);
-  expect(chips()[1].getAttribute("aria-pressed")).toBe("true");
+  expect(chips()[2].getAttribute("aria-pressed")).toBe("true");
   expect(bars()).toEqual([[b, 0.7], [a, 0.4]]);
 });
 
@@ -400,26 +422,26 @@ it("follows the lineup as every ranked chart does: only its run groups under Lin
   const [a, b] = v.m.order;
   const only = { ...v, lineup: [b] };
   const { rerender } = render(<SectorMix v={v} scope="all" draw={draw} />);
-  fireEvent.click(chips()[1]);
+  fireEvent.click(chips()[2]);
   rerender(<SectorMix v={only} scope="lineup" draw={draw} />);
   expect(bars()).toEqual([[b, 0.7]]);
   rerender(<SectorMix v={only} scope="all" draw={draw} />);
   expect(bars()).toEqual([[b, 0.7], [a, 0.4]]);
 });
 
-it("falls back to the first pair when the chosen one is gone after a rebuild", () => {
+it("falls back to All when the chosen pair is gone after a rebuild", () => {
   const v = view();
   const { rerender } = render(<SectorMix v={v} scope="all" draw={draw} />);
-  fireEvent.click(chips()[1]);
+  fireEvent.click(chips()[2]);
   const [first] = v.m.d.sectors!.cross;
   rerender(<SectorMix v={{ ...v, m: buildModel({ ...v.m.d, sectors: { ...v.m.d.sectors!, cross: [first] } } as Board) }} scope="all" draw={draw} />);
-  expect(chips().map((c) => [c.textContent, c.getAttribute("aria-pressed")])).toEqual([["First sector · First sector6", "true"]]);
-  expect(bars()).toEqual([[v.m.order[0], 0.9]]);
+  expect(chips().map((c) => [c.textContent, c.getAttribute("aria-pressed")])).toEqual([["All33", "true"], ["First sector · First sector6", "false"]]);
+  expect(bars().length).toBe(2);
 });
 
 it("says what each half of a pair means on hover of its name", () => {
   render(<SectorMix v={view()} scope="all" draw={draw} />);
-  const [first] = chips();
+  const [, first] = chips();
   expect(within(first).getByTitle("What the first sector covers.").textContent).toBe("First sector");
   expect(within(first).getByTitle("What the first capability covers.").textContent).toBe("First sector");
 });
@@ -448,8 +470,8 @@ it("registers one sector card for the composition and the pair bars, shown only 
   const closed = buildModel({ ...v.m.d, sectors: { ...v.m.d.sectors!, gate: { ...v.m.d.sectors!.gate, ok: false } } } as Board);
   expect(card.show!({ ...v, m: closed }, null)).toBe(false);
   render(<>{card.table!(v, { scope: "all", metric: "", tau: "0.5" }, null, draw)}</>);
-  expect(chips()).toHaveLength(2);
-  expect(screen.getByRole("img", { name: "Bars" }).getAttribute("data-rows")).toBe("1");
+  expect(chips()).toHaveLength(3);
+  expect(screen.getByRole("img", { name: "Bars" }).getAttribute("data-rows")).toBe("2");
 });
 
 it("says what a sector means on hover of its name in every card that names sectors", () => {

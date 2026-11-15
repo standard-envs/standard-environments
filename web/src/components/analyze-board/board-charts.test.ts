@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel, fmt, gapN, graderName, labelFor, meta, pIs, rawP, say, whatWhy } from "./board-model";
 import { CARDS, SECTORS } from "./board-cards";
-import { curveLine, curves, frontierScatter, outliers, spread, taskDifficulty, stacked, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, metricRows, outcomes, rankChart, ranked, taskCorr, taskGrid, taskQuality, tick, type Option, type View, pairScores, rowFit, sectorPie, type SectorAxis } from "./board-charts";
+import { curveLine, curves, frontierScatter, outliers, overallScores, spread, taskDifficulty, stacked, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, metricRows, outcomes, rankChart, ranked, taskCorr, taskGrid, taskQuality, tick, type Option, type View, pairScores, rowFit, sectorPie, type SectorAxis } from "./board-charts";
 import { contrast, PALETTE, SECTOR_HUES, SECTOR_SECOND_STEPS } from "./board-theme";
 import stored from "./fixtures/stored-board.json";
 
@@ -1354,6 +1354,20 @@ it("labels a pair's bar with its value alone, and gives every bar its scored-tas
   expect(bars[a].label).toBe("0.50");
   expect(bars[b].tip).toMatch(/Scored tasks[\s\S]*1 of 6/);
   expect(bars[a].tip).toMatch(/Scored tasks[\s\S]*6 of 6/);
+});
+
+it("draws the All chip's bars as a pair's, from each run group's overall mean reward: value alone, scored tasks of the board's on hover", () => {
+  const v = withPair([]);
+  const built = overallScores(v, "all", (n, chars) => rowFit(n, 1440, true, chars));
+  const series = (built.opt.series as { type: string; data: { cfg: string; value: number }[]; label: { formatter: (p: unknown) => string } }[])[0];
+  const tooltip = built.opt.tooltip as { formatter: (p: unknown) => string };
+  const outcome = metricRows(v, "reward", "all").sort((x, y) => y.value! - x.value!);
+  expect([series.type, built.fit !== undefined]).toEqual(["bar", true]);
+  expect(series.data.map((d) => [d.cfg, d.value])).toEqual(outcome.map((r) => [r.config, r.value]));
+  series.data.forEach((d, dataIndex) => {
+    expect(series.label.formatter({ dataIndex, value: d.value })).toBe(d.value.toFixed(2));
+    expect(tooltip.formatter({ dataIndex, data: d })).toMatch(new RegExp(`Scored tasks[\\s\\S]*${v.m.row("reward", d.cfg)!.n} of 30`));
+  });
 });
 
 it("draws a pair's bars upright as the public page does: best first from the left, in each run group's colour, value above", () => {

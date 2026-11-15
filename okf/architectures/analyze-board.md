@@ -1338,8 +1338,12 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   capability, gives the pair's task count and shows both registry definitions on hover
   (`SectorName`). A term's name is the board axis's label, else the taxonomy registry's
   (`useDefinitions("label")`), since a board can pass the gate with pairs while under half
-  its tasks carry an axis, which then is not offered. The largest pair is selected first. The pick is the card's own state, so a
-  lineup or pass-line change keeps it, and a pick a rebuild drops falls back to the first.
+  its tasks carry an axis, which then is not offered. An All chip comes before the pairs and is selected first (2026-11-15,
+  the owner's ask to see who leads overall); it counts the board's tasks (`sectors.gate.tasks`) and lights no slice. The pick
+  is the card's own state, so a lineup or pass-line change keeps it, and a pick a rebuild drops falls back to All. A board
+  with no pair shows no chip, All included. `board-charts.overallScores` builds All's bars from each run group's
+  `m.row("reward", id)`, the Outcome card's figure, through the same `ranked(..., { upright: fit })`; a bar's hover gives
+  its "Scored tasks" as the run group's task count out of the board's.
   `board-charts.pairScores` builds the bars: each run group's pair mean goes through
   `ranked(v, rows, "reward", { upright: fit })`, where `fit(n, chars)` is the card's `rowFit` for the
   `n` bars drawn and their names' lengths, and comes back on `Built.fit`, so colours (`colorOf`, by the run group's

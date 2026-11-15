@@ -479,8 +479,12 @@ between the leaderboard and the task list, through `landing/src/lib/public-bench
 the section is absent, and so it is for a part whose `domains` is empty because no task has a domain label: that part has
 no slice to draw and reports nothing. The part is read as the writer stored it, like every other part, with no validator. The tables draw
 first, and a part the section cannot draw hides only the section and reports with `console.error`. The section is one tile:
-a chip for every pair the part lists ("Domain · Capability" and its task count, biggest first, the first picked), then the
-domain ring beside the picked pair's bars, or chips, ring, bars stacked on a phone. `analysisLayout` in
+an All chip, picked on load, then a chip for every pair the part lists ("Domain · Capability" and its task count,
+biggest first), then the domain ring beside the picked chip's bars, or chips, ring, bars stacked on a phone. All (added
+2026-11-15, `allShown`) draws each leaderboard row's `mean_score`, the figure the leaderboard prints, coloured by
+`slotsBeside` as See more colours it, its chip counting the rows' `task_count` and each hover card giving `covered_tasks`;
+it outlines no slice, a row with no `mean_score` has no bar, and with none scored the tile says "No model has a score yet.".
+A pick a rebuild drops falls back to All, and a leaderboard change alone redraws the tile. A part with no pair gets no chip. `analysisLayout` in
 `landing/src/lib/public-benchmark/analysis.ts` sizes that row from its width and bar count: the bars frame against the right edge
 as wide as its bars need, each slot 40 to 64px (a bar three quarters of it), the ring 300 to 460px centred left of it, and bars
 past the 40px floor scroll inside their frame. Bars with no ring in their row (`alone`) take the stacked form, their slots

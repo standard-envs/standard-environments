@@ -147,6 +147,8 @@ const luminance = (hex: string) => [1, 3, 5].map(at => parseInt(hex.slice(at, at
 
 /** A pair's key in the chips and the pick. */
 const pairKey = (pair: { domain: string; capability: string }) => `${pair.domain}|${pair.capability}`;
+/** The All chip's key, which no pair's key can take, since a pair's holds a "|". */
+const ALL = "all";
 /** *count* tasks in words. */
 const tasksText = (count: number) => `${count} ${count === 1 ? "task" : "tasks"}`;
 /** A share as the app shows one: one place under 10%, none above. */
@@ -273,10 +275,10 @@ export function modelTable(doc: Document, label: string, heads: string[],
   return table;
 }
 
-/** *pair*'s scores as a table in *doc*: the bars' text for a screen reader, and shown in their place when the charts fail. */
-const scoreRows = (doc: Document, analysis: PublicAnalysis, pair: AnalysisPair) =>
-  modelTable(doc, `Mean score by model on ${pairName(analysis, pair)}`, ["Model", "Mean score", "Scored tasks"],
-    scores(analysis, pair).map(/** *row* with its mean and scored tasks as cells. */ row => ({ ...row, cells: [row.mean.toFixed(2), `${row.scored} of ${pair.tasks}`] })));
+/** *shown*'s scores as a table in *doc*: the bars' text for a screen reader, and shown in their place when the charts fail. */
+const scoreRows = (doc: Document, shown: Shown) =>
+  modelTable(doc, shown.label, ["Model", "Mean score", "Scored tasks"],
+    shown.rows.map(/** *row* with its mean and scored tasks as cells. */ row => ({ ...row, cells: [row.mean.toFixed(2), `${row.scored} of ${shown.tasks}`] })));
 
 /** One slice of the ring: a domain, its tasks and its colour. */
 interface Slice { name: string; value: number; key: string; itemStyle: object; label: { color: string }; }
@@ -392,13 +394,32 @@ export function barOption(rows: BarRow[], t: Tokens, size: { bar: number; left: 
   };
 }
 
-/** *pair*'s bars: one per model with an entry, best mean first, each in its row's colour, on a 0 to 1 axis while every
- *  mean is a 0 to 1 score. */
-function meanOption(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens, { size, animate }: { size: Layout; animate: boolean }) {
+/** What the picked chip draws: the bars' table name, the tasks a score is out of, and each scored group, best first, with its
+ *  mean, its scored tasks and its tile colour slot. */
+interface Shown { label: string; tasks: number; rows: { model: string; harness: string; reasoning: string; mean: number; scored: number; slot: number }[] }
+
+/** *pair*'s groups with an entry, best first, each in its tile colour. */
+function pairShown(analysis: PublicAnalysis, pair: AnalysisPair): Shown {
   const slots = rowSlots(analysis.models);
-  const rows = scores(analysis, pair).map(/** *row* as a bar: its mean, its tile colour and its hover figures. */ (row): BarRow => ({
-    ...row, value: row.mean, slot: slots.get(row.index)!,
-    figures: `Mean score ${row.mean.toFixed(2)} · ${row.scored} of ${tasksText(pair.tasks)} scored`,
+  return { label: `Mean score by model on ${pairName(analysis, pair)}`, tasks: pair.tasks,
+    rows: scores(analysis, pair).map(/** *row* with its tile colour slot. */ row => ({ ...row, slot: slots.get(row.index)! })) };
+}
+
+/** The All chip: each leaderboard row with a mean score, the one the leaderboard prints, best first, in the colour its tile
+ *  group wears, scored on its covered tasks of the benchmark's. */
+function allShown(analysis: PublicAnalysis, board: LeaderboardRow[]): Shown {
+  const slots = slotsBeside(analysis.models, board);
+  return { label: "Mean score by model", tasks: board[0]?.task_count ?? 0,
+    rows: board.flatMap(/** Row *index* as a bar, or none without a mean score. */ (row, index) => (row.mean_score === null ? [] : [{
+      model: row.model, harness: row.harness, reasoning: row.reasoning, mean: row.mean_score, scored: row.covered_tasks, slot: slots.get(index)!,
+    }])).sort(/** Best first. */ (a, b) => b.mean - a.mean) };
+}
+
+/** *shown*'s bars: one per scored group, best mean first, each in its row's colour, on a 0 to 1 axis while every mean is a
+ *  0 to 1 score. */
+function meanOption(shown: Shown, t: Tokens, { size, animate }: { size: Layout; animate: boolean }) {
+  const rows = shown.rows.map(/** *row* as a bar: its mean, its tile colour and its hover figures. */ (row): BarRow => ({
+    ...row, value: row.mean, figures: `Mean score ${row.mean.toFixed(2)} · ${row.scored} of ${tasksText(shown.tasks)} scored`,
   }));
   // A 0 to 1 score keeps its axis from 0 to 1 with a gridline every 0.25. Any other score leaves both ends to the
   // chart, whose axis still holds 0, so a negative bar stays on the plot.
@@ -412,7 +433,7 @@ function meanOption(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens, { s
 /** The section, hidden until an `analysis` part arrives, with `set` taking each new one and the leaderboard's rows. */
 export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: MoreLoader = loadMoreCharts) {
   let data: PublicAnalysis | null = null;
-  let picked: string | null = null;
+  let picked = ALL;
   let shown: string | null = null;
   let board: LeaderboardRow[] = [];
   let shownBoard: string | null = null;
@@ -443,8 +464,13 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
 
   /** The part's pairs, biggest first, ties in the writer's order. */
   const ordered = (analysis: PublicAnalysis) => [...analysis.pairs].sort((a, b) => b.tasks - a.tasks);
-  /** The picked pair among *listed*: the reader's, else the biggest. */
-  const pairOf = (listed: AnalysisPair[]) => listed.find(pair => pairKey(pair) === picked) ?? listed[0];
+  /** What the tile shows from *analysis*: its pairs, the picked one (none for All, or for a pick a rebuild dropped), and the
+   *  bars that chip draws; a part with no pair draws no chip and no bars. */
+  const showing = (analysis: PublicAnalysis) => {
+    const listed = ordered(analysis);
+    const pair = listed.find(/** Whether *each* is the reader's pick. */ each => pairKey(each) === picked);
+    return { listed, pair, shown: listed.length ? (pair ? pairShown(analysis, pair) : allShown(analysis, board)) : null };
+  };
   const row = el(doc, "div", "analysisRow", pieFrame, el(doc, "div", "barColumn", noPairs, barFrame, scoreTable));
   // The gap `analysisLayout` subtracts is the one the row draws, so the columns always fit the row.
   row.style.columnGap = `${ROW_GAP}px`;
@@ -521,24 +547,26 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
     if (!data) return;
     const analysis = data;
     const sum = analysis.domains.reduce((count, domain) => count + domain.tasks, 0);
-    const listed = ordered(analysis);
-    const pair = pairOf(listed);
+    const { listed, pair, shown } = showing(analysis);
     // What is on screen becomes the pick, so an update that reorders or resizes pairs leaves it in place.
-    picked = pair ? pairKey(pair) : picked;
-    const scored = pair ? scores(analysis, pair).length > 0 : false;
+    picked = pair ? pairKey(pair) : ALL;
+    const scored = Boolean(shown?.rows.length);
     total.textContent = String(sum);
     redraw(domainTable, domainRows(analysis, sum));
-    redraw(chips, ...listed.map(each => {
-      const name = pairName(analysis, each);
-      const chip = button(doc, "pairChip", name, () => { picked = pairKey(each); render(); });
+    // All comes first, its count the benchmark's tasks, then the pairs; All has no domain, so no slice of its own.
+    const all = { key: ALL, name: "All", tasks: board[0]?.task_count ?? 0, domain: null };
+    const options = listed.length ? [all, ...listed.map(/** *each* as a chip. */ each =>
+      ({ key: pairKey(each), name: pairName(analysis, each), tasks: each.tasks, domain: each.domain }))] : [];
+    redraw(chips, ...options.map(each => {
+      const chip = button(doc, "pairChip", each.name, () => { picked = each.key; render(); });
       chip.append(" ", el(doc, "span", "pairCount", String(each.tasks)));
-      chip.setAttribute("aria-label", `${name}, ${tasksText(each.tasks)}`);
-      chip.setAttribute("aria-pressed", String(each === pair));
-      chip.dataset.focus = `pair:${pairKey(each)}`;
+      chip.setAttribute("aria-label", `${each.name}, ${tasksText(each.tasks)}`);
+      chip.setAttribute("aria-pressed", String(each.key === picked));
+      chip.dataset.focus = `pair:${each.key}`;
       // The ring's card opens only under a pointer, so a chip reached by keyboard opens its domain's card instead.
       const slice = analysis.domains.findIndex(domain => domain.key === each.domain);
       chip.addEventListener("focus", () => {
-        if (!charts || !chip.matches(":focus-visible")) return;
+        if (!charts || slice < 0 || !chip.matches(":focus-visible")) return;
         // A card on a ring off the screen cannot be read, so the ring comes into view first.
         const ring = pieFrame.getBoundingClientRect();
         if (ring.top < 0 || ring.bottom > doc.defaultView!.innerHeight) pieFrame.scrollIntoView({ block: "nearest" });
@@ -547,8 +575,8 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
       chip.addEventListener("blur", () => charts?.pie.dispatchAction({ type: "hideTip" }));
       return chip;
     }));
-    const empty = pair && !scored
-      ? `No model has a score on ${labelOf(analysis, "capability", pair.capability)} in ${labelOf(analysis, "domain", pair.domain)} yet.` : null;
+    const where = pair ? ` on ${labelOf(analysis, "capability", pair.capability)} in ${labelOf(analysis, "domain", pair.domain)}` : "";
+    const empty = shown && !scored ? `No model has a score${where} yet.` : null;
     noPairs.replaceChildren(...(empty ? [el(doc, "p", "noPairs", empty)] : []));
     // Charts that cannot load or start leave the domains and scores as visible tables and the empty ring hidden.
     pieFrame.hidden = failed;
@@ -556,57 +584,57 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
     barFrame.hidden = barBox.hidden;
     domainTable.className = failed ? "domainTableWrap" : "srOnly";
     scoreTable.className = failed ? "scoreTable" : "srOnly";
-    scoreTable.replaceChildren(...(pair && scored ? [scoreRows(doc, analysis, pair)] : []));
+    scoreTable.replaceChildren(...(shown && scored ? [scoreRows(doc, shown)] : []));
     // The row is laid out before the charts start, so ECharts never starts on a zero-height box.
-    paint(analysis, pair, place(analysis, pair));
+    paint(analysis, pair, shown, place(shown));
   }
 
-  /** Draw the ring at *layout*'s size and *pair*'s bars, once the charts have loaded. */
-  function paint(analysis: PublicAnalysis, pair: AnalysisPair | undefined, layout: ReturnType<typeof place>): void {
+  /** Draw the ring at *layout*'s size, *pair*'s domain outlined, and *shown*'s bars, once the charts have loaded. */
+  function paint(analysis: PublicAnalysis, pair: AnalysisPair | undefined, shown: Shown | null, layout: ReturnType<typeof place>): void {
     if (!charts) return;
     const t = tokens(section);
     charts.pie.resize();
     charts.pie.setOption(pieOption(analysis, t, pair?.domain ?? null, layout.ring, !stillMotion(doc)));
-    if (pair && scores(analysis, pair).length) drawBar(analysis, pair, t, layout);
+    if (shown?.rows.length) drawBar(shown, t, layout);
   }
 
-  /** Lay the row out for *pair*'s bars, or the notice in their place: the bars frame's column, the ring's size and offset,
+  /** Lay the row out for *shown*'s bars, or the notice in their place: the bars frame's column, the ring's size and offset,
    *  and the bar box a slot per bar wide and as tall as `analysisLayout` makes the column. */
-  function place(analysis: PublicAnalysis, pair: AnalysisPair | undefined) {
-    const rows = pair ? scores(analysis, pair) : [];
+  function place(shown: Shown | null) {
+    const rows = shown?.rows ?? [];
     const longest = rows.length ? longestName(rows, tokens(section).font, pen) : 0;
     const layout = analysisLayout(row.clientWidth || ROW_UNMEASURED, rows.length, { notice: noPairs.childElementCount > 0, longest });
     // Failed charts leave only the tables, which take the row's whole width.
     row.style.gridTemplateColumns = layout.stacked || failed ? "minmax(0, 1fr)" : `minmax(0, 1fr) ${layout.frameWidth}px`;
     pieFrame.style.width = `${layout.ring}px`;
     pieFrame.style.marginTop = `${layout.ringTop}px`;
-    if (pair) {
+    if (shown) {
       barBox.style.width = `${layout.barsWidth}px`;
       barBox.style.height = `${layout.height}px`;
     }
     return layout;
   }
 
-  /** Draw *pair*'s bars in the bar chart at *layout*'s bar width. */
-  function drawBar(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens, layout: Layout): void {
+  /** Draw *shown*'s bars in the bar chart at *layout*'s bar width. */
+  function drawBar(shown: Shown, t: Tokens, layout: Layout): void {
     // A frame that scrolls takes keyboard focus so its arrows scroll it, and a focus stop needs a name. The chart inside
     // stays hidden from screen readers because the scores table, named the same, already reads them every score.
     if (layout.scrolls) {
       barFrame.tabIndex = 0;
       barFrame.setAttribute("role", "group");
-      barFrame.setAttribute("aria-label", `Mean score by model on ${pairName(analysis, pair)}`);
+      barFrame.setAttribute("aria-label", shown.label);
     } else {
       for (const name of ["tabindex", "role", "aria-label"]) barFrame.removeAttribute(name);
     }
     charts!.bar.resize();
-    charts!.bar.setOption(meanOption(analysis, pair, t, { size: layout, animate: !stillMotion(doc) }), true);
+    charts!.bar.setOption(meanOption(shown, t, { size: layout, animate: !stillMotion(doc) }), true);
   }
 
   /** Lay the row out again at its new width and fit both charts to it. */
   function fit(): void {
     if (!data) return;
-    const pair = pairOf(ordered(data));
-    paint(data, pair, place(data, pair));
+    const { pair, shown } = showing(data);
+    paint(data, pair, shown, place(shown));
   }
 
   /** Load the chart module and draw the charts into the section, once. */
@@ -672,6 +700,13 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
       // Zero may hand over a fresh copy of an unchanged part, so its text, not its identity, tells whether to
       // redraw and ask again; the part is a few KB.
       const text = JSON.stringify(part);
+      // The rows are held before the tile draws, since All's bars are drawn from them.
+      const rowsText = JSON.stringify([rows, part?.models ?? []]);
+      const rowsChanged = rowsText !== shownBoard;
+      if (rowsChanged) {
+        shownBoard = rowsText;
+        board = rows;
+      }
       if (text !== shown) {
         shown = text;
         try {
@@ -687,15 +722,12 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
         // page mounts once per document, so the two charts and one observer never multiply.
         section.hidden = !data;
         if (data) askCharts();
+      } else if (rowsChanged) {
+        render();
       }
       // See more redraws in place only when its rows' or the tile's groups' text changes, as the tile does for its part;
       // it runs after the section's visibility is set, so a hidden section's charts draw nothing.
-      const rowsText = JSON.stringify([rows, part?.models ?? []]);
-      if (rowsText !== shownBoard) {
-        shownBoard = rowsText;
-        board = rows;
-        more?.set(board, part?.models ?? []);
-      }
+      if (rowsChanged) more?.set(board, part?.models ?? []);
     },
   };
 }

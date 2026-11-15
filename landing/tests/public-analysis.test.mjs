@@ -82,6 +82,8 @@ const outlined = slice => slice.itemStyle.borderColor === "var(--fg)" && slice.s
 const outlinedDomains = charts => chartOf(charts, "pie").last.series[0].data.filter(outlined).map(slice => slice.key);
 /** The pressed chip's text. */
 const pressedChip = root => section(root).querySelector(".pairChip[aria-pressed='true']")?.textContent;
+/** Pick the biggest pair, the chip after All, as a test of the pair's bars does; a part with no pair has none to pick. */
+const biggest = root => section(root).querySelectorAll(".pairChip")[1]?.click();
 
 test("with no analysis part the section is not on the page", async () => {
   const { root, view, charts } = page();
@@ -134,16 +136,77 @@ test("the pie's centre counts the labelled tasks it draws, with no note about th
   assert.equal(chartOf(charts, "pie").last.series[0].data.length, 12);
 });
 
-test("the biggest pair is picked on load: its chip pressed and its domain's slice outlined", async () => {
+test("picking the biggest pair draws what the tile drew on load before All: its chip pressed and its domain's slice outlined", async () => {
   const content = fixture("public-analysis-part.json");
   content.pairs[pairAt(content, "mathematics", "analysis_reasoning")].tasks = 40;
   const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
+  chip(root, "Mathematics · Analysis").click();
   assert.equal(pressedChip(root), "Mathematics · Analysis & Reasoning 40");
-  assert.equal(section(root).querySelectorAll(".pairChip[aria-pressed='false']").length, content.pairs.length - 1);
+  assert.equal(section(root).querySelectorAll(".pairChip[aria-pressed='false']").length, content.pairs.length);
   assert.deepEqual(outlinedDomains(charts), ["mathematics"]);
   assert.equal(chartOf(charts, "bar").last.series[0].data[0].value, 0.6778);
+});
+
+/** The page's parts with a leaderboard of 330 tasks holding a row per analysis model, the stored row with *figures*(index)
+ *  over it, and the analysis part *content*. */
+function withBoard(figures = () => ({}), content = fixture("public-analysis-part.json")) {
+  const stored = parts();
+  const board = stored.find(/** Whether *part* is the leaderboard. */ part => part.part === "leaderboard").content;
+  const [row] = board.rows;
+  board.task_count = 330;
+  board.rows = content.models.map(/** The stored row as *model*'s, ranked *index* + 1. */ (model, index) => ({
+    ...row, rank: index + 1, model: model.model, harness: model.harness, reasoning: model.reasoning,
+    mean_score: (50 + index) / 100, covered_tasks: 330 - index, task_count: 330, ...figures(index),
+  }));
+  return [...stored, analysisPart(content)];
+}
+
+test("All is the first chip and picked on load: it counts the benchmark's tasks and outlines no slice", async () => {
+  const { root, view, charts } = page();
+  view.setParts(withBoard(), true);
+  await settle();
+  assert.equal(chips(root)[0], "All 330");
+  assert.equal(pressedChip(root), "All 330");
+  assert.equal(section(root).querySelector(".pairChip").getAttribute("aria-label"), "All, 330 tasks");
+  assert.deepEqual(outlinedDomains(charts), []);
+});
+
+test("All draws a bar per leaderboard group from the mean score the leaderboard prints, best first, in its tile colour, its covered tasks on hover", async () => {
+  const content = fixture("public-analysis-part.json");
+  const { root, view, charts } = page();
+  view.setParts(withBoard(/** Row 3 has no mean score yet. */ index => (index === 3 ? { mean_score: null } : {}), content), true);
+  await settle();
+  const bar = chartOf(charts, "bar").last;
+  const expected = content.models.map(/** *model* with its mean score. */ (model, index) => [model.model, (50 + index) / 100])
+    .filter(/** Whether the row has a mean score. */ (_, index) => index !== 3).reverse();
+  assert.deepEqual(bar.series[0].data.map(/** A bar's model and value. */ point => [point.model, point.value]), expected);
+  assert.match(bar.tooltip.formatter({ data: bar.series[0].data[0] }), /Mean score 0\.59 · 321 of 330 tasks scored/);
+  assert.deepEqual(rows(root, "Mean score by model")[0], ["model-8codex / 1.0.0 · high", "0.59", "321 of 330"]);
+  const fills = new Map(bar.series[0].data.map(/** A bar's model and fill. */ point => [point.model, point.itemStyle.color]));
+  chip(root, "Mathematics · Analysis").click();
+  // model-5, row 3, has no bar under All.
+  const onPair = chartOf(charts, "bar").last.series[0].data.filter(/** Whether *point* has a bar under All. */ point => point.model !== "model-5");
+  assert.equal(onPair.length, 9);
+  for (const point of onPair) assert.equal(fills.get(point.model), point.itemStyle.color, point.model);
+});
+
+test("a leaderboard update alone redraws All's bars", async () => {
+  const { view, charts } = page();
+  view.setParts(withBoard(), true);
+  await settle();
+  view.setParts(withBoard(/** Every row's mean score moved. */ index => ({ mean_score: (90 - index) / 100 })), true);
+  assert.equal(chartOf(charts, "bar").last.series[0].data[0].value, 0.9);
+});
+
+test("All with no group scored yet says so in place of empty bars", async () => {
+  const { root, view } = page();
+  view.setParts(withBoard(/** No row has a mean score. */ () => ({ mean_score: null })), true);
+  await settle();
+  assert.equal(pressedChip(root), "All 330");
+  assert.equal(section(root).querySelector(".barChart").hidden, true);
+  assert.equal(section(root).querySelector(".noPairs").textContent, "No model has a score yet.");
 });
 
 test("hovering or tapping a slice shows its domain's name, definition, tasks and share; each slice with room prints its share", async () => {
@@ -163,17 +226,18 @@ test("hovering or tapping a slice shows its domain's name, definition, tasks and
   assert.ok(pie.series[0].minShowLabelAngle > 0, "a slice too narrow for its share prints none");
 });
 
-test("every pair in the part is a chip, biggest first, naming its domain, capability and tasks, the first picked", async () => {
+test("after All, every pair in the part is a chip, biggest first, naming its domain, capability and tasks, none picked", async () => {
   const content = fixture("public-analysis-part.json");
   content.pairs[pairAt(content, "social_sciences", "analysis_reasoning")].tasks = 12;
   const { root, view } = page();
   view.setParts([...parts(), analysisPart(content)], true);
-  const names = chips(root);
+  const names = chips(root).slice(1);
   assert.equal(names.length, content.pairs.length);
   assert.deepEqual(names.slice(0, 3), ["Social Sciences · Analysis & Reasoning 12", "Engineering · Knowledge & Question Answering 10", "General & Cross-domain · Knowledge & Question Answering 10"]);
-  assert.deepEqual([...section(root).querySelectorAll(".pairChip")].slice(0, 2).map(node => node.getAttribute("aria-pressed")), ["true", "false"]);
-  assert.equal(section(root).querySelector(".pairChip").type, "button");
-  assert.equal(section(root).querySelector(".pairChip").getAttribute("aria-label"), "Social Sciences · Analysis & Reasoning, 12 tasks");
+  const pairChips = [...section(root).querySelectorAll(".pairChip")].slice(1);
+  assert.deepEqual(pairChips.slice(0, 2).map(node => node.getAttribute("aria-pressed")), ["false", "false"]);
+  assert.ok(pairChips.every(node => node.type === "button"));
+  assert.equal(pairChips[0].getAttribute("aria-label"), "Social Sciences · Analysis & Reasoning, 12 tasks");
   assert.equal(section(root).querySelector(".pairChips").getAttribute("aria-label"), "Domain and capability");
 });
 
@@ -273,14 +337,14 @@ test("a second update moves the live charts through setOption, never a new chart
   assert.equal(chartOf(charts, "bar").last.series[0].data[0].value, 0.9);
 });
 
-test("a rebuild that drops the picked pair falls back to the biggest", async () => {
+test("a rebuild that drops the picked pair falls back to All", async () => {
   const { root, view } = page();
   view.setParts([...parts(), analysisPart()], true);
   chip(root, "Mathematics · Analysis").click();
   const content = fixture("public-analysis-part.json");
   content.pairs.splice(pairAt(content, "mathematics", "analysis_reasoning"), 1);
   view.setParts([...parts(), analysisPart(content)], true);
-  assert.equal(pressedChip(root), "Engineering · Knowledge & Question Answering 10");
+  assert.equal(pressedChip(root), "All 2");
 });
 
 test("the charts load only once the section nears the screen", async () => {
@@ -395,9 +459,10 @@ test("the bars replace their option whole, so an axis bound set for one pair nev
 test("a closing brace in a model name stays inside its label's rich-text span", async () => {
   const content = fixture("public-analysis-part.json");
   content.models[2].model = "foo}bar";
-  const { view, charts } = page();
+  const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
+  biggest(root);
   const bar = chartOf(charts, "bar").last;
   const at = bar.series[0].data.findIndex(point => point.model === "foo}bar");
   assert.match(bar.xAxis.axisLabel.formatter(String(at), at).split("\n")[0], /^\{name\|[^}]*\}$/);
@@ -443,9 +508,10 @@ test("a chart that fails after its module loaded is not built again on a later c
 test("a line break in a model name stays on the label's first line", async () => {
   const content = fixture("public-analysis-part.json");
   content.models[2].model = "foo\nbar";
-  const { view, charts } = page();
+  const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
+  biggest(root);
   const bar = chartOf(charts, "bar").last;
   const at = bar.series[0].data.findIndex(point => point.model === "foo\nbar");
   assert.equal(bar.xAxis.axisLabel.formatter(String(at), at).split("\n").length, 2);
@@ -472,6 +538,7 @@ test("the pair on screen stays through an update that makes another pair biggest
   const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart()], true);
   await settle();
+  biggest(root);
   const pair = pressedChip(root);
   const content = fixture("public-analysis-part.json");
   content.pairs[pairAt(content, "mathematics", "analysis_reasoning")].tasks = 1000;
@@ -545,6 +612,7 @@ test("the tile gives an unscored pair's notice the bars' room and a part with no
     const row = () => section(root).querySelector(".analysisRow");
     view.setParts([...parts(), analysisPart(content)], true);
     await settle();
+    biggest(root);
     Object.defineProperty(row(), "clientWidth", { value: ROW[1440], configurable: true });
     view.setParts([...parts(), analysisPart(structuredClone(content))], true);
     await settle();
@@ -566,6 +634,7 @@ test("the tile lays its row out from the row's width: bars frame against the rig
     const { root, view, charts } = page();
     view.setParts([...parts(), analysisPart()], true);
     await settle();
+    biggest(root);
     const row = section(root).querySelector(".analysisRow");
     const ring = section(root).querySelector(".pieFrame");
     const frame = section(root).querySelector(".barFrame");
@@ -726,7 +795,8 @@ test("a chip taking keyboard focus opens its domain's card on the ring, and leav
   const domainAt = pair => content.domains.findIndex(domain => domain.key === pair.domain);
   const sorted = [...content.pairs].sort((a, b) => b.tasks - a.tasks);
   const index = sorted.findIndex((pair, at) => at > 0 && domainAt(pair) > 0);
-  const node = section(root).querySelectorAll(".pairChip")[index];
+  // All comes before the pairs.
+  const node = section(root).querySelectorAll(".pairChip")[index + 1];
   node.matches = selector => selector === ":focus-visible";
   node.dispatchEvent(new root.ownerDocument.defaultView.Event("focus"));
   const at = domainAt(sorted[index]);
@@ -760,9 +830,10 @@ test("a bar chart that fails to start throws away the pie made before it and sho
 test("an opening brace in a model name stays inside its label's rich-text span", async () => {
   const content = fixture("public-analysis-part.json");
   content.models[2].model = "foo{meta|x}bar";
-  const { view, charts } = page();
+  const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
+  biggest(root);
   const bar = chartOf(charts, "bar").last;
   const at = bar.series[0].data.findIndex(point => point.model === "foo{meta|x}bar");
   assert.match(bar.xAxis.axisLabel.formatter(String(at), at).split("\n")[0], /^\{name\|[^{}]*\}$/);
@@ -774,6 +845,7 @@ test("a pair no model has a score on says so in place of empty bars", async () =
   const { root, view } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
+  biggest(root);
   assert.ok(pressedChip(root));
   assert.equal(section(root).querySelector(".barChart").hidden, true);
   assert.match(section(root).querySelector(".noPairs").textContent, /^No model has a score on /);
@@ -793,9 +865,10 @@ test("switching the page to dark redraws the pie in the app's dark sector hues",
 test("a negative mean keeps its bar on the plot: the axis floor is left to the chart once a score falls outside 0 to 1", async () => {
   const content = fixture("public-analysis-part.json");
   content.pairs[0].means[2] = { mean: -0.4, scored: 10 };
-  const { view, charts } = page();
+  const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
+  biggest(root);
   const bar = chartOf(charts, "bar").last;
   assert.ok(bar.series[0].data.some(point => point.value === -0.4));
   assert.equal(bar.yAxis.min, undefined);
@@ -871,9 +944,10 @@ for (const [name, domains] of [["missing", undefined], ["null", null]]) {
 test("two rows of one model on different harnesses are told apart by the harness line under each bar", async () => {
   const content = fixture("public-analysis-part.json");
   content.models[1] = { ...content.models[1], model: content.models[2].model, harness: "antigravity-cli / 1.4.12" };
-  const { view, charts } = page();
+  const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
+  biggest(root);
   const bar = chartOf(charts, "bar").last;
   const same = bar.series[0].data.flatMap((point, index) => (point.model === content.models[2].model ? [index] : []));
   assert.equal(same.length, 2);
@@ -901,6 +975,7 @@ test("a row keeps its bar's fill when its rank, its place in the part's models o
   const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart()], true);
   await settle();
+  biggest(root);
   const before = fills(chartOf(charts, "bar").last);
   const leader = chartOf(charts, "bar").last.series[0].data[0].model;
   assert.equal(new Set(before.values()).size, before.size, "every row has its own fill");
@@ -919,9 +994,10 @@ test("a row keeps its bar's fill when its rank, its place in the part's models o
 test("two rows of one model on different harnesses get different bar fills", async () => {
   const content = fixture("public-analysis-part.json");
   content.models[1] = { ...content.models[1], model: content.models[2].model, harness: "antigravity-cli / 1.4.12" };
-  const { view, charts } = page();
+  const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
+  biggest(root);
   const same = chartOf(charts, "bar").last.series[0].data.filter(point => point.model === content.models[2].model);
   assert.equal(same.length, 2);
   assert.notEqual(JSON.stringify(same[0].itemStyle), JSON.stringify(same[1].itemStyle));
@@ -932,9 +1008,10 @@ test("rows one to eight take the sector hues, nine to sixteen a solid second ste
   const extra = Array.from({ length: 7 }, (_, n) => ({ ...content.models[0], model: `model-x${n}` }));
   content.models.push(...extra);
   for (const pair of content.pairs) pair.means.push(...extra.map((_, n) => ({ mean: 0.2 + n / 100, scored: pair.tasks })));
-  const { view, charts } = page();
+  const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
+  biggest(root);
   const bar = chartOf(charts, "bar").last;
   const of = model => bar.series[0].data.find(point => point.model === model).itemStyle;
   assert.equal(of("model-0").color, appHues("light")[0]);
@@ -967,9 +1044,10 @@ test("every bar's edge, its outline or else its fill, holds 3:1 against the tile
   const extra = Array.from({ length: 14 }, (_, n) => ({ ...content.models[0], model: `model-x${String(n).padStart(2, "0")}` }));
   content.models.push(...extra);
   for (const pair of content.pairs) pair.means.push(...extra.map((_, n) => ({ mean: 0.2 + n / 100, scored: pair.tasks })));
-  const { document, view, charts } = page();
+  const { document, root, view, charts } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
+  biggest(root);
   for (const mode of ["light", "dark"]) {
     document.documentElement.dataset.theme = mode;
     await settle();
@@ -998,9 +1076,10 @@ test("two rows that share a model, harness and reasoning, as two providers of on
   const content = fixture("public-analysis-part.json");
   content.models.push({ ...content.models[0] });
   for (const pair of content.pairs) pair.means.push(pair.means[0] && { ...pair.means[0], mean: pair.means[0].mean / 2 });
-  const { view, charts } = page();
+  const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();
+  biggest(root);
   const same = chartOf(charts, "bar").last.series[0].data.filter(point => point.model === content.models[0].model
     && point.harness === content.models[0].harness && point.reasoning === content.models[0].reasoning);
   assert.equal(same.length, 2);
@@ -1015,9 +1094,10 @@ test("two rows that differ only in reasoning keep their own fills when the part 
   for (const pair of content.pairs) pair.means.push(pair.means[0] && { ...pair.means[0], mean: pair.means[0].mean / 2 });
   /** Each of the two rows' bar fill, by reasoning, in *part* drawn on a fresh page. */
   const fills = async part => {
-    const { view, charts } = page();
+    const { root, view, charts } = page();
     view.setParts([...parts(), analysisPart(part)], true);
     await settle();
+    biggest(root);
     return Object.fromEntries(chartOf(charts, "bar").last.series[0].data
       .filter(point => point.model === content.models[0].model && point.harness === content.models[0].harness)
       .map(point => [point.reasoning, point.itemStyle.color]));
