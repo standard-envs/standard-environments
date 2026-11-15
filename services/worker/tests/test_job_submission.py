@@ -7942,7 +7942,9 @@ async def test_ingested_graded_timeout_is_not_demoted(
     [
         ("AgentTimeoutError", False, True),
         ("AgentTimeoutError", True, True),
-        ("NonZeroAgentExitCodeError", False, True),
+        # Harbor counts nothing without a reward: no 0 for these (issue 1863).
+        ("NonZeroAgentExitCodeError", False, False),
+        ("AgentSafetyRefusalError", False, False),
         ("RewardFileNotFoundError", False, False),
     ],
 )

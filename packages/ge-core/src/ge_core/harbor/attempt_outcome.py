@@ -20,10 +20,13 @@ from harbor.agents.installed.base import (
     ApiInternalServerError,
     ApiOverloadedError,
     ApiResponseStalledError,
-    NonZeroAgentExitCodeError,
 )
-from harbor.trial.verification import GRADED_AGENT_ERRORS
 
+from ge_core.harbor.error_policy import (
+    REWARD_VALID_TYPES,
+    retry_can_help,
+    reward_counts,
+)
 from ge_core.harbor.evidence import holds_rewards, strip_reserved_fields
 from ge_core.harbor.reward_dimensions import collect_reward_dimensions
 from ge_core.harbor.reward_errors import (
@@ -34,13 +37,7 @@ from ge_core.harbor.reward_errors import (
 from ge_core.harbor.step_agents import steps_with_agent
 from ge_core.harbor.verifier_details import UNSCORED_KEY
 from ge_core.models.trial import PREFERRED_REWARD_DIMENSION
-from ge_core.retry_policy import (
-    NONRETRYABLE_AGENT_EXCEPTIONS,
-    NONRETRYABLE_GRADING_EXCEPTIONS,
-    REGRADE_ERROR,
-    RETRYABLE_GRADING_EXCEPTIONS,
-    retries_automatically,
-)
+from ge_core.retry_policy import REGRADE_ERROR, retries_automatically
 from ge_core.task_tree import TaskPath
 
 #: Payload keys the platform writes; raw copies arriving from Harbor are stripped.
@@ -130,7 +127,7 @@ def grading_exception_reason(kind: str | None) -> str:
     regrade evidence, a verifier that did not score, else the exception itself."""
     if kind == REGRADE_ERROR:
         return SOURCE_EVIDENCE_INVALID
-    if kind in RETRYABLE_GRADING_EXCEPTIONS | NONRETRYABLE_GRADING_EXCEPTIONS:
+    if kind in GRADER_EXCEPTION_TYPES:
         return VERIFIER_NOT_SCORED
     return GRADER_EXCEPTION
 
@@ -222,8 +219,6 @@ _IMAGE_PULL_MARKS = (
 
 
 AGENT_TIMEOUT = "AgentTimeoutError"
-NON_ZERO_AGENT_EXIT = NonZeroAgentExitCodeError.__name__
-
 #: Harbor's provider errors a retry can clear; `ApiRateLimitError` is not one: 65 of
 #: its 68 production failures in Oct-Nov 2026 were quotas that reset hours later.
 TRANSIENT_AGENT_EXCEPTIONS: dict[str, str] = {
@@ -236,51 +231,55 @@ TRANSIENT_AGENT_EXCEPTIONS: dict[str, str] = {
     )
 }
 
-#: Agent errors Harbor records and still grades after; read from Harbor so its list
-#: is the one rule (principal, 2026-11-02: "we should certainly follow harbor").
-GRADED_AGENT_ERROR_TYPES = frozenset(error.__name__ for error in GRADED_AGENT_ERRORS)
+#: Agent errors whose grade counts: Harbor's `reward_valid` rows, so its table is the
+#: one rule (principal, 2026-11-14: SE should not recreate Harbor's rules).
+GRADED_AGENT_ERROR_TYPES = REWARD_VALID_TYPES
 
-#: Marks a trial ingestion scored 0: a graded agent error ended it before any reward.
-#: A timeout keeps its own key, which the timeout counts read; other errors share one.
+#: SE's task image exceptions and the failure code each names; their retry is
+#: SE's row in `error_policy.py`, so each fact is stated once.
+_IMAGE_BUILD_FAILURES = {
+    "TaskImageBuildSetupError": TASK_IMAGE_BUILD_SETUP_FAILED,
+    "TaskImageBuildError": TASK_IMAGE_BUILD_FAILED,
+}
+
+#: Harbor exceptions raised at the grader stage, which name a verifier-phase failure.
+#: Review (1863, derive from Harbor): its causes name no stage. Only 4 of these are
+#: VERIFIER_FAILED, 2 share SANDBOX_FAILED with agent setup, 3 have no row; the pin
+#: test fails when Harbor adds a VERIFIER_FAILED row missing here.
+GRADER_EXCEPTION_TYPES = frozenset(
+    {
+        "AddTestsDirError",
+        "ApiUsageLimitError",
+        "DownloadVerifierDirError",
+        REGRADE_ERROR,
+        "RewardFileEmptyError",
+        "RewardFileNotFoundError",
+        "TaskImageBuildSetupError",
+        "VerifierOutputParseError",
+        "VerifierTimeoutError",
+        "VerifierTransportError",
+    }
+)
+
+#: Marks a trial ingestion scored 0: a timeout ended it before any reward, the only
+#: agent error scored 0 (issue 1863). The timeout counts read it.
 TIMEOUT_ZERO_KEY = "_ge_timeout_zero"
-AGENT_ERROR_ZERO_KEY = "_ge_agent_error_zero"
-GRADED_ZERO_KEYS = (TIMEOUT_ZERO_KEY, AGENT_ERROR_ZERO_KEY)
 
 
-def graded_zero_key(
-    trial_result: Mapping[str, Any], agent_record: Mapping[str, Any] | None = None
-) -> str:
-    """The mark for a graded 0: the timeout key when any record timed out."""
-    for record in (trial_result, agent_record):
-        if not isinstance(record, Mapping):
-            continue
-        steps = record.get("step_results")
-        for item in (record, *(steps if isinstance(steps, list) else [])):
-            info = item.get("exception_info") if isinstance(item, Mapping) else None
-            if (
-                isinstance(info, Mapping)
-                and info.get("exception_type") == AGENT_TIMEOUT
-            ):
-                return TIMEOUT_ZERO_KEY
-    return AGENT_ERROR_ZERO_KEY
-
-
-def _finished_graded_agent_error(
-    trial_result: Mapping[str, Any],
-    agent_record: Mapping[str, Any] | None,
-    model_calls: int | None = None,
-) -> bool:
-    """Finished, with at least one exception, every one of them a graded agent error;
-    a step's must be a timeout, since any other failed step fails the attempt."""
+def _recorded_exceptions(
+    trial_result: Mapping[str, Any], agent_record: Mapping[str, Any] | None
+) -> list[object] | None:
+    """Exception types recorded by a finished trial, its agent record and their steps;
+    None when the trial is unfinished or a record is malformed."""
     finished_at = trial_result.get("finished_at")
     if isinstance(finished_at, str):
         try:
             finished_at = datetime.fromisoformat(finished_at)
         except ValueError:
-            return False
+            return None
     if not isinstance(finished_at, datetime):
-        return False
-    records: list[tuple[Mapping[str, Any], frozenset[str]]] = []
+        return None
+    kinds: list[object] = []
     for record in (trial_result, agent_record):
         if record is None:
             continue
@@ -291,40 +290,26 @@ def _finished_graded_agent_error(
         if not isinstance(steps, list) or any(
             not isinstance(step, Mapping) for step in steps
         ):
-            return False
-        records.append((record, GRADED_AGENT_ERROR_TYPES))
-        records.extend((step, frozenset({AGENT_TIMEOUT})) for step in steps)
-    timeout = False
-    for record, graded in records:
-        info = record.get("exception_info")
-        if not info:
-            continue
-        if not isinstance(info, Mapping) or info.get("exception_type") not in graded:
-            return False
-        if info.get("exception_type") == NON_ZERO_AGENT_EXIT and not _left_work(
-            record, model_calls
-        ):
-            return False
-        timeout = True
-    return timeout
+            return None
+        for item in (record, *steps):
+            info = item.get("exception_info")
+            if not info:
+                continue
+            if not isinstance(info, Mapping):
+                return None
+            kinds.append(info.get("exception_type"))
+    return kinds
 
 
-def _left_work(record: Mapping[str, Any], model_calls: int | None = None) -> bool:
-    """A non-zero exit's record shows the agent ran (Harbor grades only errors raised in
-    `_run_agent`, not an install in setup) and made a model call: a token or a trusted
-    trajectory's call count."""
-    # Review (a boolean counter as model work): Harbor writes these as `int | None`
-    # through pydantic; all 22,000 stored counters were numbers or null (2026-11-02).
-    execution = record.get("agent_execution")
-    usage = record.get("agent_result")
-    if not isinstance(execution, Mapping) or execution.get("started_at") is None:
+def _finished_graded_agent_error(
+    trial_result: Mapping[str, Any], agent_record: Mapping[str, Any] | None
+) -> bool:
+    """Finished, with at least one exception, and Harbor counts the reward beside every
+    one (an exhausted budget or a refusal); any other exception fails the attempt."""
+    kinds = _recorded_exceptions(trial_result, agent_record)
+    if not kinds:
         return False
-    if model_calls is not None and model_calls > 0:
-        return True
-    return isinstance(usage, Mapping) and any(
-        isinstance(count := usage.get(field), int | float) and count > 0
-        for field in USAGE_FIELDS
-    )
+    return all(isinstance(kind, str) and reward_counts(kind) for kind in kinds)
 
 
 def graded_agent_error(
@@ -332,12 +317,19 @@ def graded_agent_error(
     *,
     agent_record: Mapping[str, Any] | None = None,
     reward_errors: Mapping[str, Any] | None = None,
-    model_calls: int | None = None,
 ) -> bool:
-    """A graded agent error (a timeout or a non-zero exit) is non-fatal only after
-    completed, successful grading; *model_calls* is a trusted trajectory's count."""
-    if not _finished_graded_agent_error(trial_result, agent_record, model_calls):
+    """An agent error whose reward Harbor counts is non-fatal only after completed,
+    successful grading."""
+    if not _finished_graded_agent_error(trial_result, agent_record):
         return False
+    return _successful_grade(trial_result, reward_errors)
+
+
+def _successful_grade(
+    trial_result: Mapping[str, Any], reward_errors: Mapping[str, Any] | None
+) -> bool:
+    """The grade a counted agent error keeps: the primary `reward`, finite dimensions,
+    and a reward-error sidecar (None: none read) of aggregate scored rows only."""
     verifier = trial_result.get("verifier_result")
     rewards = verifier.get("rewards") if isinstance(verifier, Mapping) else None
     if not isinstance(rewards, Mapping) or PREFERRED_REWARD_DIMENSION not in rewards:
@@ -368,14 +360,11 @@ def ungraded_agent_error(
     *,
     agent_record: Mapping[str, Any] | None = None,
     reward_errors: Mapping[str, Any] | None = None,
-    model_calls: int | None = None,
 ) -> bool:
-    """A graded agent error whose verifier started but wrote no reward and no reward
+    """A timed-out attempt whose verifier started but wrote no reward and no reward
     error: the attempt is finished and scores 0, as Harbor graded it."""
-    if (
-        not _finished_graded_agent_error(trial_result, agent_record, model_calls)
-        or reward_errors
-    ):
+    kinds = _recorded_exceptions(trial_result, agent_record)
+    if not kinds or reward_errors or any(kind != AGENT_TIMEOUT for kind in kinds):
         return False
     steps = trial_result.get("step_results")
     records = [trial_result, *(steps if isinstance(steps, list) else [])]
@@ -416,14 +405,10 @@ def graded_error_scoring_view(
     *,
     agent_record: Mapping[str, Any] | None = None,
     reward_errors: Mapping[str, Any] | None = None,
-    model_calls: int | None = None,
 ) -> Mapping[str, Any]:
     """The trial as ingestion scores it: a rewardless graded agent error reads as 0."""
     if ungraded_agent_error(
-        trial_result,
-        agent_record=agent_record,
-        reward_errors=reward_errors,
-        model_calls=model_calls,
+        trial_result, agent_record=agent_record, reward_errors=reward_errors
     ):
         return zero_reward_view(trial_result)
     return trial_result
@@ -434,20 +419,15 @@ def scored_agent_error(
     *,
     agent_record: Mapping[str, Any] | None = None,
     reward_errors: Mapping[str, Any] | None = None,
-    model_calls: int | None = None,
 ) -> bool:
-    """A graded agent error (a timeout or a non-zero exit) that counts: its own rewards,
-    or a 0 when the verifier left none (`graded_error_scoring_view`)."""
+    """A graded agent error that counts: its own rewards, or a 0 when the verifier left
+    none (`graded_error_scoring_view`)."""
     return graded_agent_error(
         graded_error_scoring_view(
-            trial_result,
-            agent_record=agent_record,
-            reward_errors=reward_errors,
-            model_calls=model_calls,
+            trial_result, agent_record=agent_record, reward_errors=reward_errors
         ),
         agent_record=agent_record,
         reward_errors=reward_errors,
-        model_calls=model_calls,
     )
 
 
@@ -462,41 +442,45 @@ def classify_agent_record(
     if not isinstance(info, Mapping):
         return None
     message = exception_message(info)
-    if info.get("exception_type") == "TaskImageBuildSetupError":
+    kind = str(info.get("exception_type") or "error")
+    image_build = _IMAGE_BUILD_FAILURES.get(kind)
+    if image_build is not None:
         return AttemptFailure(
-            "agent", TASK_IMAGE_BUILD_SETUP_FAILED, bounded_message(message), True
-        )
-    if info.get("exception_type") == "TaskImageBuildError":
-        return AttemptFailure(
-            "agent", TASK_IMAGE_BUILD_FAILED, bounded_message(message), False
+            "agent", image_build, bounded_message(message), retry_can_help(kind)
         )
     lowered = message.lower()
     if any(mark in lowered for mark in _IMAGE_PULL_MARKS):
         return AttemptFailure(
             "agent", ENVIRONMENT_IMAGE_UNAVAILABLE, bounded_message(message), False
         )
-    kind = str(info.get("exception_type") or "error")
     # Review (PR 1746) asked if a FAILED Batch phase swaps this for agent_execution.
     # In Oct-Nov 2026 all 141 Batch agent failures naming a Harbor ApiError stored this
     # classifier's code as the job's reason and none fell back, so the code reaches the
     # retry scheduler by the same path the earlier agent_environment_error did.
     code = TRANSIENT_AGENT_EXCEPTIONS.get(kind, AGENT_ENVIRONMENT_ERROR)
-    return AttemptFailure("agent", code, exception_detail(kind, info), True)
+    return AttemptFailure(
+        "agent", code, exception_detail(kind, info), retry_can_help(kind)
+    )
 
 
 def classify_step_failures(
-    trial_result: Mapping[str, Any], *, agent_record: Mapping[str, Any] | None = None
+    trial_result: Mapping[str, Any],
+    *,
+    agent_record: Mapping[str, Any] | None = None,
+    reward_errors: Mapping[str, Any] | None = None,
 ) -> AttemptFailure | None:
-    """A multi-step trial is a failed attempt when a step raised other than an agent
-    timeout or a cancellation; a split run's agent steps are in its agent record."""
+    """A multi-step trial is a failed attempt when a step raised other than a counted
+    agent error or a cancellation; a split run's agent steps are in its agent record."""
     if _cancelled(trial_result.get("exception_info")):
         return None  # the run's cancellation outranks any step's earlier failure
+    graded = _successful_grade(trial_result, reward_errors)
     failed = [
         (step.get("step_name") or "unnamed", failure)
         for record in (agent_record, trial_result)
         if record is not None and isinstance(record.get("step_results"), list)
         for step in record["step_results"]
-        if isinstance(step, Mapping) and (failure := _step_failure(step)) is not None
+        if isinstance(step, Mapping)
+        and (failure := _step_failure(step, graded=graded)) is not None
     ]
     if not failed:
         return None
@@ -522,38 +506,28 @@ def _cancelled(info: object) -> bool:
     return isinstance(kind, str) and "cancel" in kind.lower()
 
 
-def _step_failure(step: Mapping[str, Any]) -> AttemptFailure | None:
-    """One step's failure: a Harbor verifier exception, a grader image that did not
-    build, or the agent-side mapping; None for a clean step or an agent timeout."""
+def _step_failure(step: Mapping[str, Any], *, graded: bool) -> AttemptFailure | None:
+    """One step's failure: a verifier exception, an unbuilt grader image or the agent
+    mapping; None when clean or Harbor counts it beside a *graded* trial's reward."""
     info = step.get("exception_info")
     kind = info.get("exception_type") if isinstance(info, Mapping) else None
-    if not isinstance(info, Mapping) or kind == AGENT_TIMEOUT:
+    # A timeout without a reward is the 0 rule (`ungraded_agent_error`); no other is.
+    counted = isinstance(kind, str) and reward_counts(kind)
+    if not isinstance(info, Mapping) or (counted and (graded or kind == AGENT_TIMEOUT)):
         return None
     if _cancelled(info):
         return None
     image = classify_verifier_phase(step, None)  # grader images are named by path
     if image is not None or not isinstance(kind, str) or kind.startswith("TaskImage"):
-        return image or _agent_step_failure(step, kind)
-    if kind in RETRYABLE_GRADING_EXCEPTIONS | NONRETRYABLE_GRADING_EXCEPTIONS:
+        return image or classify_agent_record(step)
+    if kind in GRADER_EXCEPTION_TYPES:
         return AttemptFailure(
             "verifier",
             grading_exception_reason(kind),
             exception_detail(kind, info),
-            kind in RETRYABLE_GRADING_EXCEPTIONS,
+            retry_can_help(kind),
         )
-    return _agent_step_failure(step, kind)
-
-
-def _agent_step_failure(step: Mapping[str, Any], kind: object) -> AttemptFailure | None:
-    """The agent-side mapping; retry_policy's non-retryable types stay non-retryable."""
-    failure = classify_agent_record(step)
-    if (
-        failure is not None
-        and isinstance(kind, str)
-        and kind in NONRETRYABLE_AGENT_EXCEPTIONS
-    ):
-        return failure._replace(retryable=False)
-    return failure
+    return classify_agent_record(step)
 
 
 def classify_verifier_phase(
@@ -562,18 +536,13 @@ def classify_verifier_phase(
     """A verifier that reported NOT SCORED graded nothing: the attempt failed in
     the verifier phase. A judge CLI refused for credentials is named as such."""
     info = trial_result.get("exception_info")
-    if isinstance(info, Mapping) and info.get("exception_type") in (
-        "TaskImageBuildError",
-        "TaskImageBuildSetupError",
-    ):
+    kind = info.get("exception_type") if isinstance(info, Mapping) else None
+    image_build = _IMAGE_BUILD_FAILURES.get(kind) if isinstance(kind, str) else None
+    if image_build is not None and isinstance(info, Mapping):
         message = str(info.get("exception_message") or "")
         if _TESTS_IMAGE.match(message):
-            setup = info.get("exception_type") == "TaskImageBuildSetupError"
             return AttemptFailure(
-                "verifier",
-                TASK_IMAGE_BUILD_SETUP_FAILED if setup else TASK_IMAGE_BUILD_FAILED,
-                bounded_message(message),
-                setup,
+                "verifier", image_build, bounded_message(message), retry_can_help(kind)
             )
     if not verifier_stdout or not _NOT_SCORED_LINE.search(verifier_stdout):
         return None

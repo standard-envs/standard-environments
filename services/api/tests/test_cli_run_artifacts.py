@@ -2794,30 +2794,32 @@ def test_completed_grade_accepts_a_superseded_step_aggregate_error(tmp_path):
     )
 
 
-def test_completed_grade_scores_a_rewardless_exit_by_its_trajectory_calls(tmp_path):
-    """As `_status` does: a non-zero exit with null counters whose trajectory shows
-    model calls, and whose verifier wrote no reward, is admitted as a 0."""
+@pytest.mark.parametrize(
+    ("error", "admitted"),
+    [("AgentSafetyRefusalError", True), ("NonZeroAgentExitCodeError", False)],
+)
+def test_completed_grade_admits_an_agent_error_as_harbor_counts(
+    tmp_path, error, admitted
+):
+    """As `_status` does: a graded refusal is admitted and a non-zero exit after model
+    calls is refused, as Harbor's table counts their rewards (issue 1863)."""
     catalog, jobs, _, _ = _publication_evidence(tmp_path)
     candidate = (
         _publication_inventory(catalog, jobs).datasets[0].trials[0].trial_candidate
     )
     result = dict(candidate.result)
-    result.pop("verifier_result", None)
-    result["exception_info"] = {"exception_type": "NonZeroAgentExitCodeError"}
-    result["verifier"] = {"started_at": "2026-10-07T12:59:30Z"}
-    result["agent_result"] = {
-        "n_input_tokens": None,
-        "n_cache_tokens": None,
-        "n_output_tokens": None,
-    }
+    result["exception_info"] = {"exception_type": error}
     result["agent_execution"] = {
         "started_at": "2026-10-07T12:50:00Z",
         "finished_at": "2026-10-07T12:59:00Z",
     }
     evidence = replace(candidate.evidence, agent_model_calls=3)
-    cli_run_artifacts._validate_completed_grade(
-        replace(candidate, result=result, evidence=evidence)
-    )
+    graded = replace(candidate, result=result, evidence=evidence)
+    if admitted:
+        cli_run_artifacts._validate_completed_grade(graded)
+    else:
+        with pytest.raises(ValueError, match="trial failed or has no result"):
+            cli_run_artifacts._validate_completed_grade(graded)
 
 
 def test_admin_typed_call_binding_rejects_same_byte_symlink(tmp_path):
@@ -3052,30 +3054,34 @@ def test_publication_analysis_accepts_successfully_graded_agent_timeout(tmp_path
     assert not _publication_inventory(catalog, jobs).issues
 
 
-@pytest.mark.parametrize("worked", [True, False])
-@pytest.mark.parametrize("reward", [True, False])
-def test_publication_analysis_accepts_a_non_zero_agent_exit_harbor_graded(
-    tmp_path, reward, worked
+@pytest.mark.parametrize(
+    ("error", "reward", "admitted"),
+    [
+        ("AgentSafetyRefusalError", True, True),
+        ("AgentSafetyRefusalError", False, False),
+        ("NonZeroAgentExitCodeError", True, False),
+        ("NonZeroAgentExitCodeError", False, False),
+    ],
+)
+def test_publication_analysis_admits_an_agent_error_as_harbor_counts(
+    tmp_path, error, reward, admitted
 ):
-    """Harbor grades after a non-zero exit while the agent ran: its reward, or a 0 when
-    it left none; an exit before any model call left no work and is refused."""
+    """Publication admits an agent error only where Harbor counts its reward: a graded
+    refusal, never a non-zero exit, and no 0 for either without a reward."""
     catalog, jobs, _, _ = _publication_evidence(tmp_path)
     paths = list(jobs.glob("**/analysis-0/result.json"))
     assert paths
     for path in paths:
         result = json.loads(path.read_text())
-        result["exception_info"] = {"exception_type": "NonZeroAgentExitCodeError"}
+        result["exception_info"] = {"exception_type": error}
         # A Harbor result that ran its agent records the run's window and usage.
         result["agent_execution"] = {
             "started_at": "2026-10-08T13:20:00Z",
             "finished_at": "2026-10-08T13:29:50Z",
         }
-        tokens = 1291 if worked else None
-        result["agent_result"] = {
-            "n_input_tokens": tokens,
-            "n_cache_tokens": tokens,
-            "n_output_tokens": tokens,
-        }
+        result["agent_result"] = dict.fromkeys(
+            ("n_input_tokens", "n_cache_tokens", "n_output_tokens"), 1291
+        )
         if not reward:
             result["verifier_result"] = None
             result["verifier"] = {
@@ -3083,7 +3089,7 @@ def test_publication_analysis_accepts_a_non_zero_agent_exit_harbor_graded(
                 "finished_at": "2026-10-08T13:30:06Z",
             }
         path.write_text(json.dumps(result))
-    assert bool(_publication_inventory(catalog, jobs).issues) is not worked
+    assert bool(_publication_inventory(catalog, jobs).issues) is not admitted
 
 
 def test_publication_analysis_accepts_an_agent_timeout_with_no_reward(tmp_path):
