@@ -150,6 +150,10 @@ def upgrade() -> None:
                 AND ({", ".join(f"r.{column}" for column in columns)})
                     IS DISTINCT FROM ({unset})"""
         )
+    # Review finding, shown invalid: the widened columns need no backfill. On a grouped
+    # job, `output_dir` is set only by `record_handle`, with `external_ref`, and
+    # `retained_output_ref` only by the terminal proof, with `terminal_status`; both
+    # are asked columns, so each such commit already asked for the group.
     for table, widened in ASK_COLUMNS.items():
         _ask_on(table, widened)
 
