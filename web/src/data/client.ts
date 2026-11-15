@@ -550,7 +550,8 @@ const runReadinessWireSchema = z.object({
 export const forkOriginWireSchema = z.object({
   version: z.number().int().positive(),
   latest_version: z.number().int().positive().nullable(),
-  can_update: z.boolean(),
+  // Defaulted so an API one release behind, which sends none, still parses.
+  can_update: z.boolean().default(false),
 });
 
 /** Maps a task read's `fork_origin`; null when the API sends none. */

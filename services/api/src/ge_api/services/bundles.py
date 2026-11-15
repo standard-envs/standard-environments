@@ -681,28 +681,8 @@ async def index_prepared_bundle(
     persist_taxonomy: bool = False,
     extend_line: bool = False,
 ) -> IngestResult:
-    """Index one already-stored bundle, one row per version.
-
-    Identity is Harbor's content digest; the archive digest is only an address.
-    See the module docstring for why conflating them breaks trial resolution.
-
-    `forked_from_digest` and `provenance` are what `services.forks` needs and
-    nothing else sets (SPEC 8.4g). Both are arguments rather than post-insert
-    updates because the visibility trigger reads the row as it is inserted: a
-    fork written without its parent digest lands with the parent's visibility
-    and would have to be re-privatised by a second statement, which is exactly
-    the window R25 exists to close. `provenance` defaults to the column's own
-    default; a fork passes the parent's so forking a benchmark task can never
-    quietly upgrade it into something listable (SPEC 8.6).
-
-    `persist_taxonomy` is deliberately independent of provenance. Only a
-    canonical dataset publication may extend the shared benchmark vocabulary;
-    standalone, private, fork, and authoring paths keep their extracted values
-    on the task without registering terms or suggestions.
-
-    `extend_line` lands a fork version on the caller's own fork line, which the
-    caller has checked (`fork_updates`), rather than refusing the held identity.
-    """
+    """Index a stored bundle as a version keyed by Harbor's digest. Fork fields go in
+    the insert, which the visibility trigger reads; `extend_line` grows a fork line."""
     metadata = prepared.metadata
     digest = prepared.digest
     stored = prepared.stored
@@ -799,6 +779,7 @@ async def index_prepared_bundle(
         )
     )
 
+    # Only a canonical dataset publication persists terms into the shared vocabulary.
     taxonomy = await resolve_taxonomy(
         session,
         ExtractedTaxonomy(domain=metadata.domain, category=metadata.category),

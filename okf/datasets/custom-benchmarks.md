@@ -981,8 +981,9 @@ launcher's task list and the Task QA task list show runs or tasks to pick, not a
 A draft card and the draft workbench show a draft, which is not a task read. The public benchmark
 page has no Update action for a visitor. `fork_origin.can_update` is true only for the fork's owner
 (`contributor_id`), on a version nobody has superseded, when the newest accepted version is also
-`runnable_to` the reader; the same query takes `max(version)` under both rules. Update all and the
-off/notify/auto setting are later slices of #1841.
+`runnable_to` the reader; the same query takes `max(version)` under both rules. The web reads a
+missing `can_update` as false, so a task read from an API one release behind still parses. Update
+all and the off/notify/auto setting are later slices of #1841.
 
 A fork's owner can update it to the origin's newer version (#1841, second slice,
 2026-11-15). `GET /forks/{id}/update` previews and
@@ -993,10 +994,18 @@ who cannot open the fork with 404. The newer version must be `runnable_to` the o
 grant is refused with 409. The preview is a three-way compare of manifest entries (base = the origin
 version the fork names, fork, target = newest accepted visible version): a path only the origin
 changed is `origin`, one only the fork changed is `fork`, and one both changed differently is
-`conflict`. `task.toml` is compared after renaming the origin's copies to the fork's name. A conflict
-takes the origin's copy unless `keep_fork` names it; a `keep_fork` path that is no conflict is 422.
-There is no text merge. The save locks both identities (sorted), then the fork and target rows, then
-the draft, and writes the fork line's next version directly, with no draft step:
+`conflict`. `task.toml` is compared after renaming the origin's copies to the fork's name. A path
+that is a file on one side and a folder on the other, where both sides changed something at or
+under it (`_clashes`), is one `conflict` at its outermost path. The paths under it are left out of
+the preview and take that conflict's side whole (`PathMerge.under`), since a manifest cannot hold a
+file with entries below it. A conflict takes the origin's copy unless `keep_fork` names it. Each
+`keep_fork` path is checked, in the order sent, against the preview's conflicts, which the manifest
+bounds; the first that is no conflict is refused with 422, naming that path alone. No count cap
+applies (Code rule 12). There is no text merge. The save locks both identities (sorted), then the
+fork and target rows, then the target's benchmark grants (`lock_task_benchmark_grants`: Edit grants
+exclusively, publications shared) before its `runnable_to` check, as `fork_for_user` locks its
+source benchmarks before its own, so a grant downgrade either waits for the update or refuses it.
+Then it locks the draft and writes the fork line's next version directly, with no draft step:
 `index_prepared_bundle(..., forked_from_digest=target.digest, extend_line=True)`. `extend_line` lets a
 row with a lineage digest take an identity that already has versions, which forking refuses. State
 is `draft` when the new version holds any file the owner edited (a `fork` path or a kept conflict);
@@ -1005,10 +1014,12 @@ target unless the trigger copied a Skill2Env origin). Image bindings come from t
 binds a reference and from the old version otherwise. Labels come through `inherit_task_taxonomy`
 from the target, as a fork takes its parent's, and from the old version when the target has none.
 Benchmark memberships move through `repoint_members`, and runs stay on the old version. A clean
-draft of the old version (its current revision is the fork's digest) follows the update as after a
-save: it gets a revision holding the new version's manifest and its `base_task_id` moves to the new
-version. Refusals (409): a draft of the fork whose current revision differs from the fork's digest
-has unsaved edits ("save or discard your draft first"; provisional, pending the principal's answer).
+draft of the old version (its current revision's `manifest_digest` is the fork's `archive_digest`)
+follows the update as after a save: it gets a revision holding the new version's manifest and its
+`base_task_id` moves to the new version. The manifest is compared, not Harbor's digest, because that
+digest ignores file modes, so a draft that only changed a mode would have been dropped. Refusals
+(409): a draft of the fork whose current revision's manifest differs from the fork's has unsaved
+edits ("save or discard your draft first"; provisional, pending the principal's answer).
 The preview refuses it too, so the dialog shows that reason instead of a plan that would 409. Other
 refusals: the target moved past `to_version` since the preview; a version of the fork already holds
 the merged digest, since `tasks.digest` is unique (so the chip stays when the fork already made every
@@ -1017,7 +1028,8 @@ is superseded; the fork is current or not a fork. `test_fork_update.py` covers e
 button (`components/fork-update.tsx`) sits beside the chip in the task page header and in every
 `TaskSetTable` row, outside the row link. It fetches the preview when its dialog opens, fetches it
 again after a refused save (keeping only kept conflicts the new preview still offers, and refreshing
-the page's chip), and opens the new version's task page after the save. The dialog renders on
+the page's chip and the benchmark rows, as a save does), and opens the new version's task page after
+the save. The dialog renders on
 `document.body`: inside the task page header, whose backdrop blur contains fixed children, its
 overlay took the header's size and covered "Keep my copy".
 

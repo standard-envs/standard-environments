@@ -166,3 +166,10 @@
   status: unknown
   method: "Dependency-only: named because custom-benchmarks.md gained one sentence saying the fork Update dialog renders on document.body. Searched both bodies for document.body, portal, backdrop, Keep my copy, fork-update, ForkUpdate, Update dialog and workspace-header: no hits, so neither describes where that dialog renders. These notes were not re-read."
   details: "custom-benchmarks.md: the fork Update dialog renders on document.body (a56e995c6)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T20:09:49Z"
+  kind: reread
+  status: pass
+  method: "Re-read the fork Update paragraphs (first and second slice) against fork_updates.py (_clashes, merge_paths, PathMerge.under, _prepare, _sources lock, _require_saved_draft, apply_update keep_fork loop), benchmark_access.lock_task_benchmark_grants, forks.fork_for_user's lock order, web/src/data/client.ts forkOriginWireSchema and fork-update.tsx onError. Did not re-read the note's other sections."
+  details: "#1968 review fixes: a file/folder clash is one conflict over its subtree; keep_fork refuses the first non-conflict path alone with no cap; the save locks the target's benchmark grants before runnable_to; a clean draft is matched by manifest digest so a mode-only edit holds the update; a missing can_update reads as false; a refused save rereads benchmark rows."
