@@ -1,13 +1,19 @@
 """A migration that loses a deadlock to live traffic is run again."""
 
+import threading
+import time
+from uuid import uuid4
+
 import psycopg.errors
 import pytest
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.exc import OperationalError
 
 from ge_api.db.migration_retry import (
+    MIGRATION_LOCK_TIMEOUT_SECONDS,
     RETRY_DELAY_SECONDS,
     LockLossAfterCommit,
+    bound_lock_waits,
     replay_only_if_nothing_committed,
     upgrade_until_applied,
 )
@@ -153,3 +159,102 @@ def test_a_deadlock_raised_by_the_commit_itself_is_still_retried() -> None:
     upgrade_until_applied(upgrade, sleep=sleeps.append)
 
     assert sleeps == [RETRY_DELAY_SECONDS]
+
+
+def test_a_read_queued_behind_blocked_migration_ddl_waits_only_its_lock_limit(
+    migrated_database: str,
+) -> None:
+    """A long reader blocks the DDL; a later reader queues behind the DDL until it
+    gives up (2026-11-15: readers queued behind a 30 s wait for 19 minutes)."""
+    engine = create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    table = f"lock_wait_{uuid4().hex[:12]}"
+    queued, lost, released = threading.Event(), threading.Event(), threading.Event()
+    attempts: list[int] = []
+    sleeps: list[float] = []
+    errors: list[BaseException] = []
+
+    def note_ddl(_conn: object, _cursor: object, statement: str, *_a: object) -> None:
+        """Signal the test once the ALTER is on its way to the database."""
+        if statement.startswith("ALTER TABLE"):
+            queued.set()
+
+    def upgrade() -> None:
+        """Add a column the way a migration does, under the migration lock limit."""
+        attempts.append(len(attempts) + 1)
+        with (
+            engine.connect() as connection,
+            replay_only_if_nothing_committed(connection),
+        ):
+            event.listen(connection, "before_cursor_execute", note_ddl)
+            with connection.begin():
+                bound_lock_waits(connection)
+                connection.execute(text(f"ALTER TABLE {table} ADD COLUMN c integer"))
+
+    def wait_for_holder(delay: float) -> None:
+        """Stand in for the retry pause until the test ends the long reader."""
+        sleeps.append(delay)
+        lost.set()
+        released.wait(60)
+
+    def migrate() -> None:
+        """Run the upgrade loop, keeping any error for the test thread."""
+        try:
+            upgrade_until_applied(upgrade, sleep=wait_for_holder)
+        except BaseException as exc:
+            errors.append(exc)
+
+    with engine.begin() as connection:
+        connection.execute(text(f"CREATE TABLE {table} (id integer)"))
+    holder, reader = engine.connect(), engine.connect()
+    migration = threading.Thread(target=migrate)
+    read_error: OperationalError | None = None
+    try:
+        holder.begin()
+        holder.execute(text(f"SELECT * FROM {table}"))
+        migration.start()
+        assert queued.wait(10)
+        time.sleep(0.2)  # One-shot: give the ALTER time to reach its lock wait.
+        waiting = reader.scalar(
+            text(
+                "SELECT count(*) FROM pg_locks "
+                "WHERE relation = CAST(:t AS regclass) AND NOT granted"
+            ),
+            {"t": table},
+        )
+        reader.rollback()
+        assert waiting == 1
+        started = time.monotonic()
+        try:
+            with reader.begin():
+                reader.execute(text("SET LOCAL lock_timeout = '5s'"))
+                reader.execute(text(f"SELECT * FROM {table}"))
+        except OperationalError as exc:
+            read_error = exc
+        waited = time.monotonic() - started
+        assert lost.wait(60)
+    finally:
+        holder.rollback()
+        released.set()
+        if migration.ident is not None:
+            migration.join(60)
+        holder.close()
+        reader.close()
+        with engine.begin() as connection:
+            columns = connection.scalars(
+                text(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_name = :t ORDER BY column_name"
+                ),
+                {"t": table},
+            ).all()
+            connection.execute(text(f"DROP TABLE {table}"))
+        engine.dispose()
+
+    assert errors == []
+    assert read_error is None
+    assert waited < MIGRATION_LOCK_TIMEOUT_SECONDS + 1
+    assert (attempts, sleeps[:1], columns) == (
+        [1, 2],
+        [RETRY_DELAY_SECONDS],
+        ["c", "id"],
+    )

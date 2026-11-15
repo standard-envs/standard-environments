@@ -19,9 +19,21 @@ LOCK_NOT_AVAILABLE = "55P03"
 RETRY_DELAY_SECONDS = 5.0
 """Pause before the next attempt, so the live transaction that won can finish."""
 
+MIGRATION_LOCK_TIMEOUT_SECONDS = 30
+"""How long a migration transaction waits for one lock before it gives up.
+2026-10-27: a migration held `tasks` while blocked by a leaked txn."""
+
 
 class LockLossAfterCommit(RuntimeError):
     """A lock lost (deadlock or timeout) after an `autocommit_block` committed work."""
+
+
+def bound_lock_waits(connection: Connection) -> None:
+    """Give a migration transaction its lock wait limit; autocommit DDL keeps none."""
+    if connection.get_execution_options().get("isolation_level") != "AUTOCOMMIT":
+        connection.exec_driver_sql(
+            f"SET LOCAL lock_timeout = '{MIGRATION_LOCK_TIMEOUT_SECONDS}s'"
+        )
 
 
 def lost_to_live_traffic(exc: OperationalError) -> bool:
