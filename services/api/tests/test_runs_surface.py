@@ -2136,6 +2136,49 @@ async def test_only_the_owner_part_reads_differently_for_the_owner(
     assert differs - {"can_retry_agent"} == set(RunOwnerPart.model_fields) | {
         "redacted"
     }
+    # Each field's value, from what this test wrote: the owner's as written.
+    judge = {"REWARDKIT_JUDGE": "codex"}
+    written = {"llama_extra_args": ["--api-key", "sk-SECRET"]}
+    withheld: dict[str, object] = {
+        "external_ref": None,
+        "env": {},
+        "refused_env_names": [],
+        "refused_env_count": 0,
+        "skill_overlay": None,
+        "model_load_settings": {},
+    }
+    expected = {
+        (shown, RUNNER): {
+            "external_ref": EXTERNAL_REF,
+            "env": judge,
+            "refused_env_names": [],
+            "refused_env_count": 0,
+            "skill_overlay": shown.harbor_job_config["skill_overlay"],
+            "model_load_settings": written,
+        },
+        # A refused pair hides the whole mapping (`safe_job_env_selectors`).
+        (refused, RUNNER): {
+            "external_ref": EXTERNAL_REF,
+            "env": {},
+            "refused_env_names": ["CLAUDE_CODE_MODEL_EFFORT"],
+            "refused_env_count": 1,
+            "skill_overlay": None,
+            "model_load_settings": {},
+        },
+        (shown, STRANGER): withheld,
+        (refused, STRANGER): withheld,
+    }
+    fingerprint = _row(theirs, shown)["model_load_settings"]
+    for (run, who), values in expected.items():
+        row = _row(mine if who == RUNNER else theirs, run)
+        read = {name: row[name] for name in RunOwnerPart.model_fields}
+        if (run, who) == (shown, STRANGER):
+            read["model_load_settings"] = {}
+        assert (read, row["redacted"]) == (values, who != RUNNER), (run.job_id, who)
+    # A stranger reads the argument list as one fingerprint, never its text.
+    assert set(fingerprint) == {"llama_extra_args"}
+    assert isinstance(fingerprint["llama_extra_args"], str)
+    assert fingerprint != written and "sk-SECRET" not in str(fingerprint)
 
 
 def test_run_ids_are_uuids(corpus) -> None:
