@@ -420,8 +420,8 @@ every pass that commits keeps each one's digest or `none:` marker (`ask_unsource
 `ge_worker.main`). The ask runs there, not in the score worker's start-up pass, because a release stops the old control
 worker before it starts the new one (`infra/main-vm/ge-release.sh`), so no older release's control worker can take the
 pass and store the parts without the new fields; the score and control workers restart in no fixed order. An ask that
-fails is logged (`unsourced listing ask failed`) and the worker serves on; no timer retries it, and the next control
-worker start asks again. The same ask covers
+fails is logged (`unsourced listing ask failed`) and the worker serves on while it asks again after a failure-only
+backoff of 5, 10, 20, then every 30 seconds, until an ask succeeds or the worker stops. The same ask covers
 each listing whose `shape` digest is missing or differs from `_SHAPE_DIGEST`, the hash of the `PublicLeaderboard` and
 `PublicAnalysis` JSON schemas with their titles and descriptions removed, so a field or type change moves it and a
 docstring edit does not. That pass rebuilds both parts whatever their source digests say, except that a held

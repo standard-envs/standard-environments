@@ -1413,8 +1413,9 @@ pass per start, asking a pass of each public listing missing a part's digest or 
 under an older shape (`okf/datasets/custom-benchmarks.md`); it runs here rather than in the
 score queue's `project_queued`, since a release stops the old control worker before
 starting the new one, so the asked pass runs on the release that asked it. It logs
-`asked unsourced listing passes listings=N`, or `unsourced listing ask failed type=…` and
-serves on, the next start asking again.
+`asked unsourced listing passes listings=N`, or `unsourced listing ask failed type=…;
+retrying in Ns` and serves on, asking again after 5, 10, 20, then every 30 seconds until an
+ask succeeds or the worker stops.
 The migration widens the `trials` UPDATE trigger to watch `agent_name` and
 `artifacts_digest`, and the `job_submissions` one to watch `output_dir`, since tool
 classes and a trace's revision read them. Every `trials` trigger also queues each family

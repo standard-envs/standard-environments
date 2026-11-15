@@ -476,8 +476,8 @@ async def test_unsourced_listings_are_asked_once_by_the_process_serving_control(
 async def test_a_failed_listing_ask_is_logged_and_the_worker_serves_on(
     lifecycle, caplog
 ):
-    """A start whose listing ask raises logs it, keeps serving, sets no retry timer and
-    stops cleanly; the next start asks again."""
+    """A start whose listing ask raises logs it and keeps serving, and a stop during the
+    retry's backoff ends the worker cleanly."""
     lifecycle.settings.serves = ["control"]
     lifecycle.listing_asks.side_effect = RuntimeError("database gone")
     caplog.set_level(logging.WARNING, logger="ge_worker")
@@ -496,6 +496,54 @@ async def test_a_failed_listing_ask_is_logged_and_the_worker_serves_on(
         if not running.done():
             running.cancel()
         await asyncio.gather(running, return_exceptions=True)
+
+
+async def test_a_failed_listing_ask_is_retried_after_backoff_until_it_asks(
+    monkeypatch, caplog
+):
+    """An ask that fails waits the first backoff step, then asks again; the success
+    ends the loop with one more ask and no further wait."""
+    asks = AsyncMock(side_effect=[RuntimeError("database gone"), 3])
+    monkeypatch.setattr(
+        "ge_api.services.public_benchmarks.ask_unsourced_listings", asks
+    )
+    waits: list[float] = []
+
+    async def wait(seconds: float) -> None:
+        """Record the backoff instead of sleeping."""
+        waits.append(seconds)
+
+    caplog.set_level(logging.INFO, logger="ge_worker")
+    sessionmaker = object()
+    await asyncio.wait_for(main._ask_unsourced_listings(sessionmaker, wait), 2)
+    assert asks.await_count == 2
+    assert all(call.args == (sessionmaker,) for call in asks.await_args_list)
+    assert waits == [main._backoff_delay(0)]
+    assert "unsourced listing ask failed type=RuntimeError" in caplog.text
+    assert "asked unsourced listing passes listings=3" in caplog.text
+
+
+async def test_a_listing_ask_cancelled_during_its_backoff_exits_clean(monkeypatch):
+    """Shutdown cancels a retry waiting out its backoff: the task ends cancelled, with
+    no further ask and no other error."""
+    asks = AsyncMock(side_effect=RuntimeError("database gone"))
+    monkeypatch.setattr(
+        "ge_api.services.public_benchmarks.ask_unsourced_listings", asks
+    )
+    waiting = asyncio.Event()
+
+    async def wait(seconds: float) -> None:
+        """Hold the backoff open until cancelled."""
+        waiting.set()
+        await asyncio.Event().wait()
+
+    task = asyncio.create_task(main._ask_unsourced_listings(object(), wait))
+    await asyncio.wait_for(waiting.wait(), 2)
+    task.cancel()
+    finished = await asyncio.gather(task, return_exceptions=True)
+    assert isinstance(finished[0], asyncio.CancelledError)
+    assert task.cancelled()
+    assert asks.await_count == 1
 
 
 async def test_shutdown_interrupts_worker_change_waits(lifecycle, monkeypatch):

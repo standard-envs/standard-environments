@@ -16,7 +16,7 @@ import os
 import signal
 import sys
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from datetime import timedelta
 from functools import partial
 from pathlib import Path
@@ -120,17 +120,29 @@ async def run() -> None:
         watchdog.stop()
 
 
-async def _ask_unsourced_listings(sessionmaker: Any) -> None:
-    """Ask each listing pass a part or shape owes; a failure is logged and the worker
-    serves on, with no retry until its next start."""
+async def _ask_unsourced_listings(
+    sessionmaker: Any, sleep: Callable[[float], Awaitable[object]] = asyncio.sleep
+) -> None:
+    """Ask each listing pass a part or shape owes; a failure is logged and asked again
+    after `_backoff_delay` while the worker serves on, until it succeeds or stops."""
     from ge_api.services.public_benchmarks import ask_unsourced_listings
 
-    try:
-        asked = await ask_unsourced_listings(sessionmaker)
-    except Exception as exc:  # noqa: BLE001 -- the next worker start retries it
-        logger.warning("unsourced listing ask failed type=%s", type(exc).__name__)
+    attempt = 0
+    while True:
+        try:
+            asked = await ask_unsourced_listings(sessionmaker)
+        except Exception as exc:  # noqa: BLE001 -- retried after a failure-only backoff
+            delay = _backoff_delay(attempt)
+            logger.warning(
+                "unsourced listing ask failed type=%s; retrying in %ss",
+                type(exc).__name__,
+                delay,
+            )
+            await sleep(delay)
+            attempt += 1
+            continue
+        logger.info("asked unsourced listing passes listings=%d", asked)
         return
-    logger.info("asked unsourced listing passes listings=%d", asked)
 
 
 async def serve(settings: WorkerSettings) -> None:
@@ -760,13 +772,18 @@ def main() -> None:
         raise
 
 
+def _backoff_delay(attempt: int) -> int:
+    """Seconds before retry *attempt* (from 0): 5, 10, 20, then 30 for every later."""
+    return min(30, 5 * 2 ** min(attempt, 3))
+
+
 def _restart_after_fault(exc: WorkerFailFast) -> None:
     """Carry bounded backoff across exec so a checkout update reloads every retry."""
     try:
         attempt = max(0, int(os.environ.get("GE_WORKER_RESTART_ATTEMPT", "0")))
     except ValueError:
         attempt = 0
-    delay = min(30, 5 * 2 ** min(attempt, 3))
+    delay = _backoff_delay(attempt)
     logger.error("worker refused to poll: %s; restarting in %ss", exc, delay)
     previous = signal.signal(signal.SIGTERM, _interrupt_restart)
     try:
