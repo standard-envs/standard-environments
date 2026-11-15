@@ -36,6 +36,18 @@ Error handling (`client.py:46-52`): the plugin reads `error.message` and `error.
 - Filters: a list with `id`, `criteria`, `action`. Create adds and delete removes. The plugin accepts a 404 on delete.
 - The mail the plugin accepts has `From` an exact seeded address and an `Authentication-Results` header of the form `mx.google.com; ... dmarc=pass ... header.from=<domain>` (`src/intake/senders.py:75-87`), plus a body in `text/plain` or `text/html`, base64url, in `payload.body.data` or in `payload.parts[]`.
 
+## What the fake answers
+`generator/world/fake_gmail.py` answers the calls intake, the renewal and a run's ending make, and nothing the sources card makes.
+- Answered: GET and POST `/labels`, GET `/profile`, POST `/watch`, GET `/history`, GET `/messages` by label (with `q=after:<epoch seconds>` or no `q`), GET `/messages/{id}` with `format=full`, POST `/messages/{id}/modify`.
+- Not answered yet, each a logged 404: the three filter calls, the sender search (`q=from:...`, `maxResults`), and `format=metadata` and `format=raw`. They belong to the sources card, which no scenario opens.
+- The world puts mail in with `deliver(message, labels)`: a full message resource, which gets `UNREAD`, `INBOX` and the named labels, the next history id, and one history record. It publishes nothing to Pub/Sub; whoever builds the world joins the two.
+- A token is checked by a function the world passes in (the Google sign-in fake's, once it exists). A call without a `Bearer` token that function accepts is 401 and changes nothing.
+- One page only: no answer carries `nextPageToken`.
+- A cursor below the history id the mailbox started at is Gmail's recorded 404 (`history-too-old.json`), and so is a message that is not there.
+- Not recorded from Gmail, so the fake's own reading: the 401 body, the 409 on a label that exists, the 400 for a label id the mailbox lacks or a malformed watch or history request, and the answers to label create and `modify`.
+- `modify` adds no history record.
+- No quota refusal can be asked for yet.
+
 ## What a verifier can read back
 - The alert email carries exactly one of `triage/pr`, `triage/no-action`, `triage/needs-you` after a run. The new ending replaces the other two (`closing.py:51`, `labels.py:11-13`). If the label call failed it was only logged, so a missing label is not proof that no run happened.
 - Mail that started no run carries `triage/no-action` (`ingest.py:124`).
