@@ -408,6 +408,9 @@ function pairShown(analysis: PublicAnalysis, pair: AnalysisPair): Shown {
 /** The All chip: each leaderboard row with a mean score, the one the leaderboard prints, best first, in the colour its tile
  *  group wears, scored on its covered tasks of the benchmark's. */
 function allShown(analysis: PublicAnalysis, board: LeaderboardRow[]): Shown {
+  // Review note (All reads the leaderboard part, not the analysis part): All shows who leads as the leaderboard ranks
+  // it, so its means, covered tasks and task count are the leaderboard rows' own, the figures its Covered column
+  // prints; every row's task_count is the benchmark's (`_public_row`), and a rows change redraws All in `set`.
   const slots = slotsBeside(analysis.models, board);
   return { label: "Mean score by model", tasks: board[0]?.task_count ?? 0,
     rows: board.flatMap(/** Row *index* as a bar, or none without a mean score. */ (row, index) => (row.mean_score === null ? [] : [{
@@ -553,18 +556,21 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
     const scored = Boolean(shown?.rows.length);
     total.textContent = String(sum);
     redraw(domainTable, domainRows(analysis, sum));
-    // All comes first, its count the benchmark's tasks, then the pairs; All has no domain, so no slice of its own.
-    const all = { key: ALL, name: "All", tasks: board[0]?.task_count ?? 0, domain: null };
+    // All comes first, its count the benchmark's tasks once the leaderboard has come, then the pairs; All has no
+    // domain, so no slice of its own.
+    const all = { key: ALL, name: "All", tasks: board[0]?.task_count, domain: null };
     const options = listed.length ? [all, ...listed.map(/** *each* as a chip. */ each =>
       ({ key: pairKey(each), name: pairName(analysis, each), tasks: each.tasks, domain: each.domain }))] : [];
     redraw(chips, ...options.map(each => {
       const chip = button(doc, "pairChip", each.name, () => { picked = each.key; render(); });
-      chip.append(" ", el(doc, "span", "pairCount", String(each.tasks)));
-      chip.setAttribute("aria-label", `${each.name}, ${tasksText(each.tasks)}`);
+      if (each.tasks !== undefined) chip.append(" ", el(doc, "span", "pairCount", String(each.tasks)));
+      chip.setAttribute("aria-label", each.tasks === undefined ? each.name : `${each.name}, ${tasksText(each.tasks)}`);
       chip.setAttribute("aria-pressed", String(each.key === picked));
       chip.dataset.focus = `pair:${each.key}`;
       // The ring's card opens only under a pointer, so a chip reached by keyboard opens its domain's card instead.
       const slice = analysis.domains.findIndex(domain => domain.key === each.domain);
+      // Review note (a pair outside `domains` would lose its card): `domains` holds every term of the domain axis and a
+      // pair's domain is one of them (`public_benchmarks.py`), so only All has no slice.
       chip.addEventListener("focus", () => {
         if (!charts || slice < 0 || !chip.matches(":focus-visible")) return;
         // A card on a ring off the screen cannot be read, so the ring comes into view first.
@@ -707,7 +713,8 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
         shownBoard = rowsText;
         board = rows;
       }
-      if (text !== shown) {
+      // A rows-only change redraws All's bars under the same guard as a new part.
+      if (text !== shown || rowsChanged) {
         shown = text;
         try {
           // A part whose tasks all lack a domain label has no slice to draw, so the section stays absent.
@@ -722,8 +729,6 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
         // page mounts once per document, so the two charts and one observer never multiply.
         section.hidden = !data;
         if (data) askCharts();
-      } else if (rowsChanged) {
-        render();
       }
       // See more redraws in place only when its rows' or the tile's groups' text changes, as the tile does for its part;
       // it runs after the section's visibility is set, so a hidden section's charts draw nothing.

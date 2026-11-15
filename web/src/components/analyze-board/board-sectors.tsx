@@ -108,7 +108,8 @@ export function SectorMix({ v, scope, draw }: { v: View; scope: string; draw: (b
   const cross = v.m.d.sectors?.cross ?? [];
   // Review finding (the pick carries to another board) is the board's rule, not this card's: a switch to a board whose
   // read is cached keeps every card mounted, so every card's metric, axis and All / Lineup pick carries the same way.
-  // No pick, or a pick a rebuild dropped, is All.
+  // No pick, or a pick a rebuild dropped, is All. Review note (the fallback is silent): a dropped pick fell back to the
+  // first pair before, just as silently; All is the owner's default view, and its chip's aria-pressed moves as any pick's.
   const pair = cross.find((p) => pairKey(p) === picked);
   const tasks = v.m.d.sectors?.gate.tasks;
   const row = useRef<HTMLDivElement>(null);

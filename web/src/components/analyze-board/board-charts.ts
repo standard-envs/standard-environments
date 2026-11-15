@@ -995,6 +995,9 @@ export function pairScores(v: View, pair: SectorPair, scope: string, fit: (n: nu
 /** The All chip's bars: each run group's mean reward over the board in *scope*, the Outcome card's figure, drawn as a pair's
     bars are, with its scored tasks of the board's on hover. */
 export function overallScores(v: View, scope: string, fit: (n: number, chars: number[]) => RowFit): Built {
+  // Review note ("N of undefined", no notice with no scored group): SectorMix draws All only beside a `cross` pair, and
+  // `gate` is required wherever `sectors` is, so `of` is a number; with no rows, `ranked` gives the same "No values
+  // recorded" notice a pair with no scores shows.
   const of = v.m.d.sectors?.gate.tasks;
   const rows = scopeIds(v, scope).flatMap((id) => {
     const r = v.m.row("reward", id);

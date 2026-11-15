@@ -173,6 +173,34 @@ test("All is the first chip and picked on load: it counts the benchmark's tasks 
   assert.deepEqual(outlinedDomains(charts), []);
 });
 
+test("All reads no count while the leaderboard has not arrived, and its count once it does", /** Fails if All counts 0 tasks before the rows land. */ async () => {
+  const { root, view } = page();
+  view.setParts([analysisPart()], false);
+  await settle();
+  assert.equal(chips(root)[0], "All");
+  assert.equal(section(root).querySelector(".pairChip").getAttribute("aria-label"), "All");
+  view.setParts(withBoard(), true);
+  await settle();
+  assert.equal(chips(root)[0], "All 330");
+});
+
+test("a leaderboard update the tile cannot draw hides the section and reports, as a part update does", /** Fails if the rows-only redraw throws out of setParts. */ async () => {
+  const { root, view, charts } = page();
+  const errors = [];
+  const kept = console.error;
+  console.error = (...args) => errors.push(args[0]);
+  try {
+    view.setParts(withBoard(), true);
+    await settle();
+    chartOf(charts, "bar").setOption = () => { throw new Error("draw failed"); };
+    view.setParts(withBoard(/** A new score. */ () => ({ mean_score: 0.9 })), true);
+  } finally {
+    console.error = kept;
+  }
+  assert.deepEqual(errors, ["The Analysis section cannot draw this part"]);
+  assert.equal(section(root).hidden, true);
+});
+
 test("All draws a bar per leaderboard group from the mean score the leaderboard prints, best first, in its tile colour, its covered tasks on hover", async () => {
   const content = fixture("public-analysis-part.json");
   const { root, view, charts } = page();
