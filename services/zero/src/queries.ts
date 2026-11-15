@@ -48,10 +48,11 @@ const sourceRows = (args: z.output<typeof groupListArgs>, listed: string[] | und
 const runStatus = z.enum(['pending', 'running', 'succeeded', 'failed', 'cancelled']);
 /** A UUID in the lower case the replica stores, whatever case its caller wrote it in, as REST parses one in any case. */
 const lowerUuid = z.uuid().transform(id => id.toLowerCase());
-/** What a runs query narrows to as `GET /runs` does, bar `q` and `all_versions` (which REST resolves from a task id): none widens the viewer's keys. */
-const runScope = z.object({datasetId: lowerUuid.optional(), customBenchmarkId: lowerUuid.optional(), taskId: lowerUuid.optional(),
+/** What a runs query narrows to as `GET /runs` does, bar `q`: none widens the viewer's keys. `family` is REST's `task_id` with `all_versions`, named by the family's org and name. */
+const runScope = z.object({datasetId: lowerUuid.optional(), customBenchmarkId: lowerUuid.optional(), taskId: lowerUuid.optional(), family: z.object({org: z.string().min(1), name: z.string().min(1)}).strict().optional(),
   grouped: z.boolean().optional()}).strict()
-  .refine(scope => !(scope.datasetId && scope.customBenchmarkId), {message: 'filter by dataset or custom_benchmark, not both'});
+  .refine(scope => !(scope.datasetId && scope.customBenchmarkId), {message: 'filter by dataset or custom_benchmark, not both'})
+  .refine(scope => !(scope.taskId && scope.family), {message: 'filter by task or family, not both'});
 // Review finding (null bestReward cursor) does not hold: Zero 1.11.3 reads a null cursor field as null (zqlite gatherStartConstraints),
 // and run-paging.test.ts pages across the with-reward/without-reward boundary on an in-memory replica.
 /** The last row of the page before, whose id and sort values the next page starts after. */
@@ -105,6 +106,7 @@ function scopedRuns(rows: RunRows, scope: z.output<typeof runScope>, ctx: SyncCo
     const id = scope.customBenchmarkId;
     scoped = ctx.runBenchmarkFilters && !ctx.runBenchmarkFilters.includes(id) ? scoped.where('jobId', 'IN', []) : keyed(scoped, `cb:${id}`);
   }
+  if (scope.family) scoped = keyed(scoped, `family:${scope.family.org}/${scope.family.name}`);
   if (scope.taskId) scoped = scoped.where('taskId', scope.taskId);
   return scope.grouped === undefined ? scoped : scoped.where('grouped', scope.grouped);
 }
