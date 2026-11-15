@@ -2182,6 +2182,30 @@ def _direct_port_counts(trial_dir: Path, served_by_calls: dict[str, int]) -> Non
     result_path.write_text(json.dumps(document))
 
 
+def _multi_step_counts(trial_dir: Path, steps: list[dict[str, int] | None]) -> None:
+    """Reshape a direct port's result as Harbor writes a multi-step trial: each step
+    that ran an agent keeps its own context, and `None` marks a skipped step."""
+    _direct_port_counts(trial_dir, {})
+    result_path = trial_dir / "result.json"
+    document = json.loads(result_path.read_text())
+    context = document["agent_result"]
+    document["agent_result"] = None
+    document["step_results"] = [
+        {
+            "step_name": f"step_{index}",
+            "agent_skipped": counts is None,
+            "agent_result": None
+            if counts is None
+            else {
+                **context,
+                "metadata": {**context["metadata"], "served_by_calls": counts},
+            },
+        }
+        for index, counts in enumerate(steps)
+    ]
+    result_path.write_text(json.dumps(document))
+
+
 async def _serving_rows(session) -> list[tuple[object, ...]]:
     """Every serving-provider row as (model, provider, calls, prompt tokens)."""
     rows = await session.execute(
@@ -2248,3 +2272,50 @@ async def test_ingest_replay_does_not_double_count_serving_providers(
     await ingest_job(session, bundle_storage, ADMIN, job_dir)
 
     assert await _serving_rows(session) == [(model, "Wafer", 5, None)]
+
+
+async def test_ingest_records_each_agent_steps_counts_of_a_multi_step_trial(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A multi-step trial counts on its steps' contexts; a skipped step adds none."""
+    job_dir = write_job(tmp_path / "steps")
+    trial_dir = write_trial(
+        job_dir,
+        trial_name="atlas__a",
+        task_name="atlas",
+        task_digest="sha256:" + "e" * 64,
+    )
+    _multi_step_counts(trial_dir, [{"Wafer": 2}, None, {"Wafer": 1, "DeepInfra": 3}])
+
+    await ingest_job(session, bundle_storage, ADMIN, job_dir)
+
+    model = "openrouter/deepseek/deepseek-v4-flash"
+    assert await _serving_rows(session) == [
+        (model, "DeepInfra", 3, None),
+        (model, "Wafer", 3, None),
+    ]
+
+
+async def test_a_receiptless_reimport_with_changed_counts_keeps_only_the_new_set(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A re-import that replaces a trial's counts drops providers it no longer names."""
+    job_dir = write_job(tmp_path / "changed")
+    trial_dir = write_trial(
+        job_dir,
+        trial_name="atlas__a",
+        task_name="atlas",
+        task_digest="sha256:" + "e" * 64,
+    )
+    model = "openrouter/deepseek/deepseek-v4-flash"
+    _direct_port_counts(trial_dir, {"Wafer": 2})
+    await ingest_job(session, bundle_storage, ADMIN, job_dir)
+    assert await _serving_rows(session) == [(model, "Wafer", 2, None)]
+
+    _direct_port_counts(trial_dir, {"DeepInfra": 2})
+    await ingest_job(session, bundle_storage, ADMIN, job_dir)
+    assert await _serving_rows(session) == [(model, "DeepInfra", 2, None)]
+
+    _direct_port_counts(trial_dir, {})
+    await ingest_job(session, bundle_storage, ADMIN, job_dir)
+    assert await _serving_rows(session) == []

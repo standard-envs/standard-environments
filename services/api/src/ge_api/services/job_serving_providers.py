@@ -8,10 +8,13 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobGatewayRoute, JobServingProvider, Trial
+from ge_api.services.trial_policy import agent_step_count
+from ge_core.harbor.step_agents import STEPS_WITH_AGENT_JSONPATH
 from ge_core.harbor.trajectory_metrics import SERVED_BY_CALLS_KEY, served_by_calls
 from ge_core.ports.gateway_route import GatewayUsage
 
@@ -55,7 +58,7 @@ async def record_job_serving_providers(
 
 
 async def record_trial_serving_providers(session: AsyncSession, job_id: UUID) -> None:
-    """Write the calls per provider the job's trials counted, as rows with null tokens.
+    """Rebuild the job's calls-only rows from the calls per provider its trials counted.
     Skips a job on a gateway route, whose calls the gateway's log already counts."""
     routed = await session.scalar(
         sa.select(sa.exists().where(JobGatewayRoute.job_id == job_id))
@@ -70,23 +73,38 @@ async def record_trial_serving_providers(session: AsyncSession, job_id: UUID) ->
         sa.select(
             Trial.model_provider,
             Trial.model_name,
+            agent_step_count(Trial.harbor_payload),
             Trial.harbor_payload["agent_result"]["metadata"][SERVED_BY_CALLS_KEY],
+            sa.func.jsonb_path_query_array(
+                Trial.harbor_payload,
+                sa.cast(
+                    f"{STEPS_WITH_AGENT_JSONPATH}.agent_result.metadata"
+                    f".{SERVED_BY_CALLS_KEY}",
+                    JSONPATH,
+                ),
+            ),
         ).where(Trial.job_id == job_id)
     )
     totals: dict[tuple[str, str], int] = {}
-    for provider_route, name, value in reported:
-        # Review finding shown invalid: the Usage tally never writes a bad entry, so a
-        # bad mapping came from another writer and is dropped whole. Trials never
-        # leave a job, and a changed replay is quarantined before ingest gets here, so
-        # the sum only grows and a replay rewrites the same keys.
-        counts = served_by_calls(value)
-        if not name or not counts:
+    for provider_route, name, agent_steps, single, per_step in reported:
+        if not name:
             continue
         # Review finding shown invalid: gateway rows name the spend log's model, but
         # the two sources never share a job (routed jobs return above).
         model = f"{provider_route}/{name}" if provider_route else name
-        for provider, calls in counts.items():
-            totals[(model, provider)] = totals.get((model, provider), 0) + calls
+        # Harbor keeps a multi-step trial's contexts on the steps that ran an agent.
+        for value in per_step if agent_steps else [single]:
+            # Review finding shown invalid: the Usage tally never writes a bad entry,
+            # so a bad mapping came from another writer and is dropped whole.
+            for provider, calls in (served_by_calls(value) or {}).items():
+                totals[(model, provider)] = totals.get((model, provider), 0) + calls
+    # A receipt-less re-import replaces a trial's payload, so rebuild, never merge.
+    await session.execute(
+        sa.delete(JobServingProvider).where(
+            JobServingProvider.job_id == job_id,
+            JobServingProvider.prompt_tokens.is_(None),
+        )
+    )
     if not totals:
         return
     await _upsert(
