@@ -66,8 +66,8 @@ Read from Google's query-language page on 2026-11-15, not from a recording: `NOT
 ## Not known yet
 - Logging refuses a filter over 20,000 characters. The fake sets no limit of its own (Code rule 12) and reads one.
 - The page also calls a period and a leading `+`, `-` or `.` special in an unquoted value. Numbers carry some of those, so the fake refuses only the characters no number has.
-- Logging refuses a field no `LogEntry` defines (`thud`, `textPayload.thud`) before running the filter. The fake holds no schema, so such a filter is read and finds nothing.
-- What `:` does on a number or a boolean. The page gives `:` to `string` and `bytes`, "handled like equality" but for the part match, and says nothing of other types; the fake compares them as a whole.
+- Logging refuses a field no `LogEntry` defines (`thud`, `textPayload.thud`) before running the filter. The fake holds no schema, so such a filter is read and finds nothing. For the same reason a whole-number schema field (`httpRequest.status`) is compared as a double, where Logging fails a value with a fraction.
+- What `:` does on a number, a boolean, a time or a severity. The page gives `:` to `string` and `bytes`, "handled like equality" but for the part match, and says nothing of other types; the fake compares them as a whole.
 - What Logging answers to a time with no zone (`2026-11-05T19:00:00`) or with a space where the `T` belongs: the page shows every time with `Z` or an offset and says to write the `T`. The fake reads either as no time, so it matches nothing, whatever the operator.
 - Logging compares an omitted `LogEntry` field as its default (`httpRequest.remoteIp`, `trace`). The fake does that for `severity` alone and holds no schema, so a filter on another omitted schema field finds nothing here. For the same reason a schema field's name is matched as written (`textPayload`, never `textpayload`), where Logging ignores its case.
 - Which Logging filter features the agent uses beyond `=`, `=~`, `:`, `AND`, `OR`, `logName`, `jsonPayload.*`, `textPayload`. A fake that rejects a valid filter would mislead the agent; what this one reads is under "What the fake answers".

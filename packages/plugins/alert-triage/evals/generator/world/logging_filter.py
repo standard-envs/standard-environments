@@ -110,6 +110,8 @@ def _compare(path: list[str], operator: str, value: str, bare: bool = False) -> 
     `bare` says the value stood outside quotes, where `*` asks for presence and `NULL_VALUE` for a null."""
     exists, null = bare and operator == ":" and value == "*", bare and value == "NULL_VALUE"
     text = path not in TIMES and path != ["severity"]  # a time and a severity are JSON strings, not text fields
+    if not text and operator == ":" and not exists:
+        operator = "="  # `:` finds a part of text; a time or a severity it matches as a whole, as a number
     if path in TIMES and operator in ("=", "!=", "<", "<=", ">", ">=") and DAY.fullmatch(value):
         value += "T00:00:00Z"  # Logging reads a day alone as its midnight in UTC
     with warnings.catch_warnings():
