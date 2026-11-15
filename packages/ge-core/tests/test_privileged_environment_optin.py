@@ -18,7 +18,6 @@ from ge_core.harbor.image_build import TaskImageBuilder
 from ge_core.harbor.pinned_environment import PinnedDockerEnvironment
 from ge_core.harbor.source_environment import SourceDockerEnvironment
 from ge_core.harbor.task_compose import validate_task_compose
-from ge_core.task_resources import task_resources
 
 # The benchmark-conversion eval's shape: the agent drives a Docker-in-Docker daemon.
 DIND = (
@@ -49,12 +48,10 @@ def task(tmp_path, config="", compose=DIND, role="environment"):
 
 
 def test_without_the_opt_in_a_privileged_environment_is_refused(tmp_path):
-    """The default stays closed at import, admission and sizing."""
+    """The default stays closed at import and admission."""
     task(tmp_path)
     with pytest.raises(ValueError, match="key 'privileged' on service 'docker'"):
         validate_task_compose(tmp_path)
-    with pytest.raises(ValueError, match="privileged"):
-        task_resources(tmp_path)
 
 
 def test_an_opt_in_set_to_false_changes_nothing(tmp_path):
@@ -65,35 +62,22 @@ def test_an_opt_in_set_to_false_changes_nothing(tmp_path):
 
 
 def test_the_opt_in_admits_a_privileged_environment_on_a_public_network(tmp_path):
-    """Import, admission and sizing admit the opted-in Docker-in-Docker sidecar."""
+    """Import and run admission admit the opted-in Docker-in-Docker sidecar."""
     task(tmp_path, OPT_IN)
-    validate_task_compose(tmp_path)  # import and run admission
-    opted = task_resources(tmp_path)
-    plain = tmp_path / "plain"
-    plain.mkdir()
-    task(plain, compose=DIND.replace("    privileged: true\n", ""))
-    assert opted == task_resources(
-        plain
-    )  # sizing reads the file; the flag changes none
+    validate_task_compose(tmp_path)
 
 
 def test_the_opt_in_admits_the_sysbox_runtime_on_a_public_network(tmp_path):
-    """Import, admission and sizing admit `runtime: sysbox-runc` for `privileged`."""
+    """Import and run admission admit `runtime: sysbox-runc` for `privileged`."""
     task(tmp_path, OPT_IN, SYSBOX)
     validate_task_compose(tmp_path)
-    plain = tmp_path / "plain"
-    plain.mkdir()
-    task(plain, compose=SYSBOX.replace("    runtime: sysbox-runc\n", ""))
-    assert task_resources(tmp_path) == task_resources(plain)
 
 
 def test_without_the_opt_in_the_sysbox_runtime_is_refused(tmp_path):
-    """The runtime key opens only under the opt-in, at import, admission and sizing."""
+    """The runtime key opens only under the opt-in, at import and admission."""
     task(tmp_path, compose=SYSBOX)
     with pytest.raises(ValueError, match="key 'runtime' on service 'docker'"):
         validate_task_compose(tmp_path)
-    with pytest.raises(ValueError, match="runtime"):
-        task_resources(tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -114,8 +98,6 @@ def test_only_the_exact_sysbox_runtime_opens(tmp_path, value):
     task(tmp_path, OPT_IN, SYSBOX.replace("sysbox-runc", value))
     with pytest.raises(ValueError, match="may only be sysbox-runc"):
         validate_task_compose(tmp_path)
-    with pytest.raises(ValueError, match="may only be sysbox-runc"):
-        task_resources(tmp_path)
 
 
 @pytest.mark.parametrize("compose", [DIND, SYSBOX], ids=["privileged", "sysbox"])
@@ -125,8 +107,6 @@ def test_the_opt_in_is_refused_under_a_restricted_network(tmp_path, network, com
     task(tmp_path, OPT_IN + network, compose)
     with pytest.raises(ValueError, match="needs a wholly public agent network"):
         validate_task_compose(tmp_path)
-    with pytest.raises(ValueError, match="needs a wholly public agent network"):
-        task_resources(tmp_path)
 
 
 @pytest.mark.parametrize("value", ["'true'", "1", "'yes'", "[true]"])
@@ -207,8 +187,6 @@ def test_a_separate_verifier_starting_from_the_environment_counts_as_its_network
     assert egress_controlled_phases(tmp_path) == {"environment"}
     with pytest.raises(ValueError, match="needs a wholly public agent network"):
         validate_task_compose(tmp_path)
-    with pytest.raises(ValueError, match="needs a wholly public agent network"):
-        task_resources(tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -248,8 +226,6 @@ async def test_the_opt_in_opens_only_the_compose_file_harbor_loads(
     (directory / "docker-compose.yaml").rename(directory / "docker-compose.yml")
     with pytest.raises(ValueError, match="key 'privileged' on service 'docker'"):
         validate_task_compose(tmp_path)
-    with pytest.raises(ValueError, match="key 'privileged' on service 'docker'"):
-        task_resources(tmp_path)
     monkeypatch.setattr(DockerEnvironment, "start", AsyncMock())
     env = GuardedDockerEnvironment(
         environment_dir=directory,

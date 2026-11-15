@@ -202,7 +202,7 @@ test("the task list shows the app's columns, with its running position", () => {
   const tasks = table(root, "Benchmark tasks");
   assert.deepEqual(heads(tasks), ["#", "Task", "Benchmark", "Domain", "Capability", "Graded trials"]);
   const [first] = part(parts(), "tasks:0").content.tasks;
-  assert.deepEqual(cells(tasks)[0], ["1", `${first.org}/${first.name}v${first.version}${first.title}`, "—", "—", "—", "1"]);
+  assert.deepEqual(cells(tasks)[0], ["1", `${first.name}v${first.version}${first.title}`, "—", "—", "—", "1"]);
 });
 
 test("a task's title line shows only when it says something the name does not", () => {
@@ -214,21 +214,115 @@ test("a task's title line shows only when it says something the name does not", 
   view.setParts(stored, true);
   const [first, second] = table(root, "Benchmark tasks").querySelectorAll("tbody td.taskCell");
   assert.equal(first.querySelector(".taskTitle"), null, "a title equal to the name would print the name twice");
-  assert.equal(first.textContent, `${same.org}/${same.name}v${same.version}`);
+  assert.equal(first.textContent, `${same.name}v${same.version}`);
   assert.equal(second.querySelector(".taskTitle").textContent, "Stride piano in G major");
 });
 
-test("a long task name breaks after its owner's slash, never inside a hyphenated owner", () => {
+test("a task reads by its name and version alone, with no org before it", /** Fails if every task gets its org back, as main drew it. */ () => {
   const stored = parts();
   const [task] = part(stored, "tasks:0").content.tasks;
   task.org = "dev-admin";
-  task.name = "earth_science.farquhar_ballberry_photosynthesis__seed31415-fork";
+  task.name = "finqa-530-fork";
+  task.version = 1;
   const { root, view } = page();
   view.setParts(stored, true);
-  const owner = table(root, "Benchmark tasks").querySelector("tbody td.taskCell .taskOrg");
-  assert.equal(owner.textContent, "dev-admin/");
+  const cell = table(root, "Benchmark tasks").querySelector("tbody td.taskCell");
+  assert.equal(cell.querySelectorAll(".taskOrg").length, 0);
+  assert.equal(cell.firstChild.className, "taskName");
+  assert.doesNotMatch(cell.textContent, /dev-admin/);
+  assert.equal(`${cell.querySelector(".taskName").textContent} ${cell.querySelector(".taskVersion").textContent}`, "finqa-530-fork v1");
+});
+
+test("a name two orgs share shows each task's org, breaking after the slash, and only those tasks", /** Fails if the org is hidden on a clash too, or if the runs table loses it. */ () => {
+  const stored = parts();
+  const { tasks } = part(stored, "tasks:0").content;
+  const [mine, theirs] = tasks;
+  tasks.push({ ...theirs, ordinal: theirs.ordinal + 1, org: "dev-admin", name: "omnimath-1711" });
+  Object.assign(mine, { org: "dev-admin", name: "finqa-530" });
+  Object.assign(theirs, { org: "acme", name: "finqa-530" });
+  const { root, view } = page();
+  view.setParts(stored, true);
+  const [first, second, third] = table(root, "Benchmark tasks").querySelectorAll("tbody td.taskCell");
+  assert.equal(first.querySelector(".taskOrg").textContent, "dev-admin/");
+  assert.equal(second.querySelector(".taskOrg").textContent, "acme/");
   // Measured at 1440px on 2026-11-13: with no break point after the slash, Chrome split "dev-" from "admin/".
-  assert.equal(owner.nextSibling?.nodeName, "WBR", "the slash offers no break point, so the owner's hyphen takes it");
+  assert.equal(first.querySelector(".taskOrg").nextSibling?.nodeName, "WBR", "the slash offers no break point, so the owner's hyphen takes it");
+  assert.equal(third.querySelectorAll(".taskOrg").length, 0, "a name no other org uses stays bare");
+  click(root, "Show all graded runs");
+  view.setRuns(0, FIRST_RUNS());
+  const runs = table(root, `Graded runs of dev-admin/finqa-530 v${mine.version}`);
+  assert.ok(runs, "the runs table is named as its task reads");
+  assert.equal(runs.closest(".tableWrap").getAttribute("aria-label"), `Graded runs table of dev-admin/finqa-530 v${mine.version}`,
+    "the scroll region a screen reader may announce first names the task as its table does");
+});
+
+test("a name two orgs share shows each task's org when the two tasks sit on different pages and parts", /** Fails if shared names are found per page or per part, not over every stored part. */ () => {
+  const stored = parts();
+  const first = part(stored, "tasks:0");
+  const [mine] = first.content.tasks;
+  Object.assign(mine, { org: "dev-admin", name: "finqa-530" });
+  first.content.tasks = [mine, ...Array.from({ length: 100 }, /** Filler task *n*, after `mine`. */ (_, n) => ({ ...mine, ordinal: mine.ordinal + 1 + n, name: `filler-${n}` }))];
+  stored.push({ ...first, part: "tasks:1", content: { tasks: [{ ...mine, ordinal: mine.ordinal + 101, org: "acme" }] } });
+  const { root, view } = page();
+  view.setParts(stored, true);
+  /** The org on the cell of the task named *name* on the page on screen. */
+  const orgOf = name => [...table(root, "Benchmark tasks").querySelectorAll("tbody td.taskCell")]
+    .find(/** Whether *cell* names *name*. */ cell => cell.querySelector(".taskName").textContent === name)?.querySelector(".taskOrg")?.textContent;
+  assert.equal(orgOf("finqa-530"), "dev-admin/", "page 1 holds only dev-admin's task, and it still shows its org");
+  click(root, "Next page");
+  assert.equal(orgOf("finqa-530"), "acme/", "page 2's task, from another part, shows its org too");
+});
+
+test("a partial snapshot that has not yet brought the other org's task back keeps the shared name's org", /** Fails if names are found shared over a reconnect's partial rows instead of the last complete set. */ () => {
+  const stored = parts();
+  const [mine] = part(stored, "tasks:0").content.tasks;
+  Object.assign(mine, { org: "dev-admin", name: "finqa-530" });
+  stored.push({ ...part(stored, "tasks:0"), part: "tasks:1", content: { tasks: [{ ...mine, ordinal: mine.ordinal + 101, org: "acme" }] } });
+  const { root, view } = page();
+  view.setParts(stored, true);
+  view.setParts(stored.filter(/** Every part but acme's. */ entry => entry.part !== "tasks:1"), false);
+  const [cell] = table(root, "Benchmark tasks").querySelectorAll("tbody td.taskCell");
+  assert.equal(cell.querySelector(".taskOrg")?.textContent, "dev-admin/", "the partial read lacks acme's task, but the last complete set shared the name");
+});
+
+test("a complete snapshot without the other org's task drops the org from the name and its runs table", /** Fails if a complete read adds to the shared names instead of replacing them. */ () => {
+  const stored = parts();
+  const [mine] = part(stored, "tasks:0").content.tasks;
+  Object.assign(mine, { org: "dev-admin", name: "finqa-530" });
+  stored.push({ ...part(stored, "tasks:0"), part: "tasks:1", content: { tasks: [{ ...mine, ordinal: mine.ordinal + 101, org: "acme" }] } });
+  const { root, view } = page();
+  view.setParts(stored, true);
+  view.setParts(stored.filter(/** Every part but acme's. */ entry => entry.part !== "tasks:1"), true);
+  const [cell] = table(root, "Benchmark tasks").querySelectorAll("tbody td.taskCell");
+  assert.equal(cell.querySelectorAll(".taskOrg").length, 0, "no other org uses the name in the complete read");
+  click(root, "Show all graded runs");
+  view.setRuns(0, FIRST_RUNS());
+  assert.ok(table(root, `Graded runs of finqa-530 v${mine.version}`), "the runs table is named without the org too");
+});
+
+test("versions of one org's task share its name and stay bare, since no other org uses it", /** Fails if a name's owners are counted by task or by version, not by org. */ () => {
+  const stored = parts();
+  const [first, second] = part(stored, "tasks:0").content.tasks;
+  Object.assign(first, { org: "dev-admin", name: "finqa-530", version: 1 });
+  Object.assign(second, { org: "dev-admin", name: "finqa-530", version: 2 });
+  const { root, view } = page();
+  view.setParts(stored, true);
+  const [one, two] = table(root, "Benchmark tasks").querySelectorAll("tbody td.taskCell");
+  assert.deepEqual([one.querySelectorAll(".taskOrg").length, two.querySelectorAll(".taskOrg").length], [0, 0]);
+  assert.deepEqual([one.querySelector(".taskVersion").textContent, two.querySelector(".taskVersion").textContent], ["v1", "v2"]);
+});
+
+test("each version of one task names its graded runs table with its version, as its cell reads", /** Fails if two versions' runs tables share one name, so a screen reader cannot tell them apart. */ () => {
+  const stored = parts();
+  const [first, second] = part(stored, "tasks:0").content.tasks;
+  Object.assign(first, { org: "dev-admin", name: "finqa-530", version: 1 });
+  Object.assign(second, { org: "dev-admin", name: "finqa-530", version: 2 });
+  const { root, view } = page();
+  view.setParts(stored, true);
+  click(root, "Show all graded runs");
+  view.setRuns(0, FIRST_RUNS());
+  assert.ok(table(root, "Graded runs of finqa-530 v1"), "the first version's runs are named with v1");
+  assert.ok(table(root, "Graded runs of finqa-530 v2"), "the second version's runs are named with v2");
 });
 
 test("a row with no rank shows a dash and keeps its stored order", () => {
@@ -304,7 +398,7 @@ test("graded runs open with the app's columns and drop on hide", () => {
   assert.match(root.textContent, /Loading graded runs/);
   view.setRuns(0, FIRST_RUNS());
   const [first] = part(parts(), "tasks:0").content.tasks;
-  const runs = table(root, `Graded runs of ${first.name}`);
+  const runs = table(root, `Graded runs of ${first.name} v${first.version}`);
   const region = runs.closest(".tableWrap");
   assert.notEqual(region, table(root, "Benchmark tasks").closest(".tableWrap"), "the runs scroll sideways in a frame of their own");
   assert.equal(region.getAttribute("role"), "region");
@@ -327,7 +421,7 @@ test("a runs frame wider than the page is a tab stop, so the keyboard can scroll
   click(root, "Show all graded runs");
   view.setRuns(0, FIRST_RUNS());
   const [first] = part(parts(), "tasks:0").content.tasks;
-  const region = table(root, `Graded runs of ${first.name}`).closest(".tableWrap");
+  const region = table(root, `Graded runs of ${first.name} v${first.version}`).closest(".tableWrap");
   assert.equal(region.getAttribute("tabindex"), "0");
   assert.ok(region.classList.contains("scrollsX"), "its right edge shows the fade");
 });
@@ -338,7 +432,8 @@ test("an opened runs frame keeps its sideways scroll when a live update redraws 
   click(root, "Show all graded runs");
   view.setRuns(0, FIRST_RUNS());
   const [first] = part(parts(), "tasks:0").content.tasks;
-  const region = () => table(root, `Graded runs of ${first.name}`).closest(".tableWrap");
+  /** The scrolling frame around the first task's runs table. */
+  const region = () => table(root, `Graded runs of ${first.name} v${first.version}`).closest(".tableWrap");
   const opened = region();
   opened.scrollLeft = 150;
   view.setRuns(0, FIRST_RUNS());
@@ -355,7 +450,8 @@ test("a focused runs frame keeps keyboard focus when a live update redraws it", 
   click(root, "Show all graded runs");
   view.setRuns(0, FIRST_RUNS());
   const [first] = part(parts(), "tasks:0").content.tasks;
-  const region = () => table(root, `Graded runs of ${first.name}`).closest(".tableWrap");
+  /** The scrolling frame around the first task's runs table. */
+  const region = () => table(root, `Graded runs of ${first.name} v${first.version}`).closest(".tableWrap");
   assert.equal(region().getAttribute("tabindex"), "0", "a frame that scrolls sideways is where the keyboard lands");
   region().focus();
   assert.ok(root.ownerDocument.activeElement === region(), "the reader tabbed into the frame");
@@ -392,7 +488,7 @@ test("a task with two pass@k levels shows both, and a grouped row counts rounds"
   click(root, "Show all graded runs");
   view.setRuns(0, [{ ...run, grouped: true, trials: 3, pass_at_k: { 10: 0.5, 2: 1 } }]);
   const [first] = part(parts(), "tasks:0").content.tasks;
-  const runs = table(root, `Graded runs of ${first.name}`);
+  const runs = table(root, `Graded runs of ${first.name} v${first.version}`);
   assert.deepEqual(heads(runs).filter(heading => heading.startsWith("pass@")), ["pass@2", "pass@10"]);
   assert.equal(cells(runs)[0][2], "3 rounds");
   assert.deepEqual(cells(runs)[0].slice(7, 9), ["100.00%", "50.00%"]);
@@ -407,7 +503,7 @@ test("pass rates page ten columns at a time", () => {
   view.setRuns(0, [{ ...run, pass_at_k }]);
   const [first] = part(parts(), "tasks:0").content.tasks;
   /** The pass columns now shown. */
-  const passHeads = () => heads(table(root, `Graded runs of ${first.name}`)).filter(heading => heading.startsWith("pass@"));
+  const passHeads = () => heads(table(root, `Graded runs of ${first.name} v${first.version}`)).filter(heading => heading.startsWith("pass@"));
   assert.equal(passHeads().length, 10);
   const next = [...root.querySelectorAll("button")].find(node => node.textContent === "Next pass rates");
   next.focus();

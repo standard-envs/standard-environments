@@ -1193,6 +1193,8 @@ async def test_zero_headroom_everywhere_waits_and_logs_once(
     assert observer is not None
     capacity.headroom["us-east1"]["C2D_CPUS"] = 0.0  # nothing fits, anywhere
     caplog.set_level(logging.WARNING, logger="ge_worker.placement_observer")
+    # Only the re-checks count: `_launch` logs each score drain's timings (#1884).
+    caplog.clear()
     for _ in range(2):
         settled = await observer.attempt_started(
             0, "us-east1", "us-east1-b", "c2d-standard-4", 1, phase="agent"
@@ -1573,6 +1575,59 @@ async def test_group_placement_fits_the_jobs_boot_disk_not_the_default(
     )
     assert sized.available_vm_count == 5
     assert plain.available_vm_count == 10
+
+
+class _DerivedDiskRunner(PlacementFakeRunner):
+    """A gcpbatch fake whose launch derives a 100 GB disk and whose stored handle
+    names 125 GB, neither of which the job's `disk_gb` set."""
+
+    async def launch_boot_disk(self, spec: JobSpec) -> int:
+        """The disk `submit` would give *spec*."""
+        return 100
+
+    async def handle_boot_disk(self, job_id: UUID) -> int:
+        """The disk *job_id*'s stored handle launches with."""
+        return 125
+
+
+def _ssd(gb: float) -> FakeCapacity:
+    """*gb* of regional SSD quota in every default candidate, all else ample."""
+    return FakeCapacity(
+        {c.region: {BOOT_DISK_METRIC: gb} for c in DEFAULT_US_PLACEMENTS}
+    )
+
+
+async def test_a_groups_seed_fits_the_disk_its_launch_derives(session, users) -> None:
+    """PR 1890 review: the seed counted the 50 GB default while the launch derived
+    100 GB; 500 GB of SSD holds five of six such VMs, so the group is wave-paced."""
+    group_id, jobs = await _seed_group(session, count=6)
+    await session.commit()
+    runner = _DerivedDiskRunner(capacity=_ssd(500.0))
+    service = _service(session, runner)
+    await _launch(service, session, jobs[0])
+    decision = await _decision(session, group_id)
+    assert decision is not None
+    paced = _quota_paced(decision)
+    assert paced is not None
+    assert (paced["metric"], paced["wave_size"]) == (BOOT_DISK_METRIC, 5)
+
+
+async def test_a_groups_re_pick_fits_the_deciding_jobs_handle_disk(
+    session, users
+) -> None:
+    """PR 1890 review: the observer's re-pick counted the 50 GB default, not the
+    125 GB the deciding job's handle names, so four fit in 500 GB and none in 100."""
+    _, [job] = await _seed_group(session, count=1)
+    await session.commit()
+    await session.refresh(job, ["sandbox_gpus", "sandbox_images"])
+    runner = _DerivedDiskRunner(capacity=_ssd(500.0))
+    service = _service(session, runner)
+    pick = service._group_eligible_from(job, runner)
+    fitted, *_ = await pick(0, 12)
+    assert fitted is not None and fitted.available_vm_count == 4
+    runner.capacity = _ssd(100.0)
+    unfit, metric, _headroom, _limit = await pick(0, 12)
+    assert (unfit, metric) == (None, BOOT_DISK_METRIC)
 
 
 async def test_a_gpu_group_is_sized_on_its_gpu_shapes_never_the_cpu_types(
