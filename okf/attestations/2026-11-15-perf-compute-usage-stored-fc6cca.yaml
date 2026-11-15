@@ -86,3 +86,10 @@
   status: pass
   method: "Re-read the owner's-page stored rows paragraph against months() and _latest_runs in services/compute_usage.py and the amounts ask in migration c7d2e5a19f43; other sections were not re-read."
   details: "The month list reads stored and asked months in one statement; an allocated amount asks only its booked month because a month's lines rank only runs booked into it."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T02:14:28Z"
+  kind: reread
+  status: pass
+  method: "Re-read the owner's-page stored rows paragraph against months() in services/compute_usage.py and _attempt in routers/compute_usage.py; other sections were not re-read."
+  details: "The month list falls back to the books for a stale month row; the attempts drill-down shows a close only when the attempt's view had it."

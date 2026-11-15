@@ -26,6 +26,7 @@ from ge_api.db.tables import (
     ComputeUsageMonthLines,
     ComputeUsageNumberAsk,
 )
+from ge_api.routers import compute_usage as compute_usage_router
 from ge_api.services import compute_usage_stored as stored
 from ge_api.services.compute_usage import (
     attempt_numbers,
@@ -467,6 +468,53 @@ async def test_months_lists_a_month_stored_between_its_reads(
 
     assert passed
     assert ("2026-09", False, sept_day) in listed
+
+
+async def test_months_lists_a_stale_month_from_the_books(session) -> None:
+    """A month row of an older calculation is read like a missing one: the list shows
+    the books' newest usage day, not the stale row's."""
+    session.add(_line(N2_CORE, 20_000))
+    await drain_usage_asks(session)
+    await session.execute(sa.update(ComputeUsageMonthLines).values(version=0))
+    later = DAY + timedelta(days=3)
+    session.add(_line(N2_CORE, 5_000, usage_date=later))
+    await session.flush()
+
+    assert (NOV, False, later) in await months(session)
+
+
+async def test_an_attempt_closed_between_reads_shows_one_close(
+    client, session, users, monkeypatch
+) -> None:
+    """A close committed after the page's views were read stays out of the page: the
+    row's outcome, numbers and close fields come from one snapshot."""
+    attempt = await _attempt(session, minutes=None)
+    await drain_usage_asks(session)
+    rows = compute_usage_router.attempt_rows
+
+    async def close_then_read(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        """Commit the attempt's close, as the worker would, then read the rows."""
+        session.add(
+            ComputeUsageClose(
+                attempt_id=attempt.attempt_id,
+                running_at=T0 + timedelta(minutes=1),
+                ended_at=T0 + timedelta(minutes=20),
+                outcome=AttemptOutcome.COMPLETED,
+                payer=Payer.USER,
+                payer_rule_version=PAYER_RULE_VERSION,
+            )
+        )
+        await session.flush()
+        return await rows(*args, **kwargs)
+
+    monkeypatch.setattr(compute_usage_router, "attempt_rows", close_then_read)
+    response = await client.get(
+        f"{BASE}/months/{NOV}/users/dev-contributor/attempts", headers=as_user(OWNER)
+    )
+
+    assert response.status_code == 200, response.text
+    [row] = response.json()["attempts"]
+    assert (row["outcome"], row["ended_at"], row["payer"]) == ("running", None, None)
 
 
 async def test_a_stored_month_keeps_always_on_services_ranked_by_cost(

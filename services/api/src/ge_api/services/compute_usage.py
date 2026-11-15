@@ -834,22 +834,26 @@ def attempt_page(
 
 async def months(session: AsyncSession) -> list[tuple[str, bool, date | None]]:
     """Every month the books hold, newest first: (month, closed, newest usage day)."""
-    # A month with booked lines has a stored row or an ask written with its first line;
-    # one statement reads both, so a pass that stores a month between reads hides none.
+    # A month with booked lines has a current row, or a stale row or ask read from the
+    # books; one statement reads all three, so a pass between reads hides no month.
     stored = ComputeUsageMonthLines
-    asked = (
-        sa.select(ComputeUsageMonthAsk.month)
-        .where(~sa.exists().where(stored.month == ComputeUsageMonthAsk.month))
-        .distinct()
+    current = stored.version == LINES_VERSION
+    pending = sa.union(
+        sa.select(ComputeUsageMonthAsk.month),
+        sa.select(stored.month).where(~current),
+    ).subquery()
+    live = (
+        sa.select(pending.c.month)
+        .where(~sa.exists().where(stored.month == pending.c.month, current))
         .subquery()
     )
     listed = sa.union_all(
         sa.select(stored.month, stored.latest_usage_date).where(
-            stored.latest_usage_date.is_not(None)
+            current, stored.latest_usage_date.is_not(None)
         ),
-        sa.select(asked.c.month, sa.func.max(ComputeBillLine.usage_date))
-        .join(ComputeBillLine, ComputeBillLine.booked_month == asked.c.month)
-        .group_by(asked.c.month),
+        sa.select(live.c.month, sa.func.max(ComputeBillLine.usage_date))
+        .join(ComputeBillLine, ComputeBillLine.booked_month == live.c.month)
+        .group_by(live.c.month),
     )
     found: dict[str, date | None] = dict((await session.execute(listed)).tuples().all())
     started = await session.scalars(

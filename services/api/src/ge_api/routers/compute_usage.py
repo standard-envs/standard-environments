@@ -303,6 +303,9 @@ def _attempt(
     markup: Markup | None,
 ) -> ComputeAttemptRead:
     """One attempt as the drill-down reads it, from its full rows."""
+    # The view's outcome and numbers came from its own read; a close committed since is
+    # left out so the row shows one snapshot (closes are insert-only, so none differs).
+    close = close if view.close is not None else None
     flags = {*attempt.approximations, *(close.approximations if close else ())}
     return ComputeAttemptRead(
         attempt_id=attempt.attempt_id,
