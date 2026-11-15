@@ -191,3 +191,43 @@ def test_a_key_cut_short_where_its_opening_first_appears_needs_no_table(
     monkeypatch.setattr(scrubber, "_head_overlap", None)
 
     assert scrubber._split_start(text, len(text), form) == len("log line\n")
+
+
+def test_plain_text_builds_no_encoded_form_it_cannot_hold(monkeypatch) -> None:
+    """A megabyte with no backslash builds no megabyte-long encoding of a JSON key."""
+    limits = []
+    build = scrubber._encoded_secret_forms
+
+    def recorded(secret: str, *, max_length: int) -> tuple[str, ...]:
+        """Note the longest form asked for, then build as usual."""
+        limits.append(max_length)
+        return build(secret, max_length=max_length)
+
+    monkeypatch.setattr(scrubber, "_encoded_secret_forms", recorded)
+    credential = json.dumps({"access_token": BLOB_TOKENS[2]}, indent=2)
+    text = "ordinary tool output 0123456789\n" * 32768
+
+    assert Scrubber([credential])(text) == text
+    assert scrub(text, [credential]) == text
+    assert limits == [4 * len(credential)] * 2
+
+
+@pytest.mark.parametrize(
+    "secret",
+    [
+        '{"k": "caf\u00e9 \U0001f600 \x01"}',
+        'opaque\\key"with\nlines',
+        "\U0001f600\U0001f601\U0001f602\U0001f603\U0001f604" * 2,
+        "\x01\x02\x03\x04\x05\x06\x07\x0e",
+        '"a"b"c"d"e"',
+        "\\a\\b\\c\\d\\e\\",
+    ],
+)
+def test_every_encoded_form_fits_the_length_its_backslashes_allow(secret) -> None:
+    """The length a scrub builds forms to drops none a text could hold."""
+    forms = scrubber._encoded_secret_forms(secret, max_length=1 << 16)
+    assert len(forms) > 8
+    for form in forms:
+        assert len(form) <= scrubber._holdable_form_length(secret, form)
+        masked = Scrubber([secret])(f"x {form} y")
+        assert masked.startswith("x [redacted:") and masked.endswith("] y")

@@ -531,6 +531,17 @@ def _encoded_secret_forms(secret: str, *, max_length: int) -> tuple[str, ...]:
     return tuple(sorted(forms, key=len, reverse=True))
 
 
+def _holdable_form_length(secret: str, text: str) -> int:
+    """The longest encoded form of *secret* that *text* can hold, from the text's
+    longest run of backslashes: no form in it is encoded deeper than the text is."""
+    run = 1
+    while "\\" * run in text:
+        run *= 2
+    # A form has at most two backslash runs per key character, each shorter than `run`,
+    # and six characters per backslash; read as bytes it is under four per character.
+    return min(len(text), len(secret) * (4 + 12 * (run - 1)))
+
+
 #: The leading characters of a form that `_split_start` searches a window for.
 _FORM_SEED_CHARS = 32
 
@@ -689,7 +700,9 @@ def scrub(text: str, secrets: Iterable[str] = ()) -> str:
         json_text = _json_container_text(secret)
         exact_forms.extend(
             (form, f"[redacted:{shape_label(secret)}]", json_text and form == secret)
-            for form in _encoded_secret_forms(secret, max_length=len(text))
+            for form in _encoded_secret_forms(
+                secret, max_length=_holdable_form_length(secret, text)
+            )
         )
     ordered_forms = sorted(exact_forms, key=lambda item: len(item[0]), reverse=True)
     for form, marker, json_text in ordered_forms:
@@ -799,7 +812,9 @@ class Scrubber:
             json_text = secret in self._json_texts
             exact_forms.extend(
                 (form, marker, json_text and form == secret)
-                for form in self._known_forms(secret, len(text))
+                for form in self._known_forms(
+                    secret, _holdable_form_length(secret, text)
+                )
                 if len(form) <= len(text)
             )
         for form, marker, json_text in sorted(
