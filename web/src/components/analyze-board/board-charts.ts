@@ -208,6 +208,8 @@ export interface RowFit { beside: boolean; slot: number; bar: number; gap: numbe
 export function rowFit(n: number, width: number, ringed = true, chars: number[] = []): RowFit {
   const side = place(n, width, ringed, chars, ringed && width >= 2 * RING_MIN + ROW_GAP);
   // The names' lean comes out of the ring's room beside the bars; once it would take the ring under its floor, the row stacks.
+  // Review finding (a hard switch at the floor wants hysteresis) does not hold: the layout is a function of the row's width
+  // and names alone, so a board always lays out the same way; hysteresis would make it depend on what was drawn before.
   return side.beside && side.ring < RING_FLOOR ? place(n, width, ringed, chars, false) : side;
 }
 /** The row for *n* bars named *chars* long in *width* px, with the ring *beside* them or over them. */
@@ -930,6 +932,8 @@ export interface SectorSlice { key: string; name: string; tasks: number; color: 
 
 /** Every sector of one axis as a ring slice in `axis.terms`' stored order (`analyze_sectors` writes most tasks first), then the
     unlabelled tasks in grey; each takes its registry definition from *definitions*, keyed `axis|key`, for the hover card. */
+// Review finding (the guide's "largest first" may not hold) does not hold: `analyze_sectors` sorts every board's terms by
+// task count, and the ring reads them unfiltered by the lineup.
 export function sectorSlices(v: View, axis: SectorAxis, definitions?: ReadonlyMap<string, string>): SectorSlice[] {
   const theme = isDark(v.T) ? "dark" : "light";
   // Colour by place, not by sector: the hues pass only as neighbours in this order (palette checker, 2026-11-06), and the

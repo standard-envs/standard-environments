@@ -54,7 +54,7 @@ function SectorRing({ v, axis, defs, lit, size, control }: { v: View; axis: Sect
   const total = axis.terms.reduce((s, t) => s + t.tasks, 0) + axis.unlabelled;
   const slices = sectorSlices(v, axis, defs);
   /** A slice in words for a screen reader: its name, tasks and share of the board's tasks. */
-  const slice = (s: { name: string; tasks: number }) => `${s.name}: ${s.tasks} tasks, ${fmt("percent", s.tasks / total)}.`;
+  const slice = (s: { name: string; tasks: number }) => `${s.name}: ${s.tasks} task${s.tasks === 1 ? "" : "s"}, ${fmt("percent", s.tasks / total)}.`;
   /** Step the hover card one slice on with ArrowRight or back with ArrowLeft, round from either end; only the ring's own keys. */
   const step = (e: KeyboardEvent<HTMLDivElement>) => {
     const by = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;

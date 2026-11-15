@@ -1451,7 +1451,8 @@ it("stacks the row once the names' lean would leave the ring under its floor, so
   }
   // A 150 character first name took the ring to -23 px beside eight bars in a 680 px row; it now stacks.
   expect(rowFit(8, 680, true, [150, ...Array(7).fill(20)])).toMatchObject({ beside: false, ring: 472 });
-  // The live boards at a 1374 px row keep their rings beside the bars: 11 run groups at 472 px, 20 at 284 px.
+  // At a 1374 px row the rings stay beside the bars: 11 run groups at 472 px, and 20 with two 31 character names at 284 px
+  // (RandomBench's own 20 names lean less and keep 294 px, measured live).
   expect(rowFit(11, 1374, true, [31, ...Array(10).fill(20)])).toMatchObject({ beside: true, ring: 472 });
   expect(rowFit(20, 1374, true, [31, 31, ...Array(18).fill(20)])).toMatchObject({ beside: true, ring: 284 });
 });

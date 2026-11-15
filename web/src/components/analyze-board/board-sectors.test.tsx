@@ -233,6 +233,8 @@ it("gives a pair with no bars the row's width when the row is stacked, so its no
   render(<SectorMix v={{ ...view(), lineup: [] }} scope="lineup" draw={(built) => <p>{built.empty}</p>} />);
   expect(rowFit(0, 324).beside).toBe(false);
   // The empty chart has no width of its own, so a wrapper that only flexes shrank to 0 px in the stacked column.
+  // Review finding (this checks a class, not a width) does not hold as a gap: jsdom lays nothing out, as for the ring's
+  // column above, and the live walk measured the wrapper at 324 x 160 px with the notice drawn.
   expect(screen.getByText("No values recorded for these run groups").parentElement!.className.split(" ")).toContain("w-full");
 });
 
@@ -267,6 +269,18 @@ it("announces the slice each arrow key reaches through a hidden polite live regi
   expect(live.textContent).toBe("No label: 2 tasks, 6.1%.");
   fireEvent.blur(group);
   expect(live.textContent).toBe("");
+});
+
+it("says a one-task slice has 1 task, in the live region and the hidden list alike", () => {
+  const v = view();
+  // A sector under five tasks is still a slice, so a single task can be one; here the unlabelled one.
+  for (const a of v.m.d.sectors!.axes) a.unlabelled = 1;
+  render(<SectorMix v={v} scope="all" draw={draw} />);
+  const group = screen.getByRole("group", { name: "Sectors by domain" });
+  fireEvent.keyDown(group, { key: "ArrowLeft" });
+  expect(group.querySelector("[aria-live='polite']")!.textContent).toBe("No label: 1 task, 3.1%.");
+  const said = document.getElementById(group.getAttribute("aria-describedby")!)!;
+  expect([...said.querySelectorAll("li")].at(-1)!.textContent).toBe("No label: 1 task, 3.1%.");
 });
 
 it("hands the ring the picked pair's slice to highlight: its domain on the Domain axis, its capability on the Capability axis", () => {
