@@ -44,6 +44,7 @@ covers:
   - "services/api/migrations/versions/20261103_live_changes_notify.py"
   - "services/api/migrations/versions/20261106_studio_in_use_wakes.py"
   - "services/api/migrations/versions/20261114_live_run_group_retry.py"
+  - "services/api/migrations/versions/20261115_retry_state_missed_wakes.py"
   - "services/api/tests/test_studio_in_use_events.py"
   - "services/api/migrations/versions/20261105_live_activity_notify.py"
   - "services/api/migrations/versions/20261103_studio_load_progress.py"
@@ -304,27 +305,55 @@ so those fields stay REST's: `external_ref` is in the run's owner part (`RunOwne
 `run_read` lays only over an owner's or an admin's read.
 
 Migration `20261114_live_run_group_retry` sends `run_group_retry:<group id>`, a narrower
-`run_group:` for a group's retry state. Its registry, `RETRY_TABLES`, watches each column
+`run_group:` for a group's retry state, and `20261115_retry_state_missed_wakes` replaces
+its triggers (its downgrade rebuilds the first set exactly). The current registry, `RETRY_TABLES`, watches each column
 `read_run_group_operator_retry_state` and its helpers use that is written after insert: a
 job's `status`, `finished_at`, `cancel_requested_at`, `terminal_status`, `failure_stage`,
 `failure_reason`, `failure_retryable`, `retained_output_ref` or `purged_at`; a trial's
 `job_id`, `finished_at`, `exception_type` or `harbor_payload`; a reward's `dimension` or
-`status`; the group's `cancel_requested_at` or `reopened_at`; an execution's `job_id`,
+`status`; the group's `cancel_requested_at`, `reopened_at` or `launch_request` (which names
+the group and, for a rerun, its `rerun_of` source, whose newer versions leave out the rerun's
+tasks; the whole column, though a QA evaluation's `qa_proposal_id` then wakes its group
+once); a benchmark member's `ordinal` (the order newer versions are listed in), `task_id`
+or `task_digest`; a campaign tile's `task_id`, or its `state` entering or leaving `open`
+(the read asks only whether a tile is open, so a claimed tile running or finishing wakes
+nothing); a campaign's `status`; an execution's `job_id`,
 `automatic_retry_decision` or `replaces_trial_id`; a current execution's `attempt_number` or
-`job_id`; and an insert or delete in any of those tables or in `jobs` (Harbor's row, which
-ends a recoverable result) and `job_gateway_routes` (which stops a Regrade). Each update
-trigger names its columns (`UPDATE OF`), so a statement that sets none of them never runs it.
+`job_id`; the `grader` provider phase's `output_digest` (a local lane's shipped run tree,
+which lets a void trial regrade instead of rerun; when the worker's upload fails,
+`docker-output-backfill` writes it after the job is terminal; a remote lane's other phase
+reports wake nothing, since the read checks the `grader` phase only); and an insert or delete in any of
+those tables or in `jobs` (Harbor's row, which ends a recoverable result) and
+`job_gateway_routes` (which stops a Regrade). Each update
+trigger names its columns (`UPDATE OF`), so a statement that sets none of them never runs it;
+a registry entry is a column or an expression led by its column (`state = 'open'`), and
+the trigger fires only when an entry's value changes.
 A job's, trial's or reward's write names the groups of its job and, for a trial-page
-regrade (which joins no group), the groups of the trial it regrades. Columns set only at
+regrade (which joins no group), the groups of the trial it regrades. A member, tile or
+campaign write names every group on its benchmark or campaign, compared and cancelled
+ones included, with no cap: Run again reads the members for each of them, and a pinned
+tile retries a cancelled group's stopped slot. One such write sends one notification per
+group on the benchmark or campaign, and Postgres folds repeats within a transaction, so a
+reorder or a fix that moves many members still sends one per group. Columns set only at
 insert are not watched: `sandbox_graded_in_place`, `retry_of_trial_id`, `grading_purpose`,
-`estimated_usd`, a slot's ordinals, an execution's `task_id`; nor is `harbor_job_config`,
-whose later writes are dispatch stamps (`n_concurrent_trials`, the runner image policy key)
-while the read uses only `agents`, `n_attempts` and `source_jobs`. Task authority, a
-benchmark's membership and versions, a campaign tile's state and another group's rerun are
-not group writes and wake nothing here. A running job's other writes (`started_at`,
+`estimated_usd`, a slot's ordinals, an execution's `task_id`; nor is a job's `output_dir`,
+written while the job runs (the read keeps run trees of succeeded jobs only) or by a CLI
+import whose job joins no group; nor is `harbor_job_config`, whose later writes are
+dispatch stamps (`n_concurrent_trials`, the runner image policy key), analysis and CLI
+keys, or a local regrade's source, while the read uses only `agents`, `n_attempts` and a
+`cas` regrade source; nor a task's identity or `archive_digest` (its one later writer
+re-stores the same bytes). Retry state re-reads on the group's facts. Access facts
+(the asker's role, a task's visibility, owner, review state and shares, a benchmark's
+grants, publication, archive and deletion) wake nothing: they are checked each time a
+row reads its retry state, and again by the server on every action. A row already open
+can show a stale answer until its next read: a Retry or Run again the server then
+refuses, or none where a new grant allows one. The test module places each fact the read uses in one of `RETRY_READ`,
+`RETRY_FIXED` (no later write can change it, each naming its writers) or `RETRY_ACCESS`. A running job's other writes (`started_at`,
 `wait_reason`, `external_ref`, placement hold, image fields, errors), a trial's start, an
 analysis, a grade projection, a placement decision, a zone stockout and the stored row's
-digest wake `run_group:` alone. The Runs row's retry state and the campaign panel's
+digest wake `run_group:` alone. `test_live_run_group_retry.py` writes each watched table
+and column for real against `RETRY_READ`, the read's facts written out with a reason each,
+so a fact the registry drops fails there. The Runs row's retry state and the campaign panel's
 subscribe to it, one subscription per group. On 2026-11-14 the campaign panel heard `run_group:` under one key for all of a
 viewer's groups, so each routine event re-read every group back to back: one viewer sent
 6,219 retry-state reads in 50 minutes, 70% of the API's database time in one window.

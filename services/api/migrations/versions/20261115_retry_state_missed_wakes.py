@@ -30,6 +30,11 @@ def _groups_of_job(job: str) -> str:
     return _GROUPS_OF_JOB.format(job=job, root=root)
 
 
+#: Every group on a benchmark or campaign: each reads its members for Run again, and a
+#: pinned tile retries for a cancelled or compared group as well.
+_GROUPS_ON = (
+    "SELECT 'run_group_retry:' || g.group_id FROM run_groups g WHERE g.{on} = r.{key}"
+)
 _OF_TRIAL = "(SELECT t.job_id FROM trials t WHERE t.trial_id = r.trial_id)"
 _REGRADED = "(SELECT t.job_id FROM trials t WHERE t.trial_id = r.retry_of_trial_id)"
 
@@ -79,8 +84,8 @@ PREVIOUS_TABLES: Registry = (
     ),
 )
 
-#: Per table, the subjects a change names and the columns the retry-state read uses
-#: that are written after insert; a table with none hears its inserts and deletes.
+#: Per table, the subjects a change names and the columns (or an expression led by its
+#: column) the read uses that change after insert; with none, only inserts and deletes.
 RETRY_TABLES: Registry = (
     (
         "job_submissions",
@@ -99,6 +104,12 @@ RETRY_TABLES: Registry = (
     ),
     ("jobs", _groups_of_job("r.job_id"), ()),
     ("job_gateway_routes", _groups_of_job("r.job_id"), ()),
+    # Only the grader phase's digest marks a shipped run tree (`LOCAL_SHIP_PHASE`).
+    (
+        "job_provider_phases",
+        _groups_of_job("r.job_id") + " WHERE r.phase = 'grader'",
+        ("output_digest",),
+    ),
     (
         "trials",
         _groups_of_job("r.job_id"),
@@ -107,9 +118,23 @@ RETRY_TABLES: Registry = (
     ("trial_rewards", _groups_of_job(_OF_TRIAL), ("dimension", "status")),
     (
         "run_groups",
-        "SELECT 'run_group_retry:' || r.group_id",
-        ("cancel_requested_at", "reopened_at"),
+        # A rerun names its source too: its tasks leave the source's newer versions.
+        "SELECT 'run_group_retry:' || v.id FROM (VALUES (CAST(r.group_id AS text)),"
+        " (r.launch_request ->> 'rerun_of')) AS v(id) WHERE v.id IS NOT NULL",
+        ("cancel_requested_at", "reopened_at", "launch_request"),
     ),
+    (
+        "custom_benchmark_tasks",
+        _GROUPS_ON.format(on="custom_benchmark_id", key="benchmark_id"),
+        ("ordinal", "task_id", "task_digest"),
+    ),
+    # The read asks only whether a tile is open, so a claim's later steps wake nothing.
+    (
+        "campaign_tasks",
+        _GROUPS_ON.format(on="campaign_id", key="campaign_id"),
+        ("state = 'open'", "task_id"),
+    ),
+    ("campaigns", _GROUPS_ON.format(on="campaign_id", key="campaign_id"), ("status",)),
     (
         "run_group_attempt_executions",
         "SELECT 'run_group_retry:' || r.group_id",
@@ -157,11 +182,12 @@ def _create(tables: Registry) -> None:
             continue
         old = ", ".join(f"OLD.{c}" for c in columns)
         new = ", ".join(f"NEW.{c}" for c in columns)
+        named = ", ".join(dict.fromkeys(c.split()[0] for c in columns))
         # `UPDATE OF` skips a statement that sets none of them; the only BEFORE trigger
         # that edits a row here (`mark_look_at`) writes `look_at`, which none reads.
         op.execute(
             f"""CREATE TRIGGER live_run_group_retry_update
-                AFTER UPDATE OF {", ".join(columns)} ON {table}
+                AFTER UPDATE OF {named} ON {table}
                 FOR EACH ROW WHEN (({old}) IS DISTINCT FROM ({new}))
                 EXECUTE FUNCTION live_run_group_retry_{table}()"""
         )
