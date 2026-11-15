@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Sequence
-from contextlib import suppress
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -20,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import RunGroup, RunGroupSummary, RunGroupSummaryAsk
 from ge_api.schemas import RunGroupRead, RunGroupStockoutMarkRead
+from ge_api.services.ask_consumer import AskQueue, serve_asks
 from ge_api.services.run_group_retries import (
     newer_version_task_ids,
     owner_principal,
@@ -33,7 +33,6 @@ from ge_api.services.run_groups import (
     group_list_filters,
     stockout_read,
 )
-from ge_api.services.worker_wakes import wait_for_change, worker_wakes
 from ge_core.gcp_batch.placement import STOCKOUT_TTL_SECONDS
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
@@ -45,8 +44,6 @@ SUMMARY_SUBJECT = "queue:run-group-summaries"
 #: One pass costs up to 676 ms over a 32 ms link (2026-11-06), and 5 s was the old
 #: list timer, so a group recalculates at most this often through a run.
 SPACING_SECONDS = 5
-#: A failed pass's first retry waits this long, doubling to 30 s while it keeps failing.
-FIRST_BACKOFF_SECONDS = 1.0
 #: Up to 170 KB a group, so these stay out of the row a list would publish.
 DETAIL_FIELDS = frozenset({"children", "harbor_aggregates"})
 #: Bump when what `_run_group_reads`, `_parts` or `_collapsed_facts` computes changes
@@ -56,24 +53,24 @@ CALCULATION_VERSION = 4
 NEWER_VERSIONS = "newer_version_task_ids"
 
 
-def _without_prose(schema: Any) -> Any:
+def without_prose(schema: Any) -> Any:
     """A JSON schema with its descriptions and titles removed, so a docstring edit
     leaves stored rows current."""
     if isinstance(schema, dict):
         return {
-            key: _without_prose(value)
+            key: without_prose(value)
             for key, value in schema.items()
             if not (key in ("description", "title") and isinstance(value, str))
         }
     if isinstance(schema, list):
-        return [_without_prose(value) for value in schema]
+        return [without_prose(value) for value in schema]
     return schema
 
 
 #: What a row was written for; a reader calculates a row of any other, and worker start
 #: asks for it.
 SHAPE = canonical_run_group_digest(
-    [CALCULATION_VERSION, _without_prose(RunGroupRead.model_json_schema())]
+    [CALCULATION_VERSION, without_prose(RunGroupRead.model_json_schema())]
 )
 #: Advisory lock class: one recalculation of a group at a time across workers.
 _LOCK_CLASS = 1525
@@ -259,38 +256,16 @@ async def ask_for_stale_rows(factory: async_sessionmaker[AsyncSession]) -> None:
 async def run_group_summaries(
     factory: async_sessionmaker[AsyncSession], stop: asyncio.Event
 ) -> None:
-    """Serve each ask as it commits, leaving one gap after a pass that did work; asks
-    outstanding at start or after a reconnect are drained with no new event."""
-    backoff = FIRST_BACKOFF_SECONDS
-    started = False
-    with worker_wakes.subscription([SUMMARY_SUBJECT]) as changed:
-        while not stop.is_set():
-            changed.clear()
-            rest = None
-            if worker_wakes.available:
-                try:
-                    if not started:
-                        await ask_for_stale_rows(factory)
-                        started = True
-                    worked, failed = await drain_asks(factory)
-                    if failed:
-                        rest, backoff = backoff, min(30.0, backoff * 2)
-                    else:
-                        backoff = FIRST_BACKOFF_SECONDS
-                        rest = SPACING_SECONDS if worked else None
-                except Exception:  # noqa: BLE001 -- retry a failed database operation
-                    logger.exception("run group summary queue unavailable")
-                    rest, backoff = backoff, min(30.0, backoff * 2)
-            if rest is None:
-                await wait_for_change(changed, stop, None)
-            else:
-                await _rest(stop, rest)
-
-
-async def _rest(stop: asyncio.Event, seconds: float) -> None:
-    """Wait out a gap or a backoff; asks arriving meanwhile share the pass after it."""
-    with suppress(TimeoutError):
-        await asyncio.wait_for(stop.wait(), seconds)
+    """Serve each ask as it commits (`serve_asks`), leaving one gap after a pass that
+    did work."""
+    queue = AskQueue(
+        "run group summary",
+        SUMMARY_SUBJECT,
+        lambda: ask_for_stale_rows(factory),
+        lambda: drain_asks(factory),
+        SPACING_SECONDS,
+    )
+    await serve_asks(queue, stop)
 
 
 def _stored_read(
