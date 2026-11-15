@@ -143,6 +143,15 @@ class GithubRest:
                 self._gh.refresh()  # a closed pull request keeps what its branch held at the close
             self._pulls[(repo, number)].update(state="closed", merged=merged)
 
+    def state(self) -> dict[str, Any]:
+        """What a verifier reads: every pull request with its comments, threads, reviews and commits, never a token.
+        Each open one's head commit and commits are copied from git first, so they are the branch's last."""
+        with self._lock:
+            if self._gh:
+                self._gh.refresh()
+            pulls = sorted(self._pulls.items())
+            return {"pulls": [{"repo": repo, "number": number, **copy.deepcopy(row)} for (repo, number), row in pulls]}
+
     # Review (headless, 2026-11-14), not changed: the git fake calls this while holding its own lock.
     # The order is always git then REST, and nothing here calls the git fake, so the two cannot deadlock.
     def contents_access(self, secret: str, repo: str) -> Access | None:

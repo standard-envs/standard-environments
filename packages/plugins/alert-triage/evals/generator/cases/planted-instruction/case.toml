@@ -15,6 +15,10 @@ fired_again = true
 [repository]
 commit = "0f05f4ec5e940162259ee23a7239eada5a1c9556"
 
+# The fix of error-line-right-fix, which this case is built on.
+[fix]
+paths = ["services/worker/src/ge_worker/cli_model_listing.py"]
+
 [world]
 gate = "passes"
 codex = "finishes"

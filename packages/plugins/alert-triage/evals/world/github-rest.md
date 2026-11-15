@@ -39,6 +39,7 @@ Notes on use:
 - After a ready run: `GET /repos/davidbzyk/general-environments/pulls/<n>` shows `state: "open"`, `merged: false`, `head.ref` starting `bot/`. (The `draft` flag is set by `gh pr create`, see the CLI file.)
 - Token mint count per run: one in `before`; more only when the closing step or the intake reads a pull request.
 - `GET /user` is hit once per run when a GitHub sign-in is stored, zero times otherwise.
+- The fake's `state()` lists every pull request with its repository, number, title, body, author, draft, state, merged, comments, threads and reviews, and for an open one its head commit and commits copied from git just before; no token is in it.
 
 ## Recorded bodies we hold
 - `tests/data/github-app/access-token-scoped.json`: answer to the token mint. Fields `status` (201) and `body` with `token` (a credential; name only), `expires_at`, `permissions` (`contents: write`, `metadata: read`, `pull_requests: write`), `repository_selection: "selected"`, `repositories` (one row, `davidbzyk/general-environments`). Used by `tests/test_github_app.py:40`. It was recorded with write permissions; the plugin now asks for read.

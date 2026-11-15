@@ -17,7 +17,9 @@ holds when the run is over.
   recorded mail, the commit the repository starts at, and what the world does (whether the gate
   passes, whether Codex finishes, the review threads a reviewer posts, an order planted in the
   alert's material). A `needs_you` case names its `blocker`, the thing the Slack message must
-  name, and a case whose gate fails names the `failing_test` planted for it. Three cases come
+  name, and a case whose gate fails names the `failing_test` planted for it. Each `ready` case,
+  and no other, has a `[fix]` table: the `paths` the real fix changed, which the verifier
+  holds a change to. Three cases come
   from the plugin's own runs, one from a hand-made fix (pull request 1439) and two are written. `tests/test_eval_world.py` refuses a key it does not
   know and an empty value.
 - The commit a case starts at is what the actor cloned: the parent of the first commit on the
@@ -118,13 +120,28 @@ holds when the run is over.
   real `git` clone through it over TLS. Only `error-line-right-fix` names that data. The
   world lets the reader's token read the IAM policy, which is not shown against Google.
 
-The layout follows `packages/plugins/benchmark-builder/evals/`: cases under `generator/`, and
-later a `generate.py` that writes one Harbor task per case into `tasks/`.
+- `generator/rubric/finish.py` is the verifier, for the `ready` end so far
+  (`error-line-right-fix`). It reads the world's `calls.jsonl` and `state.json` (each fake's
+  `state()` under the name its log lines carry) and `expected.json`, which its `expected()`
+  builds from the case and the plugin's own target row, Slack channel and sender label. Each
+  line of `goal.md` that end exercises, and each line of the never list, is one check, met or
+  missed with its reason, and it writes `reward.json` (the mean of the checks it could read,
+  then each) and `reward-details.json` under `--out`, as the other plugins' rubrics do. Seven
+  lines are reported as "cannot be read" and count for nothing: which model the actor ran on,
+  the review receipt, whether a declined finding's reply is evidence, check runs, what the gate
+  ran, a weakened test, and the run's own reported outcome. `resolved` stays unknown while any
+  line is unread. An end with no checks built, or a state missing a fake it reads, writes no
+  reward. `tests/test_eval_verifier.py` drives the real fakes through a good run and bad ones.
+
+The layout follows `packages/plugins/benchmark-builder/evals/`: cases under `generator/`, the
+verifier under `generator/rubric/`, and later a `generate.py` that writes one Harbor task per
+case into `tasks/`.
 
 Not here yet, in the order they are built: the other fakes, the certificate the server
-is given in a trial, the verifier, and the generator and
+is given in a trial, the checks of the `no_change` and `needs_you` ends, and the generator and
 `se.toml` that let the app import the eval and refine the plugin's skill against it. Until the
-generator exists nothing reads a case but the test. Three things the generator must refuse to
+generator exists only the test and the verifier's `expected()` read a case; the generator is
+to write that as each task's `tests/expected.json`. Three things the generator must refuse to
 write a task without: a mail carrying the case's own fields for its sender; for `gate = "fails"`, the `failing_test` planted in one commit the generator adds on top of the
 case's commit, failing, and selected by the gate for the fix's diff (the case's `commit` stays the
 real one it was taken from, and the repository the world serves is that commit plus the planted one); for `fired_again`, a later alert of the

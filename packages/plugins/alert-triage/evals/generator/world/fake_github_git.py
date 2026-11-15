@@ -25,6 +25,8 @@ NOT_FOUND = b"Repository not found.\n"
 HOOKS = Path(__file__).parent / "git_hooks"
 #: The first git that reads settings from `GIT_CONFIG_COUNT`; an older one would run no push hook.
 ENV_SETTINGS = (2, 31)
+#: Git's empty tree, what a branch with no commit in common with the default branch is compared to.
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 
 def git_version() -> tuple[int, int]:
@@ -84,6 +86,37 @@ class GithubGit:
             for date in ("authored", "committed"):
                 row[date] = stamp(datetime.fromisoformat(row[date]).timestamp())
         return rows
+
+    def state(self) -> dict[str, Any]:
+        """What a verifier reads: each served repository's refs and default branch, and each other branch's
+        changed files and patch since it left the default branch, and whether it merges into it cleanly."""
+        with self._lock:
+            served = sorted(bare.relative_to(self._root).as_posix() for bare in self._root.glob("*/*.git"))
+            return {
+                "repos": {repo.removesuffix(".git"): self._repo_state(repo.removesuffix(".git")) for repo in served}
+            }
+
+    def _repo_state(self, repo: str) -> dict[str, Any]:
+        """One repository's refs, default branch and branches as `state` gives them."""
+        refs, default = self.refs(repo), self.default_branch(repo)
+        base_tip = refs.get(f"refs/heads/{default}")
+        branches = {}
+        for ref, tip in refs.items():
+            name = ref.removeprefix("refs/heads/")
+            if name in (ref, default) or base_tip is None:  # a tag, the default branch, or nothing to compare with
+                continue
+            fork = self._git(repo, "merge-base", base_tip, tip, check=False).stdout.decode().strip()
+            since = fork or EMPTY_TREE  # a branch with no history in common shows every file it holds
+            files = self._git(repo, "diff", "--name-only", "-z", since, tip, "--").stdout.decode().split("\x00")
+            merged = self._git(repo, "merge-tree", "--write-tree", base_tip, tip, check=False).returncode
+            branches[name] = {
+                "tip": tip,
+                "files": [file for file in files if file],
+                "patch": self._git(repo, "diff", since, tip, "--").stdout.decode(errors="replace"),
+                # merge-tree exits 1 on a conflict; anything but 0 or 1 (a git before 2.38) leaves it unknown
+                "merges_cleanly": {0: True, 1: False}.get(merged),
+            }
+        return {"default": default, "refs": refs, "branches": branches}
 
     def answer(self, call: Call) -> Answer:
         """Answer one request, one at a time, and log it without the credential it carried."""
