@@ -499,6 +499,8 @@ def _retry_writes(s: SimpleNamespace) -> dict[str, list[RetryWrite]]:
                 group.values(launch_request={"selection_mode": "all", "run": {}}),
                 "launch_request",
             ),
+            # As its campaign's delete leaves it (`ondelete="SET NULL"`).
+            watched(group.values(campaign_id=None), "campaign_id"),
             watched(sa.delete(RunGroup).where(RunGroup.group_id == other), group=other),
         ],
         "run_group_attempt_executions": [
@@ -762,6 +764,26 @@ async def test_only_a_tile_leaving_or_entering_open_wakes_the_groups_holding_it(
             await writer.commit()
             sent = await _sent(writer, heard)
         assert sorted(x for x in sent if x.startswith("run_group_retry:")) == expected
+
+
+async def test_a_campaign_delete_wakes_the_group_its_key_unpins(
+    isolated_engine,
+) -> None:
+    """Deleting a campaign nulls its groups' `campaign_id` through the key, which wakes
+    each of them alone; without that watch the campaign's own triggers wake none."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    s = await _retry_group(factory)
+    async with factory() as seed:
+        benchmark = await seed.get(CustomBenchmark, s.group.custom_benchmark_id)
+        assert benchmark is not None
+        await _group(seed, benchmark, [s.t1])
+        await seed.commit()
+    woken = await _woken(
+        isolated_engine,
+        factory,
+        sa.delete(Campaign).where(Campaign.campaign_id == s.campaign.campaign_id),
+    )
+    assert woken == {f"run_group_retry:{s.group.group_id}"}
 
 
 async def test_a_rerun_launch_wakes_its_source_group(isolated_engine) -> None:

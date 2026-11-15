@@ -77,6 +77,8 @@ RETRY_READ: dict[str, dict[str, str]] = {
         "launch_request": "a rerun's `rerun_of`, set after its insert, holds its "
         "tasks; the whole column, as a QA evaluation's `qa_proposal_id` wakes one "
         "group once",
+        "campaign_id": "pins a joiner's tile task and offers a newer version; its "
+        "key nulls it when a start whose last commit lost its ack deletes the campaign",
     },
     "custom_benchmark_tasks": {
         "ordinal": "newer versions are listed in member order, which a reorder moves",

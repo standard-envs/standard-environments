@@ -313,9 +313,13 @@ use that is written after insert: a job's `status`, `finished_at`, `cancel_reque
 `terminal_status`, `failure_stage`, `failure_reason`, `failure_retryable`,
 `retained_output_ref` or `purged_at`; a trial's `job_id`, `finished_at`, `exception_type` or
 `harbor_payload`; a reward's `dimension` or `status`; the group's `cancel_requested_at`,
-`reopened_at` or `launch_request` (which names the group and, for a rerun, its `rerun_of`
+`reopened_at`, `launch_request` (which names the group and, for a rerun, its `rerun_of`
 source, whose newer versions leave out the rerun's tasks; the whole column, though a QA
-evaluation's `qa_proposal_id` then wakes its group once); a benchmark member's `ordinal`
+evaluation's `qa_proposal_id` then wakes its group once) or `campaign_id` (its foreign key
+nulls it when the campaign is deleted, at `campaigns.py:1246` after a start whose last
+commit landed but whose acknowledgement was lost, or by the reconcile at
+`campaign_reconcile.py:337`; the campaign's own triggers then find no group to name); a
+benchmark member's `ordinal`
 (the order newer versions are listed in), `task_id` or `task_digest`; a campaign tile's
 `task_id`, or its `state` entering or leaving `open`; a campaign's `status`; an execution's
 `job_id`, `automatic_retry_decision` or `replaces_trial_id`; a current execution's

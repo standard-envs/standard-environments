@@ -133,7 +133,9 @@ RETRY_TABLES: Registry = (
         # A rerun names its source too: its tasks leave the source's newer versions.
         "SELECT 'run_group_retry:' || v.id FROM (VALUES (CAST(r.group_id AS text)),"
         " (r.launch_request ->> 'rerun_of')) AS v(id) WHERE v.id IS NOT NULL",
-        ("cancel_requested_at", "reopened_at", "launch_request"),
+        # `campaign_id` is nulled by its foreign key when a campaign is deleted
+        # (campaigns.py:1246, campaign_reconcile.py:337), as after a lost commit ack.
+        ("cancel_requested_at", "reopened_at", "launch_request", "campaign_id"),
     ),
     # Review note shown invalid: row triggers stay. On 2026-11-15, a 330-member reorder
     # on a 127-group benchmark (production's largest) took 61 ms with them and 22 ms
