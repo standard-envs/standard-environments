@@ -614,6 +614,14 @@ which runs the same `LocalHarborRunner`) now fill those names in `_credential_ch
   graders refuse to score with it empty (2026-11-14: 14 of 36 trials of one run group).
   Reward Kit 0.2 accepts a model equal to the judge; 0.1.8, which older grader images
   bake, never reads it for a model judge. A CLI judge with no model still gets it blank.
+  The leaderboard's settings check reads that value as the runner's own
+  (`api_judge_model_fill`, shared by the runner and
+  `evaluation_config._grader_judge_env`), so a filled trial gets the same record, and
+  lands in the same round, as a trial graded before the fill. Any other model the job
+  never named still leaves the trial unrecorded. From 2026-11-14 16:23 UTC until the
+  check learned this, the fill left every API-judge trial unrecorded as
+  `agent_option_not_accepted` on both lanes (39 trials);
+  `ge-ingest evaluation-config-backfill` repairs them.
 - A no-default entry whose host variable is a judge name the run did not select
   (`JUDGE_FILL_NAMES`, derived from the selector and credential registries, never
   `REWARDKIT_JUDGE`) is set to the empty string under the task's own key, through the
