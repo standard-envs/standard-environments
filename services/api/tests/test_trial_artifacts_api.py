@@ -3427,11 +3427,12 @@ async def test_step_companions_share_one_authorized_manifest_read(
         )
 
 
+@pytest.mark.parametrize("stored", [True, False], ids=["bundle", "no-bundle"])
 async def test_grading_details_hold_no_connection_while_storage_reads(
-    client, session, users, tmp_path, bundle_storage, monkeypatch
+    client, session, users, tmp_path, bundle_storage, monkeypatch, stored
 ):
-    """Rubric and manifest reads wait on storage after the session is released, so a
-    slow store holds no pooled connection (PR 1893 review, carried over)."""
+    """Rubric, manifest and report reads wait on storage after the session is released,
+    also when the task's bundle is unreadable (PR 1893 review, PR 1965 review)."""
     import asyncio
     import time
 
@@ -3465,12 +3466,16 @@ async def test_grading_details_hold_no_connection_while_storage_reads(
     )
     _private(report)
     task.archive_digest = (
-        await bundle_storage.put_dir_layered(tmp_path / "held")
-    ).digest
+        (await bundle_storage.put_dir_layered(tmp_path / "held")).digest
+        if stored
+        else None
+    )
     await session.flush()
 
     # A session holds a connection from its first statement after a release until the
-    # next release; the suite's one shared connection only records the release.
+    # next release. The suite's shared connection only records the release, which is the
+    # contract: production's AsyncSession.close returns the connection to the pool, so
+    # the order of statements, releases and waits is what decides (PR 1965 review).
     events: list[tuple[str, float]] = []
     close = SuiteSession.close
 
@@ -3497,9 +3502,24 @@ async def test_grading_details_hold_no_connection_while_storage_reads(
 
         return wrapped
 
+    def blocked(read):
+        """Wrap one report read, run in a worker thread, in a fixed wait."""
+
+        def wrapped(*args, **kwargs):
+            """Wait on the store in this thread, then read."""
+            start = time.monotonic()
+            time.sleep(0.2)
+            waits.append((start, time.monotonic()))
+            return read(*args, **kwargs)
+
+        return wrapped
+
     monkeypatch.setattr(SuiteSession, "close", released)
     monkeypatch.setattr(task_tree, "read_manifest", slow(task_tree.read_manifest))
     monkeypatch.setattr(trials, "read_manifest_file", slow(trials.read_manifest_file))
+    monkeypatch.setattr(
+        trials, "normalize_retained_grading", blocked(trials.normalize_retained_grading)
+    )
     engine = session.bind.engine.sync_engine
     sa.event.listen(engine, "before_cursor_execute", statement)
     try:
@@ -3509,7 +3529,8 @@ async def test_grading_details_hold_no_connection_while_storage_reads(
     finally:
         sa.event.remove(engine, "before_cursor_execute", statement)
     assert response.status_code == 200, response.text
-    assert len(waits) == 2
+    # Manifest, rubric and report; with no bundle only the rubric attempt and report.
+    assert len(waits) == (3 if stored else 2)
     held: list[tuple[float, float]] = []
     opened = None
     for kind, at in events + [("release", time.monotonic())]:

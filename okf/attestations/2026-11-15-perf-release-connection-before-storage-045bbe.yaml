@@ -12,3 +12,10 @@
   status: pass
   method: "Read the edited regrade-choices and grading-details passages against regrade.regrade_task_choices, task_tree.read_visible_task_manifest and the two routes in routers/trials.py; the rest of each note was not re-read."
   details: "Both routes release the pooled connection before their storage reads."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/perf/release-connection-before-storage"
+  at: "2026-11-15T19:11:59Z"
+  kind: reread
+  status: pass
+  method: "Re-read the grading-details sentence against the route's TaskTreeError branch in routers/trials.py; the rest of the note was not re-read."
+  details: "The route also releases the connection when the task query refuses an unreadable task."

@@ -1369,6 +1369,8 @@ async def get_trial_grading_details(
                 else ()
             )
         except TaskTreeError:
+            # The refusal comes after the digest query, so the report reads release it.
+            await session.close()
             entries = ()
         semaphore = asyncio.Semaphore(4)
 
