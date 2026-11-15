@@ -457,14 +457,6 @@ cut short by a new notice. Asks a long wait leaves are woken by the reconcile's
 `compute-usage-asks` row (`wake_compute_usage_asks`, every 5 minutes), which sends the
 notice whenever any compute usage ask waits.
 
-The control worker also runs the stored run row consumer (`run_list_rows`,
-`okf/architectures/run-submission.md` "Stored run rows") beside it, in the same `consumers`
-map. It subscribes to `queue:run-list` and at its first pass asks once for every listed run
-with no stored row or a row of another shape. After a pass it waits for the next ask, and asks
-that arrive during a pass start one more at once; a pass with a failed run rests one to 30
-seconds, doubling. It and the run group summary consumer run the same loop, `serve_asks` in
-`services/ask_consumer.py`, each passing its own subject, start ask, pass and gap.
-
 A job held on an image publish has `wait_reason='image_publish'` and sits in
 the PREPARE phase. Each look (`job_prepare_wait`) reads the
 dataset's images workflow (`images_workflow_id(<org>)` of the task or draft,

@@ -195,9 +195,9 @@ def run_lineage() -> sa.CTE:
 def run_audience_keys(lineage: sa.CTE | None = None) -> sa.CTE:
     """Every job's audience keys, one row each: `audience:<name>`, `user:<submitter>`,
     and `bench:<id>` (`bench_owner:<id>` for an unapproved group) per shared run."""
-    # Review finding (pre-push, stored keys go stale) shown invalid: `store_runs` in
-    # services/run_list_rows.py writes these keys to `run_list_keys`, and rewrites a
-    # run's keys after any commit that changes a row or column its `ASK_TABLES` lists.
+    # Review finding (pre-push, stored keys go stale) shown invalid: nothing stores
+    # these keys yet; the stored rows that will (runs plan §11 item 2) rebuild them on
+    # the facts the run keys paragraph of okf/datasets/custom-benchmarks.md lists.
     walk = run_lineage() if lineage is None else lineage
     member = sa.union(
         sa.select(RunGroupJob.job_id, RunGroupJob.group_id),
@@ -222,7 +222,7 @@ def run_audience_keys(lineage: sa.CTE | None = None) -> sa.CTE:
         sa.select(
             JobSubmission.job_id,
             (sa.literal("user:") + JobSubmission.submitted_by).label("key"),
-        ).where(JobSubmission.submitted_by.is_not(None)),
+        ),
         # Shares reached through task-keeping steps; `run_live_checks` has the rest.
         sa.select(
             JobSubmission.job_id,

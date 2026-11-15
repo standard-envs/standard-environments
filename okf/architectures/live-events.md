@@ -297,13 +297,6 @@ consumer waits on that notice alone and retries only a failed pass, on a backoff
 doubles with no ceiling. The shared reconcile's `compute-usage-asks` row is the recovery: every
 5 minutes it sends the notice when any ask waits. Nothing on the page subscribes to it.
 
-A stored run row works the same way (revision `577af28f5169`, 2026-11-14). Each table in
-`services/run_list_rows.py` `ASK_TABLES` appends to `run_list_asks` in the writer's commit,
-once per run per commit, and that insert sends `queue:run-list` to the worker's
-`run_list_rows` consumer. A run write the calculator reads, such as a status change, so sends
-`queue:run-list` on the live channel beside the run's page subjects. No page reads the stored
-rows yet, so a row's write sends no page subject.
-
 | Kind | Key | Who may hear it |
 |---|---|---|
 | `job`, `trial`, `run_group` | row id | the `sync_reads` read rule of the same name |

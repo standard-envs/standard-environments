@@ -10,16 +10,9 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import RunGroupSummaryAsk
-from ge_api.services import ask_consumer
 from ge_api.services import run_group_summaries as summaries
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.worker_wakes import LIVE_CHANNEL, WorkerWakes
-
-#: The deadline of every wait that only notices a consumer that never woke.
-#: 2026-11-15 17:42 UTC, load 103: the pass ran after a 3 s wait expired.
-WAKE_DEADLINE_SECONDS = 30.0
-# Review: "remove the dated incident" was shown invalid: Code rule 12 keeps a limit's
-# incident and date beside its constant.
 
 
 class Queue:
@@ -46,9 +39,9 @@ class Queue:
         return worked, failed
 
     async def ran_once_more(self) -> None:
-        """Wait for the next pass, failing at the wake deadline."""
+        """Wait for the next pass, failing at 2 s."""
         self.ran.clear()
-        await asyncio.wait_for(self.ran.wait(), WAKE_DEADLINE_SECONDS)
+        await asyncio.wait_for(self.ran.wait(), 2)
 
 
 @pytest.fixture
@@ -56,7 +49,7 @@ def wakes(monkeypatch) -> WorkerWakes:
     """A listener that is up, with worker start's own ask stubbed out."""
     wakes = WorkerWakes()
     wakes.resync()
-    monkeypatch.setattr(ask_consumer, "worker_wakes", wakes)
+    monkeypatch.setattr(summaries, "worker_wakes", wakes)
     monkeypatch.setattr(summaries, "ask_for_stale_rows", AsyncMock())
     monkeypatch.setattr(summaries, "SPACING_SECONDS", 0.05)
     return wakes
@@ -133,14 +126,14 @@ async def test_an_idle_queue_waits_with_no_timer(monkeypatch, wakes) -> None:
     """With nothing asked the only wait is for an event."""
     queue, stop = Queue(), asyncio.Event()
     delays: list[float | None] = []
-    wait = ask_consumer.wait_for_change
+    wait = summaries.wait_for_change
 
     async def waiting(changed, stopped, delay):
         """Record the deadline the consumer sets."""
         delays.append(delay)
         await wait(changed, stopped, delay)
 
-    monkeypatch.setattr(ask_consumer, "wait_for_change", waiting)
+    monkeypatch.setattr(summaries, "wait_for_change", waiting)
     running = _start(monkeypatch, queue, stop)
     await queue.ran_once_more()
     await asyncio.sleep(0)
@@ -163,7 +156,7 @@ async def test_a_failed_pass_retries_on_a_backoff_that_grows(
         rests.append(seconds)
         await asyncio.sleep(0)
 
-    monkeypatch.setattr(ask_consumer, "rest", resting)
+    monkeypatch.setattr(summaries, "_rest", resting)
     running = _start(monkeypatch, queue, stop)
     await queue.ran_once_more()
     await queue.ran_once_more()
@@ -177,7 +170,7 @@ async def test_a_failed_pass_retries_on_a_backoff_that_grows(
 
 async def test_asks_during_a_backoff_wait_for_it(monkeypatch, wakes) -> None:
     """A failing group is never retried at wake speed, however busy the queue is."""
-    monkeypatch.setattr(ask_consumer, "FIRST_BACKOFF_SECONDS", 0.3)
+    monkeypatch.setattr(summaries, "FIRST_BACKOFF_SECONDS", 0.3)
     queue, stop = Queue(failures=1), asyncio.Event()
     queue.outstanding = 1
     running = _start(monkeypatch, queue, stop)
@@ -187,7 +180,7 @@ async def test_asks_during_a_backoff_wait_for_it(monkeypatch, wakes) -> None:
         for _ in range(5):
             _notify(wakes)
             await asyncio.sleep(0.02)
-        await asyncio.wait_for(queue.ran.wait(), WAKE_DEADLINE_SECONDS)
+        await asyncio.wait_for(queue.ran.wait(), 2)
         assert queue.passes[1] - queue.passes[0] >= 0.3
     finally:
         stop.set()
@@ -200,7 +193,7 @@ async def test_a_committed_ask_wakes_the_consumer_and_clears(
     """The trigger's notice reaches the consumer through a real listener and commit."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     wakes = WorkerWakes()
-    monkeypatch.setattr(ask_consumer, "worker_wakes", wakes)
+    monkeypatch.setattr(summaries, "worker_wakes", wakes)
     listener = TaskShareAuthorizationListener(
         isolated_engine.url.render_as_string(hide_password=False),
         channels={LIVE_CHANNEL: wakes.receive},
@@ -226,7 +219,7 @@ async def test_a_committed_ask_wakes_the_consumer_and_clears(
     try:
         async with factory() as session, session.begin():
             session.add(RunGroupSummaryAsk(group_id=uuid4()))
-        await asyncio.wait_for(drained.wait(), WAKE_DEADLINE_SECONDS)
+        await asyncio.wait_for(drained.wait(), 3)
         async with factory() as session:
             left = await session.scalar(
                 sa.select(sa.func.count()).select_from(RunGroupSummaryAsk)
