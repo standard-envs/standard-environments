@@ -742,13 +742,20 @@ it("keeps the Sector section, and its docs anchor, on a board stored before sect
 });
 
 it("anchors every board section for the docs, each bound to a heading of the Analyze guide that carries its name", () => {
+  // Vitest always starts in web/ (every test command here cds there); docs-context.test.tsx reads the seed the same way.
   const seedRoot = resolve(process.cwd(), "../services/api/src/ge_api");
   const guide = JSON.parse(readFileSync(resolve(seedRoot, "docs_seed/analyze.json"), "utf8")) as {
     blocks: { id: string; type: string; content: { text?: string }[] }[]; targets: { key: string; block_id: string }[];
   };
   for (const s of SECTORS) {
     expect(s.docsTarget, s.id).toBe(`analyze-${s.id}`);
-    expect(DOCS_TARGETS.find((target) => target.key === s.docsTarget)?.slug, s.id).toBe("analyze");
+    const row = DOCS_TARGETS.find((target) => target.key === s.docsTarget);
+    expect(row?.slug, s.id).toBe("analyze");
+    // The Sectors row keeps its older plural wording; the others name the section as the board does.
+    if (s.id !== "sectors") {
+      expect(row?.label, s.id).toBe(`Analyze: ${s.name}`);
+      expect(row && "contextNotice" in row ? row.contextNotice : "", s.id).toContain(`its ${s.name} section`);
+    }
     const block = guide.blocks.find((b) => b.id === guide.targets.find((t) => t.key === s.docsTarget)?.block_id);
     expect(block?.type, s.id).toBe("heading");
     // The Sectors section keeps its older plural heading; the others read as the board names them.

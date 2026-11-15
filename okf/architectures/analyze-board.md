@@ -1374,7 +1374,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   key and notes a chart card gets, and this card draws its bars through it. With no pair of five tasks
   the card says so in place of the chips and still draws the ring. The Sector section carries
   `data-docs-target="analyze-sectors"`, the anchor for the Analyze guide's Sectors section. Every other
-  board section carries `data-docs-target="analyze-<id>"` the same way (`docsTarget` on its `SECTORS` entry in
+  board section carries `data-docs-target="analyze-<id>"` the same way (a required `docsTarget` on its `SECTORS` entry in
   `board-cards.tsx`), each bound to its own heading in that guide, which uses the name the board gives the section.
 
 - **A failed attempt changes only the failure figures.** The leaderboard samples graded

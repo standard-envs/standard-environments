@@ -122,7 +122,7 @@ function relValue(v: View, id: string, field: string, tau: string): number | nul
 }
 
 /** The board's sectors in reading order. Each sets `docsTarget`, the anchor the docs reader reveals for its guide section. */
-export const SECTORS: { id: string; name: string; blurb: string; docsTarget?: DocsTargetKey }[] = [
+export const SECTORS: { id: string; name: string; blurb: string; docsTarget: DocsTargetKey }[] = [
   { id: "cost", name: "Cost and tokens", docsTarget: "analyze-cost", blurb: "What each point of reward costs, and where the tokens go." },
   { id: "time", name: "Time and speed", docsTarget: "analyze-time", blurb: "How long a trial takes, which phase the time goes to, and how fast the agent writes." },
   { id: "outcome", name: "Outcome and quality", docsTarget: "analyze-outcome", blurb: "How well each run group did the work, how evenly across tasks, and how sure we can be." },

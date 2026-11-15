@@ -454,6 +454,9 @@ analyze on that run's job (`{kind: "jobs", jobIds: [job_id]}`) through the share
 `AnalyzeControl`. Launch is offered once the run's job has ended (read from `GET /jobs/{id}`, as the trial page does, since a finished trial can belong to a job still running others) to the run's submitter or an admin, the same rule
 as above; anyone who can read the run sees its earlier reports, picks one when there
 are several, and View analysis opens `/benchmarks/analyses/{id}`.
+`AnalyzeControl` takes an optional `docsTarget` (the trial page passes `trial-analyze`, the anchor for the Read a trial
+guide's SE analyze heading) and puts `data-docs-target` on its own span, which carries `empty:hidden`: the span has no
+children when the reader can neither launch nor see a report, so the docs treat the anchor as hidden then.
 
 Which report SE Analyze shows (2026-10-15): each run shows its newest ready
 run-analysis report unless the URL's `analysis` parameter names another ready report

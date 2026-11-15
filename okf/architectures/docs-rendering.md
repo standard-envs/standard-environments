@@ -159,7 +159,8 @@ the benchmark library when the viewer is outside the benchmark routes, and stays
 Each of the board's other eight sections has its own row the same way (`analyze-cost`, `analyze-time`,
 `analyze-outcome`, `analyze-reliability`, `analyze-significance`, `analyze-behaviour`, `analyze-judge` and
 `analyze-tasks`). A trial page carries `trial-transcript` (its transcript pane), `trial-grades` (its grades pane)
-and `trial-analyze` (the SE analyze control, drawn once the run has finished) on `/trials`, which has no
+and `trial-analyze` (the SE analyze control, drawn once the run has finished, on the control's own span, which
+`empty:hidden` hides while it draws nothing, so a reveal shows the notice then) on `/trials`, which has no
 guide of its own, so a reveal elsewhere opens `/runs` with a notice. A custom benchmark's tab strip carries
 `custom-benchmark-tabs` on `/benchmarks/custom/<id>` and not on the `/benchmarks/custom` list, where a reveal
 opens `/tasks` with a notice. `docs-context.test.tsx` checks that every row is bound in the guide its `slug`

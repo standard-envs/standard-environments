@@ -58,6 +58,8 @@ export const DOCS_TARGETS = [
   { key: "settings-activity", label: "Settings: Activity", href: "/settings?section=activity", hostPaths: ["/settings"], slug: "settings-admin", audience: "owner" },
   { key: "task-qa", label: "Task QA conversation", href: "/benchmarks", hostExactPaths: ["/benchmarks"], hostPaths: ["/benchmarks/custom"], slug: "benchmarks", audience: "admin", contextNotice: "Choose a custom benchmark and open its Task QA conversation to see this control." },
   { key: "analyze-sectors", label: "Analyze: Sectors", href: "/benchmarks", hostPaths: ["/benchmarks"], slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Sector section." },
+  // The analyze-* rows mirror SECTORS (board-cards.tsx) and stay literal: DocsTargetKey comes from this
+  // array and SECTORS imports it, so deriving them here would be a cycle. analyze-board.test.tsx fails on drift.
   { key: "analyze-cost", label: "Analyze: Cost and tokens", href: "/benchmarks", hostPaths: ["/benchmarks"], slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Cost and tokens section." },
   { key: "analyze-time", label: "Analyze: Time and speed", href: "/benchmarks", hostPaths: ["/benchmarks"], slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Time and speed section." },
   { key: "analyze-outcome", label: "Analyze: Outcome and quality", href: "/benchmarks", hostPaths: ["/benchmarks"], slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Outcome and quality section." },

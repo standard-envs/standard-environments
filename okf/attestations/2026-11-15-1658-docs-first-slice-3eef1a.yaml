@@ -39,3 +39,38 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named only because analyze-board.md changed; searched campaigns.md for analyze-sectors, analyze-cost, data-docs-target, docsTarget, SECTORS, trial-grades and custom-benchmark-tabs: no mention. Not re-read otherwise."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1658-docs-first-slice"
+  at: "2026-11-15T00:25:07Z"
+  kind: reread
+  status: pass
+  method: "Re-read the whole note (102 lines) after dropping the boot disk claim: the new paragraph against the committed guides (run-setup.json's disk row now equals origin/main's) and the rewritten tests in services/api/tests/test_docs_seed.py, which derive the role and lane lists from Role and EXECUTION_LANES."
+  details: "Run setup's boot disk row is left to #1890; the paragraph now lists what the tests check instead of the disk cap."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/1658-docs-first-slice"
+  at: "2026-11-15T00:25:11Z"
+  kind: reread
+  status: pass
+  method: "Re-read the trial-page sentence of 'Following app context' against AnalyzeControl's docsTarget prop (web/src/components/analyze-control.tsx), trial-review.tsx and isVisible in web/src/lib/docs-context.tsx (display and visibility only, so an empty hidden span is not visible). Lines 1-99 and the rest of the section were not re-read."
+  details: "trial-analyze anchors the control's own span, hidden while empty, so the reveal shows its notice then."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/1658-docs-first-slice"
+  at: "2026-11-15T00:25:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sentence about the other sections' anchors against board-cards.tsx (docsTarget is now required on SECTORS entries) and analyze-board.tsx (tabIndex -1 unconditional). The rest of the note was not re-read."
+  details: "docsTarget is required on each SECTORS entry."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/1658-docs-first-slice"
+  at: "2026-11-15T00:25:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read the trial-page anchors sentences against trial-review.tsx (TrialRunAnalyze passes docsTarget to AnalyzeControl), trial-outputs.tsx (docsTarget typed DocsTargetKey) and analyze-control.tsx. The rest of the note was not re-read."
+  details: "The SE analyze anchor is AnalyzeControl's own span with empty:hidden instead of a wrapper span."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/1658-docs-first-slice"
+  at: "2026-11-15T00:25:28Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Task page runs (2026-10-22)' paragraph and the lines I added after it against analyze-control.tsx (docsTarget prop, the outer span's empty:hidden class, which children render when nothing is launchable or ready) and trial-review.tsx. The rest of the note (1248 lines) was not re-read."
+  details: "AnalyzeControl takes an optional docsTarget and anchors its own span."

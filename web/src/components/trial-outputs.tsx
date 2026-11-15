@@ -14,6 +14,7 @@ import {
   type TrialOutputMember,
   type TrialTrace,
 } from "@/data/trial-stream";
+import type { DocsTargetKey } from "@/lib/docs-targets";
 import { saveBlob } from "@/lib/download";
 import { cn } from "@/lib/utils";
 
@@ -114,7 +115,7 @@ export function OutputLinkBoundary({
   rows: readonly TrialTrace[] | undefined;
   className?: string;
   /** The documentation target this pane anchors; it takes focus when a guide reveals it. */
-  docsTarget?: string;
+  docsTarget?: DocsTargetKey;
   children: ReactNode;
 }) {
   const followOutput = (event: MouseEvent<HTMLDivElement>) => {

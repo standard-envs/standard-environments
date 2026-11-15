@@ -466,7 +466,9 @@ Shared theme tokens use lighter charcoal surfaces in dark mode and darker primar
 Trial headers display the task name retained by the trial API, with a secondary copyable trial ID and a wrapping toolbar. Missing task context falls back to Trial. The trajectory download is labeled Download trajectory and retains its ATIF JSON content. Ground-truth annotation controls explain reviewer access where those controls appear; the header no longer implies that visible trial evidence is locked. These presentation rules apply to both Docker and GCP Batch trial pages.
 The trial page's transcript pane (`OutputLinkBoundary`, which takes an optional `docsTarget`), its grades pane and the
 SE analyze control in the header carry `data-docs-target` anchors (`trial-transcript`, `trial-grades` and
-`trial-analyze`) for the Read a trial guide; the control's anchor mounts only once the run has finished.
+`trial-analyze`) for the Read a trial guide. `AnalyzeControl` takes an optional `docsTarget` and puts the anchor on its own
+span, which carries `empty:hidden`, so the anchor is hidden while the reader has no control or report to see; it mounts
+only once the run has finished.
 
 A finished trial with no scored reward dimension (every dimension errored because the agent failed) is a result, not an error: `fetchGrade` returns null for it and `useWorkspace` leaves `resources.grade` undefined, so the verifier panel's headline reward reads "—" and any retained Harbor dimension is listed under it, such as `recall 0.00` on trial 15514d03. `fetchTranscript` returns null only for a trial with no `started_at`; a started trial that failed still gets a transcript with status `error`, and a trial that failed before starting shows its failure, not "queued". The grade query is not a page-loading gate, so a failing grade request cannot hold the page on "loading trial…". These rules apply to every lane's trial page and to the workbench, which share `useWorkspace`.
 

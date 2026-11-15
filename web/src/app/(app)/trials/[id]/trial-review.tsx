@@ -102,9 +102,7 @@ export function TrialRunAnalyze({ trialId, devUserId }: { trialId: string; devUs
   // A live run re-reads when its job changes; a run never read (404) waits on nothing.
   useLiveSubjects([run.data && !TERMINAL_JOB_STATUSES.has(run.data.status) && liveSubject.job(jobId)], runKey);
   return jobId && TERMINAL_JOB_STATUSES.has(run.data?.status ?? "") ? (
-    <span data-docs-target="trial-analyze" tabIndex={-1}>
-      <AnalyzeControl target={{ kind: "jobs", jobIds: [jobId] }} launchable={run.data?.submittedBy === devUserId || capabilities.isAdmin} />
-    </span>
+    <AnalyzeControl docsTarget="trial-analyze" target={{ kind: "jobs", jobIds: [jobId] }} launchable={run.data?.submittedBy === devUserId || capabilities.isAdmin} />
   ) : null;
 }
 

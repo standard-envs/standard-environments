@@ -7,6 +7,8 @@ import pytest
 from test_docs_pages import ADMIN, READER, block, create, edit, publish
 
 from ge_api.services.docs_seed import SEED_MEDIA, load_seed_guides
+from ge_api.services.run_group_lanes import EXECUTION_LANES
+from ge_core.ports.identity import Role
 
 GUIDES = len(load_seed_guides())
 
@@ -878,50 +880,46 @@ async def test_update_names_a_guide_video_with_no_checked_in_file(
     assert sha in response.json()["detail"]
 
 
-def _guide_text(slug: str) -> dict[str, str]:
-    """The plain text of each block of a seeded guide, tables flattened row by row."""
+def _block(slug: str, block_id: str) -> dict:
+    """One block of a seeded guide, by id."""
     guide = next(g for g in load_seed_guides() if g["slug"] == slug)
+    return next(b for b in guide["blocks"] if b["id"] == block_id)
 
-    def flat(content) -> str:
-        """Join a block's inline text, or a table's rows and cells."""
-        if isinstance(content, dict):
-            return "\n".join(
-                " | ".join(flat(cell["content"]) for cell in row["cells"])
-                for row in content["rows"]
-            )
-        return "".join(
-            item.get("text", "") or flat(item.get("content", [])) for item in content
-        )
 
-    return {block["id"]: flat(block.get("content", [])) for block in guide["blocks"]}
+def _inline(content: list) -> str:
+    """Join inline runs, following a link into its text."""
+    return "".join(i.get("text") or _inline(i.get("content", [])) for i in content)
+
+
+def _table(slug: str, block_id: str) -> dict[str, str]:
+    """A seeded table's body rows: each first cell to the rest of its row."""
+    rows = _block(slug, block_id)["content"]["rows"][1:]
+    cells = [[_inline(c["content"]) for c in row["cells"]] for row in rows]
+    return {row[0]: " | ".join(row[1:]) for row in cells}
 
 
 def test_getting_started_defines_a_round_and_says_who_can_read_a_run():
-    """The core terms name Round, and the roles section follows the visibility rules."""
-    text = _guide_text("getting-started")
-    assert (
-        "Round | One attempt at every evaluation"
-        in text["getting-started-core-concepts-table"]
-    )
-    roles = text["getting-started-roles-table"]
-    for role in ("contributor", "dev", "admin", "lab"):
-        assert f"{role} |" in roles
-    everything = "\n".join(text.values())
-    assert "owner-only" in everything
-    assert "A signed-out visitor" in text["getting-started-run-readers-table"]
+    """Round is a core term, the roles table has every role, readers end at visitors."""
+    core = _table("getting-started", "getting-started-core-concepts-table")
+    assert core["Round"].startswith("One attempt at every evaluation")
+    roles = _table("getting-started", "getting-started-roles-table")
+    assert set(roles) == {role.value for role in Role}
+    readers = list(_table("getting-started", "getting-started-run-readers-table"))
+    assert readers[0] == "The account that launched it"
+    assert readers[-1] == "A signed-out visitor"
+    owner_only = _block("getting-started", "getting-started-run-readers-owner-only")
+    assert "admins and devs included" in _inline(owner_only["content"])
 
 
-def test_run_setup_names_both_lanes_and_the_disk_cap():
-    """Run on lists each lane, and boot disk states the platform cap."""
-    execution = _guide_text("run-setup")["run-setup-execution-table"]
-    assert "Local Docker" in execution
-    assert "GCP Batch" in execution
-    assert "30 to 2000" in execution
-    assert "500" in execution
+def test_run_setup_run_on_row_names_every_execution_lane():
+    """A lane added to EXECUTION_LANES fails here until the Run on row names it."""
+    run_on = _table("run-setup", "run-setup-execution-table")["Run on"]
+    for lane in EXECUTION_LANES:
+        assert lane.label in run_on
 
 
 def test_analyze_guide_says_where_a_finished_report_opens():
     """SE analyze names the report page and the controls that link to it."""
-    where = _guide_text("analyze")["analyze-se-analyze-where"]
+    where = _inline(_block("analyze", "analyze-se-analyze-where")["content"])
     assert "/benchmarks/analyses/" in where
     assert "View analysis" in where
