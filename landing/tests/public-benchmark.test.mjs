@@ -402,6 +402,7 @@ test("an opened runs frame keeps its sideways scroll when a live update redraws 
   click(root, "Show all graded runs");
   view.setRuns(0, FIRST_RUNS());
   const [first] = part(parts(), "tasks:0").content.tasks;
+  /** The scrolling frame around the first task's runs table. */
   const region = () => table(root, `Graded runs of ${first.name} v${first.version}`).closest(".tableWrap");
   const opened = region();
   opened.scrollLeft = 150;
@@ -419,6 +420,7 @@ test("a focused runs frame keeps keyboard focus when a live update redraws it", 
   click(root, "Show all graded runs");
   view.setRuns(0, FIRST_RUNS());
   const [first] = part(parts(), "tasks:0").content.tasks;
+  /** The scrolling frame around the first task's runs table. */
   const region = () => table(root, `Graded runs of ${first.name} v${first.version}`).closest(".tableWrap");
   assert.equal(region().getAttribute("tabindex"), "0", "a frame that scrolls sideways is where the keyboard lands");
   region().focus();
