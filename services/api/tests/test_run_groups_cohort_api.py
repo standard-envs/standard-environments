@@ -122,8 +122,8 @@ async def test_receipt_eligible_groups_pool_across_attributed_users(
 async def test_a_closed_benchmarks_cohort_keeps_only_groups_the_viewer_reads(
     client, session, users, closing
 ) -> None:
-    """Issue 1830: a cohort opened from either account's group holds the viewer's
-    own groups; a closed benchmark drops the other account's from it and the list."""
+    """A cohort opened from either account's group holds the viewer's own groups;
+    a closed benchmark drops the other account's from it and the list."""
     _, tasks = await _benchmark(session, count=1)
     benchmark = CustomBenchmark(
         owner_id="dev-admin",
@@ -217,9 +217,81 @@ async def test_a_closed_benchmarks_cohort_keeps_only_groups_the_viewer_reads(
     assert gone.status_code == 404, gone.text
 
 
+async def test_an_admins_custom_benchmark_cohort_keeps_every_group_after_a_revoke(
+    client, session, users
+) -> None:
+    """An admin with no ownership or share still reads every account's groups in
+    a private custom benchmark's cohort after another account's share is revoked."""
+    _, tasks = await _benchmark(session, count=1)
+    benchmark = CustomBenchmark(
+        owner_id=USER,
+        name="Private cohort",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add(benchmark)
+    await session.flush()
+    for ordinal, task in enumerate(tasks):
+        task.visibility = TaskVisibility.PRIVATE
+        task.contributor_id = USER
+        session.add(
+            CustomBenchmarkTask(
+                benchmark_id=benchmark.benchmark_id,
+                ordinal=ordinal,
+                task_id=task.task_id,
+                task_digest=task.digest,
+            )
+        )
+    session.add(
+        CustomBenchmarkShare(
+            benchmark_id=benchmark.benchmark_id,
+            user_id="dev-reviewer",
+            granted_by=USER,
+            can_edit=True,
+        )
+    )
+    await session.commit()
+    benchmark_id = str(benchmark.benchmark_id)
+    groups = {}
+    for submitter in (USER, "dev-reviewer"):
+        body = _request(benchmark.benchmark_id, tasks, key=f"admin-{submitter}")
+        body["custom_benchmark_id"] = body.pop("dataset_id")
+        launched = await client.post(
+            "/run-groups", json=body, headers=as_user(submitter)
+        )
+        assert launched.status_code == 202, launched.text
+        await _finish_with_receipt_evidence(session, launched.json(), tasks)
+        groups[submitter] = launched.json()["group_id"]
+    revoked = await client.delete(
+        f"/custom-benchmarks/{benchmark_id}/shares/dev-reviewer",
+        headers=as_user(USER),
+    )
+    assert revoked.status_code == 204, revoked.text
+
+    reviewer = await client.get(
+        f"/run-groups/{groups['dev-reviewer']}/cohort",
+        headers=as_user("dev-reviewer"),
+    )
+    assert reviewer.status_code == 200, reviewer.text
+    assert [member["group_id"] for member in reviewer.json()["members"]] == [
+        groups["dev-reviewer"]
+    ]
+    admin = await client.get(
+        f"/run-groups/{groups[USER]}/cohort", headers=as_user("dev-admin")
+    )
+    assert admin.status_code == 200, admin.text
+    assert {member["group_id"] for member in admin.json()["members"]} == {
+        groups[USER],
+        groups["dev-reviewer"],
+    }
+
+
 async def test_near_match_and_ineligible_groups_do_not_enter_a_cohort(
     client, session, users
 ) -> None:
+    """A changed attempt policy or harness keeps a group out of the cohort, and a
+    group whose runs have not finished answers 409."""
     dataset_id, tasks = await _benchmark(session, count=1)
     base_request = _request(dataset_id, tasks, key="base")
     near_request = _request(dataset_id, tasks, key="near-attempt-policy")
