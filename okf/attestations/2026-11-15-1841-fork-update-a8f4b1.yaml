@@ -103,3 +103,45 @@
   status: unknown
   method: "Dependency-only: named because custom-benchmarks.md, openapi.json, docs_seed/tasks.json, client.ts or bundles.py changed. Searched each body for forked_from, fork line, lineage, occupied, index_prepared_bundle, extend_line, fork_origin, can_update, ForkOrigin, ForkUpdate and /forks. The hits stay true: benchmark-builder counts a pick built when a member's forked_from_digest equals the pick's digest, which still holds, though an updated member now names the newer origin version, so building the same list again forks the pick anew (named in the PR body); skill2env-authoring's generated forks keep lineage and need new approval, which fork_state keeps for an Update; security-threat-model TM-28 still holds, since an Update lands only on an existing name, where org_refusal checks the first author; the run-outcome, run-submission and analyze-board hits are retry and job lineage, not task lineage; docs-authoring describes seed mechanics this guide edit does not change. These notes were not re-read."
   details: "TaskRead.fork_origin gains can_update, two /forks/{id}/update routes appear in openapi.json, index_prepared_bundle gains extend_line, ForkOrigin gains canUpdate, and the Tasks guide gains a section on Update."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T17:02:15Z"
+  kind: reread
+  status: pass
+  method: "Read the changed pick-built sentences against build_benchmark's made map and the new _unedited query in services/benchmark_builder_tools.py, apply_update's index_prepared_bundle(forked_from_digest=target.digest) in services/fork_updates.py, the lineage copy in bundles.index_prepared_bundle that saves and pushes take, and test_a_member_updated_to_the_picked_version_is_not_forked_again and test_a_member_edited_before_its_update_is_forked_again in test_benchmark_builder_tools.py. The rest of the note was not re-read."
+  details: "Fork Update follow-up (#1841 slice 2): a member counts as unedited when every version of its line has its own forked_from_digest (a first fork, then only Updates), so a member updated to the picked version with no edit counts as built and is not forked again; one whose update kept an edit is forked again; an edited fork whose Update took every origin copy still counts as edited."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T17:02:16Z"
+  kind: reread
+  status: pass
+  method: "Read the rewritten tail of the Update paragraph against apply_update, plan_update, _require_saved_draft and _follow_draft in services/fork_updates.py, inherit_task_taxonomy in services/controlled_taxonomy.py, the tasks.digest unique constraint, components/fork-update.tsx (reads counter, keep filter, onError invalidations), and the new tests in test_fork_update.py and fork-update.test.tsx. The rest of the note was not re-read."
+  details: "Review fixes (#1841 slice 2): labels come from the newer origin version and from the old version when it has none; a clean draft follows the update with a revision of the new manifest; the preview refuses an unsaved draft as the save does; the held-digest refusal names the digest uniqueness and the case of an origin returning to earlier bytes; the dialog rereads the preview after a refused save, keeps only kept conflicts it still offers, and refreshes the chip."
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T17:02:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because benchmark-builder.md and services/benchmark_builder_tools.py changed. Searched each body for forked_from, edited fork, fork again, refork, build_benchmark, counts as built, pick built, unedited, version == 1, lineage, fork update and Update to v; none matched, so nothing in them describes the pick-built rule this change narrows. These notes were not re-read."
+  details: "No text depends on the builder's pick-built rule."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T17:02:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because benchmark-builder.md and services/benchmark_builder_tools.py changed. Searched each body for forked_from, edited fork, fork again, refork, build_benchmark, counts as built, pick built, unedited, version == 1, lineage, fork update and Update to v; none matched, so nothing in them describes the pick-built rule this change narrows. These notes were not re-read."
+  details: "No text depends on the builder's pick-built rule."
+- note: "okf/research/catalog-search-bakeoff-2026-11-09.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T17:02:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because benchmark-builder.md and services/benchmark_builder_tools.py changed. Searched each body for forked_from, edited fork, fork again, refork, build_benchmark, counts as built, pick built, unedited, version == 1, lineage, fork update and Update to v; none matched, so nothing in them describes the pick-built rule this change narrows. These notes were not re-read."
+  details: "No text depends on the builder's pick-built rule."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T17:02:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs_seed/tasks.json changed. Searched the body for forked_from, lineage, fork update and Update to v with no match; the note describes seed and publish mechanics, which two edited guide paragraphs do not change. The note was not re-read."
+  details: "Guide prose only; seed mechanics unchanged."

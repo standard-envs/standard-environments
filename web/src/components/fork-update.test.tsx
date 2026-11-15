@@ -109,6 +109,36 @@ it("shows the server's refusal and stays on the fork", async () => {
   expect(push).not.toHaveBeenCalled();
 });
 
+it("rereads the update after a refusal, keeping only the copies it still offers", async () => {
+  const newer: ForkUpdatePlan = {
+    fromVersion: 1,
+    toVersion: 3,
+    files: [{ path: "tests/test.sh", source: "origin" }],
+  };
+  const plans = vi
+    .spyOn(forkApi, "fetchForkUpdatePlan")
+    .mockResolvedValueOnce(PLAN)
+    .mockResolvedValueOnce(newer);
+  const update = vi
+    .spyOn(forkApi, "updateFork")
+    .mockRejectedValueOnce(
+      new Error("the origin's newest accepted version is now 3, not 2; review the update again"),
+    )
+    .mockResolvedValueOnce({ id: UPDATED, version: 4 });
+
+  const dialog = await openDialog();
+  fireEvent.click(within(dialog).getByRole("checkbox", { name: "Keep my copy" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Update to v2" }));
+
+  await within(dialog).findByText("Update from origin v1 to v3");
+  expect(within(dialog).getByRole("alert")).toHaveTextContent("review the update again");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Update to v3" }));
+
+  await waitFor(() => expect(push).toHaveBeenCalledWith(taskPageHref(UPDATED)));
+  expect(update).toHaveBeenLastCalledWith(FORK, 3, []);
+  expect(plans).toHaveBeenCalledTimes(2);
+});
+
 it("shows why the plan could not load", async () => {
   vi.spyOn(forkApi, "fetchForkUpdatePlan").mockRejectedValue(
     new Error("a newer version of this fork exists"),

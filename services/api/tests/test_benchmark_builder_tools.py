@@ -35,6 +35,7 @@ from ge_api.services.custom_benchmarks import (
     set_member_order,
     update_custom_benchmark,
 )
+from ge_api.services.fork_updates import apply_update
 from ge_api.services.private_versions import save_private_version
 from ge_api.testing import write_bundle
 from ge_core.conversation_tools import OPERATIONS, argument_problem
@@ -1165,6 +1166,81 @@ async def test_a_list_keeping_an_edited_fork_does_not_fork_it_again(
 
     assert built["status"] == "built"
     assert await _member_names(session, chat) == ["p-task-0-fork"]
+
+
+async def _republished(session, storage, tmp_path, task: Task) -> Task:
+    """The catalog's next version of *task*, its instruction and image changed, in its
+    place."""
+    root = write_bundle(tmp_path / f"{task.name}-v2", name=f"{task.org}/{task.name}")
+    (root / "instruction.md").write_text("Reconcile the ledger, then report.\n")
+    dockerfile = root / "environment" / "Dockerfile"
+    dockerfile.write_text(dockerfile.read_text() + "RUN true\n")
+    newer = (await ingest_bundle(session, storage, CURATOR, root, layered=True)).task
+    newer.provenance = TaskProvenance.BENCHMARK_REFERENCE
+    newer.state = ReviewState.ACCEPTED
+    newer.visibility = TaskVisibility.BENCHMARK
+    await session.execute(
+        sa.update(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.task_id == task.task_id)
+        .values(task_id=newer.task_id, task_digest=newer.digest)
+    )
+    await session.flush()
+    return newer
+
+
+async def test_a_member_updated_to_the_picked_version_is_not_forked_again(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """An update that kept no edit holds just the picked version's files, so a list
+    picking that version keeps the member and forks nothing."""
+    parents = await _parents(session, bundle_storage, tmp_path, 1)
+    chat = await _chat(session)
+    _, members = await _built(session, bundle_storage, chat, parents)
+    newer = await _republished(session, bundle_storage, tmp_path, parents[0])
+    await apply_update(session, bundle_storage, OWNER, members[0], to_version=2)
+    held = await _forks_held(session)
+    tools, later = await _replied(session, bundle_storage, chat, [newer])
+    conflict = await tools.call("build_benchmark", {"list_id": later})
+    tools, settled = await _replied(
+        session, bundle_storage, chat, [newer], settles=conflict["member_digest"]
+    )
+
+    built = await tools.call("build_benchmark", {"list_id": settled})
+
+    assert built["status"] == "built"
+    assert built["added"] == {}
+    assert await _member_names(session, chat) == ["p-task-0-fork"]
+    assert await _forks_held(session) == held
+
+
+async def test_a_member_edited_before_its_update_is_forked_again(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """An update keeps the owner's edit, so the member is no longer the picked version
+    and the pick forks it again, as for any edited fork the list does not keep."""
+    parents = await _parents(session, bundle_storage, tmp_path, 1)
+    chat = await _chat(session)
+    _, members = await _built(session, bundle_storage, chat, parents)
+    edited = await _edited(session, bundle_storage, members[0])
+    newer = await _republished(session, bundle_storage, tmp_path, parents[0])
+    await apply_update(
+        session,
+        bundle_storage,
+        OWNER,
+        edited.task_id,
+        to_version=2,
+        keep_fork=["instruction.md"],
+    )
+    tools, later = await _replied(session, bundle_storage, chat, [newer])
+    conflict = await tools.call("build_benchmark", {"list_id": later})
+    tools, settled = await _replied(
+        session, bundle_storage, chat, [newer], settles=conflict["member_digest"]
+    )
+
+    built = await tools.call("build_benchmark", {"list_id": settled})
+
+    assert built["status"] == "built"
+    assert await _member_names(session, chat) == ["p-task-0-fork-2"]
 
 
 async def test_a_list_repeating_an_unfinished_lists_fields_writes_them(

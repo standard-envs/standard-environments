@@ -7,14 +7,17 @@ from pathlib import Path
 from uuid import UUID
 
 import sqlalchemy as sa
+from taxonomy_support import label_task, task_labels
 from test_fork_origin import ADMIN, FORKER, NEW_BENCHMARK, OWNER, _fork_into_benchmark
 from test_run_groups_api_regrade import _fail, _keep_trial
+from test_skill2env_fork_feedback import _accepted_parent
 
 from ge_api.db.tables import (
     CustomBenchmarkTask,
     JobSubmission,
     RunGroupAttemptSlot,
     RunGroupTask,
+    Skill2EnvTaskOrigin,
     Task,
     Trial,
     User,
@@ -23,6 +26,7 @@ from ge_api.services.authoring import manifest_entries_at
 from ge_api.services.bundles import ingest_bundle
 from ge_api.testing import SHARED_TASK_BUNDLE_DIR, as_user, write_bundle
 from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
 DOCKERFILE = "environment/Dockerfile"
@@ -390,6 +394,9 @@ async def test_an_unsaved_draft_holds_the_update_until_it_is_saved(
     is refused until they are saved; a saved draft does not block it."""
     fork_id, _, _, _ = await _behind(session, client, bundle_storage, tmp_path)
     draft = await _edit(client, fork_id, "instruction.md", "Not saved yet.\n")
+    preview = await client.get(_path(fork_id), headers=as_user(FORKER))
+    assert preview.status_code == 409, preview.text
+    assert "save or discard your draft first" in preview.json()["detail"]
     held = await _update(client, fork_id)
     assert held.status_code == 409, held.text
     assert "save or discard your draft first" in held.json()["detail"], held.text
@@ -398,6 +405,75 @@ async def test_an_unsaved_draft_holds_the_update_until_it_is_saved(
     saved = await _save(client, draft)
     applied = await _update(client, saved)
     assert applied.status_code == 201, applied.text
+
+
+async def test_a_clean_draft_follows_the_update_so_its_next_edit_saves(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A draft holding no unsaved edit moves to the new version, as after a save, so the
+    owner's next edit in it saves as the version after."""
+    fork_id, _, _, _ = await _behind(session, client, bundle_storage, tmp_path)
+    opened = await client.post(f"/tasks/{fork_id}/drafts", headers=as_user(FORKER))
+    assert opened.status_code == 200, opened.text
+    applied = await _update(client, fork_id)
+    assert applied.status_code == 201, applied.text
+
+    draft = await _edit(client, applied.json()["task_id"], "instruction.md", "Next.\n")
+
+    assert draft["draft_id"] == opened.json()["draft_id"]
+    saved = await session.get(Task, UUID(await _save(client, draft)))
+    assert saved is not None and saved.version == 3
+
+
+async def test_an_update_takes_the_newer_origin_versions_labels(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """The update holds the newer origin version's files, so it takes that version's
+    labels, as a fork takes its parent's, rather than the old version's."""
+    fork_id, _, _, newer = await _behind(session, client, bundle_storage, tmp_path)
+    fork = await session.get(Task, UUID(fork_id))
+    await label_task(session, fork, secondary_confidence=0.5)
+    await label_task(session, newer, secondary_confidence=0.9)
+
+    applied = await _update(client, fork_id)
+
+    assert applied.status_code == 201, applied.text
+    labels = await task_labels(session, UUID(applied.json()["task_id"]))
+    assert labels == await task_labels(session, newer.task_id)
+
+
+async def test_an_update_of_a_generated_fork_awaits_its_own_approval(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """The insert trigger gives the new version an unapproved Skill2Env origin row, as
+    it gives a first fork, so an update holding only origin content stays a draft."""
+    origin = await _accepted_parent(
+        session, bundle_storage, tmp_path, "gen", generated=True
+    )
+    # A generated task is private until shared, and its owner saves its next version.
+    origin.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+    fork_id, _ = await _fork_into_benchmark(client, origin)
+    newer_id = await _save(
+        client, await _edit(client, str(origin.task_id), "instruction.md", "Two.\n")
+    )
+    await session.execute(
+        sa.update(Skill2EnvTaskOrigin)
+        .where(Skill2EnvTaskOrigin.task_id == UUID(newer_id))
+        .values(security_approved_at=sa.func.now())
+    )
+    await session.execute(
+        sa.update(Task)
+        .where(Task.task_id == UUID(newer_id))
+        .values(state=ReviewState.ACCEPTED)
+    )
+
+    applied = await _update(client, fork_id)
+
+    assert applied.status_code == 201, applied.text
+    assert applied.json()["state"] == "draft"
+    row = await session.get(Skill2EnvTaskOrigin, UUID(applied.json()["task_id"]))
+    assert row is not None and row.security_approved_at is None
 
 
 async def test_an_update_names_the_origin_version_it_was_shown(

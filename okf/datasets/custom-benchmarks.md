@@ -1002,16 +1002,22 @@ row with a lineage digest take an identity that already has versions, which fork
 is `draft` when the new version holds any file the owner edited (a `fork` path or a kept conflict);
 otherwise `fork_state` gives what a fresh fork of the target would get (`accepted` from an accepted
 target unless the trigger copied a Skill2Env origin). Image bindings come from the target where it
-binds a reference and from the old version otherwise; labels, through `inherit_task_taxonomy`, and
-benchmark memberships, through `repoint_members`, move to the new version; runs stay on the old one.
-Refusals (409): a draft of the fork whose current revision differs from the fork's digest has
-unsaved edits ("save or discard your draft first"; provisional, pending the principal's answer); the
-target moved past `to_version` since the preview; a version of the fork already holds the merged
-digest (so the chip stays when the fork already made every change the origin made); the fork is
-superseded; the fork is current or not a fork. `test_fork_update.py` covers each rule. The Update
+binds a reference and from the old version otherwise. Labels come through `inherit_task_taxonomy`
+from the target, as a fork takes its parent's, and from the old version when the target has none.
+Benchmark memberships move through `repoint_members`, and runs stay on the old version. A clean
+draft of the old version (its current revision is the fork's digest) follows the update as after a
+save: it gets a revision holding the new version's manifest and its `base_task_id` moves to the new
+version. Refusals (409): a draft of the fork whose current revision differs from the fork's digest
+has unsaved edits ("save or discard your draft first"; provisional, pending the principal's answer).
+The preview refuses it too, so the dialog shows that reason instead of a plan that would 409. Other
+refusals: the target moved past `to_version` since the preview; a version of the fork already holds
+the merged digest, since `tasks.digest` is unique (so the chip stays when the fork already made every
+change the origin made, or when the origin returns to bytes an earlier fork version holds); the fork
+is superseded; the fork is current or not a fork. `test_fork_update.py` covers each rule. The Update
 button (`components/fork-update.tsx`) sits beside the chip in the task page header and in every
-`TaskSetTable` row, outside the row link. It fetches the preview once when its dialog opens and
-opens the new version's task page after the save.
+`TaskSetTable` row, outside the row link. It fetches the preview when its dialog opens, fetches it
+again after a refused save (keeping only kept conflicts the new preview still offers, and refreshing
+the page's chip), and opens the new version's task page after the save.
 
 - **Benchmark tasks**: the rows come from the shared `TaskSetTable` (see
   `okf/architectures/ui-lab-consoles.md`); every row has Fork, and "Fork selected (n)" sits with the

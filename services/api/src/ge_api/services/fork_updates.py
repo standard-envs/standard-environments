@@ -8,7 +8,7 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -268,28 +268,54 @@ async def plan_update(
     principal: Principal,
     fork_task_id: UUID,
 ) -> ForkUpdatePlan:
-    """What updating the fork to its origin's newest accepted version would change."""
-    return await _merge(
-        storage, *await _sources(session, principal, fork_task_id, lock=False)
-    )
+    """What updating the fork to its origin's newest accepted version would change;
+    refused as the update would be while the fork's draft holds unsaved edits."""
+    fork, base, target = await _sources(session, principal, fork_task_id, lock=False)
+    await _require_saved_draft(session, fork, lock=False)
+    return await _merge(storage, fork, base, target)
 
 
-async def _require_saved_draft(session: AsyncSession, fork: Task) -> None:
-    """Refuse while the fork's draft holds edits no version has, since a draft of a
+async def _require_saved_draft(
+    session: AsyncSession, fork: Task, *, lock: bool
+) -> TaskDraft | None:
+    """The fork's draft, refused while it holds edits no version has, since a draft of a
     superseded version never saves. Provisional (#1841) until the principal confirms."""
-    draft = await session.scalar(
-        sa.select(TaskDraft)
-        .where(TaskDraft.base_task_id == fork.task_id)
-        .with_for_update()
-    )
+    query = sa.select(TaskDraft).where(TaskDraft.base_task_id == fork.task_id)
+    draft = await session.scalar(query.with_for_update() if lock else query)
     if draft is None:
-        return
+        return None
     revision = await session.get(DraftRevision, draft.current_revision_id)
     if revision is None or revision.harbor_digest != fork.digest:
         raise ForkUpdateRefused(
             "your draft of this fork has unsaved edits: "
             "save or discard your draft first"
         )
+    return draft
+
+
+async def _follow_draft(
+    session: AsyncSession,
+    principal: Principal,
+    draft: TaskDraft,
+    new: Task,
+    manifest_digest: str,
+) -> None:
+    """Move a clean draft to the new version, as a save does, with that version's files
+    as its next revision, so the owner's next edit in it saves after the update."""
+    current = await session.get(DraftRevision, draft.current_revision_id)
+    assert current is not None, "_require_saved_draft read this revision"
+    revision = DraftRevision(
+        revision_id=uuid4(),
+        draft_id=draft.draft_id,
+        parent_revision_id=current.revision_id,
+        sequence=current.sequence + 1,
+        manifest_digest=manifest_digest,
+        harbor_digest=new.digest,
+        created_by=principal.user_id,
+    )
+    session.add(revision)
+    draft.current_revision_id = revision.revision_id
+    draft.base_task_id = new.task_id
 
 
 async def _prepare(
@@ -301,6 +327,9 @@ async def _prepare(
     owned = rename = False
     for path, merge in plan.paths.items():
         mine = merge.source in (None, "fork") or path in keep
+        # Review (2026-11-15): only a file counts as the owner's edit, since the task
+        # digest Harbor records hashes files alone (collect_hashed_files), so a
+        # directory with no file under it changes no task.
         owned = owned or (merge.is_file and mine and merge.source is not None)
         rename = rename or (path == TASK_TOML and not mine)
         entry = merge.fork if mine else merge.origin
@@ -311,6 +340,9 @@ async def _prepare(
             chosen.setdefault(
                 parent.as_posix(), LayerEntry(parent.as_posix(), directory=True)
             )
+    # Review (2026-11-15): derive_bundle's ValueError needs task.toml, its one change,
+    # to be a directory, but every version merged here is a stored task whose
+    # task.toml parsed as a file, so the error cannot arise and is not mapped.
     try:
         stored, _ = await derive_bundle(
             storage, chosen.values(), {TASK_TOML: plan.origin_toml} if rename else {}
@@ -379,11 +411,14 @@ async def apply_update(
         raise ForkUpdateInvalid(
             "only a file both sides changed can keep your copy: " + ", ".join(stray)
         )
-    await _require_saved_draft(session, fork)
+    draft = await _require_saved_draft(session, fork, lock=True)
     prepared, owned = await _prepare(storage, plan, set(keep_fork))
     held = await session.scalar(
         sa.select(Task.version).where(Task.digest == prepared.digest)
     )
+    # Review (2026-11-15): tasks.digest is unique, so bytes an earlier version of this
+    # fork holds cannot be stored again. The refusal names that version, and the fork
+    # stays behind until the origin moves on; the PR names this edge.
     if held is not None:
         raise ForkUpdateRefused(
             f"version {held} of this fork already holds every file this update writes"
@@ -404,10 +439,18 @@ async def apply_update(
     await session.refresh(new)
     # Only a version of all-origin files takes the origin version's state; an owner's
     # edit makes a draft, as a private save does, so no unreviewed edit lands accepted.
+    # Review (2026-11-15): the insert trigger copied the newer version's Skill2Env
+    # origin row onto `new`, as for a first fork, so fork_state finds it and a
+    # generated origin's update stays a draft until approved.
     new.state = ReviewState.DRAFT if owned else await fork_state(session, new, target)
     await _bind_images(session, fork, target, new)
-    await inherit_task_taxonomy(session, fork.task_id, new)
+    # The new version holds the newer origin version's files, so it takes that
+    # version's labels as a fork takes its parent's, and the fork's own otherwise.
+    if not await inherit_task_taxonomy(session, target.task_id, new):
+        await inherit_task_taxonomy(session, fork.task_id, new)
     await repoint_members(session, principal, fork, new)
+    if draft is not None:
+        await _follow_draft(session, principal, draft, new, prepared.stored.digest)
     await session.flush()
     logger.info(
         "updated fork %s v%d to origin v%d as v%d (%s)",

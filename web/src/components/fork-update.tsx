@@ -66,11 +66,23 @@ function ForkUpdateDialog({ taskId, onClose }: { taskId: string; onClose: () => 
   const dialogRef = useRef<HTMLElement>(null);
   const [state, setState] = useState<PlanState>({ kind: "loading" });
   const [keep, setKeep] = useState<ReadonlySet<string>>(new Set());
+  const [reads, setReads] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
     fetchForkUpdatePlan(taskId, controller.signal)
-      .then((plan) => setState({ kind: "ready", plan }))
+      .then((plan) => {
+        setState({ kind: "ready", plan });
+        // A reread plan may drop a conflict, so keep only the copies it still offers.
+        setKeep(
+          (kept) =>
+            new Set(
+              plan.files
+                .filter((file) => file.source === "conflict" && kept.has(file.path))
+                .map((file) => file.path),
+            ),
+        );
+      })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
         setState({
@@ -79,7 +91,7 @@ function ForkUpdateDialog({ taskId, onClose }: { taskId: string; onClose: () => 
         });
       });
     return () => controller.abort();
-  }, [taskId]);
+  }, [taskId, reads]);
 
   // Declared before the focus effect, so it records the opener, not the dialog.
   useRestoreFocus();
@@ -98,6 +110,15 @@ function ForkUpdateDialog({ taskId, onClose }: { taskId: string; onClose: () => 
       void queryClient.invalidateQueries({ queryKey: ["tasks", identity.userId] });
       void queryClient.invalidateQueries({ queryKey: ["custom-benchmarks", identity.userId] });
       if (mounted.current) router.push(taskPageHref(updated.id));
+    },
+    onError: () => {
+      // A refusal may mean the origin or the fork moved on, so reread the update and
+      // the page's chip; the error stays shown with the new plan.
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.previewWorkspace(taskId, identity.userId),
+      });
+      void queryClient.invalidateQueries({ queryKey: ["tasks", identity.userId] });
+      if (mounted.current) setReads((count) => count + 1);
     },
   });
 
