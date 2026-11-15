@@ -14,6 +14,7 @@ import httpx
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, async_sessionmaker
+from test_benchmark_facets import _without_apps
 from test_dataset_reads_api import _digest, _member, _publication
 
 import ge_api.services.site_counts as site_counts_service
@@ -374,6 +375,8 @@ async def test_api_start_builds_the_facet_pairs_and_stamps_the_taxonomy(
     monkeypatch.setattr(site_counts_service, "harness_library_count", lambda: 3)
     alpha = await _publication(session, name="sc-built", seed="scbu", task_count=1)
     await _member(session, alpha, ordinal=0, seed="scbu")
+    await _without_apps(session, alpha)
+    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
     stamp = sa.select(SiteCounts.facets_taxonomy_version)
     assert await session.scalar(stamp) is None
     publisher = site_counts_service.SiteCountsPublisher(_lending(session), _Kv())
@@ -391,6 +394,8 @@ async def test_a_notified_pass_rebuilds_a_marked_publications_pairs(
     stores the pairs the members now carry."""
     alpha = await _publication(session, name="sc-relabel", seed="scrl", task_count=1)
     task = await _member(session, alpha, ordinal=0, seed="scrl")
+    await _without_apps(session, alpha)
+    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
     await rebuild_benchmark_facets(session)
     before = await _stored_pairs(session, alpha)
     task.domain = "finance_accounting"

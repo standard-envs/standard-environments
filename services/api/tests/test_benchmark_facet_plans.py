@@ -10,7 +10,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
-from test_benchmark_facets import PRINCIPALS, _marked
+from test_benchmark_facets import PRINCIPALS, _marked, _without_apps
 from test_dataset_reads_api import CURATOR, READER, _classify, _member, _publication
 
 from ge_api.db.tables import CanonicalDatasetTask, Task
@@ -95,6 +95,8 @@ async def _sized_catalog(session: AsyncSession) -> UUID:
     await _classify(
         session, hidden, domain="health_medicine", capability="data_analysis_modeling"
     )
+    await _without_apps(session, small)
+    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
     await session.execute(
         sa.text(
             "ANALYZE tasks, canonical_dataset_tasks, task_taxonomy_assignments,"

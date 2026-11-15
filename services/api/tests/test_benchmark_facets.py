@@ -266,7 +266,7 @@ async def _catalog(session: AsyncSession) -> dict[str, Any]:
         .values(created_at=sa.func.now() - sa.text("interval '30 days'"))
     )
     alpha = await _publication(
-        session, name="alpha", version="2.0.0", seed="facet-alpha", task_count=5
+        session, name="alpha", version="2.0.0", seed="facet-alpha", task_count=4
     )
     classified = await _member(session, alpha, ordinal=0, seed="facet-alpha")
     await _classify(
@@ -308,7 +308,8 @@ async def _catalog(session: AsyncSession) -> dict[str, Any]:
     await _labelled(
         session, beta, ordinal=1, seed="facet-beta", domain=None, category="office"
     )
-    await session.flush()
+    await _without_apps(session, old, alpha, beta)
+    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
     return {"alpha": alpha, "beta": beta, "old": old, "authored": authored}
 
 
@@ -697,6 +698,8 @@ async def test_a_process_on_an_older_taxonomy_leaves_newer_pairs_alone(
     await _classify(
         session, task, domain="finance_accounting", capability="data_analysis_modeling"
     )
+    await _without_apps(session, alpha)
+    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
     await rebuild_benchmark_facets(session)
     await _register_version(session, "v-newer", "clock_timestamp()")
     await session.execute(
@@ -737,6 +740,8 @@ async def test_repeated_writes_leave_one_mark_per_publication(session, users) ->
             capability="data_analysis_modeling",
         )
         tasks.append(task)
+    await _without_apps(session, dataset_id)
+    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
     await rebuild_benchmark_facets(session)
     tasks[0].domain = "Health & Medicine"
     await session.flush()
