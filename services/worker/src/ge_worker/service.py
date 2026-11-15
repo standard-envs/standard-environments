@@ -84,6 +84,7 @@ from ge_api.services.analyze_rebuild import ask_owed_rebuilds
 from ge_api.services.campaign_reconcile import reconcile_campaigns
 from ge_api.services.comparison_verdicts import reconcile_comparisons
 from ge_api.services.completed_rounds import register_completed_rounds
+from ge_api.services.compute_usage_stored import wake_for_waiting_asks
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -6606,6 +6607,11 @@ class JobService:
         """One `analyze-rebuild-ask` pass: start the rebuild of every owner whose mark
         still owes a pass, so a lost start costs minutes; how many owners it asked."""
         return await ask_owed_rebuilds(self._sessionmaker)
+
+    async def wake_compute_usage_asks(self) -> int:
+        """One `compute-usage-asks` pass: wake the compute usage consumer when asks
+        wait, so asks a failing pass left drain within minutes; the wakes sent."""
+        return int(await wake_for_waiting_asks(self._sessionmaker))
 
     async def register_completed_rounds(self) -> int:
         """Give each newly complete community round a stored id; record changed ones."""

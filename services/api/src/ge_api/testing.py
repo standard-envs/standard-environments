@@ -900,6 +900,19 @@ async def drain_group_asks(session: AsyncSession) -> None:
         await refresh_group(session, group_id)
 
 
+async def drain_usage_asks(session: AsyncSession) -> None:
+    """Answer every compute usage ask as the worker consumer would, for tests whose
+    session never commits."""
+    from ge_api.db.tables import ComputeUsageMonthAsk
+    from ge_api.services.compute_usage_stored import store_month, store_numbers
+
+    await session.flush()
+    await store_numbers(session)
+    months = await session.scalars(sa.select(ComputeUsageMonthAsk.month).distinct())
+    for month in list(months):
+        await store_month(session, month)
+
+
 @pytest.fixture
 def api_app(
     session: AsyncSession, bundle_storage, published_corpus_images, tmp_path: Path

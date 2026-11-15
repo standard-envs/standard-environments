@@ -1,0 +1,151 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T00:36:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the owner's-page section of compute-usage-metering, the consumer paragraphs of worker-loop and the stored run group asks passage of live-events against services/compute_usage.py, services/compute_usage_stored.py, migration c7d2e5a19f43 and ge_worker/main.py; the notes' other sections were not re-read."
+  details: "Reads now come from compute_usage_attempt_numbers and compute_usage_month_lines, kept by book-insert asks and the control worker's compute usage consumer; worker-loop and live-events name that consumer and its queue:compute-usage notice."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T00:36:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the owner's-page section of compute-usage-metering, the consumer paragraphs of worker-loop and the stored run group asks passage of live-events against services/compute_usage.py, services/compute_usage_stored.py, migration c7d2e5a19f43 and ge_worker/main.py; the notes' other sections were not re-read."
+  details: "Reads now come from compute_usage_attempt_numbers and compute_usage_month_lines, kept by book-insert asks and the control worker's compute usage consumer; worker-loop and live-events name that consumer and its queue:compute-usage notice."
+- note: "okf/architectures/live-events.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T00:36:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the owner's-page section of compute-usage-metering, the consumer paragraphs of worker-loop and the stored run group asks passage of live-events against services/compute_usage.py, services/compute_usage_stored.py, migration c7d2e5a19f43 and ge_worker/main.py; the notes' other sections were not re-read."
+  details: "Reads now come from compute_usage_attempt_numbers and compute_usage_month_lines, kept by book-insert asks and the control worker's compute usage consumer; worker-loop and live-events name that consumer and its queue:compute-usage notice."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T00:36:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because they cover db/tables/__init__.py (four new exports) or ge_worker/main.py (one more control consumer task). Searched each for compute usage, run group summary consumer and control-consumer lists; none describes either change. Not re-read in full."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T00:36:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because they cover db/tables/__init__.py (four new exports) or ge_worker/main.py (one more control consumer task). Searched each for compute usage, run group summary consumer and control-consumer lists; none describes either change. Not re-read in full."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T00:36:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because they cover db/tables/__init__.py (four new exports) or ge_worker/main.py (one more control consumer task). Searched each for compute usage, run group summary consumer and control-consumer lists; none describes either change. Not re-read in full."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T00:36:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because they cover db/tables/__init__.py (four new exports) or ge_worker/main.py (one more control consumer task). Searched each for compute usage, run group summary consumer and control-consumer lists; none describes either change. Not re-read in full."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T00:36:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because they cover db/tables/__init__.py (four new exports) or ge_worker/main.py (one more control consumer task). Searched each for compute usage, run group summary consumer and control-consumer lists; none describes either change. Not re-read in full."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T00:36:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because they cover db/tables/__init__.py (four new exports) or ge_worker/main.py (one more control consumer task). Searched each for compute usage, run group summary consumer and control-consumer lists; none describes either change. Not re-read in full."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T00:36:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because they cover db/tables/__init__.py (four new exports) or ge_worker/main.py (one more control consumer task). Searched each for compute usage, run group summary consumer and control-consumer lists; none describes either change. Not re-read in full."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T00:36:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because they cover db/tables/__init__.py (four new exports) or ge_worker/main.py (one more control consumer task). Searched each for compute usage, run group summary consumer and control-consumer lists; none describes either change. Not re-read in full."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T00:36:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because they cover db/tables/__init__.py (four new exports) or ge_worker/main.py (one more control consumer task). Searched each for compute usage, run group summary consumer and control-consumer lists; none describes either change. Not re-read in full."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T00:36:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because they cover db/tables/__init__.py (four new exports) or ge_worker/main.py (one more control consumer task). Searched each for compute usage, run group summary consumer and control-consumer lists; none describes either change. Not re-read in full."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T01:56:36Z"
+  kind: reread
+  status: pass
+  method: "Re-read the owner's-page stored rows paragraph against months() and _latest_runs in services/compute_usage.py and the amounts ask in migration c7d2e5a19f43; other sections were not re-read."
+  details: "The month list reads stored and asked months in one statement; an allocated amount asks only its booked month because a month's lines rank only runs booked into it."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T02:14:28Z"
+  kind: reread
+  status: pass
+  method: "Re-read the owner's-page stored rows paragraph against months() in services/compute_usage.py and _attempt in routers/compute_usage.py; other sections were not re-read."
+  details: "The month list falls back to the books for a stale month row; the attempts drill-down shows a close only when the attempt's view had it."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T03:01:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the compute usage consumer paragraph of worker-loop, the compute usage passage and the schedules.py bullet of live-events, and the registry row list of temporal-orchestration against compute_usage_stored.py, ge_worker/schedules.py and ge_worker/service.py; counted housekeeping()'s unconditional rows; other sections were not re-read."
+  details: "The compute usage consumer's failure backoff has no ceiling; a new unconditional compute-usage-asks reconcile row (every 5 minutes) sends queue:compute-usage while any ask waits."
+- note: "okf/architectures/live-events.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T03:01:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the compute usage consumer paragraph of worker-loop, the compute usage passage and the schedules.py bullet of live-events, and the registry row list of temporal-orchestration against compute_usage_stored.py, ge_worker/schedules.py and ge_worker/service.py; counted housekeeping()'s unconditional rows; other sections were not re-read."
+  details: "The compute usage consumer's failure backoff has no ceiling; a new unconditional compute-usage-asks reconcile row (every 5 minutes) sends queue:compute-usage while any ask waits."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T03:01:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the compute usage consumer paragraph of worker-loop, the compute usage passage and the schedules.py bullet of live-events, and the registry row list of temporal-orchestration against compute_usage_stored.py, ge_worker/schedules.py and ge_worker/service.py; counted housekeeping()'s unconditional rows; other sections were not re-read."
+  details: "The compute usage consumer's failure backoff has no ceiling; a new unconditional compute-usage-asks reconcile row (every 5 minutes) sends queue:compute-usage while any ask waits."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T05:11:36Z"
+  kind: reread
+  status: pass
+  method: "Re-read the read-routes passage (stored tables, triggers, month list) against months(), month_lines() and stored_month_lines() in services/compute_usage.py, the month read routes in routers/compute_usage.py, and billing_sessions in ge_worker/billing_job.py; ran flush_cost.py on the production-size copy with and without the triggers; other sections were not re-read."
+  details: "States the month list's rule (a booked line or a started attempt) and the months it leaves out, tracked in #1929; records the triggers' cost under the billing job's 5-minute statement_timeout from #1883."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T06:10:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stored-tables sentences of the read-routes passage against lines_document() and stored_month_lines() in services/compute_usage.py, store_month() in services/compute_usage_stored.py and read_months/read_month in routers/compute_usage.py; other sections were not re-read."
+  details: "compute_usage_month_lines keeps a month's newest usage day only in its latest_usage_date column; the JSON document no longer repeats it or the month, and both routes read the column."
+- note: "okf/architectures/live-events.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T14:19:16Z"
+  kind: reread
+  status: pass
+  method: "After rebasing onto origin/main (#1903's analyze-rebuild-ask row), re-read the housekeeping registry sentence of live-events and the registry row list of temporal-orchestration against housekeeping() in ge_worker/schedules.py, counting its unconditional and settings-gated rows; other sections were not re-read."
+  details: "The registry holds 15 unconditional rows (main's 14 plus compute-usage-asks) and six gated ones, plugin-trigger-renew added to the gated list; temporal-orchestration lists both analyze-rebuild-ask and compute-usage-asks."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T14:19:16Z"
+  kind: reread
+  status: pass
+  method: "After rebasing onto origin/main (#1903's analyze-rebuild-ask row), re-read the housekeeping registry sentence of live-events and the registry row list of temporal-orchestration against housekeeping() in ge_worker/schedules.py, counting its unconditional and settings-gated rows; other sections were not re-read."
+  details: "The registry holds 15 unconditional rows (main's 14 plus compute-usage-asks) and six gated ones, plugin-trigger-renew added to the gated list; temporal-orchestration lists both analyze-rebuild-ask and compute-usage-asks."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T16:36:11Z"
+  kind: reread
+  status: pass
+  method: "Re-read the month list sentences of the read-routes passage against months() in services/compute_usage.py and ask_for_stale_rows() in services/compute_usage_stored.py; other sections were not re-read."
+  details: "A pending month whose current row has no newest usage day is now read from the books, so its first booked line lists it before the pass."
