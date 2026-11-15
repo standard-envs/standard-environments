@@ -2076,6 +2076,16 @@ def test_the_owner_only_field_list_is_stated_once() -> None:
     }
 
 
+def test_the_overlay_leaves_the_ownership_decision_to_its_caller() -> None:
+    """`run_read` decides who owns a run, so the overlay takes no missing owner part
+    to pass a non-owner's read through a second time."""
+    from ge_api.schemas import RunRead
+    from ge_api.services.runs import run_viewer_overlay
+
+    with pytest.raises(TypeError):
+        run_viewer_overlay(RunRead.model_construct(), None)  # type: ignore[arg-type]
+
+
 async def test_only_the_owner_part_reads_differently_for_the_owner(
     client, session: AsyncSession, users, corpus
 ) -> None:

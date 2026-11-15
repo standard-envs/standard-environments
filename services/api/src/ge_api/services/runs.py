@@ -482,11 +482,9 @@ def run_owner_part(row: RunRow) -> RunOwnerPart:
     )
 
 
-def run_viewer_overlay(read: RunRead, owner: RunOwnerPart | None) -> RunRead:
-    """*read* as its viewer reads it: *owner* laid over it for a viewer who owns the
-    run (`viewer_owns`), unchanged for anyone else."""
-    if owner is None:
-        return read
+def run_viewer_overlay(read: RunRead, owner: RunOwnerPart) -> RunRead:
+    """*read* with *owner* laid over it, for a viewer the caller found owns the run
+    (`viewer_owns`); anyone else reads *read* as it is."""
     return read.model_copy(update={**dict(owner), "redacted": False})
 
 
