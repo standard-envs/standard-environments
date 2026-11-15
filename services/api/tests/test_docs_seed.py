@@ -1,7 +1,6 @@
 """Private, idempotent import of checked-in documentation guides."""
 
 import json
-import re
 import tomllib
 from pathlib import Path
 
@@ -940,8 +939,11 @@ def test_analyze_guide_says_where_a_finished_report_opens():
     assert "View analysis" in where
 
 
+# Like test_product_name.py, these tests read web sources
+# to pin the labels a guide quotes.
 ROOT = Path(__file__).resolve().parents[3]
 WEB = ROOT / "web" / "src"
+AGENTS = ROOT / "services" / "api" / "src" / "ge_api" / "services" / "agents.py"
 
 #: What the agent roster says of a route on the owner's keys (services/agents.py).
 ROSTER_OWNER_REASON = "This harness runs only on the owner's own key."
@@ -949,6 +951,7 @@ ROSTER_OWNER_REASON = "This harness runs only on the owner's own key."
 _PAYER_WORDS = {Payer.USER: "You", Payer.PLATFORM: "The platform"}
 
 #: The words the platform's failure row uses for each reason the platform pays.
+#: The payer test's set check fails when a reason has no words here.
 _PLATFORM_REASON_WORDS = {
     "sandbox_startup_loss": "sandbox did not start",
     "worker_lease_loss": "lost its lease",
@@ -960,6 +963,23 @@ _PLATFORM_REASON_WORDS = {
     "gpu_shape_mismatch": "GPU shape did not fit",
     "terminal_result_processing_failed": "could not be processed",
     "run_result_missing": "ended with no result",
+}
+
+#: The same for the catch-all row, one entry per reason the user pays in PAYER_ROWS.
+_USER_REASON_WORDS = {
+    "rate_limit": "rate limit or error",
+    "transient_provider_5xx": "rate limit or error",
+    "authentication_failure": "configuration or credential",
+    "configuration_failure": "configuration or credential",
+    "schema_failure": "task or schema fault",
+    "task_contract_failure": "task or schema fault",
+    "void_trial": "void",
+    "cancelled_trial": "cancelled trial",
+    "cancelled": "cancelled trial",
+    "model_failure": "model failure",
+    "valid_zero_score": "zero score",
+    "verifier_rejection": "verifier's rejection",
+    "completed_unscored": "nothing scored",
 }
 
 
@@ -988,6 +1008,8 @@ def _section(slug: str, heading_id: str) -> str:
 def test_run_setup_who_pays_table_follows_each_lane_and_cost():
     """Each lane reads metered as LANES says, and every cost has a row."""
     rows = _table("run-setup", "run-setup-who-pays-table")
+    # There is no gke row on purpose: LANES has none, as the docker lane serves gke
+    # (ge_core/lanes.py), so the Local Docker row covers it.
     for lane in EXECUTION_LANES:
         metered = LANES[RunnerEnvironment(lane.provider)].meters_compute
         row = next(v for k, v in rows.items() if lane.label in k)
@@ -1010,12 +1032,20 @@ def test_run_setup_payer_table_follows_the_payer_rule():
     assert platform_row.startswith(_PAYER_WORDS[Payer.PLATFORM])
     for words in _PLATFORM_REASON_WORDS.values():
         assert words in platform_row, words
-    assert rows["Failed for any other reason"].startswith(_PAYER_WORDS[Payer.USER])
+    by_user = {r.reason for r in PAYER_ROWS if r.payer is Payer.USER}
+    assert by_user == set(_USER_REASON_WORDS)
+    other = rows["Failed for any other reason"]
+    assert other.startswith(_PAYER_WORDS[Payer.USER])
+    assert "any failure the platform did not cause" in other.lower()
+    for words in _USER_REASON_WORDS.values():
+        assert words in other, words
     assert rows["Launched by no account"].startswith(_PAYER_WORDS[Payer.PLATFORM])
 
 
 def test_run_setup_quotes_each_refusal_of_the_owners_keys():
     """The words each surface shows for the owner's keys are in the guide as written."""
+    # The guide says only the owner: may_spend_platform also lets a local dev-header
+    # fixture spend, a mode with no accounts to read a guide.
     text = _section("run-setup", "run-setup-owner-keys")
     refusals = (
         PLATFORM_SPEND_REFUSAL,
@@ -1025,6 +1055,8 @@ def test_run_setup_quotes_each_refusal_of_the_owners_keys():
     )
     for refusal in refusals:
         assert refusal in text, refusal
+    # agents.py raises the roster's reason as an inline literal, so read it there.
+    assert ROSTER_OWNER_REASON in AGENTS.read_text()
 
 
 def test_credentials_guide_sends_compute_questions_to_who_pays():
@@ -1035,21 +1067,37 @@ def test_credentials_guide_sends_compute_questions_to_who_pays():
 
 
 def test_compute_usage_guide_names_what_the_page_shows():
-    """Every figure, section and state the Compute usage page draws is in the guide."""
+    """Each label the Compute usage page draws is in the guide where it is explained."""
     page = (WEB / "app" / "(app)" / "settings" / "compute-usage.tsx").read_text()
     client = (WEB / "data" / "compute-usage-client.ts").read_text()
-    states = re.search(r"STATE_LABELS[^{]*\{(.*?)\}", client, re.S)
-    assert states is not None
-    shown = [
-        *re.findall(r'<Figure label="([^"]+)"', page),
-        *re.findall(r'title="([^"]+)"', page),
-        *re.findall(r':\s*"([^"]+)"', states.group(1)),
-        "Close month",
-    ]
-    assert len(shown) >= 11
+    parts = _table("settings-admin", "settings-admin-compute-usage-table")
+    lines = _table("settings-admin", "settings-admin-compute-usage-lines")
+    states = _table("settings-admin", "settings-admin-compute-usage-states")
+    close = _inline(
+        _block("settings-admin", "settings-admin-compute-usage-close")["content"]
+    )
+    assert set(parts) == {
+        "Lines",
+        "People",
+        "Estimate accuracy",
+        "Cloud Run by day",
+        "Attempts",
+    }
+    assert set(lines) == {
+        "Charged to people", "Platform", "Always-on", "Unattributed",
+        "Credits", "Carried in", "Cent rounding", "Gap on billed",
+    }  # fmt: skip
+    assert set(states) == {
+        "running", "unpriced", "pending export", "not billed per run", "no bill line",
+    }  # fmt: skip
+    for label in (*parts, *lines):
+        assert label in page, label
+    for label in states:
+        assert label in client, label
+    for label in ("Close month", "Invoice", "Difference", "Credits difference"):
+        assert label in page and label in close, label
+    assert all(word in parts["People"] for word in ("running", "unpriced", "unmatched"))
     text = _section("settings-admin", "settings-admin-compute-usage")
-    for label in shown:
-        assert label in text, label
     assert text.startswith("Owner only")
 
 
