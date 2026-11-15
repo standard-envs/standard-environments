@@ -152,8 +152,8 @@ RETRY_TABLES: StatementRegistry = (
         # (campaigns.py:1246, campaign_reconcile.py:337), as after a lost commit ack.
         ("cancel_requested_at", "reopened_at", "launch_request", "campaign_id"),
     ),
-    # Per statement, a reorder looks up its benchmark's groups once: on 2026-11-15 a
-    # 100,000-member reorder on 127 groups spent 118 to 230 ms in this trigger.
+    # Per statement, a reorder looks up its benchmark's groups once, however many
+    # members it renumbers.
     (
         "custom_benchmark_tasks",
         _GROUPS_ON.format(on="custom_benchmark_id", key="benchmark_id"),
