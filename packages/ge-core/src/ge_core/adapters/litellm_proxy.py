@@ -652,8 +652,8 @@ class LiteLlmProxyClient:
         reads keep the last listing and the next try waits out the cache window."""
         async with lock:
             try:
-                async with asyncio.timeout(min(self._timeout, 2.0)):
-                    models = await self._load_platform_models(provider)
+                # No read waits on this load, so only the client timeout bounds it.
+                models = await self._load_platform_models(provider)
             except Exception as error:  # noqa: BLE001 -- any failure waits out the window
                 logger.warning(
                     "platform gateway catalog refresh failed for %s: %s",

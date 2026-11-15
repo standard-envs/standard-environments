@@ -1289,6 +1289,8 @@ async def test_a_saved_answer_never_logs_a_key_scrub_could_not_mask(
     assert all(key not in r.getMessage() for r in caplog.records)
 
 
+# Review (PR 1906), shown invalid: these cases test `LiteLlmProxyClient`, so they stay
+# with its other tests; the suite sets no module size (test_jobs_api.py: 11,842 lines).
 def _platform_row(name: str) -> dict[str, object]:
     """One synced cheaperinference row on the gateway's /model/info."""
     return {
@@ -1379,6 +1381,41 @@ async def test_a_failed_platform_refresh_keeps_the_last_listing(
 
     assert served == first and after_failure == first
     assert requests == 3
+
+
+async def test_a_slow_background_refresh_still_replaces_the_listing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review, PR 1906: no read waits on a background refresh, so a gateway that
+    answers after 2 s still replaces the listing within the client's timeout."""
+    from ge_core.adapters import litellm_proxy as module
+
+    clock = [1000.0]
+    monkeypatch.setattr(module, "monotonic", lambda: clock[0])
+    requests = 0
+
+    async def respond(_request: httpx.Request) -> httpx.Response:
+        """List at once, then answer the refresh slowly."""
+        nonlocal requests
+        requests += 1
+        if requests > 1:
+            await asyncio.sleep(2.2)
+            return httpx.Response(200, json={"data": [_platform_row("new")]})
+        return httpx.Response(200, json={"data": [_platform_row("old")]})
+
+    provider = PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=http
+        )
+        first = await client.platform_models(provider)
+        clock[0] += module._PLATFORM_CATALOG_CACHE_SECONDS + 1
+        await client.platform_models(provider)
+        await asyncio.gather(*client._platform_refreshes.values())
+        refreshed = await client.platform_models(provider)
+
+    assert requests == 2
+    assert refreshed != first
 
 
 async def test_a_held_listing_expires_prices_that_aged_during_an_outage(

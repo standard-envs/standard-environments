@@ -2634,34 +2634,60 @@ async def test_a_read_never_waits_on_a_reprobe(
 ) -> None:
     """Dave, 2026-11-14: an endpoint that is off or not found is never a bottleneck;
     each run-surface read answers from stored status while the probe runs beside it."""
-    import time
-
     endpoint_id = await _public_endpoint(client, users, api_app)
-    # A process's first read lists the platform gateway; only the re-probe is timed.
+    # A process's first read lists the platform gateway; the hang bound leaves it out.
     await client.get(route, headers=as_user(users["contributor"]))
     await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
     server = GatedServer(LLAMA_CPP_ROUTES)
     api_app.state.endpoint_transport = server
 
-    started = time.monotonic()
     try:
-        # A read that waited on its re-probe would hang here, so the wait is bounded.
+        # The gate stays closed, so a read that waited on its re-probe never answers;
+        # the 10 s bound only keeps that failure from hanging the suite.
         read = await asyncio.wait_for(
             client.get(route, headers=as_user(users["contributor"])), timeout=10
         )
+        # The answered read's re-probe has reached the server and is still held.
+        await asyncio.wait_for(server.asked.wait(), timeout=10)
     finally:
-        elapsed = time.monotonic() - started
         server.gate.set()
     await beside()
 
     assert read.status_code == 200, read.text
-    assert elapsed < 1.0
     session.expire_all()
     held = await read_endpoint(
         session, endpoint_id=UUID(endpoint_id), user_id=users["contributor"]
     )
     assert held.last_probe_at is not None
     assert datetime.now(UTC) - held.last_probe_at < timedelta(minutes=1)
+
+
+async def test_a_reprobe_is_dated_from_its_probe_not_its_merge(
+    client: httpx.AsyncClient, users: dict[str, str], session, api_app, beside
+) -> None:
+    """CodeRabbit, PR 1906: a re-probe that waits on the gate dates its catalog from
+    when the server answered, so the wait cannot stretch the catalog's freshness."""
+    from ge_api.services import endpoints as endpoints_service
+
+    endpoint_id = await _public_endpoint(client, users, api_app)
+    await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
+    server = GatedServer(LLAMA_CPP_ROUTES)
+    server.gate.set()
+    api_app.state.endpoint_transport = server
+
+    async with endpoints_service._reprobe_gate():
+        read = await client.get("/agents", headers=as_user(users["contributor"]))
+        await asyncio.wait_for(server.asked.wait(), timeout=10)
+        released_at = datetime.now(UTC)
+    await beside()
+
+    assert read.status_code == 200, read.text
+    session.expire_all()
+    held = await read_endpoint(
+        session, endpoint_id=UUID(endpoint_id), user_id=users["contributor"]
+    )
+    assert held.last_probe_at is not None
+    assert held.last_probe_at < released_at
 
 
 async def test_a_dead_public_endpoint_waits_for_its_owner(
@@ -3137,16 +3163,19 @@ async def test_a_hanging_endpoint_does_not_hold_up_a_stale_peer(
         autoflush=SESSION_AUTOFLUSH,
         join_transaction_mode="rollback_only",
     )
-    roster = await client.get("/agents", headers=as_user(users["contributor"]))
-    await asyncio.wait_for(peer.asked.wait(), 5)
 
     async def peer_finished() -> None:
         """The peer's re-probe ends while the hanging one is still held."""
         while UUID(second_id) in endpoints_service._reprobe_inflight:
             await asyncio.sleep(0.01)
 
-    await asyncio.wait_for(peer_finished(), 5)
-    hanging.gate.set()
+    try:
+        roster = await client.get("/agents", headers=as_user(users["contributor"]))
+        await asyncio.wait_for(peer.asked.wait(), 5)
+        await asyncio.wait_for(peer_finished(), 5)
+    finally:
+        # A failed wait still frees the held probe, so teardown's drain can end.
+        hanging.gate.set()
     await beside()
 
     assert roster.status_code == 200, roster.text

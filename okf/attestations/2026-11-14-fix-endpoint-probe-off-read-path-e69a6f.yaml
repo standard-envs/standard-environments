@@ -61,3 +61,10 @@
   status: unknown
   method: "Dependency-only: named because live-events.md gained the platform_models subject row. Read its Live subjects section (docs and docs_drafts only) and searched it for platform and subject; it does not list other subjects. The rest of the note was not re-read."
   details: "live-events.md adds the platform_models subject; nothing this note describes changed."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-endpoint-probe-off-read-path"
+  at: "2026-11-15T19:12:15Z"
+  kind: reread
+  status: pass
+  method: "PR 1906 round 4: read the Endpoint service row's re-probe sentence against _reprobe (probed_at taken before _probe_at) and refresh_endpoint (now taken from prior_probe) in services/endpoints.py; test_a_reprobe_is_dated_from_its_probe_not_its_merge failed before and passes after. The rest of the note was not re-read."
+  details: "A re-probe dates its catalog from when its probe began, not from the merge."

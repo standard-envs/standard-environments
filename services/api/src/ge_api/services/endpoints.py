@@ -900,6 +900,9 @@ async def reprobe_stale_endpoints(
             transport=transport,
             resolver=resolver,
         )
+        # Review (PR 1906), shown invalid: `_reprobe_inflight` gives each endpoint one
+        # probe per process, so concurrent reads add none; a further bound would be a
+        # cap with no recorded incident (Code rule 12).
         defer(start_beside, start, f"re-probe of {endpoint_id}")
         started += 1
     return started
@@ -954,7 +957,8 @@ async def _reprobe(
             previous_probe_at = endpoint.last_probe_at
         # The pool is shared with every request: a slow server must not hold a
         # connection (PR 1906). The gate covers every gateway write of the merge.
-        probed = await _probe_at(*route, store, resolver, transport)
+        probed_at = datetime.now(UTC)
+        probed = (probed_at, *await _probe_at(*route, store, resolver, transport))
         async with gate, sessions() as session:
             endpoint = await read_endpoint(
                 session, endpoint_id=endpoint_id, user_id=user_id
@@ -1055,11 +1059,11 @@ async def refresh_endpoint(
     wait_for_lock: bool = True,
     skip_if_fresh: timedelta | None = None,
     reregister_unchanged: bool = True,
-    prior_probe: tuple[ProbeTarget | CatalogUnavailableReason, ProbeResult]
+    prior_probe: tuple[datetime, ProbeTarget | CatalogUnavailableReason, ProbeResult]
     | None = None,
 ) -> tuple[ModelEndpoint, ProbeResult]:
-    """Probe the server (unless `prior_probe` carries one made before the lock), upsert
-    its models, and register them on the gateway."""
+    """Probe the server (unless `prior_probe` carries one made before the lock, with the
+    time it began), upsert its models, and register them on the gateway."""
     await _lock(session, endpoint, wait=wait_for_lock)
     if skip_if_fresh is not None and not _reprobe_candidate(endpoint, skip_if_fresh):
         raise ProbeSuperseded("refreshed or edited by another request; read it later")
@@ -1070,16 +1074,20 @@ async def refresh_endpoint(
     reregister_unchanged = reregister_unchanged or endpoint.last_probe_at is None
     if expected_routing is not None and routing_snapshot(endpoint) != expected_routing:
         raise EditSuperseded("a newer edit changed the routing; nothing to reprobe")
-    now = datetime.now(UTC)
     run_before = endpoint.relay_run_id
-    target, result = prior_probe or await _probe_at(
-        base_url_for(endpoint, settings),
-        endpoint.access,
-        endpoint.upstream_key_secret_ref,
-        store,
-        resolver,
-        transport,
-    )
+    if prior_probe is not None:
+        # The catalog is dated from what the server answered, not from the merge.
+        now, target, result = prior_probe
+    else:
+        now = datetime.now(UTC)
+        target, result = await _probe_at(
+            base_url_for(endpoint, settings),
+            endpoint.access,
+            endpoint.upstream_key_secret_ref,
+            store,
+            resolver,
+            transport,
+        )
     # The relay plugin owns a relay endpoint's connection state; a transition
     # that committed while the probe ran is newer than the probe and wins.
     settled = False
