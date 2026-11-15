@@ -1,0 +1,35 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/scrub-depth-bound"
+  at: "2026-11-15T15:20:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each note (rg -i) for backslash, encoding depth, encoded form, _holdable, straddle, JSON-encoded and every encoding: no hits in any of the five. The notes were not re-read in full."
+  details: "run-submission.md gained one sentence on how deep a window is searched for a key's JSON-encoded forms (scrubber._holdable_depth); what is masked is unchanged."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/scrub-depth-bound"
+  at: "2026-11-15T15:20:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each note (rg -i) for backslash, encoding depth, encoded form, _holdable, straddle, JSON-encoded and every encoding: no hits in any of the five. The notes were not re-read in full."
+  details: "run-submission.md gained one sentence on how deep a window is searched for a key's JSON-encoded forms (scrubber._holdable_depth); what is masked is unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/scrub-depth-bound"
+  at: "2026-11-15T15:20:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each note (rg -i) for backslash, encoding depth, encoded form, _holdable, straddle, JSON-encoded and every encoding: no hits in any of the five. The notes were not re-read in full."
+  details: "run-submission.md gained one sentence on how deep a window is searched for a key's JSON-encoded forms (scrubber._holdable_depth); what is masked is unchanged."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/scrub-depth-bound"
+  at: "2026-11-15T15:20:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each note (rg -i) for backslash, encoding depth, encoded form, _holdable, straddle, JSON-encoded and every encoding: no hits in any of the five. The notes were not re-read in full."
+  details: "run-submission.md gained one sentence on how deep a window is searched for a key's JSON-encoded forms (scrubber._holdable_depth); what is masked is unchanged."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/scrub-depth-bound"
+  at: "2026-11-15T15:20:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each note (rg -i) for backslash, encoding depth, encoded form, _holdable, straddle, JSON-encoded and every encoding: no hits in any of the five. The notes were not re-read in full."
+  details: "run-submission.md gained one sentence on how deep a window is searched for a key's JSON-encoded forms (scrubber._holdable_depth); what is masked is unchanged."
