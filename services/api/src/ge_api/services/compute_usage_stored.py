@@ -1,0 +1,297 @@
+"""Books triggers append asks in the writing commit; this worker consumer rewrites the
+asked rows with `attempt_numbers` and `month_lines`, the only calculators of either."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Sequence
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from ge_api.db.tables import (
+    ComputeBillLine,
+    ComputeUsageAmount,
+    ComputeUsageAttempt,
+    ComputeUsageAttemptNumbers,
+    ComputeUsageDayAsk,
+    ComputeUsageMonthAsk,
+    ComputeUsageMonthLines,
+    ComputeUsageNumberAsk,
+)
+from ge_api.services.compute_usage import (
+    LINES_VERSION,
+    NUMBERS_VERSION,
+    AttemptNumbers,
+    attempt_numbers,
+    cloud_run_pools,
+    lines_document,
+    month_lines,
+)
+from ge_api.services.worker_wakes import LIVE_CHANNEL, wait_for_change, worker_wakes
+from ge_core.metering.usage import BILL_DAY, AmountKind
+
+logger = logging.getLogger(__name__)
+
+#: The worker wake each new ask sends, on the channel every live change uses.
+SUBJECT = "queue:compute-usage"
+#: A failed pass's first retry waits this long, doubling with no ceiling (Code rule 12);
+#: the reconcile's `compute-usage-asks` row wakes asks a long wait leaves.
+FIRST_BACKOFF_SECONDS = 1.0
+#: Advisory lock class: one rewrite of the numbers, or of one month, at a time.
+_LOCK_CLASS = 1526
+_NUMBERS_LOCK = "numbers"
+
+
+async def _locked(session: AsyncSession, key: str) -> bool:
+    """Take *key*'s rewrite lock for this transaction; False when another holds it."""
+    return bool(
+        await session.scalar(
+            sa.select(
+                sa.func.pg_try_advisory_xact_lock(_LOCK_CLASS, sa.func.hashtext(key))
+            )
+        )
+    )
+
+
+async def _clear(
+    session: AsyncSession,
+    table: type[ComputeUsageNumberAsk]
+    | type[ComputeUsageDayAsk]
+    | type[ComputeUsageMonthAsk],
+    asks: Sequence[int],
+) -> None:
+    """Delete the asks a pass answered, by id: one committed meanwhile stays."""
+    await session.execute(
+        sa.delete(table).where(
+            table.ask_id == sa.any_(sa.literal(list(asks), sa.ARRAY(sa.BigInteger)))
+        )
+    )
+
+
+def _row(attempt_id: UUID, numbers: AttemptNumbers) -> dict[str, object]:
+    """The stored row for one attempt's numbers."""
+    return {
+        "attempt_id": attempt_id,
+        "estimate_cents": numbers.estimate,
+        "billed_cents": numbers.billed,
+        "allocated_cents": numbers.allocated,
+        "parts": {
+            part: [cell.billed, cell.allocated] for part, cell in numbers.parts.items()
+        },
+        "version": NUMBERS_VERSION,
+    }
+
+
+async def store_numbers(session: AsyncSession) -> bool:
+    """Rewrite asked attempts' numbers and those of every attempt an asked day's runs
+    shared, in the caller's transaction; False when another worker holds them."""
+    # Review note: one commit per pass keeps each ask's delete atomic with its row and
+    # blocks no one: writers insert asks under new ids, readers skip this lock. A full
+    # pass (12,693 attempts) took 37.7 s; a batch size would be a cap with no incident
+    # behind it (Code rule 12), and worker connections set no statement timeout.
+    if not await _locked(session, _NUMBERS_LOCK):
+        return False
+    asks = (
+        await session.execute(
+            sa.select(ComputeUsageNumberAsk.ask_id, ComputeUsageNumberAsk.attempt_id)
+        )
+    ).all()
+    days = (
+        await session.execute(
+            sa.select(
+                ComputeUsageDayAsk.ask_id,
+                ComputeUsageDayAsk.allocation_service,
+                ComputeUsageDayAsk.allocation_date,
+            )
+        )
+    ).all()
+    if not asks and not days:
+        return True
+    wanted = {attempt_id for _, attempt_id in asks}
+    if days:
+        pairs = sorted({(service, day) for _, service, day in days})
+        wanted.update(
+            await session.scalars(
+                sa.select(ComputeUsageAmount.attempt_id)
+                .where(
+                    ComputeUsageAmount.kind == AmountKind.ALLOCATED,
+                    sa.tuple_(
+                        ComputeUsageAmount.allocation_service,
+                        ComputeUsageAmount.allocation_date,
+                    ).in_(pairs),
+                )
+                .distinct()
+            )
+        )
+    ids = list(wanted)
+    found = await attempt_numbers(session, ids)
+    rows = [
+        _row(attempt_id, found.get(attempt_id, AttemptNumbers())) for attempt_id in ids
+    ]
+    stmt = insert(ComputeUsageAttemptNumbers)
+    columns = ("estimate_cents", "billed_cents", "allocated_cents", "parts", "version")
+    await session.execute(
+        stmt.on_conflict_do_update(
+            index_elements=[ComputeUsageAttemptNumbers.attempt_id],
+            set_={
+                **{name: stmt.excluded[name] for name in columns},
+                "computed_at": sa.func.now(),
+            },
+        ),
+        rows,
+    )
+    await _clear(session, ComputeUsageNumberAsk, [ask_id for ask_id, _ in asks])
+    await _clear(session, ComputeUsageDayAsk, [ask_id for ask_id, *_ in days])
+    return True
+
+
+async def store_month(session: AsyncSession, month: str) -> bool:
+    """Rewrite *month*'s lines and clear its asks, in the caller's transaction; False
+    when another worker holds the month."""
+    # Review note: a worker that loses this lock or the numbers lock drops nothing:
+    # every control worker hears every notice, so the holder passes again.
+    if not await _locked(session, month):
+        return False
+    asks = list(
+        await session.scalars(
+            sa.select(ComputeUsageMonthAsk.ask_id).where(
+                ComputeUsageMonthAsk.month == month
+            )
+        )
+    )
+    lines = await month_lines(session, month)
+    document = lines_document(lines, await cloud_run_pools(session, month))
+    stmt = insert(ComputeUsageMonthLines).values(
+        month=month,
+        lines=document,
+        latest_usage_date=lines.latest_usage_date,
+        version=LINES_VERSION,
+    )
+    await session.execute(
+        stmt.on_conflict_do_update(
+            index_elements=[ComputeUsageMonthLines.month],
+            set_={
+                "lines": stmt.excluded.lines,
+                "latest_usage_date": stmt.excluded.latest_usage_date,
+                "version": stmt.excluded.version,
+                "computed_at": sa.func.now(),
+            },
+        )
+    )
+    await _clear(session, ComputeUsageMonthAsk, asks)
+    return True
+
+
+async def drain_asks(factory: async_sessionmaker[AsyncSession]) -> bool:
+    """Answer every ask once, the numbers in one commit and each month in its own; True
+    when a pass failed, leaving its asks for the retry."""
+    failed = False
+    try:
+        async with factory() as session, session.begin():
+            await store_numbers(session)
+    except Exception:  # noqa: BLE001 -- the months must not wait on the numbers
+        logger.exception("compute usage numbers pass failed")
+        failed = True
+    async with factory() as session:
+        asked = list(
+            await session.scalars(sa.select(ComputeUsageMonthAsk.month).distinct())
+        )
+    for month in asked:
+        try:
+            async with factory() as session, session.begin():
+                await store_month(session, month)
+        except Exception:  # noqa: BLE001 -- one month must not hold up the others
+            logger.exception("compute usage month pass failed month=%s", month)
+            failed = True
+    return failed
+
+
+async def ask_for_stale_rows(factory: async_sessionmaker[AsyncSession]) -> None:
+    """Ask for every attempt and month with no stored row or one of an older version,
+    unless an ask for it is already queued."""
+    numbers = ComputeUsageAttemptNumbers
+    lines = ComputeUsageMonthLines
+    stale_numbers = (
+        sa.select(ComputeUsageAttempt.attempt_id)
+        .outerjoin(numbers, numbers.attempt_id == ComputeUsageAttempt.attempt_id)
+        .where(
+            sa.or_(numbers.attempt_id.is_(None), numbers.version != NUMBERS_VERSION),
+            ~sa.exists().where(
+                ComputeUsageNumberAsk.attempt_id == ComputeUsageAttempt.attempt_id
+            ),
+        )
+    )
+    started = sa.func.to_char(
+        sa.func.timezone(BILL_DAY.key, ComputeUsageAttempt.started_at), "YYYY-MM"
+    )
+    every = sa.union(
+        sa.select(ComputeBillLine.booked_month.label("month")),
+        sa.select(sa.func.to_char(ComputeBillLine.usage_date, "YYYY-MM")),
+        sa.select(started),
+    ).subquery()
+    stale_months = (
+        sa.select(every.c.month)
+        .outerjoin(lines, lines.month == every.c.month)
+        .where(
+            sa.or_(lines.month.is_(None), lines.version != LINES_VERSION),
+            ~sa.exists().where(ComputeUsageMonthAsk.month == every.c.month),
+        )
+    )
+    async with factory() as session, session.begin():
+        await session.execute(
+            sa.insert(ComputeUsageNumberAsk).from_select(["attempt_id"], stale_numbers)
+        )
+        await session.execute(
+            sa.insert(ComputeUsageMonthAsk).from_select(["month"], stale_months)
+        )
+
+
+async def wake_for_waiting_asks(factory: async_sessionmaker[AsyncSession]) -> bool:
+    """The reconcile's `compute-usage-asks` pass: send the consumer's notice when any
+    ask waits, so asks a failing pass left drain within one reconcile period."""
+    waiting = sa.or_(
+        *(
+            sa.exists().select_from(table)
+            for table in (
+                ComputeUsageNumberAsk,
+                ComputeUsageDayAsk,
+                ComputeUsageMonthAsk,
+            )
+        )
+    )
+    async with factory() as session, session.begin():
+        if not await session.scalar(sa.select(waiting)):
+            return False
+        await session.execute(sa.select(sa.func.pg_notify(LIVE_CHANNEL, SUBJECT)))
+    return True
+
+
+async def compute_usage_stored(
+    factory: async_sessionmaker[AsyncSession], stop: asyncio.Event
+) -> None:
+    """Serve each ask as it commits; asks outstanding at start or after a reconnect are
+    drained with no new event, and an empty queue holds no session or timer."""
+    backoff = FIRST_BACKOFF_SECONDS
+    started = False
+    with worker_wakes.subscription([SUBJECT]) as changed:
+        while not stop.is_set():
+            changed.clear()
+            delay = None
+            if worker_wakes.available:
+                try:
+                    if not started:
+                        await ask_for_stale_rows(factory)
+                        started = True
+                    if await drain_asks(factory):
+                        delay, backoff = backoff, backoff * 2
+                    else:
+                        backoff = FIRST_BACKOFF_SECONDS
+                except Exception:  # noqa: BLE001 -- retry a failed database operation
+                    logger.exception("compute usage ask queue unavailable")
+                    delay, backoff = backoff, backoff * 2
+            # polling-allowed: retry compute-usage-asks a failed pass's backoff only
+            await wait_for_change(changed, stop, delay)

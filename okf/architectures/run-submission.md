@@ -1304,7 +1304,13 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   queue at `_stopped_before_launch`, which re-reads cancel and pause after the claim,
   after bundle materialisation, and after runner preparation, just before submit. `POST /run-groups/{id}/resume` clears it and wakes the
   dispatcher. Both authorize like cancel; a cancelled group cannot be paused, and there
-  is no timed resume. The runs table shows a "paused" chip and line and a Resume group
+  is no timed resume. A held row keeps its runner-image proof while paused: the
+  admission pass's invalidation (`_invalidate_runner_preparations`) skips every row
+  `store.held_from_admission()` holds, the pause and a filling campaign's pledge, so a
+  worker release no longer wakes each held row to re-prepare; the first pass after the
+  resume returns it to preparation if its proof went stale. Before 2026-11-14 one
+  paused group's 87 rows each took about 36 such wakes in six days.
+  The runs table shows a "paused" chip and line and a Resume group
   button beside Cancel group; Pause and Cancel show while a child is live or a failure
   awaits automatic retry, and neither takes a click while the other's request runs; the
   "paused" chip shows until resume, and a paused group's queued work keeps neither the
@@ -2966,7 +2972,13 @@ scrubber cannot be built keeps its incomplete record, so the next refresh retrie
 streamed window is never cut inside a registered key, the cut forced at the 16 MiB buffer
 limit included (`Scrubber.straddle`); a preview whose first byte falls inside one drops the
 key's end (`Scrubber.cut_head`); and a key that is a whole JSON string is masked inside its
-quotes, at every encoding depth, so the document still parses. A key with a non-ASCII
+quotes, at every encoding depth, so the document still parses. A window is searched for a
+key's forms only as deep as its longest run of backslashes allows (a form JSON-encoded d
+times holds a run of 2^(d-1) or more; `_holdable_depth`). The reusable `Scrubber` goes one
+level deeper, since a cut or a preview's first byte can leave only part of a form's
+backslash run in the window; the one-shot `scrub` does not. A `Scrubber` reused across
+windows keeps the forms each window needed (`_known_forms`), and builds none that is as
+long as one window and as deep as another. A key with a non-ASCII
 character is also matched as JSON spells it in ASCII (`\uXXXX`, hex in either case) and as
 its UTF-8 bytes read in a binary file. A buffer that is all the start of one registered key
 waits for the key's end instead of being cut at the 16 MiB limit. A saved key that is itself a
