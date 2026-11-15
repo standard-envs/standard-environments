@@ -157,6 +157,16 @@ substantive subject, capability follows the evaluated behavior, and environment
 follows the interface and external state. Incidental tool use, arithmetic and
 answer formatting do not replace the subject.
 
+A user's custom benchmark takes its labels from `BENCHMARK_TAXONOMY_REGISTRY`:
+`TAXONOMY_REGISTRY` plus the benchmark-only domain `multiple`, with a capability cap of all 16
+capability terms (#1793, 2026-11-13). Neither change reaches tasks. The classifier,
+facets and Analyze sectors read `TAXONOMY_REGISTRY` only, and the seeded
+`task_taxonomy_registry_terms` table holds its terms only (`okf/datasets/custom-benchmarks.md`).
+No classified task carries `multiple`, so a task filter or search on it finds nothing, apart from
+an unclassified task whose free-form legacy `Task.domain` is literally `multiple`; that matches like
+any legacy value, in the catalog search, the builder's `search_tasks`, `GET /datasets` and its facets.
+The community list of custom benchmarks filters on a benchmark's own labels and still offers Multiple.
+
 New dataset publications classify a shared, bounded task record after curation
 and before publication. The record is the exact model-visible input and its
 canonical JSON bytes define the evidence digest. The instruction text is the first sorted declared step's `steps/<name>/instruction.md` for a task that declares `[[steps]]`, else the root
@@ -602,7 +612,9 @@ sign-in completes an API-key round and the reverse, and the refusal names both k
 `agent_credential_id` picks one of them; another user's or another provider's is refused with
 409. The response's `agent_credentials` lists them, and the pre-filled cap follows the pick.
 The confirm shows an "agent credential" select when there are two or more and re-plans on a
-change. Convert to Campaign starts on the same plan, so it runs on the pick too.
+change. Convert to Campaign starts on the same plan, so it runs on the pick too. Since
+2026-11-13 (#1784) the confirm's roster read names the planned credential (`credential=`),
+because the roster loads only the preferred choice's model list and the ones a read names.
 A round recorded at the CLI's default (`reasoning_effort` `provider_default`, from a launch
 before every launch had to name a level) is planned with `keeps_default_effort`, so the
 replay sends no level, as the round's runs did, and its trials land in that round

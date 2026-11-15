@@ -348,7 +348,9 @@ async def test_a_trial_read_shows_the_level_its_own_log_stated(
 ) -> None:
     """A Claude Code trial sent no flag: its read names the level, else the label."""
     trial = await _ingest_claude(session, users, efforts=efforts)
-    read = trial_read(trial, Principal(user_id="dev-admin", role=Role.ADMIN))
+    read = trial_read(
+        trial, Principal(user_id="dev-admin", role=Role.ADMIN), scored=False
+    )
     assert read.reasoning_effort == PROVIDER_DEFAULT
     assert read.effective_reasoning_effort == (shown or DEFAULT_EFFORT_LABEL)
 

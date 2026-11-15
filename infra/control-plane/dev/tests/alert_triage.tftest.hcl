@@ -35,6 +35,26 @@ override_resource {
   }
 }
 
+override_resource {
+  target          = google_service_account.alert_triage_resolver
+  override_during = plan
+  values = {
+    email = "alert-triage-resolver@test.iam.gserviceaccount.com"
+    name  = "projects/test/serviceAccounts/alert-triage-resolver@test.iam.gserviceaccount.com"
+  }
+}
+
+# Review (bot, 2026-11-14), not changed: `test` is not the plan's project, so a binding whose role is
+# built from the project id or names another project already fails here (shown with a mutant, 45 of 46).
+# Only a binding that spells out this mock value would pass, and that holds for any mock value.
+override_resource {
+  target          = google_project_iam_custom_role.alert_triage_resolver
+  override_during = plan
+  values = {
+    id = "projects/test/roles/geAlertTriageErrorResolver"
+  }
+}
+
 run "the_job_reads_exactly_the_five_secrets_the_step_names" {
   command = plan
 
@@ -79,5 +99,31 @@ run "the_sandboxed_role_reads_monitoring_and_logging_as_an_account_of_its_own" {
       && google_service_account_iam_member.plugin_run_mints_alert_triage_reader.service_account_id == "projects/test/serviceAccounts/alert-triage-reader@test.iam.gserviceaccount.com"
     )
     error_message = "Only the job's account mints the reader's tokens, and only that account's."
+  }
+}
+
+run "resolving_an_error_group_is_an_account_and_a_role_of_its_own" {
+  command = plan
+
+  assert {
+    condition = (
+      google_service_account.alert_triage_resolver.account_id == "alert-triage-resolver"
+      && google_project_iam_custom_role.alert_triage_resolver.project == var.project_id
+      && google_project_iam_member.alert_triage_resolver_resolves.project == var.project_id
+      && google_project_service.required["clouderrorreporting.googleapis.com"].service == "clouderrorreporting.googleapis.com"
+      && toset(google_project_iam_custom_role.alert_triage_resolver.permissions) == toset(["errorreporting.applications.list", "errorreporting.groupMetadata.get", "errorreporting.groupMetadata.update"])
+      && google_project_iam_member.alert_triage_resolver_resolves.role == "projects/test/roles/geAlertTriageErrorResolver"
+      && google_project_iam_member.alert_triage_resolver_resolves.member == "serviceAccount:alert-triage-resolver@test.iam.gserviceaccount.com"
+    )
+    error_message = "The resolver reads and updates an error group in this project and nothing else, and the API is a registry row."
+  }
+
+  assert {
+    condition = (
+      google_service_account_iam_member.plugin_run_mints_alert_triage_resolver.role == "roles/iam.serviceAccountTokenCreator"
+      && google_service_account_iam_member.plugin_run_mints_alert_triage_resolver.member == "serviceAccount:ge-dev-plugin-run@test.iam.gserviceaccount.com"
+      && google_service_account_iam_member.plugin_run_mints_alert_triage_resolver.service_account_id == "projects/test/serviceAccounts/alert-triage-resolver@test.iam.gserviceaccount.com"
+    )
+    error_message = "Only the job's account mints the resolver's tokens, and only that account's."
   }
 }

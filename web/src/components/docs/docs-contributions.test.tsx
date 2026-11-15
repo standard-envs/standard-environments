@@ -121,6 +121,14 @@ describe("documentation contributions", /** Group documentation contributions ch
     expect(JSON.parse(posted![1].body)).toEqual({ revision_id: "revision-earlier", body: "My reply", parent_id: "comment-id" });
   });
 
+  it("reads Unnamed for a comment author who saved no name", /** A comment author with no saved name reads Unnamed. */ async () => {
+    state.request.mockResolvedValue({ items: [{ ...comment(), author_name: null }], total: 1, offset: 0, limit: 30 });
+    mount(<DocsDiscussion page={page()} onLocate={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Discussion (1)" }));
+    expect(await screen.findByText("Unnamed")).toBeVisible();
+    expect(screen.queryByText("Contributor")).toBeNull();
+  });
+
   it("does not allow replies to resolved threads", /** Keep resolved replies out of the review queue. */ async () => {
     state.request.mockResolvedValue({ items: [{ ...comment(), resolved: true }], total: 1, offset: 0, limit: 30 });
     mount(<DocsDiscussion page={page()} onLocate={vi.fn()} open />);

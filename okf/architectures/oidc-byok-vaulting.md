@@ -180,6 +180,14 @@ is free again. A blank name takes the provider's display name, numbered when tak
 `credential import` names its rows the same way. A revoked row keeps the name it had. Both vault forms
 check the format before sending.
 
+**Gateway lines and their guide button (2026-11-14, #1795).** A live row whose provider has a gateway
+route shows its `export` lines under "call models on this key with an SE key", and under them a
+button, "How to call models", that opens the API keys guide at its Call models section. The module asks
+its host through the `ui.openGuide` action (`web/src/modules/types.ts`) and the settings host opens the
+reader with `docs.select`, so the page is not reloaded. The how-to
+itself (address, header, model and level, one `curl` per protocol, each refusal) lives in that guide,
+not on the page.
+
 Because an edit can swap the blob mid-run, the worker's live-preview and
 terminal scrubbers also include the job's captured redaction values (the
 secrets injected at launch) for runs launched before 2026-09-29, so a shapeless

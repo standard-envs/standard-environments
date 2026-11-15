@@ -120,7 +120,7 @@ from ge_api.services.stored_leaderboard import stored_groups_summary
 from ge_api.services.task_reads import task_reads
 from ge_api.services.watched_groups import benchmark_group, is_watched, set_watched
 from ge_core.ports.identity import Principal
-from ge_core.task_taxonomy import TAXONOMY_REGISTRY
+from ge_core.task_taxonomy import BENCHMARK_TAXONOMY_REGISTRY
 
 router = APIRouter(prefix="/custom-benchmarks", tags=["custom-benchmarks"])
 
@@ -159,9 +159,9 @@ def benchmark_fields(body: CustomBenchmarkWrite) -> BenchmarkFields:
     summary="The controlled taxonomy a custom benchmark's fields choose from",
 )
 async def read_taxonomy(principal: CurrentUser) -> TaxonomyRegistryRead:
-    """The registry's axes and terms in display order, for the benchmark form."""
+    """The benchmark registry's axes and terms in display order, for the form."""
     return TaxonomyRegistryRead(
-        version=TAXONOMY_REGISTRY.version,
+        version=BENCHMARK_TAXONOMY_REGISTRY.version,
         axes=[
             TaxonomyAxisRead(
                 axis=policy.axis.value,
@@ -172,12 +172,12 @@ async def read_taxonomy(principal: CurrentUser) -> TaxonomyRegistryRead:
                         key=term.key, label=term.label, definition=term.definition
                     )
                     for term in sorted(
-                        TAXONOMY_REGISTRY.terms_for(policy.axis),
+                        BENCHMARK_TAXONOMY_REGISTRY.terms_for(policy.axis),
                         key=lambda term: term.sort_order,
                     )
                 ],
             )
-            for policy in TAXONOMY_REGISTRY.policies
+            for policy in BENCHMARK_TAXONOMY_REGISTRY.policies
         ],
     )
 

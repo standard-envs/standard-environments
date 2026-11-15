@@ -1,0 +1,125 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-13T23:41:16Z"
+  kind: reread
+  status: pass
+  method: "Read the changed row, the new section and the backfill paragraph against verifier_details._grade_details/_grading_run_refusal, attempt_outcome.classify_grader_refusal, its call sites in results.py, cli_run_artifacts.py, cli_run_import.py and replay_ingest.py, verifier_details_backfill.backfill_grader_refusals, attempt_outcome_backfill.fail_stored_attempt, cli.py's flag, and trial-grading-retry-control.tsx; new tests failed before the wiring and pass after. Production counts are from read-only queries on 2026-11-13. The rest of the note was not re-read."
+  details: "Grader refusal (issue 1545): table row, new section and backfill paragraph say a grader that declares its own run did not score (apex grade_details crashed check or non-completed run) fails the attempt as verifier_not_scored on every ingest path, and --include-grader-refusals repairs stored rows."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-13T23:41:18Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence and the completion-checks paragraph around it against cli_run_import._status and cli_run_artifacts._completed_grade_attempt_failure; test_a_crashed_grader_fails_import_and_admission_as_ingest_does failed with the wiring reverted and passes with it. The rest of the note was not re-read."
+  details: "One sentence: CLI import status and grade admission now fail a grade whose grader said it did not score (classify_grader_refusal, verifier_not_scored)."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-13T23:41:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because dataset-loading-pipeline.md gained one sentence on grader refusals in import status. Searched this note for cli_run_import, import status, verifier_not_scored, grader and attempt failure: its only cli_run_import mention is about rows already run, which this change does not touch. Not re-read otherwise."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-13T23:41:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-outcome-classification.md changed. Searched this survey for grade_details, apex, unscored, verifier_not_scored and crash: its one apex row describes apex-swe pass_fraction scoring, not the apex-agents grade_details runner this change reads. Not re-read otherwise."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-13T23:41:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because read-a-trial.json gained one row in its Why a run failed table. Searched this note for read-a-trial and table-row rules; the row follows the existing three-column shape and test_docs_seed.py passes. Not re-read otherwise."
+- note: "okf/schemas/ctrf-test-results.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-13T23:41:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because test_reward_details.py gained an apex grade_details crash test. Searched this note for grade_details, apex, unscored and test_reward_details: it describes RewardKit reward-details.json, whose shape is unchanged; the unscored field lives only in details converted from grade_details. Not re-read otherwise."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-13T23:53:18Z"
+  kind: reread
+  status: pass
+  method: "Read the amended section and backfill paragraph against _grading_run_refusal, fail_stored_attempt's shape_scrub, backfill_grader_refusals' locked re-read and task_storage, and cli._run_attempt_outcome_backfill; the five new review tests failed with the fixes reverted and pass with them. The rest of the note was not re-read."
+  details: "Review fixes (1545): the grade_details refusal now needs a run status other than completed (a completed run with an errored check keeps its score); the backfill scrubs the message, re-reads each trial under a lock, reads task trees from object storage and refuses --limit/--after."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-13T23:53:20Z"
+  kind: reread
+  status: pass
+  method: "Read the amended sentence against verifier_details._grading_run_refusal and cli_run_import._status. The rest of the note was not re-read."
+  details: "The grader-refusal sentence now says the refusal is a run status other than completed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-14T03:43:41Z"
+  kind: reread
+  status: pass
+  method: "Read the two amended sentences against cli_run_import._status's no-exception branch and cli._run_attempt_outcome_backfill's pass order; the parametrized import test and the CLI order test failed with the fixes reverted and pass with them. The rest of the note was not re-read."
+  details: "PR 1846 review: CLI import status fails a refused grade with or without an agent error; the refusal backfill runs before the other passes and names every trial it fails."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-14T03:43:42Z"
+  kind: reread
+  status: pass
+  method: "Read the amended sentence against cli_run_import._status. The rest of the note was not re-read."
+  details: "The grader-refusal sentence now says import status fails it whether or not the agent raised."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-14T16:12:27Z"
+  kind: reread
+  status: pass
+  method: "Read the amended backfill paragraph against verifier_details_backfill.backfill_grader_refusals (per-trial commit, rollback and failed_trial_ids), _unset_outcome, preview_grader_refusals and cli._run_attempt_outcome_backfill (exit 1 on an unread candidate, preview savepoint around the outcome pass). test_each_refusal_commits_before_the_next_tree_read and test_a_dry_run_prints_what_the_applied_run_then_does failed on 7a544056b and pass now; test_a_writer_after_the_locked_reread_waits_for_the_refusal fails with with_for_update removed. The rest of the note was not re-read."
+  details: "PR 1846 review round 2: the refusal backfill commits each trial alone (dry run included), names a trial it could not read and exits 1 before the other passes, and a dry run previews the other passes with the refusals applied in a rolled-back savepoint."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-14T16:13:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-outcome-classification.md's grader-refusal backfill paragraph changed (per-trial commits, exit 1 on an unread candidate, dry-run preview). Searched this survey for backfill, refusal, dry run, savepoint and attempt-outcome: none of those appear, so nothing it says depends on the paragraph. Not re-read otherwise."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-14T17:20:43Z"
+  kind: reread
+  status: pass
+  method: "Read the backfill paragraph against verifier_details_backfill.preview_grader_refusals (now locking the refused trials' jobs with attempt_outcome_backfill._locked_submissions before the trials), the except branch of backfill_grader_refusals (refused.pop) and results.py's ingest lock order (job, then trial); test_the_preview_locks_a_refused_trials_job_before_the_trial and test_a_refusal_whose_write_fails_is_counted_only_as_failed failed on 9e888f0b2 and pass after. The rest of the note was not re-read."
+  details: "Review round 3 (PR 1846): a failed refusal write is not counted as reclassified, and the dry-run preview locks jobs before trials so it cannot deadlock with ingest."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-14T17:44:38Z"
+  kind: reread
+  status: pass
+  method: "Read the backfill paragraph against backfill_grader_refusals, which now names a candidate whose _attested_details returns None (no attested tree, no readable details) in failed_trial_ids, and cli._run_attempt_outcome_backfill, which exits 1 on any failed id before the other passes; test_a_candidate_whose_grader_files_are_gone_is_named_as_failed failed on 8ef5aec3c and passes after. The rest of the note was not re-read."
+  details: "Review round 4 (PR 1846): unreadable grader files are named as grader_refusal_failed and stop the command before a later pass can promote the job."
+- note: "okf/schemas/ctrf-test-results.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-14T17:46:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/tests/test_reward_details.py changed (one test gained a graded agent-timeout case). Searched this note for reward_details, grade_details, grader, timeout, apex and unscored: it names that test file only as the holder of the accepted reward-details.json shape, which the change does not touch. Not re-read otherwise."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-14T17:46:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-outcome-classification.md changed again (backfill paragraph: unread grader files stop the command). Searched this survey for grade_details, apex, unscored, verifier_not_scored, crash and grader refusal: its apex row is apex-swe pass_fraction scoring, not the apex-agents grade_details runner. Not re-read otherwise."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-14T17:51:33Z"
+  kind: reread
+  status: pass
+  method: "Read the backfill paragraph against backfill_grader_refusals and the new _readable_regrade, which _attested_details now calls for the protected-projection and attested-authority rule; the refusal pass skips a trial _readable_regrade rejects and names any other trial whose details come back None. test_an_unattested_candidate_is_skipped_not_named_as_failed failed on aee6f4701 and passes now. The rest of the note was not re-read."
+  details: "Review round 5 (PR 1846): protected and unattested candidates are skipped, not named, so an unscoped run is not blocked by trials it never reads."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-14T17:57:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-outcome-classification.md changed in round 5 (the refusal backfill skips protected and unattested candidates). Searched this survey for unattested, protected, grade_details, grader refusal and apex-agents: none appear, and its only apex row is apex-swe pass_fraction scoring. Not re-read otherwise."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1545-apex-grader-crash-zero"
+  at: "2026-11-14T18:27:49Z"
+  kind: reread
+  status: pass
+  method: "Read 'A grader that says it did not score' (registry paragraph) against _grading_run_refusal in verifier_details.py, which refuses a present, non-completed grading_run_status and names the crashed checks or else the scoring error; and the backfill sentence 'A run-status-only refusal with no crashed check is never a candidate' against backfill_grader_refusals, whose query requires an ERRORED criterion row. Both match; the code changes in range are comments only (the #1870 note and the expanded candidate comment). The rest of the note was not re-read."
+  details: "Review round 6 (PR 1846): comment-only notes answering three bot findings; no behaviour change."

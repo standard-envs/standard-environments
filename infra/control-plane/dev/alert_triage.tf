@@ -43,3 +43,37 @@ resource "google_service_account_iam_member" "plugin_run_mints_alert_triage_read
   role               = "roles/iam.serviceAccountTokenCreator"
   member             = local.plugin_run_member
 }
+
+# Marking an Error Reporting group resolved is a write, so it has an account and a role of its own. The role
+# updates a whole group (status, muting, issue links); `roles/errorreporting.user` also deletes error events.
+resource "google_service_account" "alert_triage_resolver" {
+  account_id   = "alert-triage-resolver"
+  display_name = "Alert triage resolves error groups"
+}
+
+resource "google_project_iam_custom_role" "alert_triage_resolver" {
+  project = var.project_id
+  role_id = "geAlertTriageErrorResolver"
+  title   = "GE alert triage error group resolver"
+  # What Google's IAM table for Error Reporting names for `groups.get` and `groups.update`.
+  permissions = [
+    "errorreporting.applications.list",
+    "errorreporting.groupMetadata.get",
+    "errorreporting.groupMetadata.update",
+  ]
+  depends_on = [google_project_service.required]
+}
+
+resource "google_project_iam_member" "alert_triage_resolver_resolves" {
+  project = var.project_id
+  role    = google_project_iam_custom_role.alert_triage_resolver.id
+  member  = "serviceAccount:${google_service_account.alert_triage_resolver.email}"
+}
+
+# Review (headless, 2026-11-14), not changed: granted before any code mints this token, on the
+# principal's word (issue 1881). Until that code exists the grant is unused.
+resource "google_service_account_iam_member" "plugin_run_mints_alert_triage_resolver" {
+  service_account_id = google_service_account.alert_triage_resolver.name
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = local.plugin_run_member
+}

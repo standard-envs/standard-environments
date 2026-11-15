@@ -5,8 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
+from enum import StrEnum
 from pathlib import PurePath
 from typing import Any
 from uuid import UUID
@@ -174,6 +175,59 @@ _MISSING = object()
 _PUBLIC_CONFIGURATION_DIGEST_DOMAIN = b"ge.public-evaluation-configuration.v1\0"
 #: Shown beside a configuration, not part of its identity: a level moves as runs land.
 _DISPLAY_ONLY_FIELDS = frozenset({"effective_reasoning_effort"})
+
+
+class UnrecordedReason(StrEnum):
+    """Which check left a trial with no leaderboard record, stored as a fixed label."""
+
+    CREDENTIAL_SOURCE_UNKNOWN = "credential_source_unknown"
+    JUDGE_EXPOSED_TO_AGENT = "judge_exposed_to_agent"
+    NO_MODEL_INFO = "no_model_info"
+    CLI_VERSION_MISSING = "cli_version_missing"
+    MODEL_IDENTITY_UNPROVEN = "model_identity_unproven"
+    AGENT_OPTION_NOT_ACCEPTED = "agent_option_not_accepted"
+    JUDGE_SETTING_NOT_ALLOWED = "judge_setting_not_allowed"
+    JUDGE_SELF_HOSTED = "judge_self_hosted"
+    JUDGE_MODEL_UNNAMED = "judge_model_unnamed"
+    JUDGE_CREDENTIAL_SOURCE_UNKNOWN = "judge_credential_source_unknown"
+    REGRADE_SOURCE_UNPROVEN = "regrade_source_unproven"
+    RECORD_UNREADABLE = "record_unreadable"
+
+
+#: The sentence a page shows for each label; the web shows this text, never its own.
+UNRECORDED_REASON_TEXT: dict[str, str] = {
+    UnrecordedReason.CREDENTIAL_SOURCE_UNKNOWN: (
+        "How the run was paid for was not recorded."
+    ),
+    UnrecordedReason.JUDGE_EXPOSED_TO_AGENT: (
+        "The agent could reach the judge's credential or model."
+    ),
+    UnrecordedReason.NO_MODEL_INFO: "Harbor recorded no model information.",
+    UnrecordedReason.CLI_VERSION_MISSING: "The CLI or its version was not recorded.",
+    UnrecordedReason.MODEL_IDENTITY_UNPROVEN: (
+        "The model the run used could not be proven."
+    ),
+    UnrecordedReason.AGENT_OPTION_NOT_ACCEPTED: (
+        "The run used an agent option the leaderboard does not accept."
+    ),
+    UnrecordedReason.JUDGE_SETTING_NOT_ALLOWED: (
+        "The judge used a setting outside the allowed list."
+    ),
+    UnrecordedReason.JUDGE_SELF_HOSTED: "A self-hosted judge cannot be recorded.",
+    UnrecordedReason.JUDGE_MODEL_UNNAMED: (
+        "The judge's model was left to its CLI and never named."
+    ),
+    UnrecordedReason.JUDGE_CREDENTIAL_SOURCE_UNKNOWN: (
+        "How the judge was paid for was not recorded."
+    ),
+    UnrecordedReason.REGRADE_SOURCE_UNPROVEN: (
+        "This regrade's source run could not be proven."
+    ),
+    UnrecordedReason.RECORD_UNREADABLE: "The run's record could not be read.",
+}
+#: What a page says for trials with no record and no known stored label; it reads
+#: the same beside a count of one trial or many.
+NO_STORED_REASON_TEXT = "No reason was stored."
 
 
 def public_evaluation_configuration_digest(document: Mapping[str, object]) -> str:
@@ -1156,7 +1210,41 @@ def _grader_judge_env(
     }
 
 
-def evaluation_config(
+def configuration_columns(
+    evaluated: tuple[dict[str, object], str] | UnrecordedReason,
+) -> dict[str, object]:
+    """The three `trials` columns one evaluation writes: the record and its digest, or
+    the label of the check that stopped it."""
+    if isinstance(evaluated, UnrecordedReason):
+        return {
+            "evaluation_config": None,
+            "evaluation_config_digest": None,
+            "evaluation_config_unrecorded": evaluated.value,
+        }
+    return {
+        "evaluation_config": evaluated[0],
+        "evaluation_config_digest": evaluated[1],
+        "evaluation_config_unrecorded": None,
+    }
+
+
+def _record_only[**P](
+    evaluate: Callable[P, tuple[dict[str, object], str] | UnrecordedReason],
+) -> Callable[P, tuple[dict[str, object], str] | None]:
+    """*evaluate* for a caller that needs only the record, keeping *evaluate*'s
+    signature; it returns None where *evaluate* names a reason."""
+
+    def record(
+        *args: P.args, **kwargs: P.kwargs
+    ) -> tuple[dict[str, object], str] | None:
+        """The record *evaluate* returns, else None."""
+        evaluated = evaluate(*args, **kwargs)
+        return None if isinstance(evaluated, UnrecordedReason) else evaluated
+
+    return record
+
+
+def evaluate_configuration(
     trial_payload: Mapping[str, Any],
     *,
     judge_env: Mapping[str, str] | None = None,
@@ -1175,23 +1263,21 @@ def evaluation_config(
     judge_model_exposed: bool = False,
     agent_uses_gateway_route: bool | None = None,
     judge_isolation_unproven: bool = False,
-) -> tuple[dict[str, object], str] | None:
-    """Return comparable configuration identity; unresolved input returns None. A
+) -> tuple[dict[str, object], str] | UnrecordedReason:
+    """Return comparable configuration identity, else the check that stopped it. A
     routed run passes what its job froze; a regrade names its agent job's route."""
     if not isinstance(trial_payload, Mapping):
-        return None
-    if (
-        credential_source is CredentialSource.UNKNOWN
-        or judge_credential_exposed
-        or judge_model_exposed
-    ):
-        return None
+        return UnrecordedReason.RECORD_UNREADABLE
+    if credential_source is CredentialSource.UNKNOWN:
+        return UnrecordedReason.CREDENTIAL_SOURCE_UNKNOWN
+    if judge_credential_exposed or judge_model_exposed:
+        return UnrecordedReason.JUDGE_EXPOSED_TO_AGENT
     agent_info = trial_payload.get("agent_info")
     if not isinstance(agent_info, Mapping):
-        return None
+        return UnrecordedReason.NO_MODEL_INFO
     model_info = agent_info.get("model_info")
     if not isinstance(model_info, Mapping):
-        return None
+        return UnrecordedReason.NO_MODEL_INFO
     harness = _text(agent_info.get("name"))
     harness_version = _text(agent_info.get("version"))
     # Review finding shown invalid: re-ingesting a trial stored with captured text moves
@@ -1200,7 +1286,7 @@ def evaluation_config(
     if harness_version is not None:
         harness_version = bare_version(harness_version)
     if harness is None or harness_version is None or harness_version == UNKNOWN_VERSION:
-        return None
+        return UnrecordedReason.CLI_VERSION_MISSING
 
     config = trial_payload.get("config")
     config = config if isinstance(config, Mapping) else {}
@@ -1219,7 +1305,7 @@ def evaluation_config(
         else agent_uses_gateway_route,
     )
     if identity is None:
-        return None
+        return UnrecordedReason.MODEL_IDENTITY_UNPROVEN
     model_provider, model_name = identity
     safe_options = _safe_options(
         harness,
@@ -1235,12 +1321,12 @@ def evaluation_config(
         judge_env=_grader_judge_env(config, judge_env or {}),
     )
     if safe_options is None:
-        return None
+        return UnrecordedReason.AGENT_OPTION_NOT_ACCEPTED
     options, environment_identity, compacted = safe_options
     agent = config.get("agent")
     overlay = _skill_overlay(agent.get("skills") if isinstance(agent, Mapping) else [])
     if overlay is None:
-        return None
+        return UnrecordedReason.AGENT_OPTION_NOT_ACCEPTED
     if overlay:
         options = {**options, SKILL_OVERLAY_OPTION: overlay}
     provider = provider_row_for_harness(harness)
@@ -1268,26 +1354,26 @@ def evaluation_config(
     }
     env = safe_job_env_selectors(requested_env)
     if requested_env.keys() - env.keys():
-        return None
+        return UnrecordedReason.JUDGE_SETTING_NOT_ALLOWED
     judge_backend = env.get("REWARDKIT_JUDGE", TASK_DEFAULT)
     judge_model = env.get("REWARDKIT_MODEL", TASK_DEFAULT)
     if is_self_hosted_judge_route(judge_backend):
-        return None
+        return UnrecordedReason.JUDGE_SELF_HOSTED
     judge_provider = judge_provider_for_selector(judge_backend)
     if (
         judge_provider is not None
         and judge_provider.judge_via_platform_gateway
         and not uses_gateway_route
     ):
-        return None
+        return UnrecordedReason.JUDGE_SETTING_NOT_ALLOWED
     if judge_model_unnamed(env):
-        return None
+        return UnrecordedReason.JUDGE_MODEL_UNNAMED
     if (
         judge_provider is not None
         and judge_provider.id == "claude-code"
         and (judge_model == TASK_DEFAULT or not judge_model.startswith("claude-"))
     ):
-        return None
+        return UnrecordedReason.JUDGE_SETTING_NOT_ALLOWED
     direct_judge = (
         judge_provider is not None
         and bool(judge_provider.credential_kinds)
@@ -1304,18 +1390,18 @@ def evaluation_config(
         judge_credential_source = CredentialSource.BYO_OAUTH
         judge_credential_provider = judge_provider.credential_provider
     if judge_provider is None and judge_credential_source is CredentialSource.UNKNOWN:
-        return None
+        return UnrecordedReason.JUDGE_CREDENTIAL_SOURCE_UNKNOWN
     if (
         judge_backend == TASK_DEFAULT
         and judge_credential_source not in (None, CredentialSource.UNKNOWN)
         and judge_credential_provider is None
     ):
-        return None
+        return UnrecordedReason.JUDGE_CREDENTIAL_SOURCE_UNKNOWN
     if direct_judge and judge_credential_source in (
         None,
         CredentialSource.UNKNOWN,
     ):
-        return None
+        return UnrecordedReason.JUDGE_CREDENTIAL_SOURCE_UNKNOWN
     model_quantization = _text(model_quantization)
     judge_model_quantization = _text(judge_model_quantization)
     judge: dict[str, object] = {**judge_identity(env)}
@@ -1330,7 +1416,7 @@ def evaluation_config(
         CredentialSource.UNKNOWN,
     ):
         if judge_credential_provider is None:  # guarded above
-            return None
+            return UnrecordedReason.JUDGE_CREDENTIAL_SOURCE_UNKNOWN
         judge["credential_provider"] = judge_credential_provider.value
     if judge_model_quantization is not None:
         judge["model_quantization"] = judge_model_quantization
@@ -1354,7 +1440,13 @@ def evaluation_config(
         # Absent when neither was set, so a run without them keeps its digest.
         document["model_load_settings"] = load_settings
     digest = round_identity_digest(document)
-    return None if digest is None else (document, digest)
+    if digest is None:
+        return UnrecordedReason.RECORD_UNREADABLE
+    return document, digest
+
+
+#: `evaluate_configuration`'s record, else None, keeping its typed keywords.
+evaluation_config = _record_only(evaluate_configuration)
 
 
 def _without(value: object, path: tuple[str, ...]) -> object:

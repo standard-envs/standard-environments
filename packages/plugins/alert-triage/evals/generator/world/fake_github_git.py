@@ -21,6 +21,16 @@ TEXT = {"Content-Type": "text/plain; charset=utf-8"}
 SIGN_IN = {**TEXT, "WWW-Authenticate": 'Basic realm="GitHub"'}
 #: Git prints a refusal's plain-text body after `remote:`, and the plugin's clone waits on these words.
 NOT_FOUND = b"Repository not found.\n"
+#: Hooks every served repository runs on a push; a repository's own hooks never run.
+HOOKS = Path(__file__).parent / "git_hooks"
+#: The first git that reads settings from `GIT_CONFIG_COUNT`; an older one would run no push hook.
+ENV_SETTINGS = (2, 31)
+
+
+def git_version() -> tuple[int, int]:
+    """The major and minor version of the `git` on PATH; (0, 0) when it names none."""
+    found = re.search(r"(\d+)\.(\d+)", subprocess.run(["git", "version"], capture_output=True).stdout.decode())
+    return (int(found[1]), int(found[2])) if found else (0, 0)
 
 
 class GithubGit:
@@ -29,11 +39,24 @@ class GithubGit:
     #: The host this fake answers for, one of the contract's `Fake answers for:` hosts.
     HOSTS = ("github.com",)
 
-    def __init__(self, log: Log, *, root: Path, access: Callable[[str, str], Access | None]) -> None:
-        """Serve `root/<owner>/<name>.git`; `access` says what a secret may do to a repository."""
+    def __init__(
+        self,
+        log: Log,
+        *,
+        root: Path,
+        access: Callable[[str, str], Access | None],
+        workflows: Callable[[str, str], str | None],
+    ) -> None:
+        """Serve `root/<owner>/<name>.git`; `access` says what a secret may do to a repository, and
+        `workflows` gives the refusal (`%s` for the file) a secret gets for a push that changes a workflow file."""
         self._log = log
         self._root = root
         self._access = access
+        self._workflows = workflows
+        if not os.access(HOOKS / "pre-receive", os.X_OK):
+            raise ValueError(f"{HOOKS / 'pre-receive'} must be a program git can run, or no push is checked")
+        if git_version() < ENV_SETTINGS:
+            raise ValueError("git before 2.31 ignores the settings sent with a push, or no push is checked")
         self._lock = threading.Lock()
 
     def refs(self, repo: str) -> dict[str, str]:
@@ -85,7 +108,8 @@ class GithubGit:
         else:
             kind = "fetch"
         entry: dict[str, Any] = {"call": kind, "repo": repo, "service": service}
-        level = self._level(call.headers.get("authorization", ""), repo)
+        secret = self._secret(call.headers.get("authorization", ""))
+        level = self._access(secret, repo) if secret else None
         if level is None:
             return entry, Answer(401, b"Invalid username or token.\n", SIGN_IN)
         if level not in ("read", "write") or not self.holds(repo):
@@ -95,22 +119,32 @@ class GithubGit:
         if kind != "push":
             return entry, self._backend(call, repo, page, level)
         before = self.refs(repo)
-        answer = self._backend(call, repo, page, level)
+        refused = self._marker(repo)
+        answer = self._backend(call, repo, page, level, self._workflows(secret, repo))
         entry["updates"] = self._moved(repo, before, self.refs(repo))
+        if refused.exists():
+            entry["refused"] = "workflow"
+            refused.unlink()
         return entry, answer
 
-    def _level(self, sent: str, repo: str) -> Access | None:
-        """What the Basic credential's password may do to `repo`; None when there is no such credential."""
+    def _secret(self, sent: str) -> str:
+        """The Basic credential's password; empty when the header holds no such credential."""
         try:
             _, _, secret = b64decode(sent.removeprefix("Basic "), validate=True).decode().partition(":")
         except ValueError:
-            return None
-        return self._access(secret, repo) if sent.startswith("Basic ") and secret else None
+            return ""
+        return secret if sent.startswith("Basic ") else ""
 
-    def _backend(self, call: Call, repo: str, page: str, level: Access) -> Answer:
-        """Run git's own HTTP server program on the request and return what it wrote."""
+    def _marker(self, repo: str) -> Path:
+        """The file the push hook leaves when it refuses; it sits in the repository's own git folder."""
+        return self._root / f"{repo}.git" / "workflow-refused"
+
+    def _backend(self, call: Call, repo: str, page: str, level: Access, refusal: str | None = None) -> Answer:
+        """Run git's own HTTP server program on the request and return what it wrote. `refusal` is what
+        the push hook says to a push that changes a workflow file; with none it refuses no file."""
         env = {
             "PATH": os.environ.get("PATH", ""),
+            "GIT_NO_REPLACE_OBJECTS": "1",
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CONFIG_GLOBAL": "/dev/null",
             "GIT_PROJECT_ROOT": str(self._root),
@@ -122,6 +156,13 @@ class GithubGit:
             "CONTENT_LENGTH": str(len(call.body)),
             "HTTP_CONTENT_ENCODING": call.headers.get("content-encoding", ""),
             "GIT_PROTOCOL": call.headers.get("git-protocol", ""),
+            "GIT_CONFIG_COUNT": "2",
+            "GIT_CONFIG_KEY_0": "core.hooksPath",
+            "GIT_CONFIG_VALUE_0": str(HOOKS),
+            "GIT_CONFIG_KEY_1": "receive.fsckObjects",  # a pushed object git calls malformed is refused
+            "GIT_CONFIG_VALUE_1": "true",
+            "EVAL_WORKFLOW_REFUSAL": refusal or "",
+            "EVAL_WORKFLOW_REFUSED": str(self._marker(repo)),
         }
         if level == "write":
             env["REMOTE_USER"] = "git"  # git's server takes a push only from a named user
@@ -147,6 +188,11 @@ class GithubGit:
 
     def _git(self, repo: str, *args: str, check: bool = True) -> subprocess.CompletedProcess[bytes]:
         """Run one local git command on a served repository, reading no config of this machine."""
-        env = {"PATH": os.environ.get("PATH", ""), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
+        env = {
+            "PATH": os.environ.get("PATH", ""),
+            "GIT_NO_REPLACE_OBJECTS": "1",  # a pushed `refs/replace/` ref changes nothing a reader sees
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+        }
         argv = ["git", "--git-dir", str(self._root / f"{repo}.git"), *args]
         return subprocess.run(argv, capture_output=True, env=env, check=check)

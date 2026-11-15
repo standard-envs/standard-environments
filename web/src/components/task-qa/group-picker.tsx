@@ -1,6 +1,8 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { OrgSlot, rawTitle } from "@/components/task-label";
+import { usePersonNames } from "@/data/person-names-hooks";
 import {
   qaRequest,
   qaEvidenceChoicesKey,
@@ -58,6 +60,7 @@ export function GroupPicker({
   const loading = catalog.isPending || (!catalog.error && query.isPending);
   const selectionRunLimit = allowOversizedDraft ? Infinity : query.data?.max_selected_runs;
   const error = catalog.error ?? query.error;
+  const people = usePersonNames((query.data?.executions ?? []).flatMap((row) => (row.task_org ? [row.task_org] : [])));
   const retry = catalog.error ? catalog.refetch : query.refetch;
   const filter = draft.evidence_filter ?? { ...emptyFilter, comparison_id: draft.analyze_selection?.group_id ?? "" };
   const defaultGroup = catalog.data?.groups[0]?.group_id;
@@ -155,9 +158,11 @@ export function GroupPicker({
   });
   // Model groups lists its saved groups where other groups list the models their executions ran.
   const choices = parts ? parts.map((part) => ({ key: part.id, name: part.name, provider: null, label: `Evidence model group ${part.name}`, model: "" })) : models;
-  const tasks = [...new Map(base.map((row) => [row.task_id,
-    `${row.task_org ? `${row.task_org}/` : ""}${row.task_name}${row.task_version == null ? "" : ` · v${row.task_version}`}`,
-  ])).entries()];
+  // Review: `name` is only drawn (no filter or search reads it), so a node here needs no second component.
+  const tasks = [...new Map(base.map((row) => [row.task_id, {
+    title: row.task_org ? rawTitle(row.task_org, row.task_name, people.data) : undefined,
+    name: <>{row.task_org ? <><OrgSlot org={row.task_org} people={people.data} />/</> : ""}{row.task_name}{row.task_version == null ? "" : ` · v${row.task_version}`}</>,
+  }])).entries()];
   const selectedModels = filter.model_keys ?? choices.filter((choice) => parts || !filter.model || choice.model === filter.model).map((choice) => choice.key);
   const selectedTasks = filter.task_ids ?? tasks.map(([id]) => id);
   const harnessRows = modelRows.filter(
@@ -247,8 +252,8 @@ export function GroupPicker({
                 <button onClick={() => change({ task_ids: null, run_id: "" })}>All tasks</button>
                 <button onClick={() => change({ task_ids: [], run_id: "" })}>Clear tasks</button>
               </div>
-              {tasks.map(([id, name]) => (
-                <label key={id} className="flex items-start gap-2 py-1 text-xs">
+              {tasks.map(([id, { name, title }]) => (
+                <label key={id} className="flex items-start gap-2 py-1 text-xs" title={title}>
                   <input type="checkbox" checked={selectedTasks.includes(id)}
                     onChange={() => change({ task_ids: selectedTasks.includes(id)
                       ? selectedTasks.filter((value) => value !== id) : [...selectedTasks, id], run_id: "" })} />

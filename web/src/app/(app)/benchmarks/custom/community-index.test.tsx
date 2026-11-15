@@ -1,12 +1,17 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import * as datasetApi from "@/data/dataset-client";
-import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-support";
+import {
+  BENCHMARK_TAXONOMY,
+  TEST_TAXONOMY,
+  WIDE_CAPABILITIES,
+  customBenchmark,
+} from "@/data/custom-benchmarks.test-support";
 import * as identityStore from "@/lib/identity-store";
 
 import CommunityBenchmarksPage from "./page";
@@ -53,6 +58,27 @@ it("lists published benchmarks with their owner, never the caller's private ones
   expect(mine).not.toHaveBeenCalled();
 });
 
+it("shows a Multiple benchmark's card with every capability, not just the first", async () => {
+  vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(BENCHMARK_TAXONOMY);
+  vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([
+    customBenchmark({
+      name: "RandomBench",
+      visibility: "public",
+      taskCount: 330,
+      domainKeys: ["multiple"],
+      capabilityKeys: WIDE_CAPABILITIES.map((term) => term.key),
+    }),
+  ]);
+
+  renderPage();
+
+  expect(
+    await screen.findByText(
+      `330 tasks · Multiple · ${WIDE_CAPABILITIES.map((term) => term.label).join(", ")}`,
+    ),
+  ).toBeInTheDocument();
+});
+
 it("narrows the list by domain and says when nothing matches", async () => {
   const community = vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([]);
   const user = userEvent.setup();
@@ -67,6 +93,19 @@ it("narrows the list by domain and says when nothing matches", async () => {
     expect(community).toHaveBeenLastCalledWith({ domain: "software_computing" }, expect.anything()),
   );
   expect(await screen.findByText("No Community benchmarks match these filters.")).toBeInTheDocument();
+});
+
+it("offers Multiple in the domain filter and asks the API for it", async () => {
+  vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(BENCHMARK_TAXONOMY);
+  const community = vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([]);
+  const user = userEvent.setup();
+
+  renderPage();
+  const domain = await screen.findByRole("combobox", { name: "Domain" });
+  await waitFor(() => expect(within(domain).getByRole("option", { name: "Multiple" })).toBeInTheDocument());
+  await user.selectOptions(domain, "multiple");
+
+  await waitFor(() => expect(community).toHaveBeenLastCalledWith({ domain: "multiple" }, expect.anything()));
 });
 
 it("offers no Share on a published card, whose readers are already everyone", async () => {
