@@ -12,6 +12,11 @@ down_revision: str | None = "f0d2dd002eee"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
+# Review finding shown invalid in part: only the executions branch has a case. No
+# production write tells the others apart: a regrade job's ship changes nothing the row
+# lists, and launch writes an execution per grouped job (0 of 8,294 without one on the
+# 2026-11-14 copy). They stay so this mapping is `e7a2c4b8d15f`'s, unchanged.
+
 # Copied from `e7a2c4b8d15f` (20261106_run_group_summaries), which a migration may not
 # import: a job's groups, and those of the trial it regrades.
 _DIRECT = """SELECT m.group_id FROM run_group_jobs m WHERE m.job_id = {job}
