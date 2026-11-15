@@ -513,6 +513,9 @@ SMALL = [
         ('timestamp!="2026-W45-4T19:00:00+00:00"', []),
         ('timestamp>"20261105T180000Z"', []),
         ('timestamp>"2026-11-05t18:00:00z"', ["c"]),
+        ('jsonPayload.tags=("db" OR ("prod" AND "web"))', ["b"]),
+        ('jsonPayload.tags=("db" OR ("prod" AND "api"))', []),
+        ("textPayload:((calm sea) OR boom)", ["a", "b", "c"]),
     ],
 )
 def test_the_reader_follows_loggings_own_rules_where_the_recordings_are_silent(text, expected):
@@ -565,6 +568,32 @@ def test_entries_a_fraction_of_a_microsecond_apart_come_back_in_time_order(tmp_p
     answer = fake.answer(Call("POST", HOST, "/v2/entries:list", {"authorization": "Bearer x"}, body))
 
     assert [entry["insertId"] for entry in answer.body["entries"]] == ["early", "late"]
+
+
+def test_newest_first_tells_entries_a_fraction_of_a_microsecond_apart(tmp_path):
+    """Seeded earlier-first, the later of two lines inside one microsecond is still returned first."""
+    early = {"insertId": "early", "timestamp": "2026-11-05T19:00:00.123456100Z", "textPayload": "first line"}
+    late = {"insertId": "late", "timestamp": "2026-11-05T19:00:00.123456900Z", "textPayload": "second line"}
+    fake = FakeLogging(Log(tmp_path / "calls.jsonl"), project=PROJECT, authorized=lambda _: True, entries=[early, late])
+    body = json.dumps({"resourceNames": [f"projects/{PROJECT}"], "orderBy": "timestamp desc"}).encode()
+    answer = fake.answer(Call("POST", HOST, "/v2/entries:list", {"authorization": "Bearer x"}, body))
+
+    assert [entry["insertId"] for entry in answer.body["entries"]] == ["late", "early"]
+
+
+@pytest.mark.parametrize("text", ["jsonPayload.n=9007199254740993", "jsonPayload.n:9007199254740993"])
+def test_a_whole_number_an_entry_holds_is_compared_as_the_double_logging_keeps(text):
+    """Past 2**53 the number written and the number held round to one double, so they are equal."""
+    assert filters.compiled(text)({"jsonPayload": {"n": 9007199254740993}}) is True
+    assert filters.compiled("jsonPayload.n>9007199254740992")({"jsonPayload": {"n": 9007199254740993}}) is False
+
+
+def test_a_filter_longer_than_logging_takes_is_a_400(wired):
+    """Logging's page limits a filter to 20,000 characters; one at the limit is still read."""
+    at, over = '"' + "a" * 19998 + '"', '"' + "a" * 19999 + '"'
+    answers = [wired.post({"resourceNames": [f"projects/{PROJECT}"], "filter": text}) for text in (at, over)]
+
+    assert [answer.status for answer in answers] == [200, 400]
 
 
 def test_entries_of_one_moment_come_back_in_the_order_of_their_ids(tmp_path):

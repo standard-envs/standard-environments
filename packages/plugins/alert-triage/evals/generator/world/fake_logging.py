@@ -12,6 +12,8 @@ from exchange import Answer, Call, Log, google_refusal
 from logging_filter import Unparseable, compiled, instant
 
 ORDERS = {"timestamp asc": False, "timestamp desc": True}
+#: The longest filter Logging takes, in characters, from its query-language page (read 2026-11-15).
+LONGEST = 20_000
 
 
 def _stamped(entry: dict[str, Any]) -> tuple[datetime, int]:
@@ -81,6 +83,7 @@ class Logging:
             not isinstance(names, list)
             or not names
             or not isinstance(text, str)
+            or len(text) > LONGEST
             or not isinstance(order, str)
             or order not in ORDERS
         ):

@@ -65,7 +65,7 @@ def _has(held: Any, value: str) -> bool:
     if isinstance(held, bool):
         return _folded(value) == str(held).lower()
     number = _number(value)
-    return held is not None and number is not None and held == number
+    return held is not None and number is not None and float(held) == number
 
 
 def instant(text: str) -> tuple[datetime, int] | None:
@@ -97,7 +97,7 @@ def _ordered(path: list[str], held: Any, operator: str, value: str) -> bool:
         number = _number(value)
         if number is None:
             return False
-        left, right = held, number
+        left, right = float(held), number
     return {"<": left < right, "<=": left <= right, ">": left > right, ">=": left >= right}[operator]
 
 
@@ -144,7 +144,7 @@ def _compare(path: list[str], operator: str, value: str, bare: bool = False) -> 
         if operator in ("=", "!="):
             if isinstance(held, int | float) and not isinstance(held, bool):
                 number = _number(value)
-                return number is not None and (held == number) == (operator == "=")
+                return number is not None and (float(held) == number) == (operator == "=")
             same = _folded(str(held)) == _folded(value) or (path in TIMES and _same_time(str(held), value))
             return same == (operator == "=")
         return _ordered(path, held, operator, value)
@@ -173,8 +173,8 @@ def _reached(held: Any, path: list[str]) -> list[Any]:
 
 def _number(value: str) -> float | None:
     """A value as a number, or None: a comparison whose conversion fails is false, `!=` included."""
-    # Review (bot, 2026-11-15), not changed: the value is read as a float. Logging types an unquoted
-    # payload number as a double, so a whole number past 2**53 is not told from its neighbour there either.
+    # Logging types an unquoted payload number as a double, so the value is read as a float and the number
+    # an entry holds is compared as one: past 2**53 a whole number is not told from its neighbour.
     try:
         return float(value)
     except ValueError:
@@ -288,14 +288,14 @@ class _Reader:
         return bare[0]
 
     def right_side(self, path: list[str], operator: str) -> Test:
-        """One value, or values in brackets joined by `OR`, `AND` or nothing, each compared with the same field.
+        """One value, or values and bracketed lists of them joined by `OR`, `AND` or nothing, each on the same field.
         Values side by side are joined by `AND`, as in Logging's own `textPayload:(unicorn phoenix)`."""
         if not self.literal("("):
             return self.comparison(path, operator, self.value())
-        tests, joins = [self.comparison(path, operator, self.value())], set()
+        tests, joins = [self.right_side(path, operator)], set()
         while not self.literal(")"):
             joins.add(self.word("OR", "AND") or "AND")
-            tests.append(self.comparison(path, operator, self.value()))
+            tests.append(self.right_side(path, operator))
         if len(joins) > 1:
             raise self.fail()
         gather = all if joins == {"AND"} else any
