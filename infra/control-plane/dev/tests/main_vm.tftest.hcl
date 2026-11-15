@@ -305,6 +305,38 @@ run "running_out_of_memory_reaches_the_operator" {
   }
 }
 
+run "a_pinned_database_cpu_reaches_the_operator" {
+  command = plan
+
+  variables {
+    main_vm_enabled = true
+    alert_email     = "ops@example.com"
+  }
+
+  # The mock leaves a channel id unknown at plan, so give it one to compare against.
+  override_resource {
+    target          = google_monitoring_notification_channel.alerts
+    override_during = plan
+    values = {
+      id = "projects/test/notificationChannels/ops"
+    }
+  }
+
+  assert {
+    condition = (
+      google_monitoring_alert_policy.cloud_sql_cpu["ge-dev-main"].notification_channels == tolist([google_monitoring_notification_channel.alerts["primary"].id])
+      && google_monitoring_notification_channel.alerts["primary"].labels.email_address == "ops@example.com"
+      && google_monitoring_alert_policy.cloud_sql_cpu["ge-dev-main"].conditions[0].condition_threshold[0].filter == "resource.type = \"cloudsql_database\" AND resource.labels.database_id = \"${var.project_id}:ge-dev-pg\" AND metric.type = \"cloudsql.googleapis.com/database/cpu/utilization\""
+      && google_monitoring_alert_policy.cloud_sql_cpu["ge-dev-main"].conditions[0].condition_threshold[0].comparison == "COMPARISON_GT"
+      && google_monitoring_alert_policy.cloud_sql_cpu["ge-dev-main"].conditions[0].condition_threshold[0].threshold_value == 0.9
+      && google_monitoring_alert_policy.cloud_sql_cpu["ge-dev-main"].conditions[0].condition_threshold[0].duration == "900s"
+      && google_monitoring_alert_policy.cloud_sql_cpu["ge-dev-main"].conditions[0].condition_threshold[0].aggregations[0].alignment_period == "60s"
+      && google_monitoring_alert_policy.cloud_sql_cpu["ge-dev-main"].conditions[0].condition_threshold[0].aggregations[0].per_series_aligner == "ALIGN_MEAN"
+    )
+    error_message = "CPU above 90% for fifteen minutes emails the operator."
+  }
+}
+
 run "a_lock_pileup_reaches_the_operator" {
   command = plan
 
@@ -402,6 +434,8 @@ run "every_production_alert_reaches_the_operator" {
         google_monitoring_alert_policy.job_failures["ge-dev-main"],
         google_monitoring_alert_policy.missed_events["ge-dev-main"],
         google_monitoring_alert_policy.cloud_sql_lock_waits["ge-dev-main"],
+        google_monitoring_alert_policy.cloud_sql_cpu["ge-dev-main"],
+        google_monitoring_alert_policy.billing_failures["ge-dev-main"],
         google_monitoring_alert_policy.uptime["site"],
         google_monitoring_alert_policy.uptime["api"],
       ] : length(policy.notification_channels) == 1
@@ -448,6 +482,8 @@ run "no_production_alerting_without_the_main_vm" {
       && length(google_logging_metric.process_cpu) == 0
       && length(google_logging_metric.workflow_stalls) == 0
       && length(google_monitoring_dashboard.control_plane) == 0
+      && length(google_monitoring_alert_policy.cloud_sql_cpu) == 0
+      && length(google_monitoring_alert_policy.billing_failures) == 0
     )
     error_message = "Alerting exists only with the main VM."
   }
