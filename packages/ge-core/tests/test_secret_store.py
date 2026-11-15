@@ -508,6 +508,7 @@ def test_reusable_scrubber_caches_encoded_forms_for_smaller_artifacts(
     def counted(
         secret: str, *, max_length: int, max_depth: int | None = None
     ) -> tuple[str, ...]:
+        """Count the build, then build as usual."""
         nonlocal calls
         calls += 1
         return original(secret, max_length=max_length, max_depth=max_depth)

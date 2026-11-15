@@ -62,8 +62,7 @@ def grows_linearly(work: Callable[[int], object], size: int) -> bool:
 
     def best(n: int) -> float:
         """The least CPU time of three runs of *work* at *n*."""
-        # CPU time, not the wall clock: on 2026-11-15 at a load average of 211 a held-up
-        # run failed a linear case in the gate, with wall ratios from 1.3x to 6.6x.
+        # CPU time, not the wall clock: a run held up by other load reads as slower.
         runs = []
         for _ in range(3):
             started = time.process_time()

@@ -785,7 +785,7 @@ class Scrubber:
         self._composites: list[tuple[str, str]] = []
         self._json_texts: set[str] = set()
         self._forms: dict[str, tuple[str, ...]] = {}
-        self._form_bounds: dict[str, tuple[int, int]] = {}
+        self._form_bounds: dict[str, list[tuple[int, int]]] = {}
         for secret in secrets:
             self.register(secret)
 
@@ -820,16 +820,17 @@ class Scrubber:
 
     def _known_forms(self, secret: str, limit: int, depth: int) -> tuple[str, ...]:
         """*secret*'s encoded forms, at least those up to *limit* long and encoded
-        *depth* times, built once for the longest and deepest text seen and kept."""
+        *depth* times: each text adds the forms its own length and depth allow."""
         # Review (pre-push), shown invalid: a deeper window rebuilds the shallower
         # layers too. Fourteen rebuilds of a 4 KiB key, one per depth, take 7.4 ms.
-        built_limit, built_depth = self._form_bounds.get(secret, (-1, -1))
-        if built_limit < limit or built_depth < depth:
-            limit, depth = max(limit, built_limit), max(depth, built_depth)
-            self._forms[secret] = _encoded_secret_forms(
-                secret, max_length=limit, max_depth=depth
-            )
-            self._form_bounds[secret] = (limit, depth)
+        built = self._form_bounds.setdefault(secret, [])
+        if not any(limit <= length and depth <= deep for length, deep in built):
+            forms = _encoded_secret_forms(secret, max_length=limit, max_depth=depth)
+            kept = {*self._forms.get(secret, ()), *forms}
+            self._forms[secret] = tuple(sorted(kept, key=len, reverse=True))
+            # A bound this one covers is dropped: the list holds one at most per depth.
+            built[:] = [b for b in built if b[0] > limit or b[1] > depth]
+            built.append((limit, depth))
         return self._forms[secret]
 
     def _depth(self, text: str) -> int:
