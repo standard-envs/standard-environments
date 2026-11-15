@@ -709,6 +709,11 @@ TASK_READ_ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/forks"): "visible_to on the parents; returns only the caller's forks",
     (
         "POST",
+        "/forks/{fork_task_id}/update",
+    ): "visible_to in fork_updates._sources on the fork and both origin versions; "
+    "owner-only, returns the owner's new fork version",
+    (
+        "POST",
         "/drafts/{draft_id}/versions",
     ): "owner's own draft over their own private task; returns that new version",
     (
