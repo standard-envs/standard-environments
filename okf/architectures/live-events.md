@@ -299,7 +299,8 @@ is connected an active row subscribes to `job_stage:` instead of `job:`, from be
 so the stream does not reopen when they land; a run the delivered rows leave out keeps `job:`, and a
 disconnected or absent replica puts every row back on `job:`. The subjects follow the REST row, not
 the overlay, so a replica showing a run finished keeps its subject until the finish read settles it. `external_ref` and `last_error` stay unpublished,
-since `run_read` withholds them from non-owners, so those fields stay REST's.
+so those fields stay REST's: `external_ref` is in the run's owner part (`RunOwnerPart`), which
+`run_read` lays only over an owner's or an admin's read.
 
 Migration `20261114_live_run_group_retry` sends `run_group_retry:<group id>`, a narrower
 `run_group:` for a group's retry state. Its registry, `RETRY_TABLES`, watches each column

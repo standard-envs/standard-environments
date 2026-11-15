@@ -1417,7 +1417,14 @@ uses (8 at a time); each rewrite's commit projects its own lineage. It also runs
 redoing those a regrade or a new `RECORD_VERSION` or `SCRUB_VERSION` moved past (`stored_only`;
 a trial never copied waits for `trial-records-backfill`), 2 at a time (`COPY_CONCURRENCY`).
 A deploy that bumps either version re-copies every recorded trial on the next start, and
-readers use the files until each copy is done.
+readers use the files until each copy is done. It also runs one `ask_unsourced_listings`
+pass per start, asking a pass of each public listing missing a part's digest or stored
+under an older shape (`okf/datasets/custom-benchmarks.md`); it runs here rather than in the
+score queue's `project_queued`, since a release stops the old control worker before
+starting the new one, so the asked pass runs on the release that asked it. It logs
+`asked unsourced listing passes listings=N`, or `unsourced listing ask failed type=…;
+retrying in Ns` and serves on, asking again after 5, 10, 20, then every 30 seconds until an
+ask succeeds or the worker stops.
 The migration widens the `trials` UPDATE trigger to watch `agent_name` and
 `artifacts_digest`, and the `job_submissions` one to watch `output_dir`, since tool
 classes and a trace's revision read them. Every `trials` trigger also queues each family
