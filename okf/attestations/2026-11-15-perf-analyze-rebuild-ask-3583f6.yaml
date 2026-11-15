@@ -50,3 +50,24 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because a note they depend on changed; searched each for housekeeping, lost start, rebuild start, retransform, start_marked, score-drain-ask, Sweep( and marked_owners with no match; the notes were not otherwise read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/perf-analyze-rebuild-ask"
+  at: "2026-11-15T05:26:11Z"
+  kind: reread
+  status: pass
+  method: "Re-read the analyze-rebuild-ask passage against ask_owed_rebuilds and marked_owners(owed=True) in analyze_rebuild.py and analyze_stats.py (marked_model_group_owners) and the dirty writes in leaderboard_model_refresh.py; the rest of the note not re-read."
+  details: "Names both durable demands the sweep reads: a board mark, and a dirty LeaderboardModelSettings row for a setup-only owner."
+- note: "okf/architectures/live-events.md"
+  by: "claude/perf-analyze-rebuild-ask"
+  at: "2026-11-15T05:26:12Z"
+  kind: reread
+  status: pass
+  method: "Re-read the analyze-rebuild-ask passage against ask_owed_rebuilds and marked_owners(owed=True) in analyze_rebuild.py and analyze_stats.py (marked_model_group_owners) and the dirty writes in leaderboard_model_refresh.py; the rest of the note not re-read."
+  details: "Names both durable demands the sweep reads: a board mark, and a dirty LeaderboardModelSettings row for a setup-only owner."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/perf-analyze-rebuild-ask"
+  at: "2026-11-15T05:26:13Z"
+  kind: reread
+  status: pass
+  method: "Re-read the analyze-rebuild-ask passage against ask_owed_rebuilds and marked_owners(owed=True) in analyze_rebuild.py and analyze_stats.py (marked_model_group_owners) and the dirty writes in leaderboard_model_refresh.py; the rest of the note not re-read."
+  details: "Names both durable demands the sweep reads: a board mark, and a dirty LeaderboardModelSettings row for a setup-only owner."
