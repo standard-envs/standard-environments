@@ -1,13 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import type { ForkUpdatePlan } from "@/contracts";
+import type { BehindFork, ForkUpdatePlan } from "@/contracts";
 import * as forkApi from "@/data/custom-benchmarks-client";
 import { taskPageHref } from "@/lib/task-links";
 
-import { ForkUpdateButton } from "./fork-update";
+import { ForkUpdateButton, ForkUpdateDialog, UpdateAllDialog } from "./fork-update";
 
 const push = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
@@ -70,7 +70,7 @@ it("opens the dialog on the page body, outside the header that would clip it", a
 
 it("lists each file's source and takes the origin's copy of a conflict by default", async () => {
   vi.spyOn(forkApi, "fetchForkUpdatePlan").mockResolvedValue(PLAN);
-  const update = vi.spyOn(forkApi, "updateFork").mockResolvedValue({ id: UPDATED, version: 3 });
+  const update = vi.spyOn(forkApi, "updateFork").mockResolvedValue({ id: UPDATED, version: 3, state: "accepted" });
 
   const dialog = await openDialog();
   expect(within(dialog).getByText("instruction.md")).toBeVisible();
@@ -86,7 +86,7 @@ it("lists each file's source and takes the origin's copy of a conflict by defaul
 
 it("sends the conflicts the owner keeps and says the new version is a draft", async () => {
   vi.spyOn(forkApi, "fetchForkUpdatePlan").mockResolvedValue(PLAN);
-  const update = vi.spyOn(forkApi, "updateFork").mockResolvedValue({ id: UPDATED, version: 3 });
+  const update = vi.spyOn(forkApi, "updateFork").mockResolvedValue({ id: UPDATED, version: 3, state: "accepted" });
 
   const dialog = await openDialog();
   fireEvent.click(within(dialog).getByRole("checkbox", { name: "Keep my copy" }));
@@ -137,7 +137,7 @@ it("rereads the update after a refusal, keeping only the copies it still offers"
     .mockRejectedValueOnce(
       new Error("the origin's newest accepted version is now 3, not 2; review the update again"),
     )
-    .mockResolvedValueOnce({ id: UPDATED, version: 4 });
+    .mockResolvedValueOnce({ id: UPDATED, version: 4, state: "accepted" });
 
   const dialog = await openDialog();
   fireEvent.click(within(dialog).getByRole("checkbox", { name: "Keep my copy" }));
@@ -162,4 +162,111 @@ it("shows why the plan could not load", async () => {
   const dialog = screen.getByRole("dialog", { name: "Update fork" });
   expect(await within(dialog).findByRole("alert")).toHaveTextContent("a newer version of this fork exists");
   expect(within(dialog).queryByRole("button", { name: "Update to v2" })).toBeNull();
+});
+
+it("stays on the page after the save when the opener asks to", async () => {
+  vi.spyOn(forkApi, "fetchForkUpdatePlan").mockResolvedValue(PLAN);
+  vi.spyOn(forkApi, "updateFork").mockResolvedValue({ id: UPDATED, version: 3, state: "accepted" });
+  const saved = vi.fn();
+  render(<ForkUpdateDialog taskId={FORK} onClose={vi.fn()} onSaved={saved} />, { wrapper: providers });
+
+  const dialog = screen.getByRole("dialog", { name: "Update fork" });
+  fireEvent.click(await within(dialog).findByRole("button", { name: "Update to v2" }));
+
+  await waitFor(() => expect(saved).toHaveBeenCalled());
+  expect(push).not.toHaveBeenCalled();
+});
+
+const A = "a0000000-0000-4000-8000-00000000000a";
+const B = "b0000000-0000-4000-8000-00000000000b";
+const C = "c0000000-0000-4000-8000-00000000000c";
+const BEHIND_FORKS: readonly BehindFork[] = [
+  { taskId: A, org: "dev-contributor", name: "widget-fork", fromVersion: 1, toVersion: 2 },
+  { taskId: B, org: "dev-contributor", name: "gadget-fork", fromVersion: 1, toVersion: 3 },
+  { taskId: C, org: "dev-contributor", name: "sprocket-fork", fromVersion: 2, toVersion: 3 },
+];
+const CLEAN = (fromVersion: number, toVersion: number): ForkUpdatePlan => ({
+  fromVersion,
+  toVersion,
+  files: [{ path: "tests/test.sh", source: "origin" }],
+});
+
+/** A promise and the function that settles it, for holding a request open. */
+function held<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve: (value: T) => void = () => undefined;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
+it("previews every behind member, then updates each with the origin's copy of each conflict", async () => {
+  const lastPlan = held<ForkUpdatePlan>();
+  vi.spyOn(forkApi, "fetchForkUpdatePlan").mockImplementation((taskId) =>
+    taskId === A
+      ? Promise.resolve(PLAN)
+      : taskId === B
+        ? Promise.reject(new Error("your draft of this fork has unsaved edits: save or discard your draft first"))
+        : lastPlan.promise,
+  );
+  const update = vi.spyOn(forkApi, "updateFork").mockImplementation((taskId) =>
+    taskId === A
+      ? Promise.resolve({ id: UPDATED, version: 2, state: "accepted" })
+      : Promise.reject(new Error("the origin's newest accepted version is now 4, not 3; review the update again")),
+  );
+  const client = new QueryClient();
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+  const { container } = render(
+    <QueryClientProvider client={client}>
+      <UpdateAllDialog forks={BEHIND_FORKS} onClose={vi.fn()} />
+    </QueryClientProvider>,
+  );
+
+  const dialog = screen.getByRole("dialog", { name: "Update all to latest version" });
+  expect(container.contains(dialog)).toBe(false);
+  expect(within(dialog).getByText("dev-contributor/widget-fork")).toBeVisible();
+  expect(within(dialog).getByText("v2 → v3")).toBeVisible();
+  expect(await within(dialog).findByText("1 file both changed")).toBeVisible();
+  expect(await within(dialog).findByText(/unsaved edits/)).toBeVisible();
+  const updateAll = within(dialog).getByRole("button", { name: "Update all" });
+  expect(updateAll).toBeDisabled();
+  await act(async () => lastPlan.resolve(CLEAN(2, 3)));
+  expect(updateAll).toBeEnabled();
+
+  fireEvent.click(updateAll);
+
+  expect(await within(dialog).findByText(/now 4, not 3/)).toBeVisible();
+  expect(within(dialog).getByText("updated to v2")).toBeVisible();
+  expect(update.mock.calls).toEqual([
+    [A, 2, []],
+    [C, 3, []],
+  ]);
+  await waitFor(() =>
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["run-groups", expect.any(String)] }),
+  );
+});
+
+it("stops after the member in flight when the dialog closes", async () => {
+  vi.spyOn(forkApi, "fetchForkUpdatePlan").mockImplementation((taskId) =>
+    Promise.resolve(CLEAN(1, taskId === A ? 2 : 3)),
+  );
+  const first = held<{ id: string; version: number; state: string }>();
+  const update = vi.spyOn(forkApi, "updateFork").mockReturnValueOnce(first.promise);
+  /** Mounts the dialog until its Close is pressed, as the benchmark header does. */
+  function Opener() {
+    const [open, setOpen] = useState(true);
+    return open ? <UpdateAllDialog forks={BEHIND_FORKS} onClose={() => setOpen(false)} /> : null;
+  }
+  render(<Opener />, { wrapper: providers });
+
+  const dialog = screen.getByRole("dialog", { name: "Update all to latest version" });
+  const updateAll = within(dialog).getByRole("button", { name: "Update all" });
+  await waitFor(() => expect(updateAll).toBeEnabled());
+  fireEvent.click(updateAll);
+  await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  await act(async () => first.resolve({ id: UPDATED, version: 2, state: "accepted" }));
+
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(update).toHaveBeenCalledTimes(1);
 });

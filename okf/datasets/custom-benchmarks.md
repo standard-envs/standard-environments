@@ -981,8 +981,9 @@ launcher's task list and the Task QA task list show runs or tasks to pick, not a
 A draft card and the draft workbench show a draft, which is not a task read. The public benchmark
 page has no Update action for a visitor. `fork_origin.can_update` is true only for the fork's owner
 (`contributor_id`), on a version nobody has superseded, when the newest accepted version is also
-`runnable_to` the reader; the same query takes `max(version)` under both rules. Update all and the
-off/notify/auto setting are later slices of #1841.
+`runnable_to` the reader; the same query takes `max(version)` under both rules. That query is
+`task_reads.fork_origins`, which `attach_fork_origin` and Update all's list (third slice, below)
+both call. The off/notify/auto setting is a later slice of #1841.
 
 A fork's owner can update it to the origin's newer version (#1841, second slice,
 2026-11-15). `GET /forks/{id}/update` previews and
@@ -1014,12 +1015,35 @@ refusals: the target moved past `to_version` since the preview; a version of the
 the merged digest, since `tasks.digest` is unique (so the chip stays when the fork already made every
 change the origin made, or when the origin returns to bytes an earlier fork version holds); the fork
 is superseded; the fork is current or not a fork. `test_fork_update.py` covers each rule. The Update
-button (`components/fork-update.tsx`) sits beside the chip in the task page header and in every
-`TaskSetTable` row, outside the row link. It fetches the preview when its dialog opens, fetches it
+button (`components/fork-update.tsx`) sits beside the chip in the task page header; a custom
+benchmark's Tasks tab opens the same dialog from a behind row's menu (third slice, below), and
+`TaskSetTable` rows show only the chip. It fetches the preview when its dialog opens, fetches it
 again after a refused save (keeping only kept conflicts the new preview still offers, and refreshing
 the page's chip), and opens the new version's task page after the save. The dialog renders on
 `document.body`: inside the task page header, whose backdrop blur contains fixed children, its
 overlay took the header's size and covered "Keep my copy".
+
+A benchmark's owner can update every behind fork in it at once (#1841, third slice, 2026-11-15).
+`GET /custom-benchmarks/{id}/behind-forks` (`fork_updates.behind_forks`) lists, in member order,
+each member whose chip would say `can_update`, as `{task_id, org, name, from_version,
+to_version}`: `load_owned(edit=False)` (404 for a benchmark the caller cannot see), one member
+query kept to the caller's own unsuperseded forks, and `fork_origins`. It has no row limit and sends
+the same statements for one behind member or many (`test_fork_origin.py`). The header's menu
+(`RowMenu label="Benchmark actions"`) shows "Update all to latest version" only when the benchmark is
+the caller's, `editable` (live, and unpublished unless the caller is an admin), and the list is not
+empty: `repoint_members`'s conditions, so the members always move. The list is read on every tab,
+under those conditions only. `UpdateAllDialog` (`components/fork-update.tsx`, on `document.body`)
+keeps the list it opened with and previews each member in turn through `GET /forks/{id}/update`; a
+row shows its conflict count, with the paths on hover, or the preview's refusal. "Update all" then
+posts each previewed member in turn with `keep_fork` empty, so the origin's copy wins every
+conflict, and each row shows its new version and state or its refusal; one refusal does not stop
+the rest. Each request starts when the previous one answers, with no timer or concurrency setting,
+and closing the dialog stops after the save in flight. One refresh at the end rereads the task
+lists, the benchmark's queries (members and the behind list) and the run groups, whose Use latest
+version (`run_group_retries.newer_version_task_ids`) then offers the moved members' new versions on
+a run that failed them. A behind row's menu on the Tasks tab ("Update to latest version", rows whose
+`fork_origin.can_update` is true) opens the single-fork dialog with `onSaved`, which closes it and
+stays on the benchmark instead of opening the new version.
 
 - **Benchmark tasks**: the rows come from the shared `TaskSetTable` (see
   `okf/architectures/ui-lab-consoles.md`); every row has Fork, and "Fork selected (n)" sits with the

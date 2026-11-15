@@ -121,21 +121,17 @@ describe("TaskSetTable", () => {
     expect(screen.queryByRole("button", { name: /Update to/ })).toBeNull();
   });
 
-  it("offers Update beside the chip, outside the row link, only where the server allows it", () => {
+  it("keeps the chip but no Update button, which pages offer from a row's menu or the task page", () => {
     render(
       <TaskSetTable
-        rows={[
-          { task: { ...task(1), forkOrigin: { version: 1, latestVersion: 3, canUpdate: true } } },
-          { task: { ...task(2), forkOrigin: { version: 1, latestVersion: 3, canUpdate: false } } },
-        ]}
+        rows={[{ task: { ...task(1), forkOrigin: { version: 1, latestVersion: 3, canUpdate: true } } }]}
         columns={[]}
         actions={() => null}
       />,
     );
-    const [, ownRow, sharedRow] = screen.getAllByRole("row");
-    const update = within(ownRow).getByRole("button", { name: "Update to v3" });
-    expect(update.closest("a")).toBeNull();
-    expect(within(sharedRow).queryByRole("button", { name: /Update to/ })).toBeNull();
+    const [, ownRow] = screen.getAllByRole("row");
+    expect(within(ownRow).getByText(/behind origin/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Update to/ })).toBeNull();
   });
 
   it("reads a personal org as the person, keeps the raw org/name on hover, and leaves other orgs as written", () => {

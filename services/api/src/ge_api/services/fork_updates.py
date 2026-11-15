@@ -271,7 +271,7 @@ async def behind_forks(
     session: AsyncSession, principal: Principal, benchmark_id: UUID
 ) -> list[tuple[Task, int, int]]:
     """Each member the reader could update now, with its origin version and the newer
-    one, in member order: the chip's `can_update` rule, in two queries however many."""
+    one, in member order: the chip's `can_update` rule, with one origin query."""
     await load_owned(session, principal, benchmark_id, edit=False)
     rows = await session.execute(
         member_rows_query(benchmark_id, principal).where(

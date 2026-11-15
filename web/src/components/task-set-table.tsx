@@ -4,7 +4,6 @@ import { RowLink } from "@/components/ui/row-link";
 import { Fragment, type HTMLAttributes, type ReactNode } from "react";
 
 import { ForkOriginChip } from "@/components/fork-origin-chip";
-import { ForkUpdateButton } from "@/components/fork-update";
 import { StateChip } from "@/components/state-chip";
 import { TaskLabel } from "@/components/task-label";
 import { Button } from "@/components/ui/button";
@@ -221,7 +220,6 @@ export function TaskSetTable<Row extends { task: CorpusTask }>({
                         ) : null}
                       </div>
                     </RowLink>
-                    <ForkUpdateButton taskId={task.id} origin={task.forkOrigin} />
                   </div>
                 </td>
                 {columns.map((column) => (

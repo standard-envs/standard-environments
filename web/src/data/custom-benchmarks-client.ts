@@ -1,7 +1,7 @@
 import { benchmarkFetch } from "@/lib/benchmark-cache/client";
 import { z } from "zod";
 
-import type { ForkUpdatePlan } from "@/contracts";
+import type { BehindFork, ForkUpdatePlan } from "@/contracts";
 import { API_BASE_URL } from "@/lib/api-base";
 
 import { requestErrorDetail, taskReadWireSchema } from "./client";
@@ -569,19 +569,47 @@ export async function fetchForkUpdatePlan(
 }
 
 /** Saves the fork's next version from origin `toVersion`, keeping the named conflicts'
- *  fork copies; returns the new version's id and number. */
+ *  fork copies; returns the new version's id, number and review state. */
 export async function updateFork(
   forkTaskId: string,
   toVersion: number,
   keepFork: readonly string[],
-): Promise<{ readonly id: string; readonly version: number }> {
-  const wire = z.object({ task_id: z.string(), version: z.number().int() }).parse(
+): Promise<{ readonly id: string; readonly version: number; readonly state: string }> {
+  const wire = z.object({ task_id: z.string(), version: z.number().int(), state: z.string() }).parse(
     await fetchCustomBenchmarkJson(`/forks/${encodeURIComponent(forkTaskId)}/update`, {
       method: "POST",
       body: JSON.stringify({ to_version: toVersion, keep_fork: keepFork }),
     }),
   );
-  return { id: wire.task_id, version: wire.version };
+  return { id: wire.task_id, version: wire.version, state: wire.state };
+}
+
+const behindForkWireSchema = z.object({
+  task_id: z.string(),
+  org: z.string(),
+  name: z.string(),
+  from_version: z.number().int().positive(),
+  to_version: z.number().int().positive(),
+});
+
+/** The caller's members an update would bring to their origin's newest accepted version. */
+export async function fetchBehindForks(
+  benchmarkId: string,
+  signal?: AbortSignal,
+): Promise<readonly BehindFork[]> {
+  const wire = z.array(behindForkWireSchema).parse(
+    await fetchCustomBenchmarkJson(
+      `/custom-benchmarks/${encodeURIComponent(benchmarkId)}/behind-forks`,
+      { signal },
+    ),
+  );
+  return wire.map((row) => ({
+    taskId: row.task_id,
+    org: row.org,
+    name: row.name,
+    fromVersion: row.from_version,
+    toVersion: row.to_version,
+  }));
 }
 
 export interface ForkProgress {

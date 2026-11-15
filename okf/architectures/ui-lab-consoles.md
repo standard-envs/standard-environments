@@ -218,7 +218,7 @@ Environment (runtime profile, MCP servers, bundle download), Files, Runs, and Ga
 checks (the nop and oracle rungs, then the Harbor Analyze report). The header shows
 the title, version, domain and category beside the name, a fork's "behind origin vN → vM" chip
 when its origin has a newer accepted version the viewer may open, and the owner's "Update to vM"
-button beside it when `fork_origin.can_update` is true, with Harbor checks and its report
+button beside it when `fork_origin.can_update` is true (the one Update button outside a menu), with Harbor checks and its report
 card (see "Harbor checks" below); like the draft and bench pages' headers, it wraps onto more rows when
 narrow (the docs panel open) rather than scrolling sideways, so those buttons stay in view. Instruction lists the task's
 tags. Instruction and criteria are read-only on this page for every viewer: its preview
@@ -320,8 +320,9 @@ with the reason as its title, on both pages; the header select-all skips such ro
 unticked. A task read without the field (the API before `run_readiness`) shows
 nothing extra. A fork's row whose read carries `fork_origin` with a `latest_version` shows a
 "behind origin vN → vM" chip beside its state chip (`ForkOriginChip`, the same chip the task page
-header shows; `okf/datasets/custom-benchmarks.md`, Where it shows), and `ForkUpdateButton` after the
-row link, never inside it, when `can_update` is true. The dataset page remembers every blocked task on the pages it has visited: it
+header shows; `okf/datasets/custom-benchmarks.md`, Where it shows) and no Update button: a custom
+benchmark's Tasks tab offers "Update to latest version" in each behind row's menu, and /tasks and a
+curated benchmark's rows reach Update through the task page (#1841, third slice). The dataset page remembers every blocked task on the pages it has visited: it
 withholds "Select entire benchmark" from then on, ends an all-mode selection when
 a blocked task turns up, and keeps a blocked pick that is still ticked out of the
 launch and out of the subset-cap count. Rows never visited are not visible, so the

@@ -7,6 +7,7 @@ import {
   ForkChunkError,
   fetchCustomBenchmarkMembers,
   fetchCustomBenchmarks,
+  fetchBehindForks,
   fetchForkUpdatePlan,
   fetchTaxonomyRegistry,
   findExactBenchmark,
@@ -476,7 +477,7 @@ it("reads a fork's update plan and sends the update with the kept conflicts", as
   const fork = taskId(7);
   const fetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
     init?.method === "POST"
-      ? json(201, { ...taskWire(8), version: 3 })
+      ? json(201, { ...taskWire(8), version: 3, state: "draft" })
       : json(200, {
           from_version: 1,
           to_version: 2,
@@ -499,6 +500,7 @@ it("reads a fork's update plan and sends the update with the kept conflicts", as
   await expect(updateFork(fork, 2, ["instruction.md"])).resolves.toEqual({
     id: taskId(8),
     version: 3,
+    state: "draft",
   });
   expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
     apiUrl(`/forks/${fork}/update`),
@@ -518,4 +520,18 @@ it("raises the server's refusal of an update", async () => {
   await expect(updateFork(taskId(7), 2, [])).rejects.toThrow(
     "save or discard your draft first",
   );
+});
+
+it("lists a benchmark's members behind their origin", async () => {
+  const fetchMock = vi.fn<(url: string) => Promise<Response>>(async () =>
+    json(200, [
+      { task_id: taskId(7), org: "dev-contributor", name: "widget-fork", from_version: 1, to_version: 3 },
+    ]),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+
+  await expect(fetchBehindForks("bench-1")).resolves.toEqual([
+    { taskId: taskId(7), org: "dev-contributor", name: "widget-fork", fromVersion: 1, toVersion: 3 },
+  ]);
+  expect(String(fetchMock.mock.calls[0]?.[0])).toBe(apiUrl("/custom-benchmarks/bench-1/behind-forks"));
 });

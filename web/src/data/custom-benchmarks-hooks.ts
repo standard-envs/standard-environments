@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 
 import {
+  fetchBehindForks,
   fetchCommunityBenchmarks,
   fetchCustomBenchmark,
   fetchCustomBenchmarkMembers,
@@ -28,6 +29,8 @@ export const customBenchmarkKeys = {
     ["custom-benchmarks", devUserId, benchmarkId, ...(readEpoch > 0 ? ["sync-fallback", readEpoch] : [])] as const,
   members: (devUserId: string, benchmarkId: string) =>
     ["custom-benchmarks", devUserId, benchmarkId, "members"] as const,
+  behindForks: (devUserId: string, benchmarkId: string) =>
+    ["custom-benchmarks", devUserId, benchmarkId, "behind-forks"] as const,
   rounds: (devUserId: string, benchmarkId: string) =>
     ["custom-benchmarks", devUserId, benchmarkId, "rounds"] as const,
   leaderboard: (devUserId: string, benchmarkId: string) =>
@@ -59,6 +62,15 @@ export function useCustomBenchmark(devUserId: string, benchmarkId: string, readE
     queryKey: customBenchmarkKeys.detail(devUserId, benchmarkId, readEpoch),
     enabled: Number.isFinite(readEpoch),
     queryFn: ({ signal }) => fetchCustomBenchmark(benchmarkId, signal),
+  });
+}
+
+/** The caller's members behind their origin, for the header's Update all. */
+export function useBehindForks(devUserId: string, benchmarkId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: customBenchmarkKeys.behindForks(devUserId, benchmarkId),
+    enabled,
+    queryFn: ({ signal }) => fetchBehindForks(benchmarkId, signal),
   });
 }
 

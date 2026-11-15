@@ -1,0 +1,102 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import type { BehindFork } from "@/contracts";
+import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
+import type { CustomBenchmarkMember } from "@/data/custom-benchmarks-client";
+import { customBenchmark, TEST_TAXONOMY } from "@/data/custom-benchmarks.test-support";
+import * as repoSourcesApi from "@/data/repo-sources-client";
+import * as identityStore from "@/lib/identity-store";
+
+import { member, renderDetail, serve } from "./custom-benchmark-detail.test-support";
+
+const push = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push, replace: vi.fn() }), useSearchParams: () => new URLSearchParams(window.location.search), usePathname: () => window.location.pathname }));
+vi.mock("../../../runs/benchmark-runs", () => ({ BenchmarkRuns: () => <p>runs</p> }));
+
+const UPDATED = "f0000000-0000-4000-8000-0000000000f3";
+
+beforeEach(() => {
+  vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([]);
+  vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(TEST_TAXONOMY);
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+});
+
+afterEach(() => {
+  push.mockReset();
+  vi.restoreAllMocks();
+});
+
+/** Member `index` as a fork its reader may update from origin v1 to v2. */
+function behindMember(index: number): CustomBenchmarkMember {
+  const row = member(index);
+  return { ...row, task: { ...row.task, forkOrigin: { version: 1, latestVersion: 2, canUpdate: true } } };
+}
+
+/** The behind-forks row the API lists for member `index`. */
+function behindFork(index: number): BehindFork {
+  const { task } = member(index);
+  return { taskId: task.id, org: task.org, name: task.name, fromVersion: 1, toVersion: 2 };
+}
+
+it("offers Update all to the owner while a member is behind, from any tab", async () => {
+  serve([behindMember(1), member(2)]);
+  vi.spyOn(customBenchmarksApi, "fetchBehindForks").mockResolvedValue([behindFork(1)]);
+  vi.spyOn(customBenchmarksApi, "fetchForkUpdatePlan").mockResolvedValue({ fromVersion: 1, toVersion: 2, files: [] });
+  const user = userEvent.setup();
+  renderDetail("runs");
+
+  await user.click(await screen.findByRole("button", { name: "Benchmark actions" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Update all to latest version" }));
+
+  const dialog = screen.getByRole("dialog", { name: "Update all to latest version" });
+  expect(within(dialog).getByText("dev-contributor/task-1-fork")).toBeVisible();
+  expect(within(dialog).queryByText(/task-2-fork/)).toBeNull();
+});
+
+it("leaves Update all out while no member is behind", async () => {
+  serve([member(1)]);
+  const behind = vi.spyOn(customBenchmarksApi, "fetchBehindForks").mockResolvedValue([]);
+  const user = userEvent.setup();
+  renderDetail();
+
+  await waitFor(() => expect(behind).toHaveBeenCalled());
+  await user.click(await screen.findByRole("button", { name: "Benchmark actions" }));
+  expect(screen.queryByRole("menuitem", { name: "Update all to latest version" })).toBeNull();
+});
+
+it("asks nothing of a published benchmark only an admin may change", async () => {
+  serve([behindMember(1)]);
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockResolvedValue(
+    customBenchmark({ taskCount: 1, visibility: "public", locked: true }),
+  );
+  const behind = vi.spyOn(customBenchmarksApi, "fetchBehindForks").mockResolvedValue([behindFork(1)]);
+  renderDetail();
+
+  expect(await screen.findByRole("link", { name: /task-1-fork/ })).toBeVisible();
+  expect(behind).not.toHaveBeenCalled();
+});
+
+it("offers Update to latest version on behind rows only and stays on the benchmark after it", async () => {
+  serve([behindMember(1), member(2)]);
+  vi.spyOn(customBenchmarksApi, "fetchBehindForks").mockResolvedValue([behindFork(1)]);
+  vi.spyOn(customBenchmarksApi, "fetchForkUpdatePlan").mockResolvedValue({ fromVersion: 1, toVersion: 2, files: [] });
+  const update = vi
+    .spyOn(customBenchmarksApi, "updateFork")
+    .mockResolvedValue({ id: UPDATED, version: 2, state: "accepted" });
+  const user = userEvent.setup();
+  renderDetail();
+
+  await user.click(await screen.findByRole("button", { name: "Actions for task-2-fork" }));
+  expect(screen.queryByRole("menuitem", { name: "Update to latest version" })).toBeNull();
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("button", { name: "Actions for task-1-fork" }));
+  await user.click(screen.getByRole("menuitem", { name: "Update to latest version" }));
+  const dialog = screen.getByRole("dialog", { name: "Update fork" });
+  await user.click(await within(dialog).findByRole("button", { name: "Update to v2" }));
+
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Update fork" })).toBeNull());
+  expect(update).toHaveBeenCalledWith(member(1).task.id, 2, []);
+  expect(push).not.toHaveBeenCalled();
+});
