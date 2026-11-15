@@ -441,7 +441,7 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
         ...[task.benchmark, task.domain, task.capability, task.graded_trials].map(value => el(doc, "td", "", String(value ?? DASH))));
       if (!showing || task.graded_trials === 0) return [row];
       const held = runs.get(task.chunk)?.filter(run => run.ordinal === task.ordinal);
-      const cell = el(doc, "td", "runsCell", held ? runsTable(doc, task, taskLabel(task, shared), held, passStarts.get(task.ordinal) ?? 0, at => {
+      const cell = el(doc, "td", "runsCell", held ? runsTable(doc, task, taskLabel(task, shared), held, passStarts.get(task.ordinal) ?? 0, /** Keep the pass-rate columns from *at* and redraw. */ at => {
         passStarts.set(task.ordinal, at);
         renderTasks();
       }) : "Loading graded runs…");

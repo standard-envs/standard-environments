@@ -85,7 +85,7 @@ test("a sort heading has no border but tints on hover and keyboard focus, so it 
   assert.match(css, /\.tableWrap \.sortButton:focus-visible\{[^}]*outline:2px solid/, "the focus ring stays");
 });
 
-test("a task's org, shown only on a shared name, never breaks inside itself, and a long name wraps inside the cell", () => {
+test("a task's org, shown only on a shared name, never breaks inside itself, and a long name wraps inside the cell", /** Reads the built CSS, so it fails if the build drops either rule. */ () => {
   const css = readAssets(site.out, ".css");
   assert.match(css, /\.taskOrg\{[^}]*white-space:nowrap/);
   assert.match(css, /\.taskName\{[^}]*overflow-wrap:anywhere/, "an unbroken long name would widen the task table");

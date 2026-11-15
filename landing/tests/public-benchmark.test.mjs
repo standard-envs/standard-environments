@@ -1,5 +1,4 @@
 // The public Benchmarks page: the app's values, stored sort orders, paging, and nothing that opens further.
-// Review note: each test's title is its callback's description, so the callbacks carry no docstring to say it twice.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -219,7 +218,7 @@ test("a task's title line shows only when it says something the name does not", 
   assert.equal(second.querySelector(".taskTitle").textContent, "Stride piano in G major");
 });
 
-test("a task reads by its name and version alone, with no org before it", () => {
+test("a task reads by its name and version alone, with no org before it", /** Fails if every task gets its org back, as main drew it. */ () => {
   const stored = parts();
   const [task] = part(stored, "tasks:0").content.tasks;
   task.org = "dev-admin";
@@ -234,7 +233,7 @@ test("a task reads by its name and version alone, with no org before it", () => 
   assert.equal(`${cell.querySelector(".taskName").textContent} ${cell.querySelector(".taskVersion").textContent}`, "finqa-530-fork v1");
 });
 
-test("a name two orgs share shows each task's org, breaking after the slash, and only those tasks", () => {
+test("a name two orgs share shows each task's org, breaking after the slash, and only those tasks", /** Fails if the org is hidden on a clash too, or if the runs table loses it. */ () => {
   const stored = parts();
   const { tasks } = part(stored, "tasks:0").content;
   const [mine, theirs] = tasks;
@@ -254,7 +253,7 @@ test("a name two orgs share shows each task's org, breaking after the slash, and
   assert.ok(table(root, `Graded runs of dev-admin/finqa-530`), "the runs table is named as its task reads");
 });
 
-test("a name two orgs share shows each task's org when the two tasks sit on different pages and parts", () => {
+test("a name two orgs share shows each task's org when the two tasks sit on different pages and parts", /** Fails if shared names are found per page or per part, not over every stored part. */ () => {
   const stored = parts();
   const first = part(stored, "tasks:0");
   const [mine] = first.content.tasks;
@@ -271,7 +270,7 @@ test("a name two orgs share shows each task's org when the two tasks sit on diff
   assert.equal(orgOf("finqa-530"), "acme/", "page 2's task, from another part, shows its org too");
 });
 
-test("versions of one org's task share its name and stay bare, since no other org uses it", () => {
+test("versions of one org's task share its name and stay bare, since no other org uses it", /** Fails if a name's owners are counted by task or by version, not by org. */ () => {
   const stored = parts();
   const [first, second] = part(stored, "tasks:0").content.tasks;
   Object.assign(first, { org: "dev-admin", name: "finqa-530", version: 1 });
