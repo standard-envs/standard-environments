@@ -163,3 +163,19 @@ def test_a_long_key_with_a_repeated_prefix_is_located_in_linear_time() -> None:
 
     assert locate(4096) == 2048
     assert grows_linearly(locate, 32 * 1024)
+
+
+def test_a_repeated_embedded_json_credential_is_masked_in_linear_time() -> None:
+    """A document that repeats a saved JSON credential as a member is masked in one
+    pass, every copy as a JSON string."""
+    secret = json.dumps(
+        {"refresh_token": "rt-opaque-0123456789abcdef", "account": "acct-1"}
+    )
+
+    def mask(count: int) -> str:
+        """A list of *count* objects holding the credential, masked."""
+        document = json.dumps([{"auth": json.loads(secret)}] * count)
+        return scrubber._mask_json_text(document, secret, "[masked]")
+
+    assert json.loads(mask(3)) == [{"auth": "[masked]"}] * 3
+    assert grows_linearly(mask, 2000)

@@ -597,7 +597,10 @@ def _mask_json_text(text: str, secret: str, marker: str) -> str:
         while at and text[at - 1].isspace():
             at -= 1
         previous = text[at - 1 : at]
-        member = previous == ":" and text[: at - 1].rstrip().endswith('"')
+        name_end = at - 2
+        while name_end >= 0 and text[name_end].isspace():
+            name_end -= 1
+        member = previous == ":" and name_end >= 0 and text[name_end] == '"'
         after = start + len(secret)
         while after < len(text) and text[after].isspace():
             after += 1
