@@ -7,16 +7,22 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from uuid import UUID
+from typing import Any
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, async_sessionmaker
+from test_benchmark_facets import _without_apps
 from test_dataset_reads_api import _digest, _member, _publication
 
 import ge_api.services.site_counts as site_counts_service
+from ge_api.db.tables import BenchmarkFacetPair as Pair
+from ge_api.db.tables import BenchmarkFacetStale as Stale
 from ge_api.db.tables import CanonicalDatasetTask, SiteCounts, Task
+from ge_api.services import dataset_facets
+from ge_api.services.dataset_facets import rebuild_benchmark_facets
 from ge_api.services.dataset_filters import (
     PublicationFilters,
     current_publication_ids,
@@ -26,6 +32,7 @@ from ge_api.services.dataset_reads import list_publications
 from ge_api.settings import ApiSettings
 from ge_api.testing import as_user
 from ge_core.models.task import TaskVisibility
+from ge_core.task_taxonomy import TAXONOMY_REGISTRY
 
 pytestmark = pytest.mark.usefixtures("users")
 
@@ -293,6 +300,21 @@ async def test_a_burst_of_notifications_runs_one_more_recount(monkeypatch) -> No
     assert passes == [False, False]
 
 
+async def test_a_listener_reconnect_runs_a_pass(monkeypatch) -> None:
+    """A notice sent while LISTEN reconnects is lost, so the reconnect runs a pass."""
+    passes: list[bool] = []
+
+    async def recorded_pass(start: bool) -> None:
+        """Stands in for a recount and facet rebuild."""
+        passes.append(start)
+
+    publisher = site_counts_service.SiteCountsPublisher(None, None)  # type: ignore[arg-type]
+    monkeypatch.setattr(publisher, "_pass", recorded_pass)
+    publisher.resync()
+    await _settle(publisher)
+    assert passes == [False]
+
+
 async def test_a_library_failure_keeps_the_last_count(
     session: AsyncSession, monkeypatch
 ) -> None:
@@ -313,6 +335,118 @@ async def test_a_library_failure_keeps_the_last_count(
     await _settle(publisher)
     assert await session.scalar(sa.select(SiteCounts.harnesses)) == 2
     assert [counts.harnesses for counts in kv.pushed] == [2]
+
+
+async def _stored_pairs(
+    session: AsyncSession, dataset_id: UUID
+) -> set[tuple[Any, ...]]:
+    """The facet pairs stored for *dataset_id*."""
+    rows = await session.execute(
+        sa.select(*dataset_facets._STORED).where(Pair.dataset_id == dataset_id)
+    )
+    return {tuple(row) for row in rows}
+
+
+async def _live_pairs(session: AsyncSession, dataset_id: UUID) -> set[tuple[Any, ...]]:
+    """The pairs *dataset_id*'s `benchmark` members carry now."""
+    members = dataset_facets._members(
+        Task.visibility == TaskVisibility.BENCHMARK,
+        CanonicalDatasetTask.dataset_id == dataset_id,
+    )
+    rows = await session.execute(dataset_facets.facet_pairs(members))
+    return {tuple(row) for row in rows}
+
+
+async def _marks(session: AsyncSession | AsyncConnection, dataset_id: UUID) -> int:
+    """How many marks name *dataset_id*."""
+    count = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(Stale)
+        .where(Stale.dataset_id == dataset_id)
+    )
+    return count or 0
+
+
+async def test_api_start_builds_the_facet_pairs_and_stamps_the_taxonomy(
+    session: AsyncSession, monkeypatch
+) -> None:
+    """With no stamp yet, an API start stores every publication's pairs and stamps the
+    registry's taxonomy version."""
+    monkeypatch.setattr(site_counts_service, "harness_library_count", lambda: 3)
+    alpha = await _publication(session, name="sc-built", seed="scbu", task_count=1)
+    await _member(session, alpha, ordinal=0, seed="scbu")
+    await _without_apps(session, alpha)
+    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+    stamp = sa.select(SiteCounts.facets_taxonomy_version)
+    assert await session.scalar(stamp) is None
+    publisher = site_counts_service.SiteCountsPublisher(_lending(session), _Kv())
+    publisher.start()
+    await _settle(publisher)
+    assert await session.scalar(stamp) == TAXONOMY_REGISTRY.version
+    stored = await _stored_pairs(session, alpha)
+    assert stored and stored == await _live_pairs(session, alpha)
+
+
+async def test_a_notified_pass_rebuilds_a_marked_publications_pairs(
+    session: AsyncSession,
+) -> None:
+    """After a task edit marks its publication, one notified pass drains the mark and
+    stores the pairs the members now carry."""
+    alpha = await _publication(session, name="sc-relabel", seed="scrl", task_count=1)
+    task = await _member(session, alpha, ordinal=0, seed="scrl")
+    await _without_apps(session, alpha)
+    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+    await rebuild_benchmark_facets(session)
+    before = await _stored_pairs(session, alpha)
+    task.domain = "finance_accounting"
+    await session.flush()
+    assert await _marks(session, alpha) == 1
+    publisher = site_counts_service.SiteCountsPublisher(_lending(session), _Kv())
+    publisher.receive(None, 0, site_counts_service.SITE_COUNTS_CHANNEL, "")
+    await _settle(publisher)
+    assert await _marks(session, alpha) == 0
+    after = await _stored_pairs(session, alpha)
+    assert after == await _live_pairs(session, alpha)
+    assert after != before
+
+
+async def test_a_failed_facet_rebuild_keeps_its_marks_and_the_push(
+    isolated_engine, monkeypatch, caplog
+) -> None:
+    """A rebuild that raises rolls back the marks it drained; the counts pushed before
+    it stay pushed."""
+    dataset_id = uuid4()
+    async with isolated_engine.begin() as connection:
+        await connection.execute(
+            sa.update(SiteCounts).values(
+                facets_taxonomy_version=TAXONOMY_REGISTRY.version
+            )
+        )
+        await connection.execute(
+            sa.select(sa.func.mark_benchmark_facets_stale([dataset_id]))
+        )
+    rebuild = site_counts_service.rebuild_benchmark_facets
+    drained: list[int] = []
+
+    async def failing(session: AsyncSession) -> None:
+        """Drain the marks, then fail before the pass commits."""
+        await rebuild(session)
+        drained.append(await _marks(session, dataset_id))
+        raise RuntimeError("rebuild failed")
+
+    monkeypatch.setattr(site_counts_service, "rebuild_benchmark_facets", failing)
+    monkeypatch.setattr(site_counts_service, "harness_library_count", lambda: 3)
+    kv = _Kv()
+    publisher = site_counts_service.SiteCountsPublisher(
+        async_sessionmaker(isolated_engine), kv
+    )
+    publisher.start()
+    await _settle(publisher)
+    assert drained == [0]
+    assert [counts.harnesses for counts in kv.pushed] == [3]
+    assert "could not rebuild the benchmark facets" in caplog.text
+    async with isolated_engine.connect() as connection:
+        assert await _marks(connection, dataset_id) == 1
 
 
 async def test_a_failed_push_keeps_the_row(session: AsyncSession, caplog) -> None:

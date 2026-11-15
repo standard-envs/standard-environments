@@ -330,6 +330,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 command_wakes.resync,
                 worker_wakes.resync,
                 catalog_search.resync,
+                site_counts.resync,
             ),
             on_disconnect=(command_wakes.resync, worker_wakes.disconnect),
         )
@@ -337,8 +338,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await listener.start()
         if listener.connected:
             worker_wakes.resync()
-        # Review (PR 1415): a notice sent while LISTEN reconnects is lost. Accepted:
-        # the count may lag until the next catalog change or API start (every deploy).
+        # A notice sent while LISTEN reconnects is lost (PR 1415); reconnects resync.
         site_counts.start()
         await catalog_search.start()
 

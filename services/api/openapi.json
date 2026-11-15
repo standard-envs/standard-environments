@@ -42657,7 +42657,7 @@
     },
     "/datasets/facets": {
       "get": {
-        "description": "Count facets from shared visible members and their pinned legacy labels.",
+        "description": "Count the current benchmarks the viewer may read per domain and capability, under\nthe same filters as the list.",
         "operationId": "datasetFacets",
         "parameters": [
           {

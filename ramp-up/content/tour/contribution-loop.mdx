@@ -14,7 +14,8 @@ Nothing in this repo is verified by CI: GitHub Actions runs no tests (CLAUDE.md 
 flowchart TD
   push["git push<br/>(core.hooksPath = .githooks, set by make install-hooks)"] --> hook[".githooks/pre-push"]
   hook --> envchk{"GE_PRE_PUSH_FULL<br/>0 or 1?"}
-  envchk --> recv{"new remote branch?<br/>(remote_sha = 000...)"}
+  envchk --> task["mise run pre-push<br/>(finds uv's Python for the hook)"]
+  task --> recv{"new remote branch?<br/>(remote_sha = 000...)"}
   recv -- yes --> rr["scripts/review_receipt.py .review SHA MERGE_BASE<br/>needs a .review/*.json receipt<br/>(Markdown-only branch is exempt)"]
   rr -- "no receipt: exit 1" --> stop1(["push refused"])
   recv -- no --> col
@@ -33,7 +34,7 @@ flowchart TD
   class prod,surf ours
 ```
 
-*The pre-push hook (`.githooks/pre-push`, installed by `make install-hooks`, which sets `core.hooksPath`). Receipt check → collect paths → skip if nothing → serialize → run gate.*
+*The pre-push hook (`.githooks/pre-push`, installed by `make install-hooks`, which sets `core.hooksPath`). Hand-off to the `pre-push` mise task → receipt check → collect paths → skip if nothing → serialize → run gate.*
 
 <Steps>
 
