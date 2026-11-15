@@ -260,15 +260,30 @@ export function LiveEventsProvider({ children }: { children: ReactNode }) {
   return <LiveEventsContext.Provider value={live}>{children}</LiveEventsContext.Provider>;
 }
 
+/** One query a page keeps live: the subjects it waits on and the key re-read when one changes. */
+export type LiveRead = { readonly subjects: readonly (string | false | null | undefined)[]; readonly queryKey: QueryKey };
+
 /** Re-read `queryKey` when any of these subjects changes; empty or falsy entries subscribe to nothing. */
-export function useLiveSubjects(subjects: readonly (string | false | null | undefined)[], queryKey: QueryKey): void {
+export function useLiveSubjects(subjects: LiveRead["subjects"], queryKey: QueryKey): void {
+  useLiveReads([{ subjects, queryKey }]);
+}
+
+/** Re-read each query on its own subjects only, as `useLiveSubjects` does for one: a list of
+ *  queries (`useQueries`) keeps one subscription per query, so one's change re-reads no other. */
+export function useLiveReads(reads: readonly LiveRead[]): void {
   const live = useContext(LiveEventsContext);
-  const named = [...new Set(subjects.filter((s): s is string => typeof s === "string" && s.length > 0))].sort();
-  const signature = JSON.stringify([named, queryKey]);
+  const named = reads
+    .map(({ subjects, queryKey }) => ({
+      subjects: [...new Set(subjects.filter((s): s is string => typeof s === "string" && s.length > 0))].sort(),
+      queryKey,
+    }))
+    .filter(({ subjects }) => subjects.length > 0);
+  const signature = JSON.stringify(named);
   useEffect(() => {
     if (!live || named.length === 0) return;
-    return live.add(named, queryKey);
-    // The signature carries both arrays; their identities change every render.
+    const stops = named.map(({ subjects, queryKey }) => live.add(subjects, queryKey));
+    return () => { for (const stop of stops) stop(); };
+    // The signature carries every subject and key; their identities change every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [live, signature]);
 }
@@ -391,6 +406,9 @@ export const liveSubject = {
   jobStage: (id: string | null | undefined) => (id ? `job_stage:${id}` : null),
   trial: (id: string | null | undefined) => (id ? `trial:${id}` : null),
   runGroup: (id: string | null | undefined) => (id ? `run_group:${id}` : null),
+  /** A write that can change the group's retry state: a slot's status, failure or cancel, a
+   *  retry decided or landing, a trial or grade, the group's cancel or reopen; never a stage or cost tick. */
+  runGroupRetry: (id: string | null | undefined) => (id ? `run_group_retry:${id}` : null),
   analysis: (id: string | null | undefined) => (id ? `analysis:${id}` : null),
   /** A task version's or draft's Harbor checks card: a run queued, or its lines recorded. */
   harborChecks: (id: string | null | undefined) => (id ? `harbor_checks:${id}` : null),

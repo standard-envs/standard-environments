@@ -49,6 +49,14 @@ class Answer:
     headers: Mapping[str, str] = field(default_factory=dict)
 
 
+def google_refusal(status: int, name: str, message: str, reason: str = "") -> Answer:
+    """A refusal in the envelope Google's APIs use; `reason` adds the `errors` list Gmail's recorded ones carry."""
+    error: dict[str, Any] = {"code": status, "message": message, "status": name}
+    if reason:
+        error["errors"] = [{"message": message, "domain": "global", "reason": reason}]
+    return Answer(status, {"error": error})
+
+
 class Log:
     """The world's request log: one JSON line per call, numbered as they arrive, never rewritten."""
 

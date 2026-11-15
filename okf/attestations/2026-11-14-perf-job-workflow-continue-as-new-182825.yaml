@@ -33,3 +33,17 @@
   status: pass
   method: "Re-read the 2026-11-14 TMPRL1101 paragraph against test_job_workflow_continue_as_new.py after the wake test began measuring every run in the chain; other sections not re-read."
   details: "The paragraph says 40 wakes leave no run in the chain longer than one wake does."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/perf-job-workflow-continue-as-new"
+  at: "2026-11-15T03:01:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the whole Workflow sandbox section after merging origin/main: #1909's runner-list paragraph against temporal_client.py on main, and the 2026-11-07..14 replay paragraph against job_workflow.py and test_job_workflow_continue_as_new.py; other sections not re-read."
+  details: "Merge keeps #1909's section text and this PR's replay paragraph after it, now opening 'came from replays rather than imports'."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/perf-job-workflow-continue-as-new"
+  at: "2026-11-15T03:01:45Z"
+  kind: reread
+  status: pass
+  method: "Read the auto-merged WORKFLOW_RUNNER sentence from #1909 (lines 590-593) beside this PR's timerless-wait passage; both describe current code; other passages not re-read."
+  details: "No text change from this PR in the merge; #1909's runner list and this PR's continue-as-new passage coexist."
