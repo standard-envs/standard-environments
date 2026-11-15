@@ -128,3 +128,17 @@
   status: pass
   method: "Re-read the stored-tables sentences of the read-routes passage against lines_document() and stored_month_lines() in services/compute_usage.py, store_month() in services/compute_usage_stored.py and read_months/read_month in routers/compute_usage.py; other sections were not re-read."
   details: "compute_usage_month_lines keeps a month's newest usage day only in its latest_usage_date column; the JSON document no longer repeats it or the month, and both routes read the column."
+- note: "okf/architectures/live-events.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T14:19:16Z"
+  kind: reread
+  status: pass
+  method: "After rebasing onto origin/main (#1903's analyze-rebuild-ask row), re-read the housekeeping registry sentence of live-events and the registry row list of temporal-orchestration against housekeeping() in ge_worker/schedules.py, counting its unconditional and settings-gated rows; other sections were not re-read."
+  details: "The registry holds 15 unconditional rows (main's 14 plus compute-usage-asks) and six gated ones, plugin-trigger-renew added to the gated list; temporal-orchestration lists both analyze-rebuild-ask and compute-usage-asks."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T14:19:16Z"
+  kind: reread
+  status: pass
+  method: "After rebasing onto origin/main (#1903's analyze-rebuild-ask row), re-read the housekeeping registry sentence of live-events and the registry row list of temporal-orchestration against housekeeping() in ge_worker/schedules.py, counting its unconditional and settings-gated rows; other sections were not re-read."
+  details: "The registry holds 15 unconditional rows (main's 14 plus compute-usage-asks) and six gated ones, plugin-trigger-renew added to the gated list; temporal-orchestration lists both analyze-rebuild-ask and compute-usage-asks."

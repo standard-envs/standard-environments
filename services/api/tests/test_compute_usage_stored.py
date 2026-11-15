@@ -729,6 +729,48 @@ async def test_a_drain_through_worker_sessions_stores_and_clears(session) -> Non
     assert await session.get(ComputeUsageMonthLines, NOV) is not None
 
 
+async def test_a_failing_pass_keeps_its_asks_and_stores_every_other_month(
+    session, monkeypatch
+) -> None:
+    """A failed numbers pass and one failed month leave their asks queued for the
+    retry, while every other month is still stored."""
+    attempt = await _attempt(session)
+    await _estimate(session, attempt, 13)
+    session.add(
+        _line(N2_CORE, 1_000, usage_date=date(2026, 10, 30), booked_month="2026-10")
+    )
+    await session.flush()
+    real_store_month = stored.store_month
+
+    async def failing_numbers(_session) -> bool:  # noqa: ANN001
+        """The numbers pass fails."""
+        raise RuntimeError("numbers pass failed")
+
+    async def failing_october(month_session, month: str) -> bool:  # noqa: ANN001
+        """October's pass fails; every other month is stored as usual."""
+        if month == "2026-10":
+            raise RuntimeError("October pass failed")
+        return await real_store_month(month_session, month)
+
+    monkeypatch.setattr(stored, "store_numbers", failing_numbers)
+    monkeypatch.setattr(stored, "store_month", failing_october)
+
+    assert await stored.drain_asks(worker_sessions(session)) is True
+
+    assert await session.get(ComputeUsageMonthLines, NOV) is not None
+    assert await session.get(ComputeUsageMonthLines, "2026-10") is None
+    assert await session.scalar(
+        sa.select(sa.func.count()).where(ComputeUsageMonthAsk.month == "2026-10")
+    )
+    assert not await session.scalar(
+        sa.select(sa.func.count()).where(ComputeUsageMonthAsk.month == NOV)
+    )
+    assert set(await session.scalars(sa.select(ComputeUsageNumberAsk.attempt_id))) == {
+        attempt.attempt_id
+    }
+    assert await session.get(ComputeUsageAttemptNumbers, attempt.attempt_id) is None
+
+
 @pytest.fixture
 def wakes(monkeypatch) -> WorkerWakes:
     """A listener that is up, with worker start's own ask stubbed out."""
