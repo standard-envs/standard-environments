@@ -8,12 +8,13 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
 from typing import Any, Literal
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from ge_api.db.base import text_array
+from ge_api.db.base import text_array, uuid_array
 from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
@@ -437,16 +438,17 @@ async def task_graded_counts(
     return {(org, name): (run, trial) for org, name, run, trial in rows.all()}
 
 
-def withheld_runs(principal: Principal | None, keys: Sequence[str]) -> sa.Select:
-    """Asked runs withheld from a reader of *keys* until their pass: a keyed run the
-    live rule now refuses, or one whose row shows a trial reward not everyone reads."""
-    refused = sa.and_(
-        sa.exists().where(
-            RunListKey.job_id == RunListRow.job_id,
-            RunListKey.key == sa.any_(text_array(keys)),
-        ),
-        job_visible_to(principal).is_not(True),
+def withheld_runs(
+    principal: Principal | None, keys: Sequence[str], live: Sequence[UUID]
+) -> sa.Select:
+    """Asked runs a reader of *keys* and *live* shares reaches but is withheld until the
+    pass: a keyed run the live rule refuses, or a row showing a reward not all read."""
+    keyed = sa.exists().where(
+        RunListKey.job_id == RunListRow.job_id,
+        RunListKey.key == sa.any_(text_array(keys)),
     )
+    reached = sa.or_(keyed, RunListRow.job_id == sa.any_(uuid_array(live)))
+    refused = sa.and_(keyed, job_visible_to(principal).is_not(True))
     shown = sa.select(
         sa.cast(sa.func.jsonb_object_keys(RunListRow.row["trial_rewards"]), sa.Uuid)
     ).correlate(RunListRow)
@@ -460,6 +462,7 @@ def withheld_runs(principal: Principal | None, keys: Sequence[str]) -> sa.Select
         .join(JobSubmission, JobSubmission.job_id == RunListRow.job_id)
         .where(
             sa.exists().where(RunListAsk.job_id == RunListRow.job_id),
+            reached,
             sa.or_(refused, hidden_reward),
         )
         .correlate(None)

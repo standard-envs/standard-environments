@@ -124,7 +124,7 @@ def _conditions(viewer: Viewer, filters: RunFilters) -> list[sa.ColumnElement[bo
     """`list_runs`' visibility and filters over the stored columns and keys, less the
     asked runs no stored row serves this viewer yet (`withheld_runs`)."""
     # NOT IN over the primary key: `withheld_runs` is uncorrelated, over its own rows.
-    withheld = withheld_runs(viewer.principal, viewer.keys)
+    withheld = withheld_runs(viewer.principal, viewer.keys, viewer.live)
     where = [_readable(viewer), RunListRow.job_id.not_in(withheld)]
     if filters.graded_only:
         where.append(RunListRow.graded.is_(True))

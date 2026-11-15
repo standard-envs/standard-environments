@@ -1,6 +1,7 @@
 """Stored rows a key-path reader is not served while their run's ask waits: the live
 rule now refuses the run, or the row still holds a reward no longer everyone's."""
 
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -69,10 +70,10 @@ async def _rewards(session, job_id: UUID) -> dict:
     return row["trial_rewards"]
 
 
-async def _withheld(session, principal) -> set[UUID]:
-    """The runs `withheld_runs` names for *principal* and the keys it holds."""
+async def _withheld(session, principal, live: Sequence[UUID] = ()) -> set[UUID]:
+    """The runs `withheld_runs` names for *principal*, the keys it holds and *live*."""
     keys = await viewer_run_keys(session, principal)
-    return set(await session.scalars(withheld_runs(principal, keys)))
+    return set(await session.scalars(withheld_runs(principal, keys, live)))
 
 
 async def _live(session, principal, job_id: UUID) -> bool:
@@ -225,3 +226,31 @@ async def test_with_no_asks_nothing_is_withheld(session, users) -> None:
     assert await _asked(session) == set()
     for name, principal in VIEWERS.items():
         assert await _withheld(session, principal) == set(), name
+
+
+async def test_a_run_whose_row_no_key_of_the_reader_opens_is_not_named_to_it(
+    session, users
+) -> None:
+    """A legacy run with no task holds no audience key, yet its row shows a public
+    trial's reward; while an ask waits only its keyed readers are told it is held."""
+    job, trial, _task = await _public_run(session)
+    job.task_id = None
+    await session.flush()
+    await _answer_asks(session)
+    held = set(
+        await session.scalars(
+            sa.select(RunListKey.key).where(RunListKey.job_id == job.job_id)
+        )
+    )
+    assert not held & set(await viewer_run_keys(session, NON_OWNER))
+    assert str(trial.trial_id) in await _rewards(session, job.job_id)
+
+    trial.owner_only = True
+    await session.flush()
+
+    assert job.job_id in await _asked(session)
+    assert not await _live(session, NON_OWNER, job.job_id)
+    assert job.job_id not in await _withheld(session, NON_OWNER)
+    assert job.job_id in await _withheld(session, SUBMITTER)
+    # A reader the run reaches only as a live share is still withheld its row.
+    assert job.job_id in await _withheld(session, NON_OWNER, [job.job_id])
