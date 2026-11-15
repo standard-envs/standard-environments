@@ -129,6 +129,7 @@ from ge_core.harbor.compose_networks import resolved_bounded_compose
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR, EvidenceCleanupResult
 from ge_core.harbor.guarded_environment import CONTAINER_CPUS_ENV, CONTAINER_MEMORY_ENV
 from ge_core.harbor.image_sources import EXECUTED_COMPOSE_FILE
+from ge_core.metering.shapes import machine_shape
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import (
     JobSpec,
@@ -2922,6 +2923,16 @@ class GcpBatchRunner:
                     f"the task needs {need_cpus} vCPUs, {need_mib} MiB; "
                     f"no {base.split('-')[0]} machine type holds that{named}"
                 )
+            # A named type no family row sizes runs only when it holds the need itself.
+            if floor and sized is None:
+                shape = machine_shape(floor)
+                if shape is None or (
+                    shape.vcpus < need_cpus or shape.memory_mib < need_mib
+                ):
+                    raise GcpBatchRefused(
+                        f"the task needs {need_cpus} vCPUs, {need_mib} MiB; the named "
+                        f"{floor} {'is smaller' if shape else 'has no known size'}"
+                    )
             if floor and sized and (sized := _at_least(sized, floor)) is None:
                 raise GcpBatchRefused(
                     f"the task needs {need_cpus} vCPUs, {need_mib} MiB beside the "

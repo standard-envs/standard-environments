@@ -159,8 +159,11 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    launch names a CPU `machine_type`, each CPU phase is sized in that type's family as from a run
    group's type, and never with fewer vCPUs or less memory than the named type (`_at_least` takes
    the cheapest type holding both when sizing gives more of one and less of the other). The job is
-   refused (`GcpBatchRefused`, naming the type) when no type in that family holds the need, and a
-   measured grader peak never shrinks a phase of such a job. A GPU shape the
+   refused (`GcpBatchRefused`, naming the type) when no type in that family holds the need. A named
+   type that no family row sizes (a `highcpu` type, or a family such as `c2` with no `_FAMILIES` row)
+   runs as named only when `metering.shapes.machine_shape` shows it holds the need, else it is refused
+   too, as is one whose memory is unknown (`e2-micro`). A measured grader peak never shrinks a phase
+   of such a job. A GPU shape the
    launch names leaves its CPU phases sized from the configured family, a measured grader peak
    included, as in a GPU job naming none. Before, any named type won even below what the task declares, and a named GPU shape left
    its CPU grader unsized (no job named a type in the 60 days to 2026-11-14). A derived type's

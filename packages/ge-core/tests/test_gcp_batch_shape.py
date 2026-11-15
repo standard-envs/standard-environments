@@ -335,6 +335,29 @@ async def test_a_named_machine_type_whose_family_cannot_hold_the_task_is_refused
         await _launched(tmp_path, monkeypatch, huge, machine_type="e2-standard-4")
 
 
+@pytest.mark.parametrize("named", ["e2-highcpu-4", "e2-micro"])
+async def test_a_named_type_without_sizing_data_below_the_task_is_refused(
+    tmp_path, monkeypatch, named
+):
+    """PR 1890 review: a named type no family row sizes (highcpu, or of unknown size)
+    kept its size for an 8-CPU task; it is refused unless it holds the need."""
+    from ge_core.adapters.gcp_batch_runner import GcpBatchRefused
+
+    with pytest.raises(GcpBatchRefused, match=f"8 vCPUs.*{named}"):
+        await _launched(tmp_path, monkeypatch, REMOTION, machine_type=named)
+
+
+async def test_a_named_type_without_sizing_data_that_holds_the_task_is_kept(
+    tmp_path, monkeypatch
+):
+    """c2 has no sizing row, but c2-standard-16 holds 8 vCPUs and 16 GiB, so it runs."""
+    h, _ = await _launched(
+        tmp_path, monkeypatch, REMOTION, machine_type="c2-standard-16"
+    )
+    [request] = h.batch.requests
+    assert request.machine_type == "c2-standard-16"
+
+
 async def test_a_named_machine_type_is_never_sized_below(tmp_path, monkeypatch):
     """One 4-CPU trial would size down to e2-standard-4; the named e2-standard-16 is
     the floor."""
