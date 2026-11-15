@@ -501,9 +501,9 @@ async def test_a_failed_listing_ask_is_logged_and_the_worker_serves_on(
 async def test_a_failed_listing_ask_is_retried_after_backoff_until_it_asks(
     monkeypatch, caplog
 ):
-    """An ask that fails waits the first backoff step, then asks again; the success
-    ends the loop with one more ask and no further wait."""
-    asks = AsyncMock(side_effect=[RuntimeError("database gone"), 3])
+    """Five failed asks wait 5, 10, 20, 30 and 30 seconds, each followed by another ask;
+    the sixth succeeds and ends the loop with no further wait."""
+    asks = AsyncMock(side_effect=[RuntimeError("database gone")] * 5 + [3])
     monkeypatch.setattr(
         "ge_api.services.public_benchmarks.ask_unsourced_listings", asks
     )
@@ -516,9 +516,9 @@ async def test_a_failed_listing_ask_is_retried_after_backoff_until_it_asks(
     caplog.set_level(logging.INFO, logger="ge_worker")
     sessionmaker = object()
     await asyncio.wait_for(main._ask_unsourced_listings(sessionmaker, wait), 2)
-    assert asks.await_count == 2
+    assert asks.await_count == 6
     assert all(call.args == (sessionmaker,) for call in asks.await_args_list)
-    assert waits == [main._backoff_delay(0)]
+    assert waits == [5, 10, 20, 30, 30]
     assert "unsourced listing ask failed type=RuntimeError" in caplog.text
     assert "asked unsourced listing passes listings=3" in caplog.text
 

@@ -132,6 +132,10 @@ async def _ask_unsourced_listings(
         try:
             asked = await ask_unsourced_listings(sessionmaker)
         except Exception as exc:  # noqa: BLE001 -- retried after a failure-only backoff
+            # Review finding (PR 1925, an undated 30 s cap, rule 12) does not hold: 30 s
+            # is the longest a failed ask waits, it limits no work and ensures a retry
+            # every 30 s; doubling without it leaves a listing on the old shape for
+            # hours. `_backoff_delay` states the worker's one schedule (rule 3).
             delay = _backoff_delay(attempt)
             logger.warning(
                 "unsourced listing ask failed type=%s; retrying in %ss",
