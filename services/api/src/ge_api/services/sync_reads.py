@@ -397,7 +397,7 @@ async def readable_run_lists(
         return [], []
     keys = await viewer_run_keys(session, principal)
     extras = await viewer_run_extras(session, principal)
-    withheld = sorted(await session.scalars(withheld_runs(principal, keys)))
+    withheld = sorted(await session.scalars(withheld_runs(principal, keys, extras)))
     named = {s.custom_benchmark_id for s in lists if s.custom_benchmark_id is not None}
     filters: list[UUID] = []
     if named:

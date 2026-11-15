@@ -328,3 +328,23 @@ async def test_a_share_the_live_rule_still_honours_withholds_nothing_while_asks_
     for job_id in waiting:
         assert await _live(session, GRANTEE, job_id)
     assert await _withheld(session, GRANTEE) == set()
+
+
+async def test_a_runs_selection_names_no_withheld_run_the_caller_cannot_reach(
+    session, users
+) -> None:
+    """A legacy run with no task holds no key a stranger has, though its row shows a
+    public trial's reward: the authorize answer must not disclose its id to them."""
+    job, trial, _task = await _public_run(session)
+    job.task_id = None
+    await session.flush()
+    await _answer_asks(session)
+    trial.owner_only = True
+    await session.flush()
+    assert job.job_id in await _asked(session)
+
+    for principal, expected in ((NON_OWNER, set()), (SUBMITTER, {job.job_id})):
+        _keys, resources = await readable_run_lists(
+            session, principal, [RunListSelection()]
+        )
+        assert {r.id for r in resources if r.kind == "run_withheld"} == expected
