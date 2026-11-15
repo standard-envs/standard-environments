@@ -1,0 +1,132 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/public-round-token-split"
+  at: "2026-11-15T03:24:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the public listing passages (start-up ask, hold, hidden results, digests in source_digests) against services/api/src/ge_api/services/public_benchmarks.py refresh_listing, ask_unsourced_listings, _SHAPE_DIGEST and public_benchmark_schemas.py; the note's other sections (forks, membership, publishing) were not re-read."
+  details: "Adds the shape key: the start-up step asks a pass of a listing on an older shape of the leaderboard and analysis models, that pass rebuilds both parts, and tasks/runs parts are not covered. Each leaderboard row carries tokens per round split into input, cached and output; no reasoning tokens."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/feat/public-round-token-split"
+  at: "2026-11-15T03:24:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Public Benchmarks page entry against public_benchmark_schemas.PublicLeaderboardRow and public_benchmarks._public_row; the note's other sections were not re-read."
+  details: "The leaderboard's published usage now includes each row's tokens per round split into input, cached and output."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/public-round-token-split"
+  at: "2026-11-15T03:26:55Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start-up step passage (backfill_board_sections, ask_unsourced_listings) and the listing-refresh passage against public_benchmarks.ask_unsourced_listings and analyze_stats.backfill_board_sections; the rest of the note was not re-read."
+  details: "The start-up step also asks a pass of a listing stored under an older shape of the public models."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat/public-round-token-split"
+  at: "2026-11-15T03:26:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only as dependencies of custom-benchmarks.md and security-threat-model.md. Searched each for source_digests, public_benchmark, PublicLeaderboard, tokens_per_round, per round, shape, ask_unsourced and listing: the hits are a dataset listing page, an RFQ listing guard and VM or bundle shapes, none about the public listing parts. Bodies were not otherwise read."
+  details: "No change: neither note describes the public listing's parts or its start-up ask."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat/public-round-token-split"
+  at: "2026-11-15T03:26:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only as dependencies of custom-benchmarks.md and security-threat-model.md. Searched each for source_digests, public_benchmark, PublicLeaderboard, tokens_per_round, per round, shape, ask_unsourced and listing: the hits are a dataset listing page, an RFQ listing guard and VM or bundle shapes, none about the public listing parts. Bodies were not otherwise read."
+  details: "No change: neither note describes the public listing's parts or its start-up ask."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat/public-round-token-split"
+  at: "2026-11-15T03:27:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only as a dependency of analyze-board.md. Searched for source_digests, public_benchmark, ask_unsourced, public listing, start-up step and backfill_board_sections: the one hit is a public_benchmark mention in the campaign read rule, unrelated to the listing's start-up ask. Body not otherwise read."
+  details: "No change: the note does not describe the public listing's start-up ask."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/public-round-token-split"
+  at: "2026-11-15T03:43:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start-up ask passage after the review fix against refresh_listing (moved, held, the shape recorded only when not moved-and-held) and ask_unsourced_listings; other sections not re-read."
+  details: "A moved shape no longer lifts the analysis hold: a held part waits for the run's end, and its listing is asked again at each start-up until then."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/public-round-token-split"
+  at: "2026-11-15T03:45:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start-up step passage against the updated backfill_board_sections docstring and ask_unsourced_listings after the review fix; the rest of the note was not re-read."
+  details: "No further change: the passage already names the older-shape ask; the hold rule lives in custom-benchmarks.md."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat/public-round-token-split"
+  at: "2026-11-15T03:45:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named as dependencies of analyze_stats.py (a docstring line) and custom-benchmarks.md. zero-display-sync.md: searched for backfill_board_sections, ask_unsourced, start-up, source_digests and public listing; its one hit (line 197) says the leaderboard part follows a default-effort rebuild, still true. benchmark-builder.md: searched for the same terms plus shape and listing; no hit about the public listing. Bodies were not otherwise read."
+  details: "No change needed in either note."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat/public-round-token-split"
+  at: "2026-11-15T03:45:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named as dependencies of analyze_stats.py (a docstring line) and custom-benchmarks.md. zero-display-sync.md: searched for backfill_board_sections, ask_unsourced, start-up, source_digests and public listing; its one hit (line 197) says the leaderboard part follows a default-effort rebuild, still true. benchmark-builder.md: searched for the same terms plus shape and listing; no hit about the public listing. Bodies were not otherwise read."
+  details: "No change needed in either note."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-public-round-token-split"
+  at: "2026-11-15T04:36:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed again (the listing ask moved to the control worker's start). Searched campaigns.md for listing, start-up, startup, backfill_board_sections, project_queued, public_benchmarks and control worker; its one 'listing' hit is credential model listing, unrelated. Rest of the note not read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-round-token-split"
+  at: "2026-11-15T04:36:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start-up ask passages after moving ask_unsourced_listings out of analyze_stats.backfill_board_sections into ge_worker.main's control-queue start (listing_asks), against main.py, ge-release.sh's plain compose up, and a local Compose v5.6.1 recreate run that logged the old container's stop before the new one's start; worker-loop.md's per-start pass list read alongside."
+  details: "The listing ask now runs once per control worker start, so a release's asked pass runs on that release; repeat passes during a run write only moved parts."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-public-round-token-split"
+  at: "2026-11-15T04:36:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start-up ask passages after moving ask_unsourced_listings out of analyze_stats.backfill_board_sections into ge_worker.main's control-queue start (listing_asks), against main.py, ge-release.sh's plain compose up, and a local Compose v5.6.1 recreate run that logged the old container's stop before the new one's start; worker-loop.md's per-start pass list read alongside."
+  details: "The listing ask now runs once per control worker start, so a release's asked pass runs on that release; repeat passes during a run write only moved parts."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-public-round-token-split"
+  at: "2026-11-15T04:36:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start-up ask passages after moving ask_unsourced_listings out of analyze_stats.backfill_board_sections into ge_worker.main's control-queue start (listing_asks), against main.py, ge-release.sh's plain compose up, and a local Compose v5.6.1 recreate run that logged the old container's stop before the new one's start; worker-loop.md's per-start pass list read alongside."
+  details: "The listing ask now runs once per control worker start, so a release's asked pass runs on that release; repeat passes during a run write only moved parts."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-round-token-split"
+  at: "2026-11-15T04:43:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start-up ask sentences against ge_worker.main._ask_unsourced_listings (catches, logs 'unsourced listing ask failed type=', returns; logs 'asked unsourced listing passes listings=' on success) and its control-only task; no timer in either. test_a_failed_listing_ask_is_logged_and_the_worker_serves_on red on 1451ecd4d7's main.py, green now."
+  details: "A failed listing ask is logged and the worker serves on; the next start asks again."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-public-round-token-split"
+  at: "2026-11-15T04:43:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start-up ask sentences against ge_worker.main._ask_unsourced_listings (catches, logs 'unsourced listing ask failed type=', returns; logs 'asked unsourced listing passes listings=' on success) and its control-only task; no timer in either. test_a_failed_listing_ask_is_logged_and_the_worker_serves_on red on 1451ecd4d7's main.py, green now."
+  details: "A failed listing ask is logged and the worker serves on; the next start asks again."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-round-token-split"
+  at: "2026-11-15T08:19:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start-up ask failure sentences against ge_worker.main._ask_unsourced_listings (catches, logs 'unsourced listing ask failed type=\u2026; retrying in Ns', awaits sleep(_backoff_delay(attempt)), asks again; returns after logging 'asked unsourced listing passes listings=') and _backoff_delay (min(30, 5 * 2 ** min(attempt, 3)): 5, 10, 20, then 30); shutdown cancels the task through the listing_asks entry in serve's cancel list. analyze-board.md's mention of the ask read too; it names no failure behaviour, so it is unchanged."
+  details: "A failed start-up listing ask is retried after a failure-only backoff of 5, 10, 20, then every 30 seconds until it succeeds or the worker stops."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-public-round-token-split"
+  at: "2026-11-15T08:19:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start-up ask failure sentences against ge_worker.main._ask_unsourced_listings (catches, logs 'unsourced listing ask failed type=\u2026; retrying in Ns', awaits sleep(_backoff_delay(attempt)), asks again; returns after logging 'asked unsourced listing passes listings=') and _backoff_delay (min(30, 5 * 2 ** min(attempt, 3)): 5, 10, 20, then 30); shutdown cancels the task through the listing_asks entry in serve's cancel list. analyze-board.md's mention of the ask read too; it names no failure behaviour, so it is unchanged."
+  details: "A failed start-up listing ask is retried after a failure-only backoff of 5, 10, 20, then every 30 seconds until it succeeds or the worker stops."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-round-token-split"
+  at: "2026-11-15T10:27:26Z"
+  kind: reread
+  status: pass
+  method: "Re-read the hold passage (charts hold during a run; first build never held; the shape ask's rebuild) against refresh_listing's held predicate after the fix: kept not in (None, absent) and (moved or kept != wanted) and run_going_on(...counted_trials(STRANGER)); and against test_an_unchanged_analysis_on_an_older_shape_waits_out_a_run, test_a_listing_with_no_analysis_part_builds_mid_run_on_an_older_shape and test_an_absent_analysis_on_an_older_shape_is_not_held_mid_run. The note's other sections were not re-read."
+  details: "A stored analysis part is now held mid-run when only the listing's shape moved; a listing with no part and the none: marker are never held."

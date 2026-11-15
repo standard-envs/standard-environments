@@ -505,6 +505,61 @@ def test_a_saved_key_judge_records_its_gateway_env_without_an_agent_route() -> N
     )
 
 
+_API_JUDGE = "openai/byok/anthropic/claude-haiku-5-5"
+_API_JUDGE_ROWS = {"REWARDKIT_JUDGE": _API_JUDGE, "REWARDKIT_JUDGE_EFFORT": "medium"}
+
+
+def _api_judge_trial(model: str | None) -> dict:
+    """A trial a saved-key API judge graded, with the grader env the runner writes."""
+    trial = payload()
+    trial["config"]["agent"]["model_name"] = "anthropic/claude-sonnet-5"
+    env = {
+        "AGY_CLI_DISABLE_AUTO_UPDATE": "true",
+        "DISABLE_AUTOUPDATER": "1",
+        "LITELLM_DROP_PARAMS": "true",
+        "OPENAI_API_KEY": "[redacted:credential]",
+        "OPENAI_BASE_URL": "https://gateway.example/v1",
+        **_API_JUDGE_ROWS,
+    }
+    if model is not None:
+        env["REWARDKIT_MODEL"] = model
+    trial["config"]["verifier"] = {"env": env}
+    return trial
+
+
+def _api_judge_record(
+    trial: dict, judge_rows: dict[str, str] | None
+) -> tuple[dict[str, object], str] | None:
+    """The record of an API-judge trial whose job kept *judge_rows* (None: no rows)."""
+    return evaluation_config(
+        trial,
+        credential_source=CredentialSource.BYO_API_KEY,
+        judge_credential_source=CredentialSource.BYO_API_KEY,
+        judge_env=judge_rows,
+        uses_gateway_route=False,
+    )
+
+
+@pytest.mark.parametrize("judge_rows", [_API_JUDGE_ROWS, None])
+def test_an_api_judge_keeps_its_record_when_the_runner_fills_its_model(
+    judge_rows: dict[str, str] | None,
+) -> None:
+    """The runner fills REWARDKIT_MODEL with an API judge's selector: same record,
+    whether the job kept its judge rows or the grader env alone names the judge."""
+    before_the_fill = _api_judge_record(_api_judge_trial(None), judge_rows)
+    filled = _api_judge_record(_api_judge_trial(_API_JUDGE), judge_rows)
+
+    assert before_the_fill is not None
+    assert filled == before_the_fill
+
+
+def test_a_grader_model_the_job_never_named_is_not_the_runners_fill() -> None:
+    """Only the judge's own selector is the fill; any other model stays unrecorded."""
+    other = "openai/byok/anthropic/claude-opus-5-5"
+
+    assert _api_judge_record(_api_judge_trial(other), _API_JUDGE_ROWS) is None
+
+
 @pytest.mark.parametrize(
     ("hosts", "resolved"),
     [(["gateway.example"], True), (["gateway.example", "other.example"], False)],
@@ -915,6 +970,10 @@ def test_verifier_entries_the_runner_fills_for_a_task_keep_the_identity() -> Non
     lacked = json.loads(json.dumps(trial))
     lacked["config"]["verifier"]["env"]["REWARDKIT_MODEL"] = ""
     assert resolved_config(lacked, **options) is None
+
+    # A CLI judge has no runner fill: a model its job never named stays unrecorded.
+    unnamed = {**options, "judge_env": {"REWARDKIT_JUDGE": "claude-code"}}
+    assert resolved_config(trial, **unnamed) is None
 
 
 def test_untracked_agent_options_leave_configuration_unresolved() -> None:

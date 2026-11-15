@@ -54,6 +54,11 @@ ASK_COLUMN_CHANGES = (
     Path(
         "services/api/migrations/versions/20261113_trial_evaluation_config_unrecorded.py"
     ),
+    Path("services/api/migrations/versions/20261114_summary_ask_provider_phases.py"),
+)
+#: Later revisions that add tables to the ask registry (`ASK_TABLES`), in order.
+ASK_TABLE_ADDITIONS = (
+    Path("services/api/migrations/versions/20261114_summary_ask_provider_phases.py"),
 )
 
 #: Tables whose rows the launch or submit transaction writes once with the group or job
@@ -76,6 +81,7 @@ KEYS = {
     "jobs": {"job_id"},
     "trials": {"trial_id"},
     "trial_rewards": {"trial_id"},
+    "job_provider_phases": {"job_id", "phase"},
 }
 
 
@@ -93,9 +99,12 @@ def _ask_tables() -> tuple[tuple[str, str, tuple[str, ...]], ...]:
     changed: dict[str, tuple[str, ...]] = {}
     for path in ASK_COLUMN_CHANGES:
         changed.update(_migration(path).ASK_COLUMNS)
+    tables = list(_migration(MIGRATION).ASK_TABLES)
+    for path in ASK_TABLE_ADDITIONS:
+        tables.extend(_migration(path).ASK_TABLES)
     return tuple(
         (table, groups, changed.get(table, columns))
-        for table, groups, columns in _migration(MIGRATION).ASK_TABLES
+        for table, groups, columns in tables
     )
 
 
@@ -335,6 +344,17 @@ async def test_a_regrade_outside_the_group_moves_its_row(
     assert (await _row(session, group_id)).detail["children"][0]["outcomes"][
         "void"
     ] == 1
+
+
+def _regrade(row: RunGroupSummary, trial: Trial) -> bool:
+    """Whether the stored row lists *trial* for regrade."""
+    (listed,) = (
+        void["regrade"]
+        for child in row.detail["children"]
+        for void in child["void_trials"]
+        if void["trial_id"] == str(trial.trial_id)
+    )
+    return bool(listed)
 
 
 async def test_the_calculator_reads_no_column_without_an_ask_or_a_reason(

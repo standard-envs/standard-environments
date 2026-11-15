@@ -1,6 +1,7 @@
 """The control worker owns and supervises preparation consumers until shutdown."""
 
 import asyncio
+import logging
 import signal
 from collections.abc import Callable
 from datetime import timedelta
@@ -136,6 +137,7 @@ async def lifecycle(monkeypatch, tmp_path):
 
     state.trace_refresh = AsyncMock(return_value={})
     state.project_queued = AsyncMock(return_value=0)
+    state.listing_asks = AsyncMock(return_value=0)
     monkeypatch.setattr(main, "get_worker_settings", lambda: settings)
     monkeypatch.setattr(main, "get_settings", lambda: core)
     monkeypatch.setattr(main, "get_api_settings", lambda: api)
@@ -190,6 +192,9 @@ async def lifecycle(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(
         "ge_api.services.score_projection.project_queued", state.project_queued
+    )
+    monkeypatch.setattr(
+        "ge_api.services.public_benchmarks.ask_unsourced_listings", state.listing_asks
     )
     monkeypatch.setattr(
         "ge_api.services.cli_evidence_storage.build_private_evidence_storage",
@@ -440,6 +445,120 @@ async def test_queued_scores_are_projected_once_by_the_process_serving_scores(
         if not running.done():
             running.cancel()
         await asyncio.gather(running, return_exceptions=True)
+
+
+@pytest.mark.parametrize(
+    ("serves", "asks"),
+    [(["control"], True), (["shared", "control"], True), (["scores"], False)],
+)
+async def test_unsourced_listings_are_asked_once_by_the_process_serving_control(
+    lifecycle, serves, asks
+):
+    """Only the process running listing passes asks them as it starts, so no runner of
+    an older release, which drops the shape, can take a pass this release asked."""
+    lifecycle.settings.serves = serves
+    ran = asyncio.Event()
+
+    def mark(*_args: object) -> int:
+        """Note that the start-up step this case waits on ran."""
+        ran.set()
+        return 0
+
+    # The score queue's pass is scheduled before the ask would be, in the same step,
+    # so once it ran, an ask scheduled with it has run too.
+    (lifecycle.listing_asks if asks else lifecycle.project_queued).side_effect = mark
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(ran.wait(), 2)
+        if asks:
+            lifecycle.listing_asks.assert_awaited_once_with(lifecycle.sessionmaker)
+        else:
+            lifecycle.listing_asks.assert_not_called()
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 2)
+    finally:
+        if not running.done():
+            running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+
+
+async def test_a_failed_listing_ask_is_logged_and_the_worker_serves_on(
+    lifecycle, caplog
+):
+    """A start whose listing ask raises logs it and keeps serving, and a stop during the
+    retry's backoff ends the worker cleanly."""
+    lifecycle.settings.serves = ["control"]
+    asked = asyncio.Event()
+
+    def fail(*_args: object) -> None:
+        """Fail the ask once it is made, after noting that it was."""
+        asked.set()
+        raise RuntimeError("database gone")
+
+    lifecycle.listing_asks.side_effect = fail
+    caplog.set_level(logging.WARNING, logger="ge_worker")
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(asked.wait(), 2)
+        lifecycle.listing_asks.assert_awaited_once()
+        assert not running.done()
+        assert "unsourced listing ask failed type=RuntimeError" in caplog.text
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 2)
+        assert running.exception() is None
+        lifecycle.listing_asks.assert_awaited_once()
+    finally:
+        if not running.done():
+            running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+
+
+async def test_a_failed_listing_ask_is_retried_after_backoff_until_it_asks(
+    monkeypatch, caplog
+):
+    """Five failed asks wait 5, 10, 20, 30 and 30 seconds, each followed by another ask;
+    the sixth succeeds and ends the loop with no further wait."""
+    asks = AsyncMock(side_effect=[RuntimeError("database gone")] * 5 + [3])
+    monkeypatch.setattr(
+        "ge_api.services.public_benchmarks.ask_unsourced_listings", asks
+    )
+    waits: list[float] = []
+
+    async def wait(seconds: float) -> None:
+        """Record the backoff instead of sleeping."""
+        waits.append(seconds)
+
+    caplog.set_level(logging.INFO, logger="ge_worker")
+    sessionmaker = object()
+    await asyncio.wait_for(main._ask_unsourced_listings(sessionmaker, wait), 2)
+    assert asks.await_count == 6
+    assert all(call.args == (sessionmaker,) for call in asks.await_args_list)
+    assert waits == [5, 10, 20, 30, 30]
+    assert "unsourced listing ask failed type=RuntimeError" in caplog.text
+    assert "asked unsourced listing passes listings=3" in caplog.text
+
+
+async def test_a_listing_ask_cancelled_during_its_backoff_exits_clean(monkeypatch):
+    """Shutdown cancels a retry waiting out its backoff: the task ends cancelled, with
+    no further ask and no other error."""
+    asks = AsyncMock(side_effect=RuntimeError("database gone"))
+    monkeypatch.setattr(
+        "ge_api.services.public_benchmarks.ask_unsourced_listings", asks
+    )
+    waiting = asyncio.Event()
+
+    async def wait(seconds: float) -> None:
+        """Hold the backoff open until cancelled."""
+        waiting.set()
+        await asyncio.Event().wait()
+
+    task = asyncio.create_task(main._ask_unsourced_listings(object(), wait))
+    await asyncio.wait_for(waiting.wait(), 2)
+    task.cancel()
+    finished = await asyncio.gather(task, return_exceptions=True)
+    assert isinstance(finished[0], asyncio.CancelledError)
+    assert task.cancelled()
+    assert asks.await_count == 1
 
 
 async def test_shutdown_interrupts_worker_change_waits(lifecycle, monkeypatch):
