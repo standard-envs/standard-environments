@@ -44,6 +44,8 @@ NOT_STORED = tuple(
 )
 #: Serializes rebuilds across API processes; two overlap during a release.
 REBUILD_LOCK = "ge.benchmark_facets"
+#: The `axis` of the rows a stored count returns for the marks its snapshot holds.
+MARKED = "marked"
 
 
 def _members(*conditions: sa.ColumnElement[bool]) -> sa.Subquery:
@@ -208,38 +210,27 @@ def _live_pairs(
     return facet_pairs(members)
 
 
-async def benchmark_facets(
-    principal: Principal | None,
-    session: AsyncSession,
-    filters: PublicationFilters,
-) -> DatasetFacets:
-    """Distinct current publications per term; each axis applies the other's selection.
-    A task-text search, or pairs not yet built for this taxonomy, reads members live."""
-    source: sa.Select[tuple[UUID, str, str, str, str]] | sa.CompoundSelect
-    if filters.q and filters.search_tasks:
-        filters = await with_text_task_ids(filters)
-        source = _live_pairs(principal, filters)
-    else:
-        # Review: folding this read into the facet query was weighed and rejected.
-        # The marked ids shape that query: planned without them, the marked branch
-        # seq-scanned tasks, memberships and assignments (measured 2026-11-14).
-        marks = sa.select(sa.func.array_agg(sa.distinct(Stale.dataset_id)))
-        built, marked = (
-            await session.execute(
-                sa.select(SiteCounts.facets_taxonomy_version, marks.scalar_subquery())
-            )
-        ).one()
-        if built == TAXONOMY_REGISTRY.version:
-            source = _stored_pairs(principal, marked or [])
-        else:
-            source = _live_pairs(principal, filters)
-    pairs = source.cte("facet_pairs")
-    selected = {
+def _selected(filters: PublicationFilters) -> dict[TaxonomyAxis, tuple[str, ...]]:
+    """Each axis's selected terms."""
+    return {
         TaxonomyAxis.DOMAIN: filters.domains,
         TaxonomyAxis.CAPABILITY: filters.capabilities,
     }
+
+
+def _counts(
+    principal: Principal | None,
+    filters: PublicationFilters,
+    source: sa.Select[tuple[UUID, str, str, str, str]] | sa.CompoundSelect,
+    *,
+    marks: bool,
+) -> sa.CompoundSelect:
+    """Distinct current publications per term; each axis applies the other's selection.
+    With *marks*, `MARKED` rows carry each mark the statement's own snapshot holds."""
+    pairs = source.cte("facet_pairs")
     # The pairs already carry the text match; current names and metadata remain.
     conditions = publication_conditions(principal, filters, membership_joined=True)
+    selected = _selected(filters)
     queries = []
     for axis, other in zip(AXES, reversed(AXES), strict=True):
         key = pairs.c[f"{axis.value}_key"]
@@ -261,11 +252,61 @@ async def benchmark_facets(
             wanted = controlled_filter_keys(other, selected[other])
             query = query.where(pairs.c[f"{other.value}_key"].in_(wanted))
         queries.append(query)
-    rows = await session.execute(
-        sa.union_all(*queries).order_by("axis", sa.desc("benchmark_count"), "label")
-    )
+    if marks:
+        queries.append(
+            sa.select(
+                sa.literal(MARKED),
+                sa.cast(Stale.dataset_id, sa.String),
+                sa.null(),
+                sa.literal(0),
+            )
+        )
+    return sa.union_all(*queries).order_by("axis", sa.desc("benchmark_count"), "label")
+
+
+async def benchmark_facets(
+    principal: Principal | None,
+    session: AsyncSession,
+    filters: PublicationFilters,
+) -> DatasetFacets:
+    """Counts from stored pairs, or live for a task-text search or pairs not yet built.
+    A stored count reruns while its own snapshot holds a mark it did not read live."""
+    source: sa.Select[tuple[UUID, str, str, str, str]] | sa.CompoundSelect | None = None
+    marked: list[UUID] = []
+    if filters.q and filters.search_tasks:
+        filters = await with_text_task_ids(filters)
+        source = _live_pairs(principal, filters)
+    else:
+        # Review: folding this read into the facet query was weighed and rejected:
+        # planned without the marked ids, its marked branch seq-scanned tasks,
+        # memberships and assignments (measured 2026-11-14). The count returns its own
+        # snapshot's marks, so one committed after this read is still read live.
+        marks = sa.select(sa.func.array_agg(sa.distinct(Stale.dataset_id)))
+        built, read = (
+            await session.execute(
+                sa.select(SiteCounts.facets_taxonomy_version, marks.scalar_subquery())
+            )
+        ).one()
+        marked = read or []
+        if built != TAXONOMY_REGISTRY.version:
+            source = _live_pairs(principal, filters)
+    while True:
+        statement = _counts(
+            principal,
+            filters,
+            source if source is not None else _stored_pairs(principal, marked),
+            marks=source is None,
+        )
+        rows = (await session.execute(statement)).all()
+        unread = {UUID(row[1]) for row in rows if row[0] == MARKED}.difference(marked)
+        if not unread:
+            break
+        marked = [*marked, *unread]
+    selected = _selected(filters)
     values: dict[str, list[DatasetFacetValue]] = {axis.value: [] for axis in AXES}
     for axis_value, key_value, label_value, total in rows:
+        if axis_value == MARKED:
+            continue
         values[axis_value].append(
             DatasetFacetValue(
                 key=key_value,

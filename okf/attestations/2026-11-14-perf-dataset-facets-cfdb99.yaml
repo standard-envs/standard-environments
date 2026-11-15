@@ -47,3 +47,10 @@
   status: unknown
   method: "Dependency-only: named only because live-events.md, which it lists as a resource, gained one sentence on SiteCountsPublisher.resync. Searched the note for live-events, reconnect, site_counts and resync; the only hit is its resource list. The note's body was not re-read."
   details: "live-events.md says the LISTEN reconnect hooks now include the site counts pass; nothing this note describes changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/perf-dataset-facets"
+  at: "2026-11-15T01:17:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stored-facet paragraphs (the site counts pass, marks and the facet read) against services/dataset_facets.py benchmark_facets, _counts and _stored_pairs after the snapshot fix; the rest of the note was not re-read."
+  details: "The facet count now returns the marks its own snapshot holds and runs again with any committed after the first read, so a replacement publication committed between the two reads is counted."

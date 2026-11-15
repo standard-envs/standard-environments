@@ -34,6 +34,7 @@ from ge_api.db.tables import (
     Task,
     TaskTaxonomyAssignment,
     TaskTaxonomyRegistryTerm,
+    User,
 )
 from ge_api.db.tables import benchmark_facets as benchmark_facet_tables
 from ge_api.schemas import DatasetFacets, DatasetFacetValue
@@ -636,6 +637,99 @@ async def test_a_writer_relying_on_a_mark_and_a_rebuild_never_wait_on_each_other
             await asyncio.wait_for(writer.execute(mark), 10)
         await rebuild.commit()
     assert await _committed_marks(isolated_engine, dataset_id) == 1
+
+
+async def _pin(session: AsyncSession, dataset_id: UUID, tasks: list[Task]) -> None:
+    """Membership rows for *tasks*, as the publish path writes them for tasks with no
+    apps: after the publication row, in ordinal order."""
+    for ordinal, task in enumerate(tasks):
+        session.add(
+            CanonicalDatasetTask(
+                dataset_id=dataset_id,
+                ordinal=ordinal,
+                source_task_id=f"upstream-{task.name}",
+                harbor_name=f"harbor/{task.name}",
+                bundle_path=f"tasks/{task.name}",
+                task_id=task.task_id,
+                task_digest=task.digest,
+                bundle_manifest_digest=_digest(f"{task.name}-manifest"),
+                step_count=3,
+                verifier_environment_mode="separate",
+                environment_type="docker",
+                criterion_count=2,
+                dimensions=["correctness"],
+                app_identities=[],
+            )
+        )
+    await session.flush()
+
+
+async def test_a_replacement_committed_between_the_two_reads_is_counted(
+    isolated_engine, monkeypatch
+) -> None:
+    """A newer version of a benchmark committed after the marker read and before the
+    facet query is counted, matching the catalog after that commit."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with sessions() as setup:
+        setup.add(User(user_id=CURATOR, role=Role.ADMIN, display_name="Dev Admin"))
+        await setup.flush()
+        tasks = []
+        for ordinal in range(2):
+            task = Task(
+                org="harbor",
+                name=f"task-race-{ordinal}",
+                version=1,
+                digest=_digest(f"race{ordinal}"),
+                archive_digest=_digest(f"race-a{ordinal}"),
+                contributor_id=CURATOR,
+                title=f"Task race{ordinal}",
+                domain="office",
+                state=ReviewState.DRAFT,
+                provenance=TaskProvenance.BENCHMARK_REFERENCE,
+            )
+            task.visibility = TaskVisibility.BENCHMARK
+            setup.add(task)
+            await setup.flush()
+            await _classify(
+                setup, task, domain="mathematics", capability="data_analysis_modeling"
+            )
+            tasks.append(task)
+        old = await _publication(setup, name="race", seed="race-old", task_count=2)
+        await _pin(setup, old, tasks)
+        await rebuild_benchmark_facets(setup)
+        await setup.commit()
+
+    async def replace() -> None:
+        """Publish 2.0.0 pinning the same tasks, in the publish path's write order."""
+        async with sessions() as writer:
+            new = await _publication(
+                writer, name="race", version="2.0.0", seed="race-new", task_count=2
+            )
+            await _pin(writer, new, tasks)
+            await writer.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+            await writer.commit()
+
+    async with sessions() as reader:
+        execute = reader.execute
+        pending = [replace]
+        sent: list[object] = []
+
+        async def execute_then_replace(*args: Any, **kwargs: Any) -> Any:
+            """Run the statement, then commit the replacement after the first one."""
+            sent.append(args[0])
+            result = await execute(*args, **kwargs)
+            while pending:
+                await pending.pop()()
+            return result
+
+        monkeypatch.setattr(reader, "execute", execute_then_replace)
+        raced = await benchmark_facets(None, reader, PublicationFilters())
+    counts = {value.key: value.benchmark_count for value in raced.domains}
+    assert counts.get("mathematics") == 1, raced
+    # The marker read, the count that finds the new mark, and one rerun.
+    assert len(sent) == 3, sent
+    async with sessions() as after:
+        assert raced == await _live_statement(None, after, PublicationFilters())
 
 
 async def test_site_counts_keeps_only_the_taxonomy_stamp_for_facets(session) -> None:

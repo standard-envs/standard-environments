@@ -467,7 +467,10 @@ rebuilding the newer one's pairs; the older process reads facets live until it s
 leaves its marks, and so does a notification lost while LISTEN reconnects, though the
 reconnect itself now runs a pass. The read takes each marked publication's pairs live
 from its `benchmark` members, looked up by the marked ids it reads with the taxonomy
-stamp, so facets stay exact until the next pass drains the marks.
+stamp, so facets stay exact until the next pass drains the marks. The count statement
+also returns the marks its own snapshot holds; when a writer committed a mark after the
+first read, such as a newer version of a benchmark, the count runs again with that
+publication read live, so the response never mixes the old catalog with the new one.
 
 The benchmark detail task view labels its second facet and table column
 Capability. It still sends `category` to the task-facet and task-list endpoints;
