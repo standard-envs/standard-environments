@@ -577,6 +577,39 @@ async def test_more_asks_than_one_statement_can_bind_still_clear(session) -> Non
     assert await _asked(session, group_id) == 0
 
 
+async def test_a_pass_recalculates_each_group_once_however_many_asks_it_holds(
+    client, session, users, monkeypatch
+) -> None:
+    """Each tile flip may ask every group of its campaign again, so a pass reads the
+    queue as groups, recalculates each once and leaves no ask behind."""
+    benchmark = await _benchmark(session, count=2)
+    groups = [
+        (await _launched(client, session, f"asked-{n}", benchmark))[0] for n in range(2)
+    ]
+    await drain_group_asks(session)
+    await session.execute(
+        sa.text(
+            "INSERT INTO run_group_summary_asks (group_id) SELECT g FROM "
+            "unnest(:groups) AS g CROSS JOIN generate_series(1, 100)"
+        ).bindparams(sa.bindparam("groups", groups, type_=sa.ARRAY(sa.Uuid)))
+    )
+    await session.flush()
+    refreshed: list[UUID] = []
+    refresh = summaries.refresh_group
+
+    async def recorded(db, group_id):
+        """Record each group the pass recalculates."""
+        refreshed.append(group_id)
+        return await refresh(db, group_id)
+
+    monkeypatch.setattr(summaries, "refresh_group", recorded)
+
+    assert await summaries.drain_asks(worker_sessions(session)) == (True, False)
+
+    assert sorted(refreshed) == sorted(groups)
+    assert [await _asked(session, group_id) for group_id in groups] == [0, 0]
+
+
 async def test_the_rows_source_columns_follow_the_group(client, session, users) -> None:
     """A source column changes no number, and the stored copy still follows it."""
     group_id, _job = await _launched(client, session, "source-columns")

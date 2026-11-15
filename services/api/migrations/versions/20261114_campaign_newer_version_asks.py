@@ -27,10 +27,14 @@ def _named_source(row: str) -> str:
 #: Per table the list reads and the calculator does not: its groups, the rows an insert
 #: or delete asks for, the columns whose update asks, and the key an update pairs on.
 ASK_TABLES: tuple[tuple[str, str, str, tuple[str, ...], tuple[str, ...]], ...] = (
-    # The list holds only tasks whose tile is open, so a claim's new rows ask nothing.
+    # Review finding shown invalid (coalesce per-cell asks): production flips each tile
+    # in its own drain commit, so K flips queue K x G small asks that a pass reads as G
+    # groups (`drain_asks` selects them distinct); an insert skipped because an ask is
+    # pending would lose a change a pass has already read past, so the queue appends.
     (
         "campaign_tasks",
         _STORING.format(match="g.campaign_id = r.campaign_id"),
+        # The list holds only open tiles, so a claim's new rows ask nothing.
         "r.state = 'open'",
         ("state = 'open'", "task_id"),
         ("campaign_id", "task_id"),

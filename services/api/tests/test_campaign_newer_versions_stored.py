@@ -289,6 +289,29 @@ async def test_one_statement_claiming_many_tiles_asks_each_group_once(
     assert await _asked(session, group_id) == 1
 
 
+async def test_moving_an_open_tile_to_another_task_asks_the_campaigns_groups(
+    client, session, users, fake_catalogs, tmp_path
+) -> None:
+    """`follow_new_versions` moves a tile by rewriting its key, so its old and new rows
+    pair on nothing, and the move still asks the campaign's groups."""
+    started, group_id, _run, tasks, pushed = await _failed_with_a_fix(
+        client, session, fake_catalogs, tmp_path
+    )
+    await drain_group_asks(session)
+
+    await session.execute(
+        sa.update(CampaignTask)
+        .where(
+            CampaignTask.campaign_id == UUID(started["campaign_id"]),
+            CampaignTask.task_id == pushed,
+            CampaignTask.state == "open",
+        )
+        .values(task_id=tasks[0])
+    )
+
+    assert await _asked(session, group_id) == 1
+
+
 async def test_one_statement_moving_many_members_asks_each_group_once(
     client, session, users, fake_catalogs, tmp_path
 ) -> None:
