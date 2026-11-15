@@ -2967,8 +2967,9 @@ streamed window is never cut inside a registered key, the cut forced at the 16 M
 limit included (`Scrubber.straddle`); a preview whose first byte falls inside one drops the
 key's end (`Scrubber.cut_head`); and a key that is a whole JSON string is masked inside its
 quotes, at every encoding depth, so the document still parses. A key with a non-ASCII
-character is also matched as JSON spells it in ASCII (`\uXXXX`) and as its UTF-8 bytes read
-in a binary file. For a grading-only regrade, on every lane, `run_scrubber` joins the
+character is also matched as JSON spells it in ASCII (`\uXXXX`, hex in either case) and as
+its UTF-8 bytes read in a binary file. A buffer that is all the start of one registered key
+waits for the key's end instead of being cut at the 16 MiB limit. For a grading-only regrade, on every lane, `run_scrubber` joins the
 scrubber of its source agent run (`source_agent_job_id`), whose files it serves, and
 withholds as above when either run's cannot be built. `run_scrubber` lives in
 `job_logs.py`, beside `credential_scrubber`. The

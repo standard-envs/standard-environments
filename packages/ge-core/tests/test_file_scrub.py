@@ -218,7 +218,7 @@ def test_a_boundary_check_searches_each_form_a_bounded_number_of_times() -> None
 
 
 def test_a_forced_cut_never_splits_a_json_encoded_registered_secret() -> None:
-    """Review (PR 1899): a composite key written twice-encoded has no newline to cut
+    """A composite key written twice-encoded has no newline to cut
     at; the forced cut holds its escaped form back, and it is masked whole."""
     import json
 
@@ -243,3 +243,21 @@ def test_a_forced_cut_never_splits_a_json_encoded_registered_secret() -> None:
     assert len(encoded) < 400 and len(windows) > 1
     assert "opaqueRefresh" not in served and "acct-private" not in served
     assert served == scrubber(text)
+
+
+def test_a_secret_longer_than_the_buffer_limit_is_held_until_it_is_whole() -> None:
+    """A buffer that is all the start of one registered key is not emitted at the
+    forced cut: the window waits for the key's end and masks it whole."""
+    from ge_core.scrubber import Scrubber
+
+    secret = "".join(f"{index:03d}-" for index in range(30))
+    served = "".join(
+        scrubbed_text_chunks(
+            [secret + "tail"],
+            read_bytes=10,
+            flush_chars=20,
+            max_buffer_chars=60,
+            scrubber=Scrubber([secret]),
+        )
+    )
+    assert served == "[redacted:credential]tail"

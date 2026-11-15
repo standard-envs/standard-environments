@@ -432,7 +432,20 @@ async def test_regrade_preparation_scrubs_original_agent_and_current_grader_mate
         scrubber = await artifacts.review_scrubber(
             request_session, vault, graded.job_id
         )
+        loads: list[object] = []
+        session_get = request_session.get
+
+        async def counted(entity, ident, **options):
+            """Record each job row the scrubber loads."""
+            loads.append(ident)
+            return await session_get(entity, ident, **options)
+
+        request_session.get = counted  # type: ignore[method-assign]
         run = await job_logs.run_scrubber(request_session, vault, graded.job_id)
+        request_session.get = session_get  # type: ignore[method-assign]
+        # One load per run: the regrade, then its source agent run.
+        assert loads[:2] == [graded.job_id, source.job_id]
+        assert loads.count(graded.job_id) == 1
         prepared = await artifacts.prepare_trial_review_artifacts(
             request_session,
             principal,
@@ -444,7 +457,7 @@ async def test_regrade_preparation_scrubs_original_agent_and_current_grader_mate
     assert prepared is not None
     payload = json.dumps(prepared.model_dump(mode="json"))
     assert source_secret not in payload and grader_secret not in payload
-    # Review (PR 1899): the file routes mask with the run's scrubber alone, and a
+    # The file routes mask with the run's scrubber alone, and a
     # regrade serves the files its source agent run wrote.
     assert run is not None
     served = run(f"agent {source_secret} judge {grader_secret}")

@@ -482,6 +482,15 @@ def _scrub_keyed_json_strings(text: str) -> str:
     return "".join(out)
 
 
+#: A JSON unicode escape as `json.dumps` writes it, in lowercase hex.
+_UNICODE_ESCAPE = re.compile(r"\\u[0-9a-f]{4}")
+
+
+def _upper_hex(escape: re.Match[str]) -> str:
+    """The same `\\uXXXX` escape with its hex digits in uppercase."""
+    return escape[0][:2] + escape[0][2:].upper()
+
+
 def _encoded_secret_forms(secret: str, *, max_length: int) -> tuple[str, ...]:
     """Raw and repeatedly JSON-encoded representations, longest first.
 
@@ -505,6 +514,8 @@ def _encoded_secret_forms(secret: str, *, max_length: int) -> tuple[str, ...]:
             if (escaped := json.dumps(form, ensure_ascii=ascii_only)[1:-1]) != form
             and len(escaped) <= max_length
         } - forms
+        # JSON allows the hex digits of a `\\uXXXX` escape in either case.
+        layer |= {_UNICODE_ESCAPE.sub(_upper_hex, form) for form in layer} - forms
     # A binary file is scrubbed as its bytes read in latin-1, where a non-ASCII key's
     # UTF-8 bytes are other characters; that reading of each form is a form too.
     forms |= {

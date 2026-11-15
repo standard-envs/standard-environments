@@ -163,16 +163,21 @@ async def run_scrubber(
     if job is None:
         return None
     # A regrade serves the files its source agent run wrote, that run's keys included.
-    job_ids = dict.fromkeys((job_id, job.source_agent_job_id or job_id))
+    jobs: list[JobSubmission | None] = [job]
+    if job.source_agent_job_id not in (None, job_id):
+        jobs.append(
+            await session.get(
+                JobSubmission, job.source_agent_job_id, populate_existing=True
+            )
+        )
     built: list[Scrubber] = []
-    for item in job_ids:
-        row = await session.get(JobSubmission, item, populate_existing=True)
+    for row in jobs:
         try:
             if row is None:
-                raise LookupError(item)
+                raise LookupError(job.source_agent_job_id)
             scrubber, _fingerprint = await credential_scrubber(session, secrets, row)
         except Exception:  # noqa: BLE001 -- no exact scrub, nothing served
-            logger.warning("no exact scrubber for job %s (run %s)", item, job_id)
+            logger.warning("no exact scrubber for run %s", job_id)
             return None
         built.append(scrubber)
     return built[0] if len(built) == 1 else Scrubber.combine(built)

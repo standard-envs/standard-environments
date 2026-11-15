@@ -99,7 +99,7 @@ NON_ASCII_KEY = "opaque-é-provider-0123456789"
 
 
 def test_a_non_ascii_key_in_binary_bytes_is_masked() -> None:
-    """Review (PR 1899): a binary file is scrubbed as its bytes read in latin-1, where
+    """A binary file is scrubbed as its bytes read in latin-1, where
     a key's UTF-8 bytes are other characters; that reading of the key is masked too."""
     scrubber = Scrubber([NON_ASCII_KEY])
     body = b"\x00\xff" + NON_ASCII_KEY.encode() + b"\x01"
@@ -121,3 +121,16 @@ def test_a_non_ascii_key_json_escaped_to_ascii_is_masked() -> None:
         masked = scrubber(document)
         assert "provider-0123456789" not in masked
         json.loads(masked)
+
+
+def test_a_non_ascii_key_escaped_with_uppercase_hex_is_masked() -> None:
+    """JSON allows `\\u00E9` as well as `\\u00e9`; a key is masked in both spellings,
+    at one encoding depth and at two."""
+    scrubber = Scrubber([NON_ASCII_KEY])
+    for depth in (1, 2):
+        encoded = NON_ASCII_KEY
+        for _ in range(depth):
+            encoded = json.dumps(encoded)
+        upper = encoded.replace("u00e9", "u00E9")
+        assert upper != encoded
+        assert "provider-0123456789" not in scrubber(f"said {upper} then")
