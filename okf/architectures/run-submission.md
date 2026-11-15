@@ -3168,6 +3168,15 @@ update per row whose read columns moved. Since migration `7c4e1a9d2f60` (2026-11
 update also asks when `evaluation_config_digest` or `evaluation_config_unrecorded` moves, because
 a row counts its scored trials with no leaderboard record by reason (`RunGroupRead.leaderboard_unrecorded`,
 shown in the expanded group under its outcome counts; see [Run outcome classification](run-outcome-classification.md)).
+Since migration `fcc1fa9bc54b` (2026-11-14) a job's shipped run tree asks too. The row lists a
+void or failed trial for regrade only when its run kept the tree (`trial_policy._run_tree_kept`):
+a worker-local job's `output_dir` and its `job_provider_phases` row for the `grader` phase with
+an `output_digest`, or a remote job's `retained_output_ref`. The worker writes that phase row
+in the terminal commit, but an upload that fails or passes `_SHIP_DEADLINE_SECONDS` leaves it
+unwritten, and `docker_output_backfill` writes it later in a commit of its own. So that table
+asks on insert, delete and an `output_digest` update of the `grader` phase only (other phases,
+such as a remote lane's `agent` report, ask nothing), and a `job_submissions` update also asks
+when `output_dir` or `retained_output_ref` moves.
 `results._ingest_rewards` replaces a trial's map as
 one delete and one multi-row insert per 4,000 rows (asyncpg's executemany would send one
 statement per row), so a verifier's map costs two asks, not one per dimension. A regrade runs in a job outside the group, so a job's groups also follow

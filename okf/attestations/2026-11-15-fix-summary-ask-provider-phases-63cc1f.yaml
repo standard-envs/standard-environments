@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix/summary-ask-provider-phases"
+  at: "2026-11-15T00:25:21Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Stored run group rows' ask paragraph and the live-events summary-ask paragraph against migrations e7a2c4b8d15f, 7c4e1a9d2f60 and fcc1fa9bc54b, trial_policy._run_tree_kept, run_outputs.ship_run_folder and record_shipped, the worker's _ship_local_output and _commit_terminal_proof, store.record_handle and docker_output_backfill. Did not re-read the rest of either note."
+  details: "job_provider_phases (grader phase, output_digest) asks; job_submissions update asks also on output_dir and retained_output_ref."
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix/summary-ask-provider-phases"
+  at: "2026-11-15T00:25:21Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Stored run group rows' ask paragraph and the live-events summary-ask paragraph against migrations e7a2c4b8d15f, 7c4e1a9d2f60 and fcc1fa9bc54b, trial_policy._run_tree_kept, run_outputs.ship_run_folder and record_shipped, the worker's _ship_local_output and _commit_terminal_proof, store.record_handle and docker_output_backfill. Did not re-read the rest of either note."
+  details: "job_provider_phases (grader phase, output_digest) asks; job_submissions update asks also on output_dir and retained_output_ref."
