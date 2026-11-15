@@ -277,7 +277,9 @@ missing or of another version, so a figure is never absent, only as late as the 
 list shows a month only when a bill line is booked into it or an attempt started in it, the rule
 the books-only read had. A month holding only lines dated in it but booked into a later month, or
 only allocated amounts booked into it, is not listed, though its month routes still answer; issue #1929
-decides whether to list it. A month with booked lines and only an outstanding ask is listed too.
+decides whether to list it. A month with booked lines and only an outstanding ask is listed too,
+including one whose current row was stored with no newest usage day (only allocations then): its
+asked month is read from the books until the pass stores it.
 The list takes a month's newest usage day
 from its current row, or from the books when the month has only a stale row or an ask. It reads all
 three in one statement, so a pass that stores a month between two reads cannot hide it. The

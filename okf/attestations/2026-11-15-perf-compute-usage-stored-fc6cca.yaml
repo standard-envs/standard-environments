@@ -142,3 +142,10 @@
   status: pass
   method: "After rebasing onto origin/main (#1903's analyze-rebuild-ask row), re-read the housekeeping registry sentence of live-events and the registry row list of temporal-orchestration against housekeeping() in ge_worker/schedules.py, counting its unconditional and settings-gated rows; other sections were not re-read."
   details: "The registry holds 15 unconditional rows (main's 14 plus compute-usage-asks) and six gated ones, plugin-trigger-renew added to the gated list; temporal-orchestration lists both analyze-rebuild-ask and compute-usage-asks."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T16:36:11Z"
+  kind: reread
+  status: pass
+  method: "Re-read the month list sentences of the read-routes passage against months() in services/compute_usage.py and ask_for_stale_rows() in services/compute_usage_stored.py; other sections were not re-read."
+  details: "A pending month whose current row has no newest usage day is now read from the books, so its first booked line lists it before the pass."

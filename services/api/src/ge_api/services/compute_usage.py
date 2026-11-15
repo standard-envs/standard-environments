@@ -841,15 +841,16 @@ async def months(session: AsyncSession) -> list[tuple[str, bool, date | None]]:
         sa.select(ComputeUsageMonthAsk.month),
         sa.select(stored.month).where(~current),
     ).subquery()
+    # A current row with no newest usage day lists nothing, so its asked month is read
+    # from the books: a first booked line waiting for its pass still lists the month.
+    dated = sa.and_(current, stored.latest_usage_date.is_not(None))
     live = (
         sa.select(pending.c.month)
-        .where(~sa.exists().where(stored.month == pending.c.month, current))
+        .where(~sa.exists().where(stored.month == pending.c.month, dated))
         .subquery()
     )
     listed = sa.union_all(
-        sa.select(stored.month, stored.latest_usage_date).where(
-            current, stored.latest_usage_date.is_not(None)
-        ),
+        sa.select(stored.month, stored.latest_usage_date).where(dated),
         sa.select(live.c.month, sa.func.max(ComputeBillLine.usage_date))
         .join(ComputeBillLine, ComputeBillLine.booked_month == live.c.month)
         .group_by(live.c.month),

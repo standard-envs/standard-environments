@@ -47,6 +47,7 @@ from ge_core.metering.usage import AmountKind, UsageSource
 
 OWNER = "dev-admin"
 NOV = "2026-11"
+DEC = "2026-12"
 BASE = "/admin/compute-usage"
 #: 2026-11-10 09:00 in Los Angeles, the bill's day.
 T0 = datetime(2026, 11, 10, 17, tzinfo=UTC)
@@ -585,6 +586,46 @@ async def test_months_lists_a_month_stored_between_its_reads(
 
     assert passed
     assert ("2026-09", False, sept_day) in listed
+
+
+async def test_months_lists_a_month_whose_first_booked_line_waits_for_its_pass(
+    session,
+) -> None:
+    """A month stored with only allocations has no newest usage day; its first booked
+    line is listed from the books while that line's ask waits."""
+    attempt = await _attempt(session)
+    await _allocation_run(
+        session, "Compute Engine", [(attempt, "cpu", 5)], hour=1, booked_month=DEC
+    )
+    await drain_usage_asks(session)
+    row = await session.get(ComputeUsageMonthLines, DEC)
+    assert row is not None and row.latest_usage_date is None
+    assert DEC not in [month for month, *_ in await months(session)]
+
+    session.add(_line(N2_CORE, 1_000, booked_month=DEC))
+    await session.flush()
+
+    assert (DEC, False, DAY) in await months(session)
+
+
+async def test_the_worker_asks_again_for_a_month_row_of_an_older_version(
+    session,
+) -> None:
+    """Worker start asks for a month whose stored row an older calculation wrote, and
+    the pass rewrites it at the current version."""
+    await _november(session)
+    await drain_usage_asks(session)
+    await session.execute(
+        sa.update(ComputeUsageMonthLines).values(version=LINES_VERSION - 1)
+    )
+    await session.flush()
+
+    await stored.ask_for_stale_rows(worker_sessions(session))
+
+    assert NOV in set(await session.scalars(sa.select(ComputeUsageMonthAsk.month)))
+    await drain_usage_asks(session)
+    row = await session.get(ComputeUsageMonthLines, NOV)
+    assert row is not None and row.version == LINES_VERSION
 
 
 async def test_months_lists_a_stale_month_from_the_books(session) -> None:
