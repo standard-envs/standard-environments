@@ -54,3 +54,10 @@
   status: unknown
   method: "Dependency-only: named because test_jobs_api.py changed. Searched the note for concurrent_sessions, replay_one_active, entered.wait and timeout=; no match. The note was not re-read in full."
   details: "test_jobs_api.py: one wait in test_concurrent_sessions_replay_one_active_principal_task_job goes from timeout=2 to timeout=30; assertions unchanged; no WorkOS setup step changes."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/fix/endpoint-probe-off-read-path"
+  at: "2026-11-15T05:12:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because live-events.md gained the platform_models subject row. Read its Live subjects section (docs and docs_drafts only) and searched it for platform and subject; it does not list other subjects. The rest of the note was not re-read."
+  details: "live-events.md adds the platform_models subject; nothing this note describes changed."

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from functools import partial
 from typing import Annotated
 from uuid import UUID
 
@@ -27,6 +28,7 @@ from ge_api.schemas import (
 from ge_api.services.agent_catalog import list_agent_catalog
 from ge_api.services.agents import list_agent_roster
 from ge_api.services.endpoints import endpoint_catalog, reprobe_stale_endpoints
+from ge_api.services.live_changes import wake_platform_model_pages
 from ge_api.services.model_catalogs import (
     ListingVersionRefused,
     single_provider_catalog,
@@ -89,6 +91,8 @@ async def list_agents(
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY, "version needs the agent it picks"
         )
+    # The repo's one idiom for the app's maker (deps.get_session and eight routes).
+    sessions = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
     # A stale public endpoint is re-probed after this response; the read never waits.
     await reprobe_stale_endpoints(
         session,
@@ -97,8 +101,7 @@ async def list_agents(
         services.litellm_proxy,
         user_id=principal.user_id,
         background=background,
-        # The repo's one idiom for the app's maker (deps.get_session and eight routes).
-        sessions=getattr(request.app.state, "sessionmaker", None) or get_sessionmaker(),
+        sessions=sessions,
         transport=getattr(request.app.state, "endpoint_transport", None),
         resolver=getattr(request.app.state, "endpoint_resolver", None),
     )
@@ -115,7 +118,9 @@ async def list_agents(
         )
         results = await asyncio.gather(
             *(
-                services.litellm_proxy.platform_models(provider)
+                services.litellm_proxy.platform_models(
+                    provider, on_change=partial(wake_platform_model_pages, sessions)
+                )
                 for provider in providers
             ),
             return_exceptions=True,

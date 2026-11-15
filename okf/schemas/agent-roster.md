@@ -93,7 +93,9 @@ provider-tagged operator registrations read from LiteLLM's control-plane
 generically (`routers/agents.py`). `LiteLlmProxyClient.platform_models` keeps each
 provider's listing 30 s; past that a read is served the held listing while one
 refresh runs beside it, a failed refresh keeps the listing and is not retried for
-30 s, and only a process that has never listed the provider waits on `/model/info`
+30 s, and only a process that has never listed the provider waits on `/model/info`;
+a refresh whose rows differ sends the `platform_models` live subject, so an open roster
+or judge picker re-reads instead of keeping the old rows (PR 1906)
 (2026-11-14; `GET /judges/models` reads the same listing); adding the `deepseek` row was the entire
 roster-side change -- once synced, `deepseek/<model>` rows appear in
 `model_catalog`/`gateway_models` the same way CheaperInference's do, with no

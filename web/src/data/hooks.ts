@@ -801,9 +801,9 @@ function agentRosterQuery(devUserId: string, pluginPicks = false) {
 /** Every agent's verdict, kept a minute; `pluginPicks` reads the verdicts a plugin's
  *  pick is judged by, under its own cache entry. */
 export function useAgentRoster(devUserId: string, pluginPicks = false) {
-  // A self-hosted re-probe finishes after the roster read returns; its endpoints event re-reads the roster.
+  // A self-hosted re-probe or a platform listing refresh finishes after the roster read returns; either event re-reads it.
   // That trigger watches no Studio load progress since 20261107_drop_studio_progress, so it fires rarely.
-  useLiveSubjects([liveSubject.endpoints(devUserId)], queryKeys.agents(devUserId));
+  useLiveSubjects([liveSubject.endpoints(devUserId), liveSubject.platformModels], queryKeys.agents(devUserId));
   return useQuery({ ...agentRosterQuery(devUserId, pluginPicks), staleTime: 60_000 });
 }
 
@@ -1033,8 +1033,8 @@ export function useJudgeCatalog(devUserId: string, credentialId = "") {
     key: string; since: number; stalled: boolean;
   } | null>(null);
   const catalogKey = queryKeys.judgeCatalog(devUserId, credentialId);
-  // A self-hosted re-probe finishes after the catalog read returns; its endpoints event re-reads every judge catalog.
-  useLiveSubjects([liveSubject.endpoints(devUserId)], queryKeys.judgeCatalog(devUserId));
+  // A self-hosted re-probe or a platform listing refresh finishes after the read returns; either event re-reads every judge catalog.
+  useLiveSubjects([liveSubject.endpoints(devUserId), liveSubject.platformModels], queryKeys.judgeCatalog(devUserId));
   const query = useQuery({
     queryKey: catalogKey,
     queryFn: ({ signal }) => api.fetchJudgeCatalog(signal, credentialId),
@@ -2383,7 +2383,10 @@ export function useVault(
   /** The roster the self-hosted-servers module requires; opt-in, and never
    *  gating `isLoading`, so a slow roster cannot hide stored credentials. */
   const roster = useQuery({ ...agentRosterQuery(devUserId), enabled: loadAgentRoster });
-  useLiveSubjects([loadAgentRoster && liveSubject.endpoints(devUserId)], queryKeys.agents(devUserId));
+  useLiveSubjects(
+    [loadAgentRoster && liveSubject.endpoints(devUserId), loadAgentRoster && liveSubject.platformModels],
+    queryKeys.agents(devUserId),
+  );
 
   const endpointKey = useMemo(() => queryKeys.endpoints(devUserId), [devUserId]);
 

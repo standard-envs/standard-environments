@@ -2543,6 +2543,7 @@ class GatedServer(FakeServer):
     """A box whose answers wait for `gate`; `asked` is set on the first request."""
 
     def __init__(self, routes, host: str | None = None) -> None:
+        """Serve `routes`, holding requests for `host` (all when None)."""
         super().__init__(routes)
         self.gate = asyncio.Event()
         self.asked = asyncio.Event()
@@ -2562,6 +2563,7 @@ class _AskedHost(FakeServer):
     """Sets `asked` once a request reaches `host`."""
 
     def __init__(self, routes, host: str) -> None:
+        """Serve `routes`, watching for the first request to `host`."""
         super().__init__(routes)
         self.host = host
         self.asked = asyncio.Event()
@@ -2579,6 +2581,7 @@ class _TwoHosts(FakeServer):
     """Routes each request to the server serving its host."""
 
     def __init__(self, servers: Mapping[str, FakeServer]) -> None:
+        """Keep one server per host name."""
         super().__init__({})
         self.servers = dict(servers)
 
@@ -3226,33 +3229,226 @@ async def test_an_edit_seen_under_the_lock_waits_for_its_owner(
     assert registrations == []
 
 
-async def test_one_reads_reprobes_write_to_the_gateway_one_at_a_time(
+class _HeldProbes:
+    """Every probe waits for `release`, then times out; `waiting` counts them."""
+
+    def __init__(self) -> None:
+        """Start with every probe held and none waiting."""
+        self.release = asyncio.Event()
+        self.waiting = 0
+
+    async def request(self, method, url, **kwargs):
+        """Hold the probe until released, then answer as a box that never replied."""
+        self.waiting += 1
+        await self.release.wait()
+        raise TimeoutError
+
+
+async def test_reprobes_hold_no_connection_while_their_probes_wait(
+    api_app, isolated_engine
+) -> None:
+    """Greptile and Codex, PR 1906: sixteen stale endpoints whose servers never answer
+    leave the API's pool free, so a foreground read still gets a connection at once."""
+    import sqlalchemy as _sa
+    from fastapi import BackgroundTasks
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from ge_api.db.background import drain_beside
+    from ge_api.db.tables import ModelEndpoint, User
+    from ge_api.services import endpoints as endpoints_service
+    from ge_api.settings import ApiSettings
+    from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
+    from ge_core.ports.identity import Role
+
+    services = api_app.state.services
+    count = endpoints_service.MAX_LIVE_ENDPOINTS
+    pooled = create_async_engine(
+        isolated_engine.url,
+        pool_size=ApiSettings.model_fields["database_pool_size"].default,
+        max_overflow=ApiSettings.model_fields["database_max_overflow"].default,
+    )
+    factory = async_sessionmaker(pooled, expire_on_commit=False)
+    owner = "pool-owner"
+    async with factory() as setup, setup.begin():
+        setup.add(User(user_id=owner, role=Role.CONTRIBUTOR, display_name="Owner"))
+    for index in range(count):
+        async with factory() as setup, setup.begin():
+            await endpoints_service.create_endpoint(
+                setup,
+                services.secrets,
+                services.settings,
+                user_id=owner,
+                label=f"box{index}",
+                access=EndpointAccess.PUBLIC_URL,
+                local_port=None,
+                public_url=f"https://box{index}.example.net",
+                upstream_api_key=None,
+            )
+    async with factory() as setup, setup.begin():
+        await setup.execute(
+            _sa.update(ModelEndpoint)
+            .where(ModelEndpoint.user_id == owner)
+            .values(
+                status=EndpointStatus.CONNECTED,
+                probe_reason=None,
+                last_probe_at=datetime.now(UTC) - timedelta(minutes=31),
+            )
+        )
+    held = _HeldProbes()
+    resolver = FakeResolver(
+        {f"box{index}.example.net": (f"1.1.1.{index + 1}",) for index in range(count)}
+    )
+    endpoints_service._reprobe_attempts.clear()
+    endpoints_service._reprobe_inflight.clear()
+    background = BackgroundTasks()
+
+    async def all_probing() -> None:
+        """Every re-probe has reached its server."""
+        while held.waiting < count:
+            await asyncio.sleep(0.01)
+
+    try:
+        async with factory() as read:
+            started = await endpoints_service.reprobe_stale_endpoints(
+                read,
+                services.secrets,
+                services.settings,
+                None,
+                user_id=owner,
+                background=background,
+                sessions=factory,
+                transport=held,
+                resolver=resolver,
+            )
+        await background()
+        await asyncio.wait_for(all_probing(), 10)
+        checked_out = pooled.pool.checkedout()  # type: ignore[attr-defined]
+        async with factory() as foreground:
+            answered = await asyncio.wait_for(foreground.scalar(_sa.select(1)), 2)
+    finally:
+        held.release.set()
+        await drain_beside()
+        endpoints_service._reprobe_attempts.clear()
+        await pooled.dispose()
+
+    assert started == count
+    assert checked_out == 0
+    assert answered == 1
+
+
+def _overlap_proxy(delay: float):
+    """A gateway client recording each call's path and the most calls in flight."""
+    from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
+
+    paths: list[str] = []
+    peak = [0, 0]  # [now, most]
+
+    async def respond(request: httpx.Request) -> httpx.Response:
+        """Answer each call after `delay`, counting the calls in flight."""
+        paths.append(request.url.path)
+        peak[0] += 1
+        peak[1] = max(peak)
+        await asyncio.sleep(delay)
+        peak[0] -= 1
+        return httpx.Response(200, json={})
+
+    proxy = LiteLlmProxyClient(
+        base_url="http://localhost:4000",
+        master_key="sk-master",
+        http=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+    )
+    return proxy, paths, peak
+
+
+async def test_a_reprobes_gateway_deletes_share_the_reads_gate(
     client: httpx.AsyncClient, users: dict[str, str], session, api_app, beside
 ) -> None:
-    """Review, 2026-11-14: overlapping gateway writes made LiteLLM report saved models
-    as not live (2026-10-05), so one read's re-probes share one write gate."""
-    from fastapi import BackgroundTasks
+    """Greptile, PR 1906: a re-probe deletes a disappeared model's deployment under
+    the read's gate too, so it never overlaps a peer's registration (2026-10-05)."""
+    import dataclasses
 
-    from ge_api.services import endpoints as endpoints_service
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.session import SESSION_AUTOFLUSH
 
     first = await _public_endpoint(client, users, api_app)
     second = await _second_public_endpoint(client, users, api_app)
     for endpoint_id in (first, second):
         await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
-    background = BackgroundTasks()
+    swapped = json.loads(json.dumps(LLAMA_CPP_MODELS))
+    swapped["data"][0]["id"] = "unsloth/Other-Model-GGUF"
+    routes = {**LLAMA_CPP_ROUTES, ("GET", "/v1/models"): (200, swapped)}
+    api_app.state.endpoint_transport = _TwoHosts(
+        {
+            "models.example.com": FakeServer(routes),
+            "second.example.com": FakeServer(routes),
+        }
+    )
+    # Two sessions open at once on the test's one connection cannot nest savepoints.
+    api_app.state.sessionmaker = async_sessionmaker(
+        bind=await session.connection(),
+        expire_on_commit=False,
+        autoflush=SESSION_AUTOFLUSH,
+        join_transaction_mode="rollback_only",
+    )
+    proxy, paths, peak = _overlap_proxy(delay=0.05)
+    services = api_app.state.services
+    api_app.state.services = dataclasses.replace(services, litellm_proxy=proxy)
+    try:
+        roster = await client.get("/agents", headers=as_user(users["contributor"]))
+        await beside()
+    finally:
+        api_app.state.services = services
+
+    assert roster.status_code == 200, roster.text
+    assert paths.count("/model/delete") == 2, paths
+    assert paths.count("/model/update") == 2, paths
+    assert peak[1] == 1
+
+
+async def test_an_unexpected_reprobe_error_leaves_a_reason_for_its_owner(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    session,
+    api_app,
+    beside,
+    monkeypatch,
+) -> None:
+    """Gitar, PR 1906: a re-probe that ends in an unexpected error leaves a reason,
+    so later reads stop queuing it until its owner refreshes the endpoint."""
+    from fastapi import BackgroundTasks
+
+    from ge_api.services import endpoints as endpoints_service
+
+    endpoint_id = await _public_endpoint(client, users, api_app)
+    await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
+
+    async def unexpected(*args, **kwargs):
+        """Fail the way no probe path expects."""
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(endpoints_service, "probe_endpoint", unexpected)
+    roster = await client.get("/agents", headers=as_user(users["contributor"]))
+    await beside()
+
+    assert roster.status_code == 200, roster.text
+    session.expire_all()
+    held = await read_endpoint(
+        session, endpoint_id=UUID(endpoint_id), user_id=users["contributor"]
+    )
+    assert held.probe_reason == "the background re-check failed; refresh models"
+    endpoints_service._reprobe_attempts.clear()
+    again = BackgroundTasks()
     started = await endpoints_service.reprobe_stale_endpoints(
         session,
         api_app.state.services.secrets,
         api_app.state.services.settings,
         api_app.state.services.litellm_proxy,
         user_id=users["contributor"],
-        background=background,
+        background=again,
         sessions=api_app.state.sessionmaker,
     )
-
-    gates = {id(task.args[0].keywords["gate"]) for task in background.tasks}
-    assert started == 2
-    assert len(gates) == 1
+    assert started == 0
 
 
 # -- alias carries the quant (self-hosted alias quant plan) -------------------

@@ -1413,3 +1413,46 @@ async def test_an_unexpected_refresh_failure_also_waits_out_the_window(
 
     assert served == first and again == first
     assert attempts == 1
+
+
+async def test_a_platform_refresh_wakes_pages_only_when_the_listing_changed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Devin, PR 1906: a refresh that replaces the rows a read already answered with
+    calls `on_change`; one that finds the same rows does not."""
+    from ge_core.adapters import litellm_proxy as module
+
+    clock = [1000.0]
+    monkeypatch.setattr(module, "monotonic", lambda: clock[0])
+    old, new = _platform_row("old"), _platform_row("new")
+    answers = [[old], [old], [new]]
+    requests = 0
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        """List the next answer."""
+        nonlocal requests
+        requests += 1
+        return httpx.Response(200, json={"data": answers[requests - 1]})
+
+    woken = 0
+
+    async def wake() -> None:
+        """Count the pages woken."""
+        nonlocal woken
+        woken += 1
+
+    provider = PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
+    seen: list[int] = []
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=http
+        )
+        await client.platform_models(provider, on_change=wake)
+        for _ in range(2):
+            clock[0] += module._PLATFORM_CATALOG_CACHE_SECONDS + 1
+            await client.platform_models(provider, on_change=wake)
+            await asyncio.gather(*client._platform_refreshes.values())
+            seen.append(woken)
+
+    assert requests == 3
+    assert seen == [0, 1]

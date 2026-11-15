@@ -8,8 +8,9 @@ reason, never a stale pretend-list.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import replace
+from functools import partial
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Request
@@ -20,6 +21,7 @@ from ge_api.db.tables import UserCredential
 from ge_api.deps import CoreServices, CurrentUser, DbSession, ModelCatalogs
 from ge_api.services.credentials import credential_health, list_credentials
 from ge_api.services.endpoints import endpoint_catalog, reprobe_stale_endpoints
+from ge_api.services.live_changes import wake_platform_model_pages
 from ge_api.services.model_catalogs import (
     borrowed_catalog,
     credential_scope,
@@ -124,7 +126,9 @@ def _disabled_reason(
 
 
 async def _platform_judge_catalog(
-    provider: ModelProvider, services: object
+    provider: ModelProvider,
+    services: object,
+    on_change: Callable[[], Awaitable[None]],
 ) -> ModelCatalog:
     """425 (Codex): a gateway-routed judge grades on the operator's synced
     platform rows, so its picker lists those, never the caller's own account."""
@@ -136,7 +140,7 @@ async def _platform_judge_catalog(
         reason = CatalogUnavailableReason.PROVIDER_UNAVAILABLE
     else:
         try:
-            listed = await proxy.platform_models(platform)
+            listed = await proxy.platform_models(platform, on_change=on_change)
         except LiteLlmProxyError:
             reason = CatalogUnavailableReason.PROVIDER_UNAVAILABLE
         else:
@@ -199,6 +203,7 @@ async def judge_model_catalogs(
     background: BackgroundTasks,
     credential_id: UUID | None = None,
 ) -> JudgeCatalogRead:
+    sessions = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
     await reprobe_stale_endpoints(
         session,
         services.secrets,
@@ -206,7 +211,7 @@ async def judge_model_catalogs(
         services.litellm_proxy,
         user_id=principal.user_id,
         background=background,
-        sessions=getattr(request.app.state, "sessionmaker", None) or get_sessionmaker(),
+        sessions=sessions,
         transport=getattr(request.app.state, "endpoint_transport", None),
         resolver=getattr(request.app.state, "endpoint_resolver", None),
     )
@@ -240,7 +245,9 @@ async def judge_model_catalogs(
         served[provider.id] = (
             _owners_judge_catalog(provider)
             if provider.id in owners_judges
-            else await _platform_judge_catalog(provider, services)
+            else await _platform_judge_catalog(
+                provider, services, partial(wake_platform_model_pages, sessions)
+            )
         )
     # The judge credential the caller picked lists its own sources, as on the
     # roster: another key picked for the whole path, or refused, never hides it.
