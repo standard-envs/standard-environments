@@ -434,6 +434,17 @@ function meanOption(shown: Shown, t: Tokens, { size, animate }: { size: Layout; 
 }
 
 
+/** A down chevron in the page's one icon stroke, hidden from screen readers. */
+function chevron(doc: Document): SVGSVGElement {
+  const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  const path = doc.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", "M4 6l4 4 4-4");
+  svg.append(path);
+  return svg;
+}
+
 /** The section, hidden until an `analysis` part arrives, with `set` taking each new one and the leaderboard's rows. */
 export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: MoreLoader = loadMoreCharts,
   askByTask: (measure: string) => void = () => {}) {
@@ -487,25 +498,31 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
   const moreHost = el(doc, "div", "analysisMore");
   moreHost.id = "analysisMore";
   moreHost.hidden = true;
-  const moreButton = button(doc, "pageButton moreButton", "See more", /** Open or close See more. */ () => toggleMore());
+  // One control under the tiles: closed it sits under the tile, open under the last chart, its chevron turned by CSS.
+  const moreLabel = el(doc, "span", "", "See more");
+  const moreButton = button(doc, "moreButton", "", /** Open or close See more. */ () => toggleMore());
+  moreButton.replaceChildren(moreLabel, chevron(doc));
   moreButton.setAttribute("aria-expanded", "false");
   moreButton.setAttribute("aria-controls", moreHost.id);
   const section = el(doc, "section", "analysisSection",
     el(doc, "h2", "", "Analysis"),
-    el(doc, "div", "analysisTile", chips, row, domainTable), moreButton, moreHost);
+    el(doc, "div", "analysisTile", chips, row, domainTable), moreHost, moreButton);
   section.hidden = true;
 
   /** Show See more's host *open* or closed, its button saying which. */
   function showMore(open: boolean): void {
     moreHost.hidden = !open;
-    moreButton.textContent = open ? "See less" : "See more";
+    moreLabel.textContent = open ? "See less" : "See more";
     moreButton.setAttribute("aria-expanded", String(open));
   }
 
   /** Open or close See more, loading its charts the first time it opens and redrawing them on each later opening. */
   function toggleMore(): void {
     const open = Boolean(moreHost.hidden);
+    // Closing from the bottom pulls the button up past the charts; the page scrolls with it, so it stays in view.
+    const before = moreButton.getBoundingClientRect().top;
     showMore(open);
+    if (!open) doc.defaultView!.scrollBy({ top: moreButton.getBoundingClientRect().top - before, behavior: "instant" });
     if (open && !more) void openMore();
     else if (open) more?.redraw();
   }

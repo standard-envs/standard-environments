@@ -82,6 +82,7 @@
 
 /* Analysis: one tile between the leaderboard and the tasks: every pair's chip, then the domain ring beside the picked
    pair's bars, stacked as chips, ring, bars on a row too narrow for both. */
+.analysisSection { container: analysis / inline-size; }
 .analysisSection[hidden] { display: none; }
 .analysisTile, .moreTile { min-width: 0; padding: 18px 20px 20px; border: 1px solid var(--rule); border-radius: 10px; background: var(--raised); }
 .analysisTile { margin-top: 12px; }
@@ -121,12 +122,27 @@
 .analysisSection .tipTitle { font-weight: 650; }
 .analysisSection .tipText { margin: 2px 0 6px; color: var(--muted); font-size: 12.5px; line-height: 1.4; }
 .analysisSection .tipFigures { font-variant-numeric: tabular-nums; font-weight: 600; }
-/* See more: one button under the tile opening Per round, then Score against cost, as tiles of the same look beneath it. */
-.moreButton { margin-top: 12px; }
-.analysisMore { display: grid; gap: 12px; margin-top: 12px; }
-.analysisMore[hidden] { display: none; }
+/* See more: tiles of the tile's look, two to a row once a half row holds ten bars unscrolled, By task on its own row;
+   each tile's chart sits at its foot, so the charts of a row line up whatever their switches wrap to. */
+.analysisMore { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 12px; }
+.analysisMore[hidden], .moreTile[hidden] { display: none; }
+@container analysis (min-width: 960px) {
+  .analysisMore { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .analysisMore > .moreTile:last-child { grid-column: 1 / -1; }
+}
+.moreTile { display: flex; flex-direction: column; }
 .moreTile h3 { margin-bottom: 12px; font-size: 16px; font-weight: 650; letter-spacing: -.01em; }
-.moreTile .barColumn { margin-top: 16px; }
+.moreTile .barColumn { margin-top: auto; padding-top: 16px; }
+/* The one control, a full-width bar under whatever shows last; its chevron points the way the section will move. */
+.moreButton { display: flex; width: 100%; align-items: center; justify-content: center; gap: 8px; margin-top: 12px; padding: 11px 16px;
+  border: 1px solid var(--rule); border-radius: 10px; background: var(--raised); color: var(--fg); font: inherit; font-size: 14px; font-weight: 600;
+  cursor: pointer; transition: border-color .15s ease-out, background-color .15s ease-out; }
+.moreButton:hover { border-color: var(--frame); background: color-mix(in srgb, var(--lime) 7%, var(--raised)); }
+.moreButton:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
+.moreButton svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+  transition: transform .22s cubic-bezier(.16, 1, .3, 1); }
+.moreButton[aria-expanded="true"] svg { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) { .moreButton, .moreButton svg { transition: none; } }
 /* Bars at their widest slot sit centred in a wider tile; wider than their frame, they scroll from its left. */
 .moreTile .barChart { margin-inline: auto; }
 /* By task's search and task select, styled as the task pager's select; on a phone each takes the full row. */

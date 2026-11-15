@@ -86,7 +86,8 @@ function page({ breaks = [], failedLoads = 0 } = {}) {
   window.getComputedStyle = /** Styles whose every token reads `var(name)`. */ () => ({ getPropertyValue: /** `var(name)`. */ name => `var(${name})` });
   const root = document.querySelector("main");
   const charts = fakeCharts(breaks);
-  const more = { loads: 0, asks: [] };
+  const more = { loads: 0, asks: [], scrolls: [] };
+  window.scrollBy = /** Keep each scroll the page asks for. */ options => more.scrolls.push(options);
   /** Count a load of See more's module, failing the first *failedLoads*. */
   const loadMore = () => {
     more.loads += 1;
@@ -143,7 +144,10 @@ test("one See more button sits under the tile, closed, with no further chart and
   assert.equal(button.tagName, "BUTTON");
   assert.equal(button.textContent, "See more");
   assert.equal(button.getAttribute("aria-expanded"), "false");
-  assert.equal(button.previousElementSibling.className, "analysisTile");
+  const host = section(root).querySelector(".analysisMore");
+  assert.equal(button.previousElementSibling, host, "the control comes after what it opens");
+  assert.equal(host.previousElementSibling.className, "analysisTile");
+  assert.equal(button.querySelector("svg").getAttribute("aria-hidden"), "true", "its chevron is not read out");
   assert.equal(section(root).querySelectorAll(".moreTile").length, 0);
   assert.equal(more.loads, 0);
 });
@@ -950,4 +954,14 @@ test("a measures change redraws See more in place and leaves the tile's chart al
   view.setParts(listing(undefined, analysisContent(), doubled), true);
   assert.equal(tileChart.options.length, drawn, "the tile is not redrawn");
   assert.deepEqual(values(barsOf(root, charts, "Ranked").last.series[0].data), Array(10).fill(storedMedian("input_tokens") * 2));
+});
+
+test("closing See more from the bottom scrolls the page with the control, so it stays where the visitor was", /** Fails if closing leaves the control scrolled out of view above the visitor, or opening scrolls. */ async () => {
+  const { root, more } = await opened();
+  const button = moreButton(root);
+  const host = section(root).querySelector(".analysisMore");
+  assert.deepEqual(more.scrolls, [], "opening keeps the page still");
+  button.getBoundingClientRect = /** The control 900px down with the charts open, 200px once they close. */ () => ({ top: host.hidden ? 200 : 900 });
+  button.click();
+  assert.deepEqual(more.scrolls, [{ top: -700, behavior: "instant" }]);
 });

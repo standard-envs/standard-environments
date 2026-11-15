@@ -514,7 +514,8 @@ when the section comes within 300px of the screen (`landing/DESIGN.md` § Charts
 section stays: the domains and scores show as visible tables in place of the ring and bars, and code that never
 loaded is fetched again when the part next changes.
 
-Under the tile, one See more button, closed on load, opens five more tiles of the tile's own upright bars: Per round,
+Under the tile, one See more button, closed on load and placed after the tiles it opens (under the last chart while open; closing
+scrolls the page by the distance it moved), opens five more tiles of the tile's own upright bars: Per round,
 Ranked, Wall time per trial, Score per $100 and By task. Their code (`landing/src/lib/public-benchmark/analysis-more.ts`) loads
 only on that first opening. Every tile is one `barTile`: a title, a switch over its rows of the measure registry (shown
 only with more than one), and a data source; each draws through the tile's `barOption` and `analysisLayout`, each bar in
