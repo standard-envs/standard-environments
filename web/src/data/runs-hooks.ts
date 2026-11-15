@@ -189,7 +189,7 @@ function useRunCount(devUserId: string, query: RunQuery, windowKey: string, enab
     enabled,
   });
   // The list's own rule: an active-status filter stays on `user:`, where a run starting adds a row.
-  useLiveSubjects([enabled && runListSubject(devUserId, filters)], queryKey);
+  useLiveSubjects(enabled ? runListSubjects(devUserId, filters) : [], queryKey);
   return count.data ?? undefined;
 }
 
