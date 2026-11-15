@@ -92,6 +92,8 @@ export async function handleRequest(request: Request, authorizationURL: string, 
   const resources = new Map<string, {kind: string; id: string}>();
   const selections: Record<string, Map<string, object>> = {group_lists: new Map(), run_lists: new Map()};
   for (const query of body.data[1]) {
+    // Review finding (`in` reads the prototype chain, so `toString` is a 500) does not hold: `wireRequest` admits only
+    // registered `namespace.query` names, which no object inherits; held by 'client ASTs and unknown query names'.
     if (query.name in SELECTION_QUERIES) {
       const row = SELECTION_QUERIES[query.name];
       const parsed = row.args.safeParse(query.args[0]);

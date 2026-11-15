@@ -126,6 +126,10 @@ test('client ASTs and unknown query names cannot reach authorization', async () 
     'https://api.example.test', fetcher);
   assert.equal(response.status, 400);
   assert.equal(calls, 0);
+  for (const inherited of ['toString', 'constructor', '__proto__', 'hasOwnProperty']) {
+    assert.equal((await handleRequest(request(inherited, {}), 'https://api.example.test', fetcher)).status, 400, inherited);
+  }
+  assert.equal(calls, 0);
   const anonymous = await handleRequest(request('tasks.display', {taskId}, ''), 'https://api.example.test', fetcher);
   assert.equal(anonymous.status, 401);
 });

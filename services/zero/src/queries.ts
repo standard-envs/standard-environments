@@ -214,6 +214,8 @@ export const queries = defineQueries({
       if (args.submittedBy) rows = rows.where('submittedBy', args.submittedBy);
       if (args.agent) rows = keyed(rows, `agent:${args.agent}`);
       if (args.gradedOnly) rows = rows.where('graded', true);
+      // Review finding (a purged rewardless run stays listed until its pass) does not hold as an access leak: the viewer still reads
+      // that run (`include_purged` lists it) and its row shows nothing the purge hides, so the lag is that of every stored column.
       if (!args.includePurged) rows = rows.where('purged', false);
       return pagedRuns(visibleRuns(rows, ctx), args);
     }),
