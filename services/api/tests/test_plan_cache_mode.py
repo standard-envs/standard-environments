@@ -125,4 +125,7 @@ async def test_a_statement_run_seven_times_never_takes_the_generic_plan(
                 )
             )
         ).all()
+    # Review finding (fragile catalog read) stands as designed: red on main as
+    # `[(2, 5)] == [(0, 7)]`, an empty result fails the equality, and the columns exist
+    # from PostgreSQL 14; Cloud SQL is pinned to 18 (`modules/cloud-sql/variables.tf`).
     assert [tuple(row) for row in plans] == [(0, 7)]

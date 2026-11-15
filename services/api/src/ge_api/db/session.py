@@ -303,6 +303,7 @@ def get_engine(settings: ApiSettings | None = None) -> AsyncEngine:
             # server settings itself.
             extra["async_creator"] = _cloud_sql
         else:
+            # Review finding (assigned, not merged) stands: nothing sets it earlier.
             extra["connect_args"] = with_server_settings({})
         _engine = create_async_engine(
             url,

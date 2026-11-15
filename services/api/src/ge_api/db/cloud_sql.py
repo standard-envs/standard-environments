@@ -95,6 +95,10 @@ async def connect_one(
 ) -> asyncpg.Connection:
     """One unpooled asyncpg connection (a lease or LISTEN): in-process to Cloud SQL
     when `instance` is set, else to the URL's own host."""
+    # Review finding (a pooler may reject the startup parameter) stands as designed:
+    # with an instance set, every path dials Cloud SQL through the connector with no
+    # pooler, and `SHOW plan_cache_mode` on a production `connect_one` with an instance
+    # reads `force_custom_plan`.
     if not instance:
         dsn = make_url(database_url).set(drivername="postgresql")
         return await asyncpg.connect(
