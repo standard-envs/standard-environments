@@ -60,8 +60,9 @@ only a completed preparation can establish that the step artifact is absent. The
 trial page re-reads a pending preparation when its projection row is written (a
 `trial:` live event, `okf/architectures/live-events.md`), never on a timer.
 
-The trial page reads everything it shows on load in one request, `GET /trials/{id}/page`
-(`get_trial_page` in `routers/trials.py`, `web/src/data/trial-page.ts`). It answers the
+The trial page reads what it shows on load through `GET /trials/{id}/page`
+(`get_trial_page` in `routers/trials.py`, `web/src/data/trial-page.ts`). Without a `group`
+it answers every part in one request. It answers the
 trial detail first, so a trial the viewer cannot read is that route's 404 and carries no
 parts, then calls each on-load route's own handler in the same session: rewards, gradings,
 human review, latest analysis, artifacts, grading details, prepared display metadata and
@@ -77,9 +78,18 @@ its own status and the panel shows its own refusal. A part that fails for any re
 a database error answers 500 for that part alone; a database error fails the whole read. The browser stores each 200 answer,
 and each 404 a panel reads as empty, under that panel's own query key, so live events
 and later refreshes re-read the individual routes; a refused part, or a
-failed page read, leaves the panel to read its route itself. Transcript pages the viewer
-already loaded for the same revision are kept, and a carried chunk page that fails its
-revision or order checks is left to the viewer's own read. The page read stays fresh for
+failed page read, leaves the panel to read its route itself. On a page load the browser
+sends one request per group in `TRIAL_PAGE_GROUPS`, all at once: `identity` (the detail
+alone), `transcript` (display metadata and artifacts), `verifier` (rewards, grading details,
+the counted regrade's reads and `task.toml`), `run` (job and analysis) and `evaluation`
+(gradings and human review). Each group answers the same 404 for an unreadable trial, and an
+unknown group is a 422. The page renders once `identity` lands, so no other part delays the
+trial's identity; each other panel waits on its group's request and shows that answer as it
+arrives. When a group fails or leaves a panel's answer out, that panel reads its own route,
+and the other groups' panels are unaffected. Group reads carry no transcript pages; the
+viewer reads them when it opens. The registry is the one list of groups; the web's
+`TRIAL_PAGE_GROUPS` names them in the same order (`test_the_web_reads_every_page_group`).
+The page read stays fresh for
 30 seconds, like finished trial detail. A panel that began reading its own route after the
 page read began keeps that newer answer; the one panel read already running when the page
 read began is cancelled, or its answer replaced, and the page answer is stored. Reads and
@@ -88,13 +98,16 @@ read, so the transcript reads its own route and follows the run. A running trial
 answers (verifier, grade, grading retry, gradings, traces, display metadata and the rest)
 are stored already stale: a panel shows them at once and rereads its route when it mounts,
 so a trial hovered while running shows its finished verdict when opened. Hovering a trial
-link prefetches this read in place of the detail and display reads, with `chunks=false`, so
-a hover carries no transcript pages; the viewer reads them when it opens. The page's own read
-carries them, and they are trimmed to the playback cache's byte and entry limits once the
-viewer mounts, so a first step past those limits is not evicted before it is shown. The parts run in order
-on one connection, so the read's time is the sum of its parts' database work. Parts that
-read storage (artifacts, grading details and its task manifest, the task file) release the
-connection before each storage wait, so a slow store holds no pooled connection.
+link prefetches the read without a group, in place of the detail and display reads, with
+`chunks=false`, so a hover carries no transcript pages. Within one request the parts run in
+order on one connection, so its time is the sum of its parts' database work. Parts that
+read storage (artifacts, grading details and its task manifest, the task file, and the
+owner's regrade choices in the trial and regrade detail) release the connection before
+each storage wait, so a slow store holds no pooled connection; the next query reconnects.
+A close rolls back what is not committed, so the read commits right after the display
+reads, which may queue a preparation. The job part asks the live bucket only for a job
+with no ingested trial, which a trial's own job never is; the other parts read only the
+database.
 
 A durable database queue leases preparation to a serial control-worker consumer.
 The display consumer is supervised by the worker: unexpected cancellation or

@@ -60716,7 +60716,7 @@
     },
     "/trials/{trial_id}/page": {
       "get": {
-        "description": "Answer the page's on-load reads in one request through their own routes, so each\npart keeps that route's authorization, fields and refusals, authenticated once.",
+        "description": "Answer the page's on-load reads, or one group of them, through their own routes,\nso each part keeps that route's authorization, fields and refusals.",
         "operationId": "getTrialPage",
         "parameters": [
           {
@@ -60739,6 +60739,24 @@
               "description": "Carry the transcript's first-step pages",
               "title": "Chunks",
               "type": "boolean"
+            }
+          },
+          {
+            "description": "Carry only this group's parts (`TRIAL_PAGE_GROUPS`)",
+            "in": "query",
+            "name": "group",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Carry only this group's parts (`TRIAL_PAGE_GROUPS`)",
+              "title": "Group"
             }
           }
         ],

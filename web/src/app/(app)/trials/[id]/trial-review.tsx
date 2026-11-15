@@ -107,15 +107,13 @@ export function TrialRunAnalyze({ trialId, devUserId }: { trialId: string; devUs
   ) : null;
 }
 
-/** Read everything the page shows on load in one request, then render the review from it. */
+/** Read what the page shows on load in its group reads, rendering once the trial's own
+ *  detail lands; each other panel takes its group's answer as it arrives. */
 export function TrialReview({ trialId }: { trialId: string }) {
   const queryClient = useQueryClient();
   const { identity } = useIdentity();
   const apiTrial = isApiTrialId(trialId);
-  // A failed page read leaves each panel to read its own route.
-  // Review finding shown invalid: waiting for the whole read is the intent. The page
-  // shows its on-load data at once instead of growing with each answer, and a failed
-  // read falls back.
+  // A failed read leaves each of its panels to read its own route.
   // Review finding shown invalid: no in-app guide change, as the page shows the same
   // panels and options, only sooner. trial-review-page.test.tsx covers the fallback: its
   // fetch stub answers this read 404, and gating on success fails every test there.

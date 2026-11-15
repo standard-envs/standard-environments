@@ -12,9 +12,15 @@ import sqlalchemy as sa
 from test_task_tree_api import _published_task
 from test_trial_artifacts_api import ADMIN, RUNNER, STRANGER, _run, _task
 
-from ge_api.db.tables import DisplayProjectionJob, JobSubmission, TrialReward
+from ge_api.db.tables import (
+    DisplayProjectionJob,
+    JobProviderPhase,
+    JobSubmission,
+    TrialReward,
+)
 from ge_api.db.tables.jobs import REPLACE_GRADING
 from ge_api.services import trial_display
+from ge_api.services.run_outputs import LOCAL_SHIP_PHASE
 from ge_api.testing import SuiteSession, as_user
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.scrubber import Scrubber
@@ -149,6 +155,65 @@ async def test_an_intent_read_carries_no_chunk_pages(
     assert parts == {name: part for name, part in full.items() if name != "chunks"}
 
 
+async def test_the_page_groups_split_the_whole_read(
+    client, session, users, tmp_path, monkeypatch
+):
+    """Each group answers its own parts as the whole read does; together they are the
+    whole read but its transcript pages, which the viewer reads."""
+    from ge_api.routers.trials import TRIAL_PAGE_GROUPS
+
+    trial = await _prepared_trial(
+        session, tmp_path, monkeypatch, visibility=TaskVisibility.PRIVATE, name="groups"
+    )
+    url = f"/trials/{trial.trial_id}/page"
+    full = (await client.get(url, headers=as_user(RUNNER))).json()["parts"]
+    union: dict[str, object] = {}
+    for group, members in TRIAL_PAGE_GROUPS.items():
+        answer = await client.get(url, params={"group": group}, headers=as_user(RUNNER))
+        assert answer.status_code == 200, (group, answer.text)
+        parts = answer.json()["parts"]
+        for name in parts:
+            member = "regrade" if name.startswith("regrade_") else name
+            assert member in members, (group, name)
+        assert not set(parts) & set(union), group
+        union.update(parts)
+    assert union == {name: part for name, part in full.items() if name != "chunks"}
+
+
+async def test_an_unknown_page_group_is_refused(
+    client, session, users, tmp_path, monkeypatch
+):
+    """A group name the registry does not hold is a 422, never the whole read."""
+    trial = await _prepared_trial(
+        session,
+        tmp_path,
+        monkeypatch,
+        visibility=TaskVisibility.PRIVATE,
+        name="nogroup",
+    )
+    answer = await client.get(
+        f"/trials/{trial.trial_id}/page",
+        params={"group": "all"},
+        headers=as_user(RUNNER),
+    )
+    assert answer.status_code == 422
+
+
+def test_the_web_reads_every_page_group():
+    """The web fires one request per registry group, named in `trial-page.ts`."""
+    import re
+    from pathlib import Path
+
+    from ge_api.routers.trials import TRIAL_PAGE_GROUPS
+
+    source = (
+        Path(__file__).resolve().parents[3] / "web/src/data/trial-page.ts"
+    ).read_text()
+    names = re.search(r"TRIAL_PAGE_GROUPS = \[([^\]]*)\]", source)
+    assert names is not None
+    assert re.findall(r'"([a-z_]+)"', names.group(1)) == list(TRIAL_PAGE_GROUPS)
+
+
 async def test_a_private_trial_page_stays_private(
     client, session, users, tmp_path, monkeypatch
 ):
@@ -160,6 +225,14 @@ async def test_a_private_trial_page_stays_private(
     page = await client.get(f"/trials/{trial.trial_id}/page", headers=as_user(STRANGER))
     assert detail.status_code == page.status_code == 404
     assert "parts" not in page.json()
+    for group in ("identity", "verifier", "run"):
+        grouped = await client.get(
+            f"/trials/{trial.trial_id}/page",
+            params={"group": group},
+            headers=as_user(STRANGER),
+        )
+        assert grouped.status_code == 404, group
+        assert "parts" not in grouped.json(), group
 
 
 async def test_a_failing_part_fails_alone(
@@ -294,6 +367,13 @@ async def test_page_carries_the_counted_regrades_reads(
     assert parts["regrade_grading_details"] == await _answer(
         client, f"{base}/grading-details", RUNNER
     )
+    verifier = await client.get(
+        f"/trials/{trial.trial_id}/page",
+        params={"group": "verifier"},
+        headers=as_user(RUNNER),
+    )
+    for name in ("regrade_detail", "regrade_rewards", "regrade_grading_details"):
+        assert verifier.json()["parts"][name] == parts[name], name
 
 
 async def _task_of(session, trial):
@@ -321,3 +401,220 @@ async def test_a_database_failure_fails_the_whole_page(
     monkeypatch.setattr(trials_router, "list_trial_artifacts", lost_connection)
     with pytest.raises(sa.exc.SQLAlchemyError, match="injected database failure"):
         await client.get(f"/trials/{trial.trial_id}/page", headers=as_user(RUNNER))
+
+
+async def _stored_trial_with_regrade(session, tmp_path, store):
+    """An owner's finished trial whose run tree, task bundle and rubric companion are
+    in object storage, with a counted regrade and no prepared display yet."""
+    import os
+
+    task = await _task(session, name="stored", visibility=TaskVisibility.PRIVATE)
+    bundle = tmp_path / "stored-bundle"
+    companion = bundle / "steps" / "research" / "tests" / "grading_config.json"
+    companion.parent.mkdir(parents=True)
+    companion.write_text(
+        json.dumps({"verifiers": [{"verifier_id": "city", "verifier_values": {}}]})
+    )
+    (bundle / "task.toml").write_text(
+        'version = "1.0"\n\n[verifier]\ntimeout_sec = 60\n'
+    )
+    task.archive_digest = (await store.put_dir_layered(bundle)).digest
+    trial = await _run(session, tmp_path, task=task, trial_name="stored__1")
+    trial.finished_at = datetime.now(UTC)
+    trial.harbor_payload = {"agent_result": {"n_input_tokens": 1}}
+    session.add(
+        TrialReward(
+            trial_id=trial.trial_id,
+            dimension="reward",
+            value=0.75,
+            status="scored",
+            kind=None,
+        )
+    )
+    job = await session.get(JobSubmission, trial.job_id)
+    source = Path(job.output_dir) / trial.trial_name
+    report = source / "steps" / "research" / "verifier" / "grade_details.json"
+    report.parent.mkdir(parents=True)
+    report.write_text(
+        json.dumps(
+            {
+                "verifier_results": [
+                    {"verifier_id": "city", "score": 1, "status": "ok"}
+                ],
+                "scoring_results": {"final_score": 1},
+            }
+        )
+    )
+    report.chmod(0o600)
+    snapshot = tmp_path / "stored-snapshot"
+    snapshot.mkdir()
+    (snapshot / "harbor.log").write_text("retained importer log\n")
+    os.rename(source, snapshot / trial.trial_name)
+    stored = await store.put_dir_layered(snapshot)
+    job.output_dir = f"/other-host/cli-cache/{stored.digest.replace(':', '-')}"
+    # A worker-local lane regrades from the tree it shipped, so the owner's detail
+    # reads its regrade choices.
+    session.add(
+        JobProviderPhase(
+            job_id=job.job_id,
+            phase=LOCAL_SHIP_PHASE,
+            provider="docker",
+            external_job_name=str(job.job_id),
+            output_digest=stored.digest,
+        )
+    )
+    regraded = await _run(session, tmp_path, task=task, trial_name="stored__2")
+    regrade_job = await session.get(JobSubmission, regraded.job_id)
+    regrade_job.retry_of_trial_id = trial.trial_id
+    regrade_job.grading_purpose = REPLACE_GRADING
+    regraded.finished_at = datetime.now(UTC)
+    session.add(
+        TrialReward(
+            trial_id=regraded.trial_id,
+            dimension="reward",
+            value=0.25,
+            status="scored",
+            kind=None,
+        )
+    )
+    await session.flush()
+    return trial, regraded
+
+
+#: Groups whose parts wait on storage, and those that never do.
+_STORAGE_GROUPS = {None, "identity", "transcript", "verifier"}
+
+
+@pytest.mark.parametrize(
+    "group", [None, "identity", "transcript", "verifier", "run", "evaluation"]
+)
+async def test_page_reads_hold_no_connection_while_storage_reads(
+    client, session, users, tmp_path, api_app, monkeypatch, group
+):
+    """Every part that waits on storage has released its pooled connection first, and
+    the queries after it reconnect: each part still equals its own route's answer."""
+    import asyncio
+    import time
+
+    trial, regraded = await _stored_trial_with_regrade(
+        session, tmp_path, api_app.state.services.storage
+    )
+    # Writing the trial queued its preparation; drop it so the page read queues one.
+    queued_for_trial = (
+        sa.select(sa.func.count())
+        .select_from(DisplayProjectionJob)
+        .where(DisplayProjectionJob.trial_id == trial.trial_id)
+    )
+    await session.execute(
+        sa.delete(DisplayProjectionJob).where(
+            DisplayProjectionJob.trial_id == trial.trial_id
+        )
+    )
+    # A real close detaches every object and rolls back what is not committed; the
+    # suite's shared session only keeps what the test wrote, so that is committed.
+    await session.commit()
+    session.expunge_all()
+    assert await session.scalar(queued_for_trial) == 0
+    events: list[tuple[str, float]] = []
+    waits: list[tuple[float, float]] = []
+    callers: list[str] = []
+
+    def caller() -> str:
+        """The application frames that asked for this storage read."""
+        import traceback
+
+        return " < ".join(
+            f"{frame.name}:{frame.lineno}"
+            for frame in reversed(traceback.extract_stack())
+            if "/ge_api/" in frame.filename or "/ge_core/" in frame.filename
+        )
+
+    async def released(self):
+        """Close as production does: detach every object, roll back, then release."""
+        self._session.expunge_all()
+        await self._session.rollback()
+        events.append(("release", time.monotonic()))
+
+    def statement(*_args) -> None:
+        """Record one statement on the session's connection."""
+        events.append(("statement", time.monotonic()))
+
+    def slow(read):
+        """Wrap one storage read in a fixed wait the test can find."""
+        if asyncio.iscoroutinefunction(read):
+
+            async def waited(*args, **kwargs):
+                """Wait on the store, then read."""
+                start = time.monotonic()
+                await asyncio.sleep(0.02)
+                waits.append((start, time.monotonic()))
+                callers.append(caller())
+                return await read(*args, **kwargs)
+
+            return waited
+
+        def blocked(*args, **kwargs):
+            """Wait on the store in this thread, then read."""
+            start = time.monotonic()
+            time.sleep(0.02)
+            waits.append((start, time.monotonic()))
+            callers.append(caller())
+            return read(*args, **kwargs)
+
+        return blocked
+
+    monkeypatch.setattr(SuiteSession, "close", released)
+    for store in (api_app.state.services.storage, api_app.state.artifact_storage):
+        for name in ("get_prefix", "exists", "stat", "open_reader", "read_range"):
+            monkeypatch.setattr(store, name, slow(getattr(store, name)))
+    engine = session.bind.engine.sync_engine
+    sa.event.listen(engine, "before_cursor_execute", statement)
+    try:
+        page = await client.get(
+            f"/trials/{trial.trial_id}/page",
+            params={} if group is None else {"group": group},
+            headers=as_user(RUNNER),
+        )
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", statement)
+    assert page.status_code == 200, page.text
+    held: list[tuple[float, float]] = []
+    opened = None
+    for kind, at in [*events, ("release", time.monotonic())]:
+        if kind == "statement" and opened is None:
+            opened = at
+        elif kind == "release" and opened is not None:
+            held.append((opened, at))
+            opened = None
+    overlapping = [
+        who
+        for (start, end), who in zip(waits, callers, strict=True)
+        if any(min(end, until) > max(start, since) for since, until in held)
+    ]
+    assert bool(waits) is (group in _STORAGE_GROUPS), len(waits)
+    assert overlapping == [], "\n".join(overlapping)
+
+    if group in (None, "transcript"):
+        # The display read queued a preparation, and the closes after it kept it.
+        assert await session.scalar(queued_for_trial) == 1
+
+    base, again = f"/trials/{trial.trial_id}", f"/trials/{regraded.trial_id}"
+    routes = {
+        "detail": (base, {}),
+        "rewards": (f"{base}/rewards", {}),
+        "gradings": (f"{base}/gradings", {}),
+        "human_review": (f"{base}/human-review", {}),
+        "analysis": (f"{base}/analysis", {}),
+        "artifacts": (f"{base}/artifacts", {}),
+        "grading_details": (f"{base}/grading-details", {}),
+        "display": (f"{base}/display", {}),
+        "job": (f"/jobs/{trial.job_id}", {}),
+        "task_toml": (f"/tasks/{trial.task_id}/file", {"path": "task.toml"}),
+        "regrade_detail": (again, {}),
+        "regrade_rewards": (f"{again}/rewards", {}),
+        "regrade_grading_details": (f"{again}/grading-details", {}),
+    }
+    parts = page.json()["parts"]
+    for name, part in parts.items():
+        route, params = routes[name]
+        assert part == await _answer(client, route, RUNNER, **params), name

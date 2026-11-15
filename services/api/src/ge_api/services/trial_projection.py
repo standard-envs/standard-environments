@@ -27,7 +27,7 @@ join the trial back to its task.
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -194,6 +194,40 @@ async def visible_trial(
     return trial
 
 
+async def counted_regrade_id(
+    session: AsyncSession,
+    principal: Principal,
+    trial: Trial,
+    root: Trial | None = None,
+) -> UUID | None:
+    """The regrade the leaderboards count for *trial*, named only to its owner on the
+    lineage root; *root* is that root when the caller has already read it."""
+    if trial.submitted_by != principal.user_id:
+        return None
+    if root is None:
+        try:
+            root = await regrade_root_trial(session, trial)
+        except JobSubmissionRefused:
+            root = trial
+    if root is not trial:
+        return None
+    # Only the original names a regrade: the one the leaderboards count, so a
+    # pending, failed, errored, purged or outranked regrade is never shown.
+    return await session.scalar(
+        sa.select(Trial.trial_id)
+        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+        .where(
+            JobSubmission.retry_of_trial_id == trial.trial_id,
+            JobSubmission.status == RunStatus.SUCCEEDED,
+            JobSubmission.purged_at.is_(None),
+            authoritative_trial(Trial),
+            complete_grade(),
+        )
+        .order_by(Trial.trial_id.desc())
+        .limit(1)
+    )
+
+
 async def load_trial_detail(
     session: AsyncSession,
     principal: Principal,
@@ -202,10 +236,10 @@ async def load_trial_detail(
     *,
     grading_actions: bool = True,
     preferences: dict[UUID, HumanPreferenceRead] | None = None,
+    before_io: Callable[[], Awaitable[None]] | None = None,
 ) -> TrialDetail:
-    """Load authorized scores, criteria, retry eligibility and retained metadata; a
-    reader with no Retry grading button skips the eligibility with *grading_actions*,
-    and a caller loading many details passes their batched human *preferences*."""
+    """Authorized scores, criteria, retry eligibility and metadata; *grading_actions*
+    skips eligibility, *before_io* runs before its bundle reads, *preferences* batch."""
     trial = await visible_trial(session, principal, trial_id)
     rewards = await session.scalars(
         sa.select(TrialReward)
@@ -289,22 +323,9 @@ async def load_trial_detail(
             detail.grading_retry_job_status = str(retry_job.status)
             if grading_replacement_is_active(retry_job):
                 detail.grading_retry_reason = GRADING_ACTIVE_REPLACEMENT
-        if root is trial:
-            # Only the original names a regrade: the one the leaderboards count, so a
-            # pending, failed, errored, purged or outranked regrade is never shown.
-            detail.grading_retry_trial_id = await session.scalar(
-                sa.select(Trial.trial_id)
-                .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
-                .where(
-                    JobSubmission.retry_of_trial_id == trial.trial_id,
-                    JobSubmission.status == RunStatus.SUCCEEDED,
-                    JobSubmission.purged_at.is_(None),
-                    authoritative_trial(Trial),
-                    complete_grade(),
-                )
-                .order_by(Trial.trial_id.desc())
-                .limit(1)
-            )
+        detail.grading_retry_trial_id = await counted_regrade_id(
+            session, principal, trial, root
+        )
         if detail.grading_retry_reason is None:
             # Any retained trial is regradable (principal, 2026-09-15); what
             # went wrong last time is on `attempt_failure`, not a gate here.
@@ -315,7 +336,11 @@ async def load_trial_detail(
             else:
                 try:
                     choices = await regrade_task_choices(
-                        session, root, principal=principal, storage=services.storage
+                        session,
+                        root,
+                        principal=principal,
+                        storage=services.storage,
+                        before_io=before_io,
                     )
                 except (RegradeEligibilityUnavailable, TaskStorageUnreachable):
                     logger.warning(

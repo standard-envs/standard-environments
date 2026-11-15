@@ -94,3 +94,15 @@
   kind: reread
   status: pass
   method: "Read the page-read paragraph against claim() in web/src/data/trial-page.ts (promise and data-update-count fence) and against get_trial_grading_details, read_visible_task_manifest(before_io) and locate_trial_artifacts(before_io=session.close) for the storage-wait release."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/perf-trial-page-prepared-read"
+  at: "2026-11-15T08:34:02Z"
+  kind: reread
+  status: pass
+  method: "Read the new sentence against regrade.regrade_task_choices (before_io after regrade_refusals, before the inspect gather), trial_projection.load_trial_detail (before_io passed through) and routers/trials get_trial and get_trial_page (session.close); test_page_reads_hold_no_connection_while_storage_reads covers it. The rest of the note was not re-read."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/perf-trial-page-prepared-read"
+  at: "2026-11-15T08:34:03Z"
+  kind: reread
+  status: pass
+  method: "Read the page-read paragraphs against routers/trials TRIAL_PAGE_GROUPS and get_trial_page (group 422, visible_trial for non-identity groups, commit after the display block, before_io on detail and regrade detail), get_job/_read (bucket asked only without ingested trials), web trial-page.ts (TRIAL_PAGE_GROUPS, claim, pageAnswers, groupCarrying) and trial-review.tsx."

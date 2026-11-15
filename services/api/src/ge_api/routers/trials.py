@@ -144,6 +144,7 @@ from ge_api.services.trial_artifacts import (
 )
 from ge_api.services.trial_gradings import trial_gradings
 from ge_api.services.trial_projection import (
+    counted_regrade_id,
     leaderboard_counted_trial_ids,
     load_trial_detail,
     trial_read,
@@ -862,8 +863,11 @@ async def get_trial(
     services: CoreServices,
     trial_id: UUID,
 ) -> TrialDetail:
-    """Return the shared authorized trial projection."""
-    return await load_trial_detail(session, principal, services, trial_id)
+    """Return the shared authorized trial projection, releasing the connection before
+    the regrade choices' bundle reads; the queries after them reconnect."""
+    return await load_trial_detail(
+        session, principal, services, trial_id, before_io=session.close
+    )
 
 
 @router.post(
@@ -2109,6 +2113,17 @@ async def _page_part(response_type: Any, read: Any) -> dict[str, Any]:
 # Review finding shown invalid: kept in the router on purpose. The page read calls
 # this module's route handlers so each part is that route's own answer; a separate
 # module would import the router layer back into a service.
+# Which parts each request of a page load carries; `regrade` is the counted regrade's
+# detail, rewards and grading details. Detail goes alone so no part delays identity.
+TRIAL_PAGE_GROUPS: dict[str, frozenset[str]] = {
+    "identity": frozenset({"detail"}),
+    "transcript": frozenset({"display", "artifacts"}),
+    "verifier": frozenset({"rewards", "grading_details", "regrade", "task_toml"}),
+    "run": frozenset({"job", "analysis"}),
+    "evaluation": frozenset({"gradings", "human_review"}),
+}
+
+
 @router.get("/{trial_id}/page", summary="Everything the trial page shows on load")
 async def get_trial_page(
     principal: CurrentUser,
@@ -2123,31 +2138,65 @@ async def get_trial_page(
     chunks: Annotated[
         bool, Query(description="Carry the transcript's first-step pages")
     ] = True,
+    group: Annotated[
+        str | None,
+        Query(description="Carry only this group's parts (`TRIAL_PAGE_GROUPS`)"),
+    ] = None,
 ) -> TrialPageRead:
-    """Answer the page's on-load reads in one request through their own routes, so each
-    part keeps that route's authorization, fields and refusals, authenticated once."""
+    """Answer the page's on-load reads, or one group of them, through their own routes,
+    so each part keeps that route's authorization, fields and refusals."""
     from ge_api.routers.jobs import get_job
     from ge_api.routers.tasks import get_task_file
 
-    detail = await load_trial_detail(session, principal, services, trial_id)
-    # Review finding shown invalid: the parts run one after another in one session, so
-    # a page holds one pooled connection and signs in once; concurrent parts would hold
-    # about nine of the pool's fifteen connections per page.
-    parts: dict[str, dict[str, Any]] = {
-        "detail": await _page_part(TrialDetail, _ready(detail)),
-        "rewards": await _page_part(
+    if group is not None and group not in TRIAL_PAGE_GROUPS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"no trial page group {group}",
+        )
+    wanted = TRIAL_PAGE_GROUPS[group] if group is not None else None
+
+    def wants(part: str) -> bool:
+        """Whether this read carries *part*: every part without a group."""
+        return wanted is None or part in wanted
+
+    parts: dict[str, dict[str, Any]] = {}
+    if wants("detail"):
+        detail = await load_trial_detail(
+            session, principal, services, trial_id, before_io=session.close
+        )
+        job_id, task_id = detail.job_id, detail.task_id
+        regrade_id = detail.grading_retry_trial_id
+        parts["detail"] = await _page_part(TrialDetail, _ready(detail))
+    else:
+        # The same refusal as the detail's: an unreadable trial is a 404 with no parts.
+        trial = await visible_trial(session, principal, trial_id)
+        job_id, task_id = trial.job_id, trial.task_id
+        regrade_id = (
+            await counted_regrade_id(session, principal, trial)
+            if wants("regrade")
+            else None
+        )
+    # Review finding shown invalid: a request's parts run one after another in one
+    # session, so it holds one pooled connection; concurrent parts would hold about
+    # nine of the pool's fifteen per page, where the five group requests hold five.
+    if wants("rewards"):
+        parts["rewards"] = await _page_part(
             list[TrialRewardRead], get_trial_rewards(principal, session, trial_id)
-        ),
-        "gradings": await _page_part(
+        )
+    if wants("gradings"):
+        parts["gradings"] = await _page_part(
             list[TrialGradingRead], get_trial_gradings(principal, session, trial_id)
-        ),
-        "human_review": await _page_part(
+        )
+    if wants("human_review"):
+        parts["human_review"] = await _page_part(
             TrialHumanReviewRead, get_trial_human_review(principal, session, trial_id)
-        ),
-        "analysis": await _page_part(
+        )
+    if wants("analysis"):
+        parts["analysis"] = await _page_part(
             TrialAnalysisRead, get_trial_analysis(principal, session, trial_id)
-        ),
-        "artifacts": await _page_part(
+        )
+    if wants("artifacts"):
+        parts["artifacts"] = await _page_part(
             list[TrialArtifactRead],
             list_trial_artifacts(
                 principal,
@@ -2157,8 +2206,9 @@ async def get_trial_page(
                 lane_outputs,
                 trial_id,
             ),
-        ),
-        "grading_details": await _page_part(
+        )
+    if wants("grading_details"):
+        parts["grading_details"] = await _page_part(
             RetainedGradingRead,
             get_trial_grading_details(
                 principal,
@@ -2169,25 +2219,31 @@ async def get_trial_page(
                 lane_outputs,
                 trial_id,
             ),
-        ),
-        "display": await _page_part(
+        )
+    if wants("display"):
+        parts["display"] = await _page_part(
             dict[str, Any], get_trial_display(principal, session, trial_id)
-        ),
-    }
-    display = parts["display"]["body"]
-    if chunks and display.get("state") == "ready" and display.get("chunk_count", 0) > 0:
-        parts["chunks"] = await _first_step_pages(
-            principal, session, trial_id, display["revision"]
         )
-    if detail.job_id is not None:
+        display = parts["display"]["body"]
+        ready = display.get("state") == "ready" and display.get("chunk_count", 0) > 0
+        if chunks and wanted is None and ready:
+            parts["chunks"] = await _first_step_pages(
+                principal, session, trial_id, display["revision"]
+            )
+        # The display reads may queue a preparation; later parts close the session
+        # before storage reads, and a close rolls back what is not committed.
+        await session.commit()
+    if wants("job") and job_id is not None:
         parts["job"] = await _page_part(
-            JobSubmissionRead, get_job(principal, session, live_relays, detail.job_id)
+            JobSubmissionRead, get_job(principal, session, live_relays, job_id)
         )
-    regrade_id = detail.grading_retry_trial_id
-    if regrade_id is not None and regrade_id != trial_id:
+    if wants("regrade") and regrade_id is not None and regrade_id != trial_id:
         # The verifier shows the counted regrade's grading, so its reads come too.
         regrade = await _page_part(
-            TrialDetail, load_trial_detail(session, principal, services, regrade_id)
+            TrialDetail,
+            load_trial_detail(
+                session, principal, services, regrade_id, before_io=session.close
+            ),
         )
         parts["regrade_detail"] = regrade
         if regrade["status"] == status.HTTP_200_OK:
@@ -2206,13 +2262,10 @@ async def get_trial_page(
                     regrade_id,
                 ),
             )
-    if detail.task_id is not None:
-        # Last: the task file route closes the session before it reads storage, and
-        # closing rolls back, so a display preparation queued above is committed first.
-        await session.commit()
+    if wants("task_toml") and task_id is not None:
         parts["task_toml"] = await _page_part(
             TaskFileRead,
-            get_task_file(principal, session, storage, detail.task_id, "task.toml"),
+            get_task_file(principal, session, storage, task_id, "task.toml"),
         )
     return TrialPageRead.model_validate({"trial_id": trial_id, "parts": parts})
 

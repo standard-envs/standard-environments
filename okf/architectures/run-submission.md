@@ -1003,7 +1003,10 @@ since in production they were mostly quotas that reset hours later.
   the second through `retry_of_trial_id`, and `regrade.recorded_version_refusal` reads
   both inside `regrade.task_toml_regrade_reasons`. So the version choices, the submit
   admission and a round's regrade plan all apply it, and the run-group panel's count
-  reads it for every slot that kept a trial, with no bundle read. Other versions stay
+  reads it for every slot that kept a trial, with no bundle read. `regrade_task_choices`
+  reads every version's bundle after its queries, and a read-only caller (the trial detail
+  route and the trial page) passes `before_io=session.close` so the pooled connection is
+  released across those reads. Other versions stay
   open, since only Harbor can judge their declared inputs. A record nothing has refused
   is still asked of Harbor once. Before this, seven Gemini trials whose agent never ran
   each booted a grader VM that Harbor refused.
