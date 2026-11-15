@@ -100,14 +100,8 @@ from ge_core.harbor_runtime import (
 )
 from ge_core.harbor_runtime import runtime_state as probe_runtime_state
 from ge_core.models.credential import AGENT_CREDENTIAL_FILES
-from ge_core.models.job_env import (
-    JOB_ENV_SELECTOR_NAMES,
-    judge_provider_for_selector,
-)
-from ge_core.models.model_providers import (
-    JudgeSelector,
-    litellm_byok_provider_for_model,
-)
+from ge_core.models.job_env import JOB_ENV_SELECTOR_NAMES, api_judge_model_fill
+from ge_core.models.model_providers import litellm_byok_provider_for_model
 from ge_core.models.model_shapes import (
     is_cheaperinference_judge_route,
     is_self_hosted_judge_route,
@@ -1075,14 +1069,9 @@ class LocalHarborRunner:
         )
         # An API judge names its model in REWARDKIT_JUDGE; a grader that needs
         # REWARDKIT_MODEL too gets the same value, which Reward Kit accepts or ignores.
-        judge = verifier_env.get("REWARDKIT_JUDGE", "")
-        routed = judge_provider_for_selector(judge)
-        if (
-            routed is not None
-            and routed.judge_selector is JudgeSelector.PROVIDER_ROUTE
-            and not verifier_env.get("REWARDKIT_MODEL")
-        ):
-            verifier_env["REWARDKIT_MODEL"] = judge
+        fill = api_judge_model_fill(verifier_env.get("REWARDKIT_JUDGE"))
+        if fill is not None and not verifier_env.get("REWARDKIT_MODEL"):
+            verifier_env["REWARDKIT_MODEL"] = fill
         # A bare drop-params keeps API judges that reject `reasoning_effort` working,
         # and the minimum makes the grader hold its CLI judge to the pinned release.
         verifier_env["LITELLM_DROP_PARAMS"] = "true"

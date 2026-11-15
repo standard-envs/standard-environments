@@ -505,6 +505,55 @@ def test_a_saved_key_judge_records_its_gateway_env_without_an_agent_route() -> N
     )
 
 
+def _api_judge_trial(judge: str, model: str | None) -> dict:
+    """A trial a saved-key API judge graded, with the grader env the runner writes."""
+    trial = payload()
+    trial["config"]["agent"]["model_name"] = "anthropic/claude-sonnet-5"
+    env = {
+        "AGY_CLI_DISABLE_AUTO_UPDATE": "true",
+        "DISABLE_AUTOUPDATER": "1",
+        "LITELLM_DROP_PARAMS": "true",
+        "OPENAI_API_KEY": "[redacted:credential]",
+        "OPENAI_BASE_URL": "https://gateway.example/v1",
+        "REWARDKIT_JUDGE": judge,
+        "REWARDKIT_JUDGE_EFFORT": "medium",
+    }
+    if model is not None:
+        env["REWARDKIT_MODEL"] = model
+    trial["config"]["verifier"] = {"env": env}
+    return trial
+
+
+def _api_judge_record(trial: dict, judge: str) -> tuple[dict[str, object], str] | None:
+    """The record of a trial whose job named the API judge and no judge model."""
+    return evaluation_config(
+        trial,
+        credential_source=CredentialSource.BYO_API_KEY,
+        judge_credential_source=CredentialSource.BYO_API_KEY,
+        judge_env={"REWARDKIT_JUDGE": judge, "REWARDKIT_JUDGE_EFFORT": "medium"},
+        uses_gateway_route=False,
+    )
+
+
+def test_an_api_judge_keeps_its_record_when_the_runner_fills_its_model() -> None:
+    """The runner fills REWARDKIT_MODEL with an API judge's selector; same record."""
+    judge = "openai/byok/anthropic/claude-haiku-5-5"
+
+    before_the_fill = _api_judge_record(_api_judge_trial(judge, None), judge)
+    filled = _api_judge_record(_api_judge_trial(judge, judge), judge)
+
+    assert before_the_fill is not None
+    assert filled == before_the_fill
+
+
+def test_a_grader_model_the_job_never_named_is_not_the_runners_fill() -> None:
+    """Only the judge's own selector is the fill; any other model stays unrecorded."""
+    judge = "openai/byok/anthropic/claude-haiku-5-5"
+    other = "openai/byok/anthropic/claude-opus-5-5"
+
+    assert _api_judge_record(_api_judge_trial(judge, other), judge) is None
+
+
 @pytest.mark.parametrize(
     ("hosts", "resolved"),
     [(["gateway.example"], True), (["gateway.example", "other.example"], False)],

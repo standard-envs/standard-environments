@@ -43,6 +43,7 @@ from ge_core.models.credential import (
 )
 from ge_core.models.job_env import (
     JOB_ENV_SELECTOR_NAMES,
+    api_judge_model_fill,
     effort_selector,
     judge_provider_for_selector,
     safe_job_env_selectors,
@@ -1197,16 +1198,28 @@ def _recorded_judge_env(config: Mapping[str, Any]) -> dict[str, str]:
 def _grader_judge_env(
     config: Mapping[str, Any], judge_env: Mapping[str, str]
 ) -> dict[str, str]:
-    """Grader env judge selectors that agree with the judge identity, or are unset in
-    both: an empty one beside a job row naming a value means the grader lacked it."""
+    """Grader env judge selectors that agree with the judge identity, are unset in both,
+    or are the model the runner fills for an API judge whose job named none."""
     verifier = config.get("verifier")
     env = verifier.get("env") if isinstance(verifier, Mapping) else None
     if not isinstance(env, Mapping):
         return {}
+    # An empty selector beside a job row naming a value means the grader lacked it.
+    expected = {name: judge_env.get(name, "") for name in JUDGE_ENV_NAMES}
+    fill = api_judge_model_fill(judge_env.get("REWARDKIT_JUDGE"))
     return {
         name: value
         for name, value in env.items()
-        if name in JUDGE_ENV_NAMES and judge_env.get(name, "") == value
+        if name in JUDGE_ENV_NAMES
+        and (
+            value == expected[name]
+            or (
+                name == "REWARDKIT_MODEL"
+                and not expected[name]
+                and fill is not None
+                and value == fill
+            )
+        )
     }
 
 
