@@ -7,7 +7,7 @@ same audience rule without creating a runs <-> dataset_reads import cycle.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from typing import Any
+from typing import Any, Literal
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -108,16 +108,18 @@ def _signed_in_runs() -> sa.ColumnElement[bool]:
     return sa.and_(job_evidence_allowed(None), _public_task_runs())
 
 
+Audience = Literal["public", "signed_in", "evidence"]
+
 #: Who sees a run that is neither their own nor shared with them, narrowest first.
-#: Each audience holds the ones before it, so a run is keyed by the first it meets.
-AUDIENCES: dict[str, Callable[[], sa.ColumnElement[bool]]] = {
+#: Each holds the ones before it (`test_each_audience_holds_the_narrower_ones`).
+AUDIENCES: dict[Audience, Callable[[], sa.ColumnElement[bool]]] = {
     "public": _visitor_runs,
     "signed_in": _signed_in_runs,
     "evidence": lambda: job_evidence_allowed(None),
 }
 
 
-def viewer_audience(principal: Principal | None) -> str:
+def viewer_audience(principal: Principal | None) -> Audience:
     """The widest audience *principal* belongs to: visitor, signed-in or operator."""
     if principal is None:
         return "public"

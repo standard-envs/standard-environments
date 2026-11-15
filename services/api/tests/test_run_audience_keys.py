@@ -36,6 +36,7 @@ from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.db.tables.task_run_returns import TaskRunReturn
 from ge_api.services.benchmark_access import shared_job
 from ge_api.services.run_visibility import (
+    AUDIENCES,
     job_visible_to,
     keyed_runs_visible,
     run_audience_keys,
@@ -431,3 +432,12 @@ async def test_the_key_walk_starts_only_from_jobs_naming_a_parent(session, users
     plan = json.loads(plan) if isinstance(plan, str) else plan
     # The lineage walk once, and `shared_job`'s own walk for the live checks.
     assert _unions(plan[0]["Plan"]) == 2
+
+
+async def test_each_audience_holds_the_narrower_ones(session, users):
+    """`AUDIENCES` runs narrowest first: a run an audience reaches, each wider one
+    reaches too, so a run's first audience and a viewer's narrower ones suffice."""
+    jobs, _, _ = await _corpus(session)
+    reached = [await _visible(session, jobs, build()) for build in AUDIENCES.values()]
+    for narrow, wide in zip(reached, reached[1:], strict=False):
+        assert narrow < wide
