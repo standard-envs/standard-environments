@@ -421,10 +421,14 @@ async def test_each_write_rebuilds_only_its_publication(session, users) -> None:
             )
             tasks[name, ordinal] = task
     orphan = await _orphan(session, "inc")
+    await _without_apps(session, *ids.values())
     await rebuild_benchmark_facets(session)
     assert await _rewritten(session) == set()
 
+    await _task_count(session, ids["one"], 3)
     added = await _member(session, ids["one"], ordinal=2, seed="inc-one")
+    await _without_apps(session, ids["one"])
+    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
     await _classify(
         session, added, domain="health_medicine", capability="data_analysis_modeling"
     )
@@ -496,6 +500,17 @@ async def test_a_truncate_marks_every_stored_publication(session, users) -> None
     assert await _stored(session) == set()
 
 
+async def _without_apps(session: AsyncSession, *dataset_ids: UUID) -> None:
+    """Members of *dataset_ids* that use no app, so the deferred check that each app
+    binds a component passes without one."""
+    await session.flush()
+    await session.execute(
+        sa.update(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.dataset_id.in_(dataset_ids))
+        .values(app_identities=[])
+    )
+
+
 async def _built(session: AsyncSession, seed: str) -> tuple[UUID, list[Task], Task]:
     """A built publication of two classified members, the second with no capability
     yet, and a classified task no publication pins."""
@@ -518,6 +533,7 @@ async def _built(session: AsyncSession, seed: str) -> tuple[UUID, list[Task], Ta
     await _classify(
         session, orphan, domain="mathematics", capability="coding_software_maintenance"
     )
+    await _without_apps(session, dataset_id)
     await rebuild_benchmark_facets(session)
     assert await _marked(session) == set()
     return dataset_id, members, orphan
@@ -529,9 +545,19 @@ async def _keys(session: AsyncSession) -> set[str]:
     return {item.key for item in [*facets.domains, *facets.capabilities]}
 
 
+async def _task_count(session: AsyncSession, dataset_id: UUID, count: int) -> None:
+    """Set *dataset_id*'s `task_count`, which publish writes with its members."""
+    await session.execute(
+        sa.update(Dataset)
+        .where(Dataset.dataset_id == dataset_id)
+        .values(task_count=count)
+    )
+
+
 async def _marks_and_rebuilds(session: AsyncSession, dataset_id: UUID) -> set[str]:
-    """After a write: it marked only *dataset_id*, every viewer reads the live counts
-    before and after the rebuild, and the keys read once rebuilt."""
+    """After a write the deferred checks pass, it marked only *dataset_id*, every viewer
+    reads the live counts before and after the rebuild; the keys read once rebuilt."""
+    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
     assert await _marked(session) == {dataset_id}
     await _assert_parity(session)
     assert await _rewritten(session) == {dataset_id}
@@ -540,8 +566,9 @@ async def _marks_and_rebuilds(session: AsyncSession, dataset_id: UUID) -> set[st
 
 
 async def test_a_new_member_marks_its_publication(session, users) -> None:
-    """A membership row alone, for a task already classified, as publish writes it."""
+    """A membership row and the task count it raises, for a task already classified."""
     dataset_id, _members, orphan = await _built(session, "facet-pin")
+    await _task_count(session, dataset_id, 3)
     session.add(
         CanonicalDatasetTask(
             dataset_id=dataset_id,
@@ -565,8 +592,9 @@ async def test_a_new_member_marks_its_publication(session, users) -> None:
 
 
 async def test_a_removed_member_marks_its_publication(session, users) -> None:
-    """Deleting a membership row drops its task's labels from the counts."""
+    """Deleting the last membership row and its count drops its task's labels."""
     dataset_id, members, _orphan = await _built(session, "facet-drop")
+    await _task_count(session, dataset_id, 1)
     await session.execute(
         sa.delete(CanonicalDatasetTask).where(
             CanonicalDatasetTask.task_id == members[1].task_id
