@@ -260,8 +260,10 @@ estimate, billed and allocated cents and its parts; `compute_usage_month_lines` 
 month's lines, its Cloud Run pools by day and its newest usage day. Statement triggers on the
 books append asks in the writer's commit. A new attempt asks for its numbers, and for its
 month while the month has no row. A new amount asks for its attempt's numbers. A new allocated
-amount also asks for its booked month and for every attempt an earlier run of the same
-(service, day) gave a share to, since the new run replaces those shares. A new bill line asks
+amount also asks for its booked month and for its (service, day) in `compute_usage_day_asks`,
+since the new run replaces that day's earlier shares; the worker rewrites every attempt any run
+of the day gave a share to. The trigger asks per statement and joins nothing, because
+`allocate_day` inserts one row per statement (a 2,285-row run is 2,285 statements). A new bill line asks
 for its booked month and its usage month. Each ask wakes `queue:compute-usage`, and
 the worker's control consumer (`services/compute_usage_stored.py`) rewrites the asked rows with
 `attempt_numbers` and `month_lines`, the same calculators a read used before, then deletes the
