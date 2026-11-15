@@ -694,7 +694,7 @@ async def list_dataset_tasks(
     rows, total = await list_publication_tasks(
         session, principal, dataset_id, limit=limit, offset=offset
     )
-    reads = await task_reads(session, (row.task for row in rows))
+    reads = await task_reads(session, (row.task for row in rows), principal=principal)
     return Page(
         items=[
             DatasetTaskRead(

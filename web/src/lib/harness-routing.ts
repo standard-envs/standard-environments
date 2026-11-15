@@ -544,7 +544,7 @@ export function catalogModelProvider(
   return model.provider || undefined;
 }
 
-/** "OpenRouter · platform key": a gateway route named by its provider, never
+/** "OpenRouter · owner's key": a gateway route named by its provider, never
  *  by the LiteLLM orchestration behind it (principal, 2026-09-16). */
 export function platformRouteLabel(
   agent: AgentRosterEntry | undefined,
@@ -561,7 +561,7 @@ export function platformRouteLabel(
 /** The platform-key badge for one provider; an unknown provider is not
  *  guessed, the badge just says which key pays. */
 export function platformProviderLabel(provider?: CredentialProvider): string {
-  return provider ? `${providerLabel(provider)} · platform key` : "Platform key";
+  return provider ? `${providerLabel(provider)} · owner's key` : "Owner's key";
 }
 
 /** "CheaperInference · main key": a user-funded gateway route by provider

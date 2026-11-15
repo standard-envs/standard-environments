@@ -260,7 +260,11 @@ async def get_submission(
         .order_by(Review.created_at.asc())
     )
     detail = SubmissionDetail.model_validate(submission)
-    detail.task = await task_read(session, task) if task is not None else None
+    detail.task = (
+        await task_read(session, task, principal=principal)
+        if task is not None
+        else None
+    )
     if submission.draft_revision_id is not None:
         revision = await session.get(DraftRevision, submission.draft_revision_id)
         if revision is not None:

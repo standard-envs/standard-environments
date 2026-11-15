@@ -12760,6 +12760,31 @@
         "title": "ForkDraftLineageRead",
         "type": "object"
       },
+      "ForkOriginRead": {
+        "description": "The origin version a fork came from, and its line's newest accepted version above\nit, each named only when the reader may open that version (`task_reads`).",
+        "properties": {
+          "latest_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Version"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "ForkOriginRead",
+        "type": "object"
+      },
       "ForkRequest": {
         "additionalProperties": false,
         "description": "Fork visible tasks under the caller's org, optionally into one benchmark.",
@@ -30170,6 +30195,16 @@
             "title": "Environments",
             "type": "array"
           },
+          "fork_origin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ForkOriginRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "forked_from_digest": {
             "anyOf": [
               {
@@ -30675,6 +30710,16 @@
             },
             "title": "Environments",
             "type": "array"
+          },
+          "fork_origin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ForkOriginRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "forked_from_digest": {
             "anyOf": [
@@ -49661,7 +49706,7 @@
     },
     "/repo-sources": {
       "get": {
-        "description": "Only the caller's own, newest *limit* first.",
+        "description": "Only the caller's own, newest *limit* first; `full_name` keeps those of that\n`owner/name`, ignoring case, as `se push --repo` asks.",
         "operationId": "listSources",
         "parameters": [
           {
@@ -49674,6 +49719,23 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "full_name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Full Name"
             }
           }
         ],

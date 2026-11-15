@@ -175,6 +175,7 @@ covers:
   - "web/src/app/(app)/benchmarks/benchmarks-index.tsx"
   - "web/src/data/trial-stream.ts"
   - "web/src/app/(app)/runs/runs-activity.tsx"
+  - "web/src/app/(app)/runs/runs-lists.tsx"
   - "web/src/app/(app)/runs/runs-surface.tsx"
   - "web/src/app/(app)/runs/runs-table.tsx"
   - "web/src/app/(app)/runs/stage-tone.ts"
@@ -200,6 +201,17 @@ The browser reads the associated task's bounded `task.toml` file for a simple `[
 The runs table labels another user's linked trial as shared. An unlinked activity row says no trial is available from that row; ownership alone no longer produces a claim that a trajectory is unreadable. Trial and task authorization, owner-only execution logs, and private-task visibility remain enforced by the existing APIs.
 
 Runs-page headers omit internal SPEC badges, and run-group concurrency copy omits the subscription-setting parenthetical.
+
+The global Runs page and every benchmark Runs tab, dataset and custom, open with Only
+mine checked, on every lane (`RunsLists`, issue 1830, 2026-11-14). The in-progress strip
+and the individual runs table then both send `submitted_by` with the viewer's id, so each
+shows only the viewer's own runs. Clearing the box widens both to every run
+`job_visible_to` admits. A `/runs?q=` link (the retry, replacement and regrade links)
+opens with the box clear, because the job it names may be another account's. Followed
+from the open Runs page, the link also clears the box and fills the search, because
+`RunsSurface` keys `RunsLists` on the search and so remounts both lists (2026-11-15). A
+benchmark's run groups table is not filtered by it, and
+`GET /runs` and `GET /runs/active` without `submitted_by` still return every visible run.
 
 Global Runs and public/custom benchmark Runs tabs share four-item scroll viewports for
 individual runs and in-progress benchmark, task and run lists. Each archive run includes
@@ -390,7 +402,10 @@ pass reads the exception type from the failure message ingestion wrote
 (`classify_agent_record` writes `<type>: <message>` and `bounded_message` keeps its head),
 the usage from the stored `agent_result`, and the grade from the retained
 `verifier_result`. It restores the rewards ingestion had set to `errored` /
-`agent_failed`, and requires the same finished
+`agent_failed`, leaves an attempt whose stored rows hold any other errored dimension (the
+reward errors ingest kept, passed back to `graded_agent_error` as its sidecar, as live ingest
+passes them: a judge's error by its kind, and an aggregate one because ingest stores an
+aggregate error only on a dimension with no score), and requires the same finished
 timestamp, evidence and model-call proof as the timeout repair, and leaves an attempt whose
 grader attested `batch_grader_incomplete`, which ingest fails as `verifier_not_scored`; a
 rewardless split grade always carries that reason, so this pass never writes a 0. It is not paged by
@@ -1271,6 +1286,16 @@ that leaves any current slot without a complete grade is in no cohort, on any la
 `GET /run-groups/{id}/cohort` answers 409 with "Not comparable: every run must
 finish with a graded result.", and the runs table shows that sentence in
 the cohort box as plain text, not as an error (2026-10-07).
+
+A cohort lists only groups its viewer may read, on every lane. A dataset group's
+cohort pools every account's groups that are not owner-only. A custom benchmark
+group's cohort holds the viewer's own groups plus those `shared_group` admits: the
+viewer owns the benchmark, holds a share of it, or it is published. The viewer's own
+groups, owner-only ones included, stay in it whether the viewer opens one of them or
+another account's shared group. When a benchmark is unpublished or a share is
+revoked, other accounts' groups leave the viewer's cohort, as they leave the group
+list, and opening another account's group there returns 404 (`read_run_group_cohort`,
+issue 1830, 2026-11-14). An admin's cohort is unchanged.
 
 What each lane stamps, and why the rule changed on 2026-10-06. GCP Batch earns
 `batch_attested` from `batch_evidence.inspect_batch_runs`. The Docker lane runs

@@ -26,6 +26,7 @@ import type {
   AttemptFailure,
   CredentialKind,
   CredentialProvider,
+  ForkOrigin,
   TaskProvenance,
   TaskState,
 } from "@/contracts";
@@ -35,6 +36,7 @@ import {
   credentialKindWireSchema,
   credentialProviderWireSchema,
   credentialSourceWireSchema,
+  forkOriginFromWire,
   requestErrorDetail,
   taskPageWireSchema,
   taskReadWireSchema,
@@ -1026,6 +1028,8 @@ export interface CorpusTask {
   readonly visibility?: z.infer<typeof taskReadWireSchema>["visibility"];
   /** The published benchmark a fork's lineage leads to; absent on anything else. */
   readonly sourceBenchmark?: string | null;
+  /** A fork's origin versions; null on a non-fork or an origin the reader cannot open. */
+  readonly forkOrigin?: ForkOrigin | null;
 }
 
 /** Whether a task version may run, and why not when it may not. */
@@ -1077,6 +1081,7 @@ export function corpusTaskFromWire(
       wire.capabilities.find((term) => term.primary)?.key ?? null,
     visibility: wire.visibility,
     sourceBenchmark: wire.source_benchmark ?? null,
+    forkOrigin: forkOriginFromWire(wire.fork_origin),
     ...(wire.run_readiness
       ? {
           runReadiness: {

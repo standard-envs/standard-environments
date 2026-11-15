@@ -52,8 +52,18 @@ distill the cited OKF notes in application navigation order and are maintained m
 Each navigation section has a top-level guide (`tasks` is titled `Evaluations`, `credentials`
 is titled `Settings`), and its detail guides are children by `parent_slug`. Section-level
 context targets bind to the guide that explains them, and `DOCS_TARGETS` names that guide's slug.
+Getting started defines Round in its Core concepts table and has a Roles section (contributor, dev, admin and
+lab) with a "Who can read a run" table, both written from `ADMIN_ROLES`, `job_visible_to` and `can_read_run_group`;
+a run carrying a private skill's instructions is owner-only even for an admin. Run setup's Run on row names both
+lanes (Local Docker, GCP Batch); its boot disk row is not part of this slice. The Analyze guide has one heading for each board section and `analyze-se-analyze-where` for where a finished
+SE analyze report opens; Read a trial's section table lists what the trial page draws, and its transcript, grades
+and SE analyze headings are bound. Custom benchmarks' Tabs heading is bound to the tab strip (issue #1658, first
+slice). `test_docs_seed.py` checks the Round row, that the roles table has one row for each `Role`, the readers table's
+first and last rows, that the Run on row names every lane in `EXECUTION_LANES`, and the report location.
 `validate-and-push` states what stops `se push` (a structure failure or a flagged credential stops
-it; a missing `[ge]` profile or canary only prints a note) and how `--allow` globs clear a checked file.
+it; a missing `[ge]` profile or canary only prints a note), how `--allow` globs clear a checked file,
+and that `--repo` says after the upload whether that GitHub repository is connected (`repo-sources.md`);
+the `cli` guide's options table lists `--repo` beside `--trust` and `--allow`.
 The API keys guide's Call models section (`settings-api-keys-call-models`) gives the gateway
 address, header, model and level, one `curl` per protocol and each refusal. Its examples name
 `https://gateway.standardenvs.com`, and one note before the first example says an installation with

@@ -82,7 +82,7 @@ async def create_forks(
         raise http_error(exc) from exc
     await session.commit()
     return ForkResult(
-        forks=await task_reads(session, batch.forks),
+        forks=await task_reads(session, batch.forks, principal=principal),
         benchmark=(benchmark_read(detail, principal) if detail is not None else None),
     )
 

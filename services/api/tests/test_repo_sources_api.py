@@ -4,7 +4,7 @@ platform's GitHub App, against bodies recorded from GitHub."""
 from __future__ import annotations
 
 import json
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -740,6 +740,56 @@ async def test_the_source_list_is_bounded(client, session, users, github) -> Non
 
     assert len(one.json()) == 1
     assert too_many.status_code == 422
+
+
+async def test_the_source_list_finds_one_repository_by_full_name(
+    client, session, users
+) -> None:
+    """`full_name` names one of the caller's sources, ignoring case, however many newer
+    ones they keep; another user's source of that name stays theirs (issue 1690)."""
+    from ge_api.db.tables import RepoSource
+
+    def source(owner: str, repo_id: int, name: str, day: int) -> RepoSource:
+        """A connected repository row, created on *day* of November 2026."""
+        return RepoSource(
+            owner_id=owner,
+            installation_id=INSTALLATION,
+            github_repo_id=repo_id,
+            full_name=name,
+            default_branch="main",
+            github_user_id=130847618,
+            created_at=datetime(2026, 11, day, tzinfo=UTC),
+        )
+
+    session.add_all(
+        [
+            source(OWNER, 1, "acme/evals", 1),
+            source(STRANGER, 2, "acme/evals", 1),
+            *(source(OWNER, 10 + n, f"acme/newer-{n}", 2 + n) for n in range(3)),
+        ]
+    )
+    await session.commit()
+
+    newest = await client.get("/repo-sources?limit=1", headers=as_user(OWNER))
+    found = await client.get(
+        "/repo-sources",
+        params={"full_name": "ACME/Evals", "limit": 1},
+        headers=as_user(OWNER),
+    )
+    missing = await client.get(
+        "/repo-sources", params={"full_name": "acme/other"}, headers=as_user(OWNER)
+    )
+    theirs = await client.get(
+        "/repo-sources", params={"full_name": "acme/evals"}, headers=as_user(STRANGER)
+    )
+
+    assert [row["full_name"] for row in newest.json()] == ["acme/newer-2"]
+    assert found.status_code == 200, found.text
+    assert [(row["full_name"], row["github_repo_id"]) for row in found.json()] == [
+        ("acme/evals", 1)
+    ]
+    assert missing.status_code == 200 and missing.json() == []
+    assert [row["github_repo_id"] for row in theirs.json()] == [2]
 
 
 async def test_writes_that_return_private_repositories_are_not_cached(

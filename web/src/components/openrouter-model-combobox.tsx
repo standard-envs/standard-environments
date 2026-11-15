@@ -51,7 +51,7 @@ export type LoadCredentialModels = (
 
 const EMPTY_LISTINGS: ReadonlyMap<string, CredentialModelListing> = new Map();
 
-/** Routes read as provider and key ("OpenRouter · platform key"), never as
+/** Routes read as provider and key ("OpenRouter · owner's key"), never as
  *  the LiteLLM orchestration behind them (principal, 2026-09-16). */
 function routeLabel(
   route: ModelRoute,
@@ -97,7 +97,7 @@ function rowGroup(
     (option.routes.includes("direct") ? agent.credentialProvider : undefined);
   return {
     key: `provider:${provider ?? ""}`,
-    label: provider ? providerLabel(provider) : "Platform key",
+    label: provider ? providerLabel(provider) : "Owner's key",
     rank: 2,
   };
 }

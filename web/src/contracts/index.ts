@@ -877,6 +877,15 @@ export interface Task {
   readonly taskToml?: string;
   readonly config?: Readonly<Record<string, JsonValue>> | null;
   readonly verifierModes?: VerifierModes | null;
+  /** A fork's origin versions; null on a non-fork or an origin the reader cannot open. */
+  readonly forkOrigin?: ForkOrigin | null;
+}
+
+/** The origin version a fork came from, and the origin's newest accepted version above it
+ * that the reader may open; `latestVersion` is null while the fork is current. */
+export interface ForkOrigin {
+  readonly version: number;
+  readonly latestVersion: number | null;
 }
 
 /** What the gate row recorded for its no-op and oracle rungs and the canary. */

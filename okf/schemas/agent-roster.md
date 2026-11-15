@@ -556,7 +556,7 @@ identity; unresolved evidence remains explicitly unresolved.
 
 ## Platform routes are the owner's (2026-09-25)
 
-`list_agent_roster(..., platform_funded_routes=False)` omits the `platform` model route and does not mark a harness gateway-proven through it. A harness left with no route reads "This harness runs only on the platform key, which is the owner's."
+`list_agent_roster(..., platform_funded_routes=False)` omits the `platform` model route and does not mark a harness gateway-proven through it. A harness left with no route reads "This harness runs only on the owner's own key." (since 2026-11-14, #1581; it read "...on the platform key, which is the owner's.")
 
 A non-owner outside `local` also gets `gateway_models: null`: the launcher offers that catalog before any `byo_api_key` route, so leaving it in would default the pick to the owner's key.
 

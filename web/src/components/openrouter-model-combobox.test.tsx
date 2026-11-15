@@ -95,7 +95,7 @@ describe("OpenRouterModelCombobox", () => {
     );
 
     const platform = screen.getByRole("option", {
-      name: /Acme Model.*OpenRouter · platform key/,
+      name: /Acme Model.*OpenRouter · owner's key/,
     });
     const byok = screen.getByRole("option", {
       name: /Acme Model.*CheaperInference · Personal CI/,
@@ -552,7 +552,7 @@ describe("OpenRouterModelCombobox", () => {
     const results = screen.getByRole("listbox", { name: "aider model results" });
     const rows = within(results).getAllByRole("option", { name: /acme\/shared/ });
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toHaveTextContent("Direct OpenRouter + OpenRouter · platform key");
+    expect(rows[0]).toHaveTextContent("Direct OpenRouter + OpenRouter · owner's key");
   });
 
   it("shows a per-model disabled reason for a harness with no proven route", () => {
@@ -882,7 +882,7 @@ describe("OpenRouterModelCombobox", () => {
     const results = screen.getByRole("listbox", { name: "aider model results" });
     const rows = within(results).getAllByRole("option", { name: /acme\/shared/ });
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toHaveTextContent("Direct OpenRouter + OpenRouter · platform key");
+    expect(rows[0]).toHaveTextContent("Direct OpenRouter + OpenRouter · owner's key");
   });
 
   it('shows "Show more" and appends the next offset page, keeping the count truthful (ticket 169 §3)', async () => {
@@ -1399,7 +1399,7 @@ describe("OpenRouterModelCombobox", () => {
       ).not.toHaveTextContent("Direct OpenRouter"),
     );
     const row = screen.getByRole("option", { name: /acme\/shared/ });
-    expect(row).toHaveTextContent("OpenRouter · platform key");
+    expect(row).toHaveTextContent("OpenRouter · owner's key");
     expect(row).not.toBeDisabled();
     expect(row).not.toHaveTextContent("credential_unusable");
   });
@@ -1731,7 +1731,7 @@ describe("source groups (principal, 2026-09-16)", () => {
     expect(options[0]).toHaveTextContent("Unsloth Studio · studio box");
     expect(options[0]).toHaveAccessibleName(/Unsloth Studio · studio box/);
     expect(options[1]).toHaveTextContent("CheaperInference · Personal CI");
-    expect(options[2]).toHaveTextContent("OpenRouter · platform key");
+    expect(options[2]).toHaveTextContent("OpenRouter · owner's key");
     expect(screen.queryByText(/LiteLLM/)).toBeNull();
   });
 
@@ -2245,7 +2245,7 @@ describe("source groups (principal, 2026-09-16)", () => {
       "OpenRouter",
     ]);
     const row = screen.getByRole("option", { name: /gpt-4\.1-nano/ });
-    expect(row).toHaveTextContent("CheaperInference · platform key");
+    expect(row).toHaveTextContent("CheaperInference · owner's key");
     expect(screen.queryByText(/OpenAI/)).toBeNull();
   });
 
@@ -2272,7 +2272,7 @@ describe("source groups (principal, 2026-09-16)", () => {
     expect(screen.getByRole("option", { name: /vendor\/unstamped/ })).toHaveTextContent(
       "OpenRouter",
     );
-    expect(screen.queryByText(/Platform key/)).toBeNull();
+    expect(screen.queryByText(/Owner's key/)).toBeNull();
   });
 
   it("does not count a pinned off-query selection in the OpenRouter heading (Codex, PR 412)", async () => {
@@ -2330,8 +2330,8 @@ describe("source groups (principal, 2026-09-16)", () => {
     await user.type(screen.getByRole("combobox", { name: "goose model" }), "other");
     await waitFor(() => expect(within(screen.getByRole("listbox", { name: /model results/ })).getByText("OpenRouter · 1 of 1")).toBeInTheDocument());
     const pinned = screen.getByRole("option", { name: /acme\/picked/ });
-    expect(pinned).toHaveTextContent("OpenRouter · platform key");
-    expect(screen.queryByRole("group", { name: "Platform key" })).toBeNull();
+    expect(pinned).toHaveTextContent("OpenRouter · owner's key");
+    expect(screen.queryByRole("group", { name: "Owner's key" })).toBeNull();
   });
 
   it("keeps two same-labelled credentials in two contiguous groups (Codex, PR 412)", async () => {

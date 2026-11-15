@@ -182,7 +182,7 @@ async def finalize_upload(
         )
     if not result.created:
         response.status_code = status.HTTP_200_OK
-    return await ingest_response(session, result)
+    return await ingest_response(session, result, principal)
 
 
 @router.delete(

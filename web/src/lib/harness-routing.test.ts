@@ -645,13 +645,13 @@ describe("route labels name the provider, not the gateway (principal, 2026-09-16
       },
     });
     expect(platformRouteLabel(withRows, "cheaperinference/gpt-4.1-nano")).toBe(
-      "CheaperInference · platform key",
+      "CheaperInference · owner's key",
     );
     expect(platformRouteLabel(withRows, "inclusionai/ling-3.0-flash-fin:free")).toBe(
-      "OpenRouter · platform key",
+      "OpenRouter · owner's key",
     );
-    expect(platformRouteLabel(withRows, "cheaperinference/typed-in")).toBe("Platform key");
-    expect(platformRouteLabel(undefined, undefined)).toBe("Platform key");
+    expect(platformRouteLabel(withRows, "cheaperinference/typed-in")).toBe("Owner's key");
+    expect(platformRouteLabel(undefined, undefined)).toBe("Owner's key");
   });
 
   it("labels a user-funded route by provider and credential, with no gateway suffix", () => {
