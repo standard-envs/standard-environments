@@ -1,6 +1,7 @@
 """Public scrubber composition preserves the canonical union's credential policy."""
 
 import json
+import time
 import tracemalloc
 
 import pytest
@@ -164,6 +165,20 @@ def test_a_long_key_with_a_repeated_prefix_is_located_in_linear_time() -> None:
 
     assert locate(4096) == 2048
     assert grows_linearly(locate, 32 * 1024)
+
+
+def test_a_stall_does_not_decide_whether_work_grows_linearly() -> None:
+    """Linear work whose larger runs are each held up, as a loaded machine holds a
+    process, still reads as linear, and quadratic work still does not."""
+
+    def held_up(size: int) -> None:
+        """Linear work, with every run at the larger size paused for 50 ms."""
+        sum(range(size))
+        if size > 200_000:
+            time.sleep(0.05)
+
+    assert grows_linearly(held_up, 200_000)
+    assert not grows_linearly(lambda n: [0 for _ in range(n) for _ in range(n)], 300)
 
 
 def test_the_split_table_takes_four_bytes_a_character() -> None:

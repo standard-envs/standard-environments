@@ -58,15 +58,17 @@ def tar_of(files: dict[str, bytes], mode: str = "w", **kwargs: object) -> bytes:
 
 def grows_linearly(work: Callable[[int], object], size: int) -> bool:
     """Whether *work* at four times *size* takes under 8x its time at *size*: linear
-    work takes about 4x and quadratic 16x. Best of three, so a stall cannot decide."""
+    work takes about 4x and quadratic 16x. Best of three by the process's CPU time."""
 
     def best(n: int) -> float:
-        """The fastest of three timed runs of *work* at *n*."""
+        """The least CPU time of three runs of *work* at *n*."""
+        # CPU time, not the wall clock: on 2026-11-15 at a load average of 211 a held-up
+        # run failed a linear case in the gate, with wall ratios from 1.3x to 6.6x.
         runs = []
         for _ in range(3):
-            started = time.perf_counter()
+            started = time.process_time()
             work(n)
-            runs.append(time.perf_counter() - started)
+            runs.append(time.process_time() - started)
         return min(runs)
 
     return best(4 * size) < 8 * best(size)
