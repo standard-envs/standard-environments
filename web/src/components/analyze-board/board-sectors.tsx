@@ -1,6 +1,6 @@
-import { Fragment, useId, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTaxonomyRegistry } from "@/data/custom-benchmarks-hooks";
-import { pairScores, sectorPie, sectorSlices, type Built, type SectorAxis, type SectorPair, type View } from "./board-charts";
+import { pairScores, ROW_GAP, rowFit, sectorPie, sectorSlices, type Built, type SectorAxis, type SectorPair, type View } from "./board-charts";
 import { bad, fmt, meta, say, signed } from "./board-model";
 import { chip, Swatch, Table } from "./board-ui";
 import { type ChartHub, EChart } from "./echart";
@@ -22,9 +22,8 @@ function SectorName({ defs, axis, term, label }: { defs: Definitions; axis: stri
 }
 
 
-/** The board's sector axes, and the one picked, with a switch between them when there are two or more. */
-function useAxis(v: View): [Axis | undefined, ReactNode] {
-  const axes = v.m.d.sectors?.axes ?? [];
+/** The board's sector axes, or the *axes* a card narrows them to, and the one picked, with a switch when there are two or more. */
+function useAxis(v: View, axes: Axis[] = v.m.d.sectors?.axes ?? []): [Axis | undefined, ReactNode] {
   const [picked, setPicked] = useState(axes[0]?.axis);
   const axis = axes.find((a) => a.axis === picked) ?? axes[0];
   const name = (a: string) => a.charAt(0).toUpperCase() + a.slice(1);
@@ -40,60 +39,57 @@ export function SectorGate({ v }: { v: View }) {
   return <p className="text-sm">{say(v.m, `Sector figures need ${g.min_tasks} tasks with a domain and ${g.min_sectors} domains of ${g.thin} or more tasks; this board has ${g.labelled} of ${g.tasks} tasks labelled, in ${g.sectors} such domains.`)}</p>;
 }
 
-/** The pie's legend: every slice's swatch, name and share, wrapping under the chart at any card width. */
-function PieLegend({ v, axis, definitions }: { v: View; axis: SectorAxis; definitions: Definitions }) {
-  const slices = sectorSlices(v, axis, definitions);
-  const total = slices.reduce((sum, s) => sum + s.tasks, 0);
-  return <ul aria-label="Sectors in the pie" className="flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs">{slices.map((s) =>
-    <li key={s.key || s.name} title={s.definition} className="inline-flex items-center gap-1.5">
-      <i aria-hidden className="inline-block size-2.5 rounded-sm" style={{ backgroundColor: s.color,
-        backgroundImage: s.stripe ? `repeating-linear-gradient(45deg, transparent 0 3px, ${s.stripe} 3px 5px)` : undefined }} />
-      {s.name}<span className="font-mono text-muted">{fmt("percent", s.tasks / total)}</span></li>)}</ul>;
-}
-
-/** The pie and its legend for one axis; the built chart is kept while the board re-renders with the same data. */
-function SectorPie({ v, axis, definitions }: { v: View; axis: SectorAxis; definitions: Definitions }) {
-  // Keyed on what the pie reads: a lineup or pass-line change makes a new view but leaves the pie as it was.
-  const built = useMemo(() => sectorPie(v, axis, definitions), [v.m, v.T, axis, definitions]); // eslint-disable-line react-hooks/exhaustive-deps
-  // The pie gets its own hub because its slices are sectors, not run groups; hovering one highlights nothing elsewhere.
+/** The ring of one axis, *size* px square, with its task total and the axis *control* in its hole and slice *lit* held
+    highlighted; the built ring is kept while the board re-renders with the same data and size. */
+function SectorRing({ v, axis, defs, lit, size, control }: { v: View; axis: SectorAxis; defs: Definitions; lit: number | null; size: number; control: ReactNode }) {
+  // Keyed on what the ring reads: a lineup, pass-line or pair change makes a new view but leaves the ring as it was.
+  const built = useMemo(() => sectorPie(v, axis, size, defs), [v.m, v.T, axis, size, defs]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The ring gets its own hub because its slices are sectors, not run groups; hovering one highlights nothing elsewhere.
   const hub = useMemo<ChartHub>(() => new Set(), []);
-  return <><EChart built={built} hub={hub} label={`What the benchmark is made of, by ${axis.axis}`} onPick={() => undefined} labelOf={(key) => key} configOf={() => null} />
-    <PieLegend v={v} axis={axis} definitions={definitions} /></>;
-}
-
-/** What the benchmark is made of on one axis: tasks per sector, as a table or a pie. */
-export function SectorMix({ v }: { v: View }) {
-  const [axis, control] = useAxis(v);
-  const [pie, setPie] = useState(false);
-  const defs = useDefinitions();
-  if (!axis) return <SectorGate v={v} />;
+  const said = useId();
+  // The slice whose hover card the arrow keys show, or null; a keyboard reads each slice as a pointer would.
+  const [tip, setTip] = useState<number | null>(null);
   // Review finding (#1458, an axis mixing tasks with and without a primary) does not hold: of 183,092 catalog
   // tasks every domain and capability label has one primary and no environment label has one (2026-11-04).
   const total = axis.terms.reduce((s, t) => s + t.tasks, 0) + axis.unlabelled;
-  // Bars scale to the largest sector, so a 3% sector still reads as a bar beside a 38% one.
-  const widest = Math.max(1, ...axis.terms.map((t) => t.tasks));
-  // Only on an axis with primaries do the slices sum to the board's tasks; elsewhere a task counts in several sectors.
-  const showPie = pie && axis.primaries;
-  return <div className="space-y-2">
-    <div className="flex flex-wrap items-center gap-2">{control}
-      {axis.primaries ? <button type="button" aria-pressed={pie} className={chip(pie)} onClick={() => setPie(!pie)}>Pie chart</button> : null}</div>
-    <p className="text-sm text-muted">{axis.primaries ? "Each task counts once, in its primary sector, so the shares sum to the board's tasks." : "No task has a primary on this axis, so a task counts in each sector it carries."}
-      {axis.unlabelled ? ` ${axis.unlabelled} tasks carry no label and ${showPie ? "form the grey \"No label\" slice" : "are left out of every sector figure"}.` : ""}</p>
-    {showPie
-      ? <SectorPie v={v} axis={axis} definitions={defs} />
-      : <Table head={["Sector", "Tasks", "Share"]}
-        rows={axis.terms.map((t) => ({ key: t.key, muted: t.thin,
-          cells: [<span key="n"><SectorName defs={defs} axis={axis.axis} term={t.key} label={t.label} />{t.thin ? <span className="ml-1 text-xs text-muted">thin</span> : null}</span>, t.tasks,
-            <span key="s" className="inline-flex items-center gap-2"><i className="inline-block h-2 rounded-sm bg-accent" style={{ width: `${Math.max(2, Math.round((t.tasks / widest) * 120))}px` }} />{fmt("percent", t.tasks / total)}</span>] }))} />}
+  const slices = sectorSlices(v, axis, defs);
+  /** Step the hover card one slice on with ArrowRight or back with ArrowLeft, round from either end; only the ring's own keys. */
+  const step = (e: KeyboardEvent<HTMLDivElement>) => {
+    const by = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    if (!by || e.target !== e.currentTarget || !slices.length) return;
+    e.preventDefault();
+    setTip((t) => ((t ?? (by > 0 ? -1 : 0)) + by + slices.length) % slices.length);
+  };
+  return <div role="group" aria-label={`Sectors by ${axis.axis}`} aria-describedby={said} tabIndex={0} onKeyDown={step}
+    onBlur={(e) => { if (e.target === e.currentTarget) setTip(null); }}
+    className="relative shrink-0 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent" style={{ width: size }}>
+    <EChart built={built} hub={hub} label={`What the benchmark is made of, by ${axis.axis}`} onPick={() => undefined}
+      highlight={lit} tip={tip} labelOf={(key) => key} configOf={() => null} />
+    {/* Every slice in words, the ring's description for a screen reader; hidden, so it widens nothing. */}
+    <ul id={said} hidden>{slices.map((s) => <li key={s.key || "none"}>{`${s.name}: ${s.tasks} tasks, ${fmt("percent", s.tasks / total)}.${s.definition ? ` ${s.definition}` : ""}`}</li>)}</ul>
+    {/* The hole passes hovers through to the ring; only the switch in it takes clicks. */}
+    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+      <strong aria-hidden className="text-3xl font-semibold tabular-nums sm:text-4xl">{total}</strong><span aria-hidden className="text-sm text-muted">tasks</span>
+      {control ? <div className="pointer-events-auto mt-3">{control}</div> : null}</div>
   </div>;
 }
 
 /** A pair's identity in the chips and the pick: its domain and capability terms. */
 const pairKey = (p: { domain: string; capability: string }) => `${p.domain}|${p.capability}`;
 
-/** Each run group's mean reward on one domain and capability pair as bars, a chip per pair picking it; the pick survives
-    a lineup or pass-line change and falls to the first pair when a rebuild drops it. *scope* is the card's All / Lineup switch. */
-export function SectorScores({ v, scope, draw }: { v: View; scope: string; draw: (built: Built) => ReactNode }) {
+/** The slice *pair* lights on *axis*: its domain's on Domain, its capability's on Capability, else none. */
+function pairSlice(axis: Axis, pair: SectorPair | undefined): number | null {
+  const term = axis.axis === "domain" || axis.axis === "capability" ? pair?.[axis.axis] : undefined;
+  const at = axis.terms.findIndex((t) => t.key === term);
+  return at >= 0 ? at : null;
+}
+
+/** What the benchmark is made of: a chip per domain and capability pair, then one row of the chosen axis's ring, with the
+    picked pair's slice lit, beside each run group's mean reward on that pair as bars. *scope* is the All / Lineup switch. */
+export function SectorMix({ v, scope, draw }: { v: View; scope: string; draw: (built: Built) => ReactNode }) {
+  // Only on an axis with primaries do the slices sum to the board's tasks, so only those axes get a ring.
+  const rings = (v.m.d.sectors?.axes ?? []).filter((a) => a.primaries && a.terms.length > 0);
+  const [axis, control] = useAxis(v, rings);
   const defs = useDefinitions();
   const names = useDefinitions("label");
   const described = useId();
@@ -102,24 +98,46 @@ export function SectorScores({ v, scope, draw }: { v: View; scope: string; draw:
   // Review finding (the pick carries to another board) is the board's rule, not this card's: a switch to a board whose
   // read is cached keeps every card mounted, so every card's metric, axis and All / Lineup pick carries the same way.
   const pair = cross.find((p) => pairKey(p) === picked) ?? cross[0];
-  // Keyed on the view, whose lineup and colours the bars read, and the pair and scope.
-  const built = useMemo(() => (pair ? pairScores(v, pair, scope) : null), [v, pair, scope]);
-  if (!built) return <p className="text-sm text-muted">No pair of a domain and a capability has five or more tasks on this board.</p>;
-  const labels = new Map(v.m.d.sectors!.axes.flatMap((a) => a.terms.map((t) => [`${a.axis}|${t.key}`, t.label] as const)));
+  const row = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  // Measured before paint, so the row is laid out once at its real width.
+  useLayoutEffect(() => {
+    const el = row.current;
+    if (!el) return;
+    /** Take the row's width, which the card sets. */
+    const measure = () => setWidth(el.clientWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const ringed = axis !== undefined;
+  // Keyed on the view, whose lineup and colours the bars read, the pair and scope, and the row they are sized to.
+  const built = useMemo(() => (pair ? pairScores(v, pair, scope, (n, chars) => rowFit(n, width, ringed, chars)) : null), [v, pair, scope, width, ringed]);
+  const fit = built?.fit ?? rowFit(0, width, ringed);
+  const labels = new Map((v.m.d.sectors?.axes ?? []).flatMap((a) => a.terms.map((t) => [`${a.axis}|${t.key}`, t.label] as const)));
   /** A term's label on *axis*: the board's, else the registry's (a pair outlives an axis under half the tasks carry), else its key. */
   const labelOf = (axis: string, term: string) => labels.get(`${axis}|${term}`) ?? names.get(`${axis}|${term}`) ?? term;
   /** Both terms' registry definitions, the chip's description: a button's children are presentational, so their titles are not. */
   const meaning = (p: SectorPair) => [defs.get(`domain|${p.domain}`), defs.get(`capability|${p.capability}`)].filter(Boolean).join(" ");
-  return <div className="space-y-2">
+  return <div className="space-y-3">
     {/* Review finding (the chip row has no cap) does not hold: Code rule 12 allows no cap without a
         measured incident, none is recorded for pairs, and the row wraps rather than overflows. */}
-    <div role="group" aria-label="Domain and capability" className="flex flex-wrap gap-1.5">{cross.map((p, i) => <Fragment key={pairKey(p)}>
+    {pair ? <div role="group" aria-label="Domain and capability" className="flex flex-wrap gap-1">{cross.map((p, i) => <Fragment key={pairKey(p)}>
       <button type="button" aria-pressed={p === pair} aria-label={`${labelOf("domain", p.domain)} · ${labelOf("capability", p.capability)}, ${p.tasks} tasks`}
-        aria-describedby={meaning(p) ? `${described}-${i}` : undefined} className={chip(p === pair)} onClick={() => setPicked(pairKey(p))}>
+        aria-describedby={meaning(p) ? `${described}-${i}` : undefined} className={chip(p === pair, true)} onClick={() => setPicked(pairKey(p))}>
         <SectorName defs={defs} axis="domain" term={p.domain} label={labelOf("domain", p.domain)} /> · <SectorName
           defs={defs} axis="capability" term={p.capability} label={labelOf("capability", p.capability)} /><span className="ml-1 text-muted">{p.tasks}</span></button>
       {meaning(p) ? <span id={`${described}-${i}`} hidden>{meaning(p)}</span> : null}</Fragment>)}</div>
-    {draw(built)}
+      : <p className="text-sm text-muted">No pair of a domain and a capability has five or more tasks on this board.</p>}
+    {/* `rowFit` sizes the row: the bars last and as wide as they need, the ring centred in the space left of them. */}
+    <div ref={row} data-sector-row className={`flex items-center ${fit.beside ? "flex-row" : "flex-col gap-4"}`} style={fit.beside ? { columnGap: ROW_GAP } : undefined}>
+      {/* Beside a chart with no bars, which shares the row evenly, the ring's column still holds the whole ring. */}
+      {axis ? <div className={`flex justify-center ${fit.beside ? "min-w-0 flex-1" : "w-full"}`} style={fit.beside ? { minWidth: fit.ring } : undefined}>
+        <SectorRing v={v} axis={axis} defs={defs} lit={pairSlice(axis, pair)} size={fit.ring} control={control} /></div> : null}
+      {built ? <div className={built.fit ? "max-w-full shrink-0" : "min-w-0 flex-1"} style={built.fit ? { width: fit.bars } : undefined}>{draw(built)}</div> : null}
+    </div>
   </div>;
 }
 
