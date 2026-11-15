@@ -212,6 +212,8 @@ export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule)
   const pointTile = el(doc, "div", "moreTile", el(doc, "h3", "", "Score against cost"), pointBox, legend, pointTable);
   host.replaceChildren(el(doc, "div", "moreTile", el(doc, "h3", "", "Per round"), switches, column), pointTile);
 
+  // Review note: a row with no complete round draws the summed figures the leaderboard prints in its per-round cells
+  // (render.ts `usageCells`), with no total label, so the charts and the table above them show one number.
   /** The rows with a value of *measure*, fewest first, each as a bar in its tile colour. */
   function barRows(): BarRow[] {
     const slots = slotsBeside(tile, rows);

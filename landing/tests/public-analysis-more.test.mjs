@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { parseHTML } from "linkedom";
 import { analysisLayout, barOption, ROW_UNMEASURED, tokens } from "../src/lib/public-benchmark/analysis.ts";
 import { costText } from "../src/lib/public-benchmark/leaderboard.ts";
-import { mountPage } from "../src/lib/public-benchmark/render.ts";
+import { mountPage, usageCells } from "../src/lib/public-benchmark/render.ts";
 
 /** Every resize watch made, so a test can report a resize to all of them. */
 const watches = [];
@@ -367,6 +367,17 @@ test("with no group holding both a mean score and a cost, Score against cost hid
   view.setParts(listing(), true);
   await settle();
   assert.equal(tile(root, "Score against cost").hidden, false);
+});
+
+test("a row with no complete round draws a bar and a dot at the summed cost its leaderboard row prints", /** Fails if See more drops, relabels or recomputes a zero-round row, so the charts and the table disagree. */ async () => {
+  const parts = listing(/** The first group with no complete round but a summed cost. */ index => (index === 0 ? { rounds: 0, cost_per_round: 12.3456 } : {}));
+  const row = parts.find(/** Whether *part* is the leaderboard. */ part => part.part === "leaderboard").content.rows[0];
+  const printed = usageCells(row).cost;
+  const { root, charts } = await opened(parts);
+  const bar = perRound(root, charts).last.series[0].data.find(/** Whether *each* is the row's bar. */ each => each.model === row.model);
+  assert.equal(bar.figures, `${printed} per round`, "the bar's hover card shows the leaderboard's figure");
+  const dot = scatter(root, charts).last.series[0].data.find(/** Whether *each* is the row's dot. */ each => each.model === row.model);
+  assert.ok(dot.figures.endsWith(`${printed} per round`), "the dot's hover card shows the leaderboard's figure");
 });
 
 test("a name never covers a connector placed before it", /** Fails if a candidate name is checked against earlier names and dots but not earlier lines. */ async () => {
