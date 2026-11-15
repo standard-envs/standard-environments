@@ -264,7 +264,9 @@ def test_schema_recovery_reexecutes_until_a_fresh_start_succeeds(
         env=env,
         capture_output=True,
         text=True,
-        timeout=30,
+        # Three interpreter starts: 28 s alone and past 30 s in the gate at load 138
+        # (2026-11-15), so this takes the 120 s the settings-crash probe above has.
+        timeout=120,
     )
     assert completed.returncode == 0, completed.stderr
     rows = [line.split() for line in events.read_text().splitlines()]
