@@ -82,3 +82,17 @@
   status: pass
   method: "Re-read the See more paragraph's failure sentence against analysis-more.ts draw after this change (charts shown before paint, drawn cleared on a failed paint) and the two new tests in landing/tests/public-analysis-more.test.mjs. The rest of the note was not re-read."
   details: "No text change needed: a failed paint still hides both chart boxes and shows the tables; the fix is when the boxes show (before measuring) and that a failed draw clears the cached scene."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/feat/landing-analysis-see-more"
+  at: "2026-11-15T06:53:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: this change appends a section (custom-benchmarks-public-page*) to docs_seed/custom-benchmarks.json and changes no import, update, validation or media path. Searched docs-authoring.md for custom-benchmarks, landing and Benchmarks page: no match; 'public' matches only 'publication' (lines 4, 34, 45, about publishing a guide). Its Initial guides section (lines 48-90) on manifests, targets, media and Update from repo still holds; the rest was not read."
+  details: "Named only because docs_seed/*.json maps to it; it describes the seeding mechanism, which this change does not touch."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat/landing-analysis-see-more"
+  at: "2026-11-15T06:53:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: f60e14bbcd changes only draw() ordering in landing/src/lib/public-benchmark/analysis-more.ts and its test. Searched main-vm.md for analysis-more, See more, draw and public-benchmark: no match; its landing lines cover the deploy workflow, the landing/** map and the se-landing Worker. Rest not read."
+  details: "Named only because landing files map to it."
