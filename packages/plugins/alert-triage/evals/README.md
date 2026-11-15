@@ -65,9 +65,8 @@ holds when the run is over.
   `fake_secret_manager.py` is the sixth: the read of a secret's latest version and
   `addVersion`, over one project. A scenario names the secrets each account may read and add
   to, and the world tells it who holds a token; the log names the secret and the account and
-  never a value. Its
-  test drives the plugin's own `SecretStore`. No recording of Secret Manager exists, so the
-  refusals are Google's usual error envelope and not the service's own.
+  never a value. Its test drives the plugin's own `SecretStore`. No recording of Secret
+  Manager exists, so the refusals are Google's usual error envelope and not the service's own.
   `fake_gmail.py` is the seventh: one mailbox's labels, mail, history and watch, for the calls
   intake, the renewal and a run's ending make. The world delivers mail to it, and it checks
   each call's token with a function it is given. Its test drives the plugin's own
@@ -78,9 +77,8 @@ holds when the run is over.
   refresh token for the mailbox's access token, gives the job's service account its own
   token for a signed assertion, and mints the reader account's token for a caller the world
   lists as its minter. The Gmail fake and the Secret Manager fake ask it who holds a
-  token. Its test runs the
-  plugin's own refresh and its `reader_token`, google-auth included. The code exchange and
-  the consent page are not built (`world/google-sign-in.md`, "What the fake answers").
+  token. Its test runs the plugin's own refresh and its `reader_token`, google-auth included.
+  The code exchange and the consent page are not built (`world/google-sign-in.md`, "What the fake answers").
   `fake_monitoring.py` is the ninth: one project's alerts and time series, read-only. It
   applies the plugin's `open_time >=` cutoff and a small part of the time series filter
   language (one metric type, label terms, `=` only), cuts each series to the asked

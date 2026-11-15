@@ -37,8 +37,9 @@ ACCOUNTS = [
         adds=frozenset({store.GMAIL_CLIENT_SECRET, store.GMAIL_TOKEN_SECRET}),
     ),
 ]
-#: Who holds each token, as the sign-in fake will say; the joined test below uses the real one.
-HOLDERS = {NARROW: "narrow", WIDE: "wide"}
+PLATFORM = "https://www.googleapis.com/auth/cloud-platform"
+#: Who holds each token, in the sign-in fake's own shape; the joined test below uses the real fake.
+HOLDERS = {NARROW: sign_in.Holder("narrow", (PLATFORM,), 0.0), WIDE: sign_in.Holder("wide", (PLATFORM,), 0.0)}
 
 
 class Wired:
@@ -161,8 +162,9 @@ def test_a_token_the_sign_in_fake_issued_is_the_one_this_fake_takes(tmp_path):
         minters={},
         clock=lambda: now[0],
     )
-    wired = Wired(tmp_path, holder=lambda token: held.account if (held := tokens.holder(token)) else None)
-    scope = ["https://www.googleapis.com/auth/cloud-platform"]
+    wired = Wired(tmp_path, holder=tokens.holder)
+    scope = [PLATFORM]
+    mail_only = tokens.issue("narrow", ["https://www.googleapis.com/auth/gmail.modify"])
     narrow, short = tokens.issue("narrow", scope), tokens.issue("narrow", scope, seconds=60)
     unlisted = tokens.issue("unlisted", scope)
 
@@ -171,6 +173,8 @@ def test_a_token_the_sign_in_fake_issued_is_the_one_this_fake_takes(tmp_path):
         with pytest.raises(store.SecretError, match="returned 403"):
             secrets.read(store.GMAIL_TOKEN_SECRET)
     with wired.store(unlisted) as secrets, pytest.raises(store.SecretError, match="returned 403"):
+        secrets.read(store.SLACK_TOKEN_SECRET)
+    with wired.store(mail_only) as secrets, pytest.raises(store.SecretError, match="returned 403"):
         secrets.read(store.SLACK_TOKEN_SECRET)
     with wired.store(short) as secrets:
         assert secrets.read(store.SLACK_TOKEN_SECRET) == SLACK_VALUE
@@ -184,10 +188,18 @@ def test_a_token_the_sign_in_fake_issued_is_the_one_this_fake_takes(tmp_path):
         ("narrow", 200),
         ("narrow", 403),
         ("unlisted", 403),
+        ("narrow", 403),
         ("narrow", 200),
         (None, 401),
         (None, 401),
     ]
+
+
+def test_two_rows_for_one_account_are_refused_when_the_fake_is_built(tmp_path):
+    """One account has one row, so a second cannot quietly replace the first's grants."""
+    twice = [*ACCOUNTS, Account("narrow", adds=frozenset({store.GMAIL_TOKEN_SECRET}))]
+    with pytest.raises(ValueError, match="narrow"):
+        FakeSecrets(Log(tmp_path / "calls.jsonl"), project=PROJECT, secrets=SEEDED, holder=HOLDERS.get, accounts=twice)
 
 
 NEW_CLIENT = '{"web": {"client_id": "new", "client_secret": "new-client-secret"}}'
