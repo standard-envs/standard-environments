@@ -148,6 +148,31 @@ async def test_the_records_backfill_builds_no_secret_store_on_a_dry_run(monkeypa
     assert await cli._run_trial_records_backfill(args) == 0
 
 
+async def test_the_records_backfill_builds_no_secret_store_with_nothing_to_copy(
+    monkeypatch,
+):
+    """A backfill that finds no trial saves nothing, so it must not need the secret
+    store's credentials."""
+
+    @asynccontextmanager
+    async def scope():
+        """A mocked session."""
+        yield AsyncMock()
+
+    def refuse(settings):
+        """Fail the test if the store is built."""
+        raise AssertionError("the secret store was built")
+
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "trials_missing_records", AsyncMock(return_value=[]))
+    monkeypatch.setattr(cli, "build_secret_store", refuse)
+    monkeypatch.setattr(cli, "build_object_storage", lambda settings: object())
+    monkeypatch.setattr(cli, "lane_output_storage_for", lambda settings, storage: None)
+    args = argparse.Namespace(saved_group=None, limit=5, concurrency=2, dry_run=False)
+
+    assert await cli._run_trial_records_backfill(args) == 0
+
+
 async def test_the_records_backfill_builds_no_secret_store_for_a_bad_limit(
     monkeypatch,
 ):

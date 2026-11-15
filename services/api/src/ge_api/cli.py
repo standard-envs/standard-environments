@@ -4116,7 +4116,8 @@ async def _backfill_trials(
     async with session_scope() as session:
         trial_ids = await find(session)
     print(f"{'missing':20s} {len(trial_ids)}")
-    if args.dry_run:
+    # With nothing to save no saver is made, so no secret store is built.
+    if args.dry_run or not trial_ids:
         return 0
     storage = build_object_storage(get_settings())
     outcomes = await refresh_trials(
