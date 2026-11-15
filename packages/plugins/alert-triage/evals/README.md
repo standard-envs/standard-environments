@@ -73,6 +73,13 @@ holds when the run is over.
   `GmailClient` and holds its answers to the recorded ones' fields. The sources card's calls
   (filters, the sender search, the metadata read) are logged 404s (`world/gmail.md`, "What
   the fake answers").
+  `fake_google_sign_in.py` is the eighth: Google's token endpoints. It trades the stored
+  refresh token for the mailbox's access token, gives the job's service account its own
+  token for a signed assertion, and mints the reader account's token for a caller the world
+  lists as its minter. The Gmail fake asks it who holds a token; the Secret Manager fake
+  keeps its own accounts until the server joins them. Its test runs the
+  plugin's own refresh and its `reader_token`, google-auth included. The code exchange and
+  the consent page are not built (`world/google-sign-in.md`, "What the fake answers").
 
 The layout follows `packages/plugins/benchmark-builder/evals/`: cases under `generator/`, and
 later a `generate.py` that writes one Harbor task per case into `tasks/`.
