@@ -1040,9 +1040,9 @@ The cause found on 2026-10-27: asyncpg cannot deliver a cancel through the Cloud
 
 A long-held lock can also come from a reader rather than a leak. From 09:07 to 09:26 UTC on 2026-11-15, migrate run 43697706906 needed `job_submissions` while a local `ge-ingest score-projection-check` held one read-only transaction open for about 30.5 minutes. Each 30-second migration lock wait queued every later read of that table behind it, and the run retried after 5 seconds, so the site stalled for most of those 19 minutes. Three changes followed:
 
-- Migrations now wait 2 seconds per lock, so a queued read waits at most that long.
+- Migrations now wait 2 seconds per lock, so a read queued behind a migration's pending lock waits at most that long. Once the migration has the lock, reads wait until its transaction ends, which takes as long as its DDL runs.
 - Retries back off to once a minute.
-- Each lost attempt prints the oldest other transaction holding a table lock in the migrate log: pid, user, application, client address, age and query prefix.
+- Each lost attempt prints the oldest other transaction holding a lock on a non-catalog table in the migrate log: pid, user, application, client address, state, age and table names. Query text is left out.
 
 `score-projection-check` now reads one family per transaction.
 
