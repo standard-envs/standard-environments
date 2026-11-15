@@ -12,11 +12,20 @@ from test_benchmark_facets import (
     _built,
     _capability_of,
     _committed_catalog,
+    _marked,
     _marks_and_rebuilds,
+    _membership,
+    _orphan,
+    _task_count,
 )
 
 import ge_api.services.site_counts as site_counts_service
-from ge_api.db.tables import Task
+from ge_api.db.tables import BenchmarkFacetStale as Stale
+from ge_api.db.tables import (
+    CanonicalDatasetTask,
+    Task,
+    TaskTaxonomyAssignment,
+)
 from ge_core.models.task import TaskVisibility
 
 pytestmark = pytest.mark.usefixtures("users")
@@ -82,3 +91,81 @@ async def test_a_member_made_benchmark_marks_its_publication(
     members[0].visibility = TaskVisibility.BENCHMARK
     await session.flush()
     assert "finance_accounting" in await _marks_and_rebuilds(session, dataset_id)
+
+
+async def test_a_member_moved_between_publications_marks_both(
+    session: AsyncSession,
+) -> None:
+    """One UPDATE moving a member marks the publication it left and the one it joined;
+    no production writer moves a member today, so the arm is held for one that does."""
+    source, members, _spare = await _built(session, "facet-leave")
+    target, _members, _target_spare = await _built(session, "facet-join")
+    await _task_count(session, source, 1)
+    await _task_count(session, target, 3)
+    await session.execute(
+        sa.update(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.task_id == members[1].task_id)
+        .values(dataset_id=target, ordinal=2)
+    )
+    await _marks_and_rebuilds(session, source, target)
+
+
+async def test_an_assignment_moved_between_tasks_marks_both_publications(
+    session: AsyncSession,
+) -> None:
+    """One UPDATE moving an assignment to another publication's task marks both; no
+    production writer moves an assignment today, so the arm waits for one that does."""
+    source, members, _spare = await _built(session, "facet-give")
+    target, takers, _target_spare = await _built(session, "facet-take")
+    run_id = await session.scalar(
+        sa.select(TaskTaxonomyAssignment.classification_id).where(
+            TaskTaxonomyAssignment.task_id == takers[1].task_id
+        )
+    )
+    await session.execute(
+        _capability_of(members[0]).values(
+            task_id=takers[1].task_id, classification_id=run_id
+        )
+    )
+    await _marks_and_rebuilds(session, source, target)
+
+
+async def test_a_label_write_that_changes_no_facet_marks_nothing(
+    session: AsyncSession,
+) -> None:
+    """An UPDATE naming all three label columns that changes no label and keeps the task
+    outside benchmark marks nothing."""
+    dataset_id, members, _spare = await _built(session, "facet-still")
+    members[0].visibility = TaskVisibility.PRIVATE
+    await session.flush()
+    await _marks_and_rebuilds(session, dataset_id)
+    await session.execute(
+        sa.update(Task)
+        .where(Task.task_id == members[0].task_id)
+        .values(
+            domain=Task.domain,
+            category=Task.category,
+            visibility=TaskVisibility.SHARED,
+        )
+    )
+    assert await _marked(session) == set()
+
+
+async def test_one_statement_adding_two_members_leaves_one_mark(
+    session: AsyncSession,
+) -> None:
+    """One INSERT of two members hands the marker their publication twice, and it still
+    stores one mark, as `test_repeated_writes_leave_one_mark_per_publication` holds."""
+    dataset_id, _members, orphan = await _built(session, "facet-pair")
+    second = await _orphan(session, "facet-pair-second")
+    await _task_count(session, dataset_id, 4)
+    await session.execute(
+        sa.insert(CanonicalDatasetTask).values(
+            [
+                _membership(dataset_id, 2, orphan),
+                _membership(dataset_id, 3, second),
+            ]
+        )
+    )
+    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+    assert list(await session.scalars(sa.select(Stale.dataset_id))) == [dataset_id]

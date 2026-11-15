@@ -555,13 +555,13 @@ async def _task_count(session: AsyncSession, dataset_id: UUID, count: int) -> No
     )
 
 
-async def _marks_and_rebuilds(session: AsyncSession, dataset_id: UUID) -> set[str]:
-    """After a write the deferred checks pass, it marked only *dataset_id*, every viewer
-    reads the live counts before and after the rebuild; the keys read once rebuilt."""
+async def _marks_and_rebuilds(session: AsyncSession, *dataset_ids: UUID) -> set[str]:
+    """After a write the deferred checks pass, it marked only *dataset_ids*, every
+    viewer reads live counts before and after the rebuild; the keys read after it."""
     await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
-    assert await _marked(session) == {dataset_id}
+    assert await _marked(session) == set(dataset_ids)
     await _assert_parity(session)
-    assert await _rewritten(session) == {dataset_id}
+    assert await _rewritten(session) == set(dataset_ids)
     await _assert_parity(session)
     return await _keys(session)
 
@@ -807,28 +807,32 @@ async def test_a_writer_relying_on_a_mark_and_a_rebuild_never_wait_on_each_other
     assert await _committed_marks(isolated_engine, dataset_id) == 1
 
 
+def _membership(dataset_id: UUID, ordinal: int, task: Task) -> dict[str, Any]:
+    """The columns of a membership pinning *task* at *ordinal*, as publish writes them
+    for a task with no apps."""
+    return {
+        "dataset_id": dataset_id,
+        "ordinal": ordinal,
+        "source_task_id": f"upstream-{task.name}",
+        "harbor_name": f"harbor/{task.name}",
+        "bundle_path": f"tasks/{task.name}",
+        "task_id": task.task_id,
+        "task_digest": task.digest,
+        "bundle_manifest_digest": _digest(f"{task.name}-manifest"),
+        "step_count": 3,
+        "verifier_environment_mode": "separate",
+        "environment_type": "docker",
+        "criterion_count": 2,
+        "dimensions": ["correctness"],
+        "app_identities": [],
+    }
+
+
 async def _pin(session: AsyncSession, dataset_id: UUID, tasks: list[Task]) -> None:
     """Membership rows for *tasks*, as the publish path writes them for tasks with no
     apps: after the publication row, in ordinal order."""
     for ordinal, task in enumerate(tasks):
-        session.add(
-            CanonicalDatasetTask(
-                dataset_id=dataset_id,
-                ordinal=ordinal,
-                source_task_id=f"upstream-{task.name}",
-                harbor_name=f"harbor/{task.name}",
-                bundle_path=f"tasks/{task.name}",
-                task_id=task.task_id,
-                task_digest=task.digest,
-                bundle_manifest_digest=_digest(f"{task.name}-manifest"),
-                step_count=3,
-                verifier_environment_mode="separate",
-                environment_type="docker",
-                criterion_count=2,
-                dimensions=["correctness"],
-                app_identities=[],
-            )
-        )
+        session.add(CanonicalDatasetTask(**_membership(dataset_id, ordinal, task)))
     await session.flush()
 
 
