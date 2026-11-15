@@ -133,6 +133,22 @@ async def test_page_carries_chunk_pages_until_one_completes_a_step(
     assert pages[-1]["next_offset"] is not None
 
 
+async def test_an_intent_read_carries_no_chunk_pages(
+    client, session, users, tmp_path, monkeypatch
+):
+    """Link hover asks `chunks=false`: every other part, and no transcript pages."""
+    trial = await _prepared_trial(
+        session, tmp_path, monkeypatch, visibility=TaskVisibility.PRIVATE, name="hover"
+    )
+    url = f"/trials/{trial.trial_id}/page"
+    full = (await client.get(url, headers=as_user(RUNNER))).json()["parts"]
+    hover = await client.get(url, params={"chunks": "false"}, headers=as_user(RUNNER))
+    assert hover.status_code == 200, hover.text
+    parts = hover.json()["parts"]
+    assert "chunks" in full
+    assert parts == {name: part for name, part in full.items() if name != "chunks"}
+
+
 async def test_a_private_trial_page_stays_private(
     client, session, users, tmp_path, monkeypatch
 ):

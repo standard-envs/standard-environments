@@ -2118,6 +2118,9 @@ async def get_trial_page(
     lane_outputs: LaneOutputs,
     live_relays: LiveRelays,
     trial_id: UUID,
+    chunks: Annotated[
+        bool, Query(description="Carry the transcript's first-step pages")
+    ] = True,
 ) -> TrialPageRead:
     """Answer the page's on-load reads in one request through their own routes, so each
     part keeps that route's authorization, fields and refusals, authenticated once."""
@@ -2170,7 +2173,7 @@ async def get_trial_page(
         ),
     }
     display = parts["display"]["body"]
-    if display.get("state") == "ready" and display.get("chunk_count", 0) > 0:
+    if chunks and display.get("state") == "ready" and display.get("chunk_count", 0) > 0:
         parts["chunks"] = await _first_step_pages(
             principal, session, trial_id, display["revision"]
         )

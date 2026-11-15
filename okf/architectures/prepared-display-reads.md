@@ -80,15 +80,17 @@ and later refreshes re-read the individual routes; a refused part, or a
 failed page read, leaves the panel to read its route itself. Transcript pages the viewer
 already loaded for the same revision are kept, and a carried chunk page that fails its
 revision or order checks is left to the viewer's own read. The page read stays fresh for
-30 seconds, like finished trial detail. A panel that read its own route after the page read
-began keeps that newer answer. A running trial's transcript is not stored from the page
+30 seconds, like finished trial detail. A panel that began reading its own route after the
+page read began keeps that newer answer; a panel read already running when the page read
+began is cancelled, and the page answer is stored. A running trial's transcript is not stored from the page
 read, so the transcript reads its own route and follows the run. A running trial's other
 answers (verifier, grade, grading retry, gradings, traces, display metadata and the rest)
 are stored already stale: a panel shows them at once and rereads its route when it mounts,
-so a trial hovered while running shows its finished verdict when opened. Chunk pages the read
-stores, including from hover prefetch, are trimmed to the playback cache's byte and entry
-limits like a viewer's. Hovering a trial link
-prefetches this read in place of the detail and display reads. The parts run in order
+so a trial hovered while running shows its finished verdict when opened. Hovering a trial
+link prefetches this read in place of the detail and display reads, with `chunks=false`, so
+a hover carries no transcript pages; the viewer reads them when it opens. The page's own read
+carries them, and they are trimmed to the playback cache's byte and entry limits once the
+viewer mounts, so a first step past those limits is not evicted before it is shown. The parts run in order
 on one connection, so the read's time is the sum of its parts' database work.
 
 A durable database queue leases preparation to a serial control-worker consumer.

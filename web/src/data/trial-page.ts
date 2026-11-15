@@ -11,7 +11,6 @@ import {
   preparedChunksQuery,
   preparedDisplayQuery,
   ROOT_TRAJECTORY,
-  trimPreparedDisplayCache,
   type DisplayChunkPage,
 } from "./prepared-display";
 import { trialDetailQuery } from "./trial-detail-query";
@@ -27,21 +26,26 @@ import {
 const answerSchema = z.object({ status: z.number().int(), body: z.unknown() });
 const trialPageSchema = z.object({ trial_id: z.string(), parts: z.record(z.string(), answerSchema) });
 
-/** Every route answer the trial page shows on load, read once (`GET /trials/{id}/page`). */
-export async function fetchTrialPage(trialId: string, signal?: AbortSignal): Promise<Record<string, PartAnswer>> {
-  const response = await fetch(`${API_BASE_URL}/trials/${encodeURIComponent(trialId)}/page`, { cache: "no-store", signal });
+/** Every route answer the trial page shows on load, read once (`GET /trials/{id}/page`);
+ *  *chunks* false leaves the transcript's first-step pages to the viewer. */
+export async function fetchTrialPage(trialId: string, signal?: AbortSignal, chunks = true): Promise<Record<string, PartAnswer>> {
+  const query = chunks ? "" : "?chunks=false";
+  const response = await fetch(`${API_BASE_URL}/trials/${encodeURIComponent(trialId)}/page${query}`, { cache: "no-store", signal });
   if (!response.ok) throw new Error(`Trial page read failed (${response.status}).`);
   return trialPageSchema.parse(await response.json()).parts as Record<string, PartAnswer>;
 }
 
 /** Read the page once and hand each panel its own route's answer under that panel's key;
- *  a panel whose answer is absent or refused reads its route itself. */
-export function trialPageQuery(client: QueryClient, trialId: string, userId: string) {
+ *  a panel whose answer is absent or refused reads its route itself. A link-intent read
+ *  carries no transcript pages, which the viewer reads once it opens. */
+export function trialPageQuery(client: QueryClient, trialId: string, userId: string, intent = false) {
   return queryOptions({
     queryKey: ["trial-page", trialId, userId] as const,
     queryFn: async ({ signal }) => {
       const startedAt = Date.now();
-      await seedTrialPage(client, trialId, userId, await fetchTrialPage(trialId, signal), startedAt);
+      const earlier = new Set(client.getQueryCache().findAll({ fetchStatus: "fetching" }).map((query) => query.queryHash));
+      const parts = await fetchTrialPage(trialId, signal, !intent);
+      await seedTrialPage(client, trialId, userId, parts, startedAt, earlier);
       return true;
     },
     // The panels' own keys hold the data; this entry only marks the read as done.
@@ -52,9 +56,11 @@ export function trialPageQuery(client: QueryClient, trialId: string, userId: str
 }
 
 /** Store each carried answer the way that panel's own read would have stored it, unless
- *  that panel read its own route after this page read began. */
+ *  that panel began reading its own route after this page read began (*earlier* holds the
+ *  reads already running then). */
 export async function seedTrialPage(
   client: QueryClient, trialId: string, userId: string, parts: Record<string, PartAnswer>, startedAt: number,
+  earlier: ReadonlySet<string>,
 ) {
   /** The named part when its status is one a panel reads as an answer. */
   const answer = (name: string, ...statuses: number[]) => {
@@ -66,51 +72,52 @@ export async function seedTrialPage(
   const detailAnswer = answer("detail", 200);
   if (!detailAnswer) return;
   const detail = trialDetailFromWire(detailAnswer.body);
-  /** Store one panel's answer unless the panel holds a newer one; a running trial's
-   *  answers move until it ends, so they are stored stale and reread when shown. */
-  const put = (key: readonly unknown[], value: unknown) => {
-    if ((client.getQueryState(key)?.dataUpdatedAt ?? 0) > startedAt) return;
+  /** Store one panel's answer unless that panel's own read began after this one; a read
+   *  that began before is older and is cancelled. A running trial's answers move until it
+   *  ends, so they are stored stale and reread when shown. */
+  const put = async (key: readonly unknown[], value: unknown) => {
+    const query = client.getQueryCache().find({ queryKey: key, exact: true });
+    if (query && earlier.has(query.queryHash)) await client.cancelQueries({ queryKey: key, exact: true });
+    else if (query?.state.fetchStatus === "fetching" || (query?.state.dataUpdatedAt ?? 0) > startedAt) return;
     client.setQueryData(key, value, detail.finished_at ? undefined : { updatedAt: 0 });
   };
   // Review finding shown invalid: a running trial's detail stays stale (staleTime 0) so
   // its header follows the run; its one reread on mount is the read main already made,
   // and a finished trial's detail stays fresh for 30 s from this seed.
-  put(trialDetailQuery(trialId, userId).queryKey, detail);
-  put(queryKeys.trialTask(trialId, userId), await fetchTrialLinks(trialId, userId, detail));
+  await put(trialDetailQuery(trialId, userId).queryKey, detail);
+  await put(queryKeys.trialTask(trialId, userId), await fetchTrialLinks(trialId, userId, detail));
   // A running trial's transcript reads its own route, which follows the run to its end.
-  if (detail.finished_at) put(queryKeys.transcript(trialId, userId), await fetchTranscript(trialId, userId, detail));
-  put(queryKeys.grade(trialId, userId), await fetchGrade(trialId, userId, detail));
-  put(["trial", trialId, "grading-retry", userId], await fetchTrialRetryState(trialId, detail));
+  if (detail.finished_at) await put(queryKeys.transcript(trialId, userId), await fetchTranscript(trialId, userId, detail));
+  await put(queryKeys.grade(trialId, userId), await fetchGrade(trialId, userId, detail));
+  await put(["trial", trialId, "grading-retry", userId], await fetchTrialRetryState(trialId, detail));
   const rewards = answer("rewards", 200, 404);
   const gradingDetails = answer("grading_details", 200, 404);
   const regrade = regradeAnswers(parts, detail.task_id);
   // A failed regrade part leaves the verifier to its own read, which follows the regrade.
   if (rewards && gradingDetails && regrade) {
-    put(["trial", trialId, "verifier", userId], await fetchTrialVerifier(
+    await put(["trial", trialId, "verifier", userId], await fetchTrialVerifier(
       trialId, true, detail, {
         rewards, gradingDetails, ...(parts.task_toml ? { taskToml: parts.task_toml } : {}), ...regrade,
       },
     ));
   }
   const artifacts = answer("artifacts", 200, 404);
-  if (artifacts) put(["trial", trialId, "traces", userId], tracesFromWire(found(artifacts)));
+  if (artifacts) await put(["trial", trialId, "traces", userId], tracesFromWire(found(artifacts)));
   const gradings = answer("gradings", 200, 404);
-  if (gradings) put(["trial", trialId, "gradings", userId], gradingsFromWire(found(gradings)));
+  if (gradings) await put(["trial", trialId, "gradings", userId], gradingsFromWire(found(gradings)));
   const analysis = answer("analysis", 200, 404);
   if (analysis) {
-    put(["trial", trialId, "analysis", userId], analysis.status === 404 ? null : trialAnalysisFromWire(analysis.body));
+    await put(["trial", trialId, "analysis", userId], analysis.status === 404 ? null : trialAnalysisFromWire(analysis.body));
   }
   const review = answer("human_review", 200);
-  if (review) put(humanReviewKeys.trial(userId, trialId), trialHumanReviewFromWire(review.body));
+  if (review) await put(humanReviewKeys.trial(userId, trialId), trialHumanReviewFromWire(review.body));
   const job = answer("job", 200);
-  if (job && detail.job_id) put(queryKeys.job(detail.job_id, userId), jobFromWire(job.body));
+  if (job && detail.job_id) await put(queryKeys.job(detail.job_id, userId), jobFromWire(job.body));
   const display = answer("display", 200);
   if (!display) return;
   const metadata = displaySchema.parse(display.body);
-  put(preparedDisplayQuery(trialId, userId, ROOT_TRAJECTORY).queryKey, metadata);
+  await put(preparedDisplayQuery(trialId, userId, ROOT_TRAJECTORY).queryKey, metadata);
   seedChunks(client, trialId, userId, metadata.revision, answer("chunks", 200));
-  // Prefetched pages count against the playback cache's limits like any viewer's.
-  trimPreparedDisplayCache(client, userId);
 }
 
 /** Store the carried chunk pages, which run from the first until one completes a step. */

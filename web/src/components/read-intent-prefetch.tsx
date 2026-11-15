@@ -27,7 +27,7 @@ export function ReadIntentPrefetch() {
       if (!match) return;
       const [, kind, id] = match;
       if (kind === "tasks") void client.prefetchQuery(taskPreviewQuery(id!, identity.userId));
-      else void client.prefetchQuery(trialPageQuery(client, id!, identity.userId));
+      else void client.prefetchQuery(trialPageQuery(client, id!, identity.userId, true));
       if (zero && !cleanups.has(`${kind}:${id}`)) {
         const preload = kind === "tasks"
           ? zero.preload(zeroReadQueries.tasks.display({ taskId: id! }), { ttl: 60 })

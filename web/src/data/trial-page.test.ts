@@ -187,12 +187,17 @@ it("shows the verdict a trial hovered while running has reached by the time it o
   client.clear();
 });
 
-it("holds prefetched transcript pages to the playback cache's limits", async () => {
-  serve({ [`/trials/${TRIAL}/page`]: { status: 200, body: PAGE } });
+it("keeps a first step past the playback cache's byte limit for the viewer about to mount", async () => {
+  // 140 parts of 127 KiB: over the 16 MiB the cache keeps for inactive playback queries,
+  // under the 64 MiB a prepared first step may reach.
+  const part = "x".repeat(127 * 1024);
+  const page = { state: "ready", revision: REVISION, next_offset: null, chunks: Array.from({ length: 140 }, (_, index) => (
+    { chunk_index: index, step_index: 0, part_index: index, part_count: 140, content: part }
+  )) };
+  serve({ [`/trials/${TRIAL}/page`]: { status: 200, body: { ...PAGE, parts: { ...PAGE.parts, chunks: { status: 200, body: [page] } } } } });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  for (let i = 0; i < 40; i += 1) client.setQueryData(["prepared-display", USER, `older-${i}`], { pages: [] });
   await client.fetchQuery(trialPageQuery(client, TRIAL, USER));
-  expect(client.getQueryCache().findAll({ queryKey: ["prepared-display"] }).length).toBeLessThanOrEqual(32);
+  expect(client.getQueryData(preparedChunksQuery(TRIAL, USER, "agent/trajectory.json", REVISION).queryKey)).toBeDefined();
   client.clear();
 });
 
@@ -243,4 +248,42 @@ it("leaves the verifier to its own read when a regrade part fails", async () => 
     client.clear();
     vi.unstubAllGlobals();
   }
+});
+
+it("keeps the original grade, from the one page read, when the regrade cannot be read", async () => {
+  const REGRADE = "5b0e7a52-6f1d-4c3a-9a2e-8d4f6c1b2a90";
+  const original = { ...(ROUTES[`/trials/${TRIAL}`]!.body as object), grading_retry_trial_id: REGRADE };
+  const missing = { status: 404, body: { detail: "Trial not found." } };
+  serve({ ...ROUTES, [`/trials/${TRIAL}`]: { status: 200, body: original }, [`/trials/${REGRADE}`]: missing });
+  const expected = await fetchTrialVerifier(TRIAL, true, await fetchApiTrial(TRIAL, USER));
+  vi.unstubAllGlobals();
+
+  const paths = serve({ [`/trials/${TRIAL}/page`]: { status: 200, body: { ...PAGE, parts: {
+    ...PAGE.parts, detail: { status: 200, body: original }, regrade_detail: missing,
+  } } } });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  await client.fetchQuery(trialPageQuery(client, TRIAL, USER));
+  const verifier = client.getQueryData(["trial", TRIAL, "verifier", USER]);
+  expect(paths).toEqual([`/trials/${TRIAL}/page`]);
+  expect(verifier).toEqual(expected);
+  expect(verifier).toMatchObject({ trialId: TRIAL, reward: { reward: 1 } });
+  client.clear();
+});
+
+it("lets the page answer win over a panel read that began before it and ends after it", async () => {
+  serve({ [`/trials/${TRIAL}/page`]: { status: 200, body: PAGE } });
+  const reference = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  await reference.fetchQuery(trialPageQuery(reference, TRIAL, USER));
+  const key = ["trial", TRIAL, "gradings", USER];
+  const pageAnswer = reference.getQueryData(key);
+  reference.clear();
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  let finish: (value: unknown) => void = () => {};
+  const slow = client.fetchQuery({ queryKey: key, queryFn: () => new Promise((resolve) => { finish = resolve; }) }).catch(() => undefined);
+  await client.fetchQuery(trialPageQuery(client, TRIAL, USER));
+  finish([{ older: true }]);
+  await slow;
+  expect(client.getQueryData(key)).toEqual(pageAnswer);
+  client.clear();
 });

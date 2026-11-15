@@ -82,3 +82,9 @@
   status: pass
   method: "Re-read the page-read section against web/src/data/trial-page.ts seedTrialPage (put, the finished_at checks, seedChunks, trimPreparedDisplayCache) and the app's query defaults in web/src/components/providers.tsx; did not re-read the API half of the note this round."
   details: "A running trial's page-read answers other than the transcript are now stored stale, so each panel rereads its route when it mounts."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/perf-trial-page-prepared-read"
+  at: "2026-11-15T05:37:00Z"
+  kind: reread
+  status: pass
+  method: "Read the page-read paragraph against get_trial_page (chunks query parameter), seedTrialPage/put (cancel of reads running at page-read start, no seed-time trim), trialPageQuery intent flag, ReadIntentPrefetch and the viewer's mount trim in prepared-display-hooks.tsx."
