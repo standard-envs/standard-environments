@@ -106,6 +106,7 @@ export function resolveOutputHref(
     : href;
 }
 
+/** Wrap a trial pane so output links jump to their files, and anchor its optional docs target. */
 export function OutputLinkBoundary({
   rows,
   className,
