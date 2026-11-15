@@ -57,14 +57,12 @@ async def ask_owed_rebuilds(sessions: async_sessionmaker[AsyncSession]) -> int:
     a start lost after its commit costs minutes; returns how many owners it asked."""
     from ge_api.services.analyze_stats import marked_owners
 
-    # Review finding (model setups ignore `owed`) is invalid: a build clears a held
-    # board's setup `dirty`, so a setup stays dirty only while it owes a pass. Its idle
-    # scan is rule 10's one shared reconcile, with no measured cost behind that finding.
+    # A build clears a held board's setup `dirty`, so a setup is dirty only while it
+    # owes a pass, and model setups need no `owed` filter of their own.
     async with sessions() as session:
         owners = await marked_owners(session, owed=True)
-    # Review finding (a lost start still counts) stands as designed: the mark stays,
-    # `run_beside` logs the failure and the next sweep asks again; the control worker
-    # running housekeeping sets the starter in `ge_worker.main` before it serves.
+    # A failed start is logged and its mark stays for the next sweep; the control
+    # worker sets the starter in `ge_worker.main` before housekeeping runs.
     start_rebuilds(owners)
     return len(owners)
 

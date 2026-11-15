@@ -732,8 +732,8 @@ authorization and durable evidence rules.
 - `services/zero/src/launcher.ts` sets Zero's authorization revalidation and query
   retransformation intervals to 5 s. Keep those checks until a server-side invalidation
   hook proves revocation and token expiry take effect without client cooperation. The
-  Analyze-board half of that condition is met (2026-11-14): a board's `["stale"]` mark is
-  the durable demand, written in the change's own commit, and the worker's housekeeping
+  Analyze-board half of that condition is met (2026-11-14): a board's `["stale"]` mark, or a
+  dirty `LeaderboardModelSettings` row for a setup-only owner, is the durable demand, written in the change's own commit, and the worker's housekeeping
   row `analyze-rebuild-ask` (every 5 minutes, `ask_owed_rebuilds`) is the shared recovery
   that starts an owner whose start was lost, so the 5 s re-check is no longer that retry.
   `web/src/lib/zero-reads.tsx` renews its sync credential after 4 min, retries failed or
