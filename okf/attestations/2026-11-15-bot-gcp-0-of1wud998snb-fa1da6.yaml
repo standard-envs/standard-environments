@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/bot-gcp-0-of1wud998snb"
+  at: "2026-11-15T19:48:51Z"
+  kind: reread
+  status: pass
+  method: "Read the Alerts section of this note against infra/control-plane/dev/alerting.tf (user_caused_failure_reasons lists the four reasons; the GE failed jobs filter excludes only those, so agent_environment_error pages) and against okf/architectures/run-outcome-classification.md line 256 (ApiRateLimitError, ApiUsageLimitError and unclassified Harbor API errors stay agent_environment_error, not automatic; retry read from the job failed line's retryable flag). Checked that the new paragraph follows the verifier_not_scored paragraph. Did not re-read the rest of the note, and did not verify the 2026-11-15 causes, which come from the alert triage's log search and are not in this repository."
+  details: "Added a paragraph for reason agent_environment_error after the verifier_not_scored paragraph under the GE failed jobs bullet in the Alerts section."
