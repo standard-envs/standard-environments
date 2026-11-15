@@ -1,0 +1,6 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/bot-gcp-0.oezzl3cj2pha"
+  at: "2026-11-14T05:50:55Z"
+  kind: reread
+  status: pass
+  method: "Read the GE failed jobs bullet and its verifier_not_scored paragraph against infra/control-plane/dev/alerting.tf (the filter drops only the four user-caused reasons, so verifier_not_scored pages) and okf/architectures/run-outcome-classification.md (verifier_not_scored is retryable as-is and is raised when the judge could not grade). Grepped the repository for the temp-folder cause: no code creates /tmp/claude-0 or raises EEXIST; the hits are transcript fixtures and an unrelated comment. Not checked here: the nine-line count, the 05:31Z and 05:36:48Z times, and the temp-folder cause as the error field reports it. Those come from the alert triage's Cloud Logging search, which this session could not repeat (no Google Cloud credential). The paragraph labels them as that search's output."

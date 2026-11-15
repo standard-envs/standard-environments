@@ -76,15 +76,26 @@ changed no number clears its flags, and whenever `scores_stale` changes even whi
 `scores_updating` remains set. An `updating` mark alone reads nothing. It also re-reads when
 the row's stored page changes under one `computed_at` (2026-11-13): a board held for a run
 keeps its stamp and its flag while its page takes each score, so without this a page sorted
-by two keys or an unstored column stood still until the run ended. A flag or page
-change that arrives while the first REST read is still in flight waits for that read to
-settle before it re-reads (2026-11-13): TanStack Query answers an invalidation of a query
-with no data with the read already in flight, whose answer may predate the change.
+by two keys or an unstored column stood still until the run ended. One effect and one
+query-cache listener decide every re-read (2026-11-14). A change that arrives while the first
+REST read is still in flight waits for that read to settle, because TanStack Query answers an
+invalidation of a query with no data with the read already in flight, whose answer may predate
+the change. Once the query has data, a change re-reads at once, even during a re-read, which
+TanStack cancels and restarts. A first row waits for any read in flight, since its check needs
+that answer's `computed_at`. However many reasons gather during one wait, its end is followed by
+one re-read, or by none when the settled answer's `computed_at` is later than the row's current
+one (2026-11-14): REST's `computed_at` is the stored row's own stamp, so that answer came from a
+later build, which already holds the change. An equal, older or missing stamp still re-reads,
+and the comparison is with the row's current stamp, which may have moved since its first
+arrival. Before, the stored-row and flag paths each kept a listener, so a first row and a
+page change arriving during the first read re-read twice. Each change adds to a count that never
+resets, and the follower records the count it covered at the moment it asks, so a change that
+arrives while a re-read is being asked for gets its own re-read rather than being lost.
 The follower stops listening to the query cache before that re-read, because the
 invalidation notifies the cache while it runs and a listener still installed re-read twice.
 On the row's first arrival it re-reads only
 when REST's answer, given or still in flight, carries a `computed_at` older than the row's, or,
-for a row that arrives with `scores_updating` set, one no later than the row's (2026-11-13): a
+for a row that arrives with `scores_updating` or `scores_stale` set, one no later than the row's (2026-11-13): a
 held board's page changes under one stamp, so an equal stamp does not show the answer is
 current, and such an arrival costs one extra read. A
 named revision's page is not re-read,

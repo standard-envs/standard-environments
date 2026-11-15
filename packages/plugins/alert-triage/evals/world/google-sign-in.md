@@ -1,7 +1,7 @@
 # Google sign-in
 
-**Fake answers for:** oauth2.googleapis.com, accounts.google.com
-**Hosts:** oauth2.googleapis.com (`src/intake/gmail/consent.py:13`), accounts.google.com (`consent.py:14`). www.googleapis.com appears in the code only inside scope names (`consent.py:16,21`, `src/step/reader_token.py:9-18`); nothing is requested from it. The impersonation call in `reader_token.py` is made by the google-auth library, so its hosts are not visible in plugin code (see Not known yet).
+**Fake answers for:** oauth2.googleapis.com, accounts.google.com, iamcredentials.googleapis.com
+**Hosts:** oauth2.googleapis.com (`src/intake/gmail/consent.py:13`), accounts.google.com (`consent.py:14`). www.googleapis.com appears in the code only inside scope names (`consent.py:16,21`, `src/step/reader_token.py:9-18`); nothing is requested from it. The impersonation call in `reader_token.py` is made by the google-auth library: it posts to iamcredentials.googleapis.com, which no plugin file names (read from google-auth 2.57.0, `google/auth/iam.py`).
 **Plugin code:** `packages/plugins/alert-triage/src/intake/gmail/consent.py` (whole file), `src/intake/gmail/mailbox.py:12-29`, `src/intake/sign_in.py:15-38`, `src/step/reader_token.py:15-26`, `src/step/opening.py:48`, `src/intake/sources.py:149`. Table paths drop the leading `packages/plugins/alert-triage/`.
 
 The plugin never reads token, auth or redirect addresses from the OAuth client JSON. It trusts only `client_id` and `client_secret` from the `web` block, else the `installed` block (`consent.py:29-45`). The addresses are the constants above.
@@ -28,6 +28,17 @@ Order of a finished sign-in (`sign_in.py:27-38`): read the secret `alert-triage-
 - A refresh that fails answers a non-200 with a JSON body whose `error` names the reason. Renewal then posts to Slack with the sign-in link and fails (`renewal.py:23-44`).
 - A token for the reader service account, scoped to monitoring.read and logging.read, valid for about an hour.
 
+## What the fake answers
+`generator/world/fake_google_sign_in.py` issues the mailbox's, the job's and the reader's access tokens, and a fake that takes one asks it who holds it (`holder`, `allows`): the Gmail fake today, which names its mailbox so another account's token with the same scope is refused. The Secret Manager fake does not: it gets the platform's context token and keeps its own accounts (secret-manager.md), and joining the two is the server's work.
+- Answered: POST `oauth2.googleapis.com/token` with `grant_type=refresh_token`, the same path with `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`, and POST `iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/<email>:generateAccessToken`.
+- Not answered yet: the code exchange (`grant_type=authorization_code`) is a logged 400 `unsupported_grant_type`, and anything on accounts.google.com is a logged 404. Both belong to the sign-in link, which no scenario opens.
+- A refresh needs the client's id and secret (else 401 `invalid_client`) and a refresh token issued to that client (else 400 `invalid_grant`). The answer carries `access_token`, `expires_in` 3599, `scope` and `token_type`.
+- The job's own account is a service account whose public key the world registers. Its assertion must be signed by that key, name `https://oauth2.googleapis.com/token` as `aud`, be in date on the fake's clock, be good for an hour at most and carry a `scope`; anything else is 400 `invalid_grant`. This is the request google-auth makes for a key file named by `GOOGLE_APPLICATION_CREDENTIALS`.
+- Impersonation needs a live token of an account the world lists as a minter of the target: no live token is 401; an account not listed, a target not listed, or a caller's token without the `cloud-platform` or `iam` scope is 403. `scope` must be a list of names with no blank in them and `lifetime` ASCII seconds, 3600 at most as Google allows (default 3600), else 400. A token's value is random, so one token says nothing of another. The answer is `accessToken` and `expireTime`.
+- The world can also hand out a token with no request (`issue`), as the platform hands a job its account's token.
+- A token stops working when it expires; `state()` keeps it, marked not live. An assertion's `nbf`, when sent, is read on the fake's clock. The log and `state()` name accounts, clients and scopes and never hold a token, a refresh token or a client secret.
+- Not recorded from Google, so the fake's own reading: every refusal's status and body, and whether a real refresh always answers `scope`.
+
 ## What a verifier can read back
 - Secret Manager: after a finished sign-in `alert-triage-gmail-refresh-token` has a new latest version equal to the `refresh_token` the fake issued, and `alert-triage-gmail-oauth-client` has a new latest version equal to the web client JSON.
 - The token endpoint's request log: a `refresh_token` grant before each Gmail call, and one `authorization_code` grant per sign-in with the plugin's `redirect_uri`.
@@ -38,7 +49,7 @@ Order of a finished sign-in (`sign_in.py:27-38`): read the secret `alert-triage-
 None as files. One inline body in a test: `tests/test_intake.py:907-914`, a hand-written answer to the code exchange (`access_token`, `expires_in`, `refresh_token`, `scope`, `token_type`). Its comment calls it Google's documented shape, not a recording. No refusal body is held. The tests only raise `ConsentError("token refresh refused: invalid_grant")` directly (`tests/test_intake.py:697`), so a JSON `{"error": "invalid_grant"}` from Google is an assumption.
 
 ## Not known yet
-- Hosts and paths of the impersonation call. `default()` and `Credentials.refresh` are google-auth library code. From memory, and unconfirmed here, they read Application Default Credentials (a key file or the metadata server) and call the IAM Credentials API. `tests/test_reader_token.py` replaces both, so no body is held.
+- Which Application Default Credentials a trial's job has. The fake's test gives `reader_token` a service account key file and google-auth 2.57.0 then makes two requests: the assertion at `oauth2.googleapis.com/token` and `generateAccessToken` at iamcredentials.googleapis.com. A job on the metadata server would ask `metadata.google.internal` instead, which no fake answers.
 - How `TriggerContext.token` and `StepContext.token` (a Google token for the job's own or the worker's account) are minted. That code is in `ge_core`, outside the plugin.
 - Whether the real token endpoint answers `scope` on every refresh. The plugin treats it as optional.
 - Whether any run sends the consent link anywhere but the SE API's redirect. The plugin cannot say.
