@@ -41,6 +41,10 @@ from ge_api.public_benchmark_schemas import (
     PublicCard,
     PublicLeaderboard,
     PublicLeaderboardRow,
+    PublicMeasure,
+    PublicMeasureRow,
+    PublicMeasures,
+    PublicRound,
     PublicRun,
     PublicRunChunk,
     PublicTask,
@@ -55,7 +59,7 @@ from ge_api.schemas import (
 )
 from ge_api.services.analyze_parts import Part
 from ge_api.services.analyze_rebuild import request_rebuilds
-from ge_api.services.analyze_stats import public_sectors
+from ge_api.services.analyze_stats import public_measures, public_sectors
 from ge_api.services.custom_benchmarks import MemberRow, list_members, load_owned
 from ge_api.services.leaderboard_model_groups import (
     ModelGroupOwner,
@@ -100,11 +104,27 @@ STATUS = "status"
 TASKS = "tasks"
 RUNS = "runs"
 ANALYSIS = "analysis"
-#: Starts a source digest with no stored part: the sector gate failed on that source.
+MEASURES = "measures"
+#: Starts a source digest with no stored part: nothing to build on that source.
 _ABSENT = "none:"
 #: The fixed-name parts a pass builds from a remembered source; every pass that commits
-#: keeps each one's digest, or for `analysis` its `none:` marker.
-SOURCED = (LEADERBOARD, ANALYSIS)
+#: keeps each one's digest, or for `analysis` and `measures` a `none:` marker.
+SOURCED = (LEADERBOARD, ANALYSIS, MEASURES)
+#: The board measures the `measures` part carries, as the owner's analysis note lists
+#: them: the Ranked card's, mean reward and cost, and wall time per trial.
+MEASURED = (
+    "reward",
+    "cost_usd",
+    "wall_seconds",
+    "input_tokens",
+    "output_tokens",
+    "cached_tokens",
+    "reasoning_tokens",
+    "cache_write_tokens",
+    "uncached_input_tokens",
+    "thinking_share",
+    "cache_hit_rate",
+)
 #: The status part's digest, the literal the migration's trigger writes too; nothing
 #: compares it.
 _STATUS_DIGEST = "flag"
@@ -167,7 +187,7 @@ SHAPE = "shape"
 _SHAPE_DIGEST = _digest(
     [
         _bare(model.model_json_schema(mode="serialization"))
-        for model in (PublicLeaderboard, PublicAnalysis)
+        for model in (PublicLeaderboard, PublicAnalysis, PublicMeasures)
     ]
 )
 
@@ -639,6 +659,75 @@ def _analysis(
     )
 
 
+def _rounded(value: float | None) -> float | None:
+    """A figure rounded so float noise moves no digest."""
+    return None if value is None else round(value, 4)
+
+
+def _measures(
+    configs: Sequence[Mapping[str, Any]],
+    rounds: Sequence[Mapping[str, Any]],
+    keys: Sequence[str],
+    published: Sequence[str],
+    items: Sequence[BenchmarkLeaderboardRow],
+) -> PublicMeasures:
+    """The part built from `configs` rows and usage `rounds`; *keys* name the rows of
+    *items* in order, and *published* the key each row is shown under."""
+    found = {(c["config"], c["key"]): c for c in configs}
+
+    def measure(key: str, config: str) -> PublicMeasure:
+        """Measure *key* of *config*, null on no task when none recorded it, never 0."""
+        c = found.get((config, key))
+        if c is None:
+            return PublicMeasure(
+                key=key,
+                value=None,
+                tasks=0,
+                low=None,
+                high=None,
+                q1=None,
+                median=None,
+                q3=None,
+                lo=None,
+                hi=None,
+            )
+        return PublicMeasure(
+            key=key,
+            value=_rounded(c["value"]),
+            tasks=c["n"],
+            low=_rounded(c["ci_low"]),
+            high=_rounded(c["ci_high"]),
+            q1=_rounded(c["q1"]),
+            median=_rounded(c["median"]),
+            q3=_rounded(c["q3"]),
+            lo=_rounded(c["lo"]),
+            hi=_rounded(c["hi"]),
+        )
+
+    rows = []
+    for key, shown, item in zip(keys, published, items, strict=True):
+        row = _public_row(item)
+        rows.append(
+            PublicMeasureRow(
+                model=row.model,
+                harness=row.harness,
+                reasoning=row.reasoning,
+                unfinished=row.unfinished,
+                group=shown,
+                scored=item.covered_tasks,
+                measures=[measure(name, key) for name in MEASURED],
+                rounds=[
+                    PublicRound(
+                        key=r["key"], total=round(r["total"], 4), tasks=r["tasks"]
+                    )
+                    for r in rounds
+                    if r["config"] == key
+                ],
+            )
+        )
+    return PublicMeasures(rows=rows)
+
+
 def _analysis_source(leaderboard: str, labels: Sequence[_Label]) -> str:
     """Digest of the part's inputs: the leaderboard's source, the members' labels and
     the registry's wording of its terms."""
@@ -772,7 +861,6 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
     labels = _member_labels(reads)
     wanted = _analysis_source(source, labels)
     absent = _ABSENT + wanted
-    kept = sources.get(ANALYSIS)
     families = {(member.task.org, member.task.name) for member in members}
     # A built part waits for a run's end, which marks the board for a pass that builds
     # it once; a listing with no part yet builds from the scores so far, then holds.
@@ -780,16 +868,22 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
     # rows; `means` index those `models`, never leaderboard rows.
 
     # A part stored under an older shape lacks the new fields, so it is rebuilt; a held
-    # analysis still waits for the run's end, and the shape is recorded only after it.
+    # part still waits for the run's end, and the shape is recorded only after it.
     moved = listing.source_digests.get(SHAPE) != _SHAPE_DIGEST
-    held = (
-        kept not in (None, absent)
-        and (moved or kept != wanted)
-        and await run_going_on(session, families, counted_trials(STRANGER))
+    wants = {ANALYSIS: wanted, MEASURES: source}
+    waits = {
+        part: sources.get(part) not in (None, _ABSENT + want)
+        and (moved or sources.get(part) != want)
+        for part, want in wants.items()
+    }
+    going = any(waits.values()) and await run_going_on(
+        session, families, counted_trials(STRANGER)
     )
-    stale = {
-        LEADERBOARD: moved or sources.get(LEADERBOARD) != source,
-        ANALYSIS: (moved or kept not in (wanted, absent)) and not held,
+    held = {part: wait and going for part, wait in waits.items()}
+    stale = {LEADERBOARD: moved or sources.get(LEADERBOARD) != source} | {
+        part: (moved or sources.get(part) not in (want, _ABSENT + want))
+        and not held[part]
+        for part, want in wants.items()
     }
     items = await _stranger_items(session, listing) if any(stale.values()) else []
     if stale[LEADERBOARD]:
@@ -810,18 +904,29 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
         else:
             documents.append(_Document(ANALYSIS, analysis.model_dump(mode="json")))
             sources[ANALYSIS] = wanted
+    if stale[MEASURES]:
+        if items:
+            configs, rounds, keys, published = await public_measures(
+                session, benchmark, listing.settings_id, STRANGER, items, MEASURED
+            )
+            measures = _measures(configs, rounds, keys, published, items)
+            documents.append(_Document(MEASURES, measures.model_dump(mode="json")))
+            sources[MEASURES] = source
+        else:
+            sources[MEASURES] = _ABSENT + source
     await _store_status(session, listing)
     named = {CARD, LEADERBOARD, STATUS} | {
         _part(kind, number) for kind in (TASKS, RUNS) for number in chunks
     }
-    if sources.get(ANALYSIS) == wanted or (held and ANALYSIS in stored):
-        named.add(ANALYSIS)
+    for part, want in wants.items():
+        if sources.get(part) == want or (held[part] and part in stored):
+            named.add(part)
     written = await _store(
         session, listing.listing_id, documents, set(stored) - named, stored
     )
     digests = _remembered(sources, named)
     # `_remembered` keeps source digests only; the shape is set once nothing is held.
-    if not (moved and held):
+    if not (moved and any(held.values())):
         digests[SHAPE] = _SHAPE_DIGEST
     listing.source_digests = digests
     listing.refreshed_at = datetime.now(UTC)

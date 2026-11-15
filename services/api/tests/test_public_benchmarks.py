@@ -118,10 +118,10 @@ async def _refresh(session, listing) -> int:
 
 
 def test_the_public_shape_digest_is_pinned():
-    """Moves with the leaderboard or analysis models or pydantic's schema output, and
+    """Moves with the leaderboard, analysis or measures models or pydantic's schema, and
     each move asks every listing one pass at deployment: update it only on purpose."""
     assert public_benchmarks._SHAPE_DIGEST == (
-        "d3599dba1ce96e2172c7f802069355c7a71b9351a7cb7157a29c0ae3ad216308"
+        "0f52cbdc1d003af30dd6153c7a0d6a2de2f660223187eec10e1f203a04adeaed"
     )
 
 
@@ -171,7 +171,14 @@ async def test_a_listing_stores_every_column_the_page_shows(session, users):
     listing, benchmark, tasks, _ = await _listed(session)
     assert await _refresh(session, listing) > 0
     parts = await _parts(session, listing)
-    assert set(parts) == {"card", "leaderboard", "status", "tasks:0", "runs:0"}
+    assert set(parts) == {
+        "card",
+        "leaderboard",
+        "measures",
+        "status",
+        "tasks:0",
+        "runs:0",
+    }
     owner = await session.get(User, benchmark.owner_id)
     assert parts["card"] == {
         "name": benchmark.name,
@@ -755,6 +762,7 @@ async def test_a_chunk_with_no_members_left_is_deleted(session, users, monkeypat
     assert set(await _parts(session, listing)) == {
         "card",
         "leaderboard",
+        "measures",
         "status",
         "tasks:0",
         "runs:0",

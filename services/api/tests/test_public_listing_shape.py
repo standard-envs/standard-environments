@@ -10,7 +10,7 @@ from test_public_benchmarks import _listed, _parts, _refresh
 
 from ge_api.db.tables import PublicBenchmarkPart, TaskTaxonomyAssignment
 from ge_api.services import analyze_stats, public_benchmarks
-from ge_api.services.public_benchmarks import ANALYSIS, LEADERBOARD
+from ge_api.services.public_benchmarks import ANALYSIS, LEADERBOARD, MEASURES
 from ge_core.ports.runner import RunStatus
 
 
@@ -193,18 +193,48 @@ async def test_a_listing_with_no_analysis_part_builds_mid_run_on_an_older_shape(
     )
 
 
-async def test_an_absent_analysis_on_an_older_shape_is_not_held_mid_run(session, users):
-    """The `none:` marker holds no part, and the same source builds none again, so a
-    mid-run older-shape pass keeps the marker and records the shape."""
+async def test_an_absent_analysis_and_no_measures_on_an_older_shape_record_it_mid_run(
+    session, users
+):
+    """With only the `none:` analysis marker and no `measures` part stored, nothing is
+    held: mid-run, an older-shape pass builds the parts and records the shape."""
+    listing, benchmark, tasks, _ = await _listed(session)
+    going = await _going_run(session, benchmark, tasks[0])
+    listing.source_digests = {public_benchmarks.SHAPE: "older-shape"}
+    await session.flush()
+    await _pass(session, listing, benchmark)
+    parts = await _parts(session, listing)
+    assert ANALYSIS not in parts
+    assert listing.source_digests[ANALYSIS].startswith(public_benchmarks._ABSENT)
+    assert MEASURES in parts
+    assert listing.source_digests[public_benchmarks.SHAPE] == (
+        public_benchmarks._SHAPE_DIGEST
+    )
+    assert going.status == RunStatus.RUNNING
+
+
+async def test_a_held_measures_part_delays_the_shape_until_the_run_ends(session, users):
+    """The `none:` marker holds no part, so a mid-run older-shape pass keeps it; the
+    built `measures` part is held and delays the shape until the run's end."""
     listing, benchmark, tasks, _ = await _listed(session)
     going = await _going_run(session, benchmark, tasks[0])
     await _pass(session, listing, benchmark)
     absent = listing.source_digests[ANALYSIS]
     assert absent.startswith(public_benchmarks._ABSENT)
+    measured = (await _parts(session, listing))[MEASURES]
     listing.source_digests = {
         **listing.source_digests,
         public_benchmarks.SHAPE: "older-shape",
     }
+    await session.flush()
+    await _pass(session, listing, benchmark)
+    parts = await _parts(session, listing)
+    assert ANALYSIS not in parts
+    assert listing.source_digests[ANALYSIS] == absent
+    assert parts[MEASURES] == measured
+    assert public_benchmarks.SHAPE not in listing.source_digests
+    assert going.status == RunStatus.RUNNING
+    going.status = RunStatus.SUCCEEDED
     await session.flush()
     await _pass(session, listing, benchmark)
     assert ANALYSIS not in await _parts(session, listing)
@@ -212,4 +242,3 @@ async def test_an_absent_analysis_on_an_older_shape_is_not_held_mid_run(session,
     assert listing.source_digests[public_benchmarks.SHAPE] == (
         public_benchmarks._SHAPE_DIGEST
     )
-    assert going.status == RunStatus.RUNNING

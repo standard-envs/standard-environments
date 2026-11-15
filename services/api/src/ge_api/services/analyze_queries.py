@@ -22,11 +22,11 @@ raw AS (
   SELECT o.config, o.task_org || '/' || o.task_name AS task, 'reward' AS key,
          o.score_reward AS value,
          o.trial_id
-    FROM o WHERE o.outcome_class = 'scored' AND o.score_reward IS NOT NULL
+    FROM o WHERE o.outcome_class = 'scored' AND o.score_reward IS NOT NULL{ONLY_REWARD}
   UNION ALL
   SELECT c.config, c.task_org || '/' || c.task_name, 'agent_failure',
          CASE WHEN c.outcome_class = 'failed' THEN 1 ELSE 0 END, c.trial_id
-    FROM counted c WHERE c.outcome_class IN ('scored', 'failed')
+    FROM counted c WHERE c.outcome_class IN ('scored', 'failed'){ONLY_FAILURE}
   UNION ALL
   -- A regrade's run metrics are its run's (`root_trial_id`); graded ones its own.
   SELECT c.config, c.task_org || '/' || c.task_name, x.metric_key, x.value, c.trial_id
@@ -36,7 +36,7 @@ raw AS (
                            THEN c.root_trial_id ELSE c.trial_id END
      -- The projector's own inputs, stored beside the registry's keys, are no measure.
      AND x.metric_key NOT IN ('{AGENT_FAILURE}', '{RETRIED_ATTEMPTS}')
-     AND NOT starts_with(x.metric_key, '{RETRIED_PREFIX}')
+     AND NOT starts_with(x.metric_key, '{RETRIED_PREFIX}'){ONLY_METRIC}
    WHERE c.outcome_class = 'scored'
   UNION ALL
   -- Rewards may share a local criterion id, so another reward's names its dimension.
@@ -47,7 +47,7 @@ raw AS (
     FROM counted c JOIN trial_criterion_results r ON r.trial_id = c.trial_id
    WHERE c.outcome_class = 'scored' AND r.kind = ANY(CAST(:judge_kinds AS text[]))
      AND r.status = 'scored'
-     AND r.score IS NOT NULL)
+     AND r.score IS NOT NULL{ONLY_JUDGE})
 """
 
 #: The counted trials as three bound arrays, the page's own selection.
@@ -60,8 +60,22 @@ MEMBERS_FROM_TABLE = """m(config, trial_id) AS (
    WHERE board_id = :board AND config_key = ANY(CAST(:config_keys AS text[])))"""
 
 
-def _filled(body: str, members: str) -> str:
-    """*body* over this member source, with the stored inputs' keys named."""
+#: Each `RAW` branch's limit to the keys bound as `:keys`; a judge branch runs only when
+#: a `judge:` key is bound, and an unkeyed read fills each with nothing.
+_ONLY = {
+    "{ONLY_REWARD}": " AND 'reward' = ANY(CAST(:keys AS text[]))",
+    "{ONLY_FAILURE}": " AND 'agent_failure' = ANY(CAST(:keys AS text[]))",
+    "{ONLY_METRIC}": " AND x.metric_key = ANY(CAST(:keys AS text[]))",
+    "{ONLY_JUDGE}": " AND EXISTS (SELECT 1 FROM unnest(CAST(:keys AS text[])) k"
+    " WHERE starts_with(k, 'judge:'))",
+}
+
+
+def _filled(body: str, members: str, keyed: bool = False) -> str:
+    """*body* over this member source, with the stored inputs' keys named; *keyed*
+    reads only the keys bound as `:keys`."""
+    for slot, limit in _ONLY.items():
+        body = body.replace(slot, limit if keyed else "")
     return (
         body.replace("{MEMBERS}", members)
         .replace("{AGENT_FAILURE}", AGENT_FAILURE)
@@ -91,7 +105,7 @@ mixed AS (
          || r.criterion_id AS key
     FROM counted c JOIN trial_criterion_results r ON r.trial_id = c.trial_id
    WHERE c.outcome_class = 'scored' AND r.kind = ANY(CAST(:judge_kinds AS text[]))
-     AND r.status = 'scored' AND r.score IS NOT NULL
+     AND r.status = 'scored' AND r.score IS NOT NULL{ONLY_JUDGE}
    GROUP BY 1
   HAVING count(DISTINCT coalesce(r.description, r.criterion_name, '')) > 1),
 v AS (
@@ -116,14 +130,17 @@ SELECT config, task, key, mean, n, lo, hi, sd FROM cells
 """
 
 BASE = _filled(RAW, MEMBERS_FROM_ARRAYS) + _filled(SPANS, MEMBERS_FROM_ARRAYS)
+#: `BASE` reading only the keys bound as `:keys`, for a part that carries a few.
+KEYED_BASE = _filled(RAW, MEMBERS_FROM_ARRAYS, keyed=True) + _filled(
+    SPANS, MEMBERS_FROM_ARRAYS, keyed=True
+)
 
-#: Configuration × task × metric: mean, count, range and spread of the task's trials.
-CELLS = (
-    BASE
-    + """
+_CELLS = """
 SELECT config, task, key, mean, n, lo, hi, sd FROM cells ORDER BY key, config, task
 """
-)
+#: Configuration × task × metric: mean, count, range and spread of the task's trials.
+CELLS = BASE + _CELLS
+KEYED_CELLS = KEYED_BASE + _CELLS
 
 #: `CELLS` for the reward key only, without the joins the other measures need.
 REWARD_CELLS = f"""
@@ -144,11 +161,7 @@ SELECT config, task, key, value, trial_id::text AS trial FROM v
 """
 )
 
-#: Configuration × metric over task means, `value` by the registry's aggregate;
-#: `analyze_stats` adds the t interval of a mean.
-CONFIGS = (
-    BASE
-    + """
+_CONFIGS = """
 , agg AS (
   SELECT config, key,
          CASE WHEN key = ANY(CAST(:medians AS text[]))
@@ -162,7 +175,10 @@ CONFIGS = (
     FROM cells GROUP BY config, key)
 SELECT * FROM agg ORDER BY key, config
 """
-)
+#: Configuration × metric over task means, `value` by the registry's aggregate;
+#: `analyze_stats` adds the t interval of a mean.
+CONFIGS = BASE + _CONFIGS
+KEYED_CONFIGS = KEYED_BASE + _CONFIGS
 
 # Review finding (PR 1174, cap configurations before pairing) does not hold: pairs grow
 # with the square of a group's configurations, but no group's cost is measured as a

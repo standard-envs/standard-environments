@@ -104,6 +104,47 @@ class PublicAnalysis(_Closed):
     models: list[PublicAnalysisModel]
 
 
+class PublicMeasure(_Closed):
+    """One measure of a group by the registry's aggregate over its task means, recorded
+    on `tasks` tasks; with none recorded, every figure is null and `tasks` is 0."""
+
+    key: str
+    value: float | None
+    tasks: int
+    low: float | None
+    high: float | None
+    q1: float | None
+    median: float | None
+    q3: float | None
+    lo: float | None
+    hi: float | None
+
+
+class PublicRound(_Closed):
+    """One round's usage of a key: the group's task means summed over `tasks` tasks."""
+
+    key: str
+    total: float
+    tasks: int
+
+
+class PublicMeasureRow(PublicAnalysisModel):
+    """A leaderboard row by its stable public `group` key, with the tasks it was scored
+    on; a held part can list other rows than the live one, so join by `group`."""
+
+    group: str
+    scored: int
+    measures: list[PublicMeasure]
+    rounds: list[PublicRound]
+
+
+class PublicMeasures(_Closed):
+    """The stranger's figures behind the app's Ranked, Per round, Reward against cost
+    and wall time cards, one entry per leaderboard row."""
+
+    rows: list[PublicMeasureRow]
+
+
 class PublicCard(_Closed):
     """One benchmark in the public list."""
 

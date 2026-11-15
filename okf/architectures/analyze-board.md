@@ -602,6 +602,19 @@ The board build adds three sections to the document, and the status read adds on
   both builds the task versions each saved group admits. The refresh holds the part by the
   same `run_going_on` rule that holds this board, so a run does no public sector work until
   it ends ("The public site's listing" in `okf/datasets/custom-benchmarks.md`).
+
+  The public `measures` part (2026-11-15) carries the `configs` rows and usage `rounds` of the
+  measures in `public_benchmarks.MEASURED`, over the same stranger pool: `public_sectors` and
+  `analyze_stats.public_measures` share `_page_selection`, and `_document` and `public_measures`
+  share `_binds`. It reads `KEYED_CELLS` and `KEYED_CONFIGS`, `CELLS` and `CONFIGS` over
+  `KEYED_BASE`, which binds `:keys` and limits each `RAW` branch and `SPANS`' `mixed` to them; a
+  judge branch runs only when a `judge:` key is bound. The board's own reads fill those slots
+  with nothing, so `BASE`, `CELLS`, `CONFIGS` and every other filled query, `analyze_cells.STORED`
+  included, read byte for byte as before (`test_the_boards_own_queries_read_byte_for_byte_as_before`
+  pins their digests). On RandomBench (production, read-only, 2026-11-15) the keyed read returned
+  35,018 cells against 118,043 unkeyed, in 4.5 to 6.4 s against 10.9 to 16.7 s, with the part
+  equal both ways on three passes. A row is shown under `analyze_cells.public_keys`, the
+  `config_keys` prefix rule over a sha256 of the same input, never under its config key.
 - **`stats.length_bias`** now ranks only trials a judge graded (`analyze_queries.JUDGED`: a
   trial with a scored criterion of a judge kind). Each point carries its configuration.
 - **`stats.judging`**, added per viewer by the status read (`analyze_judging.board_judging`),

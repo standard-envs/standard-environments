@@ -57,6 +57,7 @@ from ge_api.services.analyze_cells import (
     BoardInputs,
     board_inputs,
     config_keys,
+    public_keys,
     store_inputs,
 )
 from ge_api.services.analyze_judging import board_judging
@@ -614,6 +615,23 @@ def _task_rows(
     ]
 
 
+def _binds(chosen: Mapping[str, Any]) -> dict[str, Any]:
+    """The bind parameters the board's descriptive queries read for a selection."""
+    return {
+        "configs": chosen["configs"],
+        "trials": chosen["trials"],
+        "medians": [m.key for m in STORED_METRICS if m.config_aggregate == "median"],
+        "lower": [m.key for m in STORED_METRICS if m.direction == "lower"],
+        "run_keys": [m.key for m in STORED_METRICS if not m.graded],
+        "primary": PREFERRED_REWARD_DIMENSION,
+        "judge_kinds": sorted(JUDGE_KINDS),
+        "graders": list(GRADER_PREFIXES),
+        "reward": REWARD_PREFIX,
+        # The frontier ranks only these: complete rows, model groups with a full round.
+        "finished": [m["key"] for m in chosen["meta"] if m["complete"]],
+    }
+
+
 async def _document(
     session: AsyncSession,
     source: BoardSource,
@@ -645,19 +663,7 @@ async def _document(
         meta["trial_ids"] = [trial for trial, _ in mine]
         if source.runs:
             meta["trial_runs"] = dict(mine)
-    params = {
-        "configs": chosen["configs"],
-        "trials": trials,
-        "medians": [m.key for m in STORED_METRICS if m.config_aggregate == "median"],
-        "lower": [m.key for m in STORED_METRICS if m.direction == "lower"],
-        "run_keys": [m.key for m in STORED_METRICS if not m.graded],
-        "primary": PREFERRED_REWARD_DIMENSION,
-        "judge_kinds": sorted(JUDGE_KINDS),
-        "graders": list(GRADER_PREFIXES),
-        "reward": REWARD_PREFIX,
-        # The frontier ranks only these: complete rows, model groups with a full round.
-        "finished": [m["key"] for m in chosen["meta"] if m["complete"]],
-    }
+    params = _binds(chosen)
     document: dict[str, Any] = {
         "group": group,
         "configurations": chosen["meta"],
@@ -767,20 +773,7 @@ async def public_sectors(
 ) -> tuple[dict[str, Any], list[str]]:
     """`_document`'s sector section over *viewer*'s page *items* and *labels* rows,
     reward cells only, with each item's config key; the owner's board is not read."""
-    source = BoardSource(
-        private_group_scope(benchmark.benchmark_id, benchmark.owner_id, viewer),
-        runs=True,
-        counted=counted_trials(viewer),
-    )
-    chosen = _selection(
-        [row for row in items if row.completed_rounds],
-        [row for row in items if not row.completed_rounds],
-        await _group_windows(session, settings_id),
-    )
-    # As in `_document`: a task the rows only failed on is still a counted task.
-    for key, trial, _ in await _failed_attempts(session, source, chosen):
-        chosen["configs"].append(key)
-        chosen["trials"].append(trial)
+    chosen = await _page_selection(session, benchmark, settings_id, viewer, items)
     trials = chosen["trials"]
     binds = {"configs": chosen["configs"], "trials": trials}
     cells = [
@@ -801,8 +794,73 @@ async def public_sectors(
         compared,
         shared,
     )
+    return clean(sectors), _item_keys(chosen, items)
+
+
+async def _page_selection(
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    settings_id: UUID,
+    viewer: Principal,
+    items: Sequence[BenchmarkLeaderboardRow],
+) -> dict[str, Any]:
+    """`_document`'s selection over *viewer*'s page *items*, with the attempts the rows
+    failed on, so a task a row only failed on is still a counted task."""
+    source = BoardSource(
+        private_group_scope(benchmark.benchmark_id, benchmark.owner_id, viewer),
+        runs=True,
+        counted=counted_trials(viewer),
+    )
+    chosen = _selection(
+        [row for row in items if row.completed_rounds],
+        [row for row in items if not row.completed_rounds],
+        await _group_windows(session, settings_id),
+    )
+    for key, trial, _ in await _failed_attempts(session, source, chosen):
+        chosen["configs"].append(key)
+        chosen["trials"].append(trial)
+    return chosen
+
+
+def _item_keys(
+    chosen: Mapping[str, Any], items: Sequence[BenchmarkLeaderboardRow]
+) -> list[str]:
+    """The config key of each of *items*, in order, under the selection *chosen*."""
     keys = {row_id: key for key, row_id in chosen["row_ids"].items()}
-    return clean(sectors), [keys[_row_id(row)] for row in items]
+    return [keys[_row_id(row)] for row in items]
+
+
+async def public_measures(
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    settings_id: UUID,
+    viewer: Principal,
+    items: Sequence[BenchmarkLeaderboardRow],
+    keys: Collection[str],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str], list[str]]:
+    """`_document`'s `configs` rows and usage `rounds` of *keys* over *viewer*'s page
+    *items*, with each item's config key and public key; the board is not read."""
+    chosen = await _page_selection(session, benchmark, settings_id, viewer, items)
+    params = _binds(chosen) | {"keys": sorted(keys)}
+    cells = [
+        dict(r._mapping) for r in await session.execute(sa.text(q.KEYED_CELLS), params)
+    ]
+    configs = [
+        dict(r._mapping)
+        for r in await session.execute(sa.text(q.KEYED_CONFIGS), params)
+    ]
+    _with_intervals(configs, params["medians"])
+    # The part carries no retried spend, so `RETRIED`, a third pass over the trials, is
+    # not read: a round's `total` and `tasks` come from the cells alone.
+    rounds = usage_totals(cells, [m["key"] for m in chosen["meta"]])["rounds"]
+    ids = [_row_id(row) for row in items]
+    public = public_keys(ids)
+    return (
+        clean(configs),
+        clean(rounds),
+        _item_keys(chosen, items),
+        [public[i] for i in ids],
+    )
 
 
 def undeferred_page(table: Any) -> list[Any]:

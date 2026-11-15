@@ -7,6 +7,7 @@ the configurations and tasks a change touched."""
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -44,7 +45,19 @@ class ConfigInputs:
 def config_keys(ids: Sequence[str]) -> dict[str, str]:
     """Short keys that stay with their configuration across refreshes, so a rank change
     rewrites no cell part: the shortest unique prefix of each digest, eight or more."""
-    digests = {i: i.rpartition(":")[2] for i in set(ids)}
+    return _shortest({i: i.rpartition(":")[2] for i in set(ids)})
+
+
+def public_keys(ids: Sequence[str]) -> dict[str, str]:
+    """`config_keys` over a sha256 of the same input, so a public part's key stays with
+    its row and is no prefix of a group id or configuration digest."""
+    return _shortest(
+        {i: hashlib.sha256(i.rpartition(":")[2].encode()).hexdigest() for i in set(ids)}
+    )
+
+
+def _shortest(digests: Mapping[str, str]) -> dict[str, str]:
+    """Each id's key: `c` and the shortest prefix, eight or more, unique among them."""
     width, longest = 8, max(map(len, digests.values()), default=0)
     while width < longest and len({d[:width] for d in digests.values()}) < len(digests):
         width += 1

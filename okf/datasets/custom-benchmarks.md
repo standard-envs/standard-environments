@@ -381,7 +381,7 @@ and no domain or capability. A card opens `/benchmarks/?listing=<id>`, the bench
 build, so one page serves both, and a listing's id in the query string is what names it.
 
 `public_benchmarks` holds each listing and its saved setup. `public_benchmark_parts` holds the documents the pages
-read: `card`, `leaderboard`, `status`, `analysis`, `tasks:<n>` and `runs:<n>`, split on `ordinal // 50`, so removing a member
+read: `card`, `leaderboard`, `status`, `analysis`, `measures`, `tasks:<n>` and `runs:<n>`, split on `ordinal // 50`, so removing a member
 shifts no other part. `services/public_benchmarks.py` builds them as `STRANGER`, a contributor with no grant, through
 the reads any other signed-in account gets, and writes them through closed models in
 `public_benchmark_schemas.py`, so a new field on an app read cannot reach the page by accident.
@@ -420,23 +420,23 @@ marks every board holding a family it ran, and the pass that mark asks for build
 build is never held: a listing with no part yet builds once from the scores so far, then holds; nor is the `none:`
 marker, which stores no part and which the same source builds again. Existing listings
 get a new part on the first deployment that writes it, without waiting for a run: the control worker's start asks one
-pass, marking no board, of each listing missing the digest of a part `SOURCED` names (`leaderboard`, `analysis`), and
+pass, marking no board, of each listing missing the digest of a part `SOURCED` names (`leaderboard`, `analysis`, `measures`), and
 every pass that commits keeps each one's digest or `none:` marker (`ask_unsourced_listings`, started in
 `ge_worker.main`). The ask runs there, not in the score worker's start-up pass, because a release stops the old control
 worker before it starts the new one (`infra/main-vm/ge-release.sh`), so no older release's control worker can take the
 pass and store the parts without the new fields; the score and control workers restart in no fixed order. An ask that
 fails is logged (`unsourced listing ask failed`) and the worker serves on while it asks again after a failure-only
 backoff of 5, 10, 20, then every 30 seconds, until an ask succeeds or the worker stops. The same ask covers
-each listing whose `shape` digest is missing or differs from `_SHAPE_DIGEST`, the hash of the `PublicLeaderboard` and
-`PublicAnalysis` JSON schemas with their titles and descriptions removed, so a field or type change moves it and a
-docstring edit does not. That pass rebuilds both parts whatever their source digests say, except that a stored
-`analysis` part is held while a run is going, even when only the shape moved. A pass records the current shape only when no part was held under
-an older one, so such a listing is asked again at each control worker start until the run's end rebuilds its `analysis` part; each repeated pass during the run writes only a part whose content moved. The `tasks` and `runs` parts are not covered: a field added to `PublicTaskChunk` asks no pass at
+each listing whose `shape` digest is missing or differs from `_SHAPE_DIGEST`, the hash of the `PublicLeaderboard`,
+`PublicAnalysis` and `PublicMeasures` JSON schemas with their titles and descriptions removed, so a field or type change moves it and a
+docstring edit does not. That pass rebuilds the three parts whatever their source digests say, except that a stored
+`analysis` or `measures` part is held while a run is going, even when only the shape moved. A pass records the current shape only when no part was held under
+an older one, so such a listing is asked again at each control worker start until the run's end rebuilds its held parts; each repeated pass during the run writes only a part whose content moved. Since `measures` (2026-11-15) every listing with members stores a part that can be held, so a mid-run older-shape listing whose `analysis` is the `none:` marker, which recorded the shape at once before, now records it only after the run's end. The start-up ask (`ask_unsourced_listings`) is the only reader of the unrecorded shape; it asks one pass per control worker start, as before, and no other pass is added. The `tasks` and `runs` parts are not covered: a field added to `PublicTaskChunk` asks no pass at
 start-up and lands on a listing's next pass for any reason, since every pass rebuilds the `tasks` parts, and one added
 to `PublicRunChunk` lands only when that chunk's fingerprint moves. With no run going, the pass that rewrites the `leaderboard` part rewrites this one too. This
 delays a result a signed-out visitor expects, on every lane alike: while any such run on a member's family is going, the
-public Benchmarks page's Analysis charts keep their figures from before it (models, means, counts and wording) while the
-Leaderboard above them moves, and a gate-failed listing stays absent until the run ends. The `status` part does not say
+public Benchmarks page's Analysis charts keep their figures from before it (models, means, counts and wording), and the
+`measures` part its figures, while the Leaderboard above them moves, and a gate-failed listing stays absent until the run ends. The `status` part does not say
 a run is going: its `updating` says scores are still being stored (the score queue holds a change or the board carries
 a mark), which can be false through most of a run.
 
@@ -451,6 +451,27 @@ label and carries no figure per term and no pair under five. The part is absent 
 sector gate fails (fewer than 30 tasks with a domain, or fewer than 3 domains of 5 or more) or the domain axis is not
 offered. A pass that finds this stores `none:<digest>` in `source_digests`, so the next pass over the same source does
 no sector work. These rules hold on every lane alike.
+
+The `measures` part (2026-11-15) holds, per leaderboard row, the figures behind the app's Ranked, Per round, Reward
+against cost and wall time cards; no landing chart draws it yet, and the signed-out page query (`publicBenchmark.page`,
+every part but `runs:*`) syncs it with the page. `analyze_stats.public_measures` runs the board's own `CELLS` and
+`CONFIGS` queries, keyed (`KEYED_CELLS`, `KEYED_CONFIGS`) to read only the keys in `MEASURED`, and `usage_totals`
+over the stranger selection `public_sectors` takes (`_page_selection`), and never reads the stored board; it skips
+`RETRIED`, since the part carries no retried spend. The keyed read is opt-in: each `RAW` branch and `SPANS`' `mixed`
+holds a slot that an unkeyed fill leaves empty, so every query the board runs is byte for byte what it was, and a
+judge branch runs only when a `judge:` key is bound. Each of `rows` names its leaderboard row as `models` does, with
+`group`, its public key from `analyze_cells.public_keys` (`config_keys`' shortest unique prefix, eight or more
+characters, over a sha256 of the same saved model group id or configuration digest, so it is no prefix of either),
+which a page joins on instead of position, and `scored` (the row's `covered_tasks`). `measures` lists every key in `MEASURED`: mean
+reward, cost and wall time per trial, and the Ranked card's token kinds, thinking share and cache hit rate. Each entry
+gives the registry's aggregate over task means as `value` (a median for the token kinds) and the tasks it was recorded
+on as `tasks` (the app's "recorded on N of M"). It also gives a mean's t interval as `low` and `high` (null for a
+median) and the task means' quartiles and range. A key no task recorded for that row has every figure null and
+`tasks` 0, never a 0 figure. `rounds` gives `usage_totals`' one-round sum of each usage key and of total tokens, with the tasks summed. Figures are rounded to four decimals. It counts what the
+leaderboard counts: owner-only and draft-revision runs move no figure, and a run on a member's private newer version
+counts as it does on the leaderboard. The part is gated on the leaderboard's digest and held while a run is going, as
+`analysis` is; with no row a stranger counts, a pass stores `none:<digest>` and no part. These rules hold on every lane
+alike.
 
 The page hides the same results on every lane. Owner-only runs and draft-revision runs are neither counted nor
 listed, as for any other account. The page never shows a saved model group's name or a Group column, and a row names
@@ -570,7 +591,8 @@ after the watched-group check and even when that check raised, so a launch that 
 back. A refresh failure raises for the pass's retry and keeps `refreshed_at`, so an admin sees the stale time and presses "Refresh public page"; a `ge-ingest` command that fails its refresh logs that step. A pass locks its listing row (`FOR NO KEY UPDATE`) before it reads, so the worker's pass and a command's run in turn and the later one builds on what the first committed; the weaker lock leaves the row's key check free, so the status trigger can insert a listing's first `status` part while a pass holds it. A pass rewrites only the parts whose content changed. A leaderboard rebuild is gated on a digest
 of the stored page and orders, and a `runs` part on a fingerprint of its members' places and runs and of which benchmarks running those tasks are
 published; the `analysis` part is gated on the leaderboard's digest plus the labels of each member version and the
-registry's wording of its terms, and held while a run is going; the `shape` key holds the models' shape the last pass built under. All of these hashes live in `public_benchmarks.source_digests`,
+registry's wording of its terms, and held while a run is going; the `measures` part is gated on the leaderboard's
+digest and held the same way; the `shape` key holds the models' shape the last pass built under. All of these hashes live in `public_benchmarks.source_digests`,
 which Zero does not replicate. The `public_benchmark_status` triggers copy the setup's `scores_updating` and `scores_stale` flags into the
 `status` part in the transaction that changes either, and when the setup's stored page row is inserted or deleted (no row
 reads as neither), so "Updating", or the app's "Scores may be stale: their last update failed." after a failed score
