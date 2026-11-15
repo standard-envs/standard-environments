@@ -60,6 +60,9 @@ SE analyze report opens; Read a trial's section table lists what the trial page 
 and SE analyze headings are bound. Custom benchmarks' Tabs heading is bound to the tab strip (issue #1658, first
 slice). `test_docs_seed.py` checks the Round row, that the roles table has one row for each `Role`, the readers table's
 first and last rows, that the Run on row names every lane in `EXECUTION_LANES`, and the report location.
+The admin row of that roles table says only the owner runs on the owner's keys (the gateway's provider keys). No
+checked-in guide may call them "platform keys" or "platform funding", or a variant such as "platform-funded";
+`test_owner_keys_copy.py` fails on any of these in a guide's title or block text, styled runs read as one sentence (#1581).
 `validate-and-push` states what stops `se push` (a structure failure or a flagged credential stops
 it; a missing `[ge]` profile or canary only prints a note), how `--allow` globs clear a checked file,
 and that `--repo` says after the upload whether that GitHub repository is connected (`repo-sources.md`);
