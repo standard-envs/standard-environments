@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import socket
+import socketserver
 import ssl
 import threading
 from datetime import UTC, datetime, timedelta
@@ -116,6 +117,8 @@ class World:
         self.authority, context = trust
         self.server = serve(self.router, ("127.0.0.1", 0), context)
         port, real = self.server.server_port, socket.getaddrinfo
+        for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+            monkeypatch.delenv(name, raising=False)  # a proxy would look the faked names up itself
 
         def resolve(host, wanted, *rest, **named):
             """A faked name is this server; any other name is looked up as it would be."""
@@ -359,3 +362,28 @@ def test_a_body_shorter_than_its_length_never_reaches_a_fake(tmp_path):
 
     assert got.startswith(b"HTTP/1.1 500 ")
     assert [json.loads(line)["method"] for line in log.path.read_text().splitlines()] == ["broken"]
+
+
+def test_the_server_waits_for_a_connection_and_never_on_a_timer(tmp_path, monkeypatch):
+    """`serve_forever` wakes twice a second to look for a shutdown; the world's loop sleeps until someone connects."""
+    polled = []
+    monkeypatch.setattr(socketserver.BaseServer, "serve_forever", lambda self, *args: polled.append(self))
+    plain = serve(Router(Log(tmp_path / "calls.jsonl"), [Echo()]), ("127.0.0.1", 0))
+    try:
+        got = httpx.get(f"http://127.0.0.1:{plain.server_port}/a", headers={"Host": "echo.example"})
+    finally:
+        plain.shutdown()
+        plain.server_close()
+
+    assert got.status_code == 200 and polled == [] and plain.timeout is None
+
+
+@pytest.fixture
+def proxied(monkeypatch):
+    """A proxy named in the environment, at an address nothing listens on."""
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
+
+
+def test_a_proxy_in_the_environment_is_not_used(proxied, world):
+    """The faked names are resolved here, so a request sent through a proxy would never reach the world."""
+    assert httpx.get("https://echo.example/a").status_code == 200

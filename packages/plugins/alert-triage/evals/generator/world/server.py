@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
+import socket
 import ssl
 import threading
 from collections.abc import Iterable
@@ -133,6 +135,20 @@ class _Server(ThreadingHTTPServer):
     tls: ssl.SSLContext | None = None
     #: Seconds a caller has to finish the TLS greeting before it is hung up on.
     greeting = 10.0
+    _stopping = False
+    _thread: threading.Thread
+
+    def run(self) -> None:
+        """Take each connection as it arrives, asleep until one does; `serve_forever` would wake on a timer."""
+        while not self._stopping:
+            self.handle_request()
+
+    def shutdown(self) -> None:
+        """Stop taking connections: mark the stop, then wake the loop with one connection of our own."""
+        self._stopping = True
+        with contextlib.suppress(OSError):  # a listening socket already gone has no loop to wake
+            socket.create_connection((str(self.server_address[0]), self.server_port), timeout=5).close()
+        self._thread.join()
 
     def finish_request(self, request: Any, client_address: Any) -> None:
         """Greet the caller over TLS when the world has a certificate, then serve its requests."""
@@ -154,5 +170,6 @@ def serve(router: Router, address: tuple[str, int], tls: ssl.SSLContext | None =
     """Start the world's server on `address` in a thread of its own; with `tls` it speaks HTTPS."""
     server = _Server(address, _Handler)
     server.router, server.tls = router, tls
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    server._thread = threading.Thread(target=server.run, daemon=True)
+    server._thread.start()
     return server

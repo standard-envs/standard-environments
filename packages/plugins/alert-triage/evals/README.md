@@ -99,7 +99,7 @@ holds when the run is over.
   `server.py` puts fakes on their hosts: a `Router` picks the fake by the request's host
   from each fake's `HOSTS` (two fakes naming one host is refused, a host none names is a
   logged 404), and `serve` answers over HTTPS with the TLS greeting on each connection's
-  own thread. Its test makes a certificate authority, trusts it through `SSL_CERT_FILE`
+  own thread, asleep between connections with no timer. Its test makes a certificate authority, trusts it through `SSL_CERT_FILE`
   and reads alerts with the plugin's own `MonitoringClient` under the real host name.
   A fake that raises, or a body that cannot be read, is a logged 500 naming the error's
   type; `HEAD` and `OPTIONS` reach the fakes, and chunks win over a length sent with them.
