@@ -4,6 +4,7 @@ and read exactly what calculating them from the books reads."""
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
@@ -334,6 +335,25 @@ def _statements(session) -> Iterator[list[str]]:  # noqa: ANN001
         event.remove(engine, "before_cursor_execute", _record)
 
 
+_NEWEST_DAY = "max(compute_bill_lines.usage_date)"
+_AGGREGATE = re.compile(
+    r"\b(sum|count|avg|min|max|array_agg|string_agg|jsonb?_agg|jsonb?_object_agg|"
+    r"bool_and|bool_or|every)\s*\(|\bgroup\s+by\b",
+    re.IGNORECASE,
+)
+
+
+def _assert_reads_only_the_newest_usage_day(sent: list[str]) -> None:
+    """No statement reads an amount, and every statement over bill lines aggregates
+    nothing but their newest usage day."""
+    assert not [s for s in sent if "compute_usage_amounts" in s]
+    lines = [s for s in sent if "compute_bill_lines" in s]
+    assert lines
+    for statement in lines:
+        assert _NEWEST_DAY in statement, statement
+        assert not _AGGREGATE.search(statement.replace(_NEWEST_DAY, "")), statement
+
+
 async def test_a_stored_month_reads_no_amount_and_sums_no_bill_line(
     client, session, users
 ) -> None:
@@ -348,9 +368,7 @@ async def test_a_stored_month_reads_no_amount_and_sums_no_bill_line(
             )
             assert response.status_code == 200
 
-    assert not [s for s in sent if "compute_usage_amounts" in s]
-    lines = [s for s in sent if "compute_bill_lines" in s]
-    assert lines and all("max(compute_bill_lines.usage_date)" in s for s in lines)
+    _assert_reads_only_the_newest_usage_day(sent)
 
 
 async def test_a_month_read_while_its_ask_waits_still_reads_the_stored_row(
@@ -373,9 +391,45 @@ async def test_a_month_read_while_its_ask_waits_still_reads_the_stored_row(
             )
             assert response.status_code == 200
 
-    assert not [s for s in sent if "compute_usage_amounts" in s]
-    lines = [s for s in sent if "compute_bill_lines" in s]
-    assert lines and all("max(compute_bill_lines.usage_date)" in s for s in lines)
+    _assert_reads_only_the_newest_usage_day(sent)
+
+
+async def test_the_month_and_its_list_read_the_newest_usage_day_from_one_place(
+    client, session, users
+) -> None:
+    """The list and the month route give the stored row's one newest usage day, also for
+    a row written when its JSON still carried that day and the month."""
+    await _november(session)
+    await drain_usage_asks(session)
+    moved = DAY + timedelta(days=5)
+    await session.execute(
+        sa.update(ComputeUsageMonthLines).values(latest_usage_date=moved)
+    )
+    await session.flush()
+
+    async def newest() -> tuple[str, str]:
+        """The newest usage day the list and the month route give for November."""
+        owner = as_user(OWNER)
+        listed = (await client.get(f"{BASE}/months", headers=owner)).json()["months"]
+        month = (await client.get(f"{BASE}/months/{NOV}", headers=owner)).json()
+        return (
+            next(m["latest_usage_date"] for m in listed if m["month"] == NOV),
+            month["lines"]["latest_usage_date"],
+        )
+
+    assert await newest() == (moved.isoformat(), moved.isoformat())
+    old_shape = sa.func.jsonb_build_object(
+        "month", "2026-10", "latest_usage_date", "2026-11-01"
+    )
+    await session.execute(
+        sa.update(ComputeUsageMonthLines).values(
+            lines=ComputeUsageMonthLines.lines.op("||")(old_shape)
+        )
+    )
+    await session.flush()
+    assert await newest() == (moved.isoformat(), moved.isoformat())
+    month = await client.get(f"{BASE}/months/{NOV}", headers=as_user(OWNER))
+    assert month.json()["lines"]["month"] == NOV
 
 
 async def test_a_stored_row_of_an_older_version_is_recalculated_not_served(

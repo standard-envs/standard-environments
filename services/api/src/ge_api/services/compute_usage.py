@@ -770,20 +770,16 @@ LINES_VERSION = 1
 
 
 def lines_document(lines: MonthLines, pools: dict[date, int]) -> dict[str, Any]:
-    """A month's lines and pools as its stored row holds them."""
+    """A month's lines and pools as its stored row holds them; the month and its newest
+    usage day live only in the row's columns."""
     document = asdict(lines)
+    del document["month"], document["latest_usage_date"]
     # A list, since JSONB reorders an object's keys and the services rank by cost.
     document["always_on_by_service"] = list(lines.always_on_by_service.items())
-    document["latest_usage_date"] = _iso(lines.latest_usage_date)
     document["cloud_run_pools"] = {
         day.isoformat(): micros for day, micros in pools.items()
     }
     return document
-
-
-def _iso(day: date | None) -> str | None:
-    """*day* as ISO text, or None."""
-    return day.isoformat() if day is not None else None
 
 
 async def stored_month_lines(
@@ -803,10 +799,11 @@ async def stored_month_lines(
         date.fromisoformat(day): micros
         for day, micros in document.pop("cloud_run_pools").items()
     }
-    latest = document.pop("latest_usage_date")
+    # A row written before these keys left the document still carries them.
+    document.pop("month", None)
+    document.pop("latest_usage_date", None)
     document["always_on_by_service"] = dict(document["always_on_by_service"])
-    lines = MonthLines(**document)
-    lines.latest_usage_date = date.fromisoformat(latest) if latest else None
+    lines = MonthLines(row.month, latest_usage_date=row.latest_usage_date, **document)
     return lines, pools
 
 

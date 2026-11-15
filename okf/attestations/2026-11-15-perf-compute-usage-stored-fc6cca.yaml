@@ -121,3 +121,10 @@
   status: pass
   method: "Re-read the read-routes passage (stored tables, triggers, month list) against months(), month_lines() and stored_month_lines() in services/compute_usage.py, the month read routes in routers/compute_usage.py, and billing_sessions in ge_worker/billing_job.py; ran flush_cost.py on the production-size copy with and without the triggers; other sections were not re-read."
   details: "States the month list's rule (a booked line or a started attempt) and the months it leaves out, tracked in #1929; records the triggers' cost under the billing job's 5-minute statement_timeout from #1883."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/perf/compute-usage-stored"
+  at: "2026-11-15T06:10:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stored-tables sentences of the read-routes passage against lines_document() and stored_month_lines() in services/compute_usage.py, store_month() in services/compute_usage_stored.py and read_months/read_month in routers/compute_usage.py; other sections were not re-read."
+  details: "compute_usage_month_lines keeps a month's newest usage day only in its latest_usage_date column; the JSON document no longer repeats it or the month, and both routes read the column."

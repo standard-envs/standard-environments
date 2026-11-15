@@ -257,7 +257,8 @@ The read routes take their numbers from two stored tables (migration `c7d2e5a19f
 85 to 113 s, each summing every amount of November in the one API process, and held the shared
 pool long enough to stall other pages. `compute_usage_attempt_numbers` holds each attempt's
 estimate, billed and allocated cents and its parts; `compute_usage_month_lines` holds each
-month's lines, its Cloud Run pools by day and its newest usage day. Statement triggers on the
+month's lines and its Cloud Run pools by day in a JSON document, and its newest usage day only in
+the `latest_usage_date` column, which the month list and the month route both read. Statement triggers on the
 books append asks in the writer's commit. A new attempt asks for its numbers, and for its
 month while the month has no row. A new amount asks for its attempt's numbers. A new allocated
 amount also asks for its booked month and for its (service, day) in `compute_usage_day_asks`,
