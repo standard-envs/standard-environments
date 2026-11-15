@@ -314,6 +314,7 @@ def test_changing_an_answer_does_not_change_the_next_one(wired):
         {"scope": ["a"], "lifetime": "3601s"},
         {"scope": ["a"], "lifetime": "1h"},
         {"scope": ["a"], "lifetime": "٣s"},
+        {"scope": ["a"], "lifetime": "9" * 5000 + "s"},
         {"scope": [""]},
         {"scope": ["a", " "]},
         {"scope": ["a b"]},
