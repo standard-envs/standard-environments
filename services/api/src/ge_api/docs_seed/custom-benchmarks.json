@@ -44,6 +44,7 @@
     ]}, "children": []}
   ],
   "targets": [
+    {"key": "custom-benchmark-tabs", "block_id": "custom-benchmarks-tabs"}
   ],
   "source_refs": ["okf/datasets/custom-benchmarks.md", "okf/architectures/prompt-workspaces.md", "okf/architectures/run-outcome-classification.md"]
 }

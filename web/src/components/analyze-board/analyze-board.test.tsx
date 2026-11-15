@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
@@ -6,7 +8,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { apiUrl } from "@/data/test-support";
 import { analyzeBoardKey, boardSourceKey } from "@/data/analyze-board";
+import { DOCS_TARGETS } from "@/lib/docs-targets";
 import { AnalyzeBoard } from "./analyze-board";
+import { SECTORS } from "./board-cards";
 import { labelFor } from "./board-model";
 import stored from "./fixtures/stored-board.json";
 
@@ -735,4 +739,26 @@ it("keeps the Sector section, and its docs anchor, on a board stored before sect
   const section = await sectorSection();
   expect(section.getAttribute("data-docs-target")).toBe("analyze-sectors");
   expect(within(section).getByText("This board was stored before sectors; it is rebuilt with them.")).toBeTruthy();
+});
+
+it("anchors every board section for the docs, each bound to a heading of the Analyze guide that carries its name", /** The SECTORS entries, the registry rows and the guide headings must agree, so none can drift. */ () => {
+  // Vitest always starts in web/ (every test command here cds there); docs-context.test.tsx reads the seed the same way.
+  const seedRoot = resolve(process.cwd(), "../services/api/src/ge_api");
+  const guide = JSON.parse(readFileSync(resolve(seedRoot, "docs_seed/analyze.json"), "utf8")) as {
+    blocks: { id: string; type: string; content: { text?: string }[] }[]; targets: { key: string; block_id: string }[];
+  };
+  for (const s of SECTORS) {
+    expect(s.docsTarget, s.id).toBe(`analyze-${s.id}`);
+    const row = DOCS_TARGETS.find((target) => target.key === s.docsTarget);
+    expect(row?.slug, s.id).toBe("analyze");
+    // The Sectors row keeps its older plural wording; the others name the section as the board does.
+    if (s.id !== "sectors") {
+      expect(row?.label, s.id).toBe(`Analyze: ${s.name}`);
+      expect(row && "contextNotice" in row ? row.contextNotice : "", s.id).toContain(`its ${s.name} section`);
+    }
+    const block = guide.blocks.find((b) => b.id === guide.targets.find((t) => t.key === s.docsTarget)?.block_id);
+    expect(block?.type, s.id).toBe("heading");
+    // The Sectors section keeps its older plural heading; the others read as the board names them.
+    if (s.id !== "sectors") expect(block?.content.map((c) => c.text ?? "").join(""), s.id).toBe(s.name);
+  }
 });

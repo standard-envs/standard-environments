@@ -14,6 +14,7 @@ import {
   type Analysis,
   type AnalysisTarget,
 } from "@/data/analyses-client";
+import type { DocsTargetKey } from "@/lib/docs-targets";
 import { useIdentity } from "@/lib/identity";
 import { analysesQuery, launchOptionsQuery } from "@/data/analysis-queries";
 import { SITE_SHORT_NAME } from "@/lib/site";
@@ -120,9 +121,11 @@ function AnalysisState({ newest, onCancelled }: { newest: Analysis; onCancelled:
 
 /** An Analyze button for one target that also links its newest analysis, following
  *  its `analysis:` changes while it is queued or running, with Cancel beside it. */
-export function AnalyzeControl({ target, label = `${SITE_SHORT_NAME} analyze`, launchable = true, onView, onLaunched, picked, onPick }: {
+export function AnalyzeControl({ target, label = `${SITE_SHORT_NAME} analyze`, launchable = true, docsTarget, onView, onLaunched, picked, onPick }: {
   target: AnalysisTarget;
   label?: string;
+  /** The documentation target this control anchors; it is hidden while it draws nothing. */
+  docsTarget?: DocsTargetKey;
   /** False hides only the launch button; earlier reports and a queued analysis's Cancel stay. */
   launchable?: boolean;
   /** Shows the chosen report in place instead of opening its page. */
@@ -155,7 +158,11 @@ export function AnalyzeControl({ target, label = `${SITE_SHORT_NAME} analyze`, l
   const shown = ready.some((entry) => entry.analysisId === picked) ? picked! : ready[0]?.analysisId;
 
   return (
-    <span className="inline-flex items-center gap-2">
+    <span
+      className={docsTarget ? "inline-flex items-center gap-2 empty:hidden" : "inline-flex items-center gap-2"}
+      data-docs-target={docsTarget}
+      tabIndex={docsTarget ? -1 : undefined}
+    >
       {newest && newest.status !== "ready" ? (
         <AnalysisState key={newest.analysisId} newest={newest} onCancelled={() => void queryClient.invalidateQueries({ queryKey: key })} />
       ) : null}

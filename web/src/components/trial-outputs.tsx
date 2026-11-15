@@ -14,6 +14,7 @@ import {
   type TrialOutputMember,
   type TrialTrace,
 } from "@/data/trial-stream";
+import type { DocsTargetKey } from "@/lib/docs-targets";
 import { saveBlob } from "@/lib/download";
 import { cn } from "@/lib/utils";
 
@@ -105,13 +106,17 @@ export function resolveOutputHref(
     : href;
 }
 
+/** Wrap a trial pane so output links jump to their files, and anchor its optional docs target. */
 export function OutputLinkBoundary({
   rows,
   className,
+  docsTarget,
   children,
 }: {
   rows: readonly TrialTrace[] | undefined;
   className?: string;
+  /** The documentation target this pane anchors; it takes focus when a guide reveals it. */
+  docsTarget?: DocsTargetKey;
   children: ReactNode;
 }) {
   const followOutput = (event: MouseEvent<HTMLDivElement>) => {
@@ -129,7 +134,7 @@ export function OutputLinkBoundary({
     }
   };
   return (
-    <div className={className} onClickCapture={followOutput}>
+    <div className={className} onClickCapture={followOutput} data-docs-target={docsTarget} tabIndex={docsTarget ? -1 : undefined}>
       {children}
     </div>
   );
