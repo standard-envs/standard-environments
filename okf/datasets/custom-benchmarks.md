@@ -58,6 +58,8 @@ sources:
   - "services/api/src/ge_api/custom_benchmark_limits.py"
   - "services/api/src/ge_api/services/forks.py"
   - "services/api/src/ge_api/services/fork_run_returns.py"
+  - "services/api/src/ge_api/services/task_reads.py"
+  - "web/src/components/fork-origin-chip.tsx"
   - "services/api/src/ge_api/db/tables/task_run_returns.py"
   - "services/api/migrations/versions/20261108_task_run_returns.py"
   - "services/api/src/ge_api/services/private_versions.py"
@@ -899,6 +901,25 @@ a fork of a benchmark since removed, and a fork whose chain lost a deleted middl
 A fork keeps the name when a newer version of its benchmark drops the task, since that is still
 where it came from. A custom benchmark is never named, because it is private and one task can sit
 in many. The public benchmark page has no such column, since its rows are the originals.
+
+A fork's task read also says when its origin has a newer accepted version (#1841, first slice,
+2026-11-14). `task_reads` and `GET /tasks/{id}` attach `fork_origin`: `version` is the origin
+version the fork's `forked_from_digest` names (every version of a fork line keeps that digest), and
+`latest_version` is the highest `accepted` version above it on the origin's line (same `org` and
+`name`), or null when there is none. A version in review, a private save (it lands as `draft`) and
+a rejected one do not count. Both versions are read through `visible_to` for the caller, the rule
+the task pages use. A newer version the reader cannot open is never named, so the fork reads as
+current. An origin version the reader cannot open makes `fork_origin` null. An admin sees every
+version. The rule does not depend on the lane a fork runs on. `task_reads` takes the reader as a
+required `principal`, so every route that returns task reads fills the field. The public benchmark
+snapshot passes its stranger, and its rows do not carry the field. `attach_fork_origin` sends one
+query per page (a CTE named `fork_origin`) and none for a page with no fork. Nothing is stored or
+written. The value is fixed at each read, so a page learns of an origin's newly accepted version on
+its next read, with no event or poll for it. `ForkOriginChip` (`components/fork-origin-chip.tsx`) draws
+"behind origin vN → vM" in the warn tone beside the state chip, in the task page header and in every
+`TaskSetTable` row (a custom benchmark's Tasks tab, and My tasks and Forks on `/tasks`), and
+nothing for a current fork. The Update action, Update all and the off/notify/auto setting are
+later slices of #1841.
 
 - **Benchmark tasks**: the rows come from the shared `TaskSetTable` (see
   `okf/architectures/ui-lab-consoles.md`); every row has Fork, and "Fork selected (n)" sits with the

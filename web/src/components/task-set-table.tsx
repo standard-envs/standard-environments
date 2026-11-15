@@ -3,6 +3,7 @@
 import { RowLink } from "@/components/ui/row-link";
 import { Fragment, type HTMLAttributes, type ReactNode } from "react";
 
+import { ForkOriginChip } from "@/components/fork-origin-chip";
 import { StateChip } from "@/components/state-chip";
 import { TaskLabel } from "@/components/task-label";
 import { Button } from "@/components/ui/button";
@@ -211,6 +212,7 @@ export function TaskSetTable<Row extends { task: CorpusTask }>({
                       <div className="mt-0.5 flex items-center gap-2 text-[12px] text-muted">
                         {task.title}
                         <StateChip state={task.state} provenance={task.provenance} />
+                        <ForkOriginChip origin={task.forkOrigin} />
                         {blocked !== null ? (
                           <Chip tone="warn" title={blocked}>
                             not runnable: {blocked}

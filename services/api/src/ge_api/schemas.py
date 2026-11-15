@@ -236,6 +236,15 @@ def _readiness_required(schema: dict[str, Any]) -> None:
     schema.setdefault("required", []).append("run_readiness")
 
 
+class ForkOriginRead(BaseModel):
+    """The origin version a fork came from, and its line's newest accepted version above
+    it, each named only when the reader may open that version (`task_reads`)."""
+
+    version: int
+    #: Null when the reader can open no newer accepted version, so the fork is current.
+    latest_version: int | None = None
+
+
 class TaskRead(ORMModel):
     model_config = ConfigDict(
         from_attributes=True, json_schema_extra=_readiness_required
@@ -286,6 +295,9 @@ class TaskRead(ORMModel):
     run_readiness: RunReadinessRead | None = None
     #: The published benchmark a fork's lineage leads to, from `task_reads`; else null.
     source_benchmark: str | None = None
+    #: A fork's origin versions, from `task_reads`; null on a non-fork, or when the
+    #: reader cannot open the origin version.
+    fork_origin: ForkOriginRead | None = None
 
     @property
     def qualified_name(self) -> str:

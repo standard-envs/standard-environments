@@ -194,7 +194,9 @@ async def _task_documents(
 ) -> tuple[list[_Document], list[TaskRead]]:
     """Each chunk's task list, and the member reads it was drawn from."""
     members = [member for chunk in chunks.values() for member in chunk]
-    reads = await task_reads(session, [member.task for member in members])
+    reads = await task_reads(
+        session, [member.task for member in members], principal=STRANGER
+    )
     by_id = {read.task_id: read for read in reads}
     return [
         _Document(

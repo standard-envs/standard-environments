@@ -120,6 +120,17 @@ it("shows the task definition as one column of sections, in order, without openi
   expect(draft).not.toHaveBeenCalled();
 });
 
+it("says in the header that a fork is behind its origin, and nothing once it is current", async () => {
+  const fork: Task = { ...TASK, org: VIEWER, name: "apex-0001-fork", forkOrigin: { version: 3, latestVersion: 5 } };
+  const { unmount } = renderTaskPage(fork);
+  expect(await screen.findByText("behind origin v3 → v5")).toBeVisible();
+  unmount();
+
+  renderTaskPage({ ...fork, forkOrigin: { version: 3, latestVersion: null } });
+  await screen.findByRole("region", { name: "Task definition" });
+  expect(screen.queryByText(/behind origin/)).toBeNull();
+});
+
 it("reads the bundle manifest and the runs only once their sections come near", async () => {
   renderTaskPage();
   await screen.findByRole("region", { name: "Files" });

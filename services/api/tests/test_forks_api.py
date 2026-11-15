@@ -27,6 +27,7 @@ from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
 FORKER = "dev-contributor"
+READER = Principal(user_id=FORKER, role=Role.CONTRIBUTOR)
 STRANGER = "dev-reviewer"
 NEW_BENCHMARK = {
     "name": "Tuning set",
@@ -568,7 +569,7 @@ async def test_forks_that_name_each_other_still_answer(
             Task.task_id.in_([UUID(second["task_id"]), UUID(third["task_id"])])
         )
     )
-    reads = await task_reads(session, rows.all())
+    reads = await task_reads(session, rows.all(), principal=READER)
 
     assert [read.source_benchmark for read in reads] == [None, None]
 
@@ -584,7 +585,7 @@ async def test_only_a_fork_of_a_published_task_names_a_benchmark(
     assert forked.status_code == 201, forked.text
 
     assert await _forks_list(client) == {"gadget-fork": None}
-    (read,) = await task_reads(session, [published])
+    (read,) = await task_reads(session, [published], principal=READER)
     assert read.source_benchmark is None
 
 
@@ -612,9 +613,9 @@ async def test_a_page_asks_for_lineage_once_and_only_when_it_holds_a_fork(
     engine = session.bind.sync_engine
     sa.event.listen(engine, "before_cursor_execute", count)
     try:
-        await task_reads(session, parents)
+        await task_reads(session, parents, principal=READER)
         assert not [text for text in statements if "fork_lineage" in text]
-        reads = await task_reads(session, forks)
+        reads = await task_reads(session, forks, principal=READER)
     finally:
         sa.event.remove(engine, "before_cursor_execute", count)
     assert len([text for text in statements if "fork_lineage" in text]) == 1

@@ -15,6 +15,8 @@ import type {
 
 import { API_BASE_URL } from "@/lib/api-base";
 
+import { forkOriginFromWire, forkOriginWireSchema } from "./client";
+
 const uuid = z.string().uuid();
 const digest = z.string().regex(/^sha256:[0-9a-f]{64}$/);
 const reviewState = z.enum([
@@ -114,6 +116,7 @@ const taskWireSchema = z.object({
   created_at: z.string().datetime({ offset: true }),
   validity_gate: gateWireSchema.nullable().default(null),
   author_run_status: authorRunStatus.nullable().optional().default(null),
+  fork_origin: forkOriginWireSchema.nullish(),
 });
 
 const revisionWireSchema = z.object({
@@ -1380,6 +1383,7 @@ export async function loadTaskPreviewWorkspace(
       taskToml: wire.task_toml,
       config: wire.config,
       verifierModes: wire.verifier_modes,
+      forkOrigin: forkOriginFromWire(task.fork_origin),
     },
     criteria: mapCriteria({
       ...wire.criteria,

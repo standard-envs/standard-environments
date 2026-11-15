@@ -970,6 +970,29 @@ describe("fetchCorpusTaskPage", () => {
     expect(page.items.map((task) => task.sourceBenchmark)).toEqual(["acme/suite", null]);
   });
 
+  it("maps a fork's origin versions, and null when the API sends none", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        json(
+          taskPageWire(3, [
+            taskWire({ fork_origin: { version: 1, latest_version: 3 } }),
+            taskWire({ fork_origin: { version: 2, latest_version: null } }),
+            taskWire(),
+          ]),
+        ),
+      ),
+    );
+
+    const page = await fetchCorpusTaskPage({ offset: 0, limit: 50 });
+
+    expect(page.items.map((task) => task.forkOrigin)).toEqual([
+      { version: 1, latestVersion: 3 },
+      { version: 2, latestVersion: null },
+      null,
+    ]);
+  });
+
   /** Keep creator identity independent of the task namespace. */
   it("preserves the API contributor id for author attribution", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(taskPageWire(1, [

@@ -234,6 +234,36 @@ it("carries the gate's rung rewards and canary for the task page's gate section"
   const { task } = await loadTaskPreviewWorkspace(TASK_ID);
 
   expect(task.gateEvidence).toEqual({ nopReward: 0, oracleReward: 0.5, canaryPresent: true });
+  expect(task.forkOrigin).toBeNull();
+});
+
+it("carries a fork's origin versions for the task page header", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      response({
+        task: {
+          task_id: TASK_ID, org: "dev-contributor", name: "ledger-fork", version: 2,
+          digest: `sha256:${"a".repeat(64)}`, state: "draft", provenance: "contributed",
+          visibility: "private", contributor_id: "dev-contributor", title: "Ledger",
+          domain: null, task_format_version: "1.4", profile_version: null, app_slugs: [],
+          created_at: "2026-11-14T12:00:00Z", validity_gate: null,
+          author_run_status: "not_applicable", fork_origin: { version: 1, latest_version: 4 },
+        },
+        validity_gate: null,
+        instruction: "Reconcile the ledger.",
+        task_toml: '[task]\nname = "dev-contributor/ledger-fork"\n',
+        config: null,
+        verifier_modes: null,
+        criteria: { aggregation: "weighted_mean", criteria: [] },
+        can_edit: true,
+      }),
+    ),
+  );
+
+  const { task } = await loadTaskPreviewWorkspace(TASK_ID);
+
+  expect(task.forkOrigin).toEqual({ version: 1, latestVersion: 4 });
 });
 
 it("maps every gate rung and the retained quality report the task page shows", async () => {

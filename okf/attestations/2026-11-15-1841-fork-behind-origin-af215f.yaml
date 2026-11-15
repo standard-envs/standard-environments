@@ -1,0 +1,91 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1841-fork-behind-origin"
+  at: "2026-11-15T00:03:56Z"
+  kind: reread
+  status: pass
+  method: "Read the new fork_origin paragraph in Where it shows against attach_fork_origin, task_reads and task_read in services/task_reads.py, get_task in routers/tasks.py, every task_reads and task_read caller (tasks, custom_benchmarks, datasets, forks, review, bundles, uploads, authoring routers and public_benchmarks.py), ForkOriginRead in schemas.py, ForkOriginChip, task-set-table.tsx, workbench.tsx, and the four tests in test_fork_origin.py. The rest of the note was not re-read."
+  details: "Fork behind origin (#1841 slice 1, 2026-11-14): Where it shows gains a paragraph on the read-only fork_origin field, its visibility rule, its query, that it is static per read, and the chip that shows it; sources name task_reads.py and fork-origin-chip.tsx."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/1841-fork-behind-origin"
+  at: "2026-11-15T00:03:58Z"
+  kind: reread
+  status: pass
+  method: "Read the two changed sentences against TaskSetTable's Task cell in components/task-set-table.tsx and the header chips in app/(app)/tasks/[id]/workbench.tsx, both rendering ForkOriginChip. The rest of the note was not re-read."
+  details: "Fork behind origin (#1841 slice 1, 2026-11-14): section 5 says the task page header shows a fork's behind-origin chip, and section 6 says TaskSetTable rows show it."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/1841-fork-behind-origin"
+  at: "2026-11-15T00:04:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md, openapi.json, docs_seed/tasks.json, routers/datasets.py, client.ts or dataset-client.ts changed. Searched each body for TaskRead, task_reads, task_read, CorpusTask, TaskSetTable, forked_from, fork_origin, behind origin, origin version and ingest_response. The hits (benchmark-builder's forked_from_digest pick rule, run-outcome-classification's and dataset-taxonomy-publication's CorpusTask fields, run-submission's required run_readiness) describe other fields and stay true; docs-authoring describes the seed mechanics, which this guide paragraph does not change. These notes were not re-read."
+  details: "TaskRead gains an optional fork_origin filled by task_reads for the caller, task_reads takes a required principal, and CorpusTask and the task page's Task gain forkOrigin."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/1841-fork-behind-origin"
+  at: "2026-11-15T00:04:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md, openapi.json, docs_seed/tasks.json, routers/datasets.py, client.ts or dataset-client.ts changed. Searched each body for TaskRead, task_reads, task_read, CorpusTask, TaskSetTable, forked_from, fork_origin, behind origin, origin version and ingest_response. The hits (benchmark-builder's forked_from_digest pick rule, run-outcome-classification's and dataset-taxonomy-publication's CorpusTask fields, run-submission's required run_readiness) describe other fields and stay true; docs-authoring describes the seed mechanics, which this guide paragraph does not change. These notes were not re-read."
+  details: "TaskRead gains an optional fork_origin filled by task_reads for the caller, task_reads takes a required principal, and CorpusTask and the task page's Task gain forkOrigin."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1841-fork-behind-origin"
+  at: "2026-11-15T00:04:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md, openapi.json, docs_seed/tasks.json, routers/datasets.py, client.ts or dataset-client.ts changed. Searched each body for TaskRead, task_reads, task_read, CorpusTask, TaskSetTable, forked_from, fork_origin, behind origin, origin version and ingest_response. The hits (benchmark-builder's forked_from_digest pick rule, run-outcome-classification's and dataset-taxonomy-publication's CorpusTask fields, run-submission's required run_readiness) describe other fields and stay true; docs-authoring describes the seed mechanics, which this guide paragraph does not change. These notes were not re-read."
+  details: "TaskRead gains an optional fork_origin filled by task_reads for the caller, task_reads takes a required principal, and CorpusTask and the task page's Task gain forkOrigin."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/1841-fork-behind-origin"
+  at: "2026-11-15T00:04:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md, openapi.json, docs_seed/tasks.json, routers/datasets.py, client.ts or dataset-client.ts changed. Searched each body for TaskRead, task_reads, task_read, CorpusTask, TaskSetTable, forked_from, fork_origin, behind origin, origin version and ingest_response. The hits (benchmark-builder's forked_from_digest pick rule, run-outcome-classification's and dataset-taxonomy-publication's CorpusTask fields, run-submission's required run_readiness) describe other fields and stay true; docs-authoring describes the seed mechanics, which this guide paragraph does not change. These notes were not re-read."
+  details: "TaskRead gains an optional fork_origin filled by task_reads for the caller, task_reads takes a required principal, and CorpusTask and the task page's Task gain forkOrigin."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/1841-fork-behind-origin"
+  at: "2026-11-15T00:04:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md, openapi.json, docs_seed/tasks.json, routers/datasets.py, client.ts or dataset-client.ts changed. Searched each body for TaskRead, task_reads, task_read, CorpusTask, TaskSetTable, forked_from, fork_origin, behind origin, origin version and ingest_response. The hits (benchmark-builder's forked_from_digest pick rule, run-outcome-classification's and dataset-taxonomy-publication's CorpusTask fields, run-submission's required run_readiness) describe other fields and stay true; docs-authoring describes the seed mechanics, which this guide paragraph does not change. These notes were not re-read."
+  details: "TaskRead gains an optional fork_origin filled by task_reads for the caller, task_reads takes a required principal, and CorpusTask and the task page's Task gain forkOrigin."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/1841-fork-behind-origin"
+  at: "2026-11-15T00:04:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md, openapi.json, docs_seed/tasks.json, routers/datasets.py, client.ts or dataset-client.ts changed. Searched each body for TaskRead, task_reads, task_read, CorpusTask, TaskSetTable, forked_from, fork_origin, behind origin, origin version and ingest_response. The hits (benchmark-builder's forked_from_digest pick rule, run-outcome-classification's and dataset-taxonomy-publication's CorpusTask fields, run-submission's required run_readiness) describe other fields and stay true; docs-authoring describes the seed mechanics, which this guide paragraph does not change. These notes were not re-read."
+  details: "TaskRead gains an optional fork_origin filled by task_reads for the caller, task_reads takes a required principal, and CorpusTask and the task page's Task gain forkOrigin."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/1841-fork-behind-origin"
+  at: "2026-11-15T00:04:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md, openapi.json, docs_seed/tasks.json, routers/datasets.py, client.ts or dataset-client.ts changed. Searched each body for TaskRead, task_reads, task_read, CorpusTask, TaskSetTable, forked_from, fork_origin, behind origin, origin version and ingest_response. The hits (benchmark-builder's forked_from_digest pick rule, run-outcome-classification's and dataset-taxonomy-publication's CorpusTask fields, run-submission's required run_readiness) describe other fields and stay true; docs-authoring describes the seed mechanics, which this guide paragraph does not change. These notes were not re-read."
+  details: "TaskRead gains an optional fork_origin filled by task_reads for the caller, task_reads takes a required principal, and CorpusTask and the task page's Task gain forkOrigin."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/1841-fork-behind-origin"
+  at: "2026-11-15T00:04:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md, openapi.json, docs_seed/tasks.json, routers/datasets.py, client.ts or dataset-client.ts changed. Searched each body for TaskRead, task_reads, task_read, CorpusTask, TaskSetTable, forked_from, fork_origin, behind origin, origin version and ingest_response. The hits (benchmark-builder's forked_from_digest pick rule, run-outcome-classification's and dataset-taxonomy-publication's CorpusTask fields, run-submission's required run_readiness) describe other fields and stay true; docs-authoring describes the seed mechanics, which this guide paragraph does not change. These notes were not re-read."
+  details: "TaskRead gains an optional fork_origin filled by task_reads for the caller, task_reads takes a required principal, and CorpusTask and the task page's Task gain forkOrigin."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1841-fork-behind-origin"
+  at: "2026-11-15T00:04:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md, openapi.json, docs_seed/tasks.json, routers/datasets.py, client.ts or dataset-client.ts changed. Searched each body for TaskRead, task_reads, task_read, CorpusTask, TaskSetTable, forked_from, fork_origin, behind origin, origin version and ingest_response. The hits (benchmark-builder's forked_from_digest pick rule, run-outcome-classification's and dataset-taxonomy-publication's CorpusTask fields, run-submission's required run_readiness) describe other fields and stay true; docs-authoring describes the seed mechanics, which this guide paragraph does not change. These notes were not re-read."
+  details: "TaskRead gains an optional fork_origin filled by task_reads for the caller, task_reads takes a required principal, and CorpusTask and the task page's Task gain forkOrigin."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/1841-fork-behind-origin"
+  at: "2026-11-15T00:04:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md, openapi.json, docs_seed/tasks.json, routers/datasets.py, client.ts or dataset-client.ts changed. Searched each body for TaskRead, task_reads, task_read, CorpusTask, TaskSetTable, forked_from, fork_origin, behind origin, origin version and ingest_response. The hits (benchmark-builder's forked_from_digest pick rule, run-outcome-classification's and dataset-taxonomy-publication's CorpusTask fields, run-submission's required run_readiness) describe other fields and stay true; docs-authoring describes the seed mechanics, which this guide paragraph does not change. These notes were not re-read."
+  details: "TaskRead gains an optional fork_origin filled by task_reads for the caller, task_reads takes a required principal, and CorpusTask and the task page's Task gain forkOrigin."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/1841-fork-behind-origin"
+  at: "2026-11-15T00:04:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md, openapi.json, docs_seed/tasks.json, routers/datasets.py, client.ts or dataset-client.ts changed. Searched each body for TaskRead, task_reads, task_read, CorpusTask, TaskSetTable, forked_from, fork_origin, behind origin, origin version and ingest_response. The hits (benchmark-builder's forked_from_digest pick rule, run-outcome-classification's and dataset-taxonomy-publication's CorpusTask fields, run-submission's required run_readiness) describe other fields and stay true; docs-authoring describes the seed mechanics, which this guide paragraph does not change. These notes were not re-read."
+  details: "TaskRead gains an optional fork_origin filled by task_reads for the caller, task_reads takes a required principal, and CorpusTask and the task page's Task gain forkOrigin."

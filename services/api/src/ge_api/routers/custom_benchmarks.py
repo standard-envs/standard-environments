@@ -514,7 +514,7 @@ async def list_benchmark_tasks(
         )
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
-    reads = await task_reads(session, (row.task for row in rows))
+    reads = await task_reads(session, (row.task for row in rows), principal=principal)
     return Page(
         items=[
             CustomBenchmarkTaskRead(

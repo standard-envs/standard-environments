@@ -101,6 +101,25 @@ describe("TaskSetTable", () => {
     expect(within(otherRow).getAllByRole("cell")[1]).toHaveTextContent("—");
   });
 
+  it("says a fork is behind its origin with both versions, and nothing for a current fork or a non-fork", () => {
+    render(
+      <TaskSetTable
+        rows={[
+          { task: { ...task(1), forkOrigin: { version: 1, latestVersion: 3 } } },
+          { task: { ...task(2), forkOrigin: { version: 2, latestVersion: null } } },
+          { task: task(3) },
+        ]}
+        columns={[]}
+        actions={() => null}
+      />,
+    );
+    const [, behindRow, currentRow, otherRow] = screen.getAllByRole("row");
+    expect(within(behindRow).getByText("behind origin v1 → v3")).toBeVisible();
+    for (const row of [currentRow, otherRow]) {
+      expect(within(row).queryByText(/behind origin/)).toBeNull();
+    }
+  });
+
   it("reads a personal org as the person, keeps the raw org/name on hover, and leaves other orgs as written", () => {
     const personal = { ...task(1), org: "dev-contributor" };
     render(

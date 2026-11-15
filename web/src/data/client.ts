@@ -34,6 +34,7 @@ import type {
   EndpointCreated,
   EndpointDraft,
   EndpointPatch,
+  ForkOrigin,
   GradeReport,
   LaunchOptions,
   ModelEndpoint,
@@ -545,6 +546,19 @@ const runReadinessWireSchema = z.object({
   reason: z.string().nullish(),
 });
 
+/** `ForkOriginRead`: a fork's origin version and the origin's newer accepted one, if any. */
+export const forkOriginWireSchema = z.object({
+  version: z.number().int().positive(),
+  latest_version: z.number().int().positive().nullable(),
+});
+
+/** Maps a task read's `fork_origin`; null when the API sends none. */
+export function forkOriginFromWire(
+  wire: z.infer<typeof forkOriginWireSchema> | null | undefined,
+): ForkOrigin | null {
+  return wire ? { version: wire.version, latestVersion: wire.latest_version } : null;
+}
+
 /**
  * Exported so the corpus browser can map the same rows into a wider shape
  * without a second copy of the wire contract. `fetchTaskList` narrows to
@@ -595,6 +609,7 @@ export const taskReadWireSchema = z.object({
   run_readiness: runReadinessWireSchema.nullish(),
   /** The published benchmark a fork's lineage leads to; null on anything else. */
   source_benchmark: z.string().min(1).nullish(),
+  fork_origin: forkOriginWireSchema.nullish(),
   created_at: z.string().datetime({ offset: true }),
   superseded_by_task_id: z.string().uuid().nullable(),
 });
