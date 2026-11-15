@@ -27,7 +27,7 @@ join the trial back to its task.
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -202,10 +202,10 @@ async def load_trial_detail(
     *,
     grading_actions: bool = True,
     preferences: dict[UUID, HumanPreferenceRead] | None = None,
+    before_io: Callable[[], Awaitable[None]] | None = None,
 ) -> TrialDetail:
-    """Load authorized scores, criteria, retry eligibility and retained metadata; a
-    reader with no Retry grading button skips the eligibility with *grading_actions*,
-    and a caller loading many details passes their batched human *preferences*."""
+    """Authorized scores, criteria, retry eligibility and metadata; *grading_actions*
+    skips eligibility, *before_io* runs before its bundle reads, *preferences* batch."""
     trial = await visible_trial(session, principal, trial_id)
     rewards = await session.scalars(
         sa.select(TrialReward)
@@ -315,7 +315,11 @@ async def load_trial_detail(
             else:
                 try:
                     choices = await regrade_task_choices(
-                        session, root, principal=principal, storage=services.storage
+                        session,
+                        root,
+                        principal=principal,
+                        storage=services.storage,
+                        before_io=before_io,
                     )
                 except (RegradeEligibilityUnavailable, TaskStorageUnreachable):
                     logger.warning(

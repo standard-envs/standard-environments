@@ -19,7 +19,7 @@ of a request that takes a minute and looks like a hang.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterator, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
@@ -244,9 +244,14 @@ async def read_visible_task_manifest(
     storage: ObjectStorage,
     principal: Principal,
     task_id: UUID,
+    *,
+    before_io: Callable[[], Awaitable[None]] | None = None,
 ) -> tuple[LayerEntry, ...]:
-    """The manifest of a task *principal* can see, refused otherwise."""
+    """The manifest of a task *principal* can see, refused otherwise; *before_io* runs
+    between the authorizing query and the storage read, to release the connection."""
     digest = await read_visible_task_digest(session, principal, task_id)
+    if before_io is not None:
+        await before_io()
     return await read_manifest(storage, digest)
 
 
