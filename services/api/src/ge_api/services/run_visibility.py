@@ -195,10 +195,9 @@ def run_lineage() -> sa.CTE:
 def run_audience_keys(lineage: sa.CTE | None = None) -> sa.CTE:
     """Every job's audience keys, one row each: `audience:<name>`, `user:<submitter>`,
     and `bench:<id>` (`bench_owner:<id>` for an unapproved group) per shared run."""
-    # Review finding (pre-push, stored keys go stale): rebuild a stored key when group
-    # approval, privacy or membership, lineage pointers, submitter, or the task, grade,
-    # purge, draft or evidence facts `AUDIENCES` reads change; grants, ownership and
-    # publication stay viewer-side (`viewer_run_keys`) and rebuild nothing.
+    # Review finding (pre-push, stored keys go stale) stands: nothing stores these keys
+    # yet. The stored rows that will (runs plan §11 item 2) rebuild them on the facts
+    # the run keys paragraph of okf/datasets/custom-benchmarks.md lists.
     walk = run_lineage() if lineage is None else lineage
     member = sa.union(
         sa.select(RunGroupJob.job_id, RunGroupJob.group_id),
@@ -290,10 +289,9 @@ def keyed_runs_visible(
 ) -> sa.ColumnElement[bool]:
     """`job_visible_to` answered from audience keys: a job holding one of *keys*
     (`viewer_run_keys`), or a live-checked job `shared_job` lends this reader."""
-    # Review finding (pre-push, every job's keys computed, no caller) stands: in the
-    # runs plan (§11 items 2-3) stored rows carry these keys, rebuilt on writes, and
-    # reads match them. `run_audience_keys` is that rebuild; this form proves the keys
-    # equal the rule and is not a per-request read.
+    # Review finding (pre-push, every job's keys computed, no caller) stands: this form
+    # proves the keys equal `job_visible_to` and is no per-request read. The stored rows
+    # call `run_audience_keys` (runs plan §11 item 2; okf/datasets/custom-benchmarks.md)
     lineage = run_lineage()
     held = run_audience_keys(lineage)
     keyed = JobSubmission.job_id.in_(
