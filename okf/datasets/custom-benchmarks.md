@@ -911,15 +911,19 @@ a rejected one do not count. Both versions are read through `visible_to` for the
 the task pages use. A newer version the reader cannot open is never named, so the fork reads as
 current. An origin version the reader cannot open makes `fork_origin` null. An admin sees every
 version. The rule does not depend on the lane a fork runs on. `task_reads` takes the reader as a
-required `principal`, so every route that returns task reads fills the field. The public benchmark
-snapshot passes its stranger, and its rows do not carry the field. `attach_fork_origin` sends one
+required `principal`, so every route that returns task reads fills the field with the signed-in
+caller. The public benchmark snapshot passes `None`, a page with no viewer, so it sends no origin
+query and its rows carry no origin. `attach_fork_origin` sends one
 query per page (a CTE named `fork_origin`) and none for a page with no fork. Nothing is stored or
 written. The value is fixed at each read, so a page learns of an origin's newly accepted version on
 its next read, with no event or poll for it. `ForkOriginChip` (`components/fork-origin-chip.tsx`) draws
 "behind origin vN → vM" in the warn tone beside the state chip, in the task page header and in every
 `TaskSetTable` row (a custom benchmark's Tasks tab, and My tasks and Forks on `/tasks`), and
-nothing for a current fork. The Update action, Update all and the off/notify/auto setting are
-later slices of #1841.
+nothing for a current fork. No other surface shows the chip. Run tables, the fork dialog, the run
+launcher's task list and the Task QA task list show runs or tasks to pick, not a fork's own status.
+A draft card and the draft workbench show a draft, which is not a task read. The public benchmark
+page has no Update action for a visitor. The Update action, Update all and the off/notify/auto
+setting are later slices of #1841.
 
 - **Benchmark tasks**: the rows come from the shared `TaskSetTable` (see
   `okf/architectures/ui-lab-consoles.md`); every row has Fork, and "Fork selected (n)" sits with the

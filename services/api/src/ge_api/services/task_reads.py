@@ -171,6 +171,10 @@ async def attach_fork_origin(
     parents = {read.forked_from_digest for read in reads if read.forked_from_digest}
     if not parents:
         return
+    # Kept out of `attach_source_benchmark`'s walk, which is the same for every reader,
+    # because this query filters by the reader. A line is `(org, name)`: no write
+    # renames a task, ingest numbers and supersedes versions on that pair, and a
+    # trigger keeps `forked_from_digest` immutable (review, 2026-11-14).
     origin = (
         sa.select(Task.digest, Task.org, Task.name, Task.version)
         .where(Task.digest == sa.any_(text_array(parents)), visible_to(principal))
@@ -209,21 +213,22 @@ async def task_reads(
     session: AsyncSession,
     tasks: Iterable[Task],
     *,
-    principal: Principal,
+    principal: Principal | None,
 ) -> list[TaskRead]:
-    """Serialize task rows with their taxonomy, run readiness, source benchmark and fork
-    origin; *principal* decides which origin versions are named."""
+    """Serialize task rows with their taxonomy, run readiness, source benchmark and the
+    fork origin *principal* may open; None, a page with no viewer, names no origin."""
     rows = list(tasks)
     reads = [TaskRead.model_validate(task) for task in rows]
     await attach_task_taxonomy(session, reads)
     await attach_run_readiness(session, rows, reads)
     await attach_source_benchmark(session, reads)
-    await attach_fork_origin(session, principal, reads)
+    if principal is not None:
+        await attach_fork_origin(session, principal, reads)
     return reads
 
 
 async def task_read(
-    session: AsyncSession, task: Task, *, principal: Principal
+    session: AsyncSession, task: Task, *, principal: Principal | None
 ) -> TaskRead:
     """Serialize one task with controlled taxonomy assignments."""
     return (await task_reads(session, (task,), principal=principal))[0]

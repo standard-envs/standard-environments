@@ -24,6 +24,7 @@ from test_custom_benchmark_rounds_api import (
     OWNER,
     STRANGER,
     _benchmark,
+    _digest,
     _group,
     _slot_revision,
     _trial,
@@ -831,3 +832,55 @@ async def test_a_pass_for_another_benchmark_writes_nothing(session, users):
     other, _ = await _benchmark(session, 1)
     await refresh_listed(worker_sessions(session), other.benchmark_id)
     assert await _parts(session, listing) == {}
+
+
+async def test_a_pass_over_fork_members_reads_no_fork_origin(session, users):
+    """The public page shows no fork origin, so a pass over fork members never asks
+    for one under the stand-in account it reads with."""
+    listing, benchmark, tasks, _ = await _listed(session)
+    parent = Task(
+        org=ADMIN,
+        name=f"origin-{uuid4().hex[:6]}",
+        version=1,
+        digest=_digest(f"task-{uuid4()}"),
+        archive_digest=_digest(f"archive-{uuid4()}"),
+        contributor_id=ADMIN,
+        title="Origin",
+    )
+    session.add(parent)
+    await session.flush()
+    fork = Task(
+        org=OWNER,
+        name=f"{parent.name}-fork",
+        version=1,
+        digest=_digest(f"task-{uuid4()}"),
+        archive_digest=_digest(f"archive-{uuid4()}"),
+        contributor_id=OWNER,
+        title="Fork",
+        forked_from_digest=parent.digest,
+    )
+    session.add(fork)
+    await session.flush()
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=benchmark.benchmark_id,
+            ordinal=len(tasks),
+            task_id=fork.task_id,
+            task_digest=fork.digest,
+        )
+    )
+    await session.flush()
+    statements: list[str] = []
+
+    def record(conn, cursor, statement, *args) -> None:
+        """Record each statement the engine sends."""
+        statements.append(statement)
+
+    engine = session.bind.sync_engine
+    sa.event.listen(engine, "before_cursor_execute", record)
+    try:
+        assert await _refresh(session, listing) > 0
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", record)
+    assert "tasks:0" in await _parts(session, listing)
+    assert not [text for text in statements if "fork_origin" in text]

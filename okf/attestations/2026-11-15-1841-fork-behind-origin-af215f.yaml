@@ -89,3 +89,10 @@
   status: unknown
   method: "Dependency-only: named because custom-benchmarks.md, openapi.json, docs_seed/tasks.json, routers/datasets.py, client.ts or dataset-client.ts changed. Searched each body for TaskRead, task_reads, task_read, CorpusTask, TaskSetTable, forked_from, fork_origin, behind origin, origin version and ingest_response. The hits (benchmark-builder's forked_from_digest pick rule, run-outcome-classification's and dataset-taxonomy-publication's CorpusTask fields, run-submission's required run_readiness) describe other fields and stay true; docs-authoring describes the seed mechanics, which this guide paragraph does not change. These notes were not re-read."
   details: "TaskRead gains an optional fork_origin filled by task_reads for the caller, task_reads takes a required principal, and CorpusTask and the task page's Task gain forkOrigin."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1841-fork-behind-origin"
+  at: "2026-11-15T00:20:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read the fork_origin paragraph in Where it shows against task_reads (principal: Principal | None, None skips attach_fork_origin), _task_documents in services/public_benchmarks.py (principal=None), and the StateChip users in web/src (task-set-table.tsx, tasks/[id]/workbench.tsx, tasks/drafts/[id]/workbench.tsx), plus test_a_pass_over_fork_members_reads_no_fork_origin. The rest of the note was not re-read."
+  details: "Fork behind origin review fixes (2026-11-14): the public snapshot passes None and sends no origin query; the paragraph names the surfaces that show no chip and why."

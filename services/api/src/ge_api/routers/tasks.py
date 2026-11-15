@@ -392,6 +392,9 @@ async def get_task(
     await attach_task_taxonomy(session, [detail])
     await attach_run_readiness(session, [task], [detail])
     await attach_source_benchmark(session, [detail])
+    # This is the API's task read for API-key clients, so it carries what the list
+    # routes carry; the web task page reads `/workspace`, which maps the same field
+    # (review, 2026-11-14).
     await attach_fork_origin(session, principal, [detail])
     detail.author_run_status = await authored_task_run_status(session, task)
     detail.validity_gate = await read_task_validity_gate(session, task_id)
