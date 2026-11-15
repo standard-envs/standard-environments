@@ -219,7 +219,7 @@ async def _ran_a_draft(session, job: JobSubmission, task: Task) -> None:
 
 async def _corpus(session):
     """`_lineage`'s shared runs, a run per audience rule (graded or not, purged,
-    private, draft, generated, forked) and unapproved, owner-only, draft-slot groups."""
+    private, draft, generated, forked) and four more groups' runs."""
     jobs, benchmark, successor = await _lineage(session)
     shared = await session.scalar(
         sa.select(RunGroup)
@@ -268,8 +268,18 @@ async def _corpus(session):
     await run("generated", generated)
     await run("approved generated", approved)
     await run("returned fork", fork)
+    await run("returned fork ungraded", fork, reward=None)
     # No source trial names the version, so whether the step keeps the task is unknown.
     await run("retry of legacy parent", successor, retry_of=jobs["legacy parent"])
+    (
+        await run(
+            "private under changed version",
+            successor,
+            retry_of=jobs["under changed version"],
+        )
+    ).harbor_job_config = {"owner_only": True}
+    reader = await _group(session, benchmark, [old], submitted_by=READER)
+    await run("reader's group run", old, group=reader, submitted_by=READER)
     await run("grantee's own", old, submitted_by=STRANGER)
     (
         await run("grantee's own private", old, submitted_by=STRANGER)
@@ -308,17 +318,22 @@ async def _draft_slot_run(session, run, group: RunGroup, task: Task) -> None:
 
 
 async def _grant_state(session, benchmark, successor, state: str) -> None:
-    """Move the shared benchmark into *state*: viewed by the grantee, withdrawn,
-    published to every account, or with the changed version readable to the grantee."""
-    if state in ("withdrawn", "published"):
+    """Move the shared benchmark into *state*: viewed, withdrawn, published (then
+    archived or deleting, as archive and delete stamp it), or successor readable."""
+    closed = ("published, archived", "published, deleting")
+    if state in ("withdrawn", "published", *closed):
         await session.execute(
             sa.delete(CustomBenchmarkShare).where(
                 CustomBenchmarkShare.benchmark_id == benchmark.benchmark_id
             )
         )
-    if state == "published":
+    if state in ("published", *closed):
         benchmark.visibility = "public"
         benchmark.published_at = datetime.now(UTC)
+    if state == "published, archived":
+        benchmark.archived_at = benchmark.updated_at = datetime.now(UTC)
+    if state == "published, deleting":
+        benchmark.deletion_started_at = datetime.now(UTC)
     if state == "successor readable":
         successor.visibility = TaskVisibility.SHARED
         session.add(
@@ -339,7 +354,14 @@ async def _visible(session, jobs, clause) -> set[str]:
     return {names.get(job_id, str(job_id)) for job_id in ids}
 
 
-STATES = ["view", "withdrawn", "published", "successor readable"]
+STATES = [
+    "view",
+    "withdrawn",
+    "published",
+    "published, archived",
+    "published, deleting",
+    "successor readable",
+]
 
 
 @pytest.mark.parametrize("state", STATES)
@@ -363,10 +385,12 @@ SEEN = {
     ("visitor", "view"): (
         {"visitor graded", "returned fork", "approved generated"},
         {"visitor ungraded", "visitor failed", "purged", "owner-only evidence"}
-        | {"owner-only skill", "draft", "generated", "listed accepted", "launched"},
+        | {"owner-only skill", "draft", "generated", "listed accepted", "launched"}
+        | {"returned fork ungraded"},
     ),
     ("grant-less account", "view"): (
-        {"listed accepted", "visitor ungraded", "purged", "returned fork"},
+        {"listed accepted", "visitor ungraded", "purged", "returned fork"}
+        | {"returned fork ungraded"},
         {"accepted, not listed", "draft", "generated", "owner-only evidence"}
         | {"launched"},
     ),
@@ -377,17 +401,25 @@ SEEN = {
     ),
     ("benchmark grantee", "successor readable"): (
         {"changed version", "under changed version", "retry of legacy parent"},
-        {"unapproved group run"},
+        {"unapproved group run", "private under changed version"},
     ),
     ("benchmark owner", "view"): (
         {"unapproved group run", "launched", "draft", "owner-only evidence"}
-        | {"owner-only group run", "draft slot run"},
+        | {"owner-only group run", "draft slot run", "reader's group run"},
         {"grantee's own private"},
     ),
     ("published-benchmark reader", "published"): (
         {"launched", "regrade"},
         {"unapproved group run", "private in shared run", "changed version"}
         | {"owner-only group run", "draft slot run"},
+    ),
+    ("published-benchmark reader", "published, archived"): (
+        {"reader's group run"},
+        {"launched", "regrade"},
+    ),
+    ("published-benchmark reader", "published, deleting"): (
+        {"reader's group run"},
+        {"launched", "regrade"},
     ),
     ("operator", "view"): (
         {"unapproved group run", "draft", "generated", "accepted, not listed"}
@@ -420,6 +452,7 @@ async def test_only_jobs_whose_lineage_leaves_their_task_are_checked_live(
     assert live == {
         "changed version",
         "under changed version",
+        "private under changed version",
         "legacy other task",
         "retry of legacy parent",
     }
