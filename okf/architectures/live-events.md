@@ -838,7 +838,8 @@ authorization and durable evidence rules.
   open but stops delivering is caught by the listener itself: every 30 s
   `TaskShareAuthorizationListener._supervise` sends `SELECT 1`, and a connection that does not
   answer within 5 s is terminated, so the disconnect hooks run and the reconnect resyncs every
-  consumer. That probe is a marked lease-expiry keepalive and reads no application state.
+  consumer. Since 2026-11-14 that includes `SiteCountsPublisher.resync`, which runs one site
+  counts and benchmark facet pass because a `site_counts` notice sent meanwhile is lost. That probe is a marked lease-expiry keepalive and reads no application state.
   `LiveWakes._wake_on_timer` stays as a lease-expiry keepalive that sets heartbeat intent and
   reads no application state, and `stream_changes`' identity retry (failure-only backoff) and
   both streams' one-second batch hold are marked allowed waits.
