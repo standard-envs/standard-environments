@@ -1389,7 +1389,9 @@ and Deploy, and failed projections, which a release with a fix then projects. Th
 failed, so it reads as stale until that pass. `ge-ingest score-projection-check [--family ORG/NAME]` compares every
 stored field with a fresh projection and skips families with queue rows (a migration's
 leftovers or a failed projection); it exits 1 on any difference or any skipped family.
-A `--family` that names no task is refused with exit 2 rather than reported clean. A
+A `--family` that names no task is refused with exit 2 rather than reported clean. It reads
+each family in its own transaction, so a migration waits on one family's read rather than the
+whole check (2026-11-15: one 30-minute transaction stalled a migration and site reads). A
 change to what the projector reads or writes (its code, `TOOL_CLASSES`, `SHELL_TOOLS`,
 `COMMAND_CLASSES` or the metric registry) needs a re-projection: `--requeue` queues each
 family in its own transaction, whose commit projects it, or the migration that adds a

@@ -17,8 +17,8 @@ LOCK_NOT_AVAILABLE = "55P03"
 """SQLSTATE of a statement whose lock wait passed `lock_timeout`."""
 
 RETRY_DELAYS_SECONDS = (5.0, 10.0, 20.0, 40.0, 60.0)
-"""Pauses before attempts 2, 3, ...; the last repeats. 2026-11-15: 5 s pauses behind a
-30-minute reader queued site reads 30 s of every 35 s, from 09:07 to 09:26 UTC."""
+"""Pause before each next attempt; the last value repeats. 2026-11-15: 5 s pauses
+behind a 30-minute reader queued site reads 30 s of every 35 s, 09:07-09:26 UTC."""
 
 MIGRATION_LOCK_TIMEOUT_SECONDS = 2
 """How long one migration lock wait, and every read queued behind it, may last.
@@ -53,8 +53,8 @@ LIMIT 1
 
 
 def oldest_lock_holder(connection: Connection) -> str:
-    """The oldest other transaction holding a table lock, the likely winner of a lost
-    wait (a cancelled wait shows no blocker); others' text needs pg_read_all_stats."""
+    """The oldest other transaction holding a table lock: a lost wait no longer shows
+    its blocker. Reading other sessions' query text needs pg_read_all_stats."""
     row = connection.execute(_OLDEST_LOCK_HOLDER).first()
     if row is None:
         return "no other transaction holds a table lock"

@@ -77,7 +77,7 @@ def test_an_upgrade_that_loses_a_deadlock_runs_again_until_it_applies() -> None:
 
 
 def test_pauses_double_from_five_seconds_and_hold_at_a_minute() -> None:
-    """Once the pauses level off, a long holder sees a 2 s queue once a minute."""
+    """Once the pauses level off, reads behind a long holder queue 2 s once a minute."""
     sleeps: list[float] = []
 
     def upgrade() -> None:
@@ -189,7 +189,7 @@ def test_a_read_queued_behind_blocked_migration_ddl_waits_only_its_lock_limit(
     errors: list[BaseException] = []
 
     def note_ddl(_conn: object, _cursor: object, statement: str, *_a: object) -> None:
-        """Signal the test once the ALTER is on its way to the database."""
+        """Signal the test just before the ALTER is sent to the database."""
         if statement.startswith("ALTER TABLE"):
             queued.set()
 

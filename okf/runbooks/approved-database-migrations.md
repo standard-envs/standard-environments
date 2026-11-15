@@ -109,18 +109,34 @@ SET generation = zero_publication_revisions.generation + 1;
 SELECT pg_notify('ge_zero_publication_changed', 'ge_zero_display');
 ```
 
-Once it holds the advisory lock, every migration transaction gets `lock_timeout = '30s'`, including
-the one Alembic reopens after an `autocommit_block`, so a revision blocked by live traffic gives up
-its tables instead of holding them while it waits (2026-10-27: a migration held `tasks` exclusively
-behind a leaked session and stalled every read). Statements inside an `autocommit_block` (enum
-values, `VALIDATE CONSTRAINT`, `CREATE INDEX CONCURRENTLY`) keep no limit: they block no reads or
-writes while they wait. The advisory lock is taken first, so migrators still queue for each other.
-An upgrade that Postgres cancels to break a deadlock with live traffic (SQLSTATE 40P01), or whose
-lock wait passes that timeout (SQLSTATE 55P03), starts
-again on a fresh connection after 5 s (`ge_api.db.migration_retry`, called from `migrations/env.py`),
-until it applies or the migrate job's 60-minute timeout ends it; any other error still fails the run.
-An attempt that already committed part of a revision through an `autocommit_block` is not
-replayed (`LockLossAfterCommit`), since Alembic stamps a revision only at its end.
+Once it holds the advisory lock, every migration transaction gets `lock_timeout = '2s'`
+(`MIGRATION_LOCK_TIMEOUT_SECONDS`), including the one Alembic reopens after an
+`autocommit_block`. A revision blocked by live traffic gives up its tables instead of holding
+them while it waits, and a read queued behind its pending lock waits at most 2 s:
+
+- 2026-10-27: a migration held `tasks` exclusively behind a leaked session and stalled every read.
+- 2026-11-15, 09:07 to 09:26 UTC: 30 s waits behind a 30-minute local `score-projection-check`
+  read queued `job_submissions` reads for 19 minutes.
+
+Statements inside an `autocommit_block` (enum values, `VALIDATE CONSTRAINT`, `CREATE INDEX
+CONCURRENTLY`) keep no limit, because they block no reads or writes while they wait. The advisory
+lock is taken first, so migrators still queue for each other.
+
+An upgrade loses its attempt when Postgres cancels it to break a deadlock with live traffic
+(SQLSTATE 40P01) or when one of its lock waits passes that limit (SQLSTATE 55P03). It then
+starts again on a fresh connection (`ge_api.db.migration_retry`, called from `migrations/env.py`):
+
+- The pauses before attempts 2, 3 and onward are 5, 10, 20 and 40 s, then 60 s every time, so while a
+  long holder keeps its lock, reads queue for 2 s about once a minute.
+- There is no attempt limit; the migrate job's 60-minute timeout ends a run that never applies.
+- Each lost attempt prints the oldest other transaction holding a table lock (pid, user,
+  application, client address, state, age and the first 100 characters of its query) as the
+  likely winner. A cancelled wait no longer shows its blocker, and `ge-dev-migrator` reads
+  other sessions through `pg_read_all_stats`.
+
+Any other error still fails the run. An attempt that already committed part of a revision through
+an `autocommit_block` is not replayed (`LockLossAfterCommit`), since Alembic stamps a revision
+only at its end.
 
 A migration that changes many trials in one statement queues one `score_refresh_queue` row
 per job, and the flush that follows fires the stored page flag trigger once per queued row.
