@@ -25,7 +25,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.authoring import manifest_entries_at
 from ge_api.services.bundles import ingest_bundle
-from ge_api.services.fork_updates import merge_paths
+from ge_api.services.fork_updates import _complete_folders, merge_paths
 from ge_api.testing import SHARED_TASK_BUNDLE_DIR, as_user, write_bundle
 from ge_core.harbor.authoring_schema import task_authoring_schema
 from ge_core.layer_manifest import LayerEntry
@@ -693,4 +693,158 @@ def test_merge_paths_makes_each_outermost_file_folder_clash_one_conflict() -> No
         "b/z": ("fork", "b"),
         "c/y": ("fork", None),
         "d": ("origin", None),
+    }
+
+
+@pytest.mark.parametrize("operation", ["merge", "complete_folders"])
+def test_fork_update_keeps_python_work_within_the_manifest_path_budget(
+    operation: str,
+) -> None:
+    """Explicit directory chains must not repeatedly rebuild every ancestor object."""
+    import sys
+
+    directories = {
+        path: LayerEntry(path=path, directory=True)
+        for depth in range(1, 81)
+        for path in ["/".join(["a"] * depth)]
+    }
+    leaf = "/".join(["a"] * 80) + "/x"
+    base = {
+        **directories,
+        leaf: LayerEntry(path=leaf, digest="sha256:" + "1" * 64, size=1, mode=0o644),
+    }
+    origin = {
+        **directories,
+        leaf: LayerEntry(path=leaf, digest="sha256:" + "2" * 64, size=1, mode=0o644),
+    }
+    budget = 8 * sum(map(len, base))
+    calls = 0
+
+    def count_calls(frame, event, arg) -> None:
+        """Bound Python work independently of machine speed or wall-clock noise."""
+        nonlocal calls
+        if event == "call":
+            calls += 1
+            assert calls <= budget, (
+                "fork update rebuilt ancestors beyond its path-byte budget"
+            )
+
+    previous = sys.getprofile()
+    try:
+        sys.setprofile(count_calls)
+        if operation == "merge":
+            merged = merge_paths(base, base, origin)
+        else:
+            chosen = dict(base)
+            _complete_folders(chosen)
+    finally:
+        sys.setprofile(previous)
+    if operation == "merge":
+        assert merged[leaf].source == "origin"
+        assert all(merge.under is None for merge in merged.values())
+    else:
+        assert chosen == base
+
+
+@pytest.mark.parametrize("explicit_directories", [False, True])
+def test_merge_paths_preserves_deep_clashes_and_compared_origin(
+    explicit_directories: bool,
+) -> None:
+    """Deep explicit and implicit folders keep subtree picks, sibling paths and the
+    renamed comparison separate from the origin entry eventually copied."""
+    prefix = "/".join(["a"] * 1250)
+    directories = (
+        {
+            path: LayerEntry(path=path, directory=True)
+            for depth in range(1, 1251)
+            for path in ["/".join(["a"] * depth)]
+        }
+        if explicit_directories
+        else {}
+    )
+
+    def tree(files: dict[str, str]) -> dict[str, LayerEntry]:
+        """Production-shaped file entries below the deep common prefix."""
+        return {
+            **directories,
+            **{
+                f"{prefix}/{path}": LayerEntry(
+                    path=f"{prefix}/{path}",
+                    digest="sha256:" + digest * 64,
+                    size=1,
+                    mode=0o644,
+                )
+                for path, digest in files.items()
+            },
+        }
+
+    base = tree({"a/x": "1", "b": "1", "c/y": "1", "a-b": "1", "d": "1"})
+    fork = tree({"a": "2", "b/z": "2", "c/y": "2", "a-b": "2", "d": "1"})
+    origin = tree(
+        {"a/x": "3", "a/w": "3", "b": "3", "c/y": "1", "a-b": "1", "d/x": "3"}
+    )
+    compared = dict(origin)
+    for entries in (base, fork, compared):
+        entries["task.toml"] = LayerEntry(
+            path="task.toml", digest="sha256:" + "4" * 64, size=1, mode=0o644
+        )
+    origin["task.toml"] = LayerEntry(
+        path="task.toml", digest="sha256:" + "5" * 64, size=1, mode=0o644
+    )
+    if explicit_directories:
+        for entries in (origin, compared):
+            entries[f"{prefix}/empty"] = LayerEntry(
+                path=f"{prefix}/empty", directory=True
+            )
+        fork[f"{prefix}/empty"] = LayerEntry(
+            path=f"{prefix}/empty", digest="sha256:" + "6" * 64, size=1, mode=0o644
+        )
+
+    merged = merge_paths(base, fork, origin, compared_origin=compared)
+    expected = {
+        "a": ("conflict", None),
+        "a/w": ("origin", f"{prefix}/a"),
+        "a/x": ("conflict", f"{prefix}/a"),
+        "a-b": ("fork", None),
+        "b": ("conflict", None),
+        "b/z": ("fork", f"{prefix}/b"),
+        "c/y": ("fork", None),
+        "d": ("origin", None),
+        "d/x": ("origin", None),
+    }
+    if explicit_directories:
+        expected["empty"] = ("conflict", None)
+    assert {
+        path.removeprefix(prefix + "/"): (merge.source, merge.under)
+        for path, merge in merged.items()
+        if merge.is_file
+    } == {**expected, "task.toml": (None, None)}
+    assert merged["task.toml"].origin == origin["task.toml"]
+    assert all(merged[path].source is None for path in directories)
+
+
+def test_parent_completion_keeps_entries_and_fills_each_missing_directory() -> None:
+    """A known parent stops one walk but gets its own turn; empty folders and file
+    modes survive while missing ancestors are materialized without recursion."""
+    prefix = "/".join(["a"] * 1250)
+    leaf = f"{prefix}/x"
+    chosen = {
+        leaf: LayerEntry(path=leaf, digest="sha256:" + "1" * 64, size=1, mode=0o755),
+        "a/a": LayerEntry(path="a/a", directory=True),
+        "empty": LayerEntry(path="empty", directory=True),
+        "a-b/x": LayerEntry(
+            path="a-b/x", digest="sha256:" + "2" * 64, size=1, mode=0o644
+        ),
+    }
+    before = dict(chosen)
+    _complete_folders(chosen)
+    assert all(chosen[path] == entry for path, entry in before.items())
+    assert chosen == {
+        **before,
+        **{
+            path: LayerEntry(path=path, directory=True)
+            for depth in range(1, 1251)
+            for path in ["/".join(["a"] * depth)]
+        },
+        "a-b": LayerEntry(path="a-b", directory=True),
     }

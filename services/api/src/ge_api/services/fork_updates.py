@@ -5,8 +5,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass, replace
-from pathlib import PurePosixPath
+from dataclasses import dataclass, field, replace
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -131,35 +130,20 @@ def _is_file(entry: LayerEntry | None) -> bool:
     return entry is not None and not entry.directory
 
 
-def _parents(path: str) -> list[str]:
-    """Each folder above *path*, nearest first."""
-    return [parent.as_posix() for parent in list(PurePosixPath(path).parents)[:-1]]
+@dataclass(slots=True)
+class _MergeNode:
+    """One path component, with folder and edit flags aggregated from its children."""
 
-
-def _root_of(path: str, roots: set[str]) -> str | None:
-    """The root in *roots* that *path* is or lies under, if any."""
-    return next((held for held in (path, *_parents(path)) if held in roots), None)
-
-
-def _folders(entries: Mapping[str, LayerEntry]) -> set[str]:
-    """Every folder in *entries*: each directory entry and each path's parents."""
-    held = {path for path, entry in entries.items() if entry.directory}
-    for path in entries:
-        held.update(_parents(path))
-    return held
-
-
-def _touched(
-    paths: list[str], base: Mapping[str, LayerEntry], side: Mapping[str, LayerEntry]
-) -> set[str]:
-    """Each path *side* edited and every folder above one, so one lookup answers
-    whether it edited at or under a path."""
-    return {
-        held
-        for path in paths
-        if side.get(path) != base.get(path)
-        for held in (path, *_parents(path))
-    }
+    parent: int = 0
+    children: dict[str, int] = field(default_factory=dict)
+    path: str | None = None
+    fork_file: bool = False
+    origin_file: bool = False
+    fork_folder: bool = False
+    origin_folder: bool = False
+    fork_edited: bool = False
+    origin_edited: bool = False
+    root: str | None = None
 
 
 def _clashes(
@@ -167,25 +151,47 @@ def _clashes(
     base: Mapping[str, LayerEntry],
     fork: Mapping[str, LayerEntry],
     compared: Mapping[str, LayerEntry],
-) -> set[str]:
-    """Each outermost path that is a file on one side and a folder on the other where
-    both sides edited at or under it, which no per-path pick can encode."""
-    mine, theirs = _folders(fork), _folders(compared)
-    fork_edits, origin_edits = (
-        _touched(paths, base, fork),
-        _touched(paths, base, compared),
-    )
-    roots: set[str] = set()
+) -> dict[str, str]:
+    """Map paths to their outermost file/folder clash using one component tree;
+    each input component and tree node is visited a fixed number of times."""
+    nodes = [_MergeNode()]
     for path in paths:
-        if _root_of(path, roots) is not None:
-            continue
-        if not (
-            (_is_file(fork.get(path)) and path in theirs)
-            or (_is_file(compared.get(path)) and path in mine)
+        index = 0
+        for part in path.split("/"):
+            child = nodes[index].children.get(part)
+            if child is None:
+                child = len(nodes)
+                nodes[index].children[part] = child
+                nodes.append(_MergeNode(parent=index))
+            index = child
+        node = nodes[index]
+        node.path = path
+        was, mine, theirs = base.get(path), fork.get(path), compared.get(path)
+        node.fork_file, node.origin_file = _is_file(mine), _is_file(theirs)
+        node.fork_folder = mine is not None and mine.directory
+        node.origin_folder = theirs is not None and theirs.directory
+        node.fork_edited, node.origin_edited = mine != was, theirs != was
+    for node in reversed(nodes[1:]):
+        parent = nodes[node.parent]
+        parent.fork_folder |= node.fork_folder or node.fork_file
+        parent.origin_folder |= node.origin_folder or node.origin_file
+        parent.fork_edited |= node.fork_edited
+        parent.origin_edited |= node.origin_edited
+    roots: dict[str, str] = {}
+    for node in nodes[1:]:
+        node.root = nodes[node.parent].root
+        if (
+            node.root is None
+            and node.fork_edited
+            and node.origin_edited
+            and (
+                (node.fork_file and node.origin_folder)
+                or (node.origin_file and node.fork_folder)
+            )
         ):
-            continue
-        if path in fork_edits and path in origin_edits:
-            roots.add(path)
+            node.root = node.path
+        if node.path is not None and node.root is not None:
+            roots[node.path] = node.root
     return roots
 
 
@@ -211,7 +217,7 @@ def merge_paths(
             source = "fork"
         elif theirs != was:
             source = "origin"
-        root = _root_of(path, roots)
+        root = roots.get(path)
         merged[path] = PathMerge(
             fork=mine,
             origin=origin.get(path),
@@ -424,6 +430,16 @@ async def _follow_draft(
     draft.base_task_id = new.task_id
 
 
+def _complete_folders(chosen: dict[str, LayerEntry]) -> None:
+    """Add missing parent directories, stopping at entries whose parents have their
+    own turn, so existing directory chains are never expanded again."""
+    for path in list(chosen):
+        parent = path.rpartition("/")[0]
+        while parent and parent not in chosen:
+            chosen[parent] = LayerEntry(path=parent, directory=True)
+            parent = parent.rpartition("/")[0]
+
+
 async def _prepare(
     storage: ObjectStorage, plan: ForkUpdatePlan, keep: Collection[str]
 ) -> tuple[PreparedBundle, bool]:
@@ -444,11 +460,7 @@ async def _prepare(
         entry = merge.fork if mine else merge.origin
         if entry is not None:
             chosen[path] = entry
-    for path in list(chosen):
-        for parent in list(PurePosixPath(path).parents)[:-1]:
-            chosen.setdefault(
-                parent.as_posix(), LayerEntry(parent.as_posix(), directory=True)
-            )
+    _complete_folders(chosen)
     # derive_bundle rejects a directory task.toml override, but these stored tasks
     # have already parsed task.toml as a file, so that ValueError cannot arise here.
     try:
