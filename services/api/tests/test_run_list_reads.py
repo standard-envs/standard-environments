@@ -236,9 +236,8 @@ async def test_a_marker_of_an_older_shape_is_replaced_by_the_next_finished_build
 async def test_the_consumer_records_the_build_at_a_pass_or_a_start_with_none_stale(
     session, users
 ) -> None:
-    """Worker start asks for the stale rows and records nothing while any is asked for;
-    the pass that answers them records the build, and a start that finds none stale
-    records it with no pass."""
+    """Worker start asks for the stale rows and records no build while any is asked;
+    the pass that answers them records it, and a start that finds none does."""
     await _runs(session, 2)
     factory, state = worker_sessions(session), sa.select(RunListState.shape)
     await _asked(session)

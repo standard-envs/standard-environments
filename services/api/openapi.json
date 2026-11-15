@@ -34839,6 +34839,42 @@
         "title": "VersionRead",
         "type": "object"
       },
+      "ViewerReadsRead": {
+        "description": "What no stored run row holds for everyone, for the runs a signed-in viewer asked\nabout; a run the viewer cannot read is in neither field.",
+        "properties": {
+          "can_retry_agent": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Can Retry Agent",
+            "type": "array"
+          },
+          "human_preference": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/HumanPreferenceRead"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Human Preference",
+            "type": "object"
+          }
+        },
+        "required": [
+          "can_retry_agent",
+          "human_preference"
+        ],
+        "title": "ViewerReadsRead",
+        "type": "object"
+      },
       "VisibilityUpdate": {
         "description": "Move a task along D17's ladder.\n\nTyped as the full `TaskVisibility` rather than a restricted subset so the\nthree curation-only values produce a *reasoned* 403 -- \"that value records\nan accepted review, not a preference\" -- instead of an enum validation\nerror listing three values with no explanation of why they are missing.",
         "properties": {
@@ -52972,7 +53008,7 @@
     },
     "/runs/count": {
       "get": {
-        "description": "How many runs `GET /runs` lists under the same filters, with no page to read.\n\nCounted from the stored run rows once their first build finished, and by the live\nqueries until then, so the answer is the same on either side of that moment.",
+        "description": "How many runs `GET /runs` lists under the same filters, counted from the stored\nrows once a build finished and by the live queries until then.",
         "operationId": "countRunsRoute",
         "parameters": [
           {
@@ -53335,6 +53371,62 @@
           }
         },
         "summary": "Run Trial Summaries",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/runs/viewer-reads": {
+      "get": {
+        "description": "What a stored run row holds for no one in particular, read for the signed-in\ncaller: the runs they may retry the agent of and each preference that differs.",
+        "operationId": "viewerReadsRoute",
+        "parameters": [
+          {
+            "description": "Repeatable. A run the page shows",
+            "in": "query",
+            "name": "job_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Repeatable. A run the page shows",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ViewerReadsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read what a row lacks",
         "tags": [
           "runs"
         ]

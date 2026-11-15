@@ -5,7 +5,7 @@ that `/jobs` had no list at all -- only `POST`, a one-task-one-user `/active`,
 `/{id}`, and `/cancel` -- so a run became unreachable the moment you left the
 page you launched it from, and an errored run became a gap rather than a row.
 
-Three routes, one predicate, one projection:
+Four routes, one predicate, one projection:
 
 * `GET /runs` -- the searchable, filterable, sortable table. Own runs at any
   status, plus the runs of tasks that are themselves public.
@@ -13,6 +13,7 @@ Three routes, one predicate, one projection:
   "what is happening right now" strip that floats in-progress runs to the top.
 * `GET /runs/count` -- how many rows `GET /runs` lists under the same filters,
   counted from the stored run rows (`services.run_list_reads`).
+* `GET /runs/viewer-reads` -- what a stored row lacks for the signed-in caller.
 
 Neither replaces anything. `GET /jobs/{id}` stays the one-job detail a
 re-entering owner reads (it is the route that pays for a live-stream scan), and
@@ -49,9 +50,10 @@ from ge_api.schemas import (
     TaskRunBatchRead,
     TaskRunBatchRequest,
     TaskRunPage,
+    ViewerReadsRead,
 )
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
-from ge_api.services.run_list_reads import RunFilters, count_runs
+from ge_api.services.run_list_reads import RunFilters, count_runs, viewer_reads
 from ge_api.services.run_totals import task_run_totals
 from ge_api.services.runs import (
     RunSort,
@@ -303,13 +305,25 @@ async def list_runs_route(
 async def count_runs_route(
     principal: OptionalUser, session: DbSession, filters: RunFilterQuery
 ) -> RunCountRead:
-    """How many runs `GET /runs` lists under the same filters, with no page to read.
-
-    Counted from the stored run rows once their first build finished, and by the live
-    queries until then, so the answer is the same on either side of that moment.
-    """
+    """How many runs `GET /runs` lists under the same filters, counted from the stored
+    rows once a build finished and by the live queries until then."""
     filters = await _checked_filters(session, principal, filters)
     return RunCountRead(total=await count_runs(session, principal, filters))
+
+
+@router.get(
+    "/viewer-reads", response_model=ViewerReadsRead, summary="Read what a row lacks"
+)
+async def viewer_reads_route(
+    principal: CurrentUser,
+    session: DbSession,
+    job_id: Annotated[
+        list[UUID] | None, Query(description="Repeatable. A run the page shows")
+    ] = None,
+) -> ViewerReadsRead:
+    """What a stored run row holds for no one in particular, read for the signed-in
+    caller: the runs they may retry the agent of and each preference that differs."""
+    return await viewer_reads(session, principal, list(dict.fromkeys(job_id or [])))
 
 
 @router.post(

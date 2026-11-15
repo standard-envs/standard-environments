@@ -1,5 +1,5 @@
-"""REST reads of the stored run rows: how many runs a reader's filters match, counted
-from the rows once a build finished and by `list_runs` until then."""
+"""REST reads of the stored run rows: the count a reader's filters match, and what no
+row holds for everyone, read live (`list_runs`) until a build finished."""
 
 from __future__ import annotations
 
@@ -7,23 +7,38 @@ import logging
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from typing import NamedTuple
+from typing import Any, NamedTuple
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.base import text_array, uuid_array
 from ge_api.db.tables import (
     JobSubmission,
     RunListKey,
+    RunListPart,
     RunListRow,
     RunListState,
     Task,
 )
+from ge_api.schemas import ViewerReadsRead
 from ge_api.services.benchmark_access import shared_job
-from ge_api.services.run_list_rows import SHAPE, stored_text_search
-from ge_api.services.run_visibility import AUDIENCES, viewer_run_keys
-from ge_api.services.runs import list_runs
+from ge_api.services.run_list_rows import (
+    OWNER_KEY,
+    PARTS,
+    SHAPE,
+    assemble_run,
+    stored_text_search,
+)
+from ge_api.services.run_visibility import (
+    AUDIENCES,
+    HARBOR_RUN_KIND,
+    job_visible_to,
+    viewer_run_keys,
+)
+from ge_api.services.runs import list_runs, live_run_reads, retry_access
 from ge_api.services.visibility import visible_to
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
@@ -50,12 +65,22 @@ class RunFilters:
 
 
 class Viewer(NamedTuple):
-    """A reader of stored runs: who, the keys its rows unlock by, and the runs it shares
-    only through `shared_job`'s per-reader check (`run_live_checks`)."""
+    """A reader of stored runs: who, the keys its rows and parts unlock by, and the runs
+    it shares only through `shared_job`'s per-reader check (`run_live_checks`)."""
 
     principal: Principal | None
     keys: list[str]
     live: list[UUID]
+
+    @property
+    def part_keys(self) -> list[str]:
+        """The keys a part is stored under that this reader holds, and a `live:` key for
+        each live share."""
+        prefixes = tuple(prefix for part in PARTS for prefix in part.keys)
+        return [
+            *(key for key in self.keys if key.startswith(prefixes)),
+            *(f"live:{job_id}" for job_id in self.live),
+        ]
 
 
 async def _viewer(session: AsyncSession, principal: Principal | None) -> Viewer:
@@ -80,21 +105,22 @@ def _has_key(keys: Sequence[str]) -> sa.ColumnElement[bool]:
     """Whether the run holds any of *keys*."""
     return sa.exists().where(
         RunListKey.job_id == RunListRow.job_id,
-        RunListKey.key == sa.any_(sa.literal(list(keys), sa.ARRAY(sa.Text))),
+        RunListKey.key == sa.any_(text_array(keys)),
     )
+
+
+def _readable(viewer: Viewer) -> sa.ColumnElement[bool]:
+    """Whether the viewer may read the stored run: it holds a key of the run, or the run
+    is one it shares through a live check."""
+    held = _has_key(viewer.keys)
+    if not viewer.live:
+        return held
+    return sa.or_(held, RunListRow.job_id == sa.any_(uuid_array(viewer.live)))
 
 
 def _conditions(viewer: Viewer, filters: RunFilters) -> list[sa.ColumnElement[bool]]:
     """`list_runs`' visibility and filters over the stored columns and keys."""
-    held = _has_key(viewer.keys)
-    where = [
-        sa.or_(
-            held,
-            RunListRow.job_id == sa.any_(sa.literal(viewer.live, sa.ARRAY(sa.Uuid))),
-        )
-        if viewer.live
-        else held
-    ]
+    where = [_readable(viewer)]
     if filters.graded_only:
         where.append(RunListRow.graded.is_(True))
     if not filters.include_purged:
@@ -169,3 +195,133 @@ async def count_runs(
         session, principal, **asdict(filters), limit=1, offset=0
     )
     return total
+
+
+def _unlocked(
+    source: Any, viewer: Viewer, principal: Principal
+) -> tuple[sa.ColumnElement[Any], ...]:
+    """The part bodies *viewer*'s keys unlock for each run of *source*, and the owner
+    part where `viewer_owns` holds: every row to an operator, the reader's own else."""
+    held = viewer.part_keys
+    unlocked: sa.ColumnElement[Any] = sa.null()
+    if held:
+        unlocked = (
+            sa.select(
+                sa.func.jsonb_agg(
+                    aggregate_order_by(
+                        RunListPart.body, RunListPart.part, RunListPart.key
+                    ),
+                    type_=JSONB,
+                )
+            )
+            .where(
+                RunListPart.job_id == source.c.job_id,
+                RunListPart.key == sa.any_(text_array(held)),
+            )
+            .scalar_subquery()
+        )
+    owner = (
+        sa.select(RunListPart.body)
+        .where(RunListPart.job_id == source.c.job_id, RunListPart.key == OWNER_KEY)
+        .scalar_subquery()
+    )
+    if principal.is_admin:
+        return unlocked, owner
+    return unlocked, sa.case((source.c.submitted_by == principal.user_id, owner))
+
+
+async def _built(session: AsyncSession) -> bool:
+    """Whether a build of the stored rows finished for `SHAPE`."""
+    return await session.scalar(sa.select(RunListState.shape)) == SHAPE
+
+
+async def _live_preferences(
+    session: AsyncSession, principal: Principal, job_ids: Sequence[UUID]
+) -> dict[UUID, dict[str, Any] | None]:
+    """Each run's preference as the live reads give it to *principal* where it differs
+    from the one they give a signed-out reader, null when *principal* reads none."""
+    mine = await live_run_reads(session, principal, job_ids)
+    public = await live_run_reads(session, None, job_ids)
+    changed: dict[UUID, dict[str, Any] | None] = {}
+    for job_id, read in mine.items():
+        other = public[job_id].human_preference if job_id in public else None
+        if read.human_preference != other:
+            preference = read.human_preference
+            changed[job_id] = preference.model_dump(mode="json") if preference else None
+    return changed
+
+
+async def _live_viewer_reads(
+    session: AsyncSession, principal: Principal, job_ids: Sequence[UUID]
+) -> tuple[list[UUID], dict[UUID, dict[str, Any] | None]]:
+    """The runs among *job_ids* `list_runs` would list for *principal*, purged or not,
+    and the preferences they read differently; the answer until a build finished."""
+    visible = list(
+        await session.scalars(
+            sa.select(JobSubmission.job_id).where(
+                JobSubmission.job_id == sa.any_(uuid_array(job_ids)),
+                JobSubmission.kind == HARBOR_RUN_KIND,
+                job_visible_to(principal),
+                ~JobSubmission.adds_grade,
+            )
+        )
+    )
+    return visible, await _live_preferences(session, principal, visible)
+
+
+async def _stored_viewer_reads(
+    session: AsyncSession,
+    principal: Principal,
+    viewer: Viewer,
+    job_ids: Sequence[UUID],
+) -> tuple[list[UUID], dict[UUID, dict[str, Any] | None]]:
+    """The stored runs among *job_ids* the viewer may read, from one statement, and each
+    preference their parts change; a row of another shape is read live."""
+    source = RunListRow.__table__
+    fetched = (
+        await session.execute(
+            sa.select(
+                source.c.job_id,
+                source.c.row,
+                source.c.shape,
+                *_unlocked(source, viewer, principal),
+            ).where(source.c.job_id == sa.any_(uuid_array(job_ids)), _readable(viewer))
+        )
+    ).all()
+    changed: dict[UUID, dict[str, Any] | None] = {}
+    unread: list[UUID] = []
+    for job_id, row, shape, unlocked, owner in fetched:
+        if shape != SHAPE:
+            logger.warning("run_list_live_read job=%s reason=shape", job_id)
+            unread.append(job_id)
+            continue
+        body = assemble_run(row, [*(unlocked or []), *([owner] if owner else [])])
+        if body.get("human_preference") != row.get("human_preference"):
+            changed[job_id] = body.get("human_preference")
+    if unread:
+        changed |= await _live_preferences(session, principal, unread)
+    return [job_id for job_id, *_ in fetched], changed
+
+
+async def viewer_reads(
+    session: AsyncSession, principal: Principal, job_ids: Sequence[UUID]
+) -> ViewerReadsRead:
+    """Of the runs among *job_ids* *principal* reads: those they may retry the agent of
+    and each preference that differs from the row's; live until a build finished."""
+    if not job_ids:
+        return ViewerReadsRead(can_retry_agent=[], human_preference={})
+    viewer = await _viewer(session, principal)
+    if await _built(session):
+        readable, changed = await _stored_viewer_reads(
+            session, principal, viewer, job_ids
+        )
+    else:
+        _not_built()
+        readable, changed = await _live_viewer_reads(session, principal, job_ids)
+    retry = await retry_access(session, principal, readable) if readable else set()
+    return ViewerReadsRead.model_validate(
+        {
+            "can_retry_agent": [job_id for job_id in job_ids if job_id in retry],
+            "human_preference": changed,
+        }
+    )
