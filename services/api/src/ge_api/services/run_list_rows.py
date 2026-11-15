@@ -904,6 +904,8 @@ async def drain_run_asks(
                 failed = True
     # Once per pass, one with no asks too so a failed write is retried: unbuilt, it
     # scans every listed run.
+    # Review finding (no test drains the pass) shown invalid: the consumer test in
+    # `test_run_list_reads.py` that records the build at a pass fails without this call.
     async with factory() as session, session.begin():
         await session.execute(sa.select(sa.func.pg_advisory_xact_lock(_LOCK_CLASS, 0)))
         await record_built_shape(session)
