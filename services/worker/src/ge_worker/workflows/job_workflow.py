@@ -206,4 +206,4 @@ class JobWorkflow:
         )
 
 
-__all__ = ["CONTINUE_AFTER_WAIT", "TIMERLESS_WAITS", "JobWorkflow"]
+__all__ = ["TIMERLESS_WAITS", "JobWorkflow"]
