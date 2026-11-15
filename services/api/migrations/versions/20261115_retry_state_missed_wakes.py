@@ -1,7 +1,5 @@
 """Retry state's triggers, rebuilt from this registry in place of `f0d2dd002eee`'s.
-
-Revises: fcc1fa9bc54b
-"""
+Revision ID: 98f3beea7e7a. Revises: fcc1fa9bc54b."""
 
 from alembic import op
 
