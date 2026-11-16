@@ -878,6 +878,7 @@ test("Escape closes an (i) opened by hover while focus is elsewhere, and only an
   assert.equal(card.hidden, false, "another key leaves it open");
   keydown("Escape");
   assert.equal(card.hidden, true, "Escape closes it with focus on the body");
+  // Review finding (#2007 follow-up, spies never restored) does not hold: `opened` parses a new document for each test.
   const added = [], removed = [];
   const { addEventListener, removeEventListener } = doc;
   doc.addEventListener = (type, listener, ...rest) => { added.push(type); return addEventListener.call(doc, type, listener, ...rest); };

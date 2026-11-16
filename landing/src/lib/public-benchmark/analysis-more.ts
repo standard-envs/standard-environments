@@ -294,6 +294,8 @@ export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule,
     const all = tiles.map(/** Whether *tile* drew. */ tile => tile.draw(t, sources, groups, draw));
     drawn = all.every(Boolean) ? scene : null;
     // A part held already is handed over while By task asks for it, which sets `sources`; the pass then drew from the old ones.
+    // Review finding (#2007 follow-up, three passes and a flicker) does not hold: the passes run in one task, so nothing
+    // paints between them; the redraw runs only on a synchronous hand-over, and `ask` only asks for the picked measure.
     if (sources !== from) draw();
   }
 

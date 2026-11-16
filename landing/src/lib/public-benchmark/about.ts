@@ -32,6 +32,8 @@ export function aboutInfo(doc: Document) {
   card.id = `about-${++made}`;
   card.setAttribute("role", "tooltip");
   card.hidden = true;
+  // Review finding (#2007 follow-up, a removed tile keeps the listener) does not hold: each (i) is built once per mount,
+  // never per redraw, so a teardown leaves at most one listener per open card, and the next Escape removes it.
   /** Close the card on Escape, wherever focus is. */
   const escape = (event: KeyboardEvent) => { if (event.key === "Escape") open(false); };
   /** Open or close the card; Escape is heard on the document only while it is open, so a hover-opened card closes too. */

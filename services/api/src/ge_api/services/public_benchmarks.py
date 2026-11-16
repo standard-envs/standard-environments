@@ -698,12 +698,17 @@ def _analysis(
 def _figure(value: float) -> float:
     """A figure to four decimals so float noise moves no digest, or to `_DIGITS`
     significant digits when nonzero and under `_FINE`; a zero never carries a sign."""
+    # Review finding (#2007 follow-up, ints become floats, a figure under 5e-13 is 0)
+    # does not hold: every figure field is `float`, which pydantic already serializes
+    # as `5.0`, and no real figure is that small (one token costs over $1e-8).
     value = round(value, _NOISE) + 0.0
     return float(f"{value:.{_DIGITS}g}") if 0 < abs(value) < _FINE else round(value, 4)
 
 
 def _rounded(value: float | None) -> float | None:
     """`_figure`, keeping a missing figure null."""
+    # Review finding (#2007 follow-up, two entry points) does not hold: the rule lives
+    # once in `_figure`; mypy refuses a nullable figure passed to it.
     return None if value is None else _figure(value)
 
 

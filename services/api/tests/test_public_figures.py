@@ -14,6 +14,9 @@ from ge_core.task_taxonomy import TaxonomyAxis
 @pytest.fixture(autouse=True)
 def _row(monkeypatch):
     """Stand a bare leaderboard row in for the one a database would read."""
+    # Review finding (PR for #2007, stubbed row shape) does not hold: these tests read
+    # only the figures; the real row and `public_measures` shapes run, end to end, in
+    # test_public_measures.py and test_public_bytask.py against the database.
     monkeypatch.setattr(
         public_benchmarks,
         "_public_row",
@@ -60,8 +63,12 @@ def test_a_group_with_a_tiny_cost_keeps_it_in_its_measures_row():
     """Fails if `measures` publishes a tiny cost as 0, or trims a token round."""
     configs = [
         {"config": "c", "key": "cost_usd", "value": 1.2e-05, "median": 3.4e-05, "n": 2}
+        | {"mean": 1.2e-05, "sd": 1e-06, "ci_low": 1.1e-05, "ci_high": 1.3e-05}
     ]
-    rounds = [{"config": "c", "key": "input_tokens", "total": 12345678.5, "tasks": 2}]
+    rounds = [
+        {"config": "c", "key": "input_tokens", "total": 12345678.5, "tasks": 2}
+        | {"retried": 0.0, "retried_tasks": 0}
+    ]
     part = public_benchmarks._measures(
         configs, rounds, ["c"], ["g"], [SimpleNamespace(covered_tasks=2)]
     )
