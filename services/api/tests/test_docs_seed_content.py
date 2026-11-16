@@ -1,11 +1,13 @@
 """Checks that the checked-in guides say what the code and the UI they describe do."""
 
 import importlib
+import inspect
 import tomllib
 from pathlib import Path
 
 from ge_api.analysis_targets import PluginLaunch
 from ge_api.routers.judges import OWNERS_JUDGE_REASON
+from ge_api.routers.runs import run_filters
 from ge_api.services.docs_seed import load_seed_guides
 from ge_api.services.owner_key_spend import OWNER_KEYS_SPEND_REFUSAL
 from ge_api.services.plugin_runs import NO_OWN_CREDENTIAL, plugin_launch
@@ -126,6 +128,20 @@ def test_run_setup_run_on_row_names_every_execution_lane():
     run_on = _table("run-setup", "run-setup-execution-table")["Run on"]
     for lane in EXECUTION_LANES:
         assert lane.label in run_on
+
+
+def test_runs_guide_names_every_get_runs_parameter():
+    """A filter added to `run_filters` fails here until the Runs guide's filter list
+    names its query parameter, so a reader can ask for it."""
+    blocks = next(g for g in load_seed_guides() if g["slug"] == "runs")["blocks"]
+    start = next(i for i, b in enumerate(blocks) if b["id"] == "runs-row-updates")
+    named = set()
+    for each in blocks[start + 1 :]:
+        if each["type"] == "heading":
+            break
+        named |= {i["text"] for i in each["content"] if i["styles"].get("code")}
+    for parameter in [*inspect.signature(run_filters).parameters, "sort", "order"]:
+        assert parameter in named
 
 
 def test_analyze_guide_says_where_a_finished_report_opens():

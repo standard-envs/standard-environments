@@ -109,9 +109,14 @@ export function useRunTrialSummaries(userId: string, trialIds: readonly string[]
 // when a run enters or leaves the active list, which re-reads that list anyway. Run rows
 // carry no submitter, so the viewer's own jobs cannot be dropped in favour of `user_runs:`.
 function activeJobSubjects(page: RunPage | null | undefined, staged: (jobId: string) => boolean = () => false): (string | null)[] {
-  // A run whose status the replica carries waits only on the columns its row reads from REST.
+  // A run the replica carries waits only on its stage. Any other run also hears its stored row's
+  // write, which lands after the job's own write and carries the values the list reads.
+  // Review: "two re-reads per change" was shown invalid: `job:` reads the run live at once, `job_stage:`
+  // brings the stored selection once the row lands, and notices that meet a running read share one more.
+  // Review: "settled shared rows miss stored-row notices" was shown invalid: this list never subscribed to a settled
+  // run (the base filters the same way); the viewer's own reach it under `user_runs:`, and no other viewer ever did.
   return (page?.items ?? []).filter((run) => isActiveRunStatus(run.status))
-    .map((run) => (staged(run.jobId) ? liveSubject.jobStage : liveSubject.job)(run.jobId));
+    .flatMap((run) => (staged(run.jobId) ? [liveSubject.jobStage(run.jobId)] : [liveSubject.job(run.jobId), liveSubject.jobStage(run.jobId)]));
 }
 
 /** A page with each listed active run's replica status laid over its REST row, and which runs the replica
@@ -139,10 +144,10 @@ function useReplicatedStatus(page: RunPage | null | undefined): { data: RunPage 
   return { data: { ...page, items }, staged };
 }
 
-/** The subject that says a list changed: a run moving adds a row to a list filtered to an active
- *  status and reorders one sorted by status, which `user_runs:` leaves out. */
-function runListSubject(devUserId: string, query: RunQuery) {
-  return movesWithStatus(query) ? liveSubject.user(devUserId) : liveSubject.userRuns(devUserId);
+/** The subjects that say a list changed: a run moving adds a row to a list filtered to an active
+ *  status and reorders one sorted by status, so that list also hears `user:`, before the stored row moves. */
+function runListSubjects(devUserId: string, query: RunQuery) {
+  return movesWithStatus(query) ? [liveSubject.user(devUserId), liveSubject.userRuns(devUserId)] : [liveSubject.userRuns(devUserId)];
 }
 
 /** Whether a run's status moving changes which runs the query lists or their order: a filter to an active status, or a sort by status. */
@@ -249,7 +254,7 @@ export function useRuns(
   // sort every listed run's, since a regrade rewrites a finished run's reward; a list keeps each moving run's subject.
   const searchStages = !searchLive ? [] : query.sort === "reward" ? (rest?.items ?? []).map((run) => liveSubject.jobStage(run.jobId))
     : movesWithStatus(query) ? activeJobSubjects(rest, () => true) : [];
-  useLiveSubjects(viaRest ? [enabled && runListSubject(devUserId, query), ...(searchLive ? searchStages : activeJobSubjects(rest, live.staged))] : [], queryKey);
+  useLiveSubjects(viaRest ? [...(enabled ? runListSubjects(devUserId, query) : []), ...(searchLive ? searchStages : activeJobSubjects(rest, live.staged))] : [], queryKey);
   const windowData = useMemo<RunPage | undefined>(() => window && { ...window, items: withViewerRetry(window.items, devUserId) }, [window, devUserId]);
   const restData = useMemo(() => (searchLive ? rest && (Array.isArray(searched) ? withLiveRows(rest, searched, deliveredIds) : rest) : live.data), [searchLive, rest, searched, deliveredIds, live.data]);
   // Same result object with the window or the replica's statuses laid over it; the data's type is unchanged.
@@ -305,7 +310,7 @@ export function useActiveRuns(devUserId: string, query: RunQuery = {}) {
     enabled: viaRest,
   });
   const live = useReplicatedStatus(viaRest ? active.data : undefined);
-  useLiveSubjects(viaRest ? [runListSubject(devUserId, query), ...activeJobSubjects(active.data, live.staged)] : [], queryKey);
+  useLiveSubjects(viaRest ? [...runListSubjects(devUserId, query), ...activeJobSubjects(active.data, live.staged)] : [], queryKey);
   // Same result object with the replica's set or its statuses laid over the rows; the data's type is unchanged.
   if (refusal) return { ...active, data: undefined, error: refusal } as typeof active;
   if (window) return { ...active, data: window, error: null } as typeof active;

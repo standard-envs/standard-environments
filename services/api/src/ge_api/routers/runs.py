@@ -28,8 +28,7 @@ order is total and pagination cannot drop or repeat a row.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
-from dataclasses import asdict, dataclass, replace
+from dataclasses import replace
 from datetime import datetime
 from typing import Annotated
 from uuid import UUID
@@ -49,15 +48,13 @@ from ge_api.schemas import (
     TaskRunPage,
 )
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
-from ge_api.services.run_totals import task_run_totals
-from ge_api.services.runs import (
-    RunSort,
-    SortOrder,
-    list_graded_runs_by_tasks,
-    list_runs,
-    read_trial_summaries,
-    run_read,
+from ge_api.services.run_list_reads import (
+    RunFilters,
+    graded_runs_by_tasks,
+    read_runs,
 )
+from ge_api.services.run_totals import task_run_totals
+from ge_api.services.runs import RunSort, SortOrder, read_trial_summaries
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 
@@ -96,24 +93,6 @@ async def _require_custom_benchmark_scope(
         await load_owned(session, principal, custom_benchmark, edit=False)
     except CustomBenchmarkNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-
-
-@dataclass(frozen=True, slots=True)
-class RunFilters:
-    """What narrows a list of runs, as `list_runs` takes it."""
-
-    statuses: Sequence[RunStatus] | None = None
-    task_id: UUID | None = None
-    all_versions: bool = False
-    dataset_id: UUID | None = None
-    custom_benchmark_id: UUID | None = None
-    grouped: bool | None = None
-    graded_only: bool = False
-    agent: str | None = None
-    submitted_by: str | None = None
-    q: str | None = None
-    since: datetime | None = None
-    include_purged: bool = False
 
 
 async def _checked_filters(
@@ -243,21 +222,10 @@ async def list_runs_route(
     """
     limit = min(limit, settings.max_page_size)
     filters = await _checked_filters(session, principal, filters)
-    rows, total = await list_runs(
-        session,
-        principal,
-        **asdict(filters),
-        sort=sort,
-        order=order,
-        limit=limit,
-        offset=offset,
+    items, total = await read_runs(
+        session, principal, filters, sort=sort, order=order, limit=limit, offset=offset
     )
-    return Page(
-        items=[run_read(row, principal) for row in rows],
-        total=total,
-        limit=limit,
-        offset=offset,
-    )
+    return Page(items=items, total=total, limit=limit, offset=offset)
 
 
 @router.post(
@@ -276,7 +244,7 @@ async def list_graded_runs_by_tasks_route(
         async with asyncio.timeout(_GRADED_RUN_BATCH_DEADLINE_SECONDS):
             # Queue before the first read so waiting requests hold no DB connection.
             async with principal_slot, _GRADED_RUN_BATCH_PROCESS_SLOTS:
-                pages = await list_graded_runs_by_tasks(
+                pages = await graded_runs_by_tasks(
                     session,
                     principal,
                     task_ids=body.task_ids,
@@ -298,7 +266,7 @@ async def list_graded_runs_by_tasks_route(
         tasks=[
             TaskRunPage(
                 task_id=task_id,
-                items=[run_read(row, principal) for row in pages[task_id][0]],
+                items=pages[task_id][0],
                 has_more=pages[task_id][1],
                 limit=body.limit,
                 offset=body.offset,
@@ -363,25 +331,26 @@ async def list_active_runs(
     any; it does not, and `active` is deliberately not a job id.
     """
     limit = min(limit, settings.max_page_size)
-    await _require_custom_benchmark_scope(session, principal, dataset, custom_benchmark)
-    rows, total = await list_runs(
+    filters = await _checked_filters(
         session,
         principal,
-        statuses=ACTIVE_STATUSES,
-        task_id=task_id,
-        dataset_id=dataset,
-        custom_benchmark_id=custom_benchmark,
-        grouped=grouped,
-        submitted_by=submitted_by,
-        q=q,
+        RunFilters(
+            statuses=ACTIVE_STATUSES,
+            task_id=task_id,
+            dataset_id=dataset,
+            custom_benchmark_id=custom_benchmark,
+            grouped=grouped,
+            submitted_by=submitted_by,
+            q=q,
+        ),
+    )
+    items, total = await read_runs(
+        session,
+        principal,
+        filters,
         sort=RunSort.SUBMITTED_AT,
         order=SortOrder.DESC,
         limit=limit,
         offset=offset,
     )
-    return Page(
-        items=[run_read(row, principal) for row in rows],
-        total=total,
-        limit=limit,
-        offset=offset,
-    )
+    return Page(items=items, total=total, limit=limit, offset=offset)

@@ -52,6 +52,7 @@ from ge_api.services.custom_benchmarks import _rewrite_members
 from ge_api.services.jobs import task_job_config
 from ge_api.services.run_visibility import viewer_run_keys
 from ge_api.services.runs import (
+    RunFilters,
     list_runs,
     run_read,
     search_fields,
@@ -333,7 +334,11 @@ async def test_each_viewer_reads_its_row_and_unlocked_parts_as_rest_reads_the_ru
     await _grant_state(session, benchmark, successor, state)
     principal = VIEWERS[viewer]
     rest, _total = await list_runs(
-        session, principal, include_purged=principal is not None, limit=500, offset=0
+        session,
+        principal,
+        RunFilters(include_purged=principal is not None),
+        limit=500,
+        offset=0,
     )
     rows, parts = await _stored(session)
     keys = set(await viewer_run_keys(session, principal))
@@ -446,7 +451,7 @@ async def test_the_stored_keys_name_each_viewers_runs_and_each_runs_filters(
         rest, _total = await list_runs(
             session,
             principal,
-            include_purged=principal is not None,
+            RunFilters(include_purged=principal is not None),
             limit=500,
             offset=0,
         )
@@ -528,7 +533,11 @@ async def _both_reads(session, principal, job_id: UUID) -> tuple[dict, dict]:
     """*job_id* as REST reads it for *principal*, and as its stored row and the parts
     that principal's keys unlock assemble."""
     listed, _total = await list_runs(
-        session, principal, include_purged=principal is not None, limit=500, offset=0
+        session,
+        principal,
+        RunFilters(include_purged=principal is not None),
+        limit=500,
+        offset=0,
     )
     row = next(row for row in listed if row.job.job_id == job_id)
     rows, parts = await _stored(session)

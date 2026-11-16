@@ -3322,10 +3322,11 @@ two fields matches nothing, as in `text_search`; the joined pattern ends in one 
 text alone could not tell. Then a `digest`, the `shape` and `computed_at`. `run_list_keys`
 holds each run's keys: its audiences, its submitter (none when the submitter is NULL), its
 shares, and each value of a filter a scalar column cannot hold (`dataset:`, `cb:`, `family:`,
-`agent:`). No REST route reads these tables; REST still answers from its own queries, and
-its output is unchanged. The one reader in this layer is `withheld_runs` (below). Zero's runs queries can read
-`run_list_rows` and `run_list_keys` (the replica publishes them, `okf/architectures/zero-display-sync.md`),
-which no page calls yet. The replica publishes neither `run_list_parts` nor `run_list_asks`.
+`agent:`). REST reads them (below, "REST reads"), and Zero's runs queries read
+`run_list_rows` and `run_list_keys` (the replica publishes them,
+`okf/architectures/zero-display-sync.md`). The replica publishes neither `run_list_parts` nor
+`run_list_asks`; the table's Publishable column below is the `PARTS` `published` flag (a part a
+filtering reader may publish per key), not what the replica holds.
 
 `run_list_parts` holds what some viewers read on top of `row`, one row per key that unlocks it:
 
@@ -3403,19 +3404,81 @@ twice, once for `live_check` and once for the keys, in two statements that canno
 (a shared `run_lineage()` still compiles into each); each walk starts only from jobs naming a
 parent, not from the asked runs.
 
+### REST reads (2026-11-15)
+
+`GET /runs`, `GET /runs/active` and `POST /runs/by-tasks` answer from these tables through
+`services/run_list_reads.py` (`read_runs`, `graded_runs_by_tasks`). `RunFilters` lives in
+`services/runs.py`, where `list_runs` and `run_conditions` take it whole; the router's
+`run_filters` builds it. A reader's keys come from `viewer_run_keys`
+(none for a visitor, two statements for a signed-in account, none for an operator) and its
+live shares from `viewer_run_extras` (one statement for a signed-in account); the page is the
+runs that hold a key or are a live share, filtered and sorted on the stored columns and
+`run_list_keys`, and one statement lays each run's unlocked parts over its row
+(`assemble_run`). The owner part is laid over the reader's own runs and, for an operator,
+every run. `can_retry_agent` is computed per request for the reader's own runs
+(`retry_access`, one statement), so a grant downgrade needs no rewrite. A signed-out page
+reads no trial and no job total outside the checks over asked runs, because the row holds
+whether a run is graded. After the caller is authenticated a page sends two statements to a
+visitor, two to an operator (three when the page holds their own runs) and six to a signed-in
+account (two for keys, one for live shares, the total, the page, retry access). By-tasks sends
+nine to a signed-in account: those five less the total, one statement that reads the build
+and the asked runs, and the three of `task_run_totals`. A budget test holds each route to these
+counts, by-tasks over every task of its corpus, and the page orders by `runs._order_by` over
+the row's columns, the order `list_runs` uses.
+
+Until a build is recorded (next section) these routes answer from `list_runs` and
+`list_graded_runs_by_tasks`, as before, and log `run_list_live_read reason=building`. Once it
+is, the statement that reads the total also compares two sets of the runs whose ask waits in
+`run_list_asks` (by-tasks does this in its build statement). One set is the runs the live rule
+lists under the page's filters: `run_conditions`, or `graded_run_conditions` over the requested
+tasks' families for by-tasks, both in `services/runs.py` and used by the live reads themselves.
+The other is the runs the stored columns and keys list (`_conditions`). By-tasks pairs each run
+with the requested family it is listed under: the live side by `run_family`, the stored side by
+the row's `family:` keys. When the two sets differ (`_moving`), the whole read is the live
+queries' and logs `run_list_live_read reason=pending`, so a run submitted after the build,
+purged, made private, finishing, moving into or out of a filter, or returned from a fork to its
+parent's history is listed or left out at once, total included (`test_run_list_waiting.py`).
+Undoing a return needs no pair: a returnable fork is private, so the run's stored audience is
+wider than its live one and `withheld_runs` leaves it out (next paragraph). This applies to every lane the routes
+serve: the Runs table, Run activity and the benchmark task expansions that call by-tasks. A
+read with no asked run, or none that moves, sends no extra statement. Within a stored page, a
+row of another shape, a row with no reward map or that no longer validates as a `RunRead`, and
+a run whose ask waits are read by `live_run_reads` (the live queries over just those runs) and
+logged `run_list_live_read job=<id> reason=shape`, `schema` or `asked`; `_stale` is that check.
+That read applies the page's live rule again (`run_conditions` under the page's filters, or
+`graded_run_conditions`), so a run that left the page after `_moving` looked, because its ask
+committed between the two statements, is left out rather than shown with its new values
+(`test_a_run_that_leaves_the_page_after_the_check_looked_is_left_off`). By-tasks keeps each
+task's first `limit` fetched rows and says more follow from the rows it fetched, so a run
+deleted or left out between its page and its live read leaves a hole and moves no other run
+onto the page (`test_by_tasks_pages_by_the_rows_it_fetched_when_a_run_vanishes`).
+
+What the stored row hides these routes hide on those lanes, so the two cases under "Where this
+differs from the plan" are what they show. A run `withheld_runs` names (next section) is left
+out of the stored page; when the live rule still lists it, such as a run whose trial turned
+owner-only, its read is the live one, which shows each reader only the rewards it may read
+(`test_a_trial_turned_owner_only_is_read_live_for_every_reader_until_the_pass`). Zero's list
+cannot read live and withholds that run until the pass (`okf/architectures/zero-display-sync.md`).
+The order of a stored page still comes from the stored columns, so a change to a value a sort
+reads moves the run when the pass writes its row (one pass over all 10,670 runs of the
+production copy took 38.8 s). The row's write sends `job_stage:<job>` and
+`user_runs:<submitter>`, which the Runs table and Run activity hear for the viewer's own runs
+and for each moving run they list.
+
 Where this differs from the plan: `owner_part` is a part row, not a column on `run_list_rows`;
 updates ask through statement triggers, not `UPDATE OF ... WHEN`; and the plan's source list
 lacked the reward map's tables, `trials.submitted_by` and `trial_rewards.value`, which the
-guard test found. Two cases differ from REST, each held by a test. REST's signed-out redirect to
+guard test found. Two cases differ from the live read (`list_runs`), each held by a test, and
+now differ from what REST showed before it read these rows. The live read's signed-out redirect to
 a regrade's source has no unpurged check on the source run, which a signed-in non-admin read
-has, so for a purged source REST shows a visitor the pointed answer and the stored row does not;
+has, so for a purged source it shows a visitor the pointed answer and the stored row does not;
 copying it would show a visitor what a signed-in non-admin is refused
 (`test_the_stored_row_has_no_redirect_to_a_purged_source_for_a_visitor`). An admin who submitted
-an `owner_only` trial of a purged run gets no key for its reward, which REST shows them when the
-run allows evidence (`trial_evidence_allowed` admits a trial's own submitter); no key tells that
-admin from another submitter, whom REST refuses a purged run's trial. The same holds for any
-trial of a purged `owner_only` run that admin submitted, which only ownership opens
-(`test_an_admins_own_trial_read_only_by_ownership_has_no_key_once_purged`, both cases).
+an `owner_only` trial of a purged run gets no key for its reward, which the live read shows them
+when the run allows evidence (`trial_evidence_allowed` admits a trial's own submitter); no key
+tells that admin from another submitter, whom the live read refuses a purged run's trial. The
+same holds for any trial of a purged `owner_only` run that admin submitted, which only ownership
+opens (`test_an_admins_own_trial_read_only_by_ownership_has_no_key_once_purged`, both cases).
 
 Cost, measured on 2026-11-15 on a local copy of production (data to 2026-11-09, 10,670
 listed runs) with each rebuild rolled back, at a load average of 60 to 236, so single timings
@@ -3436,8 +3499,9 @@ too, so a failed write is retried
 later does not take the record back; its row waits for its ask like any write
 (`test_a_build_is_recorded_only_once_no_listed_run_lacks_a_current_row`). A deploy that changes
 `SHAPE` leaves the old record until every row is rebuilt
-(`test_a_marker_of_an_older_shape_is_replaced_by_the_next_finished_build`). No route reads the
-record in this layer.
+(`test_a_marker_of_an_older_shape_is_replaced_by_the_next_finished_build`). A REST read serves
+from the rows only while the record equals its `SHAPE`; until then it answers from the live
+queries and logs `run_list_live_read reason=building`.
 
 While a run's ask waits in `run_list_asks`, its stored keys, rewards and preference can be
 older than the live rule. `withheld_runs` (`services/run_visibility.py`) names, for a reader's

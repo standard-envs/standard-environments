@@ -461,7 +461,8 @@ The control worker also runs the stored run row consumer (`run_list_rows`,
 `okf/architectures/run-submission.md` "Stored run rows") beside it, in the same `consumers`
 map. It subscribes to `queue:run-list` and at its first pass asks once for every listed run
 with no stored row or a row of another shape. That ask and every pass, one with no asks too,
-record the build once no listed run is stale (`record_built_shape`). After a pass it waits for the next ask, and asks
+record the build in `run_list_state` once no listed run is stale (`record_built_shape`), and
+REST's run lists check it before they read the rows. After a pass it waits for the next ask, and asks
 that arrive during a pass start one more at once; a pass with a failed run rests one to 30
 seconds, doubling. It and the run group summary consumer run the same loop, `serve_asks` in
 `services/ask_consumer.py`, each passing its own subject, start ask, pass and gap.
