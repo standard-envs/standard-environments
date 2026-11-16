@@ -823,6 +823,8 @@ async function everyActiveRun(active: RunQuery, signal?: AbortSignal): Promise<R
   const items: Run[] = [];
   const seen = new Set<string>();
   // Each step is the rows the server gave, which it may clamp below the size asked (`settings.max_page_size`).
+  // Review (#2004, Codex security), shown invalid: bounding this read is a cap with no recorded incident, which Code rule 12
+  // forbids; Zero's `runs.active` lists the same whole set, so the fallback adds no reach the replica lacks.
   for (let offset = 0; ; ) {
     const page = await runsPage(`/runs/active?${runQueryString({ ...active, limit: MAX_RUN_PAGE, offset })}`, signal);
     if (!page) return undefined;
