@@ -165,6 +165,8 @@ class _Rechecks:
     release: asyncio.Event = field(default_factory=asyncio.Event)
     narrowed: asyncio.Event = field(default_factory=asyncio.Event)
 
+    # Review finding shown invalid: each test installs the hold after its ready frame
+    # and makes one re-check before answer(), so the first events are that re-check's.
     async def answer(self, pending: asyncio.Task[str]) -> None:
         """Release the re-check once it starts; no frame goes out before it narrows."""
         await asyncio.wait_for(self.entered.wait(), timeout=5)
@@ -323,6 +325,9 @@ async def test_reconnect_resync_revalidates_operator_subscriptions(
     try:
         wakes.resync()
         if change == "tombstoned":
+            # Review finding shown invalid: the re-check stays held on purpose, so
+            # the account check refusing the tombstoned account is the only narrowing
+            # and leaves no subjects; a released re-check could keep the public ones.
             pending = asyncio.create_task(anext(frames))
             await asyncio.wait_for(held.narrowed.wait(), timeout=5)
             assert not pending.done()

@@ -1,0 +1,7 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/1980-live-operator-test-race"
+  at: "2026-11-16T13:24:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: read the passage on operator and owner subjects revalidating before ready, changed batches and resyncs (demotion removes them; inactive, deleted or tombstoned loses all; revocation sends no frame) against routers/live.py stream_changes; the change is test-only and matches it. The rest of the note was not re-read."
+  details: "test_live_operator_authorization.py now waits for the stream's re-check to narrow the subscription instead of a fixed 0.1 s before asserting a revoked subject is gone."
