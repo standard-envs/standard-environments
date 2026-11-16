@@ -1053,6 +1053,18 @@ def test_a_refusal_zero_is_read_from_harbors_table_wherever_it_was_recorded(
     assert not refusal_scored_zero(_SPLIT_GRADE)
 
 
+def test_a_refusal_beside_an_error_harbor_does_not_count_is_no_refusal_zero():
+    """Review (headless): a refusal and a non-zero exit fail the attempt, so a caller
+    without ingest's `scored_error` check never labels it a scored refusal."""
+    from ge_core.harbor.attempt_outcome import refusal_scored_zero
+
+    refusal = _REFUSED_AGENT["exception_info"]
+    step = {"step_name": "build", "exception_info": _NON_ZERO_AGENT["exception_info"]}
+    assert not refusal_scored_zero(
+        {**_SPLIT_GRADE, "exception_info": refusal, "step_results": [step]}
+    )
+
+
 def test_a_refusal_graded_above_zero_names_no_refusal():
     """A refusal the verifier graded on an earlier pin keeps its grade, not a reason."""
     from ge_core.harbor.attempt_outcome import refusal_scored_zero

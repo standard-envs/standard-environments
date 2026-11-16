@@ -1629,6 +1629,51 @@ async def test_timeout_repair_does_not_restore_no_answer_label(session, users):
     assert SCORE_REASON_KEY not in trial.harbor_payload
 
 
+@pytest.mark.parametrize(("primary", "labelled"), [(0.0, True), (0.5, False)])
+async def test_a_stored_refusal_at_zero_gets_the_refusal_reason(
+    session, users, primary, labelled
+):
+    """Review (headless): a refusal stored before this label gets it from the stored
+    result alone, as ingest gives it; one graded above 0 keeps no reason."""
+    from ge_core.harbor.attempt_outcome import SCORE_REASON_KEY
+
+    trial = _trial(
+        412,
+        payload_extra={
+            "finished_at": FINISHED["finished_at"],
+            "exception_info": {"exception_type": "AgentSafetyRefusalError"},
+            "verifier_result": {"rewards": {"reward": primary}},
+            "_ge_evidence_authority": "host_attested",
+        },
+    )
+    session.add(trial)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=trial.trial_id, dimension="reward", value=primary, status="scored"
+        )
+    )
+    await session.flush()
+
+    async def resolve(identifier):
+        """A refusal is read from the stored result, never from retained evidence."""
+        raise AssertionError("a refusal needs no retained evidence")
+
+    dry = await backfill_attempt_outcomes(
+        session, include_score_reasons=True, dry_run=True, resolve=resolve
+    )
+    assert SCORE_REASON_KEY not in trial.harbor_payload
+    report = await backfill_attempt_outcomes(
+        session, include_score_reasons=True, resolve=resolve
+    )
+    expected = [trial.trial_id] if labelled else []
+    assert dry.refusal_trial_ids == report.refusal_trial_ids == expected
+    assert report.score_reasons_backfilled == len(expected)
+    assert trial.harbor_payload.get(SCORE_REASON_KEY) == (
+        "refusal" if labelled else None
+    )
+
+
 async def test_timeout_repair_pages_past_unrepairable_grades(session, users):
     """An ungraded timeout consumes a page but cannot hide a later graded timeout."""
     for identifier in (201, 202):

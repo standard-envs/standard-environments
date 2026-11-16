@@ -1073,6 +1073,13 @@ prints the `--after` cursor for the next page, because scored trials never
 gain the outcome key and would otherwise pin `--limit` to the same first page.
 It was run once for the d29caaad group that motivated the ticket.
 
+`--include-score-reasons` also labels a stored refusal `refusal` when ingest would:
+no reason yet, evidence that counts, `refusal_scored_zero` on the stored Harbor result,
+and a stored primary `reward` row scored 0 with no errored row (`_stored_refusal_zero`,
+`_stored_refusal_clause` in `attempt_outcome_backfill.py`). It reads no retained
+evidence. A split Batch refusal recorded only in the agent VM's record is not in the
+stored result, so this pass does not see it. The CLI prints `refusal=` beside `no_answer=`.
+
 `--include-grader-refusals` (issue 1545) also fails stored attempts whose grader
 said it did not score (`backfill_grader_refusals` in
 `verifier_details_backfill.py`). A trial with no attempt outcome and an errored

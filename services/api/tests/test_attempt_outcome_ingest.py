@@ -1739,6 +1739,8 @@ def _ingest_agent_error(trial_id: UUID, error: dict, *, split_batch: bool, **usa
 async def test_an_agent_refusal_keeps_its_earned_grade(session, users, split_batch):
     """Harbor counts a refusal's reward (trial 804d2bd2, RandomBench): the grader's 0.0
     is the attempt's score, not a retryable agent_environment_error (issue 1863)."""
+    from ge_core.harbor.attempt_outcome import SCORE_REASON_KEY
+
     trial_id = uuid4()
     refused = {
         "exception_type": "AgentSafetyRefusalError",
@@ -1752,6 +1754,8 @@ async def test_an_agent_refusal_keeps_its_earned_grade(session, users, split_bat
     assert trial.exception_type is None
     assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
     assert await _rows(session, trial_id) == [("reward", 0.0, "scored", None)]
+    # Review (headless): a refused 0 is labelled, whether verifier or Harbor wrote it.
+    assert trial.harbor_payload[SCORE_REASON_KEY] == "refusal"
 
 
 @pytest.mark.parametrize("split_batch", [False, True])

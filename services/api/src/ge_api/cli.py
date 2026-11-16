@@ -4596,7 +4596,8 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
     print(
         f"attempt outcomes: considered={report.considered} {verb}="
         f"{report.reclassified} rewards_errored={report.rewards_errored} "
-        f"no_answer={report.score_reasons_backfilled} "
+        f"no_answer={len(report.no_answer_trial_ids)} "
+        f"refusal={len(report.refusal_trial_ids)} "
         f"graded_agent_errors={len(report.graded_agent_error_trial_ids)} "
         f"rescored_agent_exits={len(report.rescored_agent_exit_trial_ids)} "
         f"repaired_jobs={len(report.repaired_job_ids)}"
@@ -4611,6 +4612,8 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
         print(f"  {trial_id}")
     for trial_id in report.no_answer_trial_ids[:50]:
         print(f"  no_answer: {trial_id}")
+    for trial_id in report.refusal_trial_ids[:50]:
+        print(f"  refusal: {trial_id}")
     if report.last_trial_id is not None and not report.page_exhausted:
         print(f"next page: --after {report.last_trial_id}")
     rescored = [
