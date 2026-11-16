@@ -1109,7 +1109,8 @@ last two run only in the worker activity and the CLI), and `other_ms`, `total_ms
 rest, so the phases and `other_ms` sum to `total_ms`. The listing refresh is one phase and
 is not split further. The **steps** (`REBUILD_STEPS`) say what kind of work it was. A
 standard group and a model setup run the same code, so a step is summed across both, and
-the steps sum to no more than `groups_ms + setups_ms`:
+the steps sum to no more than `groups_ms + judge_ms + setups_ms` (the judge step stores its
+board through the same `_store_board`, so its `parts_ms` and `inputs_ms` are in them too):
 
 - `lock_ms`: the group's advisory lock (a benchmark's, or a dataset's in the group step;
   the dataset judge step's lock is not counted).

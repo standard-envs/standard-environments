@@ -40,6 +40,9 @@ def lap(
     laps: dict[str, float], step: str, clock: Callable[[], float]
 ) -> Iterator[None]:
     """Add the time *clock* reads inside to *laps[step]*, raised or not."""
+    # Review finding shown invalid: the clock argument keeps the score drain on its own
+    # patched clock (seven drain tests, unedited), which one module-level clock would
+    # not follow.
     start = clock()
     try:
         yield
@@ -58,6 +61,8 @@ class PassTally:
 
 
 #: The tally of the pass this task is running, absent outside one.
+# Review finding shown invalid: a `run_beside` task copies this context, but the only
+# task a pass starts is the rebuild starter, a workflow start that runs no lapped step.
 PASS: ContextVar[PassTally | None] = ContextVar("rebuild_pass", default=None)
 
 

@@ -2098,6 +2098,8 @@ async def _rebuild_marked(
         if ids and not any(board in marks for board in ids):
             continue
         refresh = partial(refresh_group, group)
+        # Review finding shown invalid: `groups` counts steps run, so a failed step
+        # still counts; `partitions` below `groups` is how its line shows one.
         pass_count("groups")
         with pass_lap("groups"):
             await _rebuild_step(sessions, owner, group.group_id, refresh, ids, marks)

@@ -89,3 +89,10 @@
   status: unknown
   method: "Dependency-only: searched each note for _refresh_asked_listings, timed_pass, pass_lap, pass_timing, analyze rebuild, _asked_passes, rebuild_owner, refresh_listed, rebuild_all_marked and for any claim that a rebuild pass logs or does not log; found none. Did not read the rest of any note."
   details: "Named by the impact check because the note covers cli.py (or is required by analyze-board.md): this PR wraps the CLI's listing refresh in an INFO timing line and changes no behavior, and the note says nothing about it."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-01-rebuild-timings"
+  at: "2026-11-16T20:39:02Z"
+  kind: reread
+  status: pass
+  method: "Re-read the timing-line section after the review round against analyze_stats.py (_pair_judge stores through _store_board, whose parts and inputs laps land in the steps), the CLI's refresh_asked_listings and pass_timing.py. Did not re-read the rest of the note."
+  details: "Steps sum to groups_ms + judge_ms + setups_ms, not groups_ms + setups_ms: the judge step's stored board is lapped as parts and inputs."

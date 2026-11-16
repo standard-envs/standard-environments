@@ -104,6 +104,8 @@ def _slow_sync(monkeypatch, module, name, now, seconds, fail=False) -> list[tupl
 def _slow_locks(monkeypatch, now, seconds) -> list[str]:
     """Make each group board lock (key `analyze:<benchmark>/<group>`, not the judge's)
     spend *seconds* of the fake clock; returns the keys it took."""
+    # Review finding shown invalid: a key that stops matching fails the caller's
+    # `min(counted.values()) >= 1` guard, which prints the locks seen, not silently.
     real, sent = AsyncSession.execute, []
 
     async def timed(self, statement, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
@@ -215,6 +217,8 @@ async def test_each_step_counts_its_own_time(
         step: 1000 * seconds[step] * count for step, count in counted.items()
     }
     assert fields["partitions"] == len(calls["clean"])
+    steps_ms = sum(fields[f"{step}_ms"] for step in counted)
+    assert steps_ms == fields["groups_ms"] + fields["judge_ms"] + fields["setups_ms"]
 
 
 async def test_a_step_that_raises_still_logs_its_time_and_the_pass_goes_on(
@@ -374,6 +378,14 @@ async def test_the_cli_refresh_logs_the_same_line_with_its_listing_phase(
     benchmark = await _marked_benchmark(session)
     now = _fake_clock(monkeypatch)
     listings = _slow(monkeypatch, cli, "refresh_listed", now, 3)
+    real_rebuild = cli.rebuild_owner
+
+    async def mark_arrived(*args):  # noqa: ANN002, ANN202
+        """Run the real pass, then report that a mark arrived during it."""
+        await real_rebuild(*args)
+        return True
+
+    monkeypatch.setattr(cli, "rebuild_owner", mark_arrived)
     monkeypatch.setattr(cli, "get_sessionmaker", lambda: worker_sessions(session))
     monkeypatch.setattr(cli, "_asked_passes", {benchmark.benchmark_id})
     caplog.clear()
@@ -391,3 +403,4 @@ async def test_the_cli_refresh_logs_the_same_line_with_its_listing_phase(
         3000,
         1,
     )
+    assert fields["again"] == 1

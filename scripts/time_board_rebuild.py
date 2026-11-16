@@ -10,9 +10,14 @@ import re
 import sys
 from datetime import timedelta
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 from uuid import UUID
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    Sessions = async_sessionmaker[AsyncSession]
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DSN = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_board_timing"
@@ -51,13 +56,15 @@ def local_dsn() -> str:
 
 def _load_sources() -> None:
     """Put the packages and the API's test helpers on the import path."""
+    # Review finding shown invalid: the script times the suite's own fixture on purpose
+    # (spec), so renaming `_trial` or `_settings` fails their many test users first.
     sources = [ROOT / "services" / "api" / "src", ROOT / "services" / "api" / "tests"]
     sources.extend(sorted(ROOT.glob("packages/*/src")))
     sources.extend(sorted(ROOT.glob("services/*/src")))
     sys.path[:0] = [str(path) for path in sources]
 
 
-async def _cold(sessions, benchmark_id: UUID, settings_id: UUID) -> None:
+async def _cold(sessions: Sessions, benchmark_id: UUID, settings_id: UUID) -> None:
     """Drop every stored board of the benchmark and its setup, and mark the setup, so
     the next pass builds them all as the first one does."""
     import sqlalchemy as sa
@@ -76,7 +83,7 @@ async def _cold(sessions, benchmark_id: UUID, settings_id: UUID) -> None:
         await session.commit()
 
 
-async def _marked(sessions, benchmark_id: UUID, settings_id: UUID) -> None:
+async def _marked(sessions: Sessions, benchmark_id: UUID, settings_id: UUID) -> None:
     """Mark every board and the setup, as a save or a data change does."""
     from ge_api.db.tables import CustomBenchmark
     from ge_api.services.analyze_stats import mark_saved_groups
@@ -94,7 +101,9 @@ async def _marked(sessions, benchmark_id: UUID, settings_id: UUID) -> None:
         await session.commit()
 
 
-async def _scored_once_more(sessions, benchmark_id: UUID, group_id: UUID, n: int):
+async def _scored_once_more(
+    sessions: Sessions, benchmark_id: UUID, group_id: UUID, n: int
+) -> None:
     """Score one more trial of the first model on the first task, drained as a job
     end drains it, which marks the boards that hold it."""
     import sqlalchemy as sa
