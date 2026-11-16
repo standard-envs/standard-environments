@@ -20,7 +20,7 @@ export const publicQueries = defineQueries({
         .where('part', 'NOT LIKE', 'bytask:%')),
     runs: defineQuery(({args}: {args: {listing: string; chunk: number}}) =>
       zql.publicBenchmarkParts.where('listingId', args.listing).where('part', `runs:${args.chunk}`)),
-    // The owner's design loads See more's figures only when it opens, so By task's parts wait for this.
+    // See more's figures load only when it opens, so By task's parts wait for this query.
     bytask: defineQuery(({args}: {args: {listing: string; measure: string}}) =>
       zql.publicBenchmarkParts.where('listingId', args.listing).where('part', `bytask:${args.measure}`)),
   },

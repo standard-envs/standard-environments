@@ -4,7 +4,8 @@ import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel, fmt, gapN, graderName, labelFor, meta, pIs, rawP, say, whatWhy } from "./board-model";
 import { CARDS, SECTORS } from "./board-cards";
-import { curveLine, curves, frontierScatter, outliers, overallScores, spread, taskDifficulty, stacked, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, metricRows, outcomes, rankChart, ranked, taskCorr, taskGrid, taskQuality, tick, type Option, type View, termScores, rowFit, sectorPie, type SectorAxis } from "./board-charts";
+import { curveLine, curves, frontierScatter, outliers, spread, taskDifficulty, stacked, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, metricRows, outcomes, rankChart, ranked, taskCorr, taskGrid, taskQuality, tick, type Option, type View, rowFit } from "./board-charts";
+import { overallScores, sectorPie, termScores, type SectorAxis } from "./board-sector-charts";
 import { contrast, PALETTE, SECTOR_HUES, SECTOR_SECOND_STEPS } from "./board-theme";
 import stored from "./fixtures/stored-board.json";
 

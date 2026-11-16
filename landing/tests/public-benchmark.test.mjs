@@ -689,7 +689,7 @@ test("with no listing named the page opens the list, reading only the cards", ()
   const { document } = parseHTML("<!doctype html><html><body><main></main></body></html>");
   const root = document.querySelector("main");
   const { FakeZero, made } = fakeZero();
-  startPublicBenchmark(root, "https://zero.example", null, FakeZero);
+  startPublicBenchmark(root, "https://zero.example", null, { Client: FakeZero });
   const [zero] = made;
   assert.equal(zero.views.length, 1);
   zero.onState({ name: "connected" });
@@ -705,7 +705,7 @@ test("the socket carries no credentials, keeps nothing, and a drop never falls b
   const root = document.querySelector("main");
   const { FakeZero, made } = fakeZero();
   const fetched = t.mock.method(globalThis, "fetch", async () => assert.fail("results never travel over fetch"));
-  startPublicBenchmark(root, "https://zero.example", LISTING, FakeZero);
+  startPublicBenchmark(root, "https://zero.example", LISTING, { Client: FakeZero });
   const [zero] = made;
   /** Click the button with this label. */
   const press = label => [...root.querySelectorAll("button")].find(node => node.textContent === label).click();
@@ -746,7 +746,7 @@ test("By task's measure is read through one bytask view at a time, asked once pe
       return { set: /** Keep *byTask*. */ (rows, tile, measured, byTask) => held.sets.push(byTask), redraw() {} };
     },
   });
-  startPublicBenchmark(root, "https://zero.example", LISTING, FakeZero, loadCharts, loadMore);
+  startPublicBenchmark(root, "https://zero.example", LISTING, { Client: FakeZero, loadCharts, loadMore });
   const [zero] = made;
   const analysis = JSON.parse(readFileSync(new URL("./fixtures/public-analysis-part.json", import.meta.url), "utf8"));
   zero.views[0].fire([...parts(), { listingId: LISTING, part: "analysis", digest: "d", content: analysis }, MEASURES], "complete");
@@ -790,7 +790,7 @@ async function byTaskPage(rows, result = "complete") {
       return { set: /** Keep *byTask*. */ (rows, tile, measured, byTask) => held.sets.push(byTask), redraw() {} };
     },
   });
-  startPublicBenchmark(root, "https://zero.example", LISTING, FakeZero, async () => ({ init: () => chart }), loadMore);
+  startPublicBenchmark(root, "https://zero.example", LISTING, { Client: FakeZero, loadCharts: async () => ({ init: () => chart }), loadMore });
   const [zero] = made;
   const analysis = JSON.parse(readFileSync(new URL("./fixtures/public-analysis-part.json", import.meta.url), "utf8"));
   const page = [...parts(), { listingId: LISTING, part: "analysis", digest: "d", content: analysis }];

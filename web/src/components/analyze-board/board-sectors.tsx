@@ -1,6 +1,7 @@
 import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTaxonomyRegistry } from "@/data/custom-benchmarks-hooks";
-import { overallScores, ROW_GAP, rowFit, sectorPie, sectorSlices, termScores, type Built, type SectorAxis, type View } from "./board-charts";
+import { ROW_GAP, rowFit, type Built, type View } from "./board-charts";
+import { overallScores, sectorPie, sectorSlices, termScores, type SectorAxis } from "./board-sector-charts";
 import { bad, fmt, meta, say, signed } from "./board-model";
 import { chip, Swatch, Table } from "./board-ui";
 import { type ChartHub, EChart } from "./echart";
@@ -104,10 +105,8 @@ export function SectorMix({ v, scope, draw }: { v: View; scope: string; draw: (b
   const described = useId();
   // A term earns a chip once some run group has a reward cell on it, most tasks first as `analyze_sectors` writes them.
   const scored = axis ? axis.terms.filter((t) => axis.cells.some((c) => c.term === t.key && c.key === "reward")) : [];
-  // Review finding (the pick carries to another board) is the board's rule, not this card's: a switch to a board whose
-  // read is cached keeps every card mounted, so every card's metric, axis and All / Lineup pick carries the same way.
-  // No pick, or a pick a rebuild dropped, is All. Review note (the fallback is silent): a dropped pick fell back to the
-  // first pair before, just as silently; All is the owner's default view, and its chip's aria-pressed moves as any pick's.
+  // No pick, or one a rebuild dropped, is All, its chip pressed; a pick carries to a board whose read is cached, since
+  // that switch keeps every card mounted, as every card's metric and All / Lineup pick do.
   const term = scored.find((t) => `${axis!.axis}|${t.key}` === picked);
   const tasks = v.m.d.sectors?.gate.tasks;
   const row = useRef<HTMLDivElement>(null);
@@ -138,14 +137,14 @@ export function SectorMix({ v, scope, draw }: { v: View; scope: string; draw: (b
     {/* Review finding (the chip row has no cap) does not hold: Code rule 12 allows no cap without a
         measured incident, none is recorded for terms, and the row wraps rather than overflows. */}
     {axis && scored.length ? <div role="group" aria-label={axis.axis.charAt(0).toUpperCase() + axis.axis.slice(1)} className="flex flex-wrap gap-1">
-      <button type="button" aria-pressed={!term} aria-label={`All, ${tasks} tasks`} className={chip(!term, true)} onClick={() => setPicked(undefined)}>
+      <button type="button" aria-pressed={!term} aria-label={`All, ${tasks} tasks`} className={chip(!term, { tight: true })} onClick={() => setPicked(undefined)}>
         All<span className="ml-1 text-muted">{tasks}</span></button>
       {scored.map((t, i) => {
         // The definition is the chip's description: a button's children are presentational, so their titles are not.
         const meaning = defs.get(`${axis.axis}|${t.key}`);
         return <Fragment key={t.key}>
           <button type="button" aria-pressed={t === term} aria-label={`${t.label}, ${t.tasks} tasks`} aria-describedby={meaning ? `${described}-${i}` : undefined}
-            className={chip(t === term, true, t.thin)} onClick={() => setPicked(`${axis.axis}|${t.key}`)}>
+            className={chip(t === term, { tight: true, muted: t.thin })} onClick={() => setPicked(`${axis.axis}|${t.key}`)}>
             <SectorName defs={defs} axis={axis.axis} term={t.key} label={t.label} /><span className="ml-1 text-muted">{t.tasks}</span></button>
           {meaning ? <span id={`${described}-${i}`} hidden>{meaning}</span> : null}</Fragment>;
       })}</div> : null}

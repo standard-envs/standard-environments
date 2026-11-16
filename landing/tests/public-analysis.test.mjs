@@ -5,95 +5,7 @@ import { test } from "node:test";
 import { parseHTML } from "linkedom";
 import { analysisLayout } from "../src/lib/public-benchmark/analysis.ts";
 import { mountPage } from "../src/lib/public-benchmark/render.ts";
-
-globalThis.ResizeObserver = class {
-  /** Keep nothing; no test resizes a chart. */
-  observe() {}
-};
-/** Node has no frames, so a deferred callback runs at once. */
-globalThis.requestAnimationFrame = callback => { callback(0); return 0; };
-
-/** A stored document read from this folder's fixtures. */
-const fixture = name => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
-/** The page's other documents, as the real writer stored them. */
-const parts = () => fixture("public-benchmark-parts.json");
-/** The `analysis` part a real build wrote, as Zero gives it. */
-const analysisPart = (content = fixture("public-analysis-part.json")) => ({ listingId: "l", part: "analysis", digest: "d", content });
-/** The fixture's term *key* on *axis*, "domains" or "capabilities". */
-const sectorAt = (content, axis, key) => content[axis].find(sector => sector.key === key);
-/** Every term of *content*, domains then capabilities. */
-const sectorsIn = content => [...content.domains, ...content.capabilities];
-/** Give each term of *content* *count* more means, *mean*(n, term) for the nth; a term no model has a mean on stays unscored. */
-const addMeans = (content, count, mean) => {
-  for (const sector of sectorsIn(content)) sector.means.push(...Array.from({ length: count }, (_, n) => (sector.means.some(Boolean) ? mean(n, sector) : null)));
-};
-
-/** A stand-in for the ECharts module whose first *fails* loads reject; it keeps every chart made with its options and handlers. */
-function fakeCharts(fails = 0) {
-  const made = [];
-  const module = {
-    /** A chart on *box* that records its options, the actions dispatched to it, and its event handlers. */
-    init(box) {
-      const chart = {
-        box, sizeAtInit: [box.style.width, box.style.height], options: [], merges: [], actions: [], handlers: {}, disposed: false,
-        /** Record *option* and whether it replaces the last one whole. */
-        setOption(option, notMerge = false) { this.options.push(option); this.merges.push(notMerge); },
-        /** Record *action*. */
-        dispatchAction(action) { this.actions.push(action); },
-        /** Do nothing; the tests read options, not sizes. */
-        resize() {},
-        /** Keep *handler* for the chart event *name*. */
-        on(name, handler) { (this.handlers[name] ??= []).push(handler); },
-        /** Mark the chart thrown away. */
-        dispose() { this.disposed = true; },
-        /** Call each handler kept for *name* with *params*, as the chart would on that event. */
-        fire(name, params) { for (const handler of this.handlers[name] ?? []) handler(params); },
-        /** The option set last. */
-        get last() { return this.options.at(-1); },
-      };
-      made.push(chart);
-      return chart;
-    },
-  };
-  let loads = 0;
-  return { made, load: async () => { loads += 1; if (loads <= fails) throw new Error("chunk failed"); return module; }, get loads() { return loads; } };
-}
-
-/** A page in a fresh document whose charts come from *charts*, once a tick has passed for their load. */
-function page(charts = fakeCharts()) {
-  const { document, window, HTMLElement } = parseHTML("<!doctype html><html><body><main></main></body></html>");
-  HTMLElement.prototype.focus = function () { if (this.matches("button, a[href], input, select, textarea, [tabindex]")) this.ownerDocument.activeElement = this; };
-  window.getComputedStyle = () => ({ getPropertyValue: name => `var(${name})` });
-  const root = document.querySelector("main");
-  const view = mountPage(root, () => {}, charts.load);
-  return { root, document, window, view, charts };
-}
-
-/** Let a pending chart load finish. */
-const settle = () => new Promise(resolve => setTimeout(resolve, 0));
-/** The Analysis section. */
-const section = root => root.querySelector(".analysisSection");
-/** The chips of the shown axis, All first. */
-const termChips = root => [...section(root).querySelectorAll(".pairChips:not(.axisSwitch) .pairChip")];
-/** Each term chip's text, in order. */
-const chips = root => termChips(root).map(chip => chip.textContent);
-/** The chip whose text starts with *text*. */
-const chip = (root, text) => termChips(root).find(node => node.textContent.startsWith(text));
-/** The switch button reading *name*, Domain or Capability. */
-const axisButton = (root, name) => [...section(root).querySelectorAll(".axisSwitch .pairChip")].find(node => node.textContent === name);
-/** The cell text of each body row of the table labelled *label*. */
-const rows = (root, label) => [...root.querySelector(`table[aria-label="${label}"]`).querySelectorAll("tbody tr")]
-  .map(row => [...row.querySelectorAll("th, td")].map(cell => cell.textContent));
-/** The chart of the two whose series is *type*. */
-const chartOf = (charts, type) => charts.made.find(made => made.last?.series[0].type === type);
-/** Whether a pie slice carries the picked outline, drawn as its own style so no chart toggle can clear it. */
-const outlined = slice => slice.itemStyle.borderColor === "var(--fg)" && slice.selected === undefined;
-/** The keys of the ring's outlined slices: the picked term. */
-const outlinedSlices = charts => chartOf(charts, "pie").last.series[0].data.filter(outlined).map(slice => slice.key);
-/** The pressed term chip's text. */
-const pressedChip = root => termChips(root).find(node => node.getAttribute("aria-pressed") === "true")?.textContent;
-/** Pick the biggest term, the chip after All, as a test of a term's bars does; an axis with no scored term has none to pick. */
-const biggest = root => termChips(root)[1]?.click();
+import { ROW, addMeans, analysisPart, axisButton, biggest, chartOf, chip, chips, fakeCharts, fixture, outlinedSlices, page, parts, pressedChip, rows, section, sectorAt, sectorsIn, settle, termChips } from "./analysis-page.mjs";
 
 test("with no analysis part the section is not on the page", async () => {
   const { root, view, charts } = page();
@@ -159,94 +71,6 @@ test("picking the biggest domain draws its chip pressed, its slice outlined and 
   assert.equal(chartOf(charts, "bar").last.series[0].data[0].value, 0.8719);
 });
 
-/** The page's parts with a leaderboard of 330 tasks holding a row per analysis model, the stored row with *figures*(index)
- *  over it, and the analysis part *content*. */
-function withBoard(figures = () => ({}), content = fixture("public-analysis-part.json")) {
-  const stored = parts();
-  const board = stored.find(/** Whether *part* is the leaderboard. */ part => part.part === "leaderboard").content;
-  const [row] = board.rows;
-  board.task_count = 330;
-  board.rows = content.models.map(/** The stored row as *model*'s, ranked *index* + 1. */ (model, index) => ({
-    ...row, rank: index + 1, model: model.model, harness: model.harness, reasoning: model.reasoning,
-    mean_score: (50 + index) / 100, covered_tasks: 330 - index, task_count: 330, ...figures(index),
-  }));
-  return [...stored, analysisPart(content)];
-}
-
-test("All is the first chip and picked on load: it counts the benchmark's tasks and outlines no slice", async () => {
-  const { root, view, charts } = page();
-  view.setParts(withBoard(), true);
-  await settle();
-  assert.equal(chips(root)[0], "All 330");
-  assert.equal(pressedChip(root), "All 330");
-  assert.equal(termChips(root)[0].getAttribute("aria-label"), "All, 330 tasks");
-  assert.deepEqual(outlinedSlices(charts), []);
-});
-
-test("All reads no count while the leaderboard has not arrived, and its count once it does", /** Fails if All counts 0 tasks before the rows land. */ async () => {
-  const { root, view } = page();
-  view.setParts([analysisPart()], false);
-  await settle();
-  assert.equal(chips(root)[0], "All");
-  assert.equal(termChips(root)[0].getAttribute("aria-label"), "All");
-  view.setParts(withBoard(), true);
-  await settle();
-  assert.equal(chips(root)[0], "All 330");
-});
-
-test("a leaderboard update the tile cannot draw hides the section and reports, as a part update does", /** Fails if the rows-only redraw throws out of setParts. */ async () => {
-  const { root, view, charts } = page();
-  const errors = [];
-  const kept = console.error;
-  console.error = (...args) => errors.push(args[0]);
-  try {
-    view.setParts(withBoard(), true);
-    await settle();
-    chartOf(charts, "bar").setOption = () => { throw new Error("draw failed"); };
-    view.setParts(withBoard(/** A new score. */ () => ({ mean_score: 0.9 })), true);
-  } finally {
-    console.error = kept;
-  }
-  assert.deepEqual(errors, ["The Analysis section cannot draw this part"]);
-  assert.equal(section(root).hidden, true);
-});
-
-test("All draws a bar per leaderboard group from the mean score the leaderboard prints, best first, in its tile colour, its covered tasks on hover", async () => {
-  const content = fixture("public-analysis-part.json");
-  const { root, view, charts } = page();
-  view.setParts(withBoard(/** Row 3 has no mean score yet. */ index => (index === 3 ? { mean_score: null } : {}), content), true);
-  await settle();
-  const bar = chartOf(charts, "bar").last;
-  const expected = content.models.map(/** *model* with its mean score. */ (model, index) => [model.model, (50 + index) / 100])
-    .filter(/** Whether the row has a mean score. */ (_, index) => index !== 3).reverse();
-  assert.deepEqual(bar.series[0].data.map(/** A bar's model and value. */ point => [point.model, point.value]), expected);
-  assert.match(bar.tooltip.formatter({ data: bar.series[0].data[0] }), /Mean score 0\.59 · 321 of 330 tasks scored/);
-  assert.deepEqual(rows(root, "Mean score by model")[0], ["claude-sonnet-5-5claude-code / 2.1.323 · high", "0.59", "321 of 330"]);
-  const fills = new Map(bar.series[0].data.map(/** A bar's model and fill. */ point => [point.model, point.itemStyle.color]));
-  chip(root, "Mathematics").click();
-  // gemini-4-hydrogen, row 3, has no bar under All.
-  const onTerm = chartOf(charts, "bar").last.series[0].data.filter(/** Whether *point* has a bar under All. */ point => point.model !== "gemini-4-hydrogen");
-  assert.equal(onTerm.length, 9);
-  for (const point of onTerm) assert.equal(fills.get(point.model), point.itemStyle.color, point.model);
-});
-
-test("a leaderboard update alone redraws All's bars", async () => {
-  const { view, charts } = page();
-  view.setParts(withBoard(), true);
-  await settle();
-  view.setParts(withBoard(/** Every row's mean score moved. */ index => ({ mean_score: (90 - index) / 100 })), true);
-  assert.equal(chartOf(charts, "bar").last.series[0].data[0].value, 0.9);
-});
-
-test("All with no group scored yet says so in place of empty bars", async () => {
-  const { root, view } = page();
-  view.setParts(withBoard(/** No row has a mean score. */ () => ({ mean_score: null })), true);
-  await settle();
-  assert.equal(pressedChip(root), "All 330");
-  assert.equal(section(root).querySelector(".barChart").hidden, true);
-  assert.equal(section(root).querySelector(".noPairs").textContent, "No model has a score yet.");
-});
-
 test("hovering or tapping a slice shows its domain's name, definition, tasks and share; each slice with room prints its share", async () => {
   const { view, charts } = page();
   view.setParts([...parts(), analysisPart()], true);
@@ -280,104 +104,6 @@ test("after All, every domain is a chip, biggest first, naming it and its tasks,
   assert.ok(termButtons.every(node => node.type === "button"));
   assert.equal(termButtons[0].getAttribute("aria-label"), "Social Sciences, 60 tasks");
   assert.equal(section(root).querySelector(".pairChips:not(.axisSwitch)").getAttribute("aria-label"), "Domain");
-});
-
-/** Whether each switch button is pressed, by its name. */
-const switchState = root => [...section(root).querySelectorAll(".axisSwitch .pairChip")].map(node => [node.textContent, node.getAttribute("aria-pressed")]);
-
-test("the switch reads Domain then Capability and opens on Domain; Capability draws every term's chip, its ring and its table at All", async () => {
-  const { root, view, charts } = page();
-  view.setParts(withBoard(), true);
-  await settle();
-  assert.deepEqual(switchState(root), [["Domain", "true"], ["Capability", "false"]]);
-  assert.ok([...section(root).querySelectorAll(".axisSwitch .pairChip")].every(node => node.type === "button"));
-  assert.equal(section(root).querySelector(".axisSwitch").getAttribute("role"), "group");
-  axisButton(root, "Capability").click();
-  assert.deepEqual(switchState(root), [["Domain", "false"], ["Capability", "true"]]);
-  const names = chips(root);
-  assert.equal(names.length, 17, "All and the sixteen capabilities");
-  assert.deepEqual(names.slice(0, 3), ["All 330", "Coding & Software Maintenance 85", "Analysis & Reasoning 67"]);
-  assert.ok(names.includes("Memory & Context Management 4"), "a capability under five tasks keeps its chip");
-  assert.equal(pressedChip(root), "All 330");
-  assert.equal(section(root).querySelector(".pairChips:not(.axisSwitch)").getAttribute("aria-label"), "Capability");
-  const ring = chartOf(charts, "pie").last.series[0].data;
-  assert.deepEqual(ring.map(slice => slice.key), fixture("public-analysis-part.json").capabilities.map(sector => sector.key));
-  assert.deepEqual(outlinedSlices(charts), []);
-  const table = rows(root, "Tasks by capability");
-  assert.equal(table.length, 16);
-  assert.deepEqual(table[1], ["Analysis & ReasoningInfer, compare, diagnose, or solve through multi-step reasoning.", "67", "20%"]);
-  assert.equal(section(root).querySelector("table[aria-label='Tasks by capability'] thead th").textContent, "Capability");
-  assert.equal(section(root).querySelector(".pieTotal").textContent, "330labelled tasks");
-});
-
-test("picking a capability draws each group's mean on it, best first, and outlines its slice, whose card gives its definition", async () => {
-  const { root, view, charts } = page();
-  view.setParts([...parts(), analysisPart()], true);
-  await settle();
-  axisButton(root, "Capability").click();
-  chip(root, "Analysis & Reasoning").click();
-  assert.equal(pressedChip(root), "Analysis & Reasoning 67");
-  const bar = chartOf(charts, "bar").last;
-  assert.deepEqual(bar.series[0].data.slice(0, 2).map(point => [point.model, point.value]), [["gemini-4-argon", 0.7709], ["claude-opus-5-5", 0.7378]]);
-  assert.match(bar.tooltip.formatter({ data: bar.series[0].data[0] }), /67 of 67 tasks scored/);
-  assert.deepEqual(rows(root, "Mean score by model on Analysis & Reasoning")[0], ["gemini-4-argonantigravity-cli / 1.4.10 · high", "0.77", "67 of 67"]);
-  assert.deepEqual(outlinedSlices(charts), ["analysis_reasoning"]);
-  const pie = chartOf(charts, "pie").last;
-  assert.equal(pie.tooltip.formatter({ data: pie.series[0].data[1] }),
-    '<strong class="tipTitle">Analysis &amp; Reasoning</strong><span class="tipText">Infer, compare, diagnose, or solve through multi-step reasoning.</span><span class="tipFigures">67 tasks · 20%</span>');
-  assert.equal(charts.made.length, 2);
-});
-
-test("switching axis returns the chips to All, and switching back does not bring the old pick", async () => {
-  const { root, view, charts } = page();
-  view.setParts([...parts(), analysisPart()], true);
-  await settle();
-  chip(root, "Mathematics").click();
-  axisButton(root, "Capability").click();
-  assert.equal(pressedChip(root), "All 2");
-  assert.deepEqual(outlinedSlices(charts), []);
-  chip(root, "Tool & API Use").click();
-  axisButton(root, "Domain").click();
-  assert.equal(pressedChip(root), "All 2");
-  assert.deepEqual(outlinedSlices(charts), []);
-  assert.equal(chartOf(charts, "pie").last.series[0].data.length, 12);
-});
-
-test("switching axis drops the pick even when the other axis has a term of the same key", async () => {
-  const content = fixture("public-analysis-part.json");
-  sectorAt(content, "capabilities", "analysis_reasoning").key = "mathematics";
-  content.terms.capability.mathematics = content.terms.capability.analysis_reasoning;
-  const { root, view } = page();
-  view.setParts([...parts(), analysisPart(content)], true);
-  await settle();
-  chip(root, "Mathematics").click();
-  axisButton(root, "Capability").click();
-  assert.equal(pressedChip(root), "All 2");
-});
-
-test("a part written before capabilities shows no switch and its domains alone", async () => {
-  const content = fixture("public-analysis-part.json");
-  delete content.capabilities;
-  const { root, view, charts } = page();
-  view.setParts([...parts(), analysisPart(content)], true);
-  await settle();
-  assert.equal(section(root).querySelector(".axisSwitch").hidden, true);
-  assert.equal(section(root).querySelectorAll(".axisSwitch button").length, 0);
-  assert.equal(chips(root).length, 13);
-  assert.equal(chartOf(charts, "pie").last.series[0].data.length, 12);
-});
-
-test("a reader on Capability whose part loses its capabilities is moved back to Domain", async () => {
-  const { root, view, charts } = page();
-  view.setParts([...parts(), analysisPart()], true);
-  await settle();
-  axisButton(root, "Capability").click();
-  const content = fixture("public-analysis-part.json");
-  delete content.capabilities;
-  view.setParts([...parts(), analysisPart(content)], true);
-  assert.equal(chips(root)[1], "Software & Computing 57");
-  assert.ok(rows(root, "Tasks by domain"));
-  assert.equal(chartOf(charts, "pie").last.series[0].data.length, 12);
 });
 
 test("picking a chip of another domain draws its bars and outlines that domain's slice, on the same charts", async () => {
@@ -520,7 +246,7 @@ test("a reader who asks for reduced motion gets charts that do not animate", asy
   window.matchMedia = query => ({ matches: query === "(prefers-reduced-motion: reduce)" });
   HTMLElement.prototype.focus = function () {};
   const charts = fakeCharts();
-  const view = mountPage(document.querySelector("main"), () => {}, charts.load);
+  const view = mountPage(document.querySelector("main"), () => {}, { loadCharts: charts.load });
   view.setParts([...parts(), analysisPart()], true);
   await settle();
   assert.deepEqual(charts.made.map(made => made.last.animation), [false, false]);
@@ -691,9 +417,6 @@ test("the term on screen stays through an update that makes another term biggest
   assert.deepEqual(outlinedSlices(charts), ["software_computing"]);
 });
 
-/** The Analysis row's width at a 390, 1024 and 1440px wide page, as Chrome lays the page out. */
-const ROW = { 390: 316, 1024: 880, 1440: 1254 };
-
 /** The longest name line among *bars*, as the tile estimates it with no canvas: 7.2px a model character, 6.2 a harness one. */
 const longestOf = bars => Math.max(...bars.map(bar => Math.max(bar.model.length * 7.2, `${bar.harness} · ${bar.reasoning}`.length * 6.2)));
 
@@ -743,21 +466,6 @@ test("the row's sizing with no bars: a notice takes the room the bars would have
   assert.deepEqual(seen(ROW[1440], true), { stacked: false, ring: 300, frameWidth: 914 });
   assert.deepEqual(seen(ROW[1440], false), { stacked: true, ring: 460, frameWidth: 0 });
   assert.deepEqual(seen(ROW[390], true), { stacked: true, ring: 316, frameWidth: 316 });
-});
-
-test("the tile gives All's no-score notice the bars' room", async () => {
-  const unscored = withBoard(/** No row has a mean score. */ () => ({ mean_score: null }));
-  for (const [stored, columns, ring] of [[unscored, "minmax(0, 1fr) 914px", "300px"]]) {
-    const { root, view } = page();
-    const row = () => section(root).querySelector(".analysisRow");
-    view.setParts(stored, true);
-    await settle();
-    Object.defineProperty(row(), "clientWidth", { value: ROW[1440], configurable: true });
-    view.setParts(structuredClone(stored), true);
-    await settle();
-    assert.equal(row().style.gridTemplateColumns, columns);
-    assert.equal(section(root).querySelector(".pieFrame").style.width, ring);
-  }
 });
 
 test("the tile lays its row out from the row's width: bars frame against the right edge, the ring centred left of it, the bars column as tall as the layout says", async () => {
@@ -1323,53 +1031,4 @@ test("a sixteen-slice ring takes the app's step order, and every pair of neighbo
       assert.ok(cvd >= 8, `${mode} ${hex}/${next} cvd ${cvd.toFixed(1)}`);
     });
   }
-});
-
-/** The fixture with its five capabilities under five tasks thin, as the writer marks them, each model scoring 0.5 on them. */
-const withThin = () => {
-  const content = fixture("public-analysis-part.json");
-  for (const sector of content.capabilities.filter(each => each.tasks < 5)) {
-    sector.thin = true;
-    sector.means = content.models.map(() => ({ mean: 0.5, scored: sector.tasks }));
-  }
-  return content;
-};
-
-test("every term of the axis is a chip, biggest first, all sixteen capabilities with the five thin ones muted", async () => {
-  const { root, view } = page();
-  view.setParts([...parts(), analysisPart(withThin())], true);
-  await settle();
-  axisButton(root, "Capability").click();
-  const names = chips(root);
-  assert.equal(names.length, 17);
-  assert.deepEqual(names.slice(-5).map(name => name.replace(/ \d+$/, "")),
-    ["Memory & Context Management", "Games & Simulation", "Safety & Robustness", "Scientific Experimentation", "Computer & GUI Use"]);
-  assert.deepEqual(termChips(root).filter(node => node.classList.contains("thin")).map(node => node.textContent), names.slice(-5));
-});
-
-test("picking a thin term draws its means like any other term's, the printed values in the muted ink", async () => {
-  const { root, view, charts } = page();
-  view.setParts([...parts(), analysisPart(withThin())], true);
-  await settle();
-  axisButton(root, "Capability").click();
-  chip(root, "Games & Simulation").click();
-  const bar = chartOf(charts, "bar").last;
-  assert.equal(bar.series[0].data.length, fixture("public-analysis-part.json").models.length);
-  assert.equal(bar.series[0].label.color, "var(--muted)");
-  chip(root, "Analysis & Reasoning").click();
-  assert.notEqual(chartOf(charts, "bar").last.series[0].label.color, "var(--muted)");
-});
-
-test("a term no model has a mean on still gets a chip, and picking it shows the tile's empty state", async () => {
-  const content = fixture("public-analysis-part.json");
-  // The build writes a mean per model on every term, thin ones too, and null where a model scored none of its tasks.
-  sectorAt(content, "capabilities", "games_simulation").means = content.models.map(() => null);
-  const { root, view, charts } = page();
-  view.setParts([...parts(), analysisPart(content)], true);
-  await settle();
-  axisButton(root, "Capability").click();
-  assert.equal(chips(root).length, 17);
-  chip(root, "Games & Simulation").click();
-  assert.equal(pressedChip(root), "Games & Simulation 4");
-  assert.match(section(root).textContent, /No model has a score yet\./);
 });

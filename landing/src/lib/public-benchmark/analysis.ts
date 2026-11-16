@@ -412,9 +412,8 @@ function sectorShown(analysis: PublicAnalysis, axis: Axis, sector: AnalysisSecto
 /** The All chip: each leaderboard row with a mean score, the one the leaderboard prints, best first, in the colour its tile
  *  group wears, scored on its covered tasks of the benchmark's. */
 function allShown(analysis: PublicAnalysis, board: LeaderboardRow[]): Shown {
-  // Review note (All reads the leaderboard part, not the analysis part): All shows who leads as the leaderboard ranks
-  // it, so its means, covered tasks and task count are the leaderboard rows' own, the figures its Covered column
-  // prints; every row's task_count is the benchmark's (`_public_row`), and a rows change redraws All in `set`.
+  // All ranks as the leaderboard does, so it reads the rows' own means and covered tasks; every row's task_count is
+  // the benchmark's (`_public_row`), and a rows change redraws All in `set`.
   const slots = slotsBeside(analysis.models, board);
   return { label: "Mean score by model", tasks: board[0]?.task_count ?? 0,
     rows: board.flatMap(/** Row *index* as a bar, or none without a mean score. */ (row, index) => (row.mean_score === null ? [] : [{

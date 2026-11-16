@@ -53,7 +53,7 @@ export const taskLabel = (task: { org: string; name: string }, shared: Set<strin
 export interface LeaderboardRow {
   rank: number | null; model: string; harness: string; reasoning: string; mean_score: number | null;
   rounds: number; covered_tasks: number; task_count: number; tokens_per_round: number | null;
-  // Optional: a part stored before #1925 lacks them until the API's start-up pass adds them.
+  // Optional: a part stored before these fields existed lacks them until the API's start-up pass adds them.
   input_tokens_per_round?: number | null; cached_tokens_per_round?: number | null; output_tokens_per_round?: number | null;
   completion_seconds_per_round: number | null; cost_per_round: number | null; cost_estimated: boolean;
   pass_at_1: number | null; unfinished: boolean;

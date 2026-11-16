@@ -1284,7 +1284,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
 - **"What the benchmark is made of" is one card: an axis switch and term chips, then a row of the ring beside the
   picked term's bars (2026-11-14, pair chips until 2026-11-15; a table beside a ring, and a separate scores card, before).** Its
   title is its only text about its figures: the card registry's `why` is optional and the frame
-  draws no empty `sub` line, so this card has neither. The chips use `chip(on, tight, muted)`, with less
+  draws no empty `sub` line, so this card has neither. The chips use `chip(on, { tight, muted })`, with less
   padding than the board's other chips; `muted` keeps a thin term's chip text grey, pressed or not. One function sizes the row, `board-charts.rowFit(n,
   width, ringed)` (2026-11-14, the owner's fourth round: bars against the right edge, a ring
   that grows into the space they leave, room for 20 run groups). `SectorMix` measures the
@@ -1308,8 +1308,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   with terms (`ringAxes`), and the card is not shown (`sec-mix`'s `show`) on a board with none, since it has no
   chip to draw without a ring axis. The sector table, the card naming one sector under the ring and the slice pick
   are gone; a thin term's bar values print in the muted colour (`termScores`), as its grid row is greyed. Every sector is a slice, plus a grey "No label" slice for unlabelled tasks, so the
-  slices sum to the board's tasks (`board-charts.sectorSlices`), and that total sits in the
-  ring's middle. `board-charts.sectorPie(v, axis, size, definitions)` draws the ring from 56%
+  slices sum to the board's tasks (`board-sector-charts.sectorSlices`), and that total sits in the
+  ring's middle. `board-sector-charts.sectorPie(v, axis, size, definitions)` draws the ring from 56%
   to 88% of its radius, starting at 90 degrees, `size` pixels square, the `ring` `rowFit`
   gives `SectorRing`. Each slice carries its share as an inside label, printed in whichever
   of the theme's text colour and the darker of its page (`--bg`, `Theme.bg`) and panel colours
@@ -1360,10 +1360,10 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   (`useDefinitions("label")`). An All chip comes before the terms and is selected first (2026-11-15,
   the owner's ask to see who leads overall); it counts the board's tasks (`sectors.gate.tasks`) and lights no slice. The pick
   is the card's own state, so a lineup or pass-line change keeps it, and a pick a rebuild drops falls back to All. An axis
-  with no scored term shows no chip, All included, and draws the ring alone. `board-charts.overallScores` builds All's bars from each run group's
+  with no scored term shows no chip, All included, and draws the ring alone. `board-sector-charts.overallScores` builds All's bars from each run group's
   `m.row("reward", id)`, the Outcome card's figure, through the same `ranked(..., { upright: fit })`; a bar's hover gives
   its "Scored tasks" as the run group's task count out of the board's.
-  `board-charts.termScores` builds the bars: each run group's reward cell on the term (its `cells` row with that
+  `board-sector-charts.termScores` builds the bars: each run group's reward cell on the term (its `cells` row with that
   `term` and key `reward`) goes through
   `ranked(v, rows, "reward", { upright: fit })`, where `fit(n, chars)` is the card's `rowFit` for the
   `n` bars drawn and their names' lengths, and comes back on `Built.fit`, so colours (`colorOf`, by the run group's

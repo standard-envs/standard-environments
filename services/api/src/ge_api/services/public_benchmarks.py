@@ -119,8 +119,8 @@ _ABSENT = "none:"
 #: The fixed-name parts a pass builds from a remembered source; every pass that commits
 #: keeps each one's digest, or for `analysis` and `measures` a `none:` marker.
 SOURCED = (LEADERBOARD, ANALYSIS, MEASURES)
-#: The board measures the `measures` part carries, as the owner's analysis note lists
-#: them: the Ranked card's, mean reward and cost, and wall time per trial.
+#: The board measures the `measures` part carries: the Ranked card's, mean reward and
+#: cost, and wall time per trial.
 MEASURED = (
     "reward",
     "cost_usd",

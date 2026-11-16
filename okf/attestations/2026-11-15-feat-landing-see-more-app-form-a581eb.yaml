@@ -106,3 +106,24 @@
   status: pass
   method: "Re-read the By task and axis sentences against analysis-more.ts taskPicker (arrived, the cleared pick) and barTile paint (axis); the three new tests in public-analysis-more.test.mjs failed before and pass after (63/63). The rest of the note was not re-read."
   details: "By task stays once a part arrived, a search with no match draws no bars, and a negative Score per $100 leaves the axis's low end to the chart."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-landing-see-more-app-form"
+  at: "2026-11-16T00:08:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read the composition-card and scores bullets naming sectorSlices, sectorPie, overallScores, termScores and chip against web/src/components/analyze-board/board-sector-charts.ts (the four builders moved there unchanged from board-charts.ts) and board-ui.tsx chip; did not re-read the rest of the note."
+  details: "The sector builders now live in board-sector-charts.ts and chip takes { tight, muted } by name; no behaviour changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-see-more-app-form"
+  at: "2026-11-16T00:08:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the See more paragraph's barTile sentence against analysis-more.ts barTile and its five calls; did not re-read the rest of the note."
+  details: "barTile takes picker and about as named options; no behaviour changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-see-more-app-form"
+  at: "2026-11-16T00:17:57Z"
+  kind: reread
+  status: pass
+  method: "Re-read the See more paragraph's (i) sentence against benchmarks.css .aboutCard and analyze-board.tsx Info's w-80 tooltip; did not re-read the rest of the note."
+  details: "The (i) card is 20rem wide, the app info card's w-80, in place of min(320px, 100%)."

@@ -4,11 +4,8 @@ import { button, el } from "./dom.ts";
 /** A key's "What it is" and "Why it matters"; either is left out where the app has none. */
 export interface About { what?: string; why?: string }
 
-// The app's text for each key as a model board words it: the metric registry's method, else the board's INFO row, then
-// INFO's reason. The tests hold every row but Score per $100 equal to those two files.
-// Review finding (the copy is stated twice) does not hold as a second source: the landing ships apart from the app and
-// cannot import board-model.ts, which pulls in the app's data layer, so this is a mirror the parity test checks.
-/** Each tile key's (i) text. */
+/** Each tile key's (i) text, the app card's words copied here since the landing cannot import the app's data layer; the
+ *  (i) test in public-analysis-more.test.mjs holds every row but Score per $100 equal to metric_registry.py and board-model.ts. */
 export const ABOUT: Record<string, About> = {
   reward: { what: "The grader's 0 to 1 score, averaged over attempts on a task and then over tasks.", why: "The headline: how much of each task the model group gets right." },
   round_total: { what: "Each task's mean usage over its counted attempts, summed over the tasks a model group covered: what one pass over the benchmark used. Retried attempts are left out.", why: "What one pass over the benchmark costs each model group, in money and in tokens." },

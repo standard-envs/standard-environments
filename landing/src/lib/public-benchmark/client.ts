@@ -17,8 +17,8 @@ interface View { addListener(listener: (rows: readonly unknown[], result: string
 
 /** Open the socket and keep the page in step with it: the list of cards, or the results of `listing` when one is named;
  *  `Client` and the chart loaders are for tests. */
-export function startPublicBenchmark(root: HTMLElement, server: string, listing: string | null, Client: typeof Zero = Zero,
-  loadCharts?: ChartLoader, loadMore?: MoreLoader): void {
+export function startPublicBenchmark(root: HTMLElement, server: string, listing: string | null,
+  { Client = Zero, loadCharts, loadMore }: { Client?: typeof Zero; loadCharts?: ChartLoader; loadMore?: MoreLoader } = {}): void {
   const zero = new Client({ server, schema: publicSchema, kvStore: "mem", disconnectTimeoutMs: DISCONNECT_MS });
   /** Tell the view what the socket is doing. */
   const followConnection = (setConnection: (kind: Connection) => void) => {
@@ -81,7 +81,7 @@ export function startPublicBenchmark(root: HTMLElement, server: string, listing:
         else if (result === "complete") page.setRuns(chunk, []);
       });
     }
-  }, loadCharts, loadMore, askByTask);
+  }, { loadCharts, loadMore, showByTask: askByTask });
   followConnection(page.setConnection);
   const documents = zero.materialize(publicQueries.publicBenchmark.page({ listing })) as View;
   documents.addListener((rows, result) => {

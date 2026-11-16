@@ -339,8 +339,9 @@ export function mountCards(root: HTMLElement) {
 /** Build one benchmark's results inside *root*; `showRuns` is told which `runs` parts it needs, and an empty set drops them.
  *  `loadCharts` loads the chart module and `loadMore` See more's charts; tests pass stand-ins. `showByTask` is told which
  *  measure's `bytask` part By task needs. */
-export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => void, loadCharts: ChartLoader = loadECharts,
-  loadMore: MoreLoader = loadMoreCharts, showByTask: (measure: string) => void = () => {}) {
+export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => void,
+  { loadCharts = loadECharts, loadMore = loadMoreCharts, showByTask = () => {} }:
+  { loadCharts?: ChartLoader; loadMore?: MoreLoader; showByTask?: (measure: string) => void } = {}) {
   const doc = root.ownerDocument;
   let leaderboard: Leaderboard | null = null;
   let tasks: ShownTask[] = [];

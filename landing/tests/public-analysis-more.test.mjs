@@ -3,138 +3,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { parseHTML } from "linkedom";
-import { analysisLayout, barOption, ROW_UNMEASURED, tokens } from "../src/lib/public-benchmark/analysis.ts";
-import { costText, formatDuration, wholeTokens } from "../src/lib/public-benchmark/leaderboard.ts";
-import { mountPage, usageCells } from "../src/lib/public-benchmark/render.ts";
-
-/** Every resize watch made, so a test can report a resize to all of them. */
-const watches = [];
-/** A stand-in for the browser's ResizeObserver that only records each watch's callback. */
-globalThis.ResizeObserver = class {
-  /** Keep *callback* for `resizeAll`. */
-  constructor(callback) { watches.push(callback); }
-  /** Keep nothing; `resizeAll` reports a resize to every watch. */
-  observe() {}
-};
-/** Report a resize to every watch made since the *from*th, as a browser does when a box changes size. */
-const resizeAll = (from = 0) => { for (const callback of watches.slice(from)) callback([]); };
-/** Node has no frames, so a deferred callback runs at once. */
-globalThis.requestAnimationFrame = /** Run *callback* now. */ callback => { callback(0); return 0; };
-
-/** A stored document read from this folder's fixtures. */
-const fixture = name => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
-/** The `analysis` part a real build wrote. */
-const analysisContent = () => fixture("public-analysis-part.json");
-
-/** The page's parts with a leaderboard row per analysis model, each a copy of the stored row with *figures*(index) over it,
- *  and a `measures` row per model, the stored one's medians and round totals times index + 1 with *measured*(index) over it. */
-function listing(figures = () => ({}), content = analysisContent(), measured = () => ({})) {
-  const stored = fixture("public-benchmark-parts.json");
-  const board = stored.find(/** Whether *part* is the leaderboard. */ part => part.part === "leaderboard").content;
-  const [row] = board.rows;
-  board.rows = content.models.map(/** The stored row as *model*'s, ranked *index* + 1. */ (model, index) => ({
-    ...row, rank: index + 1, model: model.model, harness: model.harness, reasoning: model.reasoning,
-    mean_score: 0.5 + index / 40, cost_per_round: 10 + 7 * index, tokens_per_round: 1000 * (20 - index), ...figures(index),
-  }));
-  const kept = fixture("public-measures-row.json");
-  const rows = content.models.map(/** The stored measures row as *model*'s, its figures scaled by *index* + 1. */ (model, index) => ({
-    ...kept, model: model.model, harness: model.harness, reasoning: model.reasoning, group: `g${index}`,
-    measures: kept.measures.map(/** *each* scaled. */ each => ({ ...each, median: each.median === null ? null : each.median * (index + 1) })),
-    rounds: kept.rounds.map(/** *each* scaled. */ each => ({ ...each, total: each.total * (index + 1) })), ...measured(index),
-  }));
-  return [...stored, { listingId: "l", part: "analysis", digest: "d", content }, { listingId: "l", part: "measures", digest: "m", content: { rows } }];
-}
-
-/** A stand-in for the ECharts module that keeps every chart made with its options; *breaks* lists which `init` calls,
- *  counted from 0, throw, and `state.broken` makes every chart's draw throw while it is true. */
-function fakeCharts(breaks = []) {
-  const made = [];
-  const state = { broken: false, inits: 0 };
-  const module = {
-    /** A chart on *box* that records its options. */
-    init(box) {
-      if (breaks.includes(state.inits++)) throw new Error("chart cannot start");
-      const chart = {
-        box, options: [], merges: [], hiddenAtResize: [], disposed: false,
-        /** Record *option* and whether it replaces the last one whole. */
-        setOption(option, notMerge = false) {
-          if (state.broken) throw new Error("chart cannot draw");
-          this.options.push(option);
-          this.merges.push(notMerge);
-        },
-        /** Do nothing; the tests read options. */
-        dispatchAction() {},
-        /** Note whether the box was hidden when measured, since a hidden box has no size to take. */
-        resize() { this.hiddenAtResize.push(Boolean(this.box.closest("[hidden]"))); },
-        /** Mark the chart thrown away. */
-        dispose() { this.disposed = true; },
-        /** The option set last. */
-        get last() { return this.options.at(-1); },
-      };
-      made.push(chart);
-      return chart;
-    },
-  };
-  return { made, state, load: /** The stand-in module. */ async () => module };
-}
-
-/** A page whose charts come from a stand-in, *breaks* as `fakeCharts` takes it, and whose "See more" module load is
- *  counted, the first *failedLoads* of them failing. */
-function page({ breaks = [], failedLoads = 0 } = {}) {
-  const { document, window } = parseHTML("<!doctype html><html><body><main></main></body></html>");
-  window.getComputedStyle = /** Styles whose every token reads `var(name)`. */ () => ({ getPropertyValue: /** `var(name)`. */ name => `var(${name})` });
-  const root = document.querySelector("main");
-  const charts = fakeCharts(breaks);
-  const more = { loads: 0, asks: [], scrolls: [] };
-  window.scrollBy = /** Keep each scroll the page asks for. */ options => more.scrolls.push(options);
-  /** Count a load of See more's module, failing the first *failedLoads*. */
-  const loadMore = () => {
-    more.loads += 1;
-    return more.loads <= failedLoads ? Promise.reject(new Error("chunk failed")) : import("../src/lib/public-benchmark/analysis-more.ts");
-  };
-  const view = mountPage(root, /** Ignore the runs parts asked for. */ () => {}, charts.load, loadMore,
-    /** Keep each measure By task asks for. */ measure => more.asks.push(measure));
-  return { root, view, charts, more, document, window };
-}
-
-/** Let pending loads finish. */
-const settle = () => new Promise(resolve => setTimeout(resolve, 0));
-/** The Analysis section. */
-const section = root => root.querySelector(".analysisSection");
-/** The "See more" button. */
-const moreButton = root => section(root).querySelector(".moreButton");
-/** The opened tile titled *title*. */
-const tile = (root, title) => [...section(root).querySelectorAll(".moreTile")].find(node => node.querySelector("h3")?.firstChild?.textContent === title);
-/** The bar chart drawn into *box*. */
-const chartIn = (charts, box) => charts.made.find(made => made.box === box);
-/** The See more tiles' titles, in page order. */
-const TITLES = ["Per round", "Ranked", "Wall time per trial", "Score per $100"];
-/** By task, hidden until its measure's part arrives. */
-const BY_TASK = "By task";
-/** The bar chart of the tile titled *title*. */
-const barsOf = (root, charts, title) => chartIn(charts, tile(root, title).querySelector(".barChart"));
-/** The Per round chart. */
-const perRound = (root, charts) => barsOf(root, charts, "Per round");
-/** The Score per $100 chart. */
-const scoreBars = (root, charts) => barsOf(root, charts, "Score per $100");
-/** The tile's own bar chart, the mean scores. */
-const tileBars = (root, charts) => chartIn(charts, section(root).querySelector(".analysisTile .barChart"));
-/** The switch button reading *text* in the tile titled *title*. */
-const measure = (root, text, title = "Per round") => [...tile(root, title).querySelectorAll(".pairChip")].find(node => node.textContent === text);
-/** Each bar's value in *data*. */
-const values = data => data.map(/** *bar*'s value. */ bar => bar.value);
-
-/** Open "See more" on a page drawn from *parts*, made with *options* as `page` takes them. */
-async function opened(parts = listing(), options = {}) {
-  const drawn = page(options);
-  drawn.view.setParts(parts, true);
-  await settle();
-  moreButton(drawn.root).click();
-  await settle();
-  await settle();
-  return drawn;
-}
+import { analysisLayout, barOption, tokens } from "../src/lib/public-benchmark/analysis.ts";
+import { costText } from "../src/lib/public-benchmark/leaderboard.ts";
+import { usageCells } from "../src/lib/public-benchmark/render.ts";
+import { BY_TASK, RANKED_KEYS, TITLES, analysisContent, barsOf, fixture, listing, measure, moreButton, opened, page, perRound, resizeAll, scoreBars, section, settle, storedMedian, tile, tileBars, values, watches } from "./see-more-page.mjs";
 
 test("one See more button sits under the tile, closed, with no further chart and none of their code loaded", /** Fails if the charts' code loads with the page instead of on the first opening. */ async () => {
   const { root, view, more } = page();
@@ -649,103 +521,6 @@ test("an analysis part that goes while See more's charts load leaves the page wh
   }
 });
 
-/** Ranked's buttons in the app card's order, each with the measures part's key it reads. */
-const RANKED_KEYS = [
-  ["Input tokens", "input_tokens"], ["Output tokens", "output_tokens"], ["Cached tokens", "cached_tokens"], ["Reasoning tokens", "reasoning_tokens"],
-  ["Cache write tokens", "cache_write_tokens"], ["Uncached input tokens", "uncached_input_tokens"], ["Thinking share", "thinking_share"],
-  ["Cache hit rate", "cache_hit_rate"], ["Cost", "cost_usd"],
-];
-/** The stored measures row's median of *key*. */
-const storedMedian = key => fixture("public-measures-row.json").measures.find(/** Whether *each* is *key*. */ each => each.key === key).median;
-
-test("Ranked's nine buttons each draw the measures part's stored median per trial, fewest first, its exact figure in the hover card and table", /** Fails if a button reads another key, the median is recomputed, or the order or exact text drifts. */ async () => {
-  const { root, charts } = await opened();
-  const chart = barsOf(root, charts, "Ranked");
-  for (const [name, key] of RANKED_KEYS) {
-    measure(root, name, "Ranked").click();
-    const data = chart.last.series[0].data;
-    assert.deepEqual(values(data), Array.from({ length: 10 }, /** Group *index*'s scaled median. */ (_, index) => storedMedian(key) * (index + 1)), name);
-    const words = ["thinking_share", "cache_hit_rate"].includes(key) ? name : `${name} per trial`;
-    assert.ok(tile(root, "Ranked").querySelector(`table[aria-label='${words} by model']`), name);
-  }
-  measure(root, "Input tokens", "Ranked").click();
-  assert.equal(chart.last.series[0].data[0].figures, `${wholeTokens(storedMedian("input_tokens"))} tokens per trial`);
-  measure(root, "Thinking share", "Ranked").click();
-  assert.equal(chart.last.series[0].data[0].figures, `${(storedMedian("thinking_share") * 100).toFixed(1)}%`, "a share prints as a percentage, with no per");
-  measure(root, "Cost", "Ranked").click();
-  assert.equal(chart.last.series[0].data[0].figures, `${costText(storedMedian("cost_usd"))} per trial`);
-});
-
-test("Ranked matches the measures rows to the tile's groups by model group, not by their position", /** Fails if a measures row is joined to a group by its index, so a reordered part paints one group's figure in another's colour. */ async () => {
-  const parts = listing();
-  parts.find(/** Whether *part* is the measures part. */ part => part.part === "measures").content.rows.reverse();
-  const { root, charts } = await opened(parts);
-  const own = new Map(tileBars(root, charts).last.series[0].data.map(/** *bar*'s model and colour. */ bar => [bar.model, bar.itemStyle.color]));
-  const first = analysisContent().models[0].model;
-  const bar = barsOf(root, charts, "Ranked").last.series[0].data.find(/** Whether *each* is the first group's. */ each => each.model === first);
-  assert.equal(bar.value, storedMedian("input_tokens"), "the first group keeps its own median");
-  assert.equal(bar.itemStyle.color, own.get(first), "and its tile colour");
-});
-
-test("Reasoning tokens per round reads the measures part's round total, and a group that recorded none has no bar there or in Ranked", /** Fails if a group with no reasoning round draws a zero bar, or Per round reads a median instead of the round total. */ async () => {
-  const kept = fixture("public-measures-row.json");
-  /** The first group as a model with no reasoning: no reasoning round, no reasoning or thinking-share median. */
-  const none = index => (index === 0 ? {
-    rounds: kept.rounds.filter(/** Whether *each* is not the reasoning round. */ each => each.key !== "reasoning_tokens"),
-    measures: kept.measures.map(/** *each*, emptied for reasoning. */ each => (["reasoning_tokens", "thinking_share"].includes(each.key) ? { ...each, value: null, tasks: 0, median: null } : each)),
-  } : {});
-  const { root, charts } = await opened(listing(undefined, analysisContent(), none));
-  const first = analysisContent().models[0].model;
-  measure(root, "Reasoning tokens").click();
-  const data = perRound(root, charts).last.series[0].data;
-  const total = kept.rounds.find(/** Whether *each* is the reasoning round. */ each => each.key === "reasoning_tokens").total;
-  assert.ok(!data.some(/** Whether *bar* is the first group's. */ bar => bar.model === first), "no bar for a group with no reasoning round");
-  assert.equal(data[0].value, total * 2, "the next group's bar is its round total");
-  assert.equal(data[0].figures, `${wholeTokens(total * 2)} tokens per round`);
-  measure(root, "Reasoning tokens", "Ranked").click();
-  assert.ok(!barsOf(root, charts, "Ranked").last.series[0].data.some(/** Whether *bar* is the first group's. */ bar => bar.model === first), "nor in Ranked");
-});
-
-test("Wall time per trial draws each group's stored median as the app prints a duration, on a tile with no switch", /** Fails if wall time prints as a bare number, is read from another key, or the tile grows a one-button switch. */ async () => {
-  const { root, charts } = await opened();
-  const wallTile = tile(root, "Wall time per trial");
-  assert.equal(wallTile.querySelector(".pairChips"), null, "one measure, no switch");
-  const series = barsOf(root, charts, "Wall time per trial").last.series[0];
-  const seconds = storedMedian("wall_seconds");
-  assert.deepEqual(values(series.data).slice(0, 2), [seconds, seconds * 2]);
-  assert.equal(series.data[0].figures, `${formatDuration(seconds * 1000)} per trial`);
-  assert.equal(series.label.formatter({ value: seconds }), formatDuration(seconds * 1000), "the bar prints the duration");
-});
-
-test("Score per $100 draws each group's mean score over its cost per round, best first, in three figures", /** Fails if the ratio, its unit, or the best-first order changes. */ async () => {
-  const { root, charts } = await opened();
-  const series = scoreBars(root, charts).last.series[0];
-  /** Group *index*'s mean score per $100, from `listing`'s scores and costs. */
-  const ratio = index => ((0.5 + index / 40) / (10 + 7 * index)) * 100;
-  assert.deepEqual(values(series.data), Array.from({ length: 10 }, /** Group *index*'s ratio. */ (_, index) => ratio(index)), "the cheapest group scores most per $100 here");
-  assert.equal(series.data[0].figures, "5 per $100");
-  const cells = [...tile(root, "Score per $100").querySelectorAll("tbody td")].map(/** *cell*'s text. */ cell => cell.textContent);
-  assert.ok(cells.includes("5") && cells.includes("0.993"), "the table gives three figures");
-});
-
-test("a listing with no measures part yet hides Ranked and Wall time, and Per round's Reasoning tokens says so in one line", /** Fails if a listing stored before the measures part draws empty tiles or breaks Per round. */ async () => {
-  const { root, charts } = await opened(listing().filter(/** Whether *part* is not the measures part. */ part => part.part !== "measures"));
-  assert.deepEqual(TITLES.map(/** Whether *title*'s tile shows. */ title => !tile(root, title).hidden), [true, false, false, true]);
-  assert.equal(perRound(root, charts).last.series[0].data.length, 10, "Per round still draws the leaderboard's cost");
-  measure(root, "Reasoning tokens").click();
-  assert.equal(tile(root, "Per round").querySelector(".noPairs").textContent, "No model has a reasoning tokens per round yet.");
-});
-
-test("a measure no group has yet says so in one line in place of the bars", /** Fails if an empty measure draws an empty chart or loses its notice. */ async () => {
-  const { root } = await opened(listing(/** No cost on any group. */ () => ({ cost_per_round: null })));
-  const perRoundTile = tile(root, "Per round");
-  assert.equal(perRoundTile.querySelector(".noPairs").textContent, "No model has a cost per round yet.");
-  assert.equal(perRoundTile.querySelector(".barFrame").hidden, true);
-  measure(root, "Total tokens").click();
-  assert.equal(perRoundTile.querySelector(".noPairs"), null, "the tokens measure has values, so its bars return");
-  assert.equal(perRoundTile.querySelector(".barFrame").hidden, false);
-});
-
 test("See more that cannot draw shows every tile's table in place of its chart, the switch and a resize included", /** Fails if a draw error escapes a click or leaves sighted visitors blank charts and hidden figures. */ async () => {
   const drawn = page();
   drawn.view.setParts(listing(), true);
@@ -1074,4 +849,11 @@ test("an (i) opened by hover closes when the pointer leaves, and one whose butto
   info.parentElement.dispatchEvent(new window.Event("pointerenter"));
   info.parentElement.dispatchEvent(new window.Event("pointerleave"));
   assert.equal(card.hidden, false, "a focused button keeps its card");
+});
+
+test("the (i) card is as wide as the app's own info card", /** Fails if the card's width drifts from the app tooltip's Tailwind width. */ () => {
+  const app = appSource("web/src/components/analyze-board/analyze-board.tsx");
+  const [, steps] = app.slice(app.indexOf("function Info(")).match(/role="tooltip" className="[^"]*\bw-(\d+)\b/);
+  const css = readFileSync(new URL("../src/styles/benchmarks.css", import.meta.url), "utf8");
+  assert.equal(css.match(/\.aboutCard \{[^}]*?\bwidth: ([^;]+);/)[1], `${Number(steps) / 4}rem`);
 });

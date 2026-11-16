@@ -171,8 +171,8 @@ function taskPicker(doc: Document, ask: (measure: string) => void) {
 
 /** One tile of See more: its title and (i), for *about* or else the picked measure, a switch over *measures* when there
  *  is more than one, By task's *picker*, the bars and their table, drawn into the chart `start` makes. */
-function barTile(doc: Document, title: string, measures: Measure[], pen: CanvasRenderingContext2D | null, picker?: ReturnType<typeof taskPicker>,
-  about?: string) {
+function barTile(doc: Document, title: string, measures: Measure[], pen: CanvasRenderingContext2D | null,
+  { picker, about }: { picker?: ReturnType<typeof taskPicker>; about?: string } = {}) {
   let measure = measures[0];
   const info = aboutInfo(doc);
   const switches = el(doc, "div", "pairChips");
@@ -276,9 +276,9 @@ export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule,
   // By task has Ranked's nine measures, each read for the picked task from its own `bytask` part.
   const byTask = RANKED.map(/** *each*, read from its `bytask` part. */ each => ({ ...each, read: picker.read(each.key) }));
   const tiles = [
-    barTile(doc, "Per round", PER_ROUND, pen, undefined, "round_total"), barTile(doc, "Ranked", RANKED, pen),
+    barTile(doc, "Per round", PER_ROUND, pen, { about: "round_total" }), barTile(doc, "Ranked", RANKED, pen),
     barTile(doc, "Wall time per trial", WALL, pen), barTile(doc, "Score per $100", SCORE, pen),
-    barTile(doc, "By task", byTask, pen, picker),
+    barTile(doc, "By task", byTask, pen, { picker }),
   ];
   host.replaceChildren(...tiles.map(/** *tile*'s node. */ tile => tile.node));
 

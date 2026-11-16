@@ -859,8 +859,8 @@ async def _stored_measures(
         )
     ):
         return None
-    # Review (copy rows can be older than the mark) does not hold: the score drain
-    # writes metric rows and the mark in one savepoint (`score_projection._drain`).
+    # Copy rows are never older than the mark: the score drain writes both in one
+    # savepoint (`score_projection._drain`).
     document = (await read_documents(session, [board], [("configs",), ("cells",)])).get(
         board, {}
     )
