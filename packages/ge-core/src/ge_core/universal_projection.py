@@ -631,8 +631,8 @@ class UniversalProjector:
             self.total_tokens = (self.total_tokens or 0) + counted
 
     def _flush(self, steps: list[dict[str, Any]]) -> None:
-        """Emit the pending turn as one agent step with its calls, results and usage,
-        then reset."""
+        """Emit the pending turn as one agent step with its calls, results and usage; a
+        usage with no content gets a step of its own. Then reset."""
         if self.saw_content:
             observations = None
             if self.pending_calls:
@@ -663,6 +663,8 @@ class UniversalProjector:
                 observation=observations,
                 metrics=_metrics(self.pending_usage),
             )
+        elif (metrics := _metrics(self.pending_usage)) is not None:
+            self._emit(steps, source="agent", message="", metrics=metrics)
         self.pending_text = []
         self.pending_thinking = []
         self.text_fragments = False

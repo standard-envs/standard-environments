@@ -1,0 +1,7 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2104-contentless-usage"
+  at: "2026-11-16T23:49:29Z"
+  kind: reread
+  status: pass
+  method: "Re-read the trace-projection bullets on reasoning and cache-write tokens, and the new 'A usage with no content' bullet, against UniversalProjector._flush and _metrics, compact_trajectory (turns count agent steps, llm_call_count), the stored fold in trial_artifacts (feed, then finalize) and live/native_tail (has_pending, flush_idle); ran the live-tail path on the cline fixture with and without its trailing prose line. Did not re-read the rest of the note against the code."
+  details: "Added the bullet saying a usage that reaches a flush with no content is an agent step of its own for every harness row and the heuristic lift, that the step counts as a turn, that EXTRACTOR_VERSION stays 7 so stored traces keep their sums until re-extraction, and how the live tail treats a usage-only event."

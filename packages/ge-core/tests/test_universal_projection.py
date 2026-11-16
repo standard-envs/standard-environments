@@ -517,7 +517,7 @@ def test_a_gemini_thoughts_count_is_a_reasoning_extra_and_not_completion() -> No
 
 def test_antigravity_steps_carry_the_thinking_tokens_the_stream_reports() -> None:
     """Each step names the `thinking_tokens` of the usage it carries, in stream order;
-    the first usage is flushed with no turn pending, so all its counters are dropped."""
+    the first usage arrives before any content and has a step of its own."""
     lines = _lines("antigravity-cli-stream.jsonl")
     reported = [
         e["step_update"]["usage"]["thinking_tokens"]
@@ -526,7 +526,7 @@ def test_antigravity_steps_carry_the_thinking_tokens_the_stream_reports() -> Non
     ]
     projector = shaped(HARNESS_SHAPES["antigravity-cli"])()
     steps = [s for s in projector.feed(lines, finalize=True).steps if s.get("metrics")]
-    assert [s["metrics"]["extra"]["reasoning_tokens"] for s in steps] == reported[1:]
+    assert [s["metrics"]["extra"]["reasoning_tokens"] for s in steps] == reported
 
 
 @pytest.mark.parametrize(
@@ -553,3 +553,103 @@ def test_each_step_keeps_the_reasoning_count_its_harness_reports(
     metrics = [s["metrics"] for s in steps if s.get("metrics")]
     assert [m["extra"]["reasoning_tokens"] for m in metrics] == reasoning
     assert [m["completion_tokens"] for m in metrics] == completion
+
+
+def _sum_metrics(metrics: list[dict]) -> dict[str, int]:
+    """Sum every counter in *metrics* by name, the `extra` ones as `extra.<name>`."""
+    sums: dict[str, int] = {}
+    for one in metrics:
+        flat = {k: v for k, v in one.items() if k != "extra"}
+        flat.update({f"extra.{k}": v for k, v in one.get("extra", {}).items()})
+        for name, count in flat.items():
+            sums[name] = sums.get(name, 0) + count
+    return sums
+
+
+def test_antigravity_step_sums_equal_the_stream_sums_for_every_counter() -> None:
+    """The first response reports 15,578 tokens before any content and rides a step of
+    its own, so every counter summed over the steps is what the stream reports."""
+    lines = _lines("antigravity-cli-stream.jsonl")
+    usages = [
+        e["step_update"]["usage"]
+        for e in (json.loads(line) for line in lines if line.strip())
+        if e.get("step_update", {}).get("usage")
+    ]
+    projection = shaped(HARNESS_SHAPES["antigravity-cli"])().feed(lines, finalize=True)
+    steps = [s["metrics"] for s in projection.steps if s.get("metrics")]
+    assert _sum_metrics(steps) == {
+        "prompt_tokens": sum(
+            u["input_tokens"] + u["cache_read_tokens"] for u in usages
+        ),
+        "completion_tokens": sum(u["output_tokens"] for u in usages),
+        "cached_tokens": sum(u["cache_read_tokens"] for u in usages),
+        "total_tokens": sum(u["total_tokens"] for u in usages),
+        "extra.reasoning_tokens": sum(u["thinking_tokens"] for u in usages),
+    }
+    assert projection.total_tokens == sum(u["total_tokens"] for u in usages)
+
+
+@pytest.mark.parametrize("harness", sorted(SHAPED))
+def test_the_steps_carry_every_usage_the_run_total_counts(harness: str) -> None:
+    """Every usage the projector adds to the run total lands on a step, for each
+    harness row, so the step sums equal the snapshot total."""
+    projector = shaped(HARNESS_SHAPES[harness])()
+    lines = _lines(str(SHAPED[harness]["fixture"]))
+    steps = projector.feed(lines, finalize=True).steps
+    run = universal_projection._metrics(projector.total_usage)
+    assert _sum_metrics([s["metrics"] for s in steps if s.get("metrics")]) == (
+        _sum_metrics([run]) if run else {}
+    )
+
+
+def test_a_cline_run_result_usage_is_a_step_of_its_own() -> None:
+    """cline reports its only usage in the closing `run_result`, with no content beside
+    it, so the usage is a step of its own or it is on no step at all."""
+    lines = _lines("cline-cli-stream.jsonl")
+    usage = next(
+        e["usage"]
+        for e in (json.loads(line) for line in lines if line.startswith("{"))
+        if e.get("type") == "run_result"
+    )
+    steps = shaped(HARNESS_SHAPES["cline-cli"])().feed(lines, finalize=True).steps
+    metered = [s for s in steps if s.get("metrics")]
+    assert len(metered) == 1
+    step = metered[0]
+    assert step["metrics"]["prompt_tokens"] == (
+        usage["inputTokens"] + usage["cacheReadTokens"]
+    )
+    assert step["metrics"]["completion_tokens"] == usage["outputTokens"]
+    assert step["metrics"]["cached_tokens"] == usage["cacheReadTokens"]
+    assert step["metrics"]["total_tokens"] == (
+        usage["inputTokens"] + usage["outputTokens"] + usage["cacheReadTokens"]
+    )
+    assert (step["message"], step["llm_call_count"]) == ("", 1)
+    assert "tool_calls" not in step and "observation" not in step
+
+
+def test_a_usage_with_no_content_is_a_step_beside_the_turn_that_has_content() -> None:
+    """A response that says and calls nothing is still a model call the trial paid
+    for, so its usage gets a step; the next response keeps its own usage."""
+    lines = [
+        json.dumps(
+            {"type": "turn_end", "usage": {"input_tokens": 3, "output_tokens": 1}}
+        ),
+        json.dumps(
+            {
+                "type": "tool_use",
+                "id": "c1",
+                "tool": "sh",
+                "input": {"c": 1},
+                "usage": {"input_tokens": 5, "output_tokens": 2},
+            }
+        ),
+        json.dumps({"type": "tool_result", "tool_call_id": "c1", "result": "ok"}),
+    ]
+    steps = UniversalProjector().feed(lines, finalize=True).steps
+    assert [(s["step_id"], s["message"], s.get("tool_calls")) for s in steps] == [
+        (1, "", None),
+        (2, "", steps[1]["tool_calls"]),
+    ]
+    assert steps[1]["tool_calls"] and steps[1]["observation"]["results"]
+    assert [s["metrics"]["prompt_tokens"] for s in steps] == [3, 5]
+    assert [s["llm_call_count"] for s in steps] == [1, 1]

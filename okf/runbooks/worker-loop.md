@@ -1504,6 +1504,17 @@ to drop. Each one's source is a data row, so the next harness is a row:
   from there. A sealed multi-step trace is read as Harbor wrote it, so antigravity-cli
   reports reasoning only when Harbor's `antigravity_cli` conversion records it (its stream
   totals keep input, output and cache reads only).
+- **A usage with no content.** The fold (`UniversalProjector._flush`) puts a usage that
+  reaches a flush with no text, thinking or call before it on an agent step of its own,
+  with an empty message and `llm_call_count` 1, for every harness in `HARNESS_SHAPES` and
+  the heuristic lift: antigravity-cli's first response and Cline's closing `run_result`
+  are the two in the retained fixtures. Every counter summed over the steps then equals
+  the run's `total_tokens`, and such a step counts as a turn. Before 2026-11-16 the usage
+  was dropped from the steps and only the run total kept it. `EXTRACTOR_VERSION` stays 7,
+  so a trace stored earlier keeps its sums until a re-extraction; one never saved folds
+  with the rule on its first read. The live tail emits the step at the next flush, so a
+  usage-only event that is not a boundary and has nothing after it stays unemitted there
+  until the fold ends.
 - **`stop_reasons` and `models`.** Counted per agent turn, and each `trace_steps` row
   also carries its `model` and timestamp (`at`). A turn naming no model takes the
   trajectory's `agent.model_name`. `truncated_turns` and `models_used` are complete

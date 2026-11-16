@@ -460,5 +460,5 @@ def test_an_agy_trial_folded_from_its_stream_reports_its_thinking_tokens(tmp_pat
     assert result is not None
     reasoning = result["metrics"]["reasoning_tokens"]
     assert reasoning["source"] == "ATIF step metrics extra"
-    # The stream reports 7,779; the first response's 295 lands on no step of the fold.
-    assert reasoning["value"] == 7484
+    # The stream reports 7,779, the first response's 295 on a step of its own.
+    assert reasoning["value"] == 7779
