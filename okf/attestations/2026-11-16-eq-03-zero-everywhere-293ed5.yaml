@@ -1,0 +1,56 @@
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "claude/eq-03-zero-everywhere"
+  at: "2026-11-16T20:46:09Z"
+  kind: reread
+  status: pass
+  method: "Read the mode list, the port table, section 2a (setup, start, stop, retire) and the Isolated bullet against scripts/dev_zero.py, scripts/dev_db.py and mise.toml (dev:db, dev:zero, dev:zero:drop), and ran start, the one-TERM stop and dev:zero:drop on ge_test_eq_03 on 2026-11-16; sections 1, 2 and 3 onwards not re-read beyond those lines."
+  details: "Zero for Isolated and worktree stacks: one-time superuser setup, ports 4848+offset, per-start admin password, one slot, every-interface bind, one-TERM stop, drop; dev:db seeds the dev identities; Shared and Developer read REST."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/eq-03-zero-everywhere"
+  at: "2026-11-16T20:46:10Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Which stacks run Zero' paragraph and the stacks table row against scripts/dev_zero.py, scripts/dev_db.py, sync_reads.authorize and DatabasePrincipalRepository.read_principal, and the 2026-11-16 walk (401 before the seed, 200 after); the rest of the note not re-read."
+  details: "Which stacks run Zero and why Shared and Developer read REST; dev:db seeds the identities authorize reads."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/eq-03-zero-everywhere"
+  at: "2026-11-16T20:47:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because .env.local.example, mise.toml or zero-display-sync.md changed. Searched each with rg for dev:db, dev:zero, dev_db, dev_zero, ge_test_dev, dev-admin, dev identities, users row, 4848, 4870, wal_level, Isolated mode, process group, Developer and Shared mode, .env.local.example; read the hits: main-vm.md:92, :686 and :752-760 (its switch-row tests on .env.local.example were run: 209 passed), live-events.md:575 and :865 (other process groups), local-workos-setup.md:203. No hit in harbor-update.md, nightly-database-dumps.md, campaigns.md or the research note. The rest of each note not read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-03-zero-everywhere"
+  at: "2026-11-16T20:47:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because .env.local.example, mise.toml or zero-display-sync.md changed. Searched each with rg for dev:db, dev:zero, dev_db, dev_zero, ge_test_dev, dev-admin, dev identities, users row, 4848, 4870, wal_level, Isolated mode, process group, Developer and Shared mode, .env.local.example; read the hits: main-vm.md:92, :686 and :752-760 (its switch-row tests on .env.local.example were run: 209 passed), live-events.md:575 and :865 (other process groups), local-workos-setup.md:203. No hit in harbor-update.md, nightly-database-dumps.md, campaigns.md or the research note. The rest of each note not read."
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/eq-03-zero-everywhere"
+  at: "2026-11-16T20:47:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because .env.local.example, mise.toml or zero-display-sync.md changed. Searched each with rg for dev:db, dev:zero, dev_db, dev_zero, ge_test_dev, dev-admin, dev identities, users row, 4848, 4870, wal_level, Isolated mode, process group, Developer and Shared mode, .env.local.example; read the hits: main-vm.md:92, :686 and :752-760 (its switch-row tests on .env.local.example were run: 209 passed), live-events.md:575 and :865 (other process groups), local-workos-setup.md:203. No hit in harbor-update.md, nightly-database-dumps.md, campaigns.md or the research note. The rest of each note not read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/eq-03-zero-everywhere"
+  at: "2026-11-16T20:47:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because .env.local.example, mise.toml or zero-display-sync.md changed. Searched each with rg for dev:db, dev:zero, dev_db, dev_zero, ge_test_dev, dev-admin, dev identities, users row, 4848, 4870, wal_level, Isolated mode, process group, Developer and Shared mode, .env.local.example; read the hits: main-vm.md:92, :686 and :752-760 (its switch-row tests on .env.local.example were run: 209 passed), live-events.md:575 and :865 (other process groups), local-workos-setup.md:203. No hit in harbor-update.md, nightly-database-dumps.md, campaigns.md or the research note. The rest of each note not read."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "claude/eq-03-zero-everywhere"
+  at: "2026-11-16T20:47:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because .env.local.example, mise.toml or zero-display-sync.md changed. Searched each with rg for dev:db, dev:zero, dev_db, dev_zero, ge_test_dev, dev-admin, dev identities, users row, 4848, 4870, wal_level, Isolated mode, process group, Developer and Shared mode, .env.local.example; read the hits: main-vm.md:92, :686 and :752-760 (its switch-row tests on .env.local.example were run: 209 passed), live-events.md:575 and :865 (other process groups), local-workos-setup.md:203. No hit in harbor-update.md, nightly-database-dumps.md, campaigns.md or the research note. The rest of each note not read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-03-zero-everywhere"
+  at: "2026-11-16T20:47:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because .env.local.example, mise.toml or zero-display-sync.md changed. Searched each with rg for dev:db, dev:zero, dev_db, dev_zero, ge_test_dev, dev-admin, dev identities, users row, 4848, 4870, wal_level, Isolated mode, process group, Developer and Shared mode, .env.local.example; read the hits: main-vm.md:92, :686 and :752-760 (its switch-row tests on .env.local.example were run: 209 passed), live-events.md:575 and :865 (other process groups), local-workos-setup.md:203. No hit in harbor-update.md, nightly-database-dumps.md, campaigns.md or the research note. The rest of each note not read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/eq-03-zero-everywhere"
+  at: "2026-11-16T20:47:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because .env.local.example, mise.toml or zero-display-sync.md changed. Searched each with rg for dev:db, dev:zero, dev_db, dev_zero, ge_test_dev, dev-admin, dev identities, users row, 4848, 4870, wal_level, Isolated mode, process group, Developer and Shared mode, .env.local.example; read the hits: main-vm.md:92, :686 and :752-760 (its switch-row tests on .env.local.example were run: 209 passed), live-events.md:575 and :865 (other process groups), local-workos-setup.md:203. No hit in harbor-update.md, nightly-database-dumps.md, campaigns.md or the research note. The rest of each note not read."

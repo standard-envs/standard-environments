@@ -200,8 +200,8 @@ def pinned_node() -> Path:
 
 
 def run_until_stopped(command: list[str], env: dict[str, str]) -> int:
-    """Run *command* in the service folder until it exits, passing a TERM on to it: a
-    group kill ends `tee` before Zero, whose detached workers then lose their output."""
+    """Run *command* in the service folder until it exits, passing a TERM on to it; a
+    group kill would end `tee` first and miss zero-cache's detached workers."""
     with subprocess.Popen(command, cwd=ZERO, env=env or None) as child:
         signal.signal(signal.SIGTERM, lambda *_: child.send_signal(signal.SIGTERM))
         return child.wait()

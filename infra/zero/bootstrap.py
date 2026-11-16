@@ -20,7 +20,7 @@ def bootstrap_sql(
     runtime_user: str, database: str, *, grant_replication: bool = True
 ) -> str:
     """Render bootstrap.sql for *runtime_user* with the generated publication and
-    grants; without *grant_replication* its role line goes (`mise run dev:zero`)."""
+    grants; without *grant_replication* it leaves out the `ALTER ROLE` line."""
     document = zero_publication.load_document()
     publication = document["publication"].replace("'", "''")
     generated = "\n".join(

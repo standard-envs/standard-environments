@@ -44,8 +44,8 @@ production. `.env.local.example` has one block per mode, copied into the root `.
   and migrates `ge_test_dev_<user>` on the local Postgres, adds the five dev identities
   of `DEFAULT_FIXTURES` as `users` rows (`scripts/dev_db.py`, loopback `ge_test*` only),
   and prints its URL; storage is local and the vault is the file vault. It runs its own
-  Zero (section 2a), whose authorize step reads the signed-in identity from `users`: on
-  a database without those rows it answered 401 and pages read REST (2026-11-16).
+  Zero (section 2a). Zero's authorize step reads the signed-in identity from `users`, so
+  on 2026-11-16 a database without those rows answered 401 and pages read REST.
 
 Every mode uses the local Temporal dev server (`mise run temporal`, `localhost:7233`).
 With `GE_ENVIRONMENT_NAME=local`, settings refuse any non-loopback Temporal endpoint at
@@ -172,9 +172,9 @@ same-origin, but no client code uses it today.
 
 Isolated mode and every worktree stack run their own zero-cache, so a page that reads
 over Zero is built and checked here before production. Shared and Developer mode read
-REST by design (decided 2026-11-16): a zero-cache against Cloud SQL would hold a
+REST by design (decided 2026-11-16). A zero-cache against Cloud SQL would hold a
 replication slot on production's database, and a sleeping laptop would make it keep
-WAL; the deployed zero-cache accepts only tokens signed with production's secret, which
+WAL. The deployed zero-cache accepts only tokens signed with production's secret, which
 no machine holds.
 
 **Once per machine**, as a Postgres superuser (Homebrew's is your own account) and with
@@ -188,9 +188,9 @@ brew services restart postgresql@18
 psql postgresql://ge:ge@localhost:5432/postgres -tAc "show wal_level"   # logical
 ```
 
-`wal_level = logical` lets zero-cache read the database's changes, and zero-cache
-connects as `ge`, which needs REPLICATION to hold its slot. `ge` cannot give itself
-either: it may not run `ALTER SYSTEM` or alter a role. The third role has production's
+`wal_level = logical` lets zero-cache read the database's changes. zero-cache connects
+as `ge`, which needs REPLICATION to hold its slot. `ge` cannot grant itself either,
+because it may not run `ALTER SYSTEM` or alter a role. The third role has production's
 login name (`zero_server_db_login` in `services/zero/publication.json`) because every
 `migrate.py` run's `converge` grants that login the published columns and fails without
 it; locally it never logs in. `mise run dev:zero` checks all three and prints what is
@@ -204,8 +204,14 @@ On a database with no publication, `dev:zero` creates it through
 `migrate.py` runs keep it current.
 
 ```
-# the API: Zero on, with a signing secret made for this shell and never written down
-GE_API_ZERO_ENABLED=true GE_API_ZERO_SIGNING_SECRET="$(openssl rand -hex 32)" <API start>
+# the API, with the Isolated block in .env: Zero on, and a signing secret made for this
+# shell and never written down
+mkdir -p logs
+GE_API_ZERO_ENABLED=true GE_API_ZERO_SIGNING_SECRET="$(openssl rand -hex 32)" \
+  GE_API_CORS_ORIGINS='["http://localhost:3090","http://127.0.0.1:3090"]' \
+  nohup perl -MPOSIX -e 'fork and exit; setsid() > 0 or die "setsid: $!"; exec @ARGV' \
+  uv run uvicorn ge_api.main:app --host 127.0.0.1 --port 8020 \
+  >"logs/api-8020-$(date +%F).log" 2>&1 &
 # Zero, in its own session like the web
 PORT=3090 GE_API_INTERNAL_URL=http://localhost:8020 \
   nohup perl -MPOSIX -e 'fork and exit; setsid() > 0 or die "setsid: $!"; exec @ARGV' \
@@ -220,10 +226,10 @@ its replica lives in `.ge-data/zero/` of the checkout. Its log is
 start, 2026-11-16) and gets an admin password made for that start, which zero-cache
 requires.
 
-zero-cache listens on every interface, so its Zero and change-streamer ports are open to
-the machine's network, not only to loopback: Zero 1.11.3 binds `host: "::"` in
-`HttpService` (`out/zero-cache/src/services/http-service.js`) and its configuration has
-no setting that changes it (read 2026-11-16). The query server binds loopback only.
+zero-cache listens on every interface, so other hosts on the machine's network can reach
+its Zero and change-streamer ports. Zero 1.11.3 binds `host: "::"` in `HttpService`
+(`out/zero-cache/src/services/http-service.js`), and its configuration has no setting
+that changes it (read 2026-11-16). The query server binds loopback only.
 What a host on the network could read from the change-streamer port was not tested; keep
 Zero stopped on a network you do not trust.
 
@@ -233,12 +239,13 @@ Zero stopped on a network you do not trust.
 kill -TERM "$(pgrep -f "$PWD/.venv/bin/python scripts/dev_zero.py start")"
 ```
 
-The script passes the TERM to `npm start`, waits, and exits with it; `tee` then sees the
-end of its input, so the log keeps zero-cache's shutdown. zero-cache starts its workers
-detached, in process groups of their own, so a group kill never reaches them, and it ends
-`tee` first: on 2026-11-16 that left its `replicator.js serving` worker running at 108%
-CPU and 2.3 GB until it was sent a TERM of its own. One TERM stopped every Zero process
-within 2 seconds and left the slot inactive.
+The script passes the TERM to `npm start`, waits, and exits with its code. `tee` then
+reaches the end of its input, so the log keeps zero-cache's shutdown. zero-cache starts
+its workers detached, each in a process group of its own, so a group kill never reaches
+them. A group kill also ends `tee` first. On 2026-11-16 that left the
+`replicator.js serving` worker running at 108% CPU and 2.3 GB until it got a TERM of its
+own. One TERM to the script stopped every Zero process within 2 seconds and left the
+slot inactive.
 
 **Retire** a stack with `mise run dev:zero:drop` before dropping its database: it drops
 the database's logical replication slots, refusing while one is in use, and deletes
