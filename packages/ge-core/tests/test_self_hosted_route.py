@@ -176,6 +176,8 @@ def test_verifier_reaches_a_self_hosted_judge_over_the_openai_route(
         "OPENAI_API_KEY": "sk-virtual",
         "OPENAI_BASE_URL": "http://localhost:4000/v1",
         "REWARDKIT_JUDGE": spec.extra_env["REWARDKIT_JUDGE"],
+        # The runner fills an API judge's model with its judge selector.
+        "REWARDKIT_MODEL": f"openai/{ALIAS}",
         **_JUDGE_SWITCHES,
     }
 
@@ -211,6 +213,8 @@ def test_verifier_reaches_a_cheaperinference_judge_over_the_openai_route(
         "OPENAI_API_KEY": "sk-virtual",
         "OPENAI_BASE_URL": "http://localhost:4000/v1",
         "REWARDKIT_JUDGE": spec.extra_env["REWARDKIT_JUDGE"],
+        # The runner fills an API judge's model with its judge selector.
+        "REWARDKIT_MODEL": "openai/cheaperinference/glm-5.3-flash",
         **_JUDGE_SWITCHES,
     }
 
