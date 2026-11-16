@@ -114,6 +114,9 @@ def _signed_identity(sessions, *subjects, email=None, workos_users=None):
         ),
     )
     now = int(time.time())
+    # Review finding shown invalid: callers unpack one header dict per subject named,
+    # and a wrong count raises ValueError at the unpack; `email` is shared because no
+    # test signs two subjects with different emails.
     headers = []
     for subject in subjects:
         claims = {
