@@ -1047,9 +1047,12 @@ version the fork's `forked_from_digest` names (a private save copies its base ve
 Update, below, writes the newer origin version's, which is how the chip clears), and
 `latest_version` is the highest `accepted` version above it on the origin's line (same `org` and
 `name`), or null when there is none. A version in review, a private save (it lands as `draft`) and
-a rejected one do not count. Both versions are read through `visible_to` for the caller, the rule
-the task pages use. A newer version the reader cannot open is never named, so the fork reads as
-current. An origin version the reader cannot open makes `fork_origin` null. An admin sees every
+a rejected one do not count. The origin version itself is named in any review state the reader
+may open, so a fork of a draft, in-review or rejected version still names it to its forker
+(`test_fork_origin.py` fails if the origin query adds an accepted-only filter). Both versions are
+read through `visible_to` for the caller, the rule the task pages use. A newer version the reader
+cannot open is never named, so the fork reads as current. An origin version the reader cannot
+open makes `fork_origin` null. An admin sees every
 version. The rule does not depend on the lane a fork runs on. `task_reads` takes the reader as a
 required `principal`, so every route that returns task reads fills the field with the signed-in
 caller. The public benchmark snapshot passes `None`, a page with no viewer, so it sends no origin
