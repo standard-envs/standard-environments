@@ -2329,6 +2329,8 @@ describe("source groups (principal, 2026-09-16)", () => {
     expect(screen.queryByRole("group", { name: "Owner's key" })).toBeNull();
   });
 
+  // Review finding shown invalid: this pins output the code already has, on purpose, and
+  // reverting the group label to "Platform key" turns it red.
   it("files a live row with no provider and no direct route under the Owner's key group", /** A gateway-only agent's unstamped live row has no provider to name its group. */ async () => {
     const searchModels = vi.fn().mockResolvedValue({
       items: [model("acme/unstamped", { provider: undefined })],

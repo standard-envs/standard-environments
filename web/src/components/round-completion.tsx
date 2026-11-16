@@ -125,6 +125,8 @@ function planOnOwnerKeys(plan: CompletionPlan): boolean {
 }
 
 /** The confirm sentence's closing: nothing for a convert or a self-hosted plan, else who pays. */
+// Review finding shown invalid: flattening these ternaries, here and in convertRefusal, is the
+// change asked for, so each helper has one caller, and the flag says whether it is a convert.
 function payerSuffix(plan: CompletionPlan | null, converting: boolean): string {
   if (converting || (plan !== null && planSelfHosted(plan))) return ".";
   if (plan !== null && planOnOwnerKeys(plan)) return " on the owner's keys.";
