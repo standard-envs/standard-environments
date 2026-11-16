@@ -16,9 +16,7 @@ COPY services/zero/src ./src
 RUN mkdir -p /data /run/ge-zero && chown -R 1000:1000 /app /data /run/ge-zero
 ARG GE_CONTENT_VERSION
 # After GE_CONTENT_VERSION, which hashes in the bundle version Alpine offers, so a new one
-# reruns this (litestream's backups use it); 20261020-r0 is the first without G3. The distro
-# trust store stays unpinned and outside the 14-day rule like web's apt refresh: v3.23 serves
-# only its newest build (20260611-r0 now 404s), so a pin breaks; apk checks the signed index.
+# reruns this; unpinned like web's apt refresh (zero-display-sync.md gives the reasons).
 RUN apk upgrade --no-cache ca-certificates-bundle
 USER 1000:1000
 ENV NODE_ENV=production ZERO_REPLICA_FILE=/data/replica.db

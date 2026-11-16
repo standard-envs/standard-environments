@@ -30,3 +30,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because zero-display-sync.md, which it depends on, changed one sentence (Zero's CA refresh layer now follows GE_CONTENT_VERSION, the content tag). Searched it for GE_SOURCE_COMMIT, GE_CONTENT_VERSION, ca-certificates, CA bundle, build_hosted_image, zero image, image tag, content-, sha-< and recreat and found none. Not read otherwise."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/eq-09b-zero-stays-up"
+  at: "2026-11-16T20:42:03Z"
+  kind: reread
+  status: pass
+  method: "Read the CA layer sentences against services/zero/Dockerfile (2-line comment now points here) and build_hosted_image.py's final_stage and content_version. The rest of the note was not re-read."
+  details: "Holds the CA layer's reasons moved out of the Dockerfile comment: unpinned and outside the 14-day rule, v3.23 serves only its newest build, apk checks the signed index, 20261020-r0 is the first without G3."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/eq-09b-zero-stays-up"
+  at: "2026-11-16T20:42:04Z"
+  kind: reread
+  status: pass
+  method: "Read the new Deploy sentence in the Zero paragraph against main() in scripts/build_hosted_image.py (the release tag is looked up first) and deploy.yml:100. The rest of the runbook was not re-read."
+  details: "Deploy reuses the sha- tag Build images put on Zero's digest, reading no Alpine index."

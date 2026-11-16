@@ -100,7 +100,8 @@ Zero's image is tagged `content-<sha256>` (2026-11-16), a hash of what its build
 commit (the files its stage ships, its Dockerfile and ignore file) and of the
 `ca-certificates-bundle` version Alpine's index offers when the build runs. A merge that leaves
 those alone finds that tag with `--reuse` and only adds its own `sha-<commit>` to the digest, so
-the Zero VM, already running it, keeps its container. On 2026-11-15 all 46 releases recreated it,
+the Zero VM, already running it, keeps its container. Deploy then finds that `sha-` tag and reuses it
+as it does a commit-named image, reading no Alpine index. On 2026-11-15 all 46 releases recreated it,
 each about 30 seconds from `Recreate` to `Healthy` (`journalctl -t ge-zero-release` on the VM).
 A new Alpine bundle changes the hash, so the next release builds and swaps Zero even when no Zero file changed.
 

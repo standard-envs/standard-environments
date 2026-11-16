@@ -259,9 +259,6 @@ class HostedImage:
     #: The HEAD paths an image is built from, set only when its content does not
     #: depend on the commit; its tag is then a hash of these files, not the commit.
     inputs: tuple[str, ...] = ()
-    #: Alpine packages its Dockerfile upgrades without a pin; the tag also hashes the
-    #: version of each that Alpine's index offers when the build starts.
-    apk_upgrades: tuple[str, ...] = ()
 
 
 IMAGES: dict[str, HostedImage] = {
@@ -281,7 +278,6 @@ IMAGES: dict[str, HostedImage] = {
         REPO_ROOT / "services" / "zero" / "Dockerfile",
         _stage_zero,
         inputs=_ZERO_INPUTS,
-        apk_upgrades=("ca-certificates-bundle",),
     ),
     "plugin-run": HostedImage(
         "plugin-run",
@@ -300,10 +296,19 @@ def base_tag(image: HostedImage, tag: str) -> str | None:
     return f"{repository.rsplit('/', 1)[0]}/{image.base}:{version}"
 
 
-def final_base(dockerfile: Path) -> str:
-    """The image the Dockerfile's last stage builds on."""
-    lines = dockerfile.read_text().splitlines()
-    return [line.split()[1] for line in lines if line.startswith("FROM ")][-1]
+def final_stage(dockerfile: Path) -> tuple[str, list[str]]:
+    """The last stage's base image and the packages it runs `apk upgrade` on, read from
+    the Dockerfile itself so the tag covers any upgrade it adds."""
+    stage = ("\n" + dockerfile.read_text()).rsplit("\nFROM ", 1)[1].splitlines()
+    base = next(word for word in stage[0].split() if not word.startswith("--"))
+    upgrades = [
+        word
+        for line in stage
+        if line.startswith("RUN apk upgrade ")
+        for word in line.split()[3:]
+        if not word.startswith("-")
+    ]
+    return base, upgrades
 
 
 def alpine_version(image: str, package: str) -> str:
@@ -328,7 +333,9 @@ def alpine_version(image: str, package: str) -> str:
 
 def content_version(image: HostedImage) -> str:
     """`content-` and a SHA-256 of the image's inputs, Dockerfile and ignore file at
-    HEAD and of the versions Alpine's index offers now for its `apk_upgrades`."""
+    HEAD and of the versions Alpine's index offers now for the packages it upgrades."""
+    # Review note: a build ships HEAD too, since `_archive` stages HEAD, so an
+    # --allow-dirty edit reaches neither a reused image nor a built one.
     dockerfile = image.dockerfile.relative_to(REPO_ROOT).as_posix()
     listed = subprocess.run(
         ["git", "-C", str(REPO_ROOT), "ls-tree", "-r", "HEAD", "--", *image.inputs]
@@ -336,8 +343,8 @@ def content_version(image: HostedImage) -> str:
         check=True,
         capture_output=True,
     ).stdout
-    base = final_base(image.dockerfile) if image.apk_upgrades else ""
-    offered = "".join(f"{p} {alpine_version(base, p)}\n" for p in image.apk_upgrades)
+    base, upgrades = final_stage(image.dockerfile)
+    offered = "".join(f"{p} {alpine_version(base, p)}\n" for p in upgrades)
     return "content-" + hashlib.sha256(listed + offered.encode()).hexdigest()
 
 
@@ -499,18 +506,25 @@ def main(argv: list[str] | None = None) -> int:
         capture_output=True,
         text=True,
     ).stdout.strip()
-    if image.inputs:
-        version = content_version(image)
-    else:
-        version = args.image_version or source_commit[:12]
-    tag = f"{args.registry}/{image.repository}:{version}"
+    repository = f"{args.registry}/{image.repository}"
     # The release's own tag goes on an image named by its content, so the prune's
     # `sha-` holds keep the build a release reuses.
     release = (
-        f"{args.registry}/{image.repository}:{args.image_version}"
+        f"{repository}:{args.image_version}"
         if image.inputs and args.image_version
         else None
     )
+    # Once Build images has put that tag on, Deploy reuses it as it does a commit-named
+    # image, so it reads no Alpine index and writes no tag.
+    held: str | None = None
+    if release and args.reuse and not args.print_only:
+        held = pushed_reference(release)
+    if release and held is not None:
+        tag = release
+    elif image.inputs:
+        tag = f"{repository}:{content_version(image)}"
+    else:
+        tag = f"{repository}:{args.image_version or source_commit[:12]}"
     if args.print_only:
         print(json.dumps({"tag": tag, "dockerfile": str(image.dockerfile)}, indent=2))
         return 0
@@ -519,9 +533,9 @@ def main(argv: list[str] | None = None) -> int:
     except DirtyCheckout as exc:
         raise SystemExit(str(exc)) from exc
 
-    pushed = pushed_reference(tag) if args.reuse else None
+    pushed = held or (pushed_reference(tag) if args.reuse else None)
     if pushed is not None:
-        if release is not None:
+        if release is not None and held is None:
             add_tag(pushed, release)
         print(f"reused {pushed}")
         _print_record(args, tag, pushed, source_commit)

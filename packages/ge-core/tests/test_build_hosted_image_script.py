@@ -1428,7 +1428,9 @@ def test_the_bundle_version_is_read_from_the_last_stages_base(monkeypatch) -> No
         return mod.subprocess.CompletedProcess(command, 0, printed, "")
 
     monkeypatch.setattr(mod.subprocess, "run", run)
-    base = mod.final_base(mod.IMAGES["zero"].dockerfile)
+    base, upgrades = mod.final_stage(mod.IMAGES["zero"].dockerfile)
+
+    assert upgrades == ["ca-certificates-bundle"]
 
     assert base.startswith("ghcr.io/rocicorp/zero:")
     assert mod.alpine_version(base, "ca-certificates-bundle") == "20261020-r0"
@@ -1456,3 +1458,44 @@ def test_an_unreadable_bundle_version_stops_the_build(monkeypatch) -> None:
 
     with pytest.raises(SystemExit, match="DNS lookup error"):
         mod.alpine_version("ghcr.io/rocicorp/zero:1", "ca-certificates-bundle")
+
+
+def test_a_release_already_tagged_is_reused_without_reading_alpine(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Review of PR 09b: Deploy finds the `sha-` tag Build images pushed and reuses it
+    as before, so it needs neither Alpine's index nor another tag write."""
+    mod = _load()
+    _zero_repo(tmp_path, monkeypatch, mod, ["20261020-r0"])
+    monkeypatch.setattr(mod, "_refuse_if_dirty", lambda *, allow_dirty: None)
+    monkeypatch.setattr(mod, "alpine_version", lambda *_a: pytest.fail("read Alpine"))
+    monkeypatch.setattr(mod.subprocess, "call", lambda *_a, **_k: pytest.fail("built"))
+    _registry(monkeypatch, mod, {"r.example/p/ge/zero:sha-abc": "sha256:" + "e" * 64})
+    added = _tagging(monkeypatch, mod)
+
+    status = mod.main(
+        ["zero", "--registry", "r.example/p/ge", "--image-version", "sha-abc"]
+        + ["--json", "--reuse"]
+    )
+
+    assert status == 0 and added == []
+    record = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert record["ref"] == f"r.example/p/ge/zero@sha256:{'e' * 64}"
+
+
+def test_the_last_stage_names_its_base_and_upgrades_past_from_flags(
+    tmp_path: Path,
+) -> None:
+    """Review of PR 09b: `FROM --platform=...` still yields the base, and the packages
+    come from the last stage's own `apk upgrade`, so no hand list can drift from it."""
+    mod = _load()
+    dockerfile = tmp_path / "Dockerfile"
+    dockerfile.write_text(
+        "FROM python:3.13 AS node\nRUN apk upgrade --no-cache ignored\n"
+        "FROM --platform=linux/amd64 alpine:3.23 AS app\n"
+        "RUN apk upgrade --no-cache ca-certificates-bundle musl\n"
+    )
+
+    base, upgrades = mod.final_stage(dockerfile)
+
+    assert (base, upgrades) == ("alpine:3.23", ["ca-certificates-bundle", "musl"])
