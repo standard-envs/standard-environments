@@ -55,6 +55,7 @@ from ge_api.db.tables import (
     PluginRunGatewayRoute,
     UserCredential,
 )
+from ge_api.services.last_used import stamp_last_used
 from ge_api.services.user_cli_models import drop_credential_listings
 from ge_core.adapters.provider_http_catalogs import http_catalog_adapter
 from ge_core.config import Settings
@@ -2068,11 +2069,6 @@ async def _runnable_secret(
     return credential, secret, moment
 
 
-# Query Insights, 24 h to 15 Nov 2026 17:03 UTC: this UPDATE averaged 1.4 s, nearly all
-# lock wait; one write per window stops launches queuing on the credential's row.
-LAST_USED_WINDOW = timedelta(minutes=5)
-
-
 async def record_credential_use(
     session: AsyncSession,
     credential_id: UUID,
@@ -2089,20 +2085,13 @@ async def record_credential_use(
     # Review finding shown invalid: orderings by this time are one window coarse, and a
     # skipped write leaves a row one window stale, as the skip asks; the clock is this
     # process's, as before, and no caller passes a `now` ahead of it.
-    written = await session.scalar(
-        sa.update(UserCredential)
-        .where(
-            UserCredential.credential_id == credential_id,
-            sa.or_(
-                UserCredential.last_used_at.is_(None),
-                UserCredential.last_used_at < now - LAST_USED_WINDOW,
-            ),
-        )
-        .values(last_used_at=now)
-        .returning(UserCredential.credential_id)
-        .execution_options(synchronize_session=False)
+    written = await stamp_last_used(
+        session,
+        UserCredential.last_used_at,
+        UserCredential.credential_id == credential_id,
+        now,
     )
-    if written is not None and row is not None:
+    if written and row is not None:
         set_committed_value(row, "last_used_at", now)
 
 

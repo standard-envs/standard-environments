@@ -7,15 +7,14 @@ import hashlib
 import hmac
 import secrets
 from datetime import UTC, datetime, timedelta
-from typing import Any, cast
 
 import sqlalchemy as sa
-from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables.identity import ApiKey, ApiKeyEvent
 from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.last_used import LAST_USED_WINDOW, stamp_last_used
 from ge_core.ports.identity import Principal, PrincipalRepository
 
 _SECRET_BYTES = 32
@@ -23,9 +22,6 @@ _SALT_BYTES = 16
 #: Collision odds at 6 raw bytes (12 hex chars) are negligible;
 #: retried anyway so a collision is a retry, never a 500.
 _PREFIX_ATTEMPTS = 5
-#: `last_used_at` is a health signal, not an audit log -- one write per
-#: window keeps a hot CLI key from writing on every single request.
-_LAST_USED_THROTTLE = timedelta(minutes=5)
 #: Self-service bound (TM-01): keys one user may make per hour.
 MAX_KEYS_PER_HOUR = 5
 _RATE_WINDOW = timedelta(hours=1)
@@ -115,8 +111,8 @@ class ApiKeyRepository:
             user_id = row.user_id
             # A warm key skips the second transaction; a possibly-stale one
             # still goes through the UPDATE's WHERE, so callers race in Postgres.
-            maybe_stale = row.last_used_at is None or now - row.last_used_at >= (
-                _LAST_USED_THROTTLE
+            maybe_stale = (
+                row.last_used_at is None or now - row.last_used_at >= LAST_USED_WINDOW
             )
         if maybe_stale:
             # Best-effort: a failed touch must never fail authentication.
@@ -125,20 +121,12 @@ class ApiKeyRepository:
         return await self._principals.principal_for(user_id)
 
     async def _touch_last_used(self, prefix: str, now: datetime) -> int:
-        cutoff = now - _LAST_USED_THROTTLE
         async with self._sessions() as session, session.begin():
-            result = await session.execute(
-                sa.update(ApiKey)
-                .where(
-                    ApiKey.prefix == prefix,
-                    sa.or_(
-                        ApiKey.last_used_at.is_(None),
-                        ApiKey.last_used_at < cutoff,
-                    ),
+            return int(
+                await stamp_last_used(
+                    session, ApiKey.last_used_at, ApiKey.prefix == prefix, now
                 )
-                .values(last_used_at=now)
             )
-            return cast(CursorResult[Any], result).rowcount or 0
 
     async def issue(
         self,

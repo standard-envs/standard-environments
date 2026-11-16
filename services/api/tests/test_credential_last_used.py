@@ -13,13 +13,13 @@ from test_credentials import FAKE_ANTHROPIC_KEY, FAKE_HF_TOKEN, SALT
 
 from ge_api.db.tables import User, UserCredential
 from ge_api.services.credentials import (
-    LAST_USED_WINDOW,
     record_credential_use,
     register_credential,
     resolve_for_run,
     resolve_gateway_api_key,
     resolve_task_secrets,
 )
+from ge_api.services.last_used import LAST_USED_WINDOW
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.user import Role
