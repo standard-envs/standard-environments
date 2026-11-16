@@ -12,3 +12,10 @@
   status: pass
   method: "Read the added clause about the ge alias against the [project.scripts] table of cli/pyproject.toml (ge and se both target ge_cli.main:app) and against the CLI guide's seed blocks, which name only uv run se doctor. The rest of the note was not re-read."
   details: "The note now says the ge alias of the same target is not checked, since no guide names it."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/2034-se-script-target"
+  at: "2026-11-16T14:15:33Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI sentence of the note against the loop over se and ge in test_cli_guide_says_se_runs_from_a_checkout_with_the_python_it_declares and the [project.scripts] table of cli/pyproject.toml (se and ge both target ge_cli.main:app), and ran the test with each script retargeted to another app and to a missing module. The rest of the note was not re-read."
+  details: "The note now says se and its alias ge must each resolve to the app the test imports; the earlier clause saying ge is not checked is gone."

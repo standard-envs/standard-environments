@@ -311,18 +311,20 @@ def test_compute_usage_guide_says_which_months_the_list_holds():
 
 def test_cli_guide_says_se_runs_from_a_checkout_with_the_python_it_declares():
     """Install says se is unpublished, runs from a clone and names the Python floor.
-    The se script runs the app that has doctor."""
+    The se and ge scripts run the app that has doctor."""
     declared = tomllib.loads((ROOT / "cli" / "pyproject.toml").read_text())
     floor = declared["project"]["requires-python"].removeprefix(">=")
     install = _inline(_block("cli", "cli-set-up-p")["content"])
     assert "not published" in install
     assert "checkout" in install and "clone" in install
     assert f"Python {floor}" in install
-    assert "se" in declared["project"]["scripts"]
-    # Review finding shown invalid: the guide documents only se, so the ge alias is left
-    # unchecked, and the script's plain module:attribute target needs no other forms.
-    module, _, attribute = declared["project"]["scripts"]["se"].partition(":")
-    assert getattr(importlib.import_module(module), attribute) is se_app
+    scripts = declared["project"]["scripts"]
+    for name in ("se", "ge"):
+        assert name in scripts, name
+        # Review finding shown invalid: the scripts hold a plain module:attribute
+        # target, so no other entry-point form needs parsing.
+        module, _, attribute = scripts[name].partition(":")
+        assert getattr(importlib.import_module(module), attribute) is se_app, name
     assert "doctor" in {command.name for command in se_app.registered_commands}
     setup = _inline(_block("cli", "cli-set-up-code")["content"])
     assert "uv sync" in setup and "uv run se doctor" in setup
