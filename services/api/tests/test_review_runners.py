@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import subprocess
+import typing
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -29,8 +30,21 @@ from ge_api.services.review_runners import (
     retire,
     signature_matches,
 )
-from ge_api.settings import get_api_settings
-from ge_core.gcp_batch.client import BatchJobExists, BatchJobMissing, BatchJobRequest
+from ge_api.settings import ApiSettings, get_api_settings
+from ge_core.gcp_batch.client import (
+    CANCELLATION_IN_PROGRESS,
+    CANCELLED,
+    DELETION_IN_PROGRESS,
+    FAILED,
+    QUEUED,
+    RUNNING,
+    SCHEDULED,
+    SUCCEEDED,
+    BatchJobExists,
+    BatchJobMissing,
+    BatchJobRequest,
+    BatchJobView,
+)
 
 ROOT = Path(__file__).resolve().parents[3]
 _ENTRYPOINT = ROOT / "images/review-runner/entrypoint.sh"
@@ -143,6 +157,8 @@ class FakeBatch:
         self.requests: list[BatchJobRequest] = []
         self.deleted: list[str] = []
         self.error = error
+        #: A job id held in a state other than `RUNNING`, with no create behind it.
+        self.states: dict[str, str] = {}
 
     async def create_job(self, request: BatchJobRequest) -> Any:
         """Record *request* as a created job."""
@@ -151,11 +167,14 @@ class FakeBatch:
         self.requests.append(request)
         return None
 
-    async def get_job(self, name: str) -> Any:
-        """Return the job created under this full name, else `BatchJobMissing`."""
-        if name.rsplit("/", 1)[1] not in {r.job_id for r in self.requests}:
+    async def get_job(self, name: str) -> BatchJobView:
+        """Return the job held under this full name, `RUNNING` unless `states` says
+        otherwise, else `BatchJobMissing`."""
+        job_id = name.rsplit("/", 1)[1]
+        if job_id not in {r.job_id for r in self.requests} | set(self.states):
             raise BatchJobMissing(name)
-        return object()
+        state = self.states.get(job_id, RUNNING)
+        return BatchJobView(name=name, uid=job_id, state=state)
 
     async def delete_job(self, name: str) -> None:
         """Record the job deleted."""
@@ -524,6 +543,71 @@ async def test_a_runner_with_no_vm_fails_the_redelivery() -> None:
         await launch(JOB, runners, batch, SHAPE)
 
     assert runners.removed == [] and batch.requests == [] and batch.deleted == []
+
+
+@pytest.mark.parametrize(
+    "state",
+    [FAILED, CANCELLED, SUCCEEDED, DELETION_IN_PROGRESS, CANCELLATION_IN_PROGRESS],
+)
+async def test_a_runner_whose_vm_job_cannot_run_the_job_fails_the_redelivery(
+    state: str,
+) -> None:
+    """A Batch job that ended or is going away will not run this job: not 200."""
+    runners, batch = FakeRunners(), FakeBatch()
+    runners.registered.append(JOB.runner)
+    batch.states[JOB.runner] = state
+
+    with pytest.raises(RunnerWithoutVm, match=state):
+        await launch(JOB, runners, batch, SHAPE)
+
+    assert runners.removed == [] and batch.requests == [] and batch.deleted == []
+
+
+@pytest.mark.parametrize("state", [QUEUED, SCHEDULED, RUNNING])
+async def test_a_runner_whose_vm_job_is_live_reads_as_started(state: str) -> None:
+    """A held name with a Batch job that can still run it is a redelivery: no 500."""
+    runners, batch = FakeRunners(), FakeBatch()
+    runners.registered.append(JOB.runner)
+    batch.states[JOB.runner] = state
+
+    launched = await launch(JOB, runners, batch, SHAPE)
+
+    assert launched is False
+    assert runners.removed == [] and batch.requests == [] and batch.deleted == []
+
+
+# Review finding shown invalid: mypy accepts widening the annotation back to `str`,
+# so only this test fails then; `get_type_hints` resolves string annotations, and
+# both modules already use `from __future__ import annotations`.
+def test_a_review_job_action_is_queued_or_completed() -> None:
+    """The contract `review_job` enforces is in the type, so it cannot drift to str."""
+    action = typing.get_type_hints(ReviewJob)["action"]
+
+    assert action == typing.Literal["queued", "completed"]
+
+
+# Review finding shown invalid: this test is not redundant. Nothing else loads the
+# runner App's key in the env file's one-line form, and it fails when
+# `review_runners_private_key` is dropped from `_unescape_pem`'s fields.
+def test_the_runner_apps_escaped_key_loads_with_real_newlines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An env file holds the PEM on one line with `\\n` escapes; settings undo them."""
+    monkeypatch.delenv("GE_API_REVIEW_RUNNERS_PRIVATE_KEY", raising=False)
+    env_file = tmp_path / ".env"
+    escaped = "-----BEGIN FIXTURE KEY-----\\nZml4dHVyZQ==\\n-----END FIXTURE KEY-----"
+    env_file.write_text(f"GE_API_REVIEW_RUNNERS_PRIVATE_KEY={escaped}\n")
+
+    settings = ApiSettings(_env_file=env_file)
+
+    assert settings.review_runners_private_key is not None
+    key = settings.review_runners_private_key.get_secret_value()
+    assert key.splitlines() == [
+        "-----BEGIN FIXTURE KEY-----",
+        "Zml4dHVyZQ==",
+        "-----END FIXTURE KEY-----",
+    ]
+    assert "\\n" not in key
 
 
 async def test_a_failed_start_with_a_failed_take_back_fails_the_next_delivery() -> None:

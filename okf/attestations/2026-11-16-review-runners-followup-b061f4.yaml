@@ -1,0 +1,14 @@
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runners-followup"
+  at: "2026-11-16T02:21:07Z"
+  kind: reread
+  status: pass
+  method: "Re-read Flow step 4, the route/outcome table and the failure paragraph against launch() in services/api/src/ge_api/services/review_runners.py and the new tests in services/api/tests/test_review_runners.py (ended and live Batch job states). Did not re-read the rest of the note against the router, settings or the runner image."
+  details: "A queued delivery finding the runner's name held now reads: Batch job exists and not ended 200; no Batch job 500; Batch job ended (failed, cancelled, succeeded) 500 with re-run the job as the way out. Added a table row and a failure-paragraph sentence for the ended case."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runners-followup"
+  at: "2026-11-16T02:25:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read Flow step 4, the route/outcome table (200 and both 500 rows) and the failure paragraph against launch() and RunnerWithoutVm in services/api/src/ge_api/services/review_runners.py, the LIVE_STATES and CANCELLATION_IN_PROGRESS definitions in ge_core/gcp_batch/client.py, and the parametrized live and not-live state tests in services/api/tests/test_review_runners.py. Did not re-read the rest of the note against the router, settings or the runner image."
+  details: "Replaced the ended-before-the-runner-took-the-job wording: 200 while the Batch job is queued, scheduled or running; 500 with no Batch job; 500 when the Batch job can no longer run this job (failed, cancelled, succeeded on another job, or being cancelled or deleted), where the way out is to re-run the job."
