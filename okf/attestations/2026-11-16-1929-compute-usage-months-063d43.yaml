@@ -1,0 +1,14 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/1929-compute-usage-months"
+  at: "2026-11-16T12:26:24Z"
+  kind: reread
+  status: pass
+  method: "Read the rewritten month-list paragraph against months(), _pool_lines, _allocation_shares and the stored-read triggers in migration 20261114_compute_usage_stored_reads.py, and against the new tests in test_compute_usage_stored.py. The rest of the note was not re-read."
+  details: "Month list now also lists a month holding only a Cloud Run pool dated in it or allocations booked into it; the note no longer says such months are unlisted."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1929-compute-usage-months"
+  at: "2026-11-16T12:26:26Z"
+  kind: reread
+  status: pass
+  method: "Read the Admin guide Compute usage sentence (lines 74 to 78) and the frontmatter covers against settings-admin.json, where one sentence on which months are listed was added. The rest of the note was not re-read."
+  details: "Added 'which months the list holds' to the sentence naming what the Admin guide's Compute usage section covers."
