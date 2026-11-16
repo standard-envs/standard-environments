@@ -227,11 +227,18 @@ no setting that changes it (read 2026-11-16). The query server binds loopback on
 What a host on the network could read from the change-streamer port was not tested; keep
 Zero stopped on a network you do not trust.
 
-**Stop** it through its session, from the checkout root:
+**Stop** it with one TERM to the script, from the checkout root, never its process group:
 
 ```
-kill -TERM -"$(ps -o pgid= -p "$(pgrep -f "$PWD/.venv/bin/python scripts/dev_zero.py start")" | tr -d ' ')"
+kill -TERM "$(pgrep -f "$PWD/.venv/bin/python scripts/dev_zero.py start")"
 ```
+
+The script passes the TERM to `npm start`, waits, and exits with it; `tee` then sees the
+end of its input, so the log keeps zero-cache's shutdown. zero-cache starts its workers
+detached, in process groups of their own, so a group kill never reaches them, and it ends
+`tee` first: on 2026-11-16 that left its `replicator.js serving` worker running at 108%
+CPU and 2.3 GB until it was sent a TERM of its own. One TERM stopped every Zero process
+within 2 seconds and left the slot inactive.
 
 **Retire** a stack with `mise run dev:zero:drop` before dropping its database: it drops
 the database's logical replication slots, refusing while one is in use, and deletes

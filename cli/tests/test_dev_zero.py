@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import os
+import signal
+import subprocess
 import sys
 from pathlib import Path
 
@@ -203,6 +207,49 @@ def test_each_start_gives_zero_cache_an_admin_password_of_its_own(
     first, second = (env["ZERO_ADMIN_PASSWORD"] for env in calls.launched)
     assert len(first) == 64 and int(first, 16) >= 0
     assert first != second
+
+
+#: Loads the script by path and runs CHILD under it, as `launch_zero` runs `npm start`.
+HARNESS = """
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("ge_test_dev_zero_harness", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = module
+spec.loader.exec_module(module)
+sys.exit(module.run_until_stopped([sys.executable, "-c", sys.argv[2]], {}))
+"""
+#: Stands in for npm: says it is ready, then exits 7 on TERM.
+CHILD = """
+import os, signal, sys
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(7))
+print("ready", os.getpid(), flush=True)
+signal.pause()
+"""
+
+
+def test_one_term_to_the_script_stops_zero_and_waits_for_it() -> None:
+    """The runbook's stop: a group kill took `tee` down before Zero and left a detached
+    zero-cache worker spinning (2026-11-16), so the script passes TERM on and waits."""
+    path = Path(__file__).parents[2] / "scripts" / "dev_zero.py"
+    harness = subprocess.Popen(
+        [sys.executable, "-c", HARNESS, str(path), CHILD],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    child = None
+    try:
+        assert harness.stdout is not None
+        word, child = harness.stdout.readline().split()
+        assert word == "ready"
+
+        harness.send_signal(signal.SIGTERM)
+
+        assert harness.wait(timeout=10) == 7
+    finally:
+        harness.kill()
+        if child:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(int(child), signal.SIGKILL)
 
 
 def _replica(tmp_path: Path) -> Path:

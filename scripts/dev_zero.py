@@ -12,6 +12,7 @@ import importlib.util
 import os
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
@@ -198,6 +199,14 @@ def pinned_node() -> Path:
     )
 
 
+def run_until_stopped(command: list[str], env: dict[str, str]) -> int:
+    """Run *command* in the service folder until it exits, passing a TERM on to it: a
+    group kill ends `tee` before Zero, whose detached workers then lose their output."""
+    with subprocess.Popen(command, cwd=ZERO, env=env or None) as child:
+        signal.signal(signal.SIGTERM, lambda *_: child.send_signal(signal.SIGTERM))
+        return child.wait()
+
+
 def launch_zero(zero_env: dict[str, str]) -> int:
     """Install the service's packages when `npm ci` never ran here, then run
     `npm start` under `.nvmrc`'s Node until it exits."""
@@ -207,7 +216,7 @@ def launch_zero(zero_env: dict[str, str]) -> int:
     npm = str(bin_folder / "npm")
     if not (ZERO / "node_modules" / ".package-lock.json").exists():
         subprocess.run([npm, "ci"], cwd=ZERO, env=env, check=True)
-    return subprocess.run([npm, "start"], cwd=ZERO, env=env, check=False).returncode
+    return run_until_stopped([npm, "start"], env)
 
 
 def start(
