@@ -1,0 +1,220 @@
+"""A credential's last-used time is written once per window, in SQL, so launches that
+share the credential do not queue on its row."""
+
+import asyncio
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from test_credentials import FAKE_ANTHROPIC_KEY, FAKE_HF_TOKEN, SALT
+
+from ge_api.db.tables import User, UserCredential
+from ge_api.services.credentials import (
+    LAST_USED_WINDOW,
+    record_credential_use,
+    register_credential,
+    resolve_for_run,
+    resolve_gateway_api_key,
+    resolve_task_secrets,
+)
+from ge_core.adapters.local_secrets import LocalFileSecretStore
+from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.user import Role
+
+OWNER = "user-last-used"
+ANTHROPIC = (CredentialProvider.ANTHROPIC, FAKE_ANTHROPIC_KEY)
+HUGGINGFACE = (CredentialProvider.HUGGINGFACE, FAKE_HF_TOKEN)
+
+Use = Callable[[AsyncSession, LocalFileSecretStore, UUID], Awaitable[object]]
+
+
+async def _record(session, store, credential_id) -> None:  # noqa: ANN001
+    """Stamp through the worker's launch path."""
+    await record_credential_use(session, credential_id)
+
+
+async def _launch(session, store, credential_id) -> object:  # noqa: ANN001
+    """Stamp through a run's credential resolution."""
+    return await resolve_for_run(
+        session, store, credential_id=credential_id, user_id=OWNER
+    )
+
+
+async def _gateway(session, store, credential_id) -> object:  # noqa: ANN001
+    """Stamp through a gateway key's resolution."""
+    return await resolve_gateway_api_key(
+        session, store, credential_id=credential_id, user_id=OWNER
+    )
+
+
+async def _task_secrets(session, store, credential_id) -> object:  # noqa: ANN001
+    """Stamp through a task's saved-secret resolution."""
+    return await resolve_task_secrets(session, store, user_id=OWNER, names=["HF_TOKEN"])
+
+
+SITES: dict[str, tuple[tuple[CredentialProvider, str], Use]] = {
+    "worker-launch": (ANTHROPIC, _record),
+    "run-launch": (ANTHROPIC, _launch),
+    "gateway-key": (ANTHROPIC, _gateway),
+    "task-secrets": (HUGGINGFACE, _task_secrets),
+}
+
+
+@pytest.fixture
+def store(tmp_path) -> LocalFileSecretStore:
+    """A secret store in the test's temp directory."""
+    return LocalFileSecretStore(tmp_path / "secrets")
+
+
+async def _credential(session, store, provider_and_secret) -> UUID:  # noqa: ANN001
+    """An API-key credential of OWNER's, its last-used time unset."""
+    provider, secret = provider_and_secret
+    if await session.get(User, OWNER) is None:
+        session.add(User(user_id=OWNER, role=Role.CONTRIBUTOR, display_name="Owner"))
+        await session.flush()
+    row = await register_credential(
+        session,
+        store,
+        user_id=OWNER,
+        provider=provider,
+        kind=CredentialKind.API_KEY,
+        label="key",
+        secret=secret,
+        salt=SALT,
+    )
+    return row.credential_id
+
+
+async def _set_last_used(session, credential_id, at) -> None:  # noqa: ANN001
+    """Write the stored last-used time directly, as an earlier launch left it."""
+    await session.execute(
+        sa.update(UserCredential)
+        .where(UserCredential.credential_id == credential_id)
+        .values(last_used_at=at)
+    )
+    await session.flush()
+    row = await session.get(UserCredential, credential_id)
+    assert row is not None
+    await session.refresh(row)
+
+
+@pytest.mark.parametrize("stored", ["missing", "past the window", "within it"])
+@pytest.mark.parametrize("site", SITES)
+async def test_a_use_stamps_only_when_the_stored_time_is_missing_or_past_the_window(
+    session, store, site, stored
+) -> None:
+    """Every launch path advances a missing or old last-used time, and leaves a recent
+    one alone, so the write happens once per window."""
+    provider_and_secret, use = SITES[site]
+    credential_id = await _credential(session, store, provider_and_secret)
+    before = {
+        "missing": None,
+        "past the window": datetime.now(UTC) - LAST_USED_WINDOW - timedelta(minutes=1),
+        "within it": datetime.now(UTC) - LAST_USED_WINDOW / 2,
+    }[stored]
+    await _set_last_used(session, credential_id, before)
+
+    await use(session, store, credential_id)
+
+    row = await session.get(UserCredential, credential_id)
+    assert row is not None
+    await session.refresh(row)
+    if stored == "within it":
+        assert row.last_used_at == before
+    else:
+        assert row.last_used_at is not None
+        assert before is None or row.last_used_at > before
+        assert datetime.now(UTC) - row.last_used_at < timedelta(minutes=1)
+
+
+@pytest.mark.parametrize("site", ["run-launch", "gateway-key", "task-secrets"])
+async def test_a_launch_that_stamps_leaves_the_loaded_row_current(
+    session, store, site
+) -> None:
+    """The row a launch loaded shows the new time without a refresh, and is not left
+    pending a second write."""
+    provider_and_secret, use = SITES[site]
+    credential_id = await _credential(session, store, provider_and_secret)
+
+    await use(session, store, credential_id)
+
+    row = await session.get(UserCredential, credential_id)
+    assert row is not None
+    assert row.last_used_at is not None
+    assert datetime.now(UTC) - row.last_used_at < timedelta(minutes=1)
+    assert not session.dirty
+
+
+async def _committed_credential(factory, store, last_used_at) -> UUID:  # noqa: ANN001
+    """A committed credential whose last-used time is *last_used_at*."""
+    async with factory() as seed, seed.begin():
+        credential_id = await _credential(seed, store, ANTHROPIC)
+        await _set_last_used(seed, credential_id, last_used_at)
+    return credential_id
+
+
+async def test_a_recent_stamp_does_not_wait_on_the_credentials_row_lock(
+    isolated_engine, store
+) -> None:
+    """A launch holding the credential's row does not queue another launch whose stamp
+    is not due: the write is skipped in SQL, so it never asks for the lock."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    recent = datetime.now(UTC) - LAST_USED_WINDOW / 2
+    credential_id = await _committed_credential(factory, store, recent)
+
+    async with factory() as holder, holder.begin():
+        await holder.execute(
+            sa.select(UserCredential)
+            .where(UserCredential.credential_id == credential_id)
+            .with_for_update()
+        )
+        async with factory() as other, other.begin():
+            await other.execute(sa.text("SET LOCAL lock_timeout = '300ms'"))
+            await record_credential_use(other, credential_id)
+
+    async with factory() as check:
+        stored = await check.scalar(
+            sa.select(UserCredential.last_used_at).where(
+                UserCredential.credential_id == credential_id
+            )
+        )
+    assert stored == recent
+
+
+async def test_a_stamp_that_waited_for_the_lock_does_not_write_over_the_holders(
+    isolated_engine, store
+) -> None:
+    """A due stamp queued behind a launch that stamps first rechecks after the wait and
+    writes nothing, so one launch per window writes."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    old = datetime.now(UTC) - LAST_USED_WINDOW - timedelta(minutes=1)
+    credential_id = await _committed_credential(factory, store, old)
+    holders = datetime.now(UTC) - timedelta(seconds=30)
+
+    async def queued() -> None:
+        async with factory() as other, other.begin():
+            await record_credential_use(other, credential_id)
+
+    async with factory() as holder, holder.begin():
+        await holder.execute(
+            sa.update(UserCredential)
+            .where(UserCredential.credential_id == credential_id)
+            .values(last_used_at=holders)
+        )
+        waiting = asyncio.create_task(queued())
+        # Review finding shown invalid: an unconditional write overwrites the holder's
+        # time whether or not the task had queued by now, so the assertion below holds.
+        await asyncio.sleep(0.3)
+        assert not waiting.done()
+    await waiting
+
+    async with factory() as check:
+        stored = await check.scalar(
+            sa.select(UserCredential.last_used_at).where(
+                UserCredential.credential_id == credential_id
+            )
+        )
+    assert stored == holders

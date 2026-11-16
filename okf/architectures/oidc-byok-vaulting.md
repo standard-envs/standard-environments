@@ -165,7 +165,9 @@ credential's stored CLI model lists (`drop_credential_listings` on `user_cli_mod
 since a different login may see different models. The PATCH handler commits and then deletes
 the replaced blob, as the endpoint edit does; a failed delete is logged and left
 for the `collect_orphaned_secrets` sweep. A launch whose read raced that delete follows the row in
-`resolve_for_run` (up to three replacements) and applies the health gate to each. Provider and kind cannot be
+`resolve_for_run` (up to three replacements) and applies the health gate to each. A launch stamps the row's
+`last_used_at` only when it is missing or over five minutes old (`LAST_USED_WINDOW`), so launches that share a key do not queue
+on its row for the stamp. Provider and kind cannot be
 edited. A revoked row refuses a new secret; a label-only rename of it is allowed,
 as the rename endpoint always allowed it. The settings Edit button is behind the
 vault module's `allowEdit` flag, which the settings layout turns on. Both vault

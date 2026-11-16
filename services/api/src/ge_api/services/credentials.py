@@ -36,6 +36,7 @@ import httpx
 import sqlalchemy as sa
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.orm.attributes import set_committed_value
 
 from ge_api.adapters.harbor_roster import (
     AgentCredentialMappingUnavailable,
@@ -2067,17 +2068,42 @@ async def _runnable_secret(
     return credential, secret, moment
 
 
-async def record_credential_use(session: AsyncSession, credential_id: UUID) -> None:
+# Query Insights, 24 h to 15 Nov 2026 17:03 UTC: this UPDATE averaged 1.4 s, nearly all
+# lock wait; one write per window stops launches queuing on the credential's row.
+LAST_USED_WINDOW = timedelta(minutes=5)
+
+
+async def record_credential_use(
+    session: AsyncSession,
+    credential_id: UUID,
+    moment: datetime | None = None,
+    row: UserCredential | None = None,
+) -> None:
     """Stamp `last_used_at` for a launch that reads the vault itself, in a transaction
     holding nothing else: a revoke locks the credential and then its runs."""
     # Review (PR 1349): stamped before the launch, as `resolve_for_run` stamps a job's
     # key before its run starts. "Last used" means last read for a launch, so a launch
     # that fails after this still counts, on every path alike.
-    await session.execute(
+    now = moment or datetime.now(UTC)
+    # Written only when missing or past `LAST_USED_WINDOW`; a loaded `row` follows it.
+    # Review finding shown invalid: orderings by this time are one window coarse, and a
+    # skipped write leaves a row one window stale, as the skip asks; the clock is this
+    # process's, as before, and no caller passes a `now` ahead of it.
+    written = await session.scalar(
         sa.update(UserCredential)
-        .where(UserCredential.credential_id == credential_id)
-        .values(last_used_at=datetime.now(UTC))
+        .where(
+            UserCredential.credential_id == credential_id,
+            sa.or_(
+                UserCredential.last_used_at.is_(None),
+                UserCredential.last_used_at < now - LAST_USED_WINDOW,
+            ),
+        )
+        .values(last_used_at=now)
+        .returning(UserCredential.credential_id)
+        .execution_options(synchronize_session=False)
     )
+    if written is not None and row is not None:
+        set_committed_value(row, "last_used_at", now)
 
 
 async def resolve_for_run(
@@ -2115,7 +2141,7 @@ async def resolve_for_run(
             f"credential {credential.label!r} holds unreadable material; re-register it"
         ) from None
 
-    credential.last_used_at = moment
+    await record_credential_use(session, credential.credential_id, moment, credential)
     await session.flush()
     return material
 
@@ -2150,7 +2176,7 @@ async def resolve_gateway_api_key(
         secret = await store.get(credential.secret_ref)
     except SecretNotFound as exc:
         raise CredentialUnusable("gateway credential material is unavailable") from exc
-    credential.last_used_at = moment
+    await record_credential_use(session, credential.credential_id, moment, credential)
     await session.flush()
     return SecretStr(secret)
 
@@ -2244,7 +2270,7 @@ async def resolve_task_secrets(
             )
         except CredentialUnusable as exc:
             raise TaskSecretMissing(f"{entry} ({exc})") from exc
-        row_used.last_used_at = moment
+        await record_credential_use(session, row_used.credential_id, moment, row_used)
         await session.flush()
         values[name] = secret
         credential_ids.add(chosen.credential_id)
