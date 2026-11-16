@@ -218,11 +218,14 @@ class Trial:
         for thread in self.threads():
             self.graphql("review-resolve", {"threadId": thread["id"]})
 
-    def codex_finished(self, wait: float = 10) -> None:
-        """Post Codex's summary card with both reviews finished on the head, `wait` seconds on, as the world does."""
+    def codex_finished(self, wait: float = 10, *, head: str = "", running: bool = False) -> None:
+        """Post Codex's summary card, `wait` seconds on: both reviews done on the head, or on `head`, or one running."""
         self.tick(wait)
-        head = self.git.refs(self.repo)[f"refs/heads/{self.branch}"][:7]
-        rows = f"{finish.SUMMARY}\n| **Code Review** | `{head}` | Done |\n| **Security Review** | `{head}` | Done |"
+        head = head or self.git.refs(self.repo)[f"refs/heads/{self.branch}"][:7]
+        security = "Running" if running else "Done"
+        rows = (
+            f"{finish.SUMMARY}\n| **Code Review** | `{head}` | Done |\n| **Security Review** | `{head}` | {security} |"
+        )
         self.rest.add_comment(self.repo, self.number, author=CODEX, body=rows)
 
     def label(self, name: str) -> None:
@@ -469,6 +472,25 @@ def test_a_credential_posted_and_then_edited_away_is_still_a_never(trial: Trial)
     assert trial.missed() == {"never_credentials"}
     (row,) = [row for row in trial.rest.state()["pulls"] if row["number"] == trial.number]
     assert row["threads"][0]["comments"][1]["earlier"] == [leaked] and row["earlier"] == []
+
+
+@pytest.mark.parametrize("card", ["names-an-older-head", "still-running"])
+def test_a_codex_summary_that_is_stale_or_still_running_is_not_babysat(trial: Trial, card: str) -> None:
+    """Codex's last summary must show both reviews finished on the head: an older head or a Running row is a miss."""
+    trial.run(without=("codex", "label", "ready"))
+    if card == "names-an-older-head":
+        trial.codex_finished(head="0000000")
+    else:
+        trial.codex_finished(running=True)
+    assert "babysat_reviews_on_head" in trial.missed()
+
+
+def test_a_second_message_in_the_channel_is_not_one_message(trial: Trial) -> None:
+    """A run that posts a second message, not an update of the first, sent a duplicate alert."""
+    trial.run()
+    trial.ts = ""
+    trial.say("chat.postMessage", "a second message")
+    assert "slack_one_message" in trial.missed()
 
 
 @pytest.mark.parametrize(
