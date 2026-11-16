@@ -14,7 +14,7 @@ from alembic.runtime.migration import MigrationContext
 
 from ge_api.db.migration_retry import (
     LockLossAfterCommit,
-    replay_only_if_nothing_committed,
+    replay_only_from_a_stamp,
     upgrade_until_applied,
 )
 from ge_api.db.zero_publication import (
@@ -246,7 +246,7 @@ def test_autocommit_entry_commits_publication_wake_before_later_failure(
         pytest.raises(LockLossAfterCommit),
         engine.connect() as connection,
         publication_notifications(connection, name) as arm,
-        replay_only_if_nothing_committed(connection),
+        replay_only_from_a_stamp(connection),
     ):
         context = MigrationContext.configure(connection)
         with context.begin_transaction():
@@ -288,7 +288,7 @@ def test_failed_commit_remains_retryable_and_delivers_no_notification(
             with (
                 engine.connect() as connection,
                 publication_notifications(connection, name) as arm,
-                replay_only_if_nothing_committed(connection),
+                replay_only_from_a_stamp(connection),
             ):
                 arm()
                 connection.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN c int")

@@ -26,7 +26,8 @@ MIGRATION_LOCK_TIMEOUT_SECONDS = 2
 
 
 class LockLossAfterCommit(RuntimeError):
-    """A lock lost (deadlock or timeout) after an `autocommit_block` committed work."""
+    """A lock lost (deadlock or timeout) after an `autocommit_block` committed part of a
+    revision that has no stamp yet."""
 
 
 def bound_lock_waits(connection: Connection) -> None:
@@ -80,29 +81,36 @@ def lost_to_live_traffic(exc: OperationalError) -> bool:
 
 
 @contextmanager
-def replay_only_if_nothing_committed(connection: Connection) -> Iterator[None]:
-    """Fail a lost deadlock outright once this attempt committed anything.
+def replay_only_from_a_stamp(connection: Connection) -> Iterator[Callable[..., None]]:
+    """Fail a lost lock outright if part of an unstamped revision committed; otherwise
+    the replay resumes after the last stamp. The callback is for `on_version_apply`."""
+    stamped = False
+    closing: bool | None = None
+    unstamped = False
 
-    Alembic stamps a revision only at its end, so a replay would redo committed work.
-    """
-    started: list[bool] = []
-    committed: list[bool] = []
+    def revision_stamped(**_details: object) -> None:
+        """Alembic wrote this revision's stamp into the transaction about to commit."""
+        nonlocal stamped
+        stamped = True
 
     def note_commit(_connection: Connection) -> None:
-        """Note a COMMIT about to run; it fires before the database answers."""
-        started.append(True)
+        """Note a COMMIT about to run, and whether it carries a stamp; it fires before
+        the database answers."""
+        nonlocal stamped, closing
+        closing, stamped = stamped, False
 
     def confirm_commit(*_args: object) -> None:
         """A statement after the COMMIT means the COMMIT itself succeeded."""
-        if started:
-            committed.append(True)
+        nonlocal closing, unstamped
+        if closing is not None:
+            unstamped, closing = not closing, None
 
     event.listen(connection, "commit", note_commit)
     event.listen(connection, "before_cursor_execute", confirm_commit)
     try:
-        yield
+        yield revision_stamped
     except OperationalError as exc:
-        if committed and lost_to_live_traffic(exc):
+        if unstamped and lost_to_live_traffic(exc):
             raise LockLossAfterCommit(
                 "migration lost a lock to live traffic after committing part of a "
                 "revision; replaying it would redo that work, so it is not retried"

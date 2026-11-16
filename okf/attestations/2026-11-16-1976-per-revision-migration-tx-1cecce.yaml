@@ -1,0 +1,14 @@
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/1976-per-revision-migration-tx"
+  at: "2026-11-16T18:55:52Z"
+  kind: reread
+  status: pass
+  method: "Re-read the lock_timeout paragraph and the retry paragraphs against services/api/migrations/env.py (transaction_per_migration=True, on_version_apply=[revision_stamped], the begin listener that reapplies bound_lock_waits) and ge_api/db/migration_retry.py (replay_only_from_a_stamp, LockLossAfterCommit, upgrade_until_applied), and against test_a_lock_lost_after_an_earlier_revision_committed_replays_only_that_revision and test_a_lock_lost_after_a_revisions_own_autocommit_block_is_not_replayed. Did not re-read the other sections."
+  details: "Each revision now runs in its own transaction and commits with its stamp, so a lost lock replays only the revision that lost, even after an earlier revision's autocommit block; LockLossAfterCommit remains only for a loss inside a revision after its own autocommit block. Added that a failed run leaves earlier revisions applied and stamped, so a fix goes forward in a new revision."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/1976-per-revision-migration-tx"
+  at: "2026-11-16T18:55:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for test_migrations, migration, alembic, env.py, lock and transaction: it names test_migrations.py only in its covers list and in earlier attestation records, and states nothing about migration transactions or lock retries. Not otherwise re-read."
+  details: "Attestation only: test_migrations.py gains two env.py lock-retry tests and a fixture that writes throwaway revisions; nothing this note states about Skill2Env changes."
