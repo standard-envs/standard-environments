@@ -122,7 +122,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
   const searchParams = useSearchParams();
   const query = searchParams.toString();
   const [selection, setSelection] = useState({ slug: "", blockId: undefined as string | undefined, pathname: "" });
-  const [pendingTarget, setPendingTarget] = useState<{ key: DocsTargetKey; source: string; arrived: boolean; origin: "manual" | "automatic" }>();
+  const [pendingTarget, setPendingTarget] = useState<{ key: DocsTargetKey; source: string; arrived: boolean; origin: "manual" | "automatic"; opened?: boolean }>();
   const [appNotice, setAppNotice] = useState<string>();
   const [followedTarget, setFollowedTarget] = useState<{ key: DocsTargetKey; source: string; arrived: boolean }>();
   const clearFollowedTarget = useCallback(/** Clear a followed target after it is resolved. */ () => setFollowedTarget(undefined), []);
@@ -275,10 +275,12 @@ export function DocsProvider({ children }: { children: ReactNode }) {
       if (!pending.arrived && docsTargetHostsPath(pending.key, currentPath)) setPendingTarget({ ...pending, arrived: true });
       const node = Array.from(document.querySelectorAll<HTMLElement>(`[data-docs-target="${pending.key}"]`)).find(/** Find the first visible matching control. */ (node) => isVisible(node));
       if (!node) {
-        const toggle = inactiveToggle(pending.key);
+        // One click per reveal: a tab the user picks next stays selected while the section cannot mount.
+        const toggle = pending.opened ? undefined : inactiveToggle(pending.key);
         if (toggle) {
           revealingFocus.current = true;
           try { toggle.click(); } finally { revealingFocus.current = false; }
+          setPendingTarget(/** Record that this reveal has opened its tab. */ (current) => current && { ...current, opened: true });
         }
         return;
       }

@@ -44,3 +44,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check because okf/architectures/analyze-board.md changed (one sentence about the Analyze section rows' view field). Searched the note for tablist, tab strip, data-docs, ViewTab, view-tab, docs-target, benchmark-tabs, Analyze tab, analyze-sectors and SECTORS and found none; the rest of the note was not read."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/1941-docs-tab-reveal"
+  at: "2026-11-16T12:34:48Z"
+  kind: reread
+  status: pass
+  method: "Read the two sentences this round edits (the one-click tab reveal and the analysis-report exclusion for the nine Analyze rows, and the analysis report in the benchmark-tabs fallback list) against the opened flag in the reveal callback in web/src/lib/docs-context.tsx, ANALYSIS_REPORT_EXCLUDED in web/src/lib/docs-targets.ts and the report-route and one-click cases in web/src/lib/docs-context.tab-reveal.test.tsx. The rest of the note was not re-read."
+  details: "A reveal clicks its row's tab once; the nine Analyze rows and benchmark-tabs are not hosted on /benchmarks/analyses/<id>, so a reveal there opens /benchmarks."

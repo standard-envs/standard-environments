@@ -2,7 +2,8 @@ const RUN_SETUP_NOTICE = "Choose a task and open its run setup to see this contr
 const TASK_SECTION_NOTICE = "Choose a task to see this section.";
 const TRIAL_NOTICE = "Open a trial from a run to see this section.";
 const CUSTOM_TABS_EXCLUDED = [/^\/benchmarks\/custom\/?$/];
-const BENCHMARK_TABS_EXCLUDED = [/^\/benchmarks\/?$/, /^\/benchmarks\/custom(?:\/|$)/];
+const ANALYSIS_REPORT_EXCLUDED = [/^\/benchmarks\/analyses(?:\/|$)/];
+const BENCHMARK_TABS_EXCLUDED = [/^\/benchmarks\/?$/, /^\/benchmarks\/custom(?:\/|$)/, ...ANALYSIS_REPORT_EXCLUDED];
 const RUN_SETUP_EXCLUDED = [/^\/tasks\/drafts\/[^/]+\/compare(?:\/|$)/];
 
 /** The shared destinations documentation may reveal, never operational actions. A row's `view` is the
@@ -60,18 +61,18 @@ export const DOCS_TARGETS = [
   { key: "settings-activity", label: "Settings: Activity", href: "/settings?section=activity", hostPaths: ["/settings"], slug: "settings-admin", audience: "owner" },
   { key: "task-qa", label: "Task QA conversation", href: "/benchmarks", hostExactPaths: ["/benchmarks"], hostPaths: ["/benchmarks/custom"], view: "qa", slug: "benchmarks", audience: "admin", contextNotice: "Choose a custom benchmark and open its Task QA conversation to see this control." },
   // Review finding shown invalid: the library list hosts these rows on purpose; a reveal there waits with
-  // its notice and clicks the Analyze tab once the viewer opens a benchmark (docs-context.tab-reveal.test.tsx).
-  { key: "analyze-sectors", label: "Analyze: Sectors", href: "/benchmarks", hostPaths: ["/benchmarks"], view: "analyze", slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Sector section." },
+  // its notice and clicks the Analyze tab once the viewer opens a benchmark.
+  { key: "analyze-sectors", label: "Analyze: Sectors", href: "/benchmarks", hostPaths: ["/benchmarks"], excludedPathPatterns: ANALYSIS_REPORT_EXCLUDED, view: "analyze", slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Sector section." },
   // The analyze-* rows mirror SECTORS (board-cards.tsx) and stay literal: DocsTargetKey comes from this
   // array and SECTORS imports it, so deriving them here would be a cycle. analyze-board.test.tsx fails on drift.
-  { key: "analyze-cost", label: "Analyze: Cost and tokens", href: "/benchmarks", hostPaths: ["/benchmarks"], view: "analyze", slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Cost and tokens section." },
-  { key: "analyze-time", label: "Analyze: Time and speed", href: "/benchmarks", hostPaths: ["/benchmarks"], view: "analyze", slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Time and speed section." },
-  { key: "analyze-outcome", label: "Analyze: Outcome and quality", href: "/benchmarks", hostPaths: ["/benchmarks"], view: "analyze", slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Outcome and quality section." },
-  { key: "analyze-reliability", label: "Analyze: Consistency and reruns", href: "/benchmarks", hostPaths: ["/benchmarks"], view: "analyze", slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Consistency and reruns section." },
-  { key: "analyze-significance", label: "Analyze: Head to head and significance", href: "/benchmarks", hostPaths: ["/benchmarks"], view: "analyze", slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Head to head and significance section." },
-  { key: "analyze-behaviour", label: "Analyze: Behaviour", href: "/benchmarks", hostPaths: ["/benchmarks"], view: "analyze", slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Behaviour section." },
-  { key: "analyze-judge", label: "Analyze: Grader agreement", href: "/benchmarks", hostPaths: ["/benchmarks"], view: "analyze", slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Grader agreement section." },
-  { key: "analyze-tasks", label: "Analyze: Tasks", href: "/benchmarks", hostPaths: ["/benchmarks"], view: "analyze", slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Tasks section." },
+  { key: "analyze-cost", label: "Analyze: Cost and tokens", href: "/benchmarks", hostPaths: ["/benchmarks"], excludedPathPatterns: ANALYSIS_REPORT_EXCLUDED, view: "analyze", slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Cost and tokens section." },
+  { key: "analyze-time", label: "Analyze: Time and speed", href: "/benchmarks", hostPaths: ["/benchmarks"], excludedPathPatterns: ANALYSIS_REPORT_EXCLUDED, view: "analyze", slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Time and speed section." },
+  { key: "analyze-outcome", label: "Analyze: Outcome and quality", href: "/benchmarks", hostPaths: ["/benchmarks"], excludedPathPatterns: ANALYSIS_REPORT_EXCLUDED, view: "analyze", slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Outcome and quality section." },
+  { key: "analyze-reliability", label: "Analyze: Consistency and reruns", href: "/benchmarks", hostPaths: ["/benchmarks"], excludedPathPatterns: ANALYSIS_REPORT_EXCLUDED, view: "analyze", slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Consistency and reruns section." },
+  { key: "analyze-significance", label: "Analyze: Head to head and significance", href: "/benchmarks", hostPaths: ["/benchmarks"], excludedPathPatterns: ANALYSIS_REPORT_EXCLUDED, view: "analyze", slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Head to head and significance section." },
+  { key: "analyze-behaviour", label: "Analyze: Behaviour", href: "/benchmarks", hostPaths: ["/benchmarks"], excludedPathPatterns: ANALYSIS_REPORT_EXCLUDED, view: "analyze", slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Behaviour section." },
+  { key: "analyze-judge", label: "Analyze: Grader agreement", href: "/benchmarks", hostPaths: ["/benchmarks"], excludedPathPatterns: ANALYSIS_REPORT_EXCLUDED, view: "analyze", slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Grader agreement section." },
+  { key: "analyze-tasks", label: "Analyze: Tasks", href: "/benchmarks", hostPaths: ["/benchmarks"], excludedPathPatterns: ANALYSIS_REPORT_EXCLUDED, view: "analyze", slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Tasks section." },
   { key: "custom-benchmark-tabs", label: "Custom benchmark: Tabs", href: "/tasks", hostPaths: ["/benchmarks/custom"], excludedPathPatterns: CUSTOM_TABS_EXCLUDED, slug: "custom-benchmarks", contextNotice: "Open one of your benchmarks under Evaluations to see its tabs." },
   { key: "benchmark-tabs", label: "Benchmark: Tabs", href: "/benchmarks", hostPaths: ["/benchmarks"], excludedPathPatterns: BENCHMARK_TABS_EXCLUDED, slug: "benchmarks", contextNotice: "Open a benchmark to see its tabs." },
   { key: "trial-transcript", label: "Trial: Transcript and files", href: "/runs", hostPaths: ["/trials"], slug: "read-a-trial", contextNotice: TRIAL_NOTICE },

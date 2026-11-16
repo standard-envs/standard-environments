@@ -164,7 +164,9 @@ Each of the board's other eight sections has its own row the same way (`analyze-
 `analyze-outcome`, `analyze-reliability`, `analyze-significance`, `analyze-behaviour`, `analyze-judge` and
 `analyze-tasks`). Those nine rows and `task-qa` carry a `view` (`analyze`, `qa`), the `?view=` tab that shows them.
 `ViewTab` draws `data-docs-view` and `aria-selected` on every tab of the custom and catalog benchmark pages, and a
-reveal whose anchor is not mounted clicks the unselected tab for the row's `view`; following ignores that click. A
+reveal whose anchor is not mounted clicks the unselected tab for the row's `view` once, so a tab the user picks next
+stays selected while the section cannot mount; following ignores that click. The nine Analyze rows are not hosted on an
+analysis report (`/benchmarks/analyses/<id>`), which has no tab strip or board, so a reveal there opens `/benchmarks`. A
 button carrying the target's own `data-docs-follow-target` and `aria-pressed`, as the Harnesses Library and My harnesses
 buttons do, is clicked the same way. A trial page carries `trial-transcript` (its transcript pane), `trial-grades` (its grades pane)
 and `trial-analyze` (the SE analyze control, drawn once the run has finished, on the control's own span, which
@@ -172,7 +174,7 @@ and `trial-analyze` (the SE analyze control, drawn once the run has finished, on
 guide of its own, so a reveal elsewhere opens `/runs` with a notice. A custom benchmark's tab strip carries
 `custom-benchmark-tabs` on `/benchmarks/custom/<id>` and not on the `/benchmarks/custom` list, where a reveal
 opens `/tasks` with a notice. A catalog benchmark's strip carries `benchmark-tabs` on `/benchmarks/<id>` and not on
-`/benchmarks` or the `/benchmarks/custom` routes, where a reveal opens `/benchmarks` with a notice. `docs-context.test.tsx` checks that every row is bound in the guide its `slug`
+`/benchmarks`, the `/benchmarks/custom` routes or an analysis report, where a reveal opens `/benchmarks` with a notice. `docs-context.test.tsx` checks that every row is bound in the guide its `slug`
 names, as well as the hosts of the new rows (issue #1658, first slice). It and the check that every
 binding a guide holds names a registered key read the checked-in guides through one `seededGuides` helper.
 Choosing another guide through selection or browser history, or leaving the

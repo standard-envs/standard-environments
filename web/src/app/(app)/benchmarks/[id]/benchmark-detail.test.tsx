@@ -2047,7 +2047,7 @@ describe("BenchmarkDetail runs tab", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("anchors its tab strip for the docs, so a click on any tab follows to the benchmark Tabs guide section", async () => {
+  it("anchors its tab strip for the docs, so a click on any tab follows to the benchmark Tabs guide section", /** The strip is the benchmark-tabs anchor, and each tab names its view. */ async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
       corpusPage(0, 1),
@@ -2061,7 +2061,7 @@ describe("BenchmarkDetail runs tab", () => {
     expect(within(tablist).getByRole("tab", { name: "Analyze" })).toHaveAttribute("data-docs-view", "analyze");
   });
 
-  it("opens its Analyze tab when the docs reader reveals an Analyze section", async () => {
+  it("opens its Analyze tab when the docs reader reveals an Analyze section", /** A reveal from another tab selects the Analyze tab. */ async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
       corpusPage(0, 1),

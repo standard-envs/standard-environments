@@ -2212,7 +2212,7 @@ it("anchors its tab strip for the docs, so a click on any tab follows to the Tab
   expect(within(tablist).getByRole("tab", { name: "Analyze" })).toHaveAttribute("data-docs-view", "analyze");
 });
 
-it("opens its Analyze tab when the docs reader reveals an Analyze section", async () => {
+it("opens its Analyze tab when the docs reader reveals an Analyze section", /** A reveal from another tab selects the Analyze tab. */ async () => {
   serve([member(1)]);
   window.history.replaceState(null, "", `/benchmarks/custom/${BENCHMARK_ID}`);
 

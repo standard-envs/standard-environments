@@ -6,22 +6,24 @@ import { CUSTOM_BENCHMARK_VIEWS, type BenchmarkView } from "@/lib/benchmark-view
 import { DocsProvider, useDocs } from "./docs-context";
 import { DOCS_TARGETS, docsTargetFallbackPath, docsTargetHostsPath, type DocsTargetKey } from "./docs-targets";
 
-const navigation = vi.hoisted(/** Create the pathname the mocked router reports. */ () => ({ pathname: "/benchmarks/custom/b1" }));
+const navigation = vi.hoisted(/** Create the pathname the mocked router reports. */ () => ({ pathname: "/benchmarks/custom/b1", push: vi.fn() }));
 vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({
   useSearchParams: /** Return the mocked search params. */ () => new URLSearchParams(window.location.search),
   usePathname: /** Return the mocked pathname. */ () => navigation.pathname,
-  useRouter: /** Return the mocked router. */ () => ({ push: vi.fn(), replace: vi.fn() }),
+  useRouter: /** Return the mocked router. */ () => ({ push: navigation.push, replace: vi.fn() }),
 }));
 
 beforeEach(/** Reset the page and the scroll stub before each test. */ () => {
   window.history.replaceState(null, "", "/benchmarks/custom/b1");
   Element.prototype.scrollIntoView = vi.fn();
+  navigation.push.mockClear();
 });
 afterEach(cleanup);
 
 const ANALYZE_KEYS = DOCS_TARGETS.filter(/** Keep the Analyze board's section rows. */ (row) => row.slug === "analyze").map(/** Name the key. */ (row) => row.key);
 
-/** A benchmark page stand-in: the real tab links over views, with the anchor mounted only in one of them. */
+/** A benchmark page stand-in: the real tab links over views, with the anchor mounted only in one of them.
+ * Like the real pages, a tab switch changes the tab classes and swaps the view's content. */
 function Page({ anchor, mountedIn, tabs = true }: { anchor: DocsTargetKey; mountedIn: BenchmarkView; tabs?: boolean }) {
   const docs = useDocs();
   const [view, setView] = useState<BenchmarkView>("tasks");
@@ -31,10 +33,11 @@ function Page({ anchor, mountedIn, tabs = true }: { anchor: DocsTargetKey; mount
       {tabs ? (
         <div role="tablist">
           {(["tasks", "analyze", "qa"] as const).map(/** Draw one tab. */ (id) => (
-            <ViewTab key={id} view={id} selected={view === id} onSelect={setView} docsFollowTarget={id === "qa" ? "task-qa" : undefined}>{id}</ViewTab>
+            <ViewTab key={id} view={id} selected={view === id} onSelect={setView} className={view === id ? "tab-on" : "tab-off"} docsFollowTarget={id === "qa" ? "task-qa" : undefined}>{id}</ViewTab>
           ))}
         </div>
       ) : null}
+      {tabs ? <div key={view}>{view} content</div> : null}
       {tabs && view === mountedIn ? <section data-docs-target={anchor} tabIndex={-1}>Mounted section</section> : null}
     </>
   );
@@ -56,7 +59,7 @@ for (const pathname of ["/benchmarks/custom/b1", "/benchmarks/b1"]) {
   });
 }
 
-it("switches to the Task QA tab for a Task QA reveal", /** The Task QA tab toggle matched nothing while it was a link tab. */ async () => {
+it("switches to the Task QA tab for a Task QA reveal", /** Task QA's tab is selected like any other benchmark tab. */ async () => {
   render(<DocsProvider><Page anchor="task-qa" mountedIn="qa" /></DocsProvider>);
   await reveal();
   expect(screen.getByRole("tab", { name: "qa" })).toHaveAttribute("aria-selected", "true");
@@ -81,6 +84,23 @@ it("waits on the library list and opens the Analyze tab once a benchmark page mo
   expect(screen.getByText("Mounted section")).toHaveFocus();
 });
 
+it("opens its tab once, so a tab the user picks next stays when the section cannot mount", /** A reveal whose anchor never mounts must not pull the user back to its tab. */ async () => {
+  navigation.pathname = "/benchmarks/b1"; window.history.replaceState(null, "", "/benchmarks/b1");
+  render(<DocsProvider><Page anchor="analyze-cost" mountedIn="qa" /></DocsProvider>);
+  await reveal();
+  expect(screen.getByRole("tab", { name: "analyze" })).toHaveAttribute("aria-selected", "true");
+  await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "tasks" })); });
+  expect(screen.getByRole("tab", { name: "tasks" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tab", { name: "analyze" })).toHaveAttribute("aria-selected", "false");
+});
+
+it.each(["benchmark-tabs", ...ANALYZE_KEYS] as const)("opens the benchmark library from an analysis report for %s", /** A report has no tab strip or board, so the reveal falls back instead of waiting on it. */ async (key) => {
+  navigation.pathname = "/benchmarks/analyses/a1"; window.history.replaceState(null, "", "/benchmarks/analyses/a1");
+  render(<DocsProvider><Page anchor={key} mountedIn="tasks" tabs={false} /></DocsProvider>);
+  await reveal();
+  expect(navigation.push).toHaveBeenCalledWith("/benchmarks");
+});
+
 it("names a view each tab-hosted row can open, and the Analyze rows share one", /** A row's view must be one a benchmark page offers. */ () => {
   const views = new Set<string>(CUSTOM_BENCHMARK_VIEWS);
   for (const row of DOCS_TARGETS) if ("view" in row) expect(views.has(row.view), row.key).toBe(true);
@@ -93,5 +113,11 @@ it("hosts the public benchmark page's tab strip on a benchmark page only", /** T
   expect(docsTargetHostsPath("benchmark-tabs", "/benchmarks")).toBe(false);
   expect(docsTargetHostsPath("benchmark-tabs", "/benchmarks/custom")).toBe(false);
   expect(docsTargetHostsPath("benchmark-tabs", "/benchmarks/custom/b1")).toBe(false);
+  expect(docsTargetHostsPath("benchmark-tabs", "/benchmarks/analyses/a1")).toBe(false);
   expect(docsTargetFallbackPath("benchmark-tabs", "/benchmarks")).toBe(true);
+});
+
+it.each(ANALYZE_KEYS)("hosts %s on the benchmark pages and the library, not on an analysis report", /** A report mounts neither the tab strip nor the board. */ (key) => {
+  for (const path of ["/benchmarks", "/benchmarks/b1", "/benchmarks/custom/b1"]) expect(docsTargetHostsPath(key, path), path).toBe(true);
+  expect(docsTargetHostsPath(key, "/benchmarks/analyses/a1")).toBe(false);
 });
