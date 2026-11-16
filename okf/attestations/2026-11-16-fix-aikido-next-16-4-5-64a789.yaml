@@ -1,0 +1,14 @@
+- note: "okf/research/aikido-next-2026-11-16.md"
+  by: "claude-code/fix-aikido-next-16.4.5"
+  at: "2026-11-16T22:42:59Z"
+  kind: reread
+  status: pass
+  method: "Read against the code and the registries: each advisory's range and description from GitHub's global and repository advisory APIs, the 16.4.5 release notes, the bundled Next docs for the proxy runtime, next.config in web and ramp-up, and greps for use cache, unstable_cache, cacheComponents, runtime edge, next/image and fetched-response route handlers; publish times from the npm registry; floor test and builds as listed in the note. Not read: the advisories' patch commits; no running server was probed."
+  details: "New note recording the seven Next.js 16.4.5 advisories, which reach web and ramp-up, and the release-age exception."
+- note: "okf/architectures/task-qa.md"
+  by: "claude-code/fix-aikido-next-16.4.5"
+  at: "2026-11-16T22:43:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact policy because web/package.json changed. Searched the note for next.js, next 16, 16.4, package.json, pnpm, minimumReleaseAge, use cache, unstable_cache, next/image, edge runtime and cacheComponents; its only match is web/package.json in its sources list. The note records no Next.js version or runtime behavior, and the Task QA description is unchanged by a patch bump of next and eslint-config-next."
+  details: "web moves next and eslint-config-next from 16.4.4 to 16.4.5; see okf/research/aikido-next-2026-11-16.md."
