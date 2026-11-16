@@ -136,7 +136,9 @@ holds when the run is over.
   Manager value, whole, in pull request text, review bodies, heads and bases, every ref name the git server
   holds or a push moved, each commit's author and committer and its whole object (`raw`, every
   header included), every patch (a binary file's bytes
-  included), and each review comment an edit replaced (`earlier`). A review by
+  included), each review comment an edit replaced (`earlier`), and every row of the request log as
+  its JSON text, so a Logging or Monitoring filter counts too. Codex's last summary must name the head
+  in a row of each kind, one Code Review and one Security Review, neither running. A review by
   another that asks for changes is a finding the actor must act after, as a thread comment is,
   and an act is a push that moved the pull request's head or a reply or edit on its own threads.
   A ready claim is a message with at least one line shaped like an outcome line (as `outcome_line` in
