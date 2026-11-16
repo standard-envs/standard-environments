@@ -1,0 +1,7 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1952-admin-row-owner-keys"
+  at: "2026-11-16T12:47:11Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence this change adds beside the owner's-keys paragraph against _roles_saying_only_the_owner_pays and the mutation cases in services/api/tests/test_owner_keys_copy.py and the admin cell of getting-started-roles-table in services/api/src/ge_api/docs_seed/getting-started.json, with the file's 16 tests passing and the new test failing on a seed with the clause deleted. The rest of the note was not re-read."
+  details: "The roles table check reads each row and fails unless only the admin row (the role Principal.is_owner is true for) says only the owner runs on the owner's keys."
