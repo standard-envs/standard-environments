@@ -1,0 +1,35 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2008-gate-counts-skips"
+  at: "2026-11-16T17:57:38Z"
+  kind: reread
+  status: pass
+  method: "Read the bounded-runner paragraph of the note (chunks, exit statuses, the lane_plugin folder) against run, skip_lines, skip_recap and CONTINUE in scripts/lanes/bounded_suite.py, scripts/lanes/lane_plugin/skip_report.py and lane_share.py, and checked the new sentences' claims by running the gate runner on real files: 26 cli and package test files, five worker files with temporal off PATH, and ge-okf test_graph.py with node off PATH. The rest of the note was not re-read."
+  details: "The note now says each lane loads skip_report, which names every skipped test file with its reason and count, that the runner ends with a recap of them, that the exit status is unchanged, and that lane_plugin holds three files."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2008-gate-counts-skips"
+  at: "2026-11-16T18:09:53Z"
+  kind: reread
+  status: pass
+  method: "Read the bounded-runner paragraph of the note (chunks, exit statuses, the lane_plugin folder) against run, skip_recap and CONTINUE in scripts/lanes/bounded_suite.py, scripts/lanes/lane_plugin/skip_report.py and lane_share.py after the skip record moved from the chunk log to a file the runner names, and checked the new sentences by running the gate runner on real files: 26 cli and package test files, five worker files with temporal off PATH, and ge-okf test_graph.py with node off PATH. The rest of the note was not re-read."
+  details: "The note now says each lane's skip_report writes its skipped test files, reasons and counts to the file named in GE_TEST_SKIPS_FILE, that the runner ends with a recap of them and never reads a test's own output as a skip, that the exit status is unchanged, and that lane_plugin holds three files."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2008-gate-counts-skips"
+  at: "2026-11-16T19:24:23Z"
+  kind: reread
+  status: pass
+  method: "Read the bounded-runner paragraph of the note against run, skip_recap, the again guard and CONTINUE in scripts/lanes/bounded_suite.py and SkipRecord in scripts/lanes/lane_plugin/skip_report.py after the record moved to the reporting hooks and the sessionfinish write, and ran cli/tests/test_bounded_suite_skip_report.py: with --no-summary forwarded as an argument and through PYTEST_ADDOPTS, and with a lane that skips and then goes over its share, the recap names the skip; a chunk re-run a file at a time counts each skip once. The rest of the note was not re-read."
+  details: "The note now says the record is written when the session ends, so --no-summary and a lane that goes over its share after a skip both keep it, and lists the new test file as a source."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2008-gate-counts-skips"
+  at: "2026-11-16T21:02:46Z"
+  kind: reread
+  status: pass
+  method: "Read the bounded-runner paragraph of the note against skip_rows, skip_recap and the again guard in scripts/lanes/bounded_suite.py and SkipRecord in scripts/lanes/lane_plugin/skip_report.py after the record became one appended line per skip, and ran cli/tests/test_bounded_suite_skip_report.py: a lane that skips and is then killed by SIGKILL, a skip beside a failing test, --no-summary, and an over-budget exit each still name the skip. The rest of the note was not re-read."
+  details: "The note now says each skip is appended as it is reported, so --no-summary, a lane over its share and a lane the memory cap kills keep the skips they had reported."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2008-gate-counts-skips"
+  at: "2026-11-16T21:34:03Z"
+  kind: reread
+  status: pass
+  method: "Read the bounded-runner paragraph of the note against skip_rows, _names, the held map and the again guard in scripts/lanes/bounded_suite.py and SkipRecord in scripts/lanes/lane_plugin/skip_report.py, and ran cli/tests/test_bounded_suite_skip_report.py: a record whose last line is cut short keeps its complete rows, a bad line before the last raises, and a chunk re-run a file at a time whose re-run stops at a fatal exit keeps the skip of a file it never reached. The rest of the note was not re-read."
+  details: "The note now says a last line a kill cut short is ignored, any other line that is not JSON is an error, and a file the file-by-file re-run never reaches keeps the skips its chunk's first run reported."

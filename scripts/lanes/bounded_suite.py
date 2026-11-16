@@ -7,6 +7,7 @@ from __future__ import annotations
 import contextlib
 import ctypes
 import functools
+import json
 import os
 import platform
 import select
@@ -19,13 +20,14 @@ import sys
 import tempfile
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 if __package__ != "scripts.lanes":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scripts.lanes.lane_plugin.lane_share import OVER_BUDGET, SHARE
+from scripts.lanes.lane_plugin.lane_share import OVER_BUDGET, SHARE, SKIP_FILE
 from scripts.suite_lock import (
     CloneLease,
     acquire_slots,
@@ -575,6 +577,35 @@ def _meaning(code: int) -> str:
     return "pytest could not run it"
 
 
+def skip_rows(record: Path) -> list[tuple[str, str, int]]:
+    """The (file, reason, count) rows of the lines a lane's `skip_report` appended;
+    a lane killed mid-append leaves a last line cut short, which is dropped."""
+    lines = record.read_text().splitlines()
+    pairs = [json.loads(line) for line in lines[:-1]]
+    if lines:
+        with contextlib.suppress(json.JSONDecodeError):
+            pairs.append(json.loads(lines[-1]))
+    counts = Counter((file, reason) for file, reason in pairs)
+    return [(file, reason, count) for (file, reason), count in counts.items()]
+
+
+def _names(row_file: str, chunk_file: str, cwd: Path | None) -> bool:
+    """Whether a skip row's rootdir-relative file is the chunk's *chunk_file*."""
+    base = Path(cwd or ".")
+    return (base / row_file).resolve() == (base / chunk_file).resolve()
+
+
+def skip_recap(skipped: list[tuple[str, str, int]]) -> list[str]:
+    """The record that ends a run: how many tests skipped, then a line for each file
+    and reason."""
+    lines = [
+        f"bounded-suite: skipped {count} in {file}: {reason}"
+        for file, reason, count in sorted(skipped)
+    ]
+    total = sum(count for _, _, count in skipped)
+    return [f"bounded-suite: {total} skipped (not run), by file:", *lines]
+
+
 # Workers, slot_fds and holders stay three arguments. Both callers pass one
 # HeldSlots, and a missing map only skips the pid rewrite.
 def run(
@@ -607,6 +638,8 @@ def run(
     codes: set[int] = set()
     fatal = started = 0
     completed: list[int] = []
+    skipped: list[tuple[str, str, int]] = []
+    held: dict[str, list[tuple[str, str, int]]] = {}
     over: set[int] = set()
     stop = threading.Event()
     if share := environment.get(SHARE):
@@ -642,13 +675,15 @@ def run(
                         process = subprocess.Popen(
                             [
                                 *(python, "-m", "pytest", "-c", "pyproject.toml"),
-                                *(*chunk, "-q", "-p", "rss_budget", *pytest_args),
+                                *(*chunk, "-q", "-p", "rss_budget"),
+                                *("-p", "skip_report", *pytest_args),
                             ],
                             cwd=cwd,
                             stdout=log.open("wb"),
                             stderr=subprocess.STDOUT,
                             env=environment
-                            | {"PYTEST_XDIST_WORKER": f"gw{lane}", "PYTHONPATH": path},
+                            | {"PYTEST_XDIST_WORKER": f"gw{lane}", "PYTHONPATH": path}
+                            | {SKIP_FILE: str(log.with_suffix(".skips"))},
                             start_new_session=True,
                             pass_fds=slot_fds,
                         )
@@ -670,11 +705,23 @@ def run(
                 free.append(lane)
                 codes.add(code)
                 print(f"bounded-suite: chunk exited {code}: {' '.join(chunk)}")
-                sys.stdout.write(log.read_text(errors="replace"))
+                text = log.read_text(errors="replace")
+                sys.stdout.write(text)
                 sys.stdout.flush()
+                again = code == OVER_BUDGET and len(chunk) > 1
+                record = log.with_suffix(".skips")
+                rows = skip_rows(record) if record.exists() else []
+                if again:
+                    # Each file's skips wait here until its own run replaces them.
+                    held |= {
+                        f: [r for r in rows if _names(r[0], f, cwd)] for f in chunk
+                    }
+                else:
+                    skipped += rows
+                    held = {f: r for f, r in held.items() if f not in chunk}
                 if on_chunk_exit is not None:
                     on_chunk_exit(chunk, code)
-                if code == OVER_BUDGET and len(chunk) > 1:
+                if again:
                     # A file at a time may fit the share the whole chunk outgrew.
                     print("bounded-suite: running its files one at a time", flush=True)
                     pending[:0] = [[file] for file in chunk]
@@ -692,6 +739,9 @@ def run(
             stop.set()
             end(list(running))
             stops.restore()
+    skipped += [row for rows in held.values() for row in rows]
+    if skipped:
+        print(*skip_recap(skipped), sep="\n", flush=True)
     if fatal:
         return fatal
     # As one pytest session would: 5 only when no chunk collected a test.
