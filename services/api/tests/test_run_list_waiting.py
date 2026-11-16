@@ -265,6 +265,56 @@ async def test_a_run_whose_status_moves_while_its_ask_waits_is_listed_as_live(
     )
 
 
+@pytest.mark.parametrize("reader", ["runs", "by-tasks"])
+async def test_a_run_that_leaves_the_page_after_the_check_looked_is_left_off(
+    session, users, monkeypatch, reader
+) -> None:
+    """An ask committed after `_moving` read the asks (between the statements) still
+    cannot show a run the page's live rule no longer lists; the live swap applies it."""
+    session.info["score_projector"] = False  # the harness's drain would add its asks
+    principal = VIEWERS["operator"]
+    if reader == "runs":
+        ctx = await _built_corpus(session, "published")
+        left, status, task_id = (
+            ctx.jobs["dataset run running"],
+            RunStatus.SUCCEEDED,
+            ctx.task.task_id,
+        )
+    else:
+        benchmark, tasks = await _benchmark(session, 1)
+        group, task = await _group(session, benchmark, tasks), tasks[0]
+        left, _trial = await _graded_trial(session, group, task)
+        await _stored(session)
+        await _asked(session)  # as the pass deletes the asks it answers
+        await stored.record_built_shape(session)
+        status, task_id = RunStatus.FAILED, task.task_id
+
+    async def listed() -> set[UUID]:
+        """The job ids *reader*'s stored read lists for the operator."""
+        if reader == "runs":
+            filters = RunFilters(statuses=[RunStatus.RUNNING])
+            page, _total = await read_runs(
+                session, principal, filters, limit=500, offset=0
+            )
+            return {read.job_id for read in page}
+        pages = await graded_runs_by_tasks(
+            session, principal, task_ids=[task_id], limit=50
+        )
+        return {read.job_id for reads, _more in pages.values() for read in reads}
+
+    assert left.job_id in await listed(), "the premise: the page lists it"
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == left.job_id)
+        .values(status=status)
+    )
+    assert left.job_id in await _waiting(session)
+    # As if the ask committed after `_moving` read the asks, before the page read.
+    monkeypatch.setattr(run_list_reads, "_moving", lambda *_a, **_k: sa.false())
+
+    assert left.job_id not in await listed()
+
+
 @pytest.mark.parametrize(
     ("change", "both"),
     [("returned", False), ("returned", True), ("undone", True)],
@@ -387,7 +437,9 @@ async def test_a_run_whose_ask_waits_is_read_live_on_each_stored_route(
     )
     assert job_id in await _waiting(session)
     [live] = _dump(
-        (await live_run_reads(session, VIEWERS["operator"], [job_id])).values()
+        (
+            await live_run_reads(session, VIEWERS["operator"], [job_id], sa.true())
+        ).values()
     )
     assert live["estimated_usd"] != first["estimated_usd"], "the premise: row is old"
 
@@ -427,11 +479,11 @@ async def test_by_tasks_pages_by_the_rows_it_fetched_when_a_run_vanishes(
     assert newest in await _waiting(session)
     live_reads = run_list_reads.live_run_reads
 
-    async def vanished(db, who, job_ids):
+    async def vanished(db, who, job_ids, listed):
         """The live read, less the run that was deleted since the page was selected."""
         return {
             job_id: read
-            for job_id, read in (await live_reads(db, who, job_ids)).items()
+            for job_id, read in (await live_reads(db, who, job_ids, listed)).items()
             if job_id != newest
         }
 

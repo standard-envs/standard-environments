@@ -643,43 +643,48 @@ def _order_by(
     return [directed.nullslast(), job_id.desc()]
 
 
+@dataclass(frozen=True, slots=True)
+class RunFilters:
+    """What narrows a list of runs, for `list_runs` and the stored reads alike."""
+
+    statuses: Sequence[RunStatus] | None = None
+    task_id: UUID | None = None
+    all_versions: bool = False
+    dataset_id: UUID | None = None
+    custom_benchmark_id: UUID | None = None
+    grouped: bool | None = None
+    graded_only: bool = False
+    agent: str | None = None
+    submitted_by: str | None = None
+    q: str | None = None
+    since: datetime | None = None
+    include_purged: bool = False
+
+
 def run_conditions(
-    principal: Principal | None,
-    *,
-    statuses: Sequence[RunStatus] | None = None,
-    task_id: UUID | None = None,
-    all_versions: bool = False,
-    dataset_id: UUID | None = None,
-    custom_benchmark_id: UUID | None = None,
-    grouped: bool | None = None,
-    graded_only: bool = False,
-    agent: str | None = None,
-    submitted_by: str | None = None,
-    q: str | None = None,
-    since: datetime | None = None,
-    include_purged: bool = False,
+    principal: Principal | None, filters: RunFilters
 ) -> sa.ColumnElement[bool]:
-    """Which runs `list_runs` lists *principal* under these filters, over
-    `JobSubmission` with its `Task` outer-joined."""
+    """Which runs `list_runs` lists *principal* under *filters*, over `JobSubmission`
+    with its `Task` outer-joined."""
     conditions: list[sa.ColumnElement[bool]] = [
         JobSubmission.kind == HARBOR_RUN_KIND,
         job_visible_to(principal),
         # Another judge's grading is no run: it shows in Analyze and on the trial page.
         ~JobSubmission.adds_grade,
     ]
-    if graded_only:
+    if filters.graded_only:
         conditions.extend((completed_graded_run(), ~replaced_by_retry()))
-    if not include_purged:
+    if not filters.include_purged:
         # 455: a purged run's files are gone; it is listed only when asked for.
         conditions.append(JobSubmission.purged_at.is_(None))
-    if statuses:
-        conditions.append(JobSubmission.status.in_(list(statuses)))
-    if task_id is not None and all_versions:
+    if filters.statuses:
+        conditions.append(JobSubmission.status.in_(list(filters.statuses)))
+    if filters.task_id is not None and filters.all_versions:
         # Every version of the task: the runs a row tracks across imports.
         # Only a task the caller can see names its family; a hidden id reads nothing.
         named = (
             sa.select(Task.org, Task.name)
-            .where(Task.task_id == task_id, visible_to(principal))
+            .where(Task.task_id == filters.task_id, visible_to(principal))
             .subquery()
         )
         conditions.append(
@@ -688,17 +693,17 @@ def run_conditions(
                 JobSubmission.task_id.in_(returned_fork_ids(named.c.org, named.c.name)),
             )
         )
-    elif task_id is not None:
-        conditions.append(JobSubmission.task_id == task_id)
-    if submitted_by:
+    elif filters.task_id is not None:
+        conditions.append(JobSubmission.task_id == filters.task_id)
+    if filters.submitted_by:
         # A filter, not a widening: it narrows what the predicate already
         # allows. Passing your own id is the "only mine" checkbox; passing
         # someone else's shows their runs that were already public to you, and
         # cannot show one that was not.
-        conditions.append(JobSubmission.submitted_by == submitted_by)
-    if q:
-        conditions.append(text_search(q))
-    if dataset_id is not None:
+        conditions.append(JobSubmission.submitted_by == filters.submitted_by)
+    if filters.q:
+        conditions.append(text_search(filters.q))
+    if filters.dataset_id is not None:
         # `dataset_run_filter` is a predicate over `tasks`, so it is wrapped in the
         # EXISTS that ties this job to its task rather than re-implemented against
         # `job_submissions`; it takes runs of every version up to the pinned one.
@@ -707,72 +712,47 @@ def run_conditions(
             .where(
                 sa.and_(
                     Task.task_id == JobSubmission.task_id,
-                    dataset_run_filter(dataset_id),
+                    dataset_run_filter(filters.dataset_id),
                 )
             )
             .correlate(JobSubmission)
         )
-    if custom_benchmark_id is not None:
+    if filters.custom_benchmark_id is not None:
         # A narrowing like `submitted_by`: the router has proved ownership and
         # `job_visible_to` above still decides which member runs are readable.
         conditions.append(
             JobSubmission.task_id.in_(
                 sa.select(CustomBenchmarkTask.task_id).where(
-                    CustomBenchmarkTask.benchmark_id == custom_benchmark_id
+                    CustomBenchmarkTask.benchmark_id == filters.custom_benchmark_id
                 )
             )
         )
-    if grouped is not None:
+    if filters.grouped is not None:
         grouped_child = (
             sa.exists()
             .where(RunGroupAttemptExecution.job_id == JobSubmission.job_id)
             .correlate(JobSubmission)
         )
-        conditions.append(grouped_child if grouped else ~grouped_child)
-    if agent:
-        conditions.append(agent_filter(agent))
-    if since is not None:
-        conditions.append(JobSubmission.submitted_at >= since)
+        conditions.append(grouped_child if filters.grouped else ~grouped_child)
+    if filters.agent:
+        conditions.append(agent_filter(filters.agent))
+    if filters.since is not None:
+        conditions.append(JobSubmission.submitted_at >= filters.since)
     return sa.and_(*conditions)
 
 
 async def list_runs(
     session: AsyncSession,
     principal: Principal | None,
+    filters: RunFilters | None = None,
     *,
-    statuses: Sequence[RunStatus] | None = None,
-    task_id: UUID | None = None,
-    all_versions: bool = False,
-    dataset_id: UUID | None = None,
-    custom_benchmark_id: UUID | None = None,
-    grouped: bool | None = None,
-    graded_only: bool = False,
-    agent: str | None = None,
-    submitted_by: str | None = None,
-    q: str | None = None,
-    since: datetime | None = None,
-    include_purged: bool = False,
     sort: RunSort = RunSort.SUBMITTED_AT,
     order: SortOrder = SortOrder.DESC,
     limit: int,
     offset: int,
 ) -> tuple[list[RunRow], int]:
     """Select an authorized page before loading its scores and benchmark membership."""
-    where = run_conditions(
-        principal,
-        statuses=statuses,
-        task_id=task_id,
-        all_versions=all_versions,
-        dataset_id=dataset_id,
-        custom_benchmark_id=custom_benchmark_id,
-        grouped=grouped,
-        graded_only=graded_only,
-        agent=agent,
-        submitted_by=submitted_by,
-        q=q,
-        since=since,
-        include_purged=include_purged,
-    )
+    where = run_conditions(principal, filters or RunFilters())
 
     def filtered(statement: sa.Select[Any]) -> sa.Select[Any]:
         """Apply the same visibility and search predicate to counts and pages."""
@@ -942,13 +922,17 @@ async def visitor_run_rows(
 
 
 async def live_run_reads(
-    session: AsyncSession, principal: Principal | None, job_ids: Sequence[UUID]
+    session: AsyncSession,
+    principal: Principal | None,
+    job_ids: Sequence[UUID],
+    listed: sa.ColumnElement[bool],
 ) -> dict[UUID, RunRead]:
-    """The runs among *job_ids* as `list_runs` reads them for *principal*, for a stored
-    row the reader cannot use; the caller has shown each run is visible to them."""
+    """The runs among *job_ids* the *listed* rule still lists, as `list_runs` reads
+    them for *principal*, for stored rows the reader cannot use."""
     page = (
         sa.select(JobSubmission.job_id, JobSubmission.task_id)
-        .where(JobSubmission.job_id == sa.any_(uuid_array(job_ids)))
+        .outerjoin(Task, Task.task_id == JobSubmission.task_id)
+        .where(JobSubmission.job_id == sa.any_(uuid_array(job_ids)), listed)
         .cte("live_runs")
     )
     statement, _best_reward = _seed_statement(page, principal)

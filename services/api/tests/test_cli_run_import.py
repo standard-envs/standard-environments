@@ -45,7 +45,7 @@ from ge_api.services.cli_run_import import (
     plan_cli_run_import,
 )
 from ge_api.services.results import _TrialCandidate, _TrialEvidence
-from ge_api.services.runs import HARBOR_RUN_KIND, list_runs
+from ge_api.services.runs import HARBOR_RUN_KIND, RunFilters, list_runs
 from ge_api.services.trial_analysis import TRIAL_ANALYZE_KIND
 from ge_api.testing import as_user
 from ge_core.adapters.local_storage import LocalFileStorage
@@ -853,13 +853,13 @@ async def test_apply_projects_three_normal_runs_and_three_attached_analyses(
     assert report.catalog_dataset_id == "example/benchmark"
 
     visible, total = await list_runs(
-        session, ADMIN, dataset_id=dataset_id, limit=50, offset=0
+        session, ADMIN, RunFilters(dataset_id=dataset_id), limit=50, offset=0
     )
     assert total == 3
     assert {row.job.task_id for row in visible} == {task.task_id for task in tasks}
     assert all(len(row.trial_ids) == 1 for row in visible)
     shared_visible, shared_total = await list_runs(
-        session, ADMIN, dataset_id=shared_dataset_id, limit=50, offset=0
+        session, ADMIN, RunFilters(dataset_id=shared_dataset_id), limit=50, offset=0
     )
     assert shared_total == 3
     assert {row.job.job_id for row in shared_visible} == {
@@ -867,7 +867,7 @@ async def test_apply_projects_three_normal_runs_and_three_attached_analyses(
     }
     for task in tasks:
         task_rows, task_total = await list_runs(
-            session, ADMIN, task_id=task.task_id, limit=50, offset=0
+            session, ADMIN, RunFilters(task_id=task.task_id), limit=50, offset=0
         )
         assert task_total == 1
         assert task_rows[0].job.task_id == task.task_id
@@ -1608,7 +1608,11 @@ async def test_cli_grade_admission_preserves_grade_and_provenance_guards(
         record.canonical_task_digest = tasks[1].digest
     await session.flush()
     rows, total = await list_runs(
-        session, ADMIN, dataset_id=dataset_id, graded_only=True, limit=50, offset=0
+        session,
+        ADMIN,
+        RunFilters(dataset_id=dataset_id, graded_only=True),
+        limit=50,
+        offset=0,
     )
     # Attestation and import provenance no longer gate a complete grade
     # (principal, 2026-10-19); an incomplete grade or failed run still does.

@@ -51,3 +51,10 @@
   status: pass
   method: "Re-read the REST reads paragraph on the asked-run comparison and the stored-page order sentence against services/run_list_reads.py (_moving with families=, _requested_families, _family_key, _stored_count, _graded_live_reason, _graded_page), run_visibility.run_family and withheld_runs; test_run_list_waiting.py passes, and on the unfixed code the returned and returned-beside-the-fork cases fail while the undo case passes (withheld_runs). The rest of the note was not re-read."
   details: "By-tasks now compares each asked run with the requested family it is listed under (run_family live, family: keys stored), so a fork's return reaches its parent's history at once; an undone return is left out by withheld_runs. The stored-page order sentence is unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/reland-5-runs-rest-stored"
+  at: "2026-11-16T16:31:26Z"
+  kind: reread
+  status: pass
+  method: "Re-read the REST reads paragraph naming where RunFilters lives and the per-run live-read paragraph against services/runs.py (RunFilters, run_conditions, list_runs, live_run_reads with listed) and services/run_list_reads.py (_read, read_runs, graded_runs_by_tasks); test_a_run_that_leaves_the_page_after_the_check_looked_is_left_off fails for both readers with the live rule removed from live_run_reads and passes with it. The rest of the note was not re-read."
+  details: "RunFilters moved to services/runs.py and list_runs/run_conditions take it whole; the per-run live read applies the page's live rule again, so a run that left the page between the membership check and the page read is left out."

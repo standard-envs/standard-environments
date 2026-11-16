@@ -5,8 +5,6 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
-from datetime import datetime
 from typing import Any, NamedTuple
 from uuid import UUID
 
@@ -41,6 +39,7 @@ from ge_api.services.run_visibility import (
     withheld_runs,
 )
 from ge_api.services.runs import (
+    RunFilters,
     RunSort,
     SortOrder,
     _order_by,
@@ -54,31 +53,12 @@ from ge_api.services.runs import (
 )
 from ge_api.services.visibility import visible_to
 from ge_core.ports.identity import Principal
-from ge_core.ports.runner import RunStatus
 
 logger = logging.getLogger(__name__)
 
 #: What a page carries from a stored row: the row, the shape it was written for, the
 #: submitter, and what the sorts read.
 _CARRIED = ("job_id", "row", "shape", "submitted_by", "submitted_at", "status_rank")
-
-
-@dataclass(frozen=True, slots=True)
-class RunFilters:
-    """What narrows a list of runs, as `list_runs` takes it."""
-
-    statuses: Sequence[RunStatus] | None = None
-    task_id: UUID | None = None
-    all_versions: bool = False
-    dataset_id: UUID | None = None
-    custom_benchmark_id: UUID | None = None
-    grouped: bool | None = None
-    graded_only: bool = False
-    agent: str | None = None
-    submitted_by: str | None = None
-    q: str | None = None
-    since: datetime | None = None
-    include_purged: bool = False
 
 
 class Viewer(NamedTuple):
@@ -246,7 +226,7 @@ async def _stored_count(
     """How many stored runs match the viewer's filters, read with whether the rows can
     serve the page; None, after logging why, when the live queries must answer it."""
     stored = _conditions(viewer, filters)
-    live = run_conditions(viewer.principal, **asdict(filters))
+    live = run_conditions(viewer.principal, filters)
     counted = sa.select(sa.func.count()).select_from(RunListRow).where(*stored)
     total, shape, moving = (
         await session.execute(
@@ -352,10 +332,13 @@ def _page(
 
 
 async def _read(
-    session: AsyncSession, viewer: Viewer, fetched: Sequence[Any]
+    session: AsyncSession,
+    viewer: Viewer,
+    fetched: Sequence[Any],
+    listed: sa.ColumnElement[bool],
 ) -> list[RunRead]:
     """Each fetched run's `RunRead`: its row with the viewer's parts laid over, and the
-    one field no row holds, computed here; a row that cannot serve is read live."""
+    one field no row holds; a row that cannot serve is read live under *listed*."""
     principal = viewer.principal
     # `own` only spares a statement for runs `retry_access` refuses (it needs the
     # submitter); the retry-access test holds the two together.
@@ -382,10 +365,9 @@ async def _read(
     for job_id, reason in unread.items():
         logger.warning("run_list_live_read job=%s reason=%s", job_id, reason)
     if unread:
-        # Review: "unread runs skip a visibility check" was shown invalid: each came
-        # from a page whose `_conditions` keep only runs the viewer reads, `_moving`
-        # found no asked run the live rule lists otherwise; the read only swaps values.
-        reads.update(await live_run_reads(session, principal, list(unread)))
+        # The page's live rule again: a run that left it after `_moving` looked (an
+        # ask committed between the statements) drops out instead of showing changed.
+        reads.update(await live_run_reads(session, principal, list(unread), listed))
     return [reads[run.job_id] for run in fetched if run.job_id in reads]
 
 
@@ -407,7 +389,7 @@ async def read_runs(
         rows, total = await list_runs(
             session,
             principal,
-            **asdict(filters),
+            filters,
             sort=sort,
             order=order,
             limit=limit,
@@ -419,7 +401,8 @@ async def read_runs(
     page = (
         await session.execute(_page(viewer, filters, sort, order, limit, offset))
     ).all()
-    return await _read(session, viewer, page), total
+    listed = run_conditions(viewer.principal, filters)
+    return await _read(session, viewer, page, listed), total
 
 
 async def _graded_live_reason(
@@ -517,7 +500,10 @@ async def graded_runs_by_tasks(
     fetched = (
         await session.execute(_graded_page(viewer, requested, limit, offset))
     ).all()
-    reads = {read.job_id: read for read in await _read(session, viewer, fetched)}
+    listed = graded_run_conditions(viewer.principal)
+    reads = {
+        read.job_id: read for read in await _read(session, viewer, fetched, listed)
+    }
     held: dict[UUID, list[RunRead]] = {task_id: [] for task_id in requested}
     seen = dict.fromkeys(requested, 0)
     for run in fetched:

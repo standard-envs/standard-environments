@@ -3407,8 +3407,9 @@ parent, not from the asked runs.
 ### REST reads (2026-11-15)
 
 `GET /runs`, `GET /runs/active` and `POST /runs/by-tasks` answer from these tables through
-`services/run_list_reads.py` (`read_runs`, `graded_runs_by_tasks`), and `RunFilters` lives
-there; the router's `run_filters` builds it. A reader's keys come from `viewer_run_keys`
+`services/run_list_reads.py` (`read_runs`, `graded_runs_by_tasks`). `RunFilters` lives in
+`services/runs.py`, where `list_runs` and `run_conditions` take it whole; the router's
+`run_filters` builds it. A reader's keys come from `viewer_run_keys`
 (none for a visitor, two statements for a signed-in account, none for an operator) and its
 live shares from `viewer_run_extras` (one statement for a signed-in account); the page is the
 runs that hold a key or are a live share, filtered and sorted on the stored columns and
@@ -3444,9 +3445,13 @@ read with no asked run, or none that moves, sends no extra statement. Within a s
 row of another shape, a row with no reward map or that no longer validates as a `RunRead`, and
 a run whose ask waits are read by `live_run_reads` (the live queries over just those runs) and
 logged `run_list_live_read job=<id> reason=shape`, `schema` or `asked`; `_stale` is that check.
-By-tasks keeps each task's first `limit` fetched rows and says more follow from the rows it
-fetched, so a run deleted between its page and its live read leaves a hole and moves no other
-run onto the page (`test_by_tasks_pages_by_the_rows_it_fetched_when_a_run_vanishes`).
+That read applies the page's live rule again (`run_conditions` under the page's filters, or
+`graded_run_conditions`), so a run that left the page after `_moving` looked, because its ask
+committed between the two statements, is left out rather than shown with its new values
+(`test_a_run_that_leaves_the_page_after_the_check_looked_is_left_off`). By-tasks keeps each
+task's first `limit` fetched rows and says more follow from the rows it fetched, so a run
+deleted or left out between its page and its live read leaves a hole and moves no other run
+onto the page (`test_by_tasks_pages_by_the_rows_it_fetched_when_a_run_vanishes`).
 
 What the stored row hides these routes hide on those lanes, so the two cases under "Where this
 differs from the plan" are what they show. A run `withheld_runs` names (next section) is left

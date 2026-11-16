@@ -7,7 +7,6 @@ import itertools
 import logging
 from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
-from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -23,7 +22,7 @@ from test_run_audience_keys import STATES, VIEWERS, _grant_state
 from test_run_list_rows import _asked, _parity_corpus, _runs, _stored
 from test_runs_surface import visitors  # noqa: F401 -- a fixture
 
-from ge_api.db.tables import JobSubmission, RunListRow, RunListState
+from ge_api.db.tables import JobSubmission, RunListRow, RunListState, Trial
 from ge_api.db.tables.jobs import ADDITIONAL_GRADING
 from ge_api.schemas import RunRead
 from ge_api.services import run_list_reads
@@ -110,7 +109,7 @@ def _dump(reads: Iterable[RunRead]) -> list[dict[str, Any]]:
 
 async def _live(session, principal, filters: RunFilters, **page):
     """The page and total the live queries read, as the wire sends them."""
-    rows, total = await list_runs(session, principal, **asdict(filters), **page)
+    rows, total = await list_runs(session, principal, filters, **page)
     return _dump(run_read(row, principal) for row in rows), total
 
 
@@ -305,6 +304,33 @@ async def test_a_row_that_cannot_serve_is_read_live_and_named(
     assert [r.message for r in caplog.records] == [
         f"run_list_live_read job={stale} reason={reason}"
     ]
+
+
+async def test_a_row_read_live_keeps_an_owner_only_trial_from_other_readers(
+    session, users
+) -> None:
+    """A row that cannot serve is read live as `list_runs` reads it for each reader, so
+    an owner-only trial's reward stays off the pages of readers who may not see it."""
+    ctx = await _built_corpus(session, "published")
+    job_id = ctx.jobs["owner-only trial"].job_id
+    trial_id = await session.scalar(
+        sa.select(Trial.trial_id).where(Trial.job_id == job_id)
+    )
+    await session.execute(
+        sa.update(RunListRow)
+        .where(RunListRow.job_id == job_id)
+        .values(row=RunListRow.row.op("-")("kind"))
+    )
+    hidden_from = []
+    for name, principal in VIEWERS.items():
+        filters = RunFilters(include_purged=principal is not None)
+        live, live_total = await _live(session, principal, filters, limit=500, offset=0)
+        page, total = await read_runs(session, principal, filters, limit=500, offset=0)
+        assert (_dump(page), total) == (live, live_total), name
+        read = next((r for r in _dump(page) if r["job_id"] == str(job_id)), None)
+        if read is not None and str(trial_id) not in read["trial_rewards"]:
+            hidden_from.append(name)
+    assert hidden_from, "the premise: a reader lists the run but not the trial"
 
 
 async def test_retry_access_is_computed_per_request_and_never_stored(
