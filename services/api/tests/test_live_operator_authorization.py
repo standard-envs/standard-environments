@@ -6,6 +6,7 @@ import asyncio
 import json
 import time
 from collections.abc import AsyncGenerator
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from types import SimpleNamespace
@@ -155,6 +156,45 @@ async def _stream(
     return factory, wakes, response.body_iterator
 
 
+@dataclass
+class _Rechecks:
+    """The stream's later re-checks, held until `release` is set; `entered` marks one
+    started and `narrowed` the subscription cut to an answer."""
+
+    entered: asyncio.Event = field(default_factory=asyncio.Event)
+    release: asyncio.Event = field(default_factory=asyncio.Event)
+    narrowed: asyncio.Event = field(default_factory=asyncio.Event)
+
+    async def answer(self, pending: asyncio.Task[str]) -> None:
+        """Release the re-check once it starts; no frame goes out before it narrows."""
+        await asyncio.wait_for(self.entered.wait(), timeout=5)
+        assert not pending.done()
+        self.release.set()
+        await asyncio.wait_for(self.narrowed.wait(), timeout=5)
+        assert not pending.done()
+
+
+def _rechecks(monkeypatch, wakes: LiveWakes) -> _Rechecks:
+    """Hold the open stream's re-checks from here on and mark each narrowing."""
+    held = _Rechecks()
+    refresh, restrict = live_router.refresh_privileged_subjects, wakes.restrict
+
+    async def gated(*args, **kwargs):
+        """Wait for the test's release, then run the real re-check."""
+        held.entered.set()
+        await held.release.wait()
+        return await refresh(*args, **kwargs)
+
+    def marked(stream, subjects):
+        """Narrow the subscription, then mark that it happened."""
+        restrict(stream, subjects)
+        held.narrowed.set()
+
+    monkeypatch.setattr(live_router, "refresh_privileged_subjects", gated)
+    monkeypatch.setattr(wakes, "restrict", marked)
+    return held
+
+
 @pytest.mark.parametrize("role", [Role.ADMIN, Role.DEV])
 @pytest.mark.parametrize("change", ["demoted", "inactive", "deleted", "tombstoned"])
 async def test_operator_subjects_stop_after_committed_revocation(
@@ -165,13 +205,13 @@ async def test_operator_subjects_stop_after_committed_revocation(
     assert await anext(frames) == (
         'event: ready\ndata: ["docs", "docs_drafts", "other_operator"]\n\n'
     )
+    held = _rechecks(monkeypatch, wakes)
     await _revoke(factory, change)
     pending = asyncio.create_task(anext(frames))
     try:
         wakes.notify("docs_drafts")
         wakes.notify("other_operator")
-        with pytest.raises(TimeoutError):
-            await asyncio.wait_for(asyncio.shield(pending), timeout=0.1)
+        await held.answer(pending)
         assert "docs_drafts" not in wakes._by_subject
         assert "other_operator" not in wakes._by_subject
         wakes.notify("docs")
@@ -278,13 +318,14 @@ async def test_reconnect_resync_revalidates_operator_subscriptions(
     """A missed notice cannot bypass policy when the listener asks streams to resync."""
     factory, wakes, frames = await _stream(isolated_engine, monkeypatch, Role.DEV)
     await anext(frames)
+    held = _rechecks(monkeypatch, wakes)
     await _revoke(factory, change)
     try:
         wakes.resync()
         if change == "tombstoned":
             pending = asyncio.create_task(anext(frames))
-            with pytest.raises(TimeoutError):
-                await asyncio.wait_for(asyncio.shield(pending), timeout=0.1)
+            await asyncio.wait_for(held.narrowed.wait(), timeout=5)
+            assert not pending.done()
             assert wakes._by_subject == {}
             wakes.wake_all()
             assert (
@@ -292,6 +333,7 @@ async def test_reconnect_resync_revalidates_operator_subscriptions(
                 == "event: heartbeat\ndata: {}\n\n"
             )
         else:
+            held.release.set()
             assert await anext(frames) == "event: resync\ndata: {}\n\n"
             assert "docs_drafts" not in wakes._by_subject
             assert "other_operator" not in wakes._by_subject
@@ -654,14 +696,14 @@ async def test_owner_demotion_restricts_activity_but_keeps_operator_subjects(
     assert await anext(frames) == (
         'event: ready\ndata: ["activity", "docs_drafts", "other_owner"]\n\n'
     )
+    held = _rechecks(monkeypatch, wakes)
     async with factory() as writer, writer.begin():
         await set_role(writer, "operator", Role.DEV)
     pending = asyncio.create_task(anext(frames))
     try:
         wakes.notify("activity")
         wakes.notify("other_owner")
-        with pytest.raises(TimeoutError):
-            await asyncio.wait_for(asyncio.shield(pending), timeout=0.1)
+        await held.answer(pending)
         assert "activity" not in wakes._by_subject
         assert "other_owner" not in wakes._by_subject
         wakes.notify("docs_drafts")
@@ -681,12 +723,12 @@ async def test_owner_only_stream_reauthenticates_revoked_credentials(
         isolated_engine, monkeypatch, Role.ADMIN, subjects=["activity"]
     )
     assert await anext(frames) == 'event: ready\ndata: ["activity"]\n\n'
+    held = _rechecks(monkeypatch, wakes)
     await _revoke(factory, "inactive")
     pending = asyncio.create_task(anext(frames))
     try:
         wakes.notify("activity")
-        with pytest.raises(TimeoutError):
-            await asyncio.wait_for(asyncio.shield(pending), timeout=0.1)
+        await held.answer(pending)
         assert "activity" not in wakes._by_subject
     finally:
         if not pending.done():
