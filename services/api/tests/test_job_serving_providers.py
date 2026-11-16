@@ -396,6 +396,25 @@ async def test_a_trial_count_total_past_bigint_is_dropped(session, users) -> Non
     ]
 
 
+async def test_a_trial_count_total_at_the_bigint_max_is_kept(session, users) -> None:
+    """Counts summing to exactly the column's largest value are stored."""
+    job = await _job(session)
+    session.add_all(
+        [
+            _direct_trial(job.job_id, {"Wafer": MAX_METRIC_COUNT - 1}),
+            _direct_trial(job.job_id, {"Wafer": 1}),
+        ]
+    )
+    await session.flush()
+
+    await record_trial_serving_providers(session, job.job_id)
+    stored = await _rows(session, job.job_id)
+
+    assert [(row.provider, _tokens(row)) for row in stored] == [
+        ("Wafer", (MAX_METRIC_COUNT, None, None, None))
+    ]
+
+
 async def test_a_calls_only_row_keeps_gateway_measured_tokens(session, users) -> None:
     """A trial count for a key the gateway measured changes nothing on that row."""
     job = await _job(session)

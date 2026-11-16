@@ -16,11 +16,15 @@ _DECLARATION = "harbor/custom_agents.py"
 
 
 def _module_file(module: str) -> str | None:
-    """The package-relative file of a `ge_core` module, or None for any other."""
-    if not module.startswith("ge_core."):
+    """The package-relative file of a `ge_core` module (the root package is its
+    `__init__.py`), or None for any other."""
+    root, *parts = module.split(".")
+    if root != "ge_core":
         return None
-    relative = module.removeprefix("ge_core.").replace(".", "/")
-    for candidate in (f"{relative}.py", f"{relative}/__init__.py"):
+    stem = "/".join(parts)
+    for candidate in (
+        (f"{stem}.py", f"{stem}/__init__.py") if stem else ("__init__.py",)
+    ):
         if files("ge_core").joinpath(candidate).is_file():
             return candidate
     return None

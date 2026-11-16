@@ -93,7 +93,7 @@ hashed file imports a `ge_core` module the closure leaves out, relative imports
 included. Parent package `__init__.py` files stay unhashed: Python runs them
 on every port import, but the modules they load only define names, and a port
 that uses one of those names imports it from the package, which the test then
-flags. The key names a port shares with the runner and the recorder
+flags, the root `ge_core` package included. The key names a port shares with the runner and the recorder
 (`SERVED_BY_CALLS_KEY`, `PROMPT_CACHE_MODELS_ENV`) live in
 `benchmark_agents/port_keys.py`, a shared path, so renaming one changes every
 port's hash; they used to sit in `trajectory_metrics.py` and
