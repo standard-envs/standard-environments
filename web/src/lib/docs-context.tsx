@@ -45,14 +45,20 @@ function isVisible(node: HTMLElement, ignoreWorkspaceInert = false): boolean {
   return true;
 }
 
-/** Find the visible, inactive control that brings a target on screen: its own toggle, or its view's tab. */
-function inactiveToggle(key: string): HTMLElement | undefined {
+/** Whether a toggle or tab is off. */
+function isInactive(item: HTMLElement): boolean {
+  return item.getAttribute("aria-pressed") === "false" || item.getAttribute("aria-selected") === "false";
+}
+
+/** Find the visible control that brings a target on screen, its own toggle or its view's tab, an inactive one first. */
+function revealControl(key: string): HTMLElement | undefined {
   const target = DOCS_TARGETS.find(/** Find the registered documentation target. */ (item) => item.key === key);
-  const selectors = [`[data-docs-follow-target="${key}"][aria-pressed="false"]`];
+  const selectors = [`[data-docs-follow-target="${key}"][aria-pressed]`];
   // Review finding shown invalid: only a benchmark page draws data-docs-view, and a tab for the row's view
   // on any page is the one to open, so scoping the lookup to a strip would add nothing.
-  if (target && "view" in target) selectors.push(`[data-docs-view="${target.view}"][aria-selected="false"]`);
-  return Array.from(document.querySelectorAll<HTMLElement>(selectors.join(", "))).find(/** Find an inactive toggle in view. */ (item) => isVisible(item));
+  if (target && "view" in target) selectors.push(`[data-docs-view="${target.view}"][aria-selected]`);
+  const controls = Array.from(document.querySelectorAll<HTMLElement>(selectors.join(", "))).filter(/** Keep the controls in view. */ (item) => isVisible(item));
+  return controls.find(isInactive) ?? controls[0];
 }
 
 /** Check whether a rendered control intersects its scroll container and the viewport. */
@@ -275,12 +281,14 @@ export function DocsProvider({ children }: { children: ReactNode }) {
       if (!pending.arrived && docsTargetHostsPath(pending.key, currentPath)) setPendingTarget({ ...pending, arrived: true });
       const node = Array.from(document.querySelectorAll<HTMLElement>(`[data-docs-target="${pending.key}"]`)).find(/** Find the first visible matching control. */ (node) => isVisible(node));
       if (!node) {
-        // One click per reveal on each page: a tab the user picks next stays selected while the section cannot mount.
-        const toggle = pending.openedOn === currentPath ? undefined : inactiveToggle(pending.key);
-        if (toggle) {
-          revealingFocus.current = true;
-          try { toggle.click(); } finally { revealingFocus.current = false; }
-          setPendingTarget(/** Record the page this reveal opened its tab on. */ (current) => current && { ...current, openedOn: currentPath });
+        // One click per reveal on each page, spent when its tab is found open too, so a tab the user picks next stays.
+        const control = pending.openedOn === currentPath ? undefined : revealControl(pending.key);
+        if (control) {
+          if (isInactive(control)) {
+            revealingFocus.current = true;
+            try { control.click(); } finally { revealingFocus.current = false; }
+          }
+          setPendingTarget(/** Record the page this reveal found its tab on. */ (current) => current && { ...current, openedOn: currentPath });
         }
         return;
       }

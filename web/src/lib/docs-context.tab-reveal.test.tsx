@@ -24,9 +24,9 @@ const ANALYZE_KEYS = DOCS_TARGETS.filter(/** Keep the Analyze board's section ro
 
 /** A benchmark page stand-in: the real tab links over views, with the anchor mounted only in one of them.
  * Like the real pages, a tab switch changes the tab classes and swaps the view's content. */
-function Page({ anchor, mountedIn, tabs = true }: { anchor: DocsTargetKey; mountedIn: BenchmarkView; tabs?: boolean }) {
+function Page({ anchor, mountedIn, tabs = true, initialView = "tasks" }: { anchor: DocsTargetKey; mountedIn: BenchmarkView; tabs?: boolean; initialView?: BenchmarkView }) {
   const docs = useDocs();
-  const [view, setView] = useState<BenchmarkView>("tasks");
+  const [view, setView] = useState<BenchmarkView>(initialView);
   return (
     <>
       <button onClick={/** Reveal the anchor in the app. */ () => docs.showInApp(anchor)}>Reveal</button>
@@ -94,7 +94,17 @@ it("opens its tab once, so a tab the user picks next stays when the section cann
   expect(screen.getByRole("tab", { name: "analyze" })).toHaveAttribute("aria-selected", "false");
 });
 
-it("opens its tab on the next benchmark while the reveal is still pending", /** The one click is per page, so a second benchmark still gets its Analyze tab. */ async () => {
+it("counts a tab found already open as its click, so a tab the user picks next stays", /** An Analyze board still loading has its tab open and no section to show. */ async () => {
+  navigation.pathname = "/benchmarks/b1"; window.history.replaceState(null, "", "/benchmarks/b1");
+  render(<DocsProvider><Page anchor="analyze-cost" mountedIn="qa" initialView="analyze" /></DocsProvider>);
+  await reveal();
+  expect(screen.getByRole("tab", { name: "analyze" })).toHaveAttribute("aria-selected", "true");
+  await act(/** Pick the Tasks tab. */ async () => { fireEvent.click(screen.getByRole("tab", { name: "tasks" })); });
+  expect(screen.getByRole("tab", { name: "tasks" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tab", { name: "analyze" })).toHaveAttribute("aria-selected", "false");
+});
+
+it("opens its tab on the next benchmark while the reveal is still pending",/** The one click is per page, so a second benchmark still gets its Analyze tab. */ async () => {
   navigation.pathname = "/benchmarks/b1"; window.history.replaceState(null, "", "/benchmarks/b1");
   const view = render(<DocsProvider><Page key="b1" anchor="analyze-cost" mountedIn="qa" /></DocsProvider>);
   await reveal();

@@ -164,9 +164,9 @@ Each of the board's other eight sections has its own row the same way (`analyze-
 `analyze-outcome`, `analyze-reliability`, `analyze-significance`, `analyze-behaviour`, `analyze-judge` and
 `analyze-tasks`). Those nine rows and `task-qa` carry a `view` (`analyze`, `qa`), the `?view=` tab that shows them.
 `ViewTab` draws `data-docs-view` and `aria-selected` on every tab of the custom and catalog benchmark pages, and a
-reveal whose anchor is not mounted clicks the unselected tab for the row's `view` once on each page, so a tab the
-user picks next stays selected on that page while the section cannot mount and a second benchmark still gets its Analyze
-tab; following ignores that click. The nine Analyze rows are not hosted on an
+reveal whose anchor is not mounted clicks the unselected tab for the row's `view` once on each page, and finding that
+tab already selected counts as the click, so a tab the user picks next stays selected on that page while the section
+cannot mount and a second benchmark still gets its Analyze tab; following ignores that click. The nine Analyze rows are not hosted on an
 analysis report (`/benchmarks/analyses/<id>`), which has no tab strip or board, so a reveal there opens `/benchmarks`. A
 button carrying the target's own `data-docs-follow-target` and `aria-pressed`, as the Harnesses Library and My harnesses
 buttons do, is clicked the same way. A trial page carries `trial-transcript` (its transcript pane), `trial-grades` (its grades pane)

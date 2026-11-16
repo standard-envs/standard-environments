@@ -58,3 +58,10 @@
   status: pass
   method: "Read the one-click tab reveal sentence this round edits against the openedOn page key in the reveal callback in web/src/lib/docs-context.tsx and the next-benchmark case in web/src/lib/docs-context.tab-reveal.test.tsx. The rest of the note was not re-read."
   details: "A reveal clicks its row's tab once on each page, so a tab the user picks stays on that page and a second benchmark still gets its Analyze tab."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/1941-docs-tab-reveal"
+  at: "2026-11-16T13:23:10Z"
+  kind: reread
+  status: pass
+  method: "Read the one-click tab reveal sentence this round edits against revealControl and the openedOn write in the reveal callback in web/src/lib/docs-context.tsx and the already-open case in web/src/lib/docs-context.tab-reveal.test.tsx. The rest of the note was not re-read."
+  details: "A reveal spends its one click per page on finding the row's tab already selected as well as on clicking it, so a tab the user picks next stays."
