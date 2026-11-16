@@ -10,9 +10,11 @@ import {
   customBenchmarkKeys,
   useBehindForksSummary,
   useCommunityBenchmarks,
+  useCustomBenchmark,
   useCustomBenchmarkRounds,
   useTaxonomyRegistry,
 } from "./custom-benchmarks-hooks";
+import { customBenchmark } from "./custom-benchmarks.test-support";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -100,4 +102,35 @@ it("refreshes the summary with the existing behind-list and benchmark invalidati
   await act(async () => { await client.invalidateQueries({ queryKey: customBenchmarkKeys.all("owner") }); });
   expect(fetch).toHaveBeenCalledTimes(3);
   mounted.unmount();
+});
+
+/** Mounts `useCustomBenchmark` over a real query cache, with the benchmark read answered at once. */
+function mountDetail(epoch: number) {
+  const read = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockResolvedValue(customBenchmark({}));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** Provides this test's query cache. */
+  function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  }
+  const hook = renderHook(({ at }) => useCustomBenchmark("alice", "benchmark-1", at), { wrapper: Wrapper, initialProps: { at: epoch } });
+  return { read, hook };
+}
+
+// Code review, PR 08: a hook that mounted on an infinite epoch took it as the last boundary read, so the first
+// finite boundary after the replica came back was never read again.
+it("reads the benchmark again at the first finite boundary after mounting on an infinite one", async () => {
+  const { read, hook } = mountDetail(Infinity);
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+  hook.rerender({ at: 5 });
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+});
+
+it("reads the benchmark once when it mounts on a finite boundary, and again only when that moves forward", async () => {
+  const { read, hook } = mountDetail(5);
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+  hook.rerender({ at: 5 });
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(read).toHaveBeenCalledTimes(1);
+  hook.rerender({ at: 6 });
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
 });

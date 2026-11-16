@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: Named only because zero-display-sync.md changed. Searched both for custom-benchmark-detail, useCustomBenchmark, reconnect and Checking access: no matches. Neither note was otherwise read."
   details: "The changed paragraph concerns the custom benchmark page's detail read, which neither note describes."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/eq-08-no-access-blank"
+  at: "2026-11-16T20:06:19Z"
+  kind: reread
+  status: pass
+  method: "Read the added clause (a page that mounts on an infinite value re-reads at the first finite one) against the readAt initialisation in useCustomBenchmark in web/src/data/custom-benchmarks-hooks.ts; the hooks test 'reads the benchmark again at the first finite boundary after mounting on an infinite one' fails before the change and passes after. The rest of the note was not re-read."
+  details: "Review round: a hook mounted on an infinite epoch never re-read at the first finite boundary; the paragraph now says it does."

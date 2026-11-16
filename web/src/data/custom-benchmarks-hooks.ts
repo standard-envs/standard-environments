@@ -58,18 +58,21 @@ export function useCustomBenchmarks(devUserId: string, enabled = true) {
 }
 
 /** One of the caller's custom benchmarks, read again under the same key each time `readEpoch` moves forward,
- *  so the page keeps its data until that read answers. An infinite epoch starts no read. */
+ *  so the page keeps its data until that read answers. An infinite epoch starts no re-read. */
 export function useCustomBenchmark(devUserId: string, benchmarkId: string, readEpoch = 0) {
   const queryClient = useQueryClient();
   const query = useBenchmarkQuery({
     queryKey: customBenchmarkKeys.detail(devUserId, benchmarkId),
     queryFn: ({ signal }) => fetchCustomBenchmark(benchmarkId, signal),
   });
-  const readAt = useRef(readEpoch);
+  // The last finite epoch seen, so a mount on an infinite one still re-reads at the first finite boundary.
+  const readAt = useRef(Number.isFinite(readEpoch) ? readEpoch : 0);
   const { refetch } = query;
   useEffect(() => {
     if (!Number.isFinite(readEpoch)) return;
-    // A read already in flight began before this boundary, so it cannot answer for it.
+    // Review finding shown invalid: refetch() alone joins a read in flight while no data is loaded (TanStack
+    // Query v5), and that read began before this boundary, so it is cancelled first. The page test "ignores a
+    // late pre-revocation detail response and waits for fresh REST authority" fails without it.
     if (readEpoch > readAt.current) {
       void queryClient.cancelQueries({ queryKey: customBenchmarkKeys.detail(devUserId, benchmarkId), exact: true }).then(() => refetch());
     }
