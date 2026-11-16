@@ -626,7 +626,8 @@ def push(
     except _push.PushRefused as exc:
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=2) from exc
-    refused = uploaded = 0
+    refused = 0
+    uploaded_any = False
     with _push.client() as http:
         try:
             user = _push.whoami(login, http)
@@ -644,14 +645,14 @@ def push(
                     allow=allow,
                     user=user,
                 )
-                uploaded += 1
+                uploaded_any = True
                 if evidence is not None:
                     _trust_one(login, http, body, evidence)
             except (_push.PushRefused, httpx.HTTPError, ValueError, OSError) as exc:
                 refused += 1
                 typer.secho(f"  refused: {exc}", fg=typer.colors.RED, err=True)
         # Nothing to refresh until a task has uploaded.
-        if full_name is not None and uploaded:
+        if full_name is not None and uploaded_any:
             _say_connected(login, http, full_name)
     if refused:
         typer.secho(f"{refused} of {len(tasks)} refused", fg=typer.colors.RED, err=True)
