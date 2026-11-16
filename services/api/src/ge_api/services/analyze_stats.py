@@ -134,6 +134,7 @@ from ge_api.services.metric_registry import (
 )
 from ge_api.services.model_setup_tables import SETUP_KINDS, setup_kind
 from ge_api.services.observability import authorize_trial_set, trial_set_readable
+from ge_api.services.pass_timing import pass_count, pass_lap
 
 # Review (this import closes a cycle through the retry scheduler) does not hold: that
 # scheduler imports `watched_groups` inside its function, so no module loads in a loop.
@@ -643,10 +644,13 @@ async def _document(
 ) -> tuple[list[UUID], list[UUID], dict[str, Any] | None, BoardInputs]:
     """One board's counted trials and runs, its document and the stored inputs that
     choice makes; no document for a built *board* held for a run still going."""
-    chosen = _selection(items, incomplete, windows)
+    with pass_lap("selection"):
+        chosen = _selection(items, incomplete, windows)
     samples = len(chosen["trials"])
     # The leaderboard samples only graded attempts; the outcome tables count failures.
-    for key, trial, pool in await _failed_attempts(session, source, chosen):
+    with pass_lap("selection"):
+        failed = await _failed_attempts(session, source, chosen)
+    for key, trial, pool in failed:
         chosen["configs"].append(key)
         chosen["trials"].append(trial)
         chosen["trial_runs"].append(pool)
@@ -688,62 +692,70 @@ async def _document(
     ):
         if (kept := HELD.get()) is not None:
             kept.add(board)
+        pass_count("held")
         return [UUID(t) for t in trials], runs, None, inputs
-    for name, sql in q.DESCRIPTIVE:
-        result = await session.execute(sa.text(sql), params)
-        document[name] = [dict(row._mapping) for row in result]
-        # The field queries after `cells` read the set its reward cells give.
-        if name == "cells":
-            compared, shared = _compared(document["cells"], chosen["complete"])
-            params |= {"compared": compared, "shared": shared}
-            document["compared"] = {"configs": compared, "tasks": len(shared)}
-    _with_intervals(document["configs"], params["medians"])
-    for name, order in _GROUP_ROWS.items():
-        document[name].sort(key=order)
-    document["metrics"] = _metrics(document["configs"])
-    values = [
-        TrialValue(row.config, row.task, row.key, row.value, row.trial)
-        for row in await session.execute(sa.text(q.TRIALS), params)
-    ]
-    dimensions: dict[str, list[str]] = {
-        task: found
-        for task, found in await session.execute(sa.text(q.DIMENSIONS), params)
-    }
-    document["tasks"] = _task_rows(
-        await session.execute(sa.text(q.TASKS), {"trials": trials}), dimensions
-    )
-    ids = [c["key"] for c in chosen["meta"]]
-    retried = await session.execute(
-        sa.text(q.RETRIED), params | {"usage": list(USAGE_KEYS)}
-    )
-    document["tool_names"] = tool_names(
-        await session.execute(sa.text(q.TOOL_NAMES), params)
-    )
-    document["usage"] = usage_totals(
-        document["cells"], ids, [dict(row._mapping) for row in retried]
-    )
+    with pass_lap("descriptive"):
+        for name, sql in q.DESCRIPTIVE:
+            result = await session.execute(sa.text(sql), params)
+            document[name] = [dict(row._mapping) for row in result]
+            # The field queries after `cells` read the set its reward cells give.
+            if name == "cells":
+                compared, shared = _compared(document["cells"], chosen["complete"])
+                params |= {"compared": compared, "shared": shared}
+                document["compared"] = {"configs": compared, "tasks": len(shared)}
+        _with_intervals(document["configs"], params["medians"])
+        for name, order in _GROUP_ROWS.items():
+            document[name].sort(key=order)
+        document["metrics"] = _metrics(document["configs"])
+        values = [
+            TrialValue(row.config, row.task, row.key, row.value, row.trial)
+            for row in await session.execute(sa.text(q.TRIALS), params)
+        ]
+        dimensions: dict[str, list[str]] = {
+            task: found
+            for task, found in await session.execute(sa.text(q.DIMENSIONS), params)
+        }
+        document["tasks"] = _task_rows(
+            await session.execute(sa.text(q.TASKS), {"trials": trials}), dimensions
+        )
+        ids = [c["key"] for c in chosen["meta"]]
+        retried = await session.execute(
+            sa.text(q.RETRIED), params | {"usage": list(USAGE_KEYS)}
+        )
+        document["tool_names"] = tool_names(
+            await session.execute(sa.text(q.TOOL_NAMES), params)
+        )
+        document["usage"] = usage_totals(
+            document["cells"], ids, [dict(row._mapping) for row in retried]
+        )
     # Review finding (PR 1174, repeat pairs grow as R squared) stands without a cap:
     # none without a measured reason, and the largest stored cell holds 5 attempts.
     # Up to a second of numpy work per group: off the event loop, so requests move.
-    judged = set(await session.scalars(sa.text(q.JUDGED), params))
-    stats = await asyncio.to_thread(
-        group_statistics, values, ids, params["compared"], judged
-    )
-    labels = await session.execute(
-        sa.text(LABELS),
-        {"trials": trials, "taxonomy_version": TAXONOMY_REGISTRY.version},
-    )
-    document["sectors"] = await asyncio.to_thread(
-        board_sectors,
-        list(labels),
-        document["cells"],
-        [t["task"] for t in document["tasks"]],
-        ids,
-        params["compared"],
-        params["shared"],
-    )
+    with pass_lap("descriptive"):
+        judged = set(await session.scalars(sa.text(q.JUDGED), params))
+    with pass_lap("statistics"):
+        stats = await asyncio.to_thread(
+            group_statistics, values, ids, params["compared"], judged
+        )
+    with pass_lap("sectors"):
+        labels = await session.execute(
+            sa.text(LABELS),
+            {"trials": trials, "taxonomy_version": TAXONOMY_REGISTRY.version},
+        )
+        document["sectors"] = await asyncio.to_thread(
+            board_sectors,
+            list(labels),
+            document["cells"],
+            [t["task"] for t in document["tasks"]],
+            ids,
+            params["compared"],
+            params["shared"],
+        )
     document["stats"] = stats
-    return [UUID(t) for t in trials], runs, clean(document), inputs
+    with pass_lap("clean"):
+        cleaned = clean(document)
+    pass_count("partitions")
+    return [UUID(t) for t in trials], runs, cleaned, inputs
 
 
 async def _group_windows(
@@ -964,9 +976,11 @@ async def _store_board(
     if moved:
         row.computed_at = datetime.now(UTC)
     await session.flush()
-    rewritten = await store_parts(session, row.board_id, document)
+    with pass_lap("parts"):
+        rewritten = await store_parts(session, row.board_id, document)
     if inputs is not None:
-        await store_inputs(session, row.board_id, inputs)
+        with pass_lap("inputs"):
+            await store_inputs(session, row.board_id, inputs)
     if rewritten and not moved:
         row.computed_at = datetime.now(UTC)
         await session.flush()
@@ -994,16 +1008,17 @@ async def _keep_page(
 ) -> None:
     """Keep *page* on *row* with what a viewer must see to read it and its score flags;
     *key* is its owner, group and partition, which with its coverage derive its id."""
-    row.page = json.loads(page.model_dump_json())
-    row.page_trial_ids = covered
-    row.named_run_group_ids = list(named)
-    row.task_ids = tasks
-    row.page_id = page_id_for(*key, covered, runs, named, tasks)
-    row.page_orders = page_orders(page.items)
-    updating, row.scores_stale = await scores_state(session, tasks)
-    # A mark that outlives this rebuild (set while it ran) keeps the page updating.
-    marked = row.board_id and await marks_of(session, [row.board_id])
-    row.scores_updating = updating or bool(marked)
+    with pass_lap("page"):
+        row.page = json.loads(page.model_dump_json())
+        row.page_trial_ids = covered
+        row.named_run_group_ids = list(named)
+        row.task_ids = tasks
+        row.page_id = page_id_for(*key, covered, runs, named, tasks)
+        row.page_orders = page_orders(page.items)
+        updating, row.scores_stale = await scores_state(session, tasks)
+        # A mark that outlives this rebuild (set while it ran) keeps the page updating.
+        marked = row.board_id and await marks_of(session, [row.board_id])
+        row.scores_updating = updating or bool(marked)
 
 
 async def _refresh_group(
@@ -1014,13 +1029,16 @@ async def _refresh_group(
 ) -> None:
     """Replace a group's stored partitions with fresh documents, as its owner sees it;
     an unavailable group keeps no rows."""
-    await session.execute(
-        sa.select(
-            sa.func.pg_advisory_xact_lock(
-                sa.func.hashtext(f"analyze:{benchmark.benchmark_id}/{group.group_id}")
+    with pass_lap("lock"):
+        await session.execute(
+            sa.select(
+                sa.func.pg_advisory_xact_lock(
+                    sa.func.hashtext(
+                        f"analyze:{benchmark.benchmark_id}/{group.group_id}"
+                    )
+                )
             )
         )
-    )
     # The deferred columns come along so a page that did not change is seen as equal.
     kept = {
         row.partition_id: row
@@ -1065,16 +1083,17 @@ async def _refresh_group(
 
         async def page(partition_id: str | None) -> BenchmarkLeaderboardPage:
             """The whole group's leaderboard for one partition, as the page shows it."""
-            return await benchmark_leaderboard(
-                session,
-                benchmark,
-                owner,
-                revision=None,
-                group_id=group.group_id,
-                partition_id=partition_id,
-                limit=ALL_ROWS,
-                offset=0,
-            )
+            with pass_lap("leaderboard"):
+                return await benchmark_leaderboard(
+                    session,
+                    benchmark,
+                    owner,
+                    revision=None,
+                    group_id=group.group_id,
+                    partition_id=partition_id,
+                    limit=ALL_ROWS,
+                    offset=0,
+                )
 
         try:
             first = await page(None)
@@ -1436,15 +1455,16 @@ async def _refresh_dataset_group(
     page = None
     if group.kind == "public" or viewer is not None:
         try:
-            page = await score_saved_group(
-                session,
-                dataset_id,
-                group,
-                viewer,
-                partition_id=None,
-                limit=ALL_ROWS,
-                offset=0,
-            )
+            with pass_lap("leaderboard"):
+                page = await score_saved_group(
+                    session,
+                    dataset_id,
+                    group,
+                    viewer,
+                    partition_id=None,
+                    limit=ALL_ROWS,
+                    offset=0,
+                )
         except BenchmarkRevisionNotFound:
             page = None
     if page is None:
@@ -2078,10 +2098,15 @@ async def _rebuild_marked(
         if ids and not any(board in marks for board in ids):
             continue
         refresh = partial(refresh_group, group)
-        await _rebuild_step(sessions, owner, group.group_id, refresh, ids, marks)
+        pass_count("groups")
+        with pass_lap("groups"):
+            await _rebuild_step(sessions, owner, group.group_id, refresh, ids, marks)
     if marks or judge_marks or not judge_rows or judge_always:
         ids = [row.board_id for row in judge_rows]
-        await _rebuild_step(sessions, owner, "judge", refresh_judge, ids, judge_marks)
+        with pass_lap("judge"):
+            await _rebuild_step(
+                sessions, owner, "judge", refresh_judge, ids, judge_marks
+            )
     seen = {**marks, **judge_marks}
     async with sessions() as session:
         return await _remarked(session, groups, seen) or await _remarked(
@@ -2140,9 +2165,10 @@ async def rebuild_benchmark(
         refresh_group,
         refresh_judge,
     )
-    model_remarked = await rebuild_model_group_settings(
-        sessions, "benchmark", benchmark_id
-    )
+    with pass_lap("setups"):
+        model_remarked = await rebuild_model_group_settings(
+            sessions, "benchmark", benchmark_id
+        )
     return remarked or model_remarked
 
 
@@ -2151,7 +2177,8 @@ async def _refresh_dataset_group_locked(
 ) -> None:
     """Rebuild one group as the lock leaves it: a save holding it has committed, so its
     definition and version are read after it, as a custom group's are."""
-    await _lock_dataset(session, dataset_id)
+    with pass_lap("lock"):
+        await _lock_dataset(session, dataset_id)
     if await session.get(CanonicalDatasetPublication, dataset_id) is None:
         return
     saved = {g.group_id: g for g in await _dataset_groups(session, dataset_id)}
@@ -2206,7 +2233,10 @@ async def rebuild_dataset(
         refresh_judge,
         judge_always=unpublished,
     )
-    model_remarked = await rebuild_model_group_settings(sessions, "dataset", dataset_id)
+    with pass_lap("setups"):
+        model_remarked = await rebuild_model_group_settings(
+            sessions, "dataset", dataset_id
+        )
     return remarked or model_remarked
 
 

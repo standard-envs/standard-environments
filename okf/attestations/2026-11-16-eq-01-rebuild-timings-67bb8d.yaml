@@ -1,0 +1,91 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-01-rebuild-timings"
+  at: "2026-11-16T20:30:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new 'The pass's timing line' section against pass_timing.py, the laps in analyze_stats.py, leaderboard_model_refresh.py, leaderboard_model_groups.py, the worker activity and cli.py, and against the 10 by 330 run (phases plus other_ms equal total_ms; steps cover 97.3 to 98.7 percent of groups plus setups). Did not re-read the rest of the note, which this PR does not touch."
+  details: "Added the pass's timing line section and covers entries for pass_timing.py, test_rebuild_timing.py and scripts/time_board_rebuild.py."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-01-rebuild-timings"
+  at: "2026-11-16T20:32:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for _refresh_asked_listings, timed_pass, pass_lap, pass_timing, analyze rebuild, _asked_passes, rebuild_owner, refresh_listed, rebuild_all_marked and for any claim that a rebuild pass logs or does not log; found none. Did not read the rest of any note."
+  details: "Named by the impact check because the note covers cli.py (or is required by analyze-board.md): this PR wraps the CLI's listing refresh in an INFO timing line and changes no behavior, and the note says nothing about it."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/eq-01-rebuild-timings"
+  at: "2026-11-16T20:32:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for _refresh_asked_listings, timed_pass, pass_lap, pass_timing, analyze rebuild, _asked_passes, rebuild_owner, refresh_listed, rebuild_all_marked and for any claim that a rebuild pass logs or does not log; found none. Did not read the rest of any note."
+  details: "Named by the impact check because the note covers cli.py (or is required by analyze-board.md): this PR wraps the CLI's listing refresh in an INFO timing line and changes no behavior, and the note says nothing about it."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-01-rebuild-timings"
+  at: "2026-11-16T20:32:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for _refresh_asked_listings, timed_pass, pass_lap, pass_timing, analyze rebuild, _asked_passes, rebuild_owner, refresh_listed, rebuild_all_marked and for any claim that a rebuild pass logs or does not log; found none. Did not read the rest of any note."
+  details: "Named by the impact check because the note covers cli.py (or is required by analyze-board.md): this PR wraps the CLI's listing refresh in an INFO timing line and changes no behavior, and the note says nothing about it."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/eq-01-rebuild-timings"
+  at: "2026-11-16T20:32:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for _refresh_asked_listings, timed_pass, pass_lap, pass_timing, analyze rebuild, _asked_passes, rebuild_owner, refresh_listed, rebuild_all_marked and for any claim that a rebuild pass logs or does not log; found none. Did not read the rest of any note."
+  details: "Named by the impact check because the note covers cli.py (or is required by analyze-board.md): this PR wraps the CLI's listing refresh in an INFO timing line and changes no behavior, and the note says nothing about it."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/eq-01-rebuild-timings"
+  at: "2026-11-16T20:32:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for _refresh_asked_listings, timed_pass, pass_lap, pass_timing, analyze rebuild, _asked_passes, rebuild_owner, refresh_listed, rebuild_all_marked and for any claim that a rebuild pass logs or does not log; found none. Did not read the rest of any note."
+  details: "Named by the impact check because the note covers cli.py (or is required by analyze-board.md): this PR wraps the CLI's listing refresh in an INFO timing line and changes no behavior, and the note says nothing about it."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-01-rebuild-timings"
+  at: "2026-11-16T20:32:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for _refresh_asked_listings, timed_pass, pass_lap, pass_timing, analyze rebuild, _asked_passes, rebuild_owner, refresh_listed, rebuild_all_marked and for any claim that a rebuild pass logs or does not log; found none. Did not read the rest of any note."
+  details: "Named by the impact check because the note covers cli.py (or is required by analyze-board.md): this PR wraps the CLI's listing refresh in an INFO timing line and changes no behavior, and the note says nothing about it."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/eq-01-rebuild-timings"
+  at: "2026-11-16T20:32:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for _refresh_asked_listings, timed_pass, pass_lap, pass_timing, analyze rebuild, _asked_passes, rebuild_owner, refresh_listed, rebuild_all_marked and for any claim that a rebuild pass logs or does not log; found none. Did not read the rest of any note."
+  details: "Named by the impact check because the note covers cli.py (or is required by analyze-board.md): this PR wraps the CLI's listing refresh in an INFO timing line and changes no behavior, and the note says nothing about it."
+- note: "okf/architectures/task-metadata-documents.md"
+  by: "claude/eq-01-rebuild-timings"
+  at: "2026-11-16T20:32:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for _refresh_asked_listings, timed_pass, pass_lap, pass_timing, analyze rebuild, _asked_passes, rebuild_owner, refresh_listed, rebuild_all_marked and for any claim that a rebuild pass logs or does not log; found none. Did not read the rest of any note."
+  details: "Named by the impact check because the note covers cli.py (or is required by analyze-board.md): this PR wraps the CLI's listing refresh in an INFO timing line and changes no behavior, and the note says nothing about it."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/eq-01-rebuild-timings"
+  at: "2026-11-16T20:32:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for _refresh_asked_listings, timed_pass, pass_lap, pass_timing, analyze rebuild, _asked_passes, rebuild_owner, refresh_listed, rebuild_all_marked and for any claim that a rebuild pass logs or does not log; found none. Did not read the rest of any note."
+  details: "Named by the impact check because the note covers cli.py (or is required by analyze-board.md): this PR wraps the CLI's listing refresh in an INFO timing line and changes no behavior, and the note says nothing about it."
+- note: "okf/runbooks/controlled-taxonomy-rollout.md"
+  by: "claude/eq-01-rebuild-timings"
+  at: "2026-11-16T20:32:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for _refresh_asked_listings, timed_pass, pass_lap, pass_timing, analyze rebuild, _asked_passes, rebuild_owner, refresh_listed, rebuild_all_marked and for any claim that a rebuild pass logs or does not log; found none. Did not read the rest of any note."
+  details: "Named by the impact check because the note covers cli.py (or is required by analyze-board.md): this PR wraps the CLI's listing refresh in an INFO timing line and changes no behavior, and the note says nothing about it."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/eq-01-rebuild-timings"
+  at: "2026-11-16T20:32:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for _refresh_asked_listings, timed_pass, pass_lap, pass_timing, analyze rebuild, _asked_passes, rebuild_owner, refresh_listed, rebuild_all_marked and for any claim that a rebuild pass logs or does not log; found none. Did not read the rest of any note."
+  details: "Named by the impact check because the note covers cli.py (or is required by analyze-board.md): this PR wraps the CLI's listing refresh in an INFO timing line and changes no behavior, and the note says nothing about it."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/eq-01-rebuild-timings"
+  at: "2026-11-16T20:32:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for _refresh_asked_listings, timed_pass, pass_lap, pass_timing, analyze rebuild, _asked_passes, rebuild_owner, refresh_listed, rebuild_all_marked and for any claim that a rebuild pass logs or does not log; found none. Did not read the rest of any note."
+  details: "Named by the impact check because the note covers cli.py (or is required by analyze-board.md): this PR wraps the CLI's listing refresh in an INFO timing line and changes no behavior, and the note says nothing about it."

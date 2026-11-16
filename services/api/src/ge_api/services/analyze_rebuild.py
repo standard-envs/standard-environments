@@ -10,6 +10,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.background import run_beside
+from ge_api.services.pass_timing import timed_pass
 
 #: Where a session keeps the owners whose rebuild its commit asks for.
 REBUILD_KEY = "ge_analyze_rebuilds"
@@ -85,5 +86,6 @@ async def rebuild_all_marked(sessions: async_sessionmaker[AsyncSession]) -> int:
     async with sessions() as session:
         owners = await marked_owners(session)
     for kind, owner_id in sorted(owners):
-        await rebuild_owner(sessions, kind, owner_id)
+        with timed_pass(kind, owner_id) as tally:
+            tally.counts["again"] = int(await rebuild_owner(sessions, kind, owner_id))
     return len(owners)

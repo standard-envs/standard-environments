@@ -1,0 +1,393 @@
+"""A rebuild pass logs one line of its size and the milliseconds of each phase and of
+each kind of work in them, the only record of where a pass's seconds go."""
+
+from __future__ import annotations
+
+import logging
+import re
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+import sqlalchemy as sa
+from leaderboard_groups_support import seed_board_evidence
+from sqlalchemy.ext.asyncio import AsyncSession
+from test_analyze_board import _scored
+from test_analyze_board_public import _dataset, _group, _round
+from test_analyze_hold_during_run import LATE, _going_run
+from test_custom_benchmark_rounds_api import _benchmark, _trial
+from test_drain_timing import PROCESS_ROOT_LEVELS
+from test_leaderboard_model_lifetime import _setup
+from test_leaderboard_model_refresh import _settings
+from test_watched_groups import _slot
+
+from ge_api import cli
+from ge_api.db.tables import AnalyzeGroupStats, ScoreRefreshQueue, TrialOutcome
+from ge_api.services import (
+    analyze_stats,
+    leaderboard_model_groups,
+    leaderboard_model_refresh,
+    pass_timing,
+)
+from ge_api.services.analyze_rebuild import rebuild_all_marked
+from ge_api.testing import drain_score_queue, worker_sessions
+
+#: The pass's one line, every field present.
+REBUILD_LINE = re.compile(
+    r"analyze rebuild kind=(\w+) owner=([0-9a-f-]{36}) again=(\d+) groups=(\d+)"
+    r" partitions=(\d+) held=(\d+) setups=(\d+) groups_ms=\d+ judge_ms=\d+"
+    r" setups_ms=\d+ watched_ms=\d+ listing_ms=\d+ other_ms=\d+ total_ms=\d+"
+    r" lock_ms=\d+ leaderboard_ms=\d+ selection_ms=\d+ descriptive_ms=\d+"
+    r" statistics_ms=\d+ sectors_ms=\d+ clean_ms=\d+ page_ms=\d+ parts_ms=\d+"
+    r" inputs_ms=\d+ setup_wait_ms=\d+"
+)
+
+
+def _lines(caplog) -> list[str]:
+    """The pass lines *caplog* holds."""
+    messages = [record.getMessage() for record in caplog.records]
+    return [line for line in messages if REBUILD_LINE.fullmatch(line)]
+
+
+def _fields(line: str) -> dict[str, Any]:
+    """The line's named values: the kind and owner as text, the rest as numbers."""
+    pairs = (part.split("=") for part in line.split()[2:])
+    return {k: v if k in ("kind", "owner") else int(v) for k, v in pairs}
+
+
+def _the_pass(caplog) -> dict[str, Any]:
+    """The one pass line *caplog* holds, as fields."""
+    [line] = _lines(caplog)
+    return _fields(line)
+
+
+def _fake_clock(monkeypatch) -> list[float]:
+    """Replace the pass clock with one that moves only when a test moves it."""
+    now = [0.0]
+    monkeypatch.setattr(pass_timing, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    return now
+
+
+def _slow(monkeypatch, module, name, now, seconds, fail=False) -> list[tuple]:
+    """Make the async *module.name* spend *seconds* of the fake clock, then fail or run
+    the real one; returns the calls it gets."""
+    real, calls = getattr(module, name), []
+
+    async def timed(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        """Record the call, spend the seconds, then fail or run the real function."""
+        calls.append(args)
+        now[0] += seconds
+        if fail:
+            raise RuntimeError(f"{name} failed")
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(module, name, timed)
+    return calls
+
+
+def _slow_sync(monkeypatch, module, name, now, seconds, fail=False) -> list[tuple]:
+    """As `_slow` for a plain function, which the build runs in a thread."""
+    real, calls = getattr(module, name), []
+
+    def timed(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        """Record the call, spend the seconds, then fail or run the real function."""
+        calls.append(args)
+        now[0] += seconds
+        if fail:
+            raise RuntimeError(f"{name} failed")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(module, name, timed)
+    return calls
+
+
+def _slow_locks(monkeypatch, now, seconds) -> list[str]:
+    """Make each group board lock (key `analyze:<benchmark>/<group>`, not the judge's)
+    spend *seconds* of the fake clock; returns the keys it took."""
+    real, sent = AsyncSession.execute, []
+
+    async def timed(self, statement, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+        """Spend the seconds on a group lock statement, then run it."""
+        params = statement.compile().params if hasattr(statement, "compile") else {}
+        keys = [v for v in params.values() if str(v).startswith("analyze:")]
+        if keys:
+            sent.extend(keys)
+            now[0] += seconds
+        return await real(self, statement, *args, **kwargs)
+
+    monkeypatch.setattr(AsyncSession, "execute", timed)
+    return sent
+
+
+async def _marked_benchmark(session):
+    """A scored benchmark whose boards wait for a pass: the drain has run, the rebuild
+    has not."""
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session, rebuild=False)
+    return benchmark
+
+
+@pytest.mark.parametrize("process", sorted(PROCESS_ROOT_LEVELS))
+async def test_a_pass_over_a_saved_group_logs_one_line_under_each_process_root_level(
+    session, users, caplog, process
+) -> None:
+    """Building a saved group with `rebuild_all_marked` logs one line for its owner,
+    under the root level each process configures, the API's WARNING included."""
+    benchmark = await _marked_benchmark(session)
+    root = logging.getLogger()
+    before = root.level
+    root.setLevel(PROCESS_ROOT_LEVELS[process])
+    try:
+        caplog.clear()
+        await rebuild_all_marked(worker_sessions(session))
+    finally:
+        root.setLevel(before)
+
+    found = [_fields(line) for line in _lines(caplog)]
+    assert [(f["kind"], f["owner"], f["groups"]) for f in found] == [
+        ("benchmark", str(benchmark.benchmark_id), 1)
+    ]
+
+
+async def test_each_phase_counts_its_own_time_and_the_phases_sum_to_the_total(
+    session, users, caplog, monkeypatch
+) -> None:
+    """Each phase shows the time spent in it and the time between them shows as other;
+    on this clock groups, judge, setups and other sum to total_ms exactly."""
+    await _marked_benchmark(session)
+    now = _fake_clock(monkeypatch)
+    group = _slow(monkeypatch, analyze_stats, "_refresh_benchmark_group", now, 1)
+    judge = _slow(monkeypatch, analyze_stats, "_refresh_judge", now, 2)
+    setups = _slow(monkeypatch, analyze_stats, "rebuild_model_group_settings", now, 4)
+    between = _slow(monkeypatch, analyze_stats, "_remarked", now, 8)
+    caplog.clear()
+
+    await rebuild_all_marked(worker_sessions(session))
+
+    fields = _the_pass(caplog)
+    assert [fields[f"{p}_ms"] for p in ("groups", "judge", "setups", "other")] == [
+        1000 * len(group),
+        2000 * len(judge),
+        4000 * len(setups),
+        8000 * len(between),
+    ]
+    assert min(len(group), len(judge), len(setups), len(between)) >= 1
+    assert (
+        sum(fields[f"{p}_ms"] for p in ("groups", "judge", "setups", "other"))
+        == fields["total_ms"]
+    )
+
+
+async def test_each_step_counts_its_own_time(
+    session, users, caplog, monkeypatch
+) -> None:
+    """Every step of a group build shows the time spent in the work its lap wraps, and
+    no other step's field moves with it."""
+    await _marked_benchmark(session)
+    now = _fake_clock(monkeypatch)
+    locks = _slow_locks(monkeypatch, now, 1)
+    calls = {
+        "leaderboard": _slow(
+            monkeypatch, analyze_stats, "benchmark_leaderboard", now, 2
+        ),
+        "selection": _slow_sync(monkeypatch, analyze_stats, "_selection", now, 4),
+        "descriptive": _slow_sync(
+            monkeypatch, analyze_stats, "_with_intervals", now, 8
+        ),
+        "statistics": _slow_sync(
+            monkeypatch, analyze_stats, "group_statistics", now, 16
+        ),
+        "sectors": _slow_sync(monkeypatch, analyze_stats, "board_sectors", now, 32),
+        "clean": _slow_sync(monkeypatch, analyze_stats, "clean", now, 64),
+        "page": _slow(monkeypatch, analyze_stats, "scores_state", now, 128),
+        "parts": _slow(monkeypatch, analyze_stats, "store_parts", now, 256),
+        "inputs": _slow(monkeypatch, analyze_stats, "store_inputs", now, 512),
+    }
+    seconds = {step: 2**index for index, step in enumerate(["lock", *calls])}
+    caplog.clear()
+
+    await rebuild_all_marked(worker_sessions(session))
+
+    fields = _the_pass(caplog)
+    counted = {"lock": len(locks)} | {step: len(found) for step, found in calls.items()}
+    assert min(counted.values()) >= 1, (counted, locks)
+    assert {step: fields[f"{step}_ms"] for step in counted} == {
+        step: 1000 * seconds[step] * count for step, count in counted.items()
+    }
+    assert fields["partitions"] == len(calls["clean"])
+
+
+async def test_a_step_that_raises_still_logs_its_time_and_the_pass_goes_on(
+    session, users, caplog, monkeypatch
+) -> None:
+    """A group's statistics that raise are kept as the rebuild keeps them, a logged
+    failure and a kept mark; the pass's line shows the time the failed step spent."""
+    await _marked_benchmark(session)
+    now = _fake_clock(monkeypatch)
+    _slow_sync(monkeypatch, analyze_stats, "group_statistics", now, 1, fail=True)
+    caplog.clear()
+
+    await rebuild_all_marked(worker_sessions(session))
+
+    fields = _the_pass(caplog)
+    assert (fields["statistics_ms"], fields["groups"], fields["partitions"]) == (
+        1000,
+        1,
+        0,
+    )
+
+
+async def test_an_error_outside_the_steps_logs_the_line_and_reaches_the_caller(
+    session, users, caplog, monkeypatch
+) -> None:
+    """A failure after the group steps ends the pass with an error, and the line holds
+    what was counted until then."""
+    await _marked_benchmark(session)
+    now = _fake_clock(monkeypatch)
+    _slow(monkeypatch, analyze_stats, "_remarked", now, 3, fail=True)
+    caplog.clear()
+
+    with pytest.raises(RuntimeError, match="_remarked failed"):
+        await rebuild_all_marked(worker_sessions(session))
+    await session.rollback()
+
+    fields = _the_pass(caplog)
+    assert (fields["groups"], fields["other_ms"], fields["total_ms"]) == (1, 3000, 3000)
+
+
+async def test_a_board_held_for_a_run_going_is_counted_and_builds_no_statistics(
+    session, users, caplog
+) -> None:
+    """With a run still going, a score mark leaves the built board held: the pass
+    counts it and runs none of the statistics."""
+    _, tasks, launch, _ = await _going_run(session)
+    job, _ = await _trial(session, launch, tasks[1], model=LATE, reward=0.25)
+    await _slot(session, launch, tasks[1], job)
+    await session.flush()
+    caplog.clear()
+
+    await drain_score_queue(session)
+
+    fields = _the_pass(caplog)
+    assert (fields["held"], fields["statistics_ms"]) == (1, 0)
+
+
+async def test_a_dataset_pass_logs_the_same_line_with_its_own_locks_and_reads(
+    session, users, caplog, monkeypatch
+) -> None:
+    """A dataset owner logs the line with kind=dataset; its group's lock and board read
+    count as lock and leaderboard time, and its judge's lock does not."""
+    dataset, members, _ = await _dataset(session)
+    await _group(session, dataset, members)
+    await _round(session, members)
+    await drain_score_queue(session, rebuild=False)
+    now = _fake_clock(monkeypatch)
+    locks = _slow(monkeypatch, analyze_stats, "_lock_dataset", now, 1)
+    reads = _slow(monkeypatch, analyze_stats, "score_saved_group", now, 2)
+    caplog.clear()
+
+    await rebuild_all_marked(worker_sessions(session))
+
+    fields = _the_pass(caplog)
+    assert (fields["kind"], fields["owner"], fields["groups"]) == (
+        "dataset",
+        str(dataset),
+        1,
+    )
+    # One lock in the group's step and one in the judge's: only the first is lock time.
+    assert len(locks) == 2
+    assert (fields["lock_ms"], fields["leaderboard_ms"]) == (1000, 2000 * len(reads))
+
+
+async def test_a_dirty_dataset_setup_is_counted_too(
+    session, users, caplog, monkeypatch
+) -> None:
+    """The other kind of setup, a public dataset's, shows setups=1 and its lock wait as
+    setup_wait_ms under kind=dataset."""
+    _, context = await _setup(session, "public", evidence=True)
+    await leaderboard_model_refresh.mark_setups(session, "dataset", [context.row.id])
+    now = _fake_clock(monkeypatch)
+    waits = _slow(monkeypatch, leaderboard_model_refresh, "lock_setup", now, 1)
+    caplog.clear()
+
+    await rebuild_all_marked(worker_sessions(session))
+
+    fields = _the_pass(caplog)
+    assert len(waits) == 1
+    assert (fields["kind"], fields["setups"], fields["setup_wait_ms"]) == (
+        "dataset",
+        1,
+        1000,
+    )
+
+
+async def test_the_seeding_helper_writes_what_the_app_writes(session, users) -> None:
+    """Seeded at 2 configurations by 3 tasks, the trials drain through the app's own
+    projection and build a board of 2 rows and 3 tasks, with no row put in by hand."""
+    benchmark, _, _ = await seed_board_evidence(session, 2, 3)
+    assert not list(await session.scalars(sa.select(ScoreRefreshQueue)))
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(TrialOutcome)) == 6
+    )
+
+    await rebuild_all_marked(worker_sessions(session))
+
+    [(page, tasks)] = (
+        await session.execute(
+            sa.select(AnalyzeGroupStats.page, AnalyzeGroupStats.task_ids).where(
+                AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id
+            )
+        )
+    ).all()
+    assert (len(page["items"]), len(tasks)) == (2, 3)
+
+
+async def test_a_dirty_model_setup_is_counted_with_its_lock_wait_and_page_read(
+    session, users, caplog, monkeypatch
+) -> None:
+    """A setup built in the pass shows setups=1, the wait for its lock as setup_wait_ms
+    and its page read as leaderboard_ms, all inside the pass's setups phase."""
+    benchmark, tasks = await _benchmark(session, 1)
+    await _settings(session, benchmark, tasks)
+    now = _fake_clock(monkeypatch)
+    waits = _slow(monkeypatch, leaderboard_model_refresh, "lock_setup", now, 1)
+    reads = _slow(monkeypatch, leaderboard_model_groups, "model_group_page", now, 2)
+    caplog.clear()
+
+    await rebuild_all_marked(worker_sessions(session))
+
+    fields = _the_pass(caplog)
+    assert (len(waits), len(reads)) == (1, 1)
+    assert (fields["setups"], fields["setup_wait_ms"], fields["leaderboard_ms"]) == (
+        1,
+        1000,
+        2000,
+    )
+    assert fields["setups_ms"] == 3000
+
+
+async def test_the_cli_refresh_logs_the_same_line_with_its_listing_phase(
+    session, users, caplog, monkeypatch
+) -> None:
+    """The command's own refresh of an asked benchmark logs the worker's line, its
+    listing refresh counted as listing_ms."""
+    benchmark = await _marked_benchmark(session)
+    now = _fake_clock(monkeypatch)
+    listings = _slow(monkeypatch, cli, "refresh_listed", now, 3)
+    monkeypatch.setattr(cli, "get_sessionmaker", lambda: worker_sessions(session))
+    monkeypatch.setattr(cli, "_asked_passes", {benchmark.benchmark_id})
+    caplog.clear()
+
+    await cli._refresh_asked_listings()
+
+    fields = _the_pass(caplog)
+    assert len(listings) == 1
+    assert (fields["kind"], fields["owner"]) == (
+        "benchmark",
+        str(benchmark.benchmark_id),
+    )
+    assert (fields["listing_ms"], fields["total_ms"], fields["groups"]) == (
+        3000,
+        3000,
+        1,
+    )

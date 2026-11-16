@@ -9,6 +9,7 @@ from uuid import UUID
 from temporalio import activity
 
 from ge_api.services.analyze_rebuild import rebuild_owner
+from ge_api.services.pass_timing import pass_lap, timed_pass
 from ge_api.services.public_benchmarks import refresh_listed
 from ge_worker.activity_heartbeat import heartbeating
 from ge_worker.workflows.analyze_rebuild import AnalyzeRebuildInput
@@ -33,18 +34,22 @@ class AnalyzeRebuildActivities:
     async def rebuild(self, request: AnalyzeRebuildInput) -> bool:
         """Rebuild the owner's marked boards; True when a mark arrived meanwhile."""
         owner = UUID(request.owner_id)
-        async with heartbeating():
-            again = await rebuild_owner(self.sessions, request.kind, owner)
-            try:
-                if not again and self.launch_watched is not None:
-                    await self.launch_watched(request.kind, owner)
-            finally:
-                # Review (PR 1529, refresh after score-follow passes) does not hold:
-                # since #1525 the score drain asks for this pass for every benchmark
-                # it marked (score_projection), so a scored run reaches the listing.
-                if request.kind == "benchmark":
-                    await refresh_listed(self.sessions, owner)
-            return again
+        with timed_pass(request.kind, owner) as tally:
+            async with heartbeating():
+                again = await rebuild_owner(self.sessions, request.kind, owner)
+                tally.counts["again"] = int(again)
+                try:
+                    if not again and self.launch_watched is not None:
+                        with pass_lap("watched"):
+                            await self.launch_watched(request.kind, owner)
+                finally:
+                    # Review (PR 1529, refresh after score-follow passes) does not hold:
+                    # since #1525 the score drain asks for this pass for every benchmark
+                    # it marked (score_projection), so a scored run reaches the listing.
+                    if request.kind == "benchmark":
+                        with pass_lap("listing"):
+                            await refresh_listed(self.sessions, owner)
+                return again
 
     def all(self) -> list[Callable[..., Any]]:
         """Every activity this class registers."""

@@ -1,5 +1,6 @@
 """Realistic saved-comparison evidence shared by integration and browser checks."""
 
+import string
 from datetime import timedelta
 from uuid import UUID, uuid4
 
@@ -10,6 +11,7 @@ from test_custom_benchmark_rounds_api import FINISHED, _benchmark, _digest, _tri
 from ge_api.db.tables import LeaderboardGroup, Task
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.run_groups import canonical_run_group_digest
+from ge_api.testing import drain_score_queue
 
 
 async def seed_comparison_evidence(session, task_count=2):
@@ -64,6 +66,32 @@ async def seed_comparison_evidence(session, task_count=2):
             )
     await session.flush()
     return benchmark, versions, runs
+
+
+def _model_name(index):
+    """Configuration *index*'s model: model-a first, as the board tests name them."""
+    return f"model-{string.ascii_lowercase[index]}" if index < 26 else f"model-{index}"
+
+
+async def seed_board_evidence(session, configurations, tasks, attempts=1):
+    """Score *attempts* trials of each of *configurations* models on each of *tasks* in
+    one launch and drain the queue, leaving the boards marked for a rebuild."""
+    benchmark, rows = await _benchmark(session, tasks)
+    group = await _launch(session, benchmark, rows, rows)
+    for config in range(configurations):
+        for index, task in enumerate(rows):
+            for attempt in range(attempts):
+                await _trial(
+                    session,
+                    group,
+                    task,
+                    model=_model_name(config),
+                    reward=((config * 7 + index * 3 + attempt * 5) % 11) / 10,
+                    finished_at=FINISHED + timedelta(minutes=index, seconds=attempt),
+                )
+    await session.flush()
+    await drain_score_queue(session, rebuild=False)
+    return benchmark, rows, group
 
 
 def comparison_document(settings, **overrides):

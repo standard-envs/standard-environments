@@ -72,6 +72,7 @@ from ge_api.services.leaderboard_scoring import (
 )
 from ge_api.services.leaderboard_sort import SortKey, order_page
 from ge_api.services.model_setup_tables import SETUP_KINDS, setup_kind
+from ge_api.services.pass_timing import pass_lap
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.score_state import scores_state
 from ge_api.services.stored_leaderboard import (
@@ -902,12 +903,13 @@ async def store_model_group_settings(
                 # `_families` raises, as the page does, for an unavailable saved task.
                 families = _families(context, _definition(context))
                 compared = [UUID(key) for key in families.values()]
-                page = await model_group_page(
-                    session,
-                    context,
-                    limit=max(1, len(context.groups)),
-                    use_prepared=False,
-                )
+                with pass_lap("leaderboard"):
+                    page = await model_group_page(
+                        session,
+                        context,
+                        limit=max(1, len(context.groups)),
+                        use_prepared=False,
+                    )
             except BenchmarkRevisionNotFound:
                 page = None
     await store_model_setup(session, settings_row, principal, page, compared)

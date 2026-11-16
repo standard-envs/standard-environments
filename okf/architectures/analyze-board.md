@@ -25,6 +25,9 @@ covers:
   - "services/api/src/ge_api/services/leaderboard_model_groups.py"
   - "services/api/src/ge_api/services/leaderboard_model_refresh.py"
   - "services/api/src/ge_api/services/score_projection.py"
+  - "services/api/src/ge_api/services/pass_timing.py"
+  - "services/api/tests/test_rebuild_timing.py"
+  - "scripts/time_board_rebuild.py"
   - "services/api/src/ge_api/services/watched_groups.py"
   - "services/api/src/ge_api/services/analyze_cells.py"
   - "services/api/src/ge_api/services/analyze_judging.py"
@@ -1083,6 +1086,53 @@ page would show the old selection), so the leaderboard reads the live computatio
 group with no document yet, or a partition its rebuild has not stored, shows as building
 where it answered 404. A replica-served leaderboard shows updating while its board is marked and redraws when the
 rebuild lands.
+
+## The pass's timing line
+
+Every pass logs one line, raised or not, from `timed_pass` in `pass_timing.py`: in the
+worker activity (`analyze_rebuild_pass`), in `rebuild_all_marked` (tests and recovery) and
+in the CLI's listing refresh (`_refresh_asked_listings`). It is an `info_line`, so it reaches
+the log under the API's WARNING root. It records time and counts and changes nothing a pass
+does or writes.
+
+```
+analyze rebuild kind=benchmark owner=<uuid> again=0 groups=3 partitions=4 held=0 setups=1
+  groups_ms=… judge_ms=… setups_ms=… watched_ms=… listing_ms=… other_ms=… total_ms=…
+  lock_ms=… leaderboard_ms=… selection_ms=… descriptive_ms=… statistics_ms=…
+  sectors_ms=… clean_ms=… page_ms=… parts_ms=… inputs_ms=… setup_wait_ms=…
+```
+
+The `_ms` fields are two families. The **phases** (`REBUILD_PHASES`) say where in the pass
+the time went and do not overlap: the group steps of `_rebuild_marked`, the judge step,
+`rebuild_model_group_settings`, the watched-group check and the public listing refresh (the
+last two run only in the worker activity and the CLI), and `other_ms`, `total_ms` less the
+rest, so the phases and `other_ms` sum to `total_ms`. The listing refresh is one phase and
+is not split further. The **steps** (`REBUILD_STEPS`) say what kind of work it was. A
+standard group and a model setup run the same code, so a step is summed across both, and
+the steps sum to no more than `groups_ms + setups_ms`:
+
+- `lock_ms`: the group's advisory lock (a benchmark's, or a dataset's in the group step;
+  the dataset judge step's lock is not counted).
+- `leaderboard_ms`: the read of the group's whole leaderboard (`benchmark_leaderboard`,
+  `score_saved_group`, `model_group_page`).
+- `selection_ms`: choosing the trials (`_selection` and `_failed_attempts` in `_document`,
+  not the in-memory work after them).
+- `descriptive_ms`, `statistics_ms`, `sectors_ms`, `clean_ms`: the descriptive SQL and the
+  reads after it, the statistics and sectors threads (timed from outside, so the hand-off
+  counts), and the recursive clean of the document.
+- `page_ms`, `parts_ms`, `inputs_ms`: `_keep_page`, `store_parts`, `store_inputs`.
+- `setup_wait_ms`: the wait for `lock_setup`.
+
+The counts: `groups` is group steps run, `partitions` is documents built, `held` is boards
+that returned early because a run was still going, `setups` is setups built and `again` is
+1 when a mark arrived during the pass.
+
+The tally is a `ContextVar` set for the length of a pass, so no signature carries it and a
+lap outside a pass does nothing. `lap` there is the one implementation of a lap: the score
+drain's `_lap` (`score_projection.py`) calls it with its own clock. A step that raises is
+still lapped, and a failed group or setup step is still swallowed and logged as before, so
+its line shows the time it spent. `scripts/time_board_rebuild.py` times a build of a 10 by
+330 benchmark on a temporary local database and prints each case's line fields.
 
 ## Delivery through Zero
 

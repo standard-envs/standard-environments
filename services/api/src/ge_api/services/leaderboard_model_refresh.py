@@ -31,6 +31,7 @@ from ge_api.services.model_setup_tables import (
     SETUP_KINDS,
     lock_setup,
 )
+from ge_api.services.pass_timing import pass_count, pass_lap
 
 logger = logging.getLogger(__name__)
 
@@ -237,7 +238,8 @@ async def rebuild_model_group_settings(
             async with sessions() as session, session.begin():
                 # Builds take turns on the setup's lock and never hold its row, which
                 # each scoring commit marks: 419 s an hour waited there (2026-11-12).
-                await lock_setup(session, settings_id)
+                with pass_lap("setup_wait"):
+                    await lock_setup(session, settings_id)
                 settings = await session.scalar(
                     sa.select(LeaderboardModelSettings).where(
                         LeaderboardModelSettings.id == settings_id, owned
@@ -245,6 +247,7 @@ async def rebuild_model_group_settings(
                 )
                 if settings is None or not settings.dirty:
                     continue
+                pass_count("setups")
                 held = table.settings_id == settings_id
                 boards = list(
                     await session.scalars(sa.select(table.board_id).where(held))
