@@ -57,7 +57,7 @@ Getting started defines Round in its Core concepts table and has a Roles section
 lab) with a "Who can read a run" table, both written from `ADMIN_ROLES`, `job_visible_to` and `can_read_run_group`;
 a run carrying a private skill's instructions is owner-only even for an admin. Run setup's Run on row names both
 lanes (Local Docker, GCP Batch); its boot disk row is not part of this slice. The Analyze guide has one heading for each board section and `analyze-se-analyze-where` for where a finished
-SE analyze report opens; Read a trial's section table lists what the trial page draws, and its transcript, grades
+SE analyze report opens; its Cost and tokens paragraph (`analyze-cost-p`) says a reasoning figure is what a harness reports in its usage, so one that reports none has none; Read a trial's section table lists what the trial page draws, and its transcript, grades
 and SE analyze headings are bound. Custom benchmarks' Tabs heading is bound to the tab strip (issue #1658, first
 slice), and the Benchmarks guide's Tabs heading under Open a benchmark to the catalog page's strip. `test_docs_seed.py` holds the import and update tests. `test_docs_seed_content.py` holds the checks of what
 the guides say and runs without the database. It checks the Round row, that the roles table has one row for each

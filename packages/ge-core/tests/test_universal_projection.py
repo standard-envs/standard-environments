@@ -434,7 +434,7 @@ def test_universal_projection_carries_everything_whole() -> None:
 
 
 @pytest.mark.parametrize(
-    ("usage", "prompt", "cached"),
+    ("usage", "prompt", "cached", "extra"),
     [
         # pi-stream.jsonl's message_end usage, with Claude writing 2000 to its cache.
         (
@@ -449,6 +449,7 @@ def test_universal_projection_carries_everything_whole() -> None:
             },
             24135,
             18176,
+            {"cache_write_input_tokens": 2000, "reasoning_tokens": 72},
         ),
         # cline-cli-stream.jsonl's run_result usage, likewise.
         (
@@ -461,11 +462,12 @@ def test_universal_projection_carries_everything_whole() -> None:
             },
             34760,
             14499,
+            {"cache_write_input_tokens": 2000},
         ),
     ],
 )
 def test_cache_writes_count_as_input_but_not_as_cache_reads(
-    usage: dict, prompt: int, cached: int
+    usage: dict, prompt: int, cached: int, extra: dict
 ) -> None:
     """A write is billed at 1.25x and a read at 0.1x, so the write stays out of
     `cached_tokens` and travels as the per-call key trajectory totals sum."""
@@ -474,4 +476,80 @@ def test_cache_writes_count_as_input_but_not_as_cache_reads(
     assert metrics is not None
     assert metrics["prompt_tokens"] == prompt
     assert metrics["cached_tokens"] == cached
-    assert metrics["extra"] == {"cache_write_input_tokens": 2000}
+    assert metrics["extra"] == extra
+
+
+def test_a_thinking_count_is_kept_apart_from_the_completion_it_is_part_of() -> None:
+    """antigravity-cli-stream.jsonl's step 3 usage: `thinking_tokens` is inside
+    `output_tokens`; `total_tokens` is input plus output, so the completion is 122."""
+    usage = {
+        "input_tokens": 15971,
+        "output_tokens": 122,
+        "thinking_tokens": 63,
+        "cache_read_tokens": 0,
+        "total_tokens": 16093,
+    }
+    assert universal_projection._metrics(usage) == {
+        "prompt_tokens": 15971,
+        "completion_tokens": 122,
+        "cached_tokens": 0,
+        "total_tokens": 16093,
+        "extra": {"reasoning_tokens": 63},
+    }
+
+
+def test_a_gemini_thoughts_count_is_a_reasoning_extra_and_not_completion() -> None:
+    """The Gemini CLI session record's `tokens` object names `thoughts` beside `output`;
+    the count is the step's `extra.reasoning_tokens` and never joins the completion."""
+    usage = {
+        "input": 4200,
+        "output": 310,
+        "cached": 1800,
+        "thoughts": 95,
+        "tool": 0,
+    }
+    metrics = universal_projection._metrics(usage)
+
+    assert metrics is not None
+    assert metrics["extra"] == {"reasoning_tokens": 95}
+    assert metrics["completion_tokens"] == 310
+
+
+def test_antigravity_steps_carry_the_thinking_tokens_the_stream_reports() -> None:
+    """Each step names the `thinking_tokens` of the usage it carries, in stream order;
+    the first usage is flushed with no turn pending, so all its counters are dropped."""
+    lines = _lines("antigravity-cli-stream.jsonl")
+    reported = [
+        e["step_update"]["usage"]["thinking_tokens"]
+        for e in (json.loads(line) for line in lines if line.strip())
+        if e.get("step_update", {}).get("usage")
+    ]
+    projector = shaped(HARNESS_SHAPES["antigravity-cli"])()
+    steps = [s for s in projector.feed(lines, finalize=True).steps if s.get("metrics")]
+    assert [s["metrics"]["extra"]["reasoning_tokens"] for s in steps] == reported[1:]
+
+
+@pytest.mark.parametrize(
+    ("fixture", "harness", "reasoning", "completion"),
+    [
+        # The fixtures' own `message_end` usage `reasoning` and `output` fields.
+        (
+            "pi-stream.jsonl",
+            "pi",
+            [166, 239, 24, 72, 31],
+            [408, 594, 259, 409, 392],
+        ),
+        # The fixture's `step_finish` `part.tokens`: a model that did not reason.
+        ("opencode-stream.jsonl", "opencode", [0, 0, 0, 0], [208, 120, 77, 35]),
+    ],
+)
+def test_each_step_keeps_the_reasoning_count_its_harness_reports(
+    fixture: str, harness: str, reasoning: list[int], completion: list[int]
+) -> None:
+    """pi and OpenCode name `reasoning` in their usage, which the fold dropped; the
+    completion stays the reported output."""
+    projector = shaped(HARNESS_SHAPES[harness])()
+    steps = [s for s in projector.feed(_lines(fixture), finalize=True).steps]
+    metrics = [s["metrics"] for s in steps if s.get("metrics")]
+    assert [m["extra"]["reasoning_tokens"] for m in metrics] == reasoning
+    assert [m["completion_tokens"] for m in metrics] == completion

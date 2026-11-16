@@ -1,0 +1,21 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2033-gemini-reasoning-tokens"
+  at: "2026-11-16T21:50:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read the reasoning_tokens and cache_write_tokens bullet of the trace metrics section against STEP_TOKEN_EXTRAS and FINAL_TOKEN_EXTRAS in trace_metrics.py, universal_projection._metrics, and the installed Harbor antigravity_cli._stream_usage_totals (input, output and cache reads only). The rest of the note was not re-read."
+  details: "The bullet now says a folded native transcript records a reasoning-named usage field as the step's metrics.extra.reasoning_tokens, that a one-step or missing sealed trace reads it from there, and that a sealed multi-step antigravity-cli trace reports reasoning only when Harbor records it."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2033-gemini-reasoning-tokens"
+  at: "2026-11-16T21:54:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read the reasoning_tokens bullet again after the review round against the reordered _metrics branches (reasoning is taken only by a key with no input, output or cache word), the pi and antigravity-cli fixtures (total excludes reasoning, so it is inside output) and trace_metrics.py. The rest of the note was not re-read."
+  details: "The bullet now says the folded reasoning count is recorded beside the completion and never added to it, and that antigravity-cli and pi report it inside their output tokens."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/2033-gemini-reasoning-tokens"
+  at: "2026-11-16T22:06:32Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note, then checked its Analyze guide sentence against services/api/src/ge_api/docs_seed/analyze.json (the analyze-cost-p and analyze-se-analyze-where block ids exist and the new Cost and tokens sentence reads as the note now says). The editor, discussion, import and update paragraphs were read but not checked against code."
+  details: "The Analyze guide sentence now names the Cost and tokens paragraph's statement that a reasoning figure is what a harness reports in its usage and that a harness reporting none has none."

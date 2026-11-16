@@ -710,6 +710,11 @@ class UniversalProjector:
             self.last_agent_message = message
 
 
+#: Words a usage key uses for tokens the model spent reasoning: `thinking_tokens` (agy),
+#: `reasoning` (pi, OpenCode), `thoughts` (the Gemini CLI records Harbor reads).
+_REASONING_WORDS = ("reason", "think", "thought")
+
+
 def _usage_total(usage: Mapping[str, Any]) -> int | None:
     for key in ("total", "total_tokens", "totalTokens"):
         value = usage.get(key)
@@ -730,6 +735,7 @@ def _usage_total(usage: Mapping[str, Any]) -> int | None:
 
 
 def _metrics(usage: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """One step's ATIF metrics from a native usage object; reasoning goes in `extra`."""
     if not usage:
         return None
     metrics: dict[str, Any] = {}
@@ -753,6 +759,11 @@ def _metrics(usage: Mapping[str, Any] | None) -> dict[str, Any] | None:
             metrics["prompt_tokens"] = metrics.get("prompt_tokens", 0) + value
         elif "output" in lower or "completion" in lower:
             metrics["completion_tokens"] = metrics.get("completion_tokens", 0) + value
+        elif any(word in lower for word in _REASONING_WORDS):
+            # A reasoning count no branch above took (its name holds no input, output or
+            # cache word) sits beside the completion and never adds to it.
+            extra = metrics.setdefault("extra", {})
+            extra["reasoning_tokens"] = extra.get("reasoning_tokens", 0) + value
     total = _usage_total(usage)
     if total is not None:
         metrics["total_tokens"] = total
