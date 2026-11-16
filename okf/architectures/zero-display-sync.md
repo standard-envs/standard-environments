@@ -177,8 +177,9 @@ after disconnect. A legacy fingerprint resets once. Alembic also compares the sa
 publication fingerprint before each transaction commits, because table DDL can change a
 whole-table publication's columns even when converge subsequently returns "already lists".
 That callback is registered before the migration replay guard and armed after the existing
-advisory lock. A commit before an autocommit block delivers its notification even if a
-later migration operation fails. Existing autocommit blocks change enums or indexes,
+advisory lock. Each revision commits on its own (`transaction_per_migration`), as does the
+commit before an autocommit block, and each delivers its notification even if a later
+migration operation fails. Existing autocommit blocks change enums or indexes,
 which do not change this fingerprint. Publication-affecting DDL must run transactionally
 under this hook. Administrative DDL outside these writers must increment the matching
 generation and queue `pg_notify('ge_zero_publication_changed', 'ge_zero_display')` in

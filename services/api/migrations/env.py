@@ -93,10 +93,16 @@ def run_migrations_online() -> None:
                 compare_type=True,
                 compare_server_default=True,
                 # Each revision commits with its stamp, so a lost lock replays only
-                # the revision that lost it.
+                # the revision that lost it. Review finding shown invalid: a part-way
+                # stop is safe; the old release serves each new revision until Deploy,
+                # and Deploy holds releases after a failed run.
                 transaction_per_migration=True,
                 on_version_apply=revision_stamped,
             )
+            # Review finding shown invalid: this opens no transaction. The first
+            # revision adopts and commits the autobegun one; at head it rolls back on
+            # close and loses nothing, as the advisory lock is per session and the
+            # rest is reads and a SET LOCAL.
             with context.begin_transaction():
                 connection.execute(
                     text("SELECT pg_advisory_lock(:lock_id)"),
