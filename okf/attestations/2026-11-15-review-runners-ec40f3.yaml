@@ -86,3 +86,10 @@
   status: pass
   method: "Re-read the Flow section (step 4 launch, step 6 retire, the outcome table) against launch, GithubRunners._status/still_queued/ended and the Runners protocol in services/api/src/ge_api/services/review_runners.py, and against test_review_runners.py (the ended=True idle and busy tests, the other-runner-took-it test, the mock-transport ended test). Did not re-read the runner image, entrypoint or security sections."
   details: "Step 4 now says the API asks whether the job has ended after the VM is created: a cancelled job loses its idle runner and VM, and a job another runner took keeps its runner."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runners"
+  at: "2026-11-16T01:37:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Flow (steps 4 and 6), the route table and the failure paragraph against services/api/src/ge_api/services/review_runners.py (launch, RunnerWithoutVm, Jobs.get_job) and the new tests in services/api/tests/test_review_runners.py; did not re-read the web relay, image, Terraform or IAM sections against their code"
+  details: "Added the held-name rule: a runner name GitHub holds answers 200 only when its Batch job exists and 500 when it does not, with nothing removed; added a route-table row and the leftover-runner redelivery consequence and its way out"

@@ -24,12 +24,13 @@ from ge_api.services.review_runners import (
     ReviewJob,
     RunnerExists,
     RunnerShape,
+    RunnerWithoutVm,
     launch,
     retire,
     signature_matches,
 )
 from ge_api.settings import get_api_settings
-from ge_core.gcp_batch.client import BatchJobExists, BatchJobRequest
+from ge_core.gcp_batch.client import BatchJobExists, BatchJobMissing, BatchJobRequest
 
 ROOT = Path(__file__).resolve().parents[3]
 _ENTRYPOINT = ROOT / "images/review-runner/entrypoint.sh"
@@ -149,6 +150,12 @@ class FakeBatch:
             raise self.error
         self.requests.append(request)
         return None
+
+    async def get_job(self, name: str) -> Any:
+        """Return the job created under this full name, else `BatchJobMissing`."""
+        if name.rsplit("/", 1)[1] not in {r.job_id for r in self.requests}:
+            raise BatchJobMissing(name)
+        return object()
 
     async def delete_job(self, name: str) -> None:
         """Record the job deleted."""
@@ -307,6 +314,21 @@ async def test_a_redelivery_starts_nothing_twice(client, api_app) -> None:
     assert (first.status_code, second.status_code) == (202, 200)
     assert len(batch.requests) == 1
     assert runners.removed == []
+
+
+async def test_a_redelivery_for_a_runner_with_no_vm_answers_500(api_app) -> None:
+    """GitHub holds the runner and Batch has no job: nothing started, so not 200."""
+    runners, batch = wire(api_app)
+    runners.registered.append(JOB.runner)
+    transport = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)
+
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as strict:
+        response = await post(strict, delivery())
+
+    assert response.status_code == 500
+    assert runners.removed == [] and batch.requests == []
 
 
 async def test_a_delivery_for_a_job_that_no_longer_waits_starts_nothing(
@@ -491,6 +513,30 @@ async def test_a_failed_take_back_of_a_held_job_id_still_raises_that_it_is_held(
         await launch(JOB, runners, FakeBatch(BatchJobExists("taken")), SHAPE)
 
     assert "review-runner-4242" in caplog.text
+
+
+async def test_a_runner_with_no_vm_fails_the_redelivery() -> None:
+    """A held name reads as started only when its Batch job exists; none is removed."""
+    runners, batch = FakeRunners(), FakeBatch()
+    runners.registered.append(JOB.runner)
+
+    with pytest.raises(RunnerWithoutVm, match="review-runner-4242"):
+        await launch(JOB, runners, batch, SHAPE)
+
+    assert runners.removed == [] and batch.requests == [] and batch.deleted == []
+
+
+async def test_a_failed_start_with_a_failed_take_back_fails_the_next_delivery() -> None:
+    """Batch refused and GitHub kept the runner: the redelivery must not answer 200."""
+    runners = FakeRunners(remove_error=RuntimeError("github is down"))
+    batch = FakeBatch(RuntimeError("quota"))
+
+    with pytest.raises(RuntimeError, match="quota"):
+        await launch(JOB, runners, batch, SHAPE)
+    with pytest.raises(RunnerWithoutVm):
+        await launch(JOB, runners, batch, SHAPE)
+
+    assert batch.requests == []
 
 
 async def test_a_job_cancelled_while_its_vm_was_created_loses_both() -> None:

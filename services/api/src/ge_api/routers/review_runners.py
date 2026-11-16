@@ -1,5 +1,5 @@
 """GitHub's `workflow_job` webhook: a queued review job starts its own runner VM, and
-the job's end deletes it; a replay finds its runner's name taken and starts nothing."""
+the job's end deletes it; a replay finds its runner and VM and starts nothing."""
 
 from __future__ import annotations
 
