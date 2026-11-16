@@ -82,3 +82,17 @@
   status: pass
   method: "Read the listing wake sentence against _claimable, listings_waiting and claim_listings in user_cli_models.py and wake_for_waiting_listings in cli_model_listing.py after the wake took the claim's own predicate. Did not re-read the rest of the note."
   details: "The cli-listing-asks row wakes the consumer while a claim could lease a request."
+- note: "okf/architectures/live-events.md"
+  by: "claude/1915-backoff-ceilings"
+  at: "2026-11-16T22:27:45Z"
+  kind: reread
+  status: pass
+  method: "Read the gateway-sync consumer paragraph of live-events.md and the Edits and stops sentences of platform-gateway.md against run_gateway_sync, wake_for_waiting_syncs and SYNC_RECONCILE_SUBJECT in se_key_access.py, the base's notice-deaf failure wait, and the display, listing and compute-usage consumers' notice-sensitive waits. Did not re-read the rest of either note."
+  details: "A gateway-sync failure backoff ignores ask notices and ends only on the reconcile's own notice (queue:gateway-sync-reconcile); an idle consumer wakes on either."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/1915-backoff-ceilings"
+  at: "2026-11-16T22:27:45Z"
+  kind: reread
+  status: pass
+  method: "Read the gateway-sync consumer paragraph of live-events.md and the Edits and stops sentences of platform-gateway.md against run_gateway_sync, wake_for_waiting_syncs and SYNC_RECONCILE_SUBJECT in se_key_access.py, the base's notice-deaf failure wait, and the display, listing and compute-usage consumers' notice-sensitive waits. Did not re-read the rest of either note."
+  details: "A gateway-sync failure backoff ignores ask notices and ends only on the reconcile's own notice (queue:gateway-sync-reconcile); an idle consumer wakes on either."

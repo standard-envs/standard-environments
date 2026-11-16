@@ -40,6 +40,7 @@ from ge_core.ports.secrets import SecretStore
 from ge_core.scrubber import scrub as shape_scrub
 
 __all__ = [
+    "SYNC_RECONCILE_SUBJECT",
     "SYNC_SUBJECT",
     "drain_sync_asks",
     "grant_se_key",
@@ -55,6 +56,8 @@ logger = logging.getLogger(__name__)
 
 #: The worker wake each ask's trigger sends (migration `c4f19a7e2d60`).
 SYNC_SUBJECT = "queue:gateway-sync"
+#: The reconcile's own notice: a failed pass's backoff ignores asks and ends on this.
+SYNC_RECONCILE_SUBJECT = "queue:gateway-sync-reconcile"
 #: Writes one settle makes while edits keep landing; each later edit has its own ask.
 SETTLE_ROUNDS = 3
 #: A failed pass's first retry waits this long, doubling while it keeps failing.
@@ -398,12 +401,14 @@ async def drain_sync_asks(
 
 
 async def wake_for_waiting_syncs(sessions: async_sessionmaker[AsyncSession]) -> bool:
-    """The reconcile's `gateway-sync-asks` pass: send the consumer's notice when any
-    ask waits, so asks a failing pass left drain within one reconcile period."""
+    """The reconcile's `gateway-sync-asks` pass: send its own notice when any ask waits,
+    so asks a failing pass left drain within one reconcile period."""
     async with sessions() as session, session.begin():
         if not await session.scalar(sa.select(sa.exists().select_from(GatewaySyncAsk))):
             return False
-        await session.execute(sa.select(sa.func.pg_notify(QUEUE_CHANNEL, SYNC_SUBJECT)))
+        await session.execute(
+            sa.select(sa.func.pg_notify(QUEUE_CHANNEL, SYNC_RECONCILE_SUBJECT))
+        )
     return True
 
 
@@ -415,14 +420,18 @@ async def run_gateway_sync(
     *,
     byok_enabled: bool,
 ) -> None:
-    """Serve each ask as it commits; asks outstanding at start or after a reconnect
-    are drained with no new event, and a failure backs off before its retry."""
-    # Review: "a notice ends the backoff early" was shown invalid: the reconcile row
-    # drains a long backoff's asks only through a notice, as in the other consumers.
+    """Serve each ask as it commits, draining asks left at start or after a reconnect;
+    a failed pass backs off until the reconcile's notice."""
+    # An ask notice cannot end a failure's backoff, or each settings flip would make a
+    # management write while the gateway fails; only the reconcile's notice does.
     backoff = FIRST_BACKOFF_SECONDS
-    with worker_wakes.subscription([SYNC_SUBJECT]) as changed:
+    with (
+        worker_wakes.subscription([SYNC_SUBJECT, SYNC_RECONCILE_SUBJECT]) as changed,
+        worker_wakes.subscription([SYNC_RECONCILE_SUBJECT]) as reconciled,
+    ):
         while not stop.is_set():
             changed.clear()
+            reconciled.clear()
             rest = None
             if worker_wakes.available:
                 try:
@@ -439,4 +448,4 @@ async def run_gateway_sync(
                     _log_pending("the queue", exc)
                     rest, backoff = backoff, backoff * 2
             # polling-allowed: retry gateway-sync-asks a failed pass's backoff only
-            await wait_for_change(changed, stop, rest)
+            await wait_for_change(changed if rest is None else reconciled, stop, rest)

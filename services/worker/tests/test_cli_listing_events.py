@@ -439,8 +439,8 @@ async def test_locked_ready_request_uses_failure_backoff_then_recovers(queue, lo
 
 
 async def test_a_failing_pass_keeps_doubling_its_wait_with_no_ceiling(monkeypatch):
-    """A pass that keeps failing waits 1, 2, 4 ... s with no ceiling (Code rule 12);
-    requests a long wait leaves are the reconcile's `cli-listing-asks` row's to wake."""
+    """A pass that keeps failing waits 1, 2, 4 ... s with no ceiling (Code rule 12); a
+    request in a long wait is woken by the reconcile's `cli-listing-asks` row."""
     wakes = WorkerWakes()
     wakes.resync()
     monkeypatch.setattr(listing, "worker_wakes", wakes)

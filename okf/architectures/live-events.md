@@ -611,9 +611,13 @@ row's insert sends the notice. A pass settles each asked
 subject once and deletes only the asks it read, so one committed meanwhile wakes the
 next pass; an empty table waits for a notice, reconnect or shutdown, and a failed
 subject keeps its asks and backs off from 1 s, doubling with no ceiling (Code rule 12).
-A notice ends that wait, and the reconcile's `gateway-sync-asks` row
-(`wake_gateway_sync_asks`, every 5 minutes) sends it while any ask waits. There is no
-other timer.
+An ask's notice does not end that wait, so a signed-in user flipping `PUT /settings/gateway-calls`
+cannot drive a management write per flip while LiteLLM fails (the wait was already deaf to asks
+before the ceiling went). The reconcile's `gateway-sync-asks` row (`wake_gateway_sync_asks`,
+every 5 minutes) sends its own notice, `queue:gateway-sync-reconcile`, while any ask waits, and
+that ends it; a consumer with nothing failing wakes on either notice. There is no other timer.
+The listing, display and compute-usage consumers still end a failure wait on any notice, as
+they did before.
 
 ## Browser: one EventSource, many queries
 
