@@ -22,6 +22,9 @@ if TYPE_CHECKING:
     from ge_core.harbor.custom_agents import CustomAgentBinding
 
 SOURCE_COMMAND = "ge registry refresh-harnesses"
+# Review finding shown invalid: editing this tuple needs no schema_version bump.
+# The hashes move anyway, and current_harness_registry treats a row whose
+# source_sha256 differs as stale, so the API rebuilds the snapshot on next read.
 _COMMON_SOURCE_PATHS = (
     "harbor/source_identity.py",
     "harbor/custom_agent_loader.py",

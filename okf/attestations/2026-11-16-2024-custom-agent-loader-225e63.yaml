@@ -32,12 +32,6 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because harbor/custom_agents.py (now data only), services/api/src/ge_api/services/agent_catalog.py (whose only change is moving the custom_agent_binding and load_custom_agent_class imports from ge_core.harbor.custom_agents to ge_core.harbor.custom_agent_loader), test_atlas_lhaw_port.py (same import move) and test_direct_port_source_closure.py changed. Searched the note for custom_agents, load_custom_agent_class, import_environment, closure and source hash; its records are historical trial results matched on harness and protocol, and none rests on where the loader lives. Not otherwise re-read."
-- note: "okf/runbooks/worker-loop.md"
-  by: "claude/2024-custom-agent-loader"
-  at: "2026-11-16T13:58:18Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Named because adapters/local_runner.py changed, whose only change is moving the custom_agent_binding and load_custom_agent_class imports from ge_core.harbor.custom_agents to ge_core.harbor.custom_agent_loader. Searched the note for custom_agents, load_custom_agent_class, custom_agent_binding, import_environment and source hash; its one match says the registry binds the twelve names through custom_agents.py and the runner resolves maintained import paths, which still holds. Not otherwise re-read."
 - note: "okf/architectures/platform-gateway.md"
   by: "claude/2024-custom-agent-loader"
   at: "2026-11-16T13:58:20Z"
@@ -62,3 +56,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because adapters/local_runner.py changed, whose only change is moving the custom_agent_binding and load_custom_agent_class imports from ge_core.harbor.custom_agents to ge_core.harbor.custom_agent_loader. Searched the note for custom_agents, load_custom_agent_class, custom_agent_binding, import_environment, _COMMON_SOURCE_PATHS and source hash and found no claim on them. Not otherwise re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2024-custom-agent-loader"
+  at: "2026-11-16T14:07:13Z"
+  kind: reread
+  status: pass
+  method: "Re-read the direct-harness qualification paragraph (twelve bindings through custom_agents.py, maintained import paths, refused caller-supplied paths, bindings shipped in the ge-core wheel) against CUSTOM_AGENT_BINDINGS and LocalHarborRunner in adapters/local_runner.py, which refuses a name with ':' or an import_path and resolves a bound name through custom_agent_binding and load_custom_agent_class. Did not re-read the rest of the note."
+  details: "Named load_custom_agent_class in custom_agent_loader.py as where the runner resolves the maintained import paths, since custom_agents.py now holds only the bindings."

@@ -95,6 +95,8 @@ def test_editing_the_port_loader_moves_every_source_hash(
 ) -> None:
     """Editing the loader that imports a port, or import_environment.py, changes
     every binding's hash."""
+    # Review finding shown invalid: copying the whole package costs 0.09-0.12s per
+    # case, and an exact copy keeps every closure path resolvable as it ships.
     root = Path(str(files("ge_core")))
     copy = tmp_path / "ge_core"
     shutil.copytree(root, copy, ignore=shutil.ignore_patterns("__pycache__"))
