@@ -18,3 +18,57 @@
   status: pass
   method: "Re-read the GET /runs/active table row against web/src/data/runs-client.ts (fetchActiveRuns at line 809: limit or offset goes to runsPage, otherwise everyActiveRun; everyActiveRun at line 830 pages on nextCursor until null and dedupes by id) and web/src/data/runs-hooks.ts (viaRest at line 307 gates the queryFn that calls fetchActiveRuns at line 313). Not read: the other table rows or the rest of the note."
   details: "The GET /runs/active row now cites runs-client.ts:809 and says it pages by next_cursor; the caller line is corrected to runs-hooks.ts:313."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/eq-09c-2004-findings"
+  at: "2026-11-16T20:46:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only: named because a source it covers changed (live-events, run-submission, zero-display-sync, routers runs.py, services runs.py, runs-client.ts, runs-hooks.ts). Searched for runs/active, cursor, next_cursor, offset, read_runs and list_runs: every match sits in an unrelated sentence (text offsets, analysis next_offset, a CLI or WorkOS cursor, a dated dataset offset, or run-list visibility and filter lines this change does not alter). Not read: the rest of each note."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-09c-2004-findings"
+  at: "2026-11-16T20:46:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only: named because a source it covers changed (live-events, run-submission, zero-display-sync, routers runs.py, services runs.py, runs-client.ts, runs-hooks.ts). Searched for runs/active, cursor, next_cursor, offset, read_runs and list_runs: every match sits in an unrelated sentence (text offsets, analysis next_offset, a CLI or WorkOS cursor, a dated dataset offset, or run-list visibility and filter lines this change does not alter). Not read: the rest of each note."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/eq-09c-2004-findings"
+  at: "2026-11-16T20:46:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only: named because a source it covers changed (live-events, run-submission, zero-display-sync, routers runs.py, services runs.py, runs-client.ts, runs-hooks.ts). Searched for runs/active, cursor, next_cursor, offset, read_runs and list_runs: every match sits in an unrelated sentence (text offsets, analysis next_offset, a CLI or WorkOS cursor, a dated dataset offset, or run-list visibility and filter lines this change does not alter). Not read: the rest of each note."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-09c-2004-findings"
+  at: "2026-11-16T20:46:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only: named because a source it covers changed (live-events, run-submission, zero-display-sync, routers runs.py, services runs.py, runs-client.ts, runs-hooks.ts). Searched for runs/active, cursor, next_cursor, offset, read_runs and list_runs: every match sits in an unrelated sentence (text offsets, analysis next_offset, a CLI or WorkOS cursor, a dated dataset offset, or run-list visibility and filter lines this change does not alter). Not read: the rest of each note."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-09c-2004-findings"
+  at: "2026-11-16T20:46:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only: named because a source it covers changed (live-events, run-submission, zero-display-sync, routers runs.py, services runs.py, runs-client.ts, runs-hooks.ts). Searched for runs/active, cursor, next_cursor, offset, read_runs and list_runs: every match sits in an unrelated sentence (text offsets, analysis next_offset, a CLI or WorkOS cursor, a dated dataset offset, or run-list visibility and filter lines this change does not alter). Not read: the rest of each note."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-09c-2004-findings"
+  at: "2026-11-16T20:46:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only: named because a source it covers changed (live-events, run-submission, zero-display-sync, routers runs.py, services runs.py, runs-client.ts, runs-hooks.ts). Searched for runs/active, cursor, next_cursor, offset, read_runs and list_runs: every match sits in an unrelated sentence (text offsets, analysis next_offset, a CLI or WorkOS cursor, a dated dataset offset, or run-list visibility and filter lines this change does not alter). Not read: the rest of each note."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/eq-09c-2004-findings"
+  at: "2026-11-16T20:46:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only: named because a source it covers changed (live-events, run-submission, zero-display-sync, routers runs.py, services runs.py, runs-client.ts, runs-hooks.ts). Searched for runs/active, cursor, next_cursor, offset, read_runs and list_runs: every match sits in an unrelated sentence (text offsets, analysis next_offset, a CLI or WorkOS cursor, a dated dataset offset, or run-list visibility and filter lines this change does not alter). Not read: the rest of each note."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/eq-09c-2004-findings"
+  at: "2026-11-16T20:46:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only: named because a source it covers changed (live-events, run-submission, zero-display-sync, routers runs.py, services runs.py, runs-client.ts, runs-hooks.ts). Searched for runs/active, cursor, next_cursor, offset, read_runs and list_runs: every match sits in an unrelated sentence (text offsets, analysis next_offset, a CLI or WorkOS cursor, a dated dataset offset, or run-list visibility and filter lines this change does not alter). Not read: the rest of each note."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/eq-09c-2004-findings"
+  at: "2026-11-16T20:46:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only: named because a source it covers changed (live-events, run-submission, zero-display-sync, routers runs.py, services runs.py, runs-client.ts, runs-hooks.ts). Searched for runs/active, cursor, next_cursor, offset, read_runs and list_runs: every match sits in an unrelated sentence (text offsets, analysis next_offset, a CLI or WorkOS cursor, a dated dataset offset, or run-list visibility and filter lines this change does not alter). Not read: the rest of each note."
