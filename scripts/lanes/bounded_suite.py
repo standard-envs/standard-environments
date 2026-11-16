@@ -688,11 +688,12 @@ def run(
                 text = log.read_text(errors="replace")
                 sys.stdout.write(text)
                 sys.stdout.flush()
-                if code in CONTINUE and (rows := log.with_suffix(".skips")).exists():
+                again = code == OVER_BUDGET and len(chunk) > 1
+                if not again and (rows := log.with_suffix(".skips")).exists():
                     skipped += [(f, r, n) for f, r, n in json.loads(rows.read_text())]
                 if on_chunk_exit is not None:
                     on_chunk_exit(chunk, code)
-                if code == OVER_BUDGET and len(chunk) > 1:
+                if again:
                     # A file at a time may fit the share the whole chunk outgrew.
                     print("bounded-suite: running its files one at a time", flush=True)
                     pending[:0] = [[file] for file in chunk]

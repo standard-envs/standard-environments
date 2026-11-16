@@ -21,13 +21,38 @@ def skip_reason(report: pytest.TestReport | pytest.CollectReport) -> str:
     return " ".join(reason.removeprefix("Skipped: ").split())
 
 
-def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
-    """Write each skipped test file with its reason and how many tests skipped for it.
-    The file is the test's own, where `-rs` names the helper that called `skip`."""
-    skipped = Counter(
-        (report.nodeid.partition("::")[0], skip_reason(report))
-        for report in terminalreporter.stats.get("skipped", [])
-    )
+class SkipRecord:
+    """Counts each skipped test's file and reason as its report arrives and writes them
+    when the session ends, which `--no-summary` and an `rss_budget` exit do not stop."""
+
+    def __init__(self, path: Path) -> None:
+        """Start an empty record for the file at *path*."""
+        self.path = path
+        self.skipped: Counter[tuple[str, str]] = Counter()
+
+    def count(self, report: pytest.TestReport | pytest.CollectReport) -> None:
+        """Count *report* when it skipped; an expected failure is not a skip.
+        The file is the test's own, where `-rs` names the helper that called `skip`."""
+        if report.skipped and not hasattr(report, "wasxfail"):
+            self.skipped[(report.nodeid.partition("::")[0], skip_reason(report))] += 1
+
+    def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
+        """Count a test that skipped in its setup or its body."""
+        self.count(report)
+
+    def pytest_collectreport(self, report: pytest.CollectReport) -> None:
+        """Count a file skipped whole, as `importorskip` skips it."""
+        self.count(report)
+
+    def pytest_sessionfinish(self) -> None:
+        """Write the rows in one rename, so a lane killed here leaves no half record."""
+        rows = [[file, reason, n] for (file, reason), n in sorted(self.skipped.items())]
+        partial = self.path.with_suffix(".partial")
+        partial.write_text(json.dumps(rows))
+        partial.replace(self.path)
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Keep the record only where the runner names a file for it."""
     if path := os.environ.get(SKIP_FILE):
-        rows = [[file, reason, n] for (file, reason), n in sorted(skipped.items())]
-        Path(path).write_text(json.dumps(rows))
+        config.pluginmanager.register(SkipRecord(Path(path)))
