@@ -69,3 +69,53 @@
   status: pass
   method: "Read the release-floor paragraphs against run_list_rows._store_with_floors, run_visibility.narrowed_row and run_floors, sync_reads.authorize, queries.ts visibleRuns and handler.ts; held by the three floor tests in test_run_withheld.py and the floor tests in run-paging.test.ts and handler.test.ts."
   details: "Replaced the Known limit paragraph with the release-floor rule; added the floor paragraph to the withheld-runs section."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T02:37:38Z"
+  kind: reread
+  status: pass
+  method: "Read both floor paragraphs against run_list_rows._shown and _store_with_floors after the mid-pass revocation fix; held by test_a_revocation_landing_mid_pass_still_floors_the_row_it_narrowed and the three earlier floor tests."
+  details: "The floor now follows the before/after stored rows instead of narrowed_row read before the write."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T02:37:38Z"
+  kind: reread
+  status: pass
+  method: "Read both floor paragraphs against run_list_rows._shown and _store_with_floors after the mid-pass revocation fix; held by test_a_revocation_landing_mid_pass_still_floors_the_row_it_narrowed and the three earlier floor tests."
+  details: "The floor now follows the before/after stored rows instead of narrowed_row read before the write."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T02:39:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Mid-pass floor fix (2026-11-16): named only as dependencies of run-submission.md and zero-display-sync.md; searched each body for _shown, narrowed_row, run_floors and floor, finding only worker-loop's stored run row consumer paragraph, which names the pass and stands; not re-read in full."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T02:39:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Mid-pass floor fix (2026-11-16): named only as dependencies of run-submission.md and zero-display-sync.md; searched each body for _shown, narrowed_row, run_floors and floor, finding only worker-loop's stored run row consumer paragraph, which names the pass and stands; not re-read in full."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T02:39:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Mid-pass floor fix (2026-11-16): named only as dependencies of run-submission.md and zero-display-sync.md; searched each body for _shown, narrowed_row, run_floors and floor, finding only worker-loop's stored run row consumer paragraph, which names the pass and stands; not re-read in full."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T02:39:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Mid-pass floor fix (2026-11-16): named only as dependencies of run-submission.md and zero-display-sync.md; searched each body for _shown, narrowed_row, run_floors and floor, finding only worker-loop's stored run row consumer paragraph, which names the pass and stands; not re-read in full."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T02:39:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Mid-pass floor fix (2026-11-16): named only as dependencies of run-submission.md and zero-display-sync.md; searched each body for _shown, narrowed_row, run_floors and floor, finding only worker-loop's stored run row consumer paragraph, which names the pass and stands; not re-read in full."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T02:39:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Mid-pass floor fix (2026-11-16): named only as dependencies of run-submission.md and zero-display-sync.md; searched each body for _shown, narrowed_row, run_floors and floor, finding only worker-loop's stored run row consumer paragraph, which names the pass and stands; not re-read in full."

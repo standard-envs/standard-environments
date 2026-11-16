@@ -530,6 +530,32 @@ async def test_a_pass_that_narrows_a_run_leaves_its_old_readers_a_floor(
     assert floor <= await _computed_ms(session, job.job_id)
 
 
+async def test_a_revocation_landing_mid_pass_still_floors_the_row_it_narrowed(
+    session, users, monkeypatch
+) -> None:
+    """A trial turned owner-only after the pass's first reads is stored narrowed, so
+    the floor follows the rows the pass wrote, not what the sources were before it."""
+    job, trial, task = await _public_run(session)
+    task.title = "Renamed"
+    await session.flush()
+    store = stored.store_runs
+
+    async def revoke_then_store(worker, job_ids) -> int:
+        """Turn the trial owner-only between the pass's first reads and its write."""
+        await worker.execute(
+            sa.update(Trial)
+            .where(Trial.trial_id == trial.trial_id)
+            .values(owner_only=True)
+        )
+        return await store(worker, job_ids)
+
+    monkeypatch.setattr(stored, "store_runs", revoke_then_store)
+    await _answer_asks(session)
+
+    floor = (await _floors(session, NON_OWNER))[str(job.job_id)]
+    assert floor <= await _computed_ms(session, job.job_id)
+
+
 async def test_a_pass_that_narrows_nothing_leaves_no_floor(session, users) -> None:
     """A rename moves the run's family key, which only filters, and narrows nothing,
     so no signed-in reader is given a floor for it (a visitor asks no answer)."""

@@ -37,7 +37,6 @@ from ge_api.services.run_group_summaries import without_prose
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.run_visibility import (
     HARBOR_RUN_KIND,
-    narrowed_row,
     run_audience_keys,
     run_family,
     run_lineage,
@@ -854,40 +853,48 @@ async def store_runs(session: AsyncSession, job_ids: Collection[UUID]) -> int:
     return len(written)
 
 
-async def _held_keys(
+async def _shown(
     session: AsyncSession, job_ids: Collection[UUID]
-) -> dict[UUID, set[str]]:
-    """The keys a viewer may hold (not `FILTER_KEYS`) each of *job_ids* holds now."""
-    held: dict[UUID, set[str]] = {}
-    rows = await session.execute(
-        sa.select(RunListKey.job_id, RunListKey.key).where(
-            RunListKey.job_id == _bound(job_ids)
-        )
-    )
-    for job_id, key in rows:
-        if not key.startswith(FILTER_KEYS):
-            held.setdefault(job_id, set()).add(key)
-    return held
+) -> dict[UUID, set[tuple[str, ...]]]:
+    """What each stored row of *job_ids* shows: its viewer keys (not `FILTER_KEYS`),
+    the trials whose reward its row and each part hold, and any preference it holds."""
+    bound = RunListRow.job_id == _bound(job_ids)
+    rewards = sa.func.jsonb_object_keys(RunListRow.row["trial_rewards"])
+    part_rewards = sa.func.jsonb_object_keys(RunListPart.body["trial_rewards"])
+    queries: list[sa.Select[Any]] = [
+        sa.select(RunListKey.job_id, sa.literal("key"), RunListKey.key).where(
+            RunListKey.job_id == _bound(job_ids),
+            ~sa.or_(*(RunListKey.key.startswith(key) for key in FILTER_KEYS)),
+        ),
+        sa.select(RunListRow.job_id, sa.literal("reward"), rewards).where(bound),
+        sa.select(RunListRow.job_id, sa.literal("preference"), sa.literal("")).where(
+            bound, RunListRow.row["human_preference"].as_string().is_not(None)
+        ),
+        sa.select(
+            RunListPart.job_id,
+            sa.literal("part"),
+            sa.func.concat_ws(" ", RunListPart.part, RunListPart.key, part_rewards),
+        ).where(RunListPart.job_id == _bound(job_ids)),
+    ]
+    shown: dict[UUID, set[tuple[str, ...]]] = {}
+    for query in queries:
+        for job_id, kind, value in await session.execute(query):
+            shown.setdefault(job_id, set()).add((kind, value))
+    return shown
 
 
 async def _store_with_floors(session: AsyncSession, job_ids: Collection[UUID]) -> None:
-    """Store the runs, flooring each whose write narrows it (a row showing more than the
-    live rule gives, or a key lost) under every key its old row held."""
-    before = await _held_keys(session, job_ids)
-    narrowed = set(
-        await session.scalars(
-            sa.select(RunListRow.job_id).where(
-                RunListRow.job_id == _bound(job_ids), narrowed_row()
-            )
-        )
-    )
+    """Store the runs, flooring each whose rewritten row stopped showing a key, reward
+    or preference its old row showed, under every key that old row held."""
+    before = await _shown(session, job_ids)
     await store_runs(session, job_ids)
-    after = await _held_keys(session, job_ids)
+    after = await _shown(session, job_ids)
     floors = [
-        {"job_id": job_id, "key": key}
-        for job_id, held in before.items()
-        if job_id in narrowed or held - after.get(job_id, set())
-        for key in held
+        {"job_id": job_id, "key": value}
+        for job_id, old in before.items()
+        if old - after.get(job_id, set())
+        for kind, value in old
+        if kind == "key"
     ]
     if floors:
         statement = insert(RunListFloor)
