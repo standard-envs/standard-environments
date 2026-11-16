@@ -26,6 +26,7 @@ _COMMON_SOURCE_PATHS = (
     "harbor/source_identity.py",
     "harbor/pin.py",
     "benchmark_agents/model.py",
+    "benchmark_agents/port_keys.py",
     "benchmark_agents/artifacts.py",
     "scrubber.py",
     "sensitive-key-policy.json",

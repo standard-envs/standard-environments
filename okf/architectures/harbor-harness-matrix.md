@@ -87,8 +87,23 @@ source path, so that edit changed every direct port's source hash. The retained
 snapshot is rebuilt when its hashes no longer match this image
 (`current_harness_registry`), and a smoke proof stays valid after an agent edit
 (ruling 2026-09-30).
-Fourteen retained real-run records bind all twelve policies to their current
-source hashes. The runner image contract covers the complete declared source
+A policy's closure is its declared files plus the shared ones
+(`_COMMON_SOURCE_PATHS`), and `test_direct_port_source_closure.py` fails when a
+hashed file imports a `ge_core` module the closure leaves out, relative imports
+included. Parent package `__init__.py` files stay unhashed: Python runs them
+on every port import, but the modules they load only define names, and a port
+that uses one of those names imports it from the package, which the test then
+flags, the root `ge_core` package included. The key names a port shares with the runner and the recorder
+(`SERVED_BY_CALLS_KEY`, `PROMPT_CACHE_MODELS_ENV`) live in
+`benchmark_agents/port_keys.py`, a shared path, so renaming one changes every
+port's hash; they used to sit in `trajectory_metrics.py` and
+`provider_upstreams.py`, which no closure hashed. The check also found
+`enterprisebench-react` running `apex_swe_model.py`'s context limit and history
+count without hashing that file, and it was added to the policy's closure
+(2026-11-16, #1983). Both changes moved the source hashes once.
+Fourteen retained real-run records prove all twelve policies. Each records the
+source hash it ran on, and proofs are matched on harness and protocol, not on
+that hash, so they still hold after these source edits. The runner image contract covers the complete declared source
 closure. Harbor still owns execution and environments; GUI select-to-results
 acceptance remains a separate gate.
 

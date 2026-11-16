@@ -5,7 +5,7 @@ import litellm
 import pytest
 from harbor.models.agent.context import AgentContext
 
-from ge_core.models.provider_upstreams import PROMPT_CACHE_MODELS_ENV
+from ge_core.benchmark_agents.port_keys import PROMPT_CACHE_MODELS_ENV
 
 
 def _agent(tmp_path, **kwargs):

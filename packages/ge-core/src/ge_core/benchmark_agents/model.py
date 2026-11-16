@@ -15,11 +15,10 @@ from harbor.agents.agent_auth_resolution import (
 )
 from harbor.models.agent.context import AgentContext
 
-from ge_core.harbor.trajectory_metrics import SERVED_BY_CALLS_KEY
-
-# provider_upstreams.py stays out of the direct-port hash. The agent reads a
-# map the runner wrote, so a catalog edit is not an agent-source change.
-from ge_core.models.provider_upstreams import PROMPT_CACHE_MODELS_ENV
+from ge_core.benchmark_agents.port_keys import (
+    PROMPT_CACHE_MODELS_ENV,
+    SERVED_BY_CALLS_KEY,
+)
 
 DIRECT_MODEL_CONNECTION = ModelConnectionSpec()
 _COMPLETION_FIELDS = {"max_tokens", "temperature", "top_p", "seed", "stop"}

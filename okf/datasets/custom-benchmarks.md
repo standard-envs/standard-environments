@@ -1022,7 +1022,8 @@ draw the same board over their community pool (2026-10-27), with the lineup in i
 
 The private benchmark detail header shows its name and privacy badge without a subtitle.
 Its tab strip (`role="tablist"`, "Benchmark views") carries `data-docs-target="custom-benchmark-tabs"`, the anchor
-for the Custom benchmarks guide's Tabs section; the public benchmark page's strip does not.
+for the Custom benchmarks guide's Tabs section; the public benchmark page's strip carries
+`data-docs-target="benchmark-tabs"`, the anchor for the Benchmarks guide's Tabs section.
 A draggable divider above the tabs resizes the metadata and repository details while
 keeping that header visible. Arrow keys resize it; Expand workspace hides the details,
 Show details restores them, and Reset layout clears the height saved for this user and
@@ -1047,9 +1048,12 @@ version the fork's `forked_from_digest` names (a private save copies its base ve
 Update, below, writes the newer origin version's, which is how the chip clears), and
 `latest_version` is the highest `accepted` version above it on the origin's line (same `org` and
 `name`), or null when there is none. A version in review, a private save (it lands as `draft`) and
-a rejected one do not count. Both versions are read through `visible_to` for the caller, the rule
-the task pages use. A newer version the reader cannot open is never named, so the fork reads as
-current. An origin version the reader cannot open makes `fork_origin` null. An admin sees every
+a rejected one do not count. The origin version itself is named in any review state the reader
+may open, so a fork of a draft, in-review or rejected version still names it to its forker
+(`test_fork_origin.py` fails if the origin query adds an accepted-only filter). Both versions are
+read through `visible_to` for the caller, the rule the task pages use. A newer version the reader
+cannot open is never named, so the fork reads as current. An origin version the reader cannot
+open makes `fork_origin` null. An admin sees every
 version. The rule does not depend on the lane a fork runs on. `task_reads` takes the reader as a
 required `principal`, so every route that returns task reads fills the field with the signed-in
 caller. The public benchmark snapshot passes `None`, a page with no viewer, so it sends no origin
@@ -1293,7 +1297,8 @@ order holding the old id, which Save order would post back.
   `?view=` (`components/view-tab.tsx`). Each page's views are listed once, in `lib/benchmark-views.ts`,
   which the server route and the client both read. A plain click switches in place and only rewrites the URL,
   with no router navigation, since Next reloads the page when the server answers from another build.
-  A middle, modified or right click opens the view in a new browser tab. When a Zero reconnect or a
+  A middle, modified or right click opens the view in a new browser tab. Each tab carries `data-docs-view`, which
+  the docs reader clicks to open the view that shows a section it reveals (`okf/architectures/docs-rendering.md`). When a Zero reconnect or a
   withdrawn stored row moves Leaderboard's or Analyze's access boundary, the page shows "Checking
   access…" and keeps Tasks, Prompts and Task QA mounted but hidden until the benchmark re-read
   answers; the actions, fields, notes and repository panel wait too, and a refused re-read removes them. The benchmark launcher keeps its picks (targets, rounds,

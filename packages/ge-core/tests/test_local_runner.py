@@ -39,6 +39,7 @@ from ge_core.adapters.local_runner import (
     UnsafeModelRoute,
     UnsafeRuntimeState,
 )
+from ge_core.benchmark_agents.port_keys import PROMPT_CACHE_MODELS_ENV
 from ge_core.credential_channel import RoleCredentialChannel
 from ge_core.harbor import evidence as harbor_evidence
 from ge_core.harbor.harness_hosts import run_hosts
@@ -54,7 +55,6 @@ from ge_core.models.credential import (
 )
 from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES
 from ge_core.models.market import CredentialSource
-from ge_core.models.provider_upstreams import PROMPT_CACHE_MODELS_ENV
 from ge_core.pinned_clis import UPDATE_OFF, judge_minimum_env
 from ge_core.ports.model_gateway import (
     GatewayKind,

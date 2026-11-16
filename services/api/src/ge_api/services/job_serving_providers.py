@@ -14,8 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobGatewayRoute, JobServingProvider, Trial
 from ge_api.services.trial_policy import agent_step_count
+from ge_core.benchmark_agents.port_keys import SERVED_BY_CALLS_KEY
 from ge_core.harbor.step_agents import STEPS_WITH_AGENT_JSONPATH
-from ge_core.harbor.trajectory_metrics import SERVED_BY_CALLS_KEY, served_by_calls
+from ge_core.harbor.trajectory_metrics import metric_number, served_by_calls
 from ge_core.ports.gateway_route import GatewayUsage
 
 
@@ -98,6 +99,14 @@ async def record_trial_serving_providers(session: AsyncSession, job_id: UUID) ->
             # so a bad mapping came from another writer and is dropped whole.
             for provider, calls in (served_by_calls(value) or {}).items():
                 totals[(model, provider)] = totals.get((model, provider), 0) + calls
+    # Review finding shown invalid: a total the bigint column cannot hold is dropped
+    # unlogged, as a bad per-trial count is; only hand-written metadata near 2^63-1
+    # calls reaches it, and platform-gateway.md states the rule.
+    totals = {
+        key: total
+        for key, total in totals.items()
+        if metric_number(total, count=True) is not None
+    }
     # A receipt-less re-import replaces a trial's payload, so rebuild, never merge.
     await session.execute(
         sa.delete(JobServingProvider).where(

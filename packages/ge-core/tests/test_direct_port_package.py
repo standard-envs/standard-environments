@@ -34,6 +34,11 @@ DIRECT_TESTS = (
     "test_enterpriseops_react_port.py",
     "test_harbor_task_tools.py",
 )
+# Review finding shown invalid: this row is the registry, not a copy of the skipif.
+# Deriving it would mean parsing test source, and a missing row fails the smoke's
+# no-skip check instead of passing without the binary.
+#: Binaries a direct suite runs; the probe's PATH adds a link to each, nothing more.
+PROBE_BINARIES = ("tmux",)
 LICENSE_FILES = (
     Path("LICENSE-MIT-APEX-SWE"),
     Path("LICENSE-MIT-ENTERPRISEBENCH"),
@@ -133,13 +138,25 @@ def copied_test_root(tmp_path: Path) -> Path:
     return copied
 
 
-def _probe_env() -> dict[str, str]:
+def _probe_bin(directory: Path) -> Path:
+    """A folder holding a link to each of `PROBE_BINARIES` found here, and nothing
+    else, so the probe's PATH exposes no other host tool."""
+    directory.mkdir()
+    for name in PROBE_BINARIES:
+        if (found := shutil.which(name)) is not None:
+            (directory / name).symlink_to(found)
+    return directory
+
+
+def _probe_env(bin_dir: Path) -> dict[str, str]:
+    """A minimal environment for the probe, its PATH the system default plus
+    `bin_dir`."""
     return {
         "LANG": "C.UTF-8",
         "LC_ALL": "C.UTF-8",
         "LITELLM_LOCAL_MODEL_COST_MAP": "true",
         "LITELLM_MODE": "PRODUCTION",
-        "PATH": os.defpath,
+        "PATH": os.pathsep.join([os.defpath, str(bin_dir)]),
         "PYTEST_ADDOPTS": "",
         "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
     }
@@ -162,7 +179,9 @@ def _run_probe(
             str(copied_test_root),
         ],
         cwd=run_directory,
-        env=_probe_env(),
+        env=_probe_env(
+            _probe_bin(run_directory.with_name(f"{run_directory.name}-bin"))
+        ),
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -218,3 +237,32 @@ def test_probe_refuses_noninstalled_package_before_collection(
     assert expected_error in result.stderr
     assert "test session starts" not in result.stdout
     assert "DIRECT_PACKAGE_PROBE=" not in result.stdout
+
+
+def test_probe_path_exposes_only_the_declared_binaries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Past the system default, the probe's PATH holds exactly `PROBE_BINARIES`,
+    whatever else the caller's PATH carries."""
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for name in (*PROBE_BINARIES, "git", "curl", "docker"):
+        (tools / name).write_text("#!/bin/sh\nexit 0\n")
+        (tools / name).chmod(0o755)
+    monkeypatch.setenv("PATH", str(tools))
+    seen: dict[str, str] = {}
+
+    def record(
+        command: list[str], *, env: dict[str, str], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        """Keep the probe's environment instead of running it."""
+        seen.update(env)
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", record)
+    _run_probe(tmp_path / "installed", tmp_path / "tests", tmp_path / "run", timeout=1)
+
+    default = set(os.defpath.split(os.pathsep))
+    extra = [entry for entry in seen["PATH"].split(os.pathsep) if entry not in default]
+    exposed = {name for folder in extra for name in os.listdir(folder)}
+    assert exposed == set(PROBE_BINARIES)

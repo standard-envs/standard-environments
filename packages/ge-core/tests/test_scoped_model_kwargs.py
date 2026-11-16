@@ -12,7 +12,7 @@ import litellm
 import pytest
 
 from ge_core.benchmark_agents.model import scoped_model_kwargs
-from ge_core.models.provider_upstreams import PROMPT_CACHE_MODELS_ENV
+from ge_core.benchmark_agents.port_keys import PROMPT_CACHE_MODELS_ENV
 
 _DEFAULT_POINTS = [
     {"location": "message", "role": "system"},

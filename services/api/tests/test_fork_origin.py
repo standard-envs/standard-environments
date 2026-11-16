@@ -36,8 +36,9 @@ async def _origin_version(
     text: str | None = None,
     state: ReviewState = ReviewState.ACCEPTED,
     name: str = "acme/widget",
+    pusher: str = OWNER,
 ) -> Task:
-    """One version of *name* pushed by OWNER, in the review state given."""
+    """One version of *name* pushed by *pusher*, in the review state given."""
     write_bundle(root, name=name)
     if text is not None:
         (root / "instruction.md").write_text(f"{text}\n")
@@ -45,7 +46,7 @@ async def _origin_version(
         await ingest_bundle(
             session,
             storage,
-            Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+            Principal(user_id=pusher, role=Role.CONTRIBUTOR),
             root,
             layered=True,
         )
@@ -127,6 +128,31 @@ async def test_a_fork_of_the_newest_accepted_version_is_current(
     expected = {"version": 1, "latest_version": None, "can_update": False}
     assert await _origin_everywhere(client, fork_id, benchmark_id) == [expected] * 4
     assert (await _read(client, f"/tasks/{origin.task_id}"))["fork_origin"] is None
+
+
+# Review finding shown invalid: FORKER pushes each source so it can open and fork it;
+# who else may read an origin is `visible_to`'s rule, which the unreadable-origin test
+# below checks for another reader and an admin.
+@pytest.mark.parametrize(
+    "source_state", [ReviewState.DRAFT, ReviewState.IN_REVIEW, ReviewState.REJECTED]
+)
+async def test_a_fork_of_a_nonaccepted_source_still_names_it(
+    session, client, users, bundle_storage, tmp_path: Path, source_state
+) -> None:
+    """A fork names its source version in any review state, and a newer accepted
+    version still makes it behind."""
+    source = await _origin_version(
+        session, bundle_storage, tmp_path / "v1", state=source_state, pusher=FORKER
+    )
+    fork_id, benchmark_id = await _fork_into_benchmark(client, source)
+    current = await _origin_everywhere(client, fork_id, benchmark_id)
+    await _origin_version(
+        session, bundle_storage, tmp_path / "v2", text="second", pusher=FORKER
+    )
+
+    behind = await _origin_everywhere(client, fork_id, benchmark_id)
+    assert current == [{"version": 1, "latest_version": None, "can_update": False}] * 4
+    assert behind == [{"version": 1, "latest_version": 2, "can_update": True}] * 4
 
 
 async def test_an_origin_version_the_reader_cannot_read_is_never_named(
