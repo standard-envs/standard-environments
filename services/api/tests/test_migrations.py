@@ -4656,6 +4656,8 @@ def test_spend_limit_columns_are_dropped_and_a_downgrade_restores_them_empty(
 def test_anthropic_gateway_protocol_downgrade_refuses_and_preserves_route(
     downgrade_refusal_database: str,
 ) -> None:
+    """152b1c2d3e4f refuses while an Anthropic-compatible route exists, so the downgrade
+    stops at the refusing revision, reverts the steps above it and keeps the route."""
     config = _alembic_config(downgrade_refusal_database)
     engine = sa.create_engine(
         downgrade_refusal_database.replace("+asyncpg", "+psycopg")
@@ -4714,10 +4716,12 @@ def test_anthropic_gateway_protocol_downgrade_refuses_and_preserves_route(
                 )
                 == "anthropic_compatible"
             )
-            assert (
-                connection.scalar(sa.text("SELECT version_num FROM alembic_version"))
-                == "c3a71f9d2e58"
-            )
+        # c3a71f9d2e58 (the first step) and 154g1a2b3c4d (the last above the refusal)
+        # were downgraded and committed before 152b1c2d3e4f refused.
+        version, documents = _version_and_columns(engine, "task_metadata_documents")
+        assert (version, documents) == ("152b1c2d3e4f", [])
+        _, run_group_columns = _version_and_columns(engine, "run_groups")
+        assert "comparison_fingerprint_digest" not in run_group_columns
     finally:
         command.upgrade(config, "head")
         with engine.begin() as connection:
@@ -6045,8 +6049,8 @@ async def test_judge_context_snapshot_column_is_nullable(session) -> None:
 def test_additional_grading_downgrade_refuses_while_one_exists(
     downgrade_refusal_database: str,
 ) -> None:
-    """d8e2a61f4c97: the code before it would count another judge's grading as a
-    replacing regrade, so the downgrade is refused and the row and column stay."""
+    """d8e2a61f4c97: older code counts another judge's grading as a replacing regrade,
+    so the downgrade stops at the refusing revision and keeps the row and column."""
     config = _alembic_config(downgrade_refusal_database)
     engine = sa.create_engine(
         downgrade_refusal_database.replace("+asyncpg", "+psycopg")
@@ -6091,10 +6095,12 @@ def test_additional_grading_downgrade_refuses_while_one_exists(
                 )
                 == "additional"
             )
-            assert (
-                connection.scalar(sa.text("SELECT version_num FROM alembic_version"))
-                == alembic_head()
-            )
+        # 3f1d6b9a2c47 (run_list_floors) and e7a30c51d9b4 (replaces_trial_id), both
+        # above the refusal, were downgraded and committed before d8e2a61f4c97 refused.
+        version, floors = _version_and_columns(engine, "run_list_floors")
+        assert (version, floors) == ("d8e2a61f4c97", [])
+        _, executions = _version_and_columns(engine, "run_group_attempt_executions")
+        assert "replaces_trial_id" not in executions
     finally:
         command.upgrade(config, "head")
         with engine.begin() as connection:

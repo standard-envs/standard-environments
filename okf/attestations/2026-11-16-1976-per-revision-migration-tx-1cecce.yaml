@@ -12,3 +12,17 @@
   status: unknown
   method: "Dependency-only: Searched the body for test_migrations, migration, alembic, env.py, lock and transaction: it names test_migrations.py only in its covers list and in earlier attestation records, and states nothing about migration transactions or lock retries. Not otherwise re-read."
   details: "Attestation only: test_migrations.py gains two env.py lock-retry tests and a fixture that writes throwaway revisions; nothing this note states about Skill2Env changes."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/1976-per-revision-migration-tx"
+  at: "2026-11-16T21:07:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the retry section's last paragraph against services/api/migrations/env.py (transaction_per_migration=True, on_version_apply=revision_stamped) and the two refused-downgrade tests in services/api/tests/test_migrations.py, which now assert the refusing revision's stamp (152b1c2d3e4f, d8e2a61f4c97) and that tables and columns from revisions above it are gone. Did not re-read the other sections."
+  details: "Added one sentence: a downgrade a revision refuses stops at that revision, every revision above it stays downgraded, and alembic_version holds the refusing revision."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/1976-per-revision-migration-tx"
+  at: "2026-11-16T21:07:26Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the paragraph on migration tests that refuse a downgrade, against services/api/migrations/env.py (transaction_per_migration=True) and the refused-downgrade tests in services/api/tests/test_migrations.py. Did not re-read the rest of the note."
+  details: "The paragraph said a later refusal rolls back the revision stamp; it now says a refusal rolls back only the refusing revision's open transaction, so DDL it already autocommitted and every revision above it stay changed."
