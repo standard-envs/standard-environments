@@ -195,6 +195,7 @@ missing.
 
 **Start** from the checkout, after `mise run dev:db` and with the API and web started
 as in sections 1 and 2 plus the Zero values below (ports for web 3090 and API 8020).
+A new worktree runs `mise trust` once first; mise refuses an untrusted checkout's tasks.
 On a database with no publication, `dev:zero` creates it through
 `infra/zero/bootstrap.py`'s rendering, without its `ALTER ROLE` line; later
 `migrate.py` runs keep it current.

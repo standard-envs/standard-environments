@@ -10,6 +10,7 @@ import argparse
 import asyncio
 import importlib.util
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -115,9 +116,11 @@ def setup_message(statements: list[str], facts: ServerFacts) -> str:
 def zero_environment(
     checkout: Path, upstream: str, web_port: int | None, api_url: str
 ) -> dict[str, str]:
-    """What the launcher reads: this stack's database, API, replica file and ports."""
+    """What the launcher reads: this stack's database, API, replica file and ports, and
+    the admin password zero-cache requires, made for this start only."""
     zero, streamer, query = zero_ports(web_port)
     return {
+        "ZERO_ADMIN_PASSWORD": secrets.token_hex(32),
         "ZERO_UPSTREAM_DB": upstream,
         "GE_ZERO_AUTHORIZE_URL": f"http://127.0.0.1:{urlsplit(api_url).port}/sync/authorize",
         "ZERO_REPLICA_FILE": str(replica_folder(checkout) / "replica.db"),

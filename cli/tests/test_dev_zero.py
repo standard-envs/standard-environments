@@ -189,6 +189,22 @@ def test_the_environment_names_its_own_replica_and_the_stacks_api(
     assert ports == ("4938", "4939", "4940")
 
 
+def test_each_start_gives_zero_cache_an_admin_password_of_its_own(
+    tmp_path: Path,
+) -> None:
+    """zero-cache refuses to start without one (first real start, 2026-11-16); it is
+    made per start, so no shared value exists to leak."""
+    dev_zero = _load_dev_zero()
+    calls = _Calls(dev_zero)
+
+    _start(dev_zero, calls, tmp_path)
+    _start(dev_zero, calls, tmp_path)
+
+    first, second = (env["ZERO_ADMIN_PASSWORD"] for env in calls.launched)
+    assert len(first) == 64 and int(first, 16) >= 0
+    assert first != second
+
+
 def _replica(tmp_path: Path) -> Path:
     """A replica file where the start puts one."""
     replica = tmp_path / ".ge-data" / "zero" / "replica.db"
