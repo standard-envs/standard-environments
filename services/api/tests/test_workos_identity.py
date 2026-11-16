@@ -85,12 +85,12 @@ async def test_existing_identity_does_not_create_or_reset_contributor_standing(
             assert profile.accepted_task_count == 3
 
 
-def _signed_identity(sessions, subject, email=None, workos_users=None):
-    """The real OIDC adapter over `sessions` and `workos_users`, and headers with a
-    token for `subject` that carries `email` as its signed claim when given."""
-    # Review finding shown invalid: these local imports match
-    # test_signed_users_cannot_read_each_others_credentials in this file, and the
-    # ge-core token builder lives in that package's tests, which API tests never import.
+def _signed_identity(sessions, *subjects, email=None, workos_users=None):
+    """The real OIDC adapter over `sessions` and `workos_users`, then headers for each
+    subject with a token that carries `email` as its signed claim when given."""
+    # Review finding shown invalid: these local imports follow this file's idiom of
+    # importing inside the function that uses them, and the ge-core token builder
+    # lives in that package's tests, which API tests never import.
     import json
     import time
 
@@ -114,17 +114,20 @@ def _signed_identity(sessions, subject, email=None, workos_users=None):
         ),
     )
     now = int(time.time())
-    claims = {
-        "iss": "https://api.workos.com/",
-        "sub": subject,
-        "sid": "test-session",
-        "iat": now,
-        "exp": now + 300,
-    }
-    if email is not None:
-        claims["email"] = email
-    token = jwt.encode(claims, key, algorithm="RS256", headers={"kid": "test-key"})
-    return identity, {"Authorization": f"Bearer {token}"}
+    headers = []
+    for subject in subjects:
+        claims = {
+            "iss": "https://api.workos.com/",
+            "sub": subject,
+            "sid": "test-session",
+            "iat": now,
+            "exp": now + 300,
+        }
+        if email is not None:
+            claims["email"] = email
+        token = jwt.encode(claims, key, algorithm="RS256", headers={"kid": "test-key"})
+        headers.append({"Authorization": f"Bearer {token}"})
+    return identity, *headers
 
 
 async def _account_rows(sessions) -> tuple[int, int, int]:
@@ -348,22 +351,13 @@ async def test_current_identity_rejects_unauthenticated_requests(client, api_app
 async def test_signed_users_cannot_read_each_others_credentials(
     client, api_app, session, users
 ):
-    import json
-    import time
+    """Two signed-in subjects behind one OIDC adapter: only the owner reads the
+    credential, the other gets 403, and an unsigned request gets 401."""
     from uuid import uuid4
 
-    import httpx
-    import jwt
-    from cryptography.hazmat.primitives.asymmetric import rsa
-
     from ge_api.db.tables.credentials import UserCredential
-    from ge_core.adapters.oidc_identity import OidcIdentity
-    from ge_core.config import IdentitySettings
     from ge_core.models.credential import CredentialKind, CredentialProvider
 
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key()))
-    jwk["kid"] = "test-key"
     provider = "oidc:https://api.workos.com/:client_test"
     session.add_all(
         [
@@ -387,36 +381,12 @@ async def test_signed_users_cannot_read_each_others_credentials(
         expire_on_commit=False,
         join_transaction_mode="create_savepoint",
     )
-    identity = OidcIdentity(
-        IdentitySettings(
-            workos_client_id="client_test", oidc_issuer="https://api.workos.com/"
-        ),
-        DatabasePrincipalRepository(sessions),
-        transport=httpx.MockTransport(
-            lambda _: httpx.Response(200, json={"keys": [jwk]})
-        ),
-    )
+    identity, alice, bob = _signed_identity(sessions, "alice", "bob")
     api_app.state.services = replace(api_app.state.services, identity=identity)
     path = f"/settings/credentials/{credential.credential_id}"
-    for subject, expected in [("alice", 200), ("bob", 403)]:
-        encoded = jwt.encode(
-            {
-                "iss": "https://api.workos.com/",
-                "sub": subject,
-                "sid": "test-session",
-                "iat": int(time.time()),
-                "exp": int(time.time()) + 300,
-            },
-            key,
-            algorithm="RS256",
-            headers={"kid": "test-key"},
-        )
+    for headers, expected in [(alice, 200), (bob, 403)]:
         response = await client.get(
-            path,
-            headers={
-                "Authorization": f"Bearer {encoded}",
-                "X-Dev-User": users["contributor"],
-            },
+            path, headers={**headers, "X-Dev-User": users["contributor"]}
         )
         assert response.status_code == expected
         assert "secret_ref" not in response.json()
