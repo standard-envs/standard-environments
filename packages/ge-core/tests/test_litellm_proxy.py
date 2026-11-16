@@ -1418,6 +1418,25 @@ async def test_a_slow_background_refresh_still_replaces_the_listing(
     assert refreshed != first
 
 
+async def test_a_slow_cold_listing_still_lists_within_the_client_timeout() -> None:
+    """The client lists a gateway's models when the gateway answers the first listing
+    after 2 s, since only the client's timeout bounds a cold load."""
+
+    async def respond(_request: httpx.Request) -> httpx.Response:
+        """Answer the first listing after 2.2 s."""
+        await asyncio.sleep(2.2)
+        return httpx.Response(200, json={"data": [_platform_row("slow")]})
+
+    provider = PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=http
+        )
+        listed = await client.platform_models(provider)
+
+    assert [model.provider_model_id for model in listed] == ["cheaperinference/slow"]
+
+
 async def test_a_held_listing_expires_prices_that_aged_during_an_outage(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

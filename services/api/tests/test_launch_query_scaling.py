@@ -270,25 +270,23 @@ async def test_an_exact_target_launch_lists_credentials_once(
         await launch(2, False),
         await launch(8, False),
     )
-    (_, held_two, _), (_, held_eight, held) = (
+    (held_lists_two, held_two, _), (held_lists_eight, held_eight, held) = (
         await launch(2, True),
         await launch(8, True),
     )
 
     assert lists_eight == lists_two
+    assert held_lists_eight == held_lists_two
     assert held_eight - held_two == picked_eight - picked_two
     assert picked == expected
     assert held == expected
 
 
-async def test_a_pinned_launch_reads_its_release_digests_once(
-    client, session, users, monkeypatch, fake_catalogs, drain_starter
-):
-    """A launch pinning a harness whose installer checks digests reads that release's
-    recorded artifact once, not once per task."""
+async def _pinned_agy(client, session, monkeypatch, versions):
+    """An Antigravity sign-in listed on each of *versions*, whose releases record their
+    own linux digests; returns the dataset, its tasks, the sign-in and the digests."""
     from ge_api.db.tables import HarnessReleaseRow
 
-    del fake_catalogs
     dataset_id, tasks = await _benchmark(session, count=8)
     sign_in = await client.post(
         "/settings/credentials",
@@ -312,24 +310,27 @@ async def test_a_pinned_launch_reads_its_release_digests_once(
         headers=as_user(USER),
     )
     assert sign_in.status_code == 201, sign_in.text
-    await seed_cli_listing(
-        session,
-        sign_in.json()["credential_id"],
-        harness="antigravity-cli",
-        version="1.1.28",
-        slugs=[("gemini-3.8-flash", ["high", "medium", "low"])],
-    )
-    release = await session.get(HarnessReleaseRow, ("antigravity-cli", "1.1.28"))
-    assert release is not None
-    # The artifact shape adapters/github_releases._artifact records.
-    x64, arm = "sha256:" + "0" * 64, "sha256:" + "1" * 64
-    release.artifact = {
-        "url": "https://github.com/google-antigravity/antigravity-cli/releases/"
-        "download/1.1.28/agy_cli_linux_x64.tar.gz",
-        "digest": x64,
-        "member": "antigravity",
-        "platform_digests": {"linux_x64": x64, "linux_arm64": arm},
-    }
+    digests = {}
+    for index, version in enumerate(versions):
+        await seed_cli_listing(
+            session,
+            sign_in.json()["credential_id"],
+            harness="antigravity-cli",
+            version=version,
+            slugs=[("gemini-3.8-flash", ["high", "medium", "low"])],
+        )
+        release = await session.get(HarnessReleaseRow, ("antigravity-cli", version))
+        assert release is not None
+        # The artifact shape adapters/github_releases._artifact records.
+        x64, arm = "sha256:" + str(2 * index) * 64, "sha256:" + str(2 * index + 1) * 64
+        release.artifact = {
+            "url": "https://github.com/google-antigravity/antigravity-cli/releases/"
+            f"download/{version}/agy_cli_linux_x64.tar.gz",
+            "digest": x64,
+            "member": "antigravity",
+            "platform_digests": {"linux_x64": x64, "linux_arm64": arm},
+        }
+        digests[version] = f"linux_arm64={arm},linux_x64={x64}"
     await session.flush()
     app = client._transport.app  # type: ignore[attr-defined]
     app.state.services = replace(
@@ -348,6 +349,41 @@ async def test_a_pinned_launch_reads_its_release_digests_once(
     monkeypatch.setattr(
         "ge_api.routers.run_groups.resolve_run_group_sandboxes", resolved_sandboxes
     )
+    return dataset_id, tasks, UUID(sign_in.json()["credential_id"]), digests
+
+
+async def _version_digests(session, children) -> list:
+    """Each child's Harbor config `version_digests`, which its installer checks."""
+    return [
+        (await session.get(JobSubmission, UUID(child["job_id"])))
+        .harbor_job_config["agents"][0]["kwargs"]
+        .get("version_digests")
+        for child in children
+    ]
+
+
+def _agy_run(agy: UUID, version: str) -> dict:
+    """An Antigravity launch on *agy* pinning *version*."""
+    return {
+        "agents": ["antigravity-cli"],
+        "models": ["antigravity/gemini-3.8-flash"],
+        "agent_options": {"reasoning_effort": "high"},
+        "credential_id": str(agy),
+        "harness_versions": {"antigravity-cli": version},
+        "n_attempts": 1,
+        "sandbox": {"provider": "gcpbatch"},
+    }
+
+
+async def test_a_pinned_launch_reads_its_release_digests_once(
+    client, session, users, monkeypatch, fake_catalogs, drain_starter
+):
+    """A launch pinning a harness whose installer checks digests reads that release's
+    recorded artifact once, not once per task."""
+    del fake_catalogs
+    dataset_id, tasks, agy, digests = await _pinned_agy(
+        client, session, monkeypatch, ["1.1.28"]
+    )
 
     async def launch(count: int) -> tuple[int, list, list]:
         """Launch the first *count* tasks; return statements, bindings and digests."""
@@ -360,15 +396,7 @@ async def test_a_pinned_launch_reads_its_release_digests_once(
                 "task_ids": [str(task.task_id) for task in tasks[:count]],
             },
             "idempotency_key": f"pinned-{count}",
-            "run": {
-                "agents": ["antigravity-cli"],
-                "models": ["antigravity/gemini-3.8-flash"],
-                "agent_options": {"reasoning_effort": "high"},
-                "credential_id": sign_in.json()["credential_id"],
-                "harness_versions": {"antigravity-cli": "1.1.28"},
-                "n_attempts": 1,
-                "sandbox": {"provider": "gcpbatch"},
-            },
+            "run": _agy_run(agy, "1.1.28"),
         }
         thresholds = gc.get_threshold()
         gc.set_threshold(1, 1, 1)
@@ -383,19 +411,45 @@ async def test_a_pinned_launch_reads_its_release_digests_once(
         return (
             len([s for s in statements if "SAVEPOINT" not in s]),
             await _bindings(session, response),
-            [
-                (await session.get(JobSubmission, UUID(child["job_id"])))
-                .harbor_job_config["agents"][0]["kwargs"]
-                .get("version_digests")
-                for child in response.json()["children"]
-            ],
+            await _version_digests(session, response.json()["children"]),
         )
 
     # The first launch pays one-time reads a running API already holds.
     await launch(1)
-    (two, _, _), (eight, bound, digests) = await launch(2), await launch(8)
+    (two, _, _), (eight, bound, carried) = await launch(2), await launch(8)
 
     assert eight == two
-    agy = UUID(sign_in.json()["credential_id"])
     assert bound == [{CredentialRole.AGENT: agy}] * 8
-    assert digests == [f"linux_arm64={arm},linux_x64={x64}"] * 8
+    assert carried == [digests["1.1.28"]] * 8
+
+
+async def test_compared_pins_each_carry_their_own_release_digests(
+    client, session, users, monkeypatch, fake_catalogs, drain_starter
+):
+    """Compared versions share one model admission, yet each version's children carry
+    the digests of the release that version pins."""
+    del fake_catalogs
+    dataset_id, tasks, agy, digests = await _pinned_agy(
+        client, session, monkeypatch, ["1.1.28", "1.1.27"]
+    )
+
+    response = await client.post(
+        "/run-groups/comparisons",
+        json={
+            "dataset_id": str(dataset_id),
+            "selection": {
+                "mode": "subset",
+                "task_ids": [str(task.task_id) for task in tasks[:2]],
+            },
+            "idempotency_key": "compared-pins",
+            "runs": [_agy_run(agy, version) for version in digests],
+        },
+        headers=as_user(USER),
+    )
+
+    assert response.status_code == 202, response.text
+    carried = [
+        await _version_digests(session, group["children"])
+        for group in response.json()["groups"]
+    ]
+    assert carried == [[digests[version]] * 2 for version in digests]

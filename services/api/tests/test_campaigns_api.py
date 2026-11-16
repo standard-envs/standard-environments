@@ -64,6 +64,8 @@ OWN_JUDGE = {
     "REWARDKIT_JUDGE": "claude-code",
     "REWARDKIT_MODEL": "claude-haiku-4-5-20251001",
 }
+#: The env a job judged by `OWN_JUDGE` stores; a judge naming no level runs at medium.
+OWN_JUDGE_ENV = {**OWN_JUDGE, "CLAUDE_CODE_MODEL_EFFORT": "medium"}
 _DRAFT = {"draft_id": str(uuid4()), "expected_revision_id": str(uuid4())}
 SETUP_FIELDS = {
     "harness",
@@ -251,8 +253,7 @@ async def test_a_join_runs_on_the_campaigns_named_judge(
         .where(RunGroupJob.group_id == UUID(joined.json()["group_id"]))
         .distinct()
     )
-    # A judge naming no level runs at medium (2026-11-10).
-    assert dict(rows.all()) == {**OWN_JUDGE, "CLAUDE_CODE_MODEL_EFFORT": "medium"}
+    assert dict(rows.all()) == OWN_JUDGE_ENV
 
 
 async def test_a_duplicate_start_on_another_judge_names_the_judge(

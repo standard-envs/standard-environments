@@ -6,7 +6,7 @@ from uuid import UUID
 import pytest
 import sqlalchemy as sa
 from run_groups_api_support import USER
-from test_campaigns_api import OWN_JUDGE, _bench, _range
+from test_campaigns_api import OWN_JUDGE, OWN_JUDGE_ENV, _bench, _range
 
 from ge_api.db.tables import CampaignTask, JobEnv, RunGroupSummaryAsk, ScoreRefreshQueue
 from ge_api.services.score_drain import set_score_drain_starter
@@ -46,6 +46,27 @@ async def _counted(client, session, url: str, body: dict) -> tuple[dict, int]:
     return response.json(), len([s for s in statements if "SAVEPOINT" not in s])
 
 
+async def _child_envs(session, campaign_ids: list[str]) -> list[dict[str, str]]:
+    """Each bound child job's environment, one mapping per child of *campaign_ids*."""
+    jobs = (
+        await session.scalars(
+            sa.select(CampaignTask.job_id).where(
+                CampaignTask.campaign_id.in_([UUID(c) for c in campaign_ids]),
+                CampaignTask.job_id.is_not(None),
+            )
+        )
+    ).all()
+    envs: dict[UUID, dict[str, str]] = {job: {} for job in jobs}
+    rows = await session.execute(
+        sa.select(JobEnv.job_id, JobEnv.name, JobEnv.value).where(
+            JobEnv.job_id.in_(jobs)
+        )
+    )
+    for job, name, value in rows:
+        envs[job][name] = value
+    return list(envs.values())
+
+
 async def test_a_start_runs_no_statement_per_pledged_task(
     client, session, users, fake_catalogs, drain_starter
 ) -> None:
@@ -53,6 +74,8 @@ async def test_a_start_runs_no_statement_per_pledged_task(
     eight tasks run the statements two do."""
     dataset_id, run = await _bench(client, session, fake_catalogs, count=8)
     run = {**run, "env": OWN_JUDGE}
+
+    campaigns: list[str] = []
 
     async def start(last: int, key: str) -> int:
         """Start over ordinals 0 to *last*, end it, and return the statements."""
@@ -63,6 +86,7 @@ async def test_a_start_runs_no_statement_per_pledged_task(
             _range(run, 0, last, key, dataset_id=dataset_id),
         )
         assert started["claimed"] == last + 1
+        campaigns.append(started["campaign_id"])
         ended = await client.post(
             f"/campaigns/{started['campaign_id']}/end", headers=as_user(USER)
         )
@@ -74,7 +98,7 @@ async def test_a_start_runs_no_statement_per_pledged_task(
     two, eight = await start(1, "two"), await start(7, "eight")
 
     assert eight == two
-    assert await session.scalar(sa.select(sa.func.count()).select_from(JobEnv)) >= 11
+    assert await _child_envs(session, campaigns) == [OWN_JUDGE_ENV] * 11
 
 
 async def test_a_join_runs_no_statement_per_pledged_task(
@@ -105,3 +129,4 @@ async def test_a_join_runs_no_statement_per_pledged_task(
         )
     )
     assert bound == 12
+    assert await _child_envs(session, [started["campaign_id"]]) == [OWN_JUDGE_ENV] * 12

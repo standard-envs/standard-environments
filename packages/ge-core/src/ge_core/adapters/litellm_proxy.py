@@ -598,15 +598,9 @@ class LiteLlmProxyClient:
                     str(cached_error[1]), status_code=cached_error[1].status_code
                 )
             try:
-                async with asyncio.timeout(min(self._timeout, 2.0)):
-                    models = await self._load_platform_models(provider)
-            except TimeoutError:
-                error = LiteLlmProxyError("LiteLLM platform catalog timed out")
-                self._platform_model_error_cache[provider.id] = (
-                    monotonic() + _PLATFORM_CATALOG_CACHE_SECONDS,
-                    error,
-                )
-                raise error from None
+                # Only the client timeout bounds a cold load; no recorded incident calls
+                # for a shorter cap.
+                models = await self._load_platform_models(provider)
             except LiteLlmProxyError as error:
                 self._platform_model_error_cache[provider.id] = (
                     monotonic() + _PLATFORM_CATALOG_CACHE_SECONDS,
