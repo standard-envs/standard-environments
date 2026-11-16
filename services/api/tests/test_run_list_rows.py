@@ -73,6 +73,9 @@ IMMUTABLE_TABLES = [
     "human_review_candidates",
     "human_review_decisions",
 ]
+#: Tables whose seeds read child rows a delete cascades away and an insert precedes:
+#: their insert names no run, and each child's own insert asks.
+CHILD_SEEDED_TABLES = ["run_groups", "run_group_tasks", "run_group_attempt_slots"]
 IMMUTABLE, POINTED_AT = "23514", ("23503", "23001")
 MIGRATION = Path("services/api/migrations/versions/20261114_run_list_rows.py")
 
@@ -812,11 +815,7 @@ async def test_every_asked_table_asks_from_a_real_write(
     client, session, users, monkeypatch, bundle_storage, api_app
 ) -> None:
     """For each registry row: an update that moves no asked column asks nothing, and
-    deleting a row asks at least the runs its seeds name, through the installed SQL."""
-    # Review: "insert asks are not exercised" was shown invalid: dropped insert triggers
-    # fail `test_a_failed_pass_answers_each_run_alone_and_keeps_the_failed_runs_asks`,
-    # and all come from one `ask_sql` template, held to the registry by
-    # `test_the_migration_installed_the_registry_and_its_templates`.
+    deleting or re-inserting a row asks at least the runs its seeds name."""
     await _reviewed_regrade(
         client, session, users, monkeypatch, bundle_storage, api_app
     )
@@ -825,6 +824,7 @@ async def test_every_asked_table_asks_from_a_real_write(
     await _asked(session)
     unreached: list[str] = []
     held: list[str] = []
+    bare: list[str] = []
     for table, seeds, columns in stored.ASK_TABLES:
         key = [c.name for c in Base.metadata.tables[table].primary_key]
         reached = seeds.format(r="r")
@@ -843,15 +843,11 @@ async def test_every_asked_table_asks_from_a_real_write(
         match = " AND ".join(f"{c} = :{c}" for c in key)
         values = dict(zip(key, found, strict=True))
         on_row = " AND ".join(f"r.{c} = :{c}" for c in key)
-        named = set(
-            await session.scalars(
-                sa.text(
-                    f"SELECT seed.job_id FROM {table} r CROSS JOIN LATERAL "
-                    f"({reached}) seed(job_id) WHERE {on_row}"
-                ),
-                values,
-            )
+        names = sa.text(
+            f"SELECT seed.job_id FROM {table} r CROSS JOIN LATERAL "
+            f"({reached}) seed(job_id) WHERE {on_row}"
         )
+        named = set(await session.scalars(names, values))
         if columns:
             same = ", ".join(f"{c} = {c}" for c in columns)
             try:
@@ -870,9 +866,23 @@ async def test_every_asked_table_asks_from_a_real_write(
         try:
             async with session.begin_nested() as deleted:
                 await session.execute(
+                    sa.text(
+                        f"CREATE TEMP TABLE ask_kept AS SELECT * FROM {table} "
+                        f"WHERE {match}"
+                    ),
+                    values,
+                )
+                await session.execute(
                     sa.text(f"DELETE FROM {table} WHERE {match}"), values
                 )
                 asked = set(await session.scalars(sa.select(RunListAsk.job_id)))
+                await session.execute(sa.delete(RunListAsk))
+                await session.execute(
+                    sa.text(f"INSERT INTO {table} SELECT * FROM ask_kept")
+                )
+                inserted = set(await session.scalars(sa.select(RunListAsk.job_id)))
+                # A cascade took the row's children, so the seeds read what is left.
+                named_back = set(await session.scalars(names, values))
                 await deleted.rollback()
         except sa.exc.IntegrityError as refused:
             # Rows still point at it or it is evidence; its insert asked when written.
@@ -882,7 +892,11 @@ async def test_every_asked_table_asks_from_a_real_write(
             ), (table, refused)
             continue
         assert named - {None} <= asked, table
+        assert named_back - {None} <= inserted, table
+        if not named_back - {None}:
+            bare.append(table)
     assert unreached == [], unreached
+    assert bare == CHILD_SEEDED_TABLES, bare
     assert held == IMMUTABLE_TABLES, held
 
 
