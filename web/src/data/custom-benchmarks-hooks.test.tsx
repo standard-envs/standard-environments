@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -19,6 +19,7 @@ import { customBenchmark } from "./custom-benchmarks.test-support";
 afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
+  focusManager.setFocused(undefined);
 });
 
 // Code review, PR 576: a registry cached forever kept a pre-deploy form sending
@@ -123,6 +124,22 @@ it("reads the benchmark again at the first finite boundary after mounting on an 
   await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
   hook.rerender({ at: 5 });
   await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+});
+
+// Code review, PR 08: with the enabled gate gone, a return to a stale tab still read the benchmark over REST
+// while the replica was away.
+it("re-reads a stale benchmark when the window regains focus, but not while the replica is away", async () => {
+  const { read, hook } = mountDetail(5);
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+  await act(async () => { focusManager.setFocused(false); focusManager.setFocused(true); });
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  hook.rerender({ at: Infinity });
+  await act(async () => {
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(read).toHaveBeenCalledTimes(2);
 });
 
 it("reads the benchmark once when it mounts on a finite boundary, and again only when that moves forward", async () => {

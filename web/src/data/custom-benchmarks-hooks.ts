@@ -58,12 +58,14 @@ export function useCustomBenchmarks(devUserId: string, enabled = true) {
 }
 
 /** One of the caller's custom benchmarks, read again under the same key each time `readEpoch` moves forward,
- *  so the page keeps its data until that read answers. An infinite epoch starts no re-read. */
+ *  so the page keeps its data until that read answers. An infinite epoch starts no re-read, even on focus or reconnect. */
 export function useCustomBenchmark(devUserId: string, benchmarkId: string, readEpoch = 0) {
   const queryClient = useQueryClient();
+  const away = !Number.isFinite(readEpoch);
   const query = useBenchmarkQuery({
     queryKey: customBenchmarkKeys.detail(devUserId, benchmarkId),
     queryFn: ({ signal }) => fetchCustomBenchmark(benchmarkId, signal),
+    ...(away ? { refetchOnWindowFocus: false, refetchOnReconnect: false } : {}),
   });
   // The last finite epoch seen, so a mount on an infinite one still re-reads at the first finite boundary.
   const readAt = useRef(Number.isFinite(readEpoch) ? readEpoch : 0);

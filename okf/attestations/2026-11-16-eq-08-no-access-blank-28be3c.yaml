@@ -33,3 +33,10 @@
   status: pass
   method: "Read the added clause (a page that mounts on an infinite value re-reads at the first finite one) against the readAt initialisation in useCustomBenchmark in web/src/data/custom-benchmarks-hooks.ts; the hooks test 'reads the benchmark again at the first finite boundary after mounting on an infinite one' fails before the change and passes after. The rest of the note was not re-read."
   details: "Review round: a hook mounted on an infinite epoch never re-read at the first finite boundary; the paragraph now says it does."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/eq-08-no-access-blank"
+  at: "2026-11-16T20:30:53Z"
+  kind: reread
+  status: pass
+  method: "Read the added clause (an infinite value turns off the read's focus and reconnect refetches) against useCustomBenchmark in web/src/data/custom-benchmarks-hooks.ts, which passes refetchOnWindowFocus and refetchOnReconnect as false while the epoch is infinite; the hooks test 're-reads a stale benchmark when the window regains focus, but not while the replica is away' fails before the change (3 reads, 2 allowed) and passes after. The rest of the note was not re-read."
+  details: "Review round 1 (Codex P2): with the enabled gate gone, a focus return still read the benchmark over REST while the replica was away."
