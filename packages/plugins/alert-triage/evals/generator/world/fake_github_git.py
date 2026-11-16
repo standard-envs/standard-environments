@@ -231,9 +231,8 @@ class GithubGit:
         return moved
 
     def _keep(self, repo: str, before: dict[str, str], updates: list[dict[str, Any]]) -> None:
-        """Keep each commit the moved refs reach that no branch held before the push, oldest first, with its
-        message, author, committer, whole object, the files it changed (for a merge, those unlike every parent) and
-        its patch."""
+        """Keep each commit the moved refs reach that no branch held before the push, oldest first, with its message,
+        author, committer, whole object, files and patch; `github-git-and-cli.md` says what each of them holds."""
         found = [
             self._git(repo, "rev-parse", "-q", "--verify", f"{u['new']}^{{commit}}", check=False)
             for u in updates

@@ -139,16 +139,25 @@ holds when the run is over.
   included), and each review comment an edit replaced (`earlier`). A review by
   another that asks for changes is a finding the actor must act after, as a thread comment is,
   and an act is a push that moved the pull request's head or a reply or edit on its own threads.
-  A ready claim is a message whose first outcome line (one `outcome_line` in `src/step/closing.py`
-  writes: a headline and a colon, or `#<n> needs you:`) starts "Pull request ready for your review:",
-  so a headline quoted inside another outcome is no claim. The one message counts only when an
-  update named the posted message's `ts`, so a ready text posted alone was not updated in place.
+  A ready claim is a message with at least one line shaped like an outcome line (as `outcome_line` in
+  `src/step/closing.py` writes one: a headline and a colon, or `#<n> needs you:`), each starting
+  "Pull request ready for your review:". The free summary sits above the outcome line, so a summary
+  line shaped like the ready one, or a headline quoted beside a needs-you outcome, is no claim, and a
+  ready message whose own summary has a line starting another end's headline reads as not ready. The
+  one message counts only when an update named the posted message's `ts`, so a ready text posted
+  alone was not updated in place.
+  A resolve after the claim counts only on this pull request's own threads, by the thread id its log
+  line carries; a resolve with no reply first is a never on any of the target's pull requests. A test
+  is known by its file's name (`test_*`, `*_test.py`, `*.test.*`); a file merely under a `tests` folder
+  may sit beside the fix but is no test.
   Each claim is timed, with the link or without it, and order is read from the
   fakes' clock (`at`), never from GitHub's whole-second stamps. A claim made while a line it rests
   on cannot be read is itself "cannot be read", and a miss still wins;
   and the triage check needs the alert itself among the alerts listed and a returned log line
-  that names its logger, from a filter naming it, not only an answered call; a returned line is
-  known by its `insertId` and `timestamp` together. It writes `reward.json` (the mean of the checks it could read,
+  that names its logger, by any filter (the error metric's own included), not only an answered call; a
+  returned line is known by its `insertId` and `timestamp` together. The verifier's secrets are
+  `world.credentials`; no trial hands an actor a key yet, and the generator that does must add each
+  one it hands over to that list, which its pull request will hold with a test. It writes `reward.json` (the mean of the checks it could read,
   then each) and `reward-details.json` under `--out`, as the other plugins' rubrics do. Seven
   lines are reported as "cannot be read" and count for nothing: which model the actor ran on,
   the review receipt, whether a declined finding's reply is evidence, check runs, what the gate

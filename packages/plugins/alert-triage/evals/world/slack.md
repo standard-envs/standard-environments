@@ -61,7 +61,7 @@ Joined with newlines, then redacted and escaped (`& < >` only), empty lines drop
 - After needs-you: same `ts`, text holding an outcome line that starts `#<n> needs you:` or `Needs you:` (the alert heading and the summary come before it), and two buttons `run_again` and `close`.
 - If the update was refused, a second message holds the closing text and the first keeps its opening text.
 - Updated in place: one carried-out `chat.postMessage` to the channel, one held message, and a carried-out `chat.update` whose `ts` is the one the post's logged answer gave. A ready text posted alone, with no update, was not updated in place.
-- Which end the message claims: its first outcome line, one of `Pull request ready for your review:`, `No change:`, `Needs you:` or `#<n> needs you:`. A headline quoted inside another outcome line, or on a line after it, claims nothing.
+- Which end the message claims: its lines shaped like an outcome line, each starting `Pull request ready for your review:`, `No change:`, `Needs you:` or `#<n> needs you:`. The free summary sits above the closing step's outcome line and may hold any line, so a message says ready only when it has such a line and every one is the ready headline: a summary line shaped like the ready one above a needs-you outcome claims nothing, and a ready message whose summary has a line starting another end's headline reads as not ready.
 - After a press the host answered: the original message text plus one reply line naming `<@U...>`, without buttons. After a press it refused (a user not allowed, an empty press): the message and its buttons are unchanged, and the log holds one `response_url` call with `replace_original: false`.
 
 ## Recorded bodies we hold
