@@ -30,3 +30,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because routers/leaderboard_model_groups.py changed. Searched the same terms: its two advisory locks belong to taxonomy publication, not the Model groups save. Not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-09-no-waits"
+  at: "2026-11-16T20:23:03Z"
+  kind: reread
+  status: pass
+  method: "After the review: re-read the Model groups save paragraph (about lines 1021-1037) against routers/leaderboard_model_groups.py _operation (owner advisory lock, setup row FOR UPDATE, write_model_settings to mark_setups), leaderboard_model_refresh.rebuild_model_group_settings (lock_setup, marks_of, store, clear_mark, hold_mark, commit, _stamp_built) and leaderboard_model_groups.model_group_context (setup and groups in one statement with populate_existing). The rest of the note was not re-read."
+  details: "A save never waits out a build's store; its marks can wait only for a build's clear_mark-to-commit, holding the setup row, so a scoring commit marking it waits that window; a build stamps the definition its one read saw."
