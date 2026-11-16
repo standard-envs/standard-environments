@@ -44,6 +44,10 @@ def _unhashed_imports(binding: CustomAgentBinding) -> set[tuple[str, str]]:
             else:
                 continue
             for module, name in names:
+                # Review finding shown invalid: parent package __init__ files
+                # stay unhashed. What they load on import only defines names,
+                # and a port using one imports it from the package, which
+                # resolves to that __init__.py and fails here.
                 path = (name and _module_file(f"{module}.{name}")) or _module_file(
                     module
                 )

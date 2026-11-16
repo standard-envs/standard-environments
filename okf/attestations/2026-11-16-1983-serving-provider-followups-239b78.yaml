@@ -5,13 +5,6 @@
   status: pass
   method: "Re-read the Serving provider passage (calls-only rows and conflict paragraphs) against record_trial_serving_providers in services/api/src/ge_api/services/job_serving_providers.py, metric_number and MAX_METRIC_COUNT in ge_core/harbor/trajectory_metrics.py and test_a_trial_count_total_past_bigint_is_dropped; and the direct-lane cache-marker paragraph (GE_PROMPT_CACHE_MODELS) against LocalHarborRunner and scoped_model_kwargs after PROMPT_CACHE_MODELS_ENV moved to benchmark_agents/port_keys.py. Did not re-read the rest of the note."
   details: "Added that a model and provider whose summed calls pass MAX_METRIC_COUNT get no calls-only row while the job's other rows are written, gateway rows unaffected. Removed the clause tying the bring-your-own-key limit to later work. The cache-marker paragraph names the constant, not its module, so it stands unchanged."
-- note: "okf/architectures/harbor-harness-matrix.md"
-  by: "claude/1983-serving-provider-followups"
-  at: "2026-11-16T12:37:09Z"
-  kind: reread
-  status: pass
-  method: "Re-read the Direct benchmark policies section against custom_agent_source_paths and _COMMON_SOURCE_PATHS in ge_core/harbor/source_identity.py, benchmark_agents/port_keys.py and its importers (model.py, local_runner.py, job_serving_providers.py), the enterprisebench-react binding in harbor/custom_agents.py, _apply_gateway_smoke_proofs in harbor/harness_registry.py, and test_direct_port_source_closure.py. Did not re-read the other sections."
-  details: "Added the closure rule the new test enforces (relative imports included), that the shared key names now live in the hashed port_keys.py, and that apex_swe_model.py joined enterprisebench-react's closure. Replaced 'bind all twelve policies to their current source hashes' with how proofs actually match: on harness and protocol, so they hold after source edits."
 - note: "okf/agents/README.md"
   by: "claude/1983-serving-provider-followups"
   at: "2026-11-16T12:37:11Z"
@@ -37,3 +30,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because packages/ge-core/tests/test_local_runner.py is in its covers list; that file's only change is importing PROMPT_CACHE_MODELS_ENV from ge_core.benchmark_agents.port_keys instead of ge_core.models.provider_upstreams. Searched the note for PROMPT_CACHE, provider_upstreams and port_keys and found no claim on them. Not otherwise re-read."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/1983-serving-provider-followups"
+  at: "2026-11-16T12:59:09Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Direct benchmark policies section against custom_agent_source_paths and _COMMON_SOURCE_PATHS in ge_core/harbor/source_identity.py, benchmark_agents/port_keys.py and its importers, the enterprisebench-react binding, _apply_gateway_smoke_proofs, and test_direct_port_source_closure.py. For the parent-package sentence, loaded each of the twelve ports in a fresh interpreter and scanned the 43 unhashed ge_core modules that ran: none has a top-level statement beyond imports, definitions, docstrings and name bindings, and every top-level call is a constructor or a module-local builder that reads no environment; adding 'from ge_core.harbor import main_score' and 'import ge_core.models' to exec_env.py failed all twelve closure cases on harbor/__init__.py and models/__init__.py. Did not re-read the other sections."
+  details: "Added that parent package __init__.py files stay unhashed and why (they load only definitions; a port using their names imports them from the package, which the test flags), beside the closure rule, the port_keys.py move, apex_swe_model.py in enterprisebench-react's closure, and proofs matching on harness and protocol."
