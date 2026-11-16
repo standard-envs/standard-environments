@@ -1,0 +1,14 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1930-owner-key-label"
+  at: "2026-11-16T13:52:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because round-completion.tsx changed structure: the payer suffix and the convert refusal moved into two helpers with the same outputs. Searched both notes with rg for round-completion, the refusal and confirm wording, payer wording and the Owner's key label; read the dataset-taxonomy-publication lines that say the confirm names no payer for a self-hosted plan (they match the unchanged output) and the custom-benchmarks line that cites the panel's path. The rest of each note was not read."
+  details: "Refactor only: every refusal and confirm sentence is unchanged, pinned by the new round-completion tests, and neither note needed new text."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/1930-owner-key-label"
+  at: "2026-11-16T13:52:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because round-completion.tsx changed structure: the payer suffix and the convert refusal moved into two helpers with the same outputs. Searched both notes with rg for round-completion, the refusal and confirm wording, payer wording and the Owner's key label; read the dataset-taxonomy-publication lines that say the confirm names no payer for a self-hosted plan (they match the unchanged output) and the custom-benchmarks line that cites the panel's path. The rest of each note was not read."
+  details: "Refactor only: every refusal and confirm sentence is unchanged, pinned by the new round-completion tests, and neither note needed new text."

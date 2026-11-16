@@ -104,7 +104,7 @@ function planCap(plan: CompletionPlan): string {
   return typeof run?.max_concurrency === "number" ? String(run.max_concurrency) : "";
 }
 
-/** The credential the plan's agent runs on, or "" for the owner's keys. */
+/** The credential the plan's agent runs on, or "" for no agent credential (the owner's keys or a self-hosted model). */
 // Review finding shown invalid: the server names a credential exactly when it offers
 // choices (`_agent_credential`), so "" never sits beside a select it would mislabel.
 function planCredential(plan: CompletionPlan): string {
@@ -122,6 +122,23 @@ function planSelfHosted(plan: CompletionPlan): boolean {
 function planOnOwnerKeys(plan: CompletionPlan): boolean {
   const run = plan.requests[0]?.run as Record<string, unknown> | undefined;
   return run?.gateway === "litellm" && !run.credential_id && !planSelfHosted(plan);
+}
+
+/** The confirm sentence's closing: nothing for a convert or a self-hosted plan, else who pays. */
+function payerSuffix(plan: CompletionPlan | null, converting: boolean): string {
+  if (converting || (plan !== null && planSelfHosted(plan))) return ".";
+  if (plan !== null && planOnOwnerKeys(plan)) return " on the owner's keys.";
+  return " on your own credential.";
+}
+
+/** Why a plan cannot become a campaign, or null when it can. */
+function convertRefusal(plan: CompletionPlan | null): string | null {
+  if (plan === null) return null;
+  if (plan.campaignId) return "Join that campaign instead: one round fills one campaign.";
+  if (!plan.requests[0]?.run) return "Every missing task only needs a regrade, so complete this round instead.";
+  if (planSelfHosted(plan)) return CONVERT_SELF_HOSTED;
+  if (planOnOwnerKeys(plan)) return CONVERT_OWN_ROUTE;
+  return null;
 }
 
 /** Field text as the number a run field takes; blank is `null`. */
@@ -414,9 +431,7 @@ function CompleteRoundAction({
             ? "The campaign locks the round's model"
             : `Launches the ${tasks} this round is missing with its model locked`}
           {` (${shown.harness} ${shown.harnessVersion}, ${effortLabel(shown)})`}
-          {converting || (plan !== null && planSelfHosted(plan))
-            ? "."
-            : plan !== null && planOnOwnerKeys(plan) ? " on the owner's keys." : " on your own credential."}
+          {payerSuffix(plan, converting !== null)}
         </p>
         <dl aria-label="Round model (locked)" className="grid gap-1 text-faint">
           <dt className="font-mono text-[10.5px]">model · locked</dt>
@@ -679,17 +694,7 @@ function ConvertRound({
   const limit = fieldNumber(cap ?? plannedCap);
   const capChanged = limit !== fieldNumber(plannedCap);
   const capRefusal = capRefusalFor(limit);
-  const refusal = plan === null
-    ? null
-    : plan.campaignId
-      ? "Join that campaign instead: one round fills one campaign."
-      : !run
-        ? "Every missing task only needs a regrade, so complete this round instead."
-        : planSelfHosted(plan)
-          ? CONVERT_SELF_HOSTED
-          : planOnOwnerKeys(plan)
-            ? CONVERT_OWN_ROUTE
-            : null;
+  const refusal = convertRefusal(plan);
   const countRefusal =
     pledged === null || !Number.isSafeInteger(pledged) || pledged < 1 || pledged > most
       ? `Enter a whole number from 1 to ${most}.`
