@@ -18,7 +18,7 @@ from test_fork_update import (
     _update,
 )
 
-from ge_api.db.tables import CustomBenchmarkTask, Task
+from ge_api.db.tables import CustomBenchmarkTask, ForkCatchup, Task
 from ge_api.services.bundles import ingest_bundle
 from ge_api.testing import SHARED_TASK_BUNDLE_DIR, as_user, write_bundle
 from ge_core.bundle import bundle_entries
@@ -278,6 +278,50 @@ async def test_a_version_reusing_a_deleted_caught_up_heads_number_stays_behind(
     assert plan.status_code == 200, plan.text
     assert plan.json()["from_version"] == 1
     assert {"path": TEST_SH, "source": "origin"} in plan.json()["files"]
+
+
+async def test_deleting_an_older_version_keeps_the_catch_up_a_later_version_follows(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Catch up at v2, keep v3, delete v1: the catch-up is at or below the surviving
+    head, so v3 still follows the origin version v2 caught up to."""
+    origin = await _origin(session, bundle_storage, tmp_path / "v1")
+    fork_id, _ = await _fork_into_benchmark(client, origin)
+    fork = await session.get(Task, UUID(fork_id))
+    assert fork is not None
+    edits = {TEST_SH: FIXED_TEST_SH, "instruction.md": "The fork's own wording.\n"}
+    caught = await _push(
+        session, bundle_storage, tmp_path / "caught", fork.qualified_name, edits
+    )
+    await _origin(session, bundle_storage, tmp_path / "v2", {TEST_SH: FIXED_TEST_SH})
+    applied = await _update(client, str(caught.task_id))
+    assert applied.status_code == 200, applied.text
+    kept = await _push(
+        session,
+        bundle_storage,
+        tmp_path / "kept",
+        fork.qualified_name,
+        {**edits, "instruction.md": "A later wording.\n"},
+    )
+    assert (caught.version, kept.version) == (2, 3)
+    preview = await client.post(
+        f"/tasks/{fork_id}/delete/preview", headers=as_user(FORKER)
+    )
+    assert preview.status_code == 200, preview.text
+    deleted = await client.post(
+        f"/tasks/{fork_id}/delete",
+        json={"preview_token": preview.json()["preview_token"]},
+        headers=as_user(FORKER),
+    )
+    assert deleted.status_code == 200, deleted.text
+
+    read = await client.get(f"/tasks/{kept.task_id}", headers=as_user(FORKER))
+    assert read.json()["fork_origin"] == {
+        "version": 2,
+        "latest_version": None,
+        "can_update": False,
+    }
+    assert list(await session.scalars(sa.select(ForkCatchup.from_version))) == [2]
 
 
 async def test_a_fork_stored_with_a_version_2_manifest_catches_up_without_a_version(

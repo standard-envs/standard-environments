@@ -1,0 +1,56 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/2100-fork-update-followups"
+  at: "2026-11-16T22:50:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the single Update lock-order, catch-up 200/201 and concurrent-Update sentences, and the deletion sentence on catch-ups, against fork_updates._followed, _sources and _catch_up, routers/forks.update_fork's responses, task_deletion.remove_version's ForkCatchup prune, task_reads.followed_origin and test_fork_update_locks.py, test_fork_update.py and test_fork_update_catchup.py; other sections not re-read."
+  details: "An Update reads the followed origin again once the identity locks are held, so a second Update that waited behind a catch-up is refused as current instead of merging from the older origin; the 200 declares the task read like the 201; the deletion paragraph is unchanged and now pinned by a test."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/2100-fork-update-followups"
+  at: "2026-11-16T22:50:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the built-pick sentence naming task_reads.followed_origin against task_reads.followed_origin and benchmark_builder_tools; other sections not re-read."
+  details: "followed_origin lost its unused parameter; the digest it returns is unchanged, so the sentence stands."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/2100-fork-update-followups"
+  at: "2026-11-16T22:50:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because okf/datasets/custom-benchmarks.md or services/api/openapi.json changed. Searched each for forks/{fork_task_id}/update, updateFork, fork_task_id, fork update, catch-up, followed origin, fork_updates and fork_catchups; none names them. The rest of each note was not read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2100-fork-update-followups"
+  at: "2026-11-16T22:50:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because okf/datasets/custom-benchmarks.md or services/api/openapi.json changed. Searched each for forks/{fork_task_id}/update, updateFork, fork_task_id, fork update, catch-up, followed origin, fork_updates and fork_catchups; none names them. The rest of each note was not read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2100-fork-update-followups"
+  at: "2026-11-16T22:50:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because okf/datasets/custom-benchmarks.md or services/api/openapi.json changed. Searched each for forks/{fork_task_id}/update, updateFork, fork_task_id, fork update, catch-up, followed origin, fork_updates and fork_catchups; none names them. The rest of each note was not read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/2100-fork-update-followups"
+  at: "2026-11-16T22:50:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because okf/datasets/custom-benchmarks.md or services/api/openapi.json changed. Searched each for forks/{fork_task_id}/update, updateFork, fork_task_id, fork update, catch-up, followed origin, fork_updates and fork_catchups; none names them. The rest of each note was not read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/2100-fork-update-followups"
+  at: "2026-11-16T22:50:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because okf/datasets/custom-benchmarks.md or services/api/openapi.json changed. Searched each for forks/{fork_task_id}/update, updateFork, fork_task_id, fork update, catch-up, followed origin, fork_updates and fork_catchups; none names them. The rest of each note was not read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/2100-fork-update-followups"
+  at: "2026-11-16T22:50:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because okf/datasets/custom-benchmarks.md or services/api/openapi.json changed. Searched each for forks/{fork_task_id}/update, updateFork, fork_task_id, fork update, catch-up, followed origin, fork_updates and fork_catchups; none names them. The rest of each note was not read."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/2100-fork-update-followups"
+  at: "2026-11-16T22:50:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because okf/datasets/custom-benchmarks.md or services/api/openapi.json changed. Searched each for forks/{fork_task_id}/update, updateFork, fork_task_id, fork update, catch-up, followed origin, fork_updates and fork_catchups; none names them. The rest of each note was not read."
