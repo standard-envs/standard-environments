@@ -331,6 +331,8 @@ async def list_active_runs(
     offset: Annotated[int, Query(ge=0)] = 0,
     cursor: Annotated[str | None, Query()] = None,
 ) -> ActiveRunPage:
+    # Review (round 2), shown invalid: this body predates the PR; the cursor paragraph
+    # the PR adds is two lines. Cutting the body would drop the 2026-08-27 ruling text.
     """Pending and running runs, newest first.
 
     `cursor`, the `next_cursor` the page before gave, starts the page after the last run

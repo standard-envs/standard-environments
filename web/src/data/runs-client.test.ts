@@ -465,7 +465,7 @@ describe("fetchTaskRunBatch", () => {
 
 describe("fetchActiveRuns", () => {
   it("reads its own route and carries the caller's scope", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([])));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([], { next_cursor: null })));
 
     await fetchActiveRuns({
       dataset: "apex-agents",
@@ -552,7 +552,7 @@ describe("fetchActiveRuns", () => {
   });
 
   it("forwards a custom benchmark scope", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([])));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([], { next_cursor: null })));
 
     await fetchActiveRuns({ customBenchmark: "5d0c1e2f-0000-4000-8000-00000000c0de" });
 
@@ -575,6 +575,28 @@ describe("fetchActiveRuns", () => {
     expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
     expect(new URLSearchParams(lastRequestUrl().split("?")[1]).get("cursor")).toBe(id(9));
     expect(answer?.items.map((run) => run.jobId)).toEqual([id(5)]);
+  });
+
+  it.each([
+    ["with a limit", { limit: 2 }],
+    ["without one", {}],
+  ])("refuses an active-run page that names no cursor, so a walk cannot end early on an older API, %s", async (_label, scope) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([runWire()], { total: 2 })));
+
+    await expect(fetchActiveRuns(scope)).rejects.toThrow("sent no next_cursor");
+  });
+
+  it("keeps walking after a short page that still names a cursor", async () => {
+    const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(page([runWire({ job_id: id(1) }), runWire({ job_id: id(2) })], { next_cursor: id(2) }))
+      .mockResolvedValueOnce(page([runWire({ job_id: id(3) })], { offset: 2, next_cursor: null })));
+
+    const answer = await fetchActiveRuns({});
+
+    const cursors = vi.mocked(fetch).mock.calls.map((call) => new URLSearchParams(String(call[0]).split("?")[1]).get("cursor"));
+    expect(cursors).toEqual([null, id(2)]);
+    expect(answer?.items.map((run) => run.jobId)).toEqual([id(1), id(2), id(3)]);
   });
 });
 

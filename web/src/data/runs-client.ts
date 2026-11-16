@@ -531,10 +531,14 @@ async function runsJson(
   return payload;
 }
 
-/** `undefined` means "this route is not deployed"; everything else throws. */
+/**
+ * `undefined` means "this route is not deployed"; everything else throws. `requireCursor`
+ * refuses an answer without `next_cursor`, so an older server cannot end a walk early.
+ */
 async function runsPage(
   path: string,
   signal?: AbortSignal,
+  requireCursor = false,
 ): Promise<RunPage | undefined> {
   let payload: unknown;
   try {
@@ -546,6 +550,9 @@ async function runsPage(
     throw error;
   }
   const wire = runPageWireSchema.parse(payload);
+  if (requireCursor && wire.next_cursor === undefined) {
+    throw new Error("GET /runs/active sent no next_cursor: the API is older than this client");
+  }
   return {
     items: wire.items.map(runFromWire),
     total: wire.total,
@@ -825,7 +832,7 @@ export function fetchActiveRuns(
   };
   // A limit, an offset or a cursor each reads one page; the caller continues from that page's nextCursor.
   if (query.limit !== undefined || query.offset || query.cursor !== undefined) {
-    return runsPage(`/runs/active?${runQueryString(active)}`, signal);
+    return runsPage(`/runs/active?${runQueryString(active)}`, signal, true);
   }
   return everyActiveRun(active, signal);
 }
@@ -841,7 +848,7 @@ async function everyActiveRun(active: RunQuery, signal?: AbortSignal): Promise<R
   // starts strictly after it), so a repeated cursor needs a server defect; an abort reaches the fetch through `signal`.
   let cursor: string | undefined;
   for (;;) {
-    const page = await runsPage(`/runs/active?${runQueryString({ ...active, limit: MAX_RUN_PAGE, cursor })}`, signal);
+    const page = await runsPage(`/runs/active?${runQueryString({ ...active, limit: MAX_RUN_PAGE, cursor })}`, signal, true);
     if (!page) return undefined;
     for (const run of page.items) {
       if (seen.has(run.jobId)) continue;
