@@ -1,0 +1,32 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-09-no-waits"
+  at: "2026-11-16T20:07:01Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stored-page reads paragraph (about lines 405-420) and 'Marks and the rebuild' (about 997-1045) against routers/custom_benchmarks.py (read_leaderboard_settings, read_leaderboard_groups_summary, comparison_group_operation), routers/leaderboard_model_groups.py _operation, leaderboard_model_refresh (rebuild_model_group_settings, _stamp_built, mark_setups) and analyze_parts (mark_boards, clear_mark, hold_mark); test_leaderboard_reads_and_saves_never_wait.py fails before the change and passes after. The rest of the note was not re-read."
+  details: "A Model groups save takes no setup lock, and its board marks wait only for a build that cleared a mark and has not committed; the leaderboard reads take no benchmark-row lock, and group saves keep FOR UPDATE."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-09-no-waits"
+  at: "2026-11-16T20:07:02Z"
+  kind: reread
+  status: pass
+  method: "Re-read the leaderboard groups API paragraph (groups summary, GET and PUT groups, preview, about lines 1460-1472) against routers/custom_benchmarks.py, and searched the Model groups save paragraph (about 1519-1540) for lock, wait, save, build and turn: it names no lock. The rest of the note was not re-read."
+  details: "No leaderboard read locks the benchmark row; groups and settings saves keep FOR UPDATE; the summary still ends its read's transaction before queueing for the live read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-09-no-waits"
+  at: "2026-11-16T20:07:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because analyze-board.md changed. Searched for FOR SHARE, share lock, lock_setup, setup lock, advisory, leaderboard settings, groups summary, preview and FOR UPDATE: the only lock it names is the campaign launch's FOR SHARE (_select_custom_tasks), which this PR leaves. Not re-read in full."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-09-no-waits"
+  at: "2026-11-16T20:07:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because routers/custom_benchmarks.py changed. Searched for for_share, FOR SHARE, share lock, lock_setup, setup lock, advisory, leaderboard settings, groups summary, preview and FOR UPDATE: none appear. Not re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/eq-09-no-waits"
+  at: "2026-11-16T20:07:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because routers/leaderboard_model_groups.py changed. Searched the same terms: its two advisory locks belong to taxonomy publication, not the Model groups save. Not re-read."

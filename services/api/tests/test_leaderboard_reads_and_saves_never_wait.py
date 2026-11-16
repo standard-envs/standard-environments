@@ -1,0 +1,334 @@
+"""Leaderboard reads take no lock on their benchmark's row, and a Model groups save
+takes no setup lock, so neither waits on a writer or a build holding one."""
+
+import asyncio
+import json
+
+import pytest
+import sqlalchemy as sa
+from leaderboard_groups_support import comparison_document, seed_comparison_evidence
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from test_custom_benchmark_rounds_api import ADMIN, OWNER, _benchmark
+from test_leaderboard_model_consistency import _save as _save_setup
+from test_leaderboard_model_membership import _dataset
+
+from ge_api import leaderboard_admission
+from ge_api.db.tables import (
+    CustomBenchmark,
+    LeaderboardModelGroup,
+    LeaderboardModelSettings,
+    User,
+)
+from ge_api.leaderboard_model_schemas import LeaderboardModelSettingsWrite
+from ge_api.routers import leaderboard_model_groups as model_group_routes
+from ge_api.routers.custom_benchmarks import (
+    preview_leaderboard_group,
+    read_leaderboard_groups,
+    read_leaderboard_groups_summary,
+    read_leaderboard_settings,
+    update_leaderboard_groups,
+)
+from ge_api.schemas import LeaderboardComparisonGroup, LeaderboardGroupsWrite
+from ge_api.services import leaderboard_model_groups as groups
+from ge_api.services import leaderboard_model_refresh as refresh
+from ge_api.services.custom_benchmarks import load_owned
+from ge_api.services.leaderboard_model_refresh import (
+    mark_setups,
+    rebuild_model_group_settings,
+)
+from ge_api.services.model_setup_tables import lock_setup, setup_kind
+from ge_core.ports.identity import Principal, Role
+
+PRINCIPAL = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+#: Long enough for an unblocked request; one queued behind a held lock never answers.
+ANSWERS_WITHIN = 2
+#: Every kind of Model groups setup: a benchmark's, a public dataset's, a personal one.
+AUDIENCES = ["benchmark", "public", "custom"]
+
+
+async def _committed(
+    engine: AsyncEngine,
+) -> tuple[async_sessionmaker, CustomBenchmark, dict]:
+    """An owner's committed, scored benchmark and its groups document, visible to every
+    connection."""
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id=OWNER, role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.flush()
+        benchmark, _versions, _runs = await seed_comparison_evidence(seed)
+        await seed.commit()
+        groups = await read_leaderboard_groups(benchmark.benchmark_id, PRINCIPAL, seed)
+    return factory, benchmark, json.loads(groups.body)
+
+
+def _read(read: str, benchmark: CustomBenchmark, groups: dict, session: AsyncSession):
+    """One leaderboard read of *benchmark* that used to lock its row FOR SHARE."""
+    benchmark_id = benchmark.benchmark_id
+    if read == "settings":
+        return read_leaderboard_settings(benchmark_id, PRINCIPAL, session)
+    if read == "summary":
+        return read_leaderboard_groups_summary(benchmark_id, PRINCIPAL, session)
+    if read == "groups":
+        return read_leaderboard_groups(benchmark_id, PRINCIPAL, session)
+    preview = LeaderboardComparisonGroup.model_validate(comparison_document(groups))
+    return preview_leaderboard_group(benchmark_id, preview, PRINCIPAL, session)
+
+
+@pytest.mark.parametrize("read", ["settings", "summary", "groups", "preview"])
+async def test_a_leaderboard_read_answers_while_a_writer_holds_the_benchmark_row(
+    isolated_engine: AsyncEngine, read: str
+) -> None:
+    """With a fork update or a save holding the benchmark row FOR UPDATE, each read that
+    used to lock it FOR SHARE answers instead of queueing behind that writer."""
+    factory, benchmark, groups = await _committed(isolated_engine)
+    async with factory() as writer, factory() as reader:
+        await load_owned(writer, PRINCIPAL, benchmark.benchmark_id, for_update=True)
+        try:
+            response = await asyncio.wait_for(
+                _read(read, benchmark, groups, reader), ANSWERS_WITHIN
+            )
+        finally:
+            await writer.rollback()
+    assert response.status_code == 200
+
+
+async def test_a_group_save_still_locks_the_benchmark_row(
+    isolated_engine: AsyncEngine,
+) -> None:
+    """A save with a body still takes the benchmark row FOR UPDATE, so two group saves
+    take turns: the second waits while the first holds it, then saves."""
+    factory, benchmark, groups = await _committed(isolated_engine)
+    body = LeaderboardGroupsWrite.model_validate(
+        {
+            "version": groups["version"],
+            "groups": [*groups["groups"], comparison_document(groups)],
+        }
+    )
+    async with factory() as writer, factory() as saver:
+        await load_owned(writer, PRINCIPAL, benchmark.benchmark_id, for_update=True)
+        await saver.execute(sa.text("SET LOCAL lock_timeout = '1s'"))
+        with pytest.raises(DBAPIError, match="lock timeout") as waited:
+            await update_leaderboard_groups(
+                benchmark.benchmark_id, body, PRINCIPAL, saver
+            )
+        await saver.rollback()
+        await writer.rollback()
+        assert "FOR UPDATE" in str(waited.value.statement)
+        saved = await update_leaderboard_groups(
+            benchmark.benchmark_id, body, PRINCIPAL, saver
+        )
+    assert saved.status_code == 200
+
+
+async def _built_setup(
+    engine: AsyncEngine, audience: str
+) -> tuple[async_sessionmaker, Principal, LeaderboardModelSettings]:
+    """A committed setup of *audience*, saved as its editor saves one and built by its
+    owner's pass, so it is no longer dirty."""
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    principal = (
+        Principal(user_id=ADMIN, role=Role.ADMIN) if audience == "public" else PRINCIPAL
+    )
+    async with factory() as seed:
+        seed.add_all(
+            [
+                User(user_id=OWNER, role=Role.CONTRIBUTOR, display_name="Owner"),
+                User(user_id=ADMIN, role=Role.ADMIN, display_name="Admin"),
+            ]
+        )
+        await seed.flush()
+        if audience == "benchmark":
+            benchmark, tasks = await _benchmark(seed, 1)
+            owner = groups.ModelGroupOwner(benchmark.benchmark_id, principal, benchmark)
+        else:
+            dataset, tasks = await _dataset(seed, count=1)
+            owner = groups.ModelGroupOwner(dataset, principal, kind=audience)
+        context = await _save_setup(seed, owner, tasks)
+        await seed.commit()
+    row = context.row
+    assert row is not None
+    await rebuild_model_group_settings(factory, setup_kind(row), _owner_id(row))
+    async with factory() as check:
+        built = await check.get(LeaderboardModelSettings, row.id)
+        assert built is not None and not built.dirty
+    return factory, principal, built
+
+
+def _owner_id(row: LeaderboardModelSettings):
+    """The benchmark or dataset that owns a setup."""
+    return row.custom_benchmark_id or row.dataset_id
+
+
+def _save(
+    session: AsyncSession,
+    principal: Principal,
+    row: LeaderboardModelSettings,
+    audience: str,
+    body: LeaderboardModelSettingsWrite,
+):
+    """The Model groups save route this setup's audience uses."""
+    if audience == "benchmark":
+        return model_group_routes.save_benchmark_settings(
+            _owner_id(row), body, principal, session
+        )
+    return model_group_routes.save_dataset_settings(
+        _owner_id(row), body, principal, session, kind=audience
+    )
+
+
+async def _renamed(
+    session: AsyncSession,
+    principal: Principal,
+    row: LeaderboardModelSettings,
+    audience: str,
+    name: str,
+) -> LeaderboardModelSettingsWrite:
+    """A save of the setup as read now, its groups renamed *name* 0, 1 and so on."""
+    owner_id = _owner_id(row)
+    if audience == "benchmark":
+        current = await model_group_routes.benchmark_settings(
+            owner_id, principal, session
+        )
+    else:
+        current = await model_group_routes.dataset_settings(
+            owner_id, principal, session, kind=audience
+        )
+    await session.rollback()
+    return LeaderboardModelSettingsWrite(
+        version=current.version,
+        task_ids=current.task_ids,
+        groups=[
+            group.model_copy(update={"name": f"{name} {index}"})
+            for index, group in enumerate(current.groups)
+        ],
+    )
+
+
+async def _names(session: AsyncSession, settings_id) -> list[str]:
+    """The names of a setup's groups as this session reads them."""
+    return sorted(
+        await session.scalars(
+            sa.select(LeaderboardModelGroup.definition["name"].astext).where(
+                LeaderboardModelGroup.settings_id == settings_id
+            )
+        )
+    )
+
+
+@pytest.mark.parametrize("audience", AUDIENCES)
+async def test_a_model_groups_save_returns_while_a_build_holds_the_setups_lock(
+    isolated_engine: AsyncEngine, audience: str
+) -> None:
+    """A save writes the definition, marks the setup and returns while a build holds
+    the setup's lock, so it never waits for that build."""
+    factory, principal, row = await _built_setup(isolated_engine, audience)
+    async with factory() as reader:
+        body = await _renamed(reader, principal, row, audience, "Saved")
+    async with factory() as build, factory() as saver:
+        await lock_setup(build, row.id)
+        try:
+            await asyncio.wait_for(
+                _save(saver, principal, row, audience, body), ANSWERS_WITHIN
+            )
+        finally:
+            await build.rollback()
+    async with factory() as after:
+        saved = await after.get(LeaderboardModelSettings, row.id)
+        assert saved is not None and saved.dirty
+        assert await _names(after, row.id) == ["Saved 0"]
+
+
+@pytest.mark.parametrize("audience", AUDIENCES)
+async def test_a_save_during_a_build_leaves_the_setup_dirty_for_the_next_pass(
+    isolated_engine: AsyncEngine, monkeypatch, audience: str
+) -> None:
+    """A build reads definition A and a save writes B while it runs: the build's stamp
+    leaves the setup dirty, and the next pass builds B and clears it."""
+    factory, principal, row = await _built_setup(isolated_engine, audience)
+    kind, owner_id = setup_kind(row), _owner_id(row)
+    async with factory() as seed:
+        before = await _names(seed, row.id)
+        await mark_setups(seed, kind, [row.id])
+        await seed.commit()
+        body = await _renamed(seed, principal, row, audience, "Saved")
+    built: list[list[str]] = []
+    started, release = asyncio.Event(), asyncio.Event()
+    store = refresh.store_model_group_settings
+
+    async def a_long_build(inner, settings):
+        """Record the definition this build read; the first build then runs until
+        released, holding the setup's lock."""
+        built.append(await _names(inner, settings.id))
+        if len(built) == 1:
+            started.set()
+            await release.wait()
+        await store(inner, settings)
+
+    monkeypatch.setattr(refresh, "store_model_group_settings", a_long_build)
+    building = asyncio.create_task(
+        rebuild_model_group_settings(factory, kind, owner_id)
+    )
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5)
+        async with factory() as saver:
+            await asyncio.wait_for(
+                _save(saver, principal, row, audience, body), ANSWERS_WITHIN
+            )
+    finally:
+        release.set()
+    assert await building
+    async with factory() as after:
+        stamped = await after.get(LeaderboardModelSettings, row.id)
+        assert stamped is not None and stamped.dirty
+    assert not await rebuild_model_group_settings(factory, kind, owner_id)
+    assert built == [before, ["Saved 0"]]
+    async with factory() as after:
+        rebuilt = await after.get(LeaderboardModelSettings, row.id)
+        assert rebuilt is not None and not rebuilt.dirty
+
+
+class _SlotPerCall(dict):
+    """Admission slots as two API processes hold them: each request gets its own."""
+
+    def setdefault(self, key, default=None):
+        """A fresh slot, shared with no other request."""
+        return asyncio.Semaphore(1)
+
+
+@pytest.mark.parametrize("audience", AUDIENCES)
+async def test_two_saves_of_one_setup_still_take_turns(
+    isolated_engine: AsyncEngine, monkeypatch, audience: str
+) -> None:
+    """Two saves of one setup from two API processes take turns: while the first is
+    open the second waits, on the benchmark row or else on the save's own lock."""
+    factory, principal, row = await _built_setup(isolated_engine, audience)
+    async with factory() as reader:
+        first = await _renamed(reader, principal, row, audience, "First")
+        second = await _renamed(reader, principal, row, audience, "Second")
+    monkeypatch.setattr(leaderboard_admission, "PRINCIPAL_SLOTS", _SlotPerCall())
+    started, release = asyncio.Event(), asyncio.Event()
+    write = model_group_routes.write_model_settings
+
+    async def an_open_save(session, context, body):
+        """The first save, held open once it has written its definition."""
+        written = await write(session, context, body)
+        if not started.is_set():
+            started.set()
+            await release.wait()
+        return written
+
+    monkeypatch.setattr(model_group_routes, "write_model_settings", an_open_save)
+    async with factory() as one, factory() as two:
+        saving = asyncio.create_task(_save(one, principal, row, audience, first))
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            await two.execute(sa.text("SET LOCAL lock_timeout = '1s'"))
+            with pytest.raises(DBAPIError, match="lock timeout") as waited:
+                await _save(two, principal, row, audience, second)
+            await two.rollback()
+        finally:
+            release.set()
+        await saving
+    held = "FOR UPDATE" if audience == "benchmark" else "pg_advisory_xact_lock"
+    assert held in str(waited.value.statement)

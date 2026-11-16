@@ -991,9 +991,7 @@ async def read_leaderboard_settings(
     )
     try:
         async with leaderboard_admission.admission(slot):
-            benchmark = await load_owned(
-                session, principal, benchmark_id, for_share=True, edit=False
-            )
+            benchmark = await load_owned(session, principal, benchmark_id, edit=False)
             return leaderboard_response(
                 await read_settings(
                     session, benchmark, principal, source_group_id=source_group_id
@@ -1053,14 +1051,12 @@ async def read_leaderboard_groups_summary(
     """Read visible comparison metadata without computing editor choices; the stored
     entries answer a viewer who sees everything they cover, with no admission slot."""
     try:
-        benchmark = await load_owned(
-            session, principal, benchmark_id, for_share=True, edit=False
-        )
+        benchmark = await load_owned(session, principal, benchmark_id, edit=False)
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
     if stored := await stored_groups_summary(session, benchmark, principal):
         return leaderboard_response(stored)
-    # Release the share lock before queueing: a writer holding the slot waits on it.
+    # Roll back before queueing, so the wait holds no lock or connection.
     await session.rollback()
     return await comparison_group_operation(
         benchmark_id, principal, session, summary_only=True
@@ -1170,7 +1166,6 @@ async def comparison_group_operation(
                 principal,
                 benchmark_id,
                 for_update=body is not None,
-                for_share=body is None,
                 edit=body is not None,
             )
             result: BaseModel

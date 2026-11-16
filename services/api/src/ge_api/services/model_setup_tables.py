@@ -42,8 +42,8 @@ def setup_kind(settings: LeaderboardModelSettings) -> str:
 
 
 async def lock_setup(session: AsyncSession, settings_id: UUID) -> None:
-    """Take a setup's lock for this transaction, so its builds and a save take turns
-    without holding its row, which every scoring commit marks."""
+    """Take a setup's lock for this transaction, so its builds take turns without
+    holding its row, which every scoring commit marks."""
     await session.execute(
         sa.select(
             sa.func.pg_advisory_xact_lock(

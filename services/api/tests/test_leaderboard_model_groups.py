@@ -89,9 +89,9 @@ def test_model_group_collection_takes_empty_and_long_lists(count):
     assert len(body.groups) == count
 
 
-async def test_a_save_takes_the_setups_lock_before_its_row(client, session, users):
-    """A save of a stored setup asks for the setup's lock, then its row: waiting for a
-    build while it held the row would queue every scoring commit behind the save."""
+async def test_a_save_takes_its_owners_lock_and_no_setup_lock(client, session, users):
+    """A save of a stored setup takes its owner's save lock, then its row, and never the
+    setup's lock, which only builds take, so it never waits for a build."""
     benchmark, _versions, _runs = await seed_comparison_evidence(session)
     url = _url(benchmark)
     first = _body(await _settings(client, url), [_group()])
@@ -107,8 +107,8 @@ async def test_a_save_takes_the_setups_lock_before_its_row(client, session, user
         if "leaderboard_model_settings" in statement and "FOR UPDATE" in statement
     ]
     locks = [s for s in statements[:row] if "pg_advisory_xact_lock" in s]
-    # The owner's save lock, then the setup's own.
-    assert len(locks) == 2
+    # The owner's save lock alone.
+    assert len(locks) == 1
 
 
 async def test_settings_are_separate_and_stale_saves_conflict(client, session, users):
