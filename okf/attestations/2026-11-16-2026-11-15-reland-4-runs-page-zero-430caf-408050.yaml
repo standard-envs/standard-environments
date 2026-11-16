@@ -26,3 +26,10 @@
   status: pass
   method: "Read the Next and Previous handlers in web/src/app/(app)/runs/runs-table.tsx and runs.list's cursor comparison in services/zero/src/queries.ts against the edited sentence; did not re-read the rest of the note."
   details: "A run whose sort value passes a saved cursor lists on the later page at its new place; an unmoved run is never skipped."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/reland-4-runs-page-zero"
+  at: "2026-11-16T12:50:26Z"
+  kind: reread
+  status: pass
+  method: "Read fetchActiveRuns and everyActiveRun in web/src/data/runs-client.ts and runs.active in services/zero/src/queries.ts against the edited sentence; did not re-read the rest of the note."
+  details: "The in-flight REST fallback reads every page at the server's largest page size, matching Zero's unbounded runs.active."
