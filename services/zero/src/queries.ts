@@ -52,7 +52,7 @@ const lowerUuid = z.uuid().transform(id => id.toLowerCase());
 const runScope = z.object({datasetId: lowerUuid.optional(), customBenchmarkId: lowerUuid.optional(), taskId: lowerUuid.optional(),
   grouped: z.boolean().optional()}).strict()
   .refine(scope => !(scope.datasetId && scope.customBenchmarkId), {message: 'filter by dataset or custom_benchmark, not both'});
-// Review finding (null bestReward cursor) does not hold: Zero 1.11.3 reads a null cursor field as null (zqlite gatherStartConstraints),
+// Review finding (null bestReward cursor) does not hold: Zero 1.11.5 reads a null cursor field as null (zqlite gatherStartConstraints),
 // and run-paging.test.ts pages across the with-reward/without-reward boundary on an in-memory replica.
 /** The last row of the page before, whose id and sort values the next page starts after. */
 const runCursor = z.object({jobId: lowerUuid, submittedAt: z.number(), statusRank: z.number(), hasReward: z.boolean(),

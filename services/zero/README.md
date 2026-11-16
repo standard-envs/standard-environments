@@ -2,7 +2,7 @@
 
 Zero is a read replica for task/trial display metadata and prepared task content. Cloud SQL remains authoritative, all mutations use the existing API, and large playback chunks stay on the bounded authenticated REST path.
 
-The exact `@rocicorp/zero` pin is **1.11.5**, published **2026-11-10T13:51:51.113Z** and resolved on 2026-11-16 under the principal's exception to the 14-day rule for advisory GHSA-5mv3-647j-j599. 1.11.5 declares the same dependencies as 1.11.3, so `npm install --save-exact @rocicorp/zero@1.11.5` (npm 11.19.1) rewrote only its own lockfile entry. Every other entry is still the one resolved with `npx npm@11.21.1 install --before=2026-10-27T00:00:00Z`, which keeps each Linux binding's `libc` (npm 10 drops it, and the musl image would then install glibc bindings too); those dependencies meet the repository's 14-day cutoff. The service pins `npm@10.9.9`, [released 2026-07-29](https://github.com/npm/cli/releases/tag/v10.9.9), matching the npm inside Zero's upstream image. Since 2026-10-26 the image runs that npm under `.nvmrc`'s Node 24.22.1 instead of the upstream Node 22.23.4; use Node 24.22.1 locally too, not the workstation's Node 26.
+The exact `@rocicorp/zero` pin is **1.11.5**, published **2026-11-10T13:51:51.113Z** and resolved on 2026-11-16 under the principal's exception to the 14-day rule for advisory GHSA-5mv3-647j-j599 (critical, no CVE id, patched in 1.11.5). 1.11.5 declares the same dependencies as 1.11.3, so `npm install --save-exact @rocicorp/zero@1.11.5` (npm 11.19.1) rewrote only its own lockfile entry. Every other entry is still the one resolved with `npx npm@11.21.1 install --before=2026-10-27T00:00:00Z`, which keeps each Linux binding's `libc` (npm 10 drops it, and the musl image would then install glibc bindings too); those dependencies meet the repository's 14-day cutoff. The service pins `npm@10.9.9`, [released 2026-07-29](https://github.com/npm/cli/releases/tag/v10.9.9), matching the npm inside Zero's upstream image. Since 2026-10-26 the image runs that npm under `.nvmrc`'s Node 24.22.1 instead of the upstream Node 22.23.4; use Node 24.22.1 locally too, not the workstation's Node 26.
 
 ## Identity and authorization
 
@@ -110,7 +110,8 @@ It made zero authorization calls in each of its three windows and passed every c
 revocation, user disablement, outage, principal mismatch, reconnect, rejection of
 missing, unsafe and past expiry, the busy-lock send fence, and same-group expiry
 (socket closed 102 ms after expiry; both quiet clients reached `needs-auth` 4 ms
-after expiry).
+after expiry). The command and its result lines are in the pull request that made
+this change.
 
 A separate raw-WebSocket case placed two sockets in one client group, with
 different fixed expiry times and independent message records. Earlier runs observed

@@ -154,7 +154,7 @@ test('a cursor whose job id is in upper case pages the same rows as the lower-ca
   }
 });
 
-/** Zero 1.11.3 reads a missing or null cursor field as null (`gatherStartConstraints`), so a no-reward cursor pages on. */
+/** Zero 1.11.5 reads a missing or null cursor field as null (`gatherStartConstraints`), so a no-reward cursor pages on. */
 test('paging by reward from every row, including the last with a reward and the first without, returns exactly the rows after it', async () => {
   const delegate = replica();
   const expected = {desc: [1, 4, 2, 5, 3], asc: [4, 2, 1, 5, 3]};

@@ -270,7 +270,7 @@ The isolated `services/zero/proof/auth-events.ts` experiment (2026-11-05) applie
 source-hash-checked `proof/auth-events-patch.ts` patch to Zero 1.11.5 in its own
 worktree; the production image copies only `src`. Its hashes were retaken for 1.11.5
 on 2026-11-16 after reading the diff of the five patched files that changed; every
-edit anchor still matches once. The patcher rejects roots outside
+edit anchor still matches once, and the patched proof run passed on 1.11.5. The patcher rejects roots outside
 `.worktrees` before writing; proof cleanup attempts every owned resource and reports
 close failures. An installation carrying an earlier patch must be restored with
 `npm ci` before applying a newer one. Its access transaction
