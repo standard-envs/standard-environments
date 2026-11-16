@@ -571,6 +571,34 @@ async def _push(session, storage, root: Path, name: str, files: dict[str, str]) 
     ).task
 
 
+async def test_a_second_update_converging_on_the_forks_files_follows_the_later_origin(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """The same version catching up again moves its catch-up to the later origin, so the
+    fork follows origin v3 and still has no new version."""
+    _, edited_id, _ = await _caught_up(session, client, bundle_storage, tmp_path)
+    applied = await _update(client, edited_id)
+    assert applied.status_code == 200, applied.text
+    await _origin(
+        session,
+        bundle_storage,
+        tmp_path / "v3",
+        {TEST_SH: FIXED_TEST_SH, "instruction.md": "The fork's own wording.\n"},
+    )
+
+    again = await _update(client, edited_id, to_version=3)
+
+    assert again.status_code == 200, again.text
+    assert again.json()["task_id"] == edited_id
+    assert await _line_versions(session, edited_id) == 2
+    read = await client.get(f"/tasks/{edited_id}", headers=as_user(FORKER))
+    assert read.json()["fork_origin"] == {
+        "version": 3,
+        "latest_version": None,
+        "can_update": False,
+    }
+
+
 async def test_a_version_reusing_a_deleted_caught_up_heads_number_stays_behind(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:

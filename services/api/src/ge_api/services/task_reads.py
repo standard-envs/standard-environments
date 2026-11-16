@@ -168,7 +168,9 @@ async def attach_source_benchmark(
 def followed_origin(task: type[Task] = Task) -> sa.ColumnElement[str | None]:
     """The origin digest a fork version follows: its line's newest catch-up on the same
     lineage at or below its version, else its own fixed `forked_from_digest`."""
-    # An ordered aggregate rather than LIMIT 1, so a page query's only LIMIT is its own.
+    # Review finding shown invalid: LIMIT 1 here breaks test_fork_origin's pins on the
+    # behind list's only LIMIT and the summary's none, and this reads only one line's
+    # catch-ups, at most one per version, through the primary key's range.
     newest = array_agg(
         aggregate_order_by(ForkCatchup.origin_digest, ForkCatchup.from_version.desc())
     )[1]

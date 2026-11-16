@@ -497,7 +497,7 @@ class BuilderTools:
             sa.select(
                 Task.task_id,
                 Task.qualified_name.label("name"),
-                followed_origin().label("forked_from_digest"),
+                followed_origin().label("origin_digest"),
                 Task.version,
             )
             .join(CustomBenchmarkTask, CustomBenchmarkTask.task_id == Task.task_id)
@@ -776,7 +776,7 @@ class BuilderTools:
         kept = {UUID(item["task_id"]) for item in listing.experiment["keep"]}
         unedited = await self._unedited(live)
         made = {
-            row.forked_from_digest: task_id
+            row.origin_digest: task_id
             for task_id, row in live.items()
             if task_id in unedited or task_id in kept
         }
