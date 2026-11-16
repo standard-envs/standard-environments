@@ -3468,8 +3468,9 @@ no run's id to a stranger.
 The withholding ends with the ask, but a Zero replica can trail that commit, so the pass also
 writes `run_list_floors` (revision `3f1d6b9a2c47`): `_store_with_floors` in `run_list_rows.py`
 reads what each asked run's stored row shows (`_shown`: its keys other than the filter keys
-`FILTER_KEYS`, the trial rewards in its row and parts, and each preference in its row or a part,
-compared by value so a regrade trading its source's preference for its own counts) before and after
+`FILTER_KEYS`, the trial rewards in its row and parts, a preference in the row unless a part holds a
+replacement, and each part holding one; a regrade whose source is hidden moves the source's preference
+into parts, so that swap counts, while a new vote, which only changes counts, floors nothing) before and after
 `store_runs`. A run whose rewritten row stopped showing any of them is floored under every key
 its old row held; comparing the rows the pass itself wrote floors a revocation that commits
 mid-pass (`test_a_revocation_landing_mid_pass_still_floors_the_row_it_narrowed`). The floor

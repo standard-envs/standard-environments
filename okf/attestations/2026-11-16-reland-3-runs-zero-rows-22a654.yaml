@@ -202,3 +202,53 @@
   status: pass
   method: "Read the release-floor paragraphs against run_list_rows._shown (preference compared by value in the row and each part) and run_visibility.run_floors (live-share ids); held by the preference-swap and live-share floor tests."
   details: "_shown now carries each preference by value, so a swapped preference floors its run."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:26:33Z"
+  kind: reread
+  status: pass
+  method: "Read the release-floor paragraphs against run_list_rows._shown: the row preference token requires no part holding human_preference; part tokens are per part key, not per value; held by the regrade floor assertion and test_a_new_review_vote_changes_preferences_and_floors_no_run."
+  details: "Preferences are no longer compared by value, so a review vote writes no floor."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:26:33Z"
+  kind: reread
+  status: pass
+  method: "Read the release-floor paragraphs against run_list_rows._shown: the row preference token requires no part holding human_preference; part tokens are per part key, not per value; held by the regrade floor assertion and test_a_new_review_vote_changes_preferences_and_floors_no_run."
+  details: "Preferences are no longer compared by value, so a review vote writes no floor."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:31:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Preference-token fix (2026-11-16): named only as dependents of run-submission.md and zero-display-sync.md; searched each for run_list_floors, release floor and _shown, finding none; not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:31:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Preference-token fix (2026-11-16): named only as dependents of run-submission.md and zero-display-sync.md; searched each for run_list_floors, release floor and _shown, finding none; not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:31:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Preference-token fix (2026-11-16): named only as dependents of run-submission.md and zero-display-sync.md; searched each for run_list_floors, release floor and _shown, finding none; not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:31:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Preference-token fix (2026-11-16): named only as dependents of run-submission.md and zero-display-sync.md; searched each for run_list_floors, release floor and _shown, finding none; not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:31:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Preference-token fix (2026-11-16): named only as dependents of run-submission.md and zero-display-sync.md; searched each for run_list_floors, release floor and _shown, finding none; not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:31:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Preference-token fix (2026-11-16): named only as dependents of run-submission.md and zero-display-sync.md; searched each for run_list_floors, release floor and _shown, finding none; not re-read."

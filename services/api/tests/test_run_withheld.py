@@ -9,6 +9,8 @@ import pytest
 import sqlalchemy as sa
 from test_custom_benchmark_rounds_api import _benchmark, _group
 from test_custom_benchmark_rounds_api import _trial as _graded_trial
+from test_human_review_results import _save
+from test_human_reviews import _cohort, _open
 from test_run_audience_keys import VIEWERS, _corpus
 from test_run_list_rows import _reviewed_regrade
 
@@ -318,7 +320,7 @@ async def test_a_regrade_whose_source_turned_owner_only_is_withheld_with_its_pre
     client, session, users, monkeypatch, bundle_storage, api_app
 ) -> None:
     """The regrade's row holds the preference its public source gave it, so once that
-    trial is owner-only no reader but its owner is served the row until the pass."""
+    trial is owner-only only its owner is served it, until the pass floors it."""
     job_ids = await _reviewed_regrade(
         client, session, users, monkeypatch, bundle_storage, api_app
     )
@@ -352,6 +354,14 @@ async def test_a_regrade_whose_source_turned_owner_only_is_withheld_with_its_pre
     assert regrade in await _withheld(session, NON_OWNER)
     await _answer_asks(session)
     assert await _withheld(session, NON_OWNER) == set()
+    redirects = await session.scalars(
+        sa.select(RunListPart.key).where(
+            RunListPart.job_id == regrade,
+            RunListPart.body.has_key("human_preference"),
+        )
+    )
+    assert list(redirects), "the source's preference moved out of the row into parts"
+    assert str(regrade) in await _floors(session, NON_OWNER)
 
 
 async def test_a_runs_selection_answers_each_withheld_run_as_its_own_kind(
@@ -635,40 +645,32 @@ async def test_a_floor_admits_its_own_row_and_no_row_from_earlier_in_its_millise
     assert floor > _zero_ms(computed - timedelta(microseconds=1))
 
 
-@pytest.mark.parametrize("holder", ["row", "owner part"])
-async def test_a_preference_swapped_for_another_floors_the_old_one(
-    session, users, monkeypatch, holder
+async def test_a_new_review_vote_changes_preferences_and_floors_no_run(
+    client, session, users, monkeypatch, bundle_storage, api_app
 ) -> None:
-    """A regrade's row or part can trade its source's preference for its own; the
-    old one is no longer shown, so its readers get a floor though one is still held."""
-    job, _trial, task = await _public_run(session)
-    calculate = stored.calculate_runs
-    preference = {"value": {"choice": "A"}}
-
-    async def preferring(db, job_ids):
-        """Calculate the runs, then give *job*'s row or owner part the preference."""
-        calculated = await calculate(db, job_ids)
-        values, _held, bodies = calculated[job.job_id]
-        body = (
-            values["row"]
-            if holder == "row"
-            else next(body for part, _key, body in bodies if part == "owner_part")
-        )
-        body["human_preference"] = preference["value"]
-        return calculated
-
-    monkeypatch.setattr(stored, "calculate_runs", preferring)
-    task.title = "Renamed"
-    await session.flush()
+    """A saved decision moves its runs' vote counts but hides nothing, so its pass
+    writes no floor and no viewer's runs query grows a term for it."""
+    _benchmark, group_id, task_id, _rows = await _cohort(
+        client,
+        session,
+        users,
+        monkeypatch,
+        bundle_storage,
+        api_app,
+        role="execution_integrity",
+    )
     await _answer_asks(session)
-    await session.execute(sa.delete(RunListFloor))
-    preference["value"] = {"choice": "B"}
-    task.title = "Renamed again"
-    await session.flush()
+    preferences = sa.select(RunListRow.job_id, RunListRow.row["human_preference"])
+    before = dict((await session.execute(preferences)).all())
+    path, opened = await _open(client, group_id, task_id)
 
+    await _save(
+        client, path, opened, "favorite", [opened["candidates"][0]["candidate_id"]]
+    )
     await _answer_asks(session)
 
-    assert str(job.job_id) in await _floors(session, NON_OWNER)
+    assert dict((await session.execute(preferences)).all()) != before
+    assert not (await session.execute(sa.select(RunListFloor))).all()
 
 
 async def test_a_reader_reaching_a_run_only_by_live_share_is_given_its_floor(
