@@ -6,14 +6,14 @@ from __future__ import annotations
 import json
 
 import sqlalchemy as sa
-from test_custom_benchmark_rounds_api import ADMIN, OWNER, STRANGER
-from test_public_analysis import (
+from public_analysis_support import (
     MODELS,
     _going_run,
     _labelled,
     _pass,
     _signed_out_page,
 )
+from test_custom_benchmark_rounds_api import ADMIN, OWNER, STRANGER
 from test_public_benchmarks import _expire, _parts, _refresh, _second_run
 from test_public_measures import _measured, _stranger_document, _unstored
 
