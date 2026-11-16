@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import threading
 import time
 
@@ -142,7 +143,9 @@ async def test_callers_after_a_timed_out_wait_share_the_fetch_still_running(
         with pytest.raises(asyncio.CancelledError):
             await timed_out
         later = [asyncio.create_task(provider()) for _ in range(2)]
-        # One yield lets both callers reach their wait while the fetch still stalls.
+        # Review finding shown invalid: asyncio runs ready tasks in order, so one yield
+        # runs both callers to their wait while the fetch blocks on `release`, and no
+        # token is cached yet; a caller that starts its own fetch fails `calls == 1`.
         await asyncio.sleep(0)
     finally:
         release.set()
@@ -176,3 +179,43 @@ async def test_a_failed_fetch_is_not_shared_with_the_next_caller(monkeypatch) ->
     with pytest.raises(RuntimeError, match="metadata server unavailable"):
         await provider()
     assert await provider() == "secret-id-token"
+
+
+@pytest.mark.asyncio
+async def test_a_fetch_that_fails_after_its_callers_left_logs_no_unretrieved_error(
+    monkeypatch,
+) -> None:
+    """Once every caller stops waiting, a failed fetch still has its failure retrieved,
+    so asyncio logs no "Task exception was never retrieved" when the task is freed."""
+    started = threading.Event()
+    release = threading.Event()
+
+    def fetch(_request, _audience: str) -> str:
+        """Stall until the test releases the fetch, then fail."""
+        started.set()
+        release.wait()
+        raise RuntimeError("metadata server unavailable")
+
+    monkeypatch.setattr("ge_cloud_run_identity.id_token.fetch_id_token", fetch)
+    loop = asyncio.get_running_loop()
+    previous = loop.get_exception_handler()
+    logged: list[str] = []
+    loop.set_exception_handler(lambda _loop, context: logged.append(context["message"]))
+    provider = CloudRunIdentityTokenProvider("https://management.example")
+    try:
+        caller = asyncio.create_task(provider())
+        assert await asyncio.to_thread(started.wait, 5)
+        fetching = provider._fetching
+        assert fetching is not None
+        caller.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await caller
+        release.set()
+        await asyncio.wait({fetching})
+        del fetching
+        gc.collect()
+    finally:
+        release.set()
+        loop.set_exception_handler(previous)
+
+    assert logged == []
