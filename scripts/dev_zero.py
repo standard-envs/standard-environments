@@ -76,6 +76,9 @@ def upstream_url(database_url: str) -> str:
 def replica_folder(checkout: Path) -> Path:
     """This checkout's replica folder beside the file vault, named for its folder and
     path, since a worktree's `.ge-data` may link to another checkout's."""
+    # Review note (2026-11-16): nothing cleans a `.ge-data/zero/replica.db` from before
+    # these folders; that layout never shipped (dev:zero lands with #2089), and the
+    # two checkouts that ran it were dropped.
     path_id = hashlib.sha256(str(checkout.resolve()).encode()).hexdigest()[:12]
     return checkout / ".ge-data" / "zero" / f"{checkout.name}-{path_id}"
 
