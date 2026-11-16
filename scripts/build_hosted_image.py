@@ -5,8 +5,7 @@ orchestrator wheels plus their locked requirements (harbor from its pinned
 fork, as the batch runner does); `web` stages the Next app from `git archive`;
 `plugin-run` stages the pinned Node installer and builds on the same version's
 control-plane image;
-`zero` stages the Zero replica service (the Zero VM pulls it) and is tagged by a hash
-of what goes into it, so a merge that leaves those inputs alone reuses its digest.
+`zero` stages the Zero replica service (the Zero VM pulls it).
 Prints the pushed `<repository>@sha256:...` reference for `compose.yaml`.
 
     uv run python scripts/build_hosted_image.py control-plane
@@ -311,32 +310,26 @@ def final_stage(dockerfile: Path) -> tuple[str, list[str]]:
     return base, upgrades
 
 
-def alpine_version(image: str, package: str) -> str:
-    """The version of *package* Alpine's index offers *image* now, read with the
-    image's own apk, which installs nothing and reads the build's repositories."""
+def alpine_package_digest(image: str, package: str) -> str:
+    """SHA-256 of the *package* file Alpine's index serves *image* now, fetched with
+    the image's own apk, which installs nothing and reads the build's repositories."""
     # Review note (PR 2081): *image* comes from this checkout's Dockerfile and REPO_ROOT
     # is the script's own checkout, so previewing an untrusted checkout already runs its
     # Python on the host, and building it runs each `RUN` step as root.
     found = subprocess.run(
         ["docker", "run", "--rm", "--platform", "linux/amd64", "--user", "root"]
-        + ["--entrypoint", "apk", image, "--no-cache", "search", "-x", package],
+        + ["--entrypoint", "apk", image, "--no-cache", "fetch", "--stdout", package],
         capture_output=True,
-        text=True,
     )
-    named = [
-        line.removeprefix(f"{package}-")
-        for line in found.stdout.split()
-        if line.startswith(f"{package}-")
-    ]
-    if found.returncode != 0 or len(named) != 1:
-        said = found.stderr.strip() or found.stdout.strip()
-        raise SystemExit(f"reading {package} from {image}'s index failed: {said}")
-    return named[0]
+    if found.returncode != 0 or not found.stdout:
+        said = found.stderr.decode(errors="replace").strip()
+        raise SystemExit(f"fetching {package} from {image}'s index failed: {said}")
+    return hashlib.sha256(found.stdout).hexdigest()
 
 
 def content_version(image: HostedImage) -> str:
     """`content-` and a SHA-256 of what its build reads: inputs at HEAD, the checked-out
-    Dockerfile and ignore file, and the versions Alpine offers for what it upgrades."""
+    Dockerfile and ignore file, and the files Alpine serves for what it upgrades."""
     # `_archive` stages the inputs from HEAD, while buildx reads the Dockerfile and its
     # ignore file from the checkout, so an uncommitted edit to either names a new image.
     listed = subprocess.run(
@@ -358,7 +351,7 @@ def content_version(image: HostedImage) -> str:
         for blob, path in zip(blobs, read, strict=True)
     )
     base, upgrades = final_stage(dockerfile)
-    offered = "".join(f"{p} {alpine_version(base, p)}\n" for p in upgrades)
+    offered = "".join(f"{p} {alpine_package_digest(base, p)}\n" for p in upgrades)
     digest = hashlib.sha256(listed + (checked_out + offered).encode())
     return "content-" + digest.hexdigest()
 

@@ -74,9 +74,8 @@ def later_than(release: str | None, cwd: Path = REPO_ROOT) -> Callable[[str], bo
             return False
         if not _COMMIT.fullmatch(commit):
             return False
-        # Review note (one fork per tag): a reused Zero build has one tag per
-        # release, up to 154 in the 30 days to 2026-11-16, and each fork takes
-        # 6.5 ms, so a pass adds 1-2 s.
+        # Review note (one fork per tag): a reused Zero build carries one tag per
+        # release, and each tag costs one `git merge-base` fork of a few milliseconds.
         ancestry = ["git", "merge-base", "--is-ancestor", since, commit]
         done = subprocess.run(ancestry, cwd=cwd, capture_output=True)
         if done.returncode not in (0, 1, 128):

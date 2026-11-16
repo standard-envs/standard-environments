@@ -118,7 +118,7 @@ def test_a_dirty_checkout_is_refused_before_the_registry_or_alpine_is_read(
     monkeypatch.setattr(mod, "_refuse_if_dirty", dirty)
     monkeypatch.setattr(mod, "pushed_reference", lambda tag: ran.append(tag))
     monkeypatch.setattr(
-        mod, "alpine_version", lambda image, _name: ran.append(image) or "1"
+        mod, "alpine_package_digest", lambda image, _name: ran.append(image) or "1"
     )
     release = "--image-version=sha-" + "a" * 40
     with pytest.raises(SystemExit, match="dirty tree"):
@@ -1140,9 +1140,9 @@ def _commit(repo: Path, path: str, text: str) -> None:
     _git(repo, "commit", "-qm", path)
 
 
-def _zero_repo(tmp_path: Path, monkeypatch, mod, bundle: list[str]) -> Path:
+def _zero_repo(tmp_path: Path, monkeypatch, mod, bundle: list[str] | None) -> Path:
     """A repository holding Zero's real build inputs, standing in for the checkout;
-    *bundle* holds the CA bundle version Alpine's index offers."""
+    *bundle*, unless None, labels the CA bundle file, which the stub hashes."""
     import shutil
 
     repo = tmp_path / "repo"
@@ -1165,9 +1165,13 @@ def _zero_repo(tmp_path: Path, monkeypatch, mod, bundle: list[str]) -> Path:
             **{**vars(row), "dockerfile": repo / "services" / "zero" / "Dockerfile"}
         ),
     )
-    monkeypatch.setattr(
-        mod, "alpine_version", lambda _image, _name: bundle[0], raising=False
-    )
+    if bundle is not None:
+        served: list[str] = bundle
+        monkeypatch.setattr(
+            mod,
+            "alpine_package_digest",
+            lambda _image, _name: hashlib.sha256(served[0].encode()).hexdigest(),
+        )
     return repo
 
 
@@ -1463,20 +1467,49 @@ def test_a_reuse_with_no_release_version_tags_nothing(
     assert added == []
 
 
-def test_the_bundle_version_is_read_from_the_last_stages_base(monkeypatch) -> None:
-    """The search runs in the final stage's base; the stub prints what apk-tools 3.0.8
-    printed there on 2026-11-16, when that image itself held 20260909-r0."""
+def test_new_bundle_bytes_under_the_same_version_name_a_new_image(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """PR 2081 review: Alpine serving other bytes under the same CA bundle version
+    names a new image, so reuse cannot keep a build of the old bytes."""
     mod = _load()
-    asked: list[list[str]] = []
+    _zero_repo(tmp_path, monkeypatch, mod, None)
+    served = [b"bundle bytes"]
     real_run = mod.subprocess.run
 
     def run(command, *args, **kwargs):
-        """Answer `docker run` with bundle 20261020-r0; other commands run for real."""
+        """Answer apk's search with one version and its fetch with *served*; other
+        commands run for real."""
+        if command[:2] != ["docker", "run"]:
+            return real_run(command, *args, **kwargs)
+        if "search" in command:
+            printed = "ca-certificates-bundle-20261020-r0\n"
+            return mod.subprocess.CompletedProcess(command, 0, printed, "")
+        return mod.subprocess.CompletedProcess(command, 0, served[0], b"")
+
+    monkeypatch.setattr(mod.subprocess, "run", run)
+    first = _printed_tag(mod, capsys)
+    served[0] = b"other bundle bytes"
+
+    assert _printed_tag(mod, capsys) != first
+
+
+def test_the_bundle_file_is_fetched_in_the_last_stages_base(monkeypatch) -> None:
+    """The fetch runs in the final stage's base with that image's own apk; the stub
+    returns a gzip stream, as the real fetch there did on 2026-11-16."""
+    import hashlib
+
+    mod = _load()
+    asked: list[list[str]] = []
+    real_run = mod.subprocess.run
+    served = b"\x1f\x8b\x08\x00 bundle"
+
+    def run(command, *args, **kwargs):
+        """Answer `docker run` with the bundle file; other commands run for real."""
         if command[:2] != ["docker", "run"]:
             return real_run(command, *args, **kwargs)
         asked.append(command)
-        printed = "ca-certificates-bundle-20261020-r0\n"
-        return mod.subprocess.CompletedProcess(command, 0, printed, "")
+        return mod.subprocess.CompletedProcess(command, 0, served, b"")
 
     monkeypatch.setattr(mod.subprocess, "run", run)
     base, upgrades = mod.final_stage(mod.IMAGES["zero"].dockerfile)
@@ -1484,22 +1517,21 @@ def test_the_bundle_version_is_read_from_the_last_stages_base(monkeypatch) -> No
     assert upgrades == ["ca-certificates-bundle"]
 
     assert base.startswith("ghcr.io/rocicorp/zero:")
-    assert mod.alpine_version(base, "ca-certificates-bundle") == "20261020-r0"
-    assert asked[0][-7:] == ["--entrypoint", "apk", base, "--no-cache", "search"] + [
-        "-x",
+    digest = mod.alpine_package_digest(base, "ca-certificates-bundle")
+    assert digest == hashlib.sha256(served).hexdigest()
+    assert asked[0][-7:] == ["--entrypoint", "apk", base, "--no-cache", "fetch"] + [
+        "--stdout",
         "ca-certificates-bundle",
     ]
     assert asked[0][asked[0].index("--platform") + 1] == "linux/amd64"
 
 
-@pytest.mark.parametrize(
-    ("code", "printed"), [(0, ""), (1, "ca-certificates-bundle-20261020-r0\n")]
-)
-def test_an_unreadable_bundle_version_stops_the_build(
-    monkeypatch, code: int, printed: str
+@pytest.mark.parametrize(("code", "printed"), [(0, b""), (1, b"\x1f\x8b partial")])
+def test_an_unreadable_bundle_stops_the_build(
+    monkeypatch, code: int, printed: bytes
 ) -> None:
-    """With no version, or one printed by an apk that then failed, the tag cannot cover
-    the bundle, so the build stops."""
+    """With no bytes, or bytes from an apk that then failed, the tag cannot cover the
+    bundle, so the build stops."""
     mod = _load()
     real_run = mod.subprocess.run
 
@@ -1508,15 +1540,13 @@ def test_an_unreadable_bundle_version_stops_the_build(
         run for real."""
         if command[:2] != ["docker", "run"]:
             return real_run(command, *args, **kwargs)
-        said = (
-            "WARNING: fetching https://dl-cdn.alpinelinux.org/...: DNS lookup error\n"
-        )
+        said = b"WARNING: fetching https://dl-cdn.alpinelinux.org/...: DNS lookup error"
         return mod.subprocess.CompletedProcess(command, code, printed, said)
 
     monkeypatch.setattr(mod.subprocess, "run", run)
 
     with pytest.raises(SystemExit, match="DNS lookup error"):
-        mod.alpine_version("ghcr.io/rocicorp/zero:1", "ca-certificates-bundle")
+        mod.alpine_package_digest("ghcr.io/rocicorp/zero:1", "ca-certificates-bundle")
 
 
 def test_a_release_already_tagged_is_reused_without_reading_alpine(
@@ -1527,7 +1557,9 @@ def test_a_release_already_tagged_is_reused_without_reading_alpine(
     mod = _load()
     _zero_repo(tmp_path, monkeypatch, mod, ["20261020-r0"])
     monkeypatch.setattr(mod, "_refuse_if_dirty", lambda *, allow_dirty: None)
-    monkeypatch.setattr(mod, "alpine_version", lambda *_a: pytest.fail("read Alpine"))
+    monkeypatch.setattr(
+        mod, "alpine_package_digest", lambda *_a: pytest.fail("read Alpine")
+    )
     monkeypatch.setattr(mod.subprocess, "call", lambda *_a, **_k: pytest.fail("built"))
     _registry(monkeypatch, mod, {"r.example/p/ge/zero:sha-abc": "sha256:" + "e" * 64})
     added = _tagging(monkeypatch, mod)
