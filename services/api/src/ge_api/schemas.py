@@ -237,8 +237,8 @@ def _readiness_required(schema: dict[str, Any]) -> None:
 
 
 class ForkOriginRead(BaseModel):
-    """The origin version a fork came from, and its line's newest accepted version above
-    it, each named only when the reader may open that version (`task_reads`)."""
+    """The origin version a fork follows, from a catch-up or else its lineage, and the
+    newest accepted one above it, each only if the reader may open it (`task_reads`)."""
 
     version: int
     #: Null when the reader can open no newer accepted version, so the fork is current.

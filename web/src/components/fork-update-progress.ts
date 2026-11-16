@@ -7,6 +7,7 @@ export type MemberState =
   | { readonly kind: "refused"; readonly message: string }
   | { readonly kind: "saving" }
   | { readonly kind: "saved"; readonly version: number; readonly state: TaskState }
+  | { readonly kind: "followed"; readonly version: number }
   | { readonly kind: "failed"; readonly message: string };
 
 const CHECKING = { state: { kind: "checking" } } as const;

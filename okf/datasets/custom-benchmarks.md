@@ -1044,8 +1044,10 @@ in many. The public benchmark page has no such column, since its rows are the or
 
 A fork's task read also says when its origin has a newer accepted version (#1841, first slice,
 2026-11-14). `task_reads` and `GET /tasks/{id}` attach `fork_origin`: `version` is the origin
-version the fork's `forked_from_digest` names (a private save copies its base version's digest; an
-Update, below, writes the newer origin version's, which is how the chip clears), and
+version the fork follows (`task_reads.followed_origin`): the newest `fork_catchups` row for its
+line and `forked_from_digest` at or below its version, else the version its `forked_from_digest`
+names (a private save or push copies its base version's digest; an Update, below, writes the newer
+origin version's or records a catch-up, which is how the chip clears), and
 `latest_version` is the highest `accepted` version above it on the origin's line (same `org` and
 `name`), or null when there is none. A version in review, a private save (it lands as `draft`) and
 a rejected one do not count. The origin version itself is named in any review state the reader
@@ -1058,8 +1060,8 @@ version. The rule does not depend on the lane a fork runs on. `task_reads` takes
 required `principal`, so every route that returns task reads fills the field with the signed-in
 caller. The public benchmark snapshot passes `None`, a page with no viewer, so it sends no origin
 query and its rows carry no origin. `attach_fork_origin` sends one
-query per page (a CTE named `fork_origin`) and none for a page with no fork. Nothing is stored or
-written. The value is fixed at each read, so a page learns of an origin's newly accepted version on
+query per page (CTEs named `followed_origin` and `fork_origin`) and none for a page with no fork.
+The read writes nothing. The value is fixed at each read, so a page learns of an origin's newly accepted version on
 its next read, with no event or poll for it. `ForkOriginChip` (`components/fork-origin-chip.tsx`) draws
 "behind origin vN → vM" in the warn tone beside the state chip, in the task page header and in every
 `TaskSetTable` row (a custom benchmark's Tasks tab, and My tasks and Forks on `/tasks`), and
@@ -1113,14 +1115,39 @@ Benchmark memberships move through `repoint_members`, and runs stay on the old v
 draft of the old version (its current revision's `manifest_digest` is the fork's `archive_digest`)
 follows the update as after a save: it gets a revision holding the new version's manifest and its
 `base_task_id` moves to the new version. The manifest is compared, not Harbor's digest, because that
-digest ignores file modes, so a draft that only changed a mode would have been dropped. Refusals
+digest ignores file modes, so a draft that only changed a mode would have been dropped. When the merged digest is the fork's own (the fork already made every change the origin made, or
+every conflict kept the fork's copy) and so are its stored entries, the save writes no version.
+Harbor's digest ignores file modes and files outside its hashed folders, so when the stored
+manifests differ, `_unsaved_paths` compares the decoded entries (content, size, mode) path by path.
+A fork stored in the older version-2 format decodes every file as 0644 and holds the same entries
+as its version-3 merge, so it catches up. An equal digest with any entry that differs is refused
+instead (`_unsavable`): no version can hold it, the reason names the differing paths, and it adds
+"keep your copy to follow origin vN" when every one is a conflict. Otherwise it records a `fork_catchups` row
+`(org, name, forked_from_digest, from_version, origin_digest)` keyed by its lookup (a CHECK keeps `from_version` at 1 or above, as `tasks.version` is), returns the fork
+unchanged with 200 (a new version answers 201) (files, version, state, images, labels and memberships untouched) and logs
+"now follows origin vN (content unchanged)". Lineage stays fixed: trigger
+`trg_tasks_source_fork_lineage` refuses any change to it. A concurrent identical save leaves the one
+row; a repeat after it is "current with its origin". A later save or push copies the lineage, so
+it stays caught up, and a version older than `from_version` stays behind. Deleting a version
+(`task_deletion.remove_version`, which draft deletion also runs) deletes the line's catch-ups whose
+`from_version` exceeds its highest surviving version, all of them when the line empties: only a new
+version reusing that number could reach one, and it never caught up. A catch-up at or below that
+version still covers the surviving versions after it. The preview, the chip,
+`can_update`, the behind list and its summary, the next Update's merge base and the benchmark
+builder's match of a kept member to a pick read the followed origin. Readers of the fixed lineage
+keep it, since they ask where a version came from, not whether it is current: the reward map
+(`reward_rules`), run attribution (`run_list_rows`), org claims (`orgs`), Skill2Env origins, the
+parent's forks list (`fork_lineage`), run returns (`fork_run_returns`) and the builder's unedited
+check (`benchmark_builder_tools._unedited`; a fork that never edited cannot catch up).
+Refusals
 (409): a draft of the fork whose current revision's manifest differs from the fork's has unsaved
 edits ("save or discard your draft first"; provisional, pending the principal's answer).
 The preview refuses it too, so the dialog shows that reason instead of a plan that would 409. Other
-refusals: the target moved past `to_version` since the preview; a version of the fork already holds
-the merged digest exactly ("already has exactly this content"), since `tasks.digest` is unique (so the chip stays when the fork already made every
-change the origin made, or when the origin returns to bytes an earlier fork version holds); the fork
-is superseded; the fork is current or not a fork. `test_fork_update.py` covers each rule. The Update
+refusals: the target moved past `to_version` since the preview; an earlier version of the fork
+already holds the merged digest exactly ("already has exactly this content"), since `tasks.digest`
+is unique (so the chip stays when the origin's copy wins and returns the fork to bytes an earlier
+version holds); the merge differs from the fork only outside Harbor's digest, such as a file mode
+(above); the fork is superseded; the fork is current or not a fork. `test_fork_update.py` covers each rule. The Update
 button (`components/fork-update.tsx`) sits beside the chip in the task page header and in every
 `TaskSetTable` row except where the row menu offers the update (the Tasks tab of a custom benchmark
 the caller owns and may edit, `updateInRowMenu`, the item's own condition); there the menu's item
@@ -1128,7 +1155,8 @@ opens the same dialog instead (third slice, below), so a row never shows both, a
 keeps the inline button. It fetches the preview when its dialog opens, fetches it
 again after a refused save (keeping only kept conflicts the new preview still offers, and refreshing
 the page's chip and the benchmark rows, as a save does), and closes and opens the new version's task page
-after the save. Close and Escape cannot dismiss it while the save is pending, so success still
+after the save. When the save returns the fork's own id, the dialog stays open and says "The update
+leaves this fork's files as they are, so it now follows origin vN without a new version." Close and Escape cannot dismiss it while the save is pending, so success still
 opens the new version; both work again after a refusal. Each Keep my copy checkbox names its file
 path for assistive technology. A refusal stays shown above the list, even when the reread plan
 fails to load. The dialog renders on
@@ -1139,7 +1167,7 @@ A benchmark's owner can update every behind fork in it at once (#1841, third sli
 `GET /custom-benchmarks/{id}/behind-forks` (`fork_updates.behind_forks`) lists, in member order,
 each member whose chip would say `can_update`, as `{items, next_cursor, revision}`; each item holds
 `{task_id, org, name, from_version, to_version}`. The page query gives 404 for a benchmark
-the caller cannot see. A page projects only the caller's unsuperseded fork identifiers, names and origin digests,
+the caller cannot see. A page projects only the caller's unsuperseded fork identifiers, names and followed origin digests,
 then asks `fork_origins` for that page's origin digests. `limit` follows the shared list maximum
 (500 by default), and `cursor` continues after the last scanned member ordinal. An empty items
 list can still have a next cursor when those origins are current or cannot be run. The client
@@ -1166,7 +1194,8 @@ row shows its conflict count, with the paths on hover, or the preview's refusal,
 on its arrow names the preview's `to_version`, the one the save sends, even if the origin moved past
 the listed one. "Update all" then
 posts each previewed member in turn with `keep_fork` empty, so the origin's copy wins every
-conflict, and each row shows its new version and state or its refusal; one refusal does not stop
+conflict, and each row shows its new version and state, "follows vN, no new version" for a fork
+kept current, or its refusal; one refusal does not stop
 the rest. Each request starts when the previous one answers, with no timer or concurrency setting,
 and closing during preview aborts the current read and stops the remaining previews. Closing during
 a save stops after the save in flight. A refused preview invalidates that member's

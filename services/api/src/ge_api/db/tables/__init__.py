@@ -148,6 +148,7 @@ from ge_api.db.tables.docs import (
     DocRevision,
 )
 from ge_api.db.tables.endpoints import EndpointModel, ModelEndpoint, RelaySlot
+from ge_api.db.tables.fork_catchups import ForkCatchup
 from ge_api.db.tables.gateway_routes import (
     GatewayCallRecord,
     GatewayKeyCredential,
@@ -428,6 +429,7 @@ __all__ = [
     "EnvironmentImageContractCheck",
     "FailureAttribution",
     "FailureAttributionRun",
+    "ForkCatchup",
     "GateHistory",
     "GateHistoryRung",
     "GateHistoryTrial",

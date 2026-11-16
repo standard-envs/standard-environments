@@ -11,6 +11,7 @@ from ge_api.db.base import text_array, uuid_array
 from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
+    ForkCatchup,
     Task,
     TaskTaxonomyAssignment,
     TaskTaxonomyRegistryTerm,
@@ -163,6 +164,36 @@ async def attach_source_benchmark(
             read.source_benchmark = nearest.get(read.forked_from_digest)
 
 
+def followed_origin(task: type[Task] = Task) -> sa.ColumnElement[str | None]:
+    """The origin digest a fork version follows: its line's newest catch-up on the same
+    lineage at or below its version, else its own fixed `forked_from_digest`."""
+    # Postgres reads max() over the key range as one backward index probe, with no LIMIT
+    # added to the page query that embeds this.
+    line = aliased(ForkCatchup)
+    newest = (
+        sa.select(sa.func.max(line.from_version))
+        .where(
+            line.org == task.org,
+            line.name == task.name,
+            line.forked_from_digest == task.forked_from_digest,
+            line.from_version <= task.version,
+        )
+        .correlate(task)
+        .scalar_subquery()
+    )
+    caught = (
+        sa.select(ForkCatchup.origin_digest)
+        .where(
+            ForkCatchup.org == task.org,
+            ForkCatchup.name == task.name,
+            ForkCatchup.forked_from_digest == task.forked_from_digest,
+            ForkCatchup.from_version == newest,
+        )
+        .scalar_subquery()
+    )
+    return sa.func.coalesce(caught, task.forked_from_digest)
+
+
 def fork_origins_query(principal: Principal, parents: sa.Select) -> sa.Select:
     """Project visible origins with their newest accepted and runnable versions."""
     # Origin visibility depends on the reader; a line's immutable identity is
@@ -215,17 +246,32 @@ async def fork_origins(
 async def attach_fork_origin(
     session: AsyncSession, principal: Principal, reads: Sequence[TaskRead]
 ) -> None:
-    """Set each fork's `fork_origin` from `fork_origins`; `can_update` also needs the
-    reader to own the fork's newest version."""
-    found = await fork_origins(
-        session,
-        principal,
-        {read.forked_from_digest for read in reads if read.forked_from_digest},
+    """Set each fork's `fork_origin` at the origin it follows, in one query;
+    `can_update` also needs the reader to own the fork's newest version."""
+    forks = [read.task_id for read in reads if read.forked_from_digest]
+    if not forks:
+        return
+    followed = (
+        sa.select(Task.task_id, followed_origin().label("parent"))
+        .where(Task.task_id == sa.any_(uuid_array(forks)))
+        .cte("followed_origin")
     )
+    origins = fork_origins_query(principal, sa.select(followed.c.parent)).subquery()
+    rows = await session.execute(
+        sa.select(
+            followed.c.task_id, origins.c.version, origins.c.latest, origins.c.runnable
+        )
+        .select_from(followed)
+        .join(origins, origins.c.digest == followed.c.parent)
+    )
+    found = {
+        task_id: (version, latest, latest is not None and runnable == latest)
+        for task_id, version, latest, runnable in rows.tuples()
+    }
     for read in reads:
-        if read.forked_from_digest is None or read.forked_from_digest not in found:
+        if read.task_id not in found:
             continue
-        version, latest, copyable = found[read.forked_from_digest]
+        version, latest, copyable = found[read.task_id]
         read.fork_origin = ForkOriginRead(
             version=version,
             latest_version=latest,
@@ -265,6 +311,7 @@ __all__ = [
     "attach_run_readiness",
     "attach_source_benchmark",
     "attach_task_taxonomy",
+    "followed_origin",
     "fork_origins",
     "fork_origins_query",
     "task_read",

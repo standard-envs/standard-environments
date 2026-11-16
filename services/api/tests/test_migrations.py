@@ -6474,3 +6474,46 @@ def test_the_facet_migration_waits_for_its_trigger_locks_holding_no_reader_lock(
         finally:
             sa.event.remove(sa.engine.Engine, "before_cursor_execute", note_triggers)
             engine.dispose()
+
+
+def test_fork_catchups_is_keyed_by_the_line_lookup_and_downgrades_cleanly(
+    database_url: str,
+) -> None:
+    """The primary key is the line lookup's columns in order, a version below 1 or a
+    malformed digest is refused, and dropping the table leaves every task row alone."""
+    with temporary_migrated_database(database_url, purpose="fork-catchups") as url:
+        config = _alembic_config(url)
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        try:
+            key = sa.inspect(engine).get_pk_constraint("fork_catchups")
+            assert key["constrained_columns"] == [
+                "org",
+                "name",
+                "forked_from_digest",
+                "from_version",
+            ]
+            digest = "sha256:" + "0" * 64
+            for check, row in (
+                ("from_version_positive", (digest, 0, digest)),
+                ("forked_from_digest_format", ("sha256:bad", 1, digest)),
+                ("origin_digest_format", (digest, 1, "sha256:bad")),
+            ):
+                with (
+                    pytest.raises(
+                        sa.exc.IntegrityError, match=f"ck_fork_catchups_{check}"
+                    ),
+                    engine.begin() as connection,
+                ):
+                    connection.execute(
+                        sa.text(
+                            "INSERT INTO fork_catchups (org, name, forked_from_digest, "
+                            "from_version, origin_digest) VALUES ('o', 'n', :f, :v, :o)"
+                        ),
+                        dict(zip(("f", "v", "o"), row, strict=True)),
+                    )
+            command.downgrade(config, "3f1d6b9a2c47")
+            assert not sa.inspect(engine).has_table("fork_catchups")
+            command.upgrade(config, "head")
+            assert sa.inspect(engine).has_table("fork_catchups")
+        finally:
+            engine.dispose()

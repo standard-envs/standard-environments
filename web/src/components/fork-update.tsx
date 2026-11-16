@@ -130,6 +130,7 @@ export function ForkUpdateDialog({
   const [state, setState] = useState<PlanState>({ kind: "loading" });
   const [keep, setKeep] = useState<ReadonlySet<string>>(new Set());
   const [reads, setReads] = useState(0);
+  const [followed, setFollowed] = useState<number | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -165,11 +166,14 @@ export function ForkUpdateDialog({
   const apply = useMutation({
     /** Saves the update from the previewed origin version with the kept conflicts. */
     mutationFn: (plan: ForkUpdatePlan) => updateFork(taskId, plan.toVersion, [...keep]),
-    onSuccess: (updated) => {
+    /** Refreshes what a save refreshes, then shows a catch-up here or opens the new version. */
+    onSuccess: (updated, plan) => {
       // Refresh what a saved version refreshes, since this version is now superseded.
       refreshAfterUpdate(queryClient, identity.userId, [taskId]);
       if (!mounted.current) return;
-      if (onSaved) onSaved();
+      // The fork already held every change, so the server kept this version current.
+      if (updated.id === taskId) setFollowed(plan.toVersion);
+      else if (onSaved) onSaved();
       else {
         // The task page may keep this button mounted across the push, so close first.
         onClose();
@@ -222,7 +226,13 @@ export function ForkUpdateDialog({
           Update failed: {apply.error.message}
         </p>
       ) : null}
-      {plan ? (
+      {followed !== null ? (
+        <p role="status" className="font-mono text-[11.5px] text-ok">
+          The update leaves this fork&apos;s files as they are, so it now follows origin
+          v{followed} without a new version.
+        </p>
+      ) : null}
+      {plan && followed === null ? (
         <div className="grid gap-3">
           <ul className="grid gap-1.5">
             {plan.files.map((file) => (
@@ -396,7 +406,12 @@ export function UpdateAllDialog({
         // Bulk updates use the origin's copy because they have no per-file choice; a moved
         // target is refused and shown on its row.
         const saved = await updateFork(fork.taskId, toVersion, []);
-        progress.mark(fork.taskId, { kind: "saved", version: saved.version, state: saved.state });
+        progress.mark(
+          fork.taskId,
+          saved.id === fork.taskId
+            ? { kind: "followed", version: toVersion }
+            : { kind: "saved", version: saved.version, state: saved.state },
+        );
       } catch (error) {
         progress.mark(fork.taskId, { kind: "failed", message: messageOf(error) });
       }
@@ -466,7 +481,7 @@ function UpdateAllAction({ progress, phase, onUpdate }: {
   );
 }
 
-/** A member's row status: its conflicts once previewed, its refusal, or its new version. */
+/** A member's row status: its conflicts once previewed, its refusal, or what its save did. */
 function MemberStatus({ state }: { state: MemberState }) {
   switch (state.kind) {
     case "checking":
@@ -485,6 +500,8 @@ function MemberStatus({ state }: { state: MemberState }) {
           {state.state === "draft" ? `updated to v${state.version}, a draft` : `updated to v${state.version}`}
         </Chip>
       );
+    case "followed":
+      return <Chip tone="ok">{`follows v${state.version}, no new version`}</Chip>;
     case "refused":
     case "failed":
       return <span className="font-mono text-[11px] text-err">{state.message}</span>;

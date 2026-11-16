@@ -223,6 +223,23 @@ it("stays on the page after the save when the opener asks to", async () => {
   expect(push).not.toHaveBeenCalled();
 });
 
+it("says the fork now follows the origin when the server kept its version", async () => {
+  vi.spyOn(forkApi, "fetchForkUpdatePlan").mockResolvedValue(PLAN);
+  vi.spyOn(forkApi, "updateFork").mockResolvedValue({ id: FORK, version: 1, state: "accepted" });
+  const saved = vi.fn();
+  render(<ForkUpdateDialog taskId={FORK} onClose={vi.fn()} onSaved={saved} />, { wrapper: providers });
+
+  const dialog = screen.getByRole("dialog", { name: "Update fork" });
+  fireEvent.click(await within(dialog).findByRole("button", { name: "Update to v2" }));
+
+  expect(await within(dialog).findByRole("status")).toHaveTextContent(
+    "The update leaves this fork's files as they are, so it now follows origin v2 without a new version.",
+  );
+  expect(within(dialog).queryByRole("button", { name: "Update to v2" })).toBeNull();
+  expect(saved).not.toHaveBeenCalled();
+  expect(push).not.toHaveBeenCalled();
+});
+
 const A = "a0000000-0000-4000-8000-00000000000a";
 const B = "b0000000-0000-4000-8000-00000000000b";
 const C = "c0000000-0000-4000-8000-00000000000c";
@@ -358,6 +375,20 @@ it("shows when a bulk update saves kept edits as a draft", async () => {
 
   expect(await within(dialog).findByText("updated to v5, a draft")).toBeVisible();
   expect(update).toHaveBeenCalledWith(A, 4, []);
+});
+
+it("shows a member the server kept as following the origin, with no new version", async () => {
+  vi.spyOn(forkApi, "fetchForkUpdatePlan").mockResolvedValue(CLEAN(1, 2));
+  vi.spyOn(forkApi, "updateFork").mockResolvedValue({ id: A, version: 1, state: "accepted" });
+  render(<UpdateAllDialog forks={BEHIND_FORKS.slice(0, 1)} onClose={vi.fn()} />, { wrapper: providers });
+
+  const dialog = screen.getByRole("dialog", { name: "Update all to latest version" });
+  const updateAll = within(dialog).getByRole("button", { name: "Update all" });
+  await waitFor(() => expect(updateAll).toBeEnabled());
+  fireEvent.click(updateAll);
+
+  expect(await within(dialog).findByText("follows v2, no new version")).toBeVisible();
+  expect(within(dialog).queryByText(/updated to/)).toBeNull();
 });
 
 /** Opens the bulk dialog from a button and unmounts it when Close is pressed. */
@@ -572,7 +603,7 @@ it("pages progress while previewing and saving every member, including offscreen
   });
   const lastSave = held<{ id: string; version: number; state: TaskState }>();
   const update = vi.spyOn(forkApi, "updateFork").mockImplementation((taskId) =>
-    taskId === progressForkId(500) ? lastSave.promise : Promise.resolve({ id: taskId, version: 5, state: "accepted" }),
+    taskId === progressForkId(500) ? lastSave.promise : Promise.resolve({ id: UPDATED, version: 5, state: "accepted" }),
   );
   render(<UpdateAllDialog forks={forks} onClose={vi.fn()} />, { wrapper: providers });
   const dialog = screen.getByRole("dialog", { name: "Update all to latest version" });
