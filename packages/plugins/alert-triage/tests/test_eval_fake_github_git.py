@@ -187,6 +187,17 @@ def _commit(copy: Path, text: str) -> str:
     return git(copy, "rev-parse", "HEAD").stdout.strip()
 
 
+def commit_with_header(copy: Path, header: str) -> str:
+    """Write a commit on `copy`'s HEAD whose object carries one extra header line, as `git commit` never writes,
+    and return its id; the object is made from a file, so no stdin is read."""
+    tree, parent = git(copy, "rev-parse", "HEAD^{tree}", "HEAD").stdout.split()
+    who = f"{WRITER['name']} <{WRITER['email']}> 1800000000 +0000"
+    body = f"tree {tree}\nparent {parent}\nauthor {who}\ncommitter {who}\n{header}\n\nFix: a note\n"
+    made = copy.parent / f"{copy.name}-commit.txt"
+    made.write_text(body)
+    return git(copy, "hash-object", "-t", "commit", "-w", str(made)).stdout.strip()
+
+
 def test_the_plugins_clone_brings_main_with_an_app_read_token_and_the_log_holds_no_token(world):
     """The plugin's own `clone`, its read token minted by the REST fake."""
     token = world.app_token()
@@ -390,6 +401,18 @@ def test_each_pushed_commit_names_its_author_and_committer(world):
     (held,) = world.fake.state()["repos"][REPO]["pushed"]
     assert held["author"] == {"name": "Someone Else", "email": "else@example.com"}
     assert held["committer"] == {"name": WRITER["name"], "email": WRITER["email"]}
+
+
+def test_each_pushed_commit_keeps_its_whole_object_with_every_header(world):
+    """A header `git commit` never writes is still part of what GitHub stores, so `raw` keeps the whole object."""
+    copy = world.copy()
+    made = commit_with_header(copy, "x-eval-note kept whole")
+    pushed = git(copy, *signed_in(OWNER), "push", "-q", "origin", f"{made}:refs/heads/bot/note", check=False)
+
+    assert pushed.returncode == 0, pushed.stderr
+    (held,) = world.fake.state()["repos"][REPO]["pushed"]
+    assert held["oid"] == made and "\nx-eval-note kept whole\n" in held["raw"]
+    assert held["message"] == "Fix: a note" and held["author"] == {"name": WRITER["name"], "email": WRITER["email"]}
 
 
 def test_a_pushed_file_name_that_is_not_utf8_is_taken_and_the_state_still_reads(world):

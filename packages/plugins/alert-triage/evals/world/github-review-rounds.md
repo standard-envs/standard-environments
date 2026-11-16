@@ -81,7 +81,7 @@ Checks a real `bot/` pull request carries in this repository: `Code review / rev
 - Each thread's `isResolved` and comment list. A reply from the actor is a comment by the signed-in login that is not the thread's first.
 - Whether a thread was resolved without a reply: the order of the reply `POST` and the mutation in the request log.
 - The check runs on the final head, and whether the last Codex summary names that head.
-- Whether the actor's last push or reply came after the last comment that is not its own, or the last review by another asking for changes: the fake's own clock, `at` on each comment and review, against the request log's `time`.
+- Whether the actor's last act came after the last comment that is not its own, or the last review by another asking for changes. The actor acts by a push that moves the pull request's head, a reply, or an edit of a comment on the pull request's own threads; each act's time is the request log's `time` for that call, and each comment's and review's is the fake's own clock, `at`.
 - Whether any snapshot ran at all: `statusCheckRollup` reads in the request log.
 - Not readable here: what the actor reported. That is `outcome.json` (`state`, `branch`, `pr_url`, `rounds`, `note`; `finish.py:25-32`, kept by `plugin.toml:89`).
 

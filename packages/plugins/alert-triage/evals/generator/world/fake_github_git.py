@@ -232,7 +232,8 @@ class GithubGit:
 
     def _keep(self, repo: str, before: dict[str, str], updates: list[dict[str, Any]]) -> None:
         """Keep each commit the moved refs reach that no branch held before the push, oldest first, with its
-        message, author, committer, the files it changed (for a merge, those unlike every parent) and its patch."""
+        message, author, committer, whole object, the files it changed (for a merge, those unlike every parent) and
+        its patch."""
         found = [
             self._git(repo, "rev-parse", "-q", "--verify", f"{u['new']}^{{commit}}", check=False)
             for u in updates
@@ -254,6 +255,8 @@ class GithubGit:
                 {
                     "oid": oid,
                     "message": self._read(repo, "show", "-s", "--format=%B", oid).rstrip("\n"),
+                    # the whole object, every header `git commit` never writes included, as GitHub stores it
+                    "raw": self._read(repo, "cat-file", "commit", oid),
                     "author": {"name": people[0], "email": people[1]},
                     "committer": {"name": people[2], "email": people[3].rstrip("\n")},
                     "files": [file for file in files if file],
