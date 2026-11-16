@@ -1838,6 +1838,8 @@ async def test_a_refused_agent_with_a_refused_grade_fails(session, users, split_
     failure = trial.harbor_payload[ATTEMPT_FAILURE_KEY]
     assert trial.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"
     assert (failure["phase"], failure["code"]) == ("verifier", "verifier_not_scored")
+    # Review (PR 2066): an unscored grade is no scored 0, so it gets no refusal label.
+    assert "_ge_score_reason" not in trial.harbor_payload
 
 
 async def test_a_refused_step_beside_an_errored_judge_fails(session, users):

@@ -29,6 +29,24 @@ const GRADING_LABELS: Record<string, string> = {
   hybrid: "Automated checks + LLM judge",
 };
 
+/** The score chip's label: the first state that holds, in precedence order. */
+function scoreStatusLabel(state: {
+  voided: boolean;
+  countedZero: boolean;
+  notJudged: boolean;
+  integrity: boolean;
+  refused: boolean;
+  graded: boolean;
+}): string {
+  if (state.voided) return "No score";
+  if (state.countedZero) return "Scored 0 · no answer";
+  if (state.notJudged) return "Not graded";
+  if (state.integrity) return "Execution integrity";
+  if (state.refused) return "Scored 0 · refusal";
+  if (state.graded) return "Scored";
+  return "No score recorded";
+}
+
 /** Present recorded scores separately from criterion detail and task validity. */
 export default function VerifierPanel({ config, data, actions }: Props) {
   const [gateQueued, setGateQueued] = useState(false);
@@ -67,7 +85,7 @@ export default function VerifierPanel({ config, data, actions }: Props) {
     <div>
       <div className="flex flex-wrap items-center gap-2 border-b border-border-soft bg-elev px-3.5 py-2 text-xs text-muted">
         <Chip tone={graded ? "ok" : "neutral"}>
-          {voided ? "No score" : countedZero ? "Scored 0 · no answer" : notJudged ? "Not graded" : integrity ? "Execution integrity" : refused ? "Scored 0 · refusal" : graded ? "Scored" : "No score recorded"}
+          {scoreStatusLabel({ voided, countedZero, notJudged, integrity, refused, graded })}
         </Chip>
         {data.verifier.regrade ? (
           <Chip
