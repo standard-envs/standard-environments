@@ -44,3 +44,10 @@
   status: pass
   method: "Read the new Deploy sentence in the Zero paragraph against main() in scripts/build_hosted_image.py (the release tag is looked up first) and deploy.yml:100. The rest of the runbook was not re-read."
   details: "Deploy reuses the sha- tag Build images put on Zero's digest, reading no Alpine index."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/eq-09b-zero-stays-up"
+  at: "2026-11-16T21:17:43Z"
+  kind: reread
+  status: pass
+  method: "Read the Zero paragraph's hash sentence and the Deploy row's tag-hold sentence against scripts/build_hosted_image.py content_version (inputs by ls-tree at HEAD, Dockerfile and ignore file by git hash-object from the checkout) and scripts/prune_hosted_images.py list_versions (images list for versions and createTime, gcloud artifacts docker tags list for every tag, mapped by version basename). The 100-tag limit is from gcloud 590.0.1's own help for images list --include-tags; 154 is the longest run of first-parent main merges from 2026-10-17 to 2026-11-16 that left Zero's inputs alone. The rest of the runbook was not re-read."
+  details: "PR 2081 review round 1: the prune reads the paged tags list and the tag hashes the checked-out Dockerfile and ignore file."

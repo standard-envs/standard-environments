@@ -74,8 +74,9 @@ def later_than(release: str | None, cwd: Path = REPO_ROOT) -> Callable[[str], bo
             return False
         if not _COMMIT.fullmatch(commit):
             return False
-        # Review note (one fork per tag): a pass reads about five tags per image and a
-        # fork takes milliseconds, so the Deploy step gains under a second.
+        # Review note (one fork per tag): a reused Zero build has one tag per
+        # release, up to 154 in the 30 days to 2026-11-16, and each fork takes
+        # 6.5 ms, so a pass adds 1-2 s.
         ancestry = ["git", "merge-base", "--is-ancestor", since, commit]
         done = subprocess.run(ancestry, cwd=cwd, capture_output=True)
         if done.returncode not in (0, 1, 128):
@@ -128,17 +129,21 @@ def _gcloud(*args: str) -> str:
 
 
 def list_versions(package: str) -> list[dict[str, Any]]:
-    """Every version of *package* with its tags and creation time."""
-    listed = _gcloud(
-        "artifacts",
-        "docker",
-        "images",
-        "list",
-        package,
-        "--include-tags",
-        "--format=json",
-    )
-    return [v for v in json.loads(listed) if v["package"] == package]
+    """Every version of *package* with all its tags and its creation time."""
+    listed = _gcloud("artifacts", "docker", "images", "list", package, "--format=json")
+    # `images list --include-tags` names at most 100 tags a version, and a reused Zero
+    # build collects one per release (up to 154 in the 30 days to 2026-11-16).
+    tags: dict[str, list[str]] = {}
+    for row in json.loads(
+        _gcloud("artifacts", "docker", "tags", "list", package, "--format=json")
+    ):
+        digest = row["version"].rsplit("/", 1)[1]
+        tags.setdefault(digest, []).append(row["tag"].rsplit("/", 1)[1])
+    return [
+        {**v, "tags": tags.get(v["version"], [])}
+        for v in json.loads(listed)
+        if v["package"] == package
+    ]
 
 
 def index_children(package: str, token: str) -> Callable[[str], list[str]]:

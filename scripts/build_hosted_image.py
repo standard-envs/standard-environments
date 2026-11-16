@@ -332,20 +332,32 @@ def alpine_version(image: str, package: str) -> str:
 
 
 def content_version(image: HostedImage) -> str:
-    """`content-` and a SHA-256 of the image's inputs, Dockerfile and ignore file at
-    HEAD and of the versions Alpine's index offers now for the packages it upgrades."""
-    # Review note: a build ships HEAD too, since `_archive` stages HEAD, so an
-    # --allow-dirty edit reaches neither a reused image nor a built one.
-    dockerfile = image.dockerfile.relative_to(REPO_ROOT).as_posix()
+    """`content-` and a SHA-256 of what its build reads: inputs at HEAD, the checked-out
+    Dockerfile and ignore file, and the versions Alpine offers for what it upgrades."""
+    # `_archive` stages the inputs from HEAD, while buildx reads the Dockerfile and its
+    # ignore file from the checkout, so an uncommitted edit to either names a new image.
     listed = subprocess.run(
-        ["git", "-C", str(REPO_ROOT), "ls-tree", "-r", "HEAD", "--", *image.inputs]
-        + [dockerfile, f"{dockerfile}.dockerignore"],
+        ["git", "-C", str(REPO_ROOT), "ls-tree", "-r", "HEAD", "--", *image.inputs],
         check=True,
         capture_output=True,
     ).stdout
-    base, upgrades = final_stage(image.dockerfile)
+    dockerfile = image.dockerfile
+    ignore = dockerfile.with_name(f"{dockerfile.name}.dockerignore")
+    read = [path for path in (dockerfile, ignore) if path.exists()]
+    blobs = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "hash-object", "--", *map(str, read)],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
+    checked_out = "".join(
+        f"{blob}\t{path.relative_to(REPO_ROOT).as_posix()}\n"
+        for blob, path in zip(blobs, read, strict=True)
+    )
+    base, upgrades = final_stage(dockerfile)
     offered = "".join(f"{p} {alpine_version(base, p)}\n" for p in upgrades)
-    return "content-" + hashlib.sha256(listed + offered.encode()).hexdigest()
+    digest = hashlib.sha256(listed + (checked_out + offered).encode())
+    return "content-" + digest.hexdigest()
 
 
 def build_command(

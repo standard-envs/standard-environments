@@ -100,8 +100,58 @@ def test_only_the_exact_package_is_listed(monkeypatch) -> None:
         {**_version("x", 1), "package": "r/ge/web"},
         {**_version("y", 1), "package": "r/ge/webbench-wb-deskops"},
     ]
-    monkeypatch.setattr(module, "_gcloud", lambda *args: __import__("json").dumps(rows))
+    monkeypatch.setattr(
+        module,
+        "_gcloud",
+        lambda *args: __import__("json").dumps([] if args[2] == "tags" else rows),
+    )
     assert [v["version"] for v in module.list_versions("r/ge/web")] == ["sha256:x"]
+
+
+def test_a_release_past_gclouds_100_listed_tags_keeps_its_build(monkeypatch) -> None:
+    """PR 2081 review: `images list --include-tags` names at most 100 tags a version
+    and a reused Zero build gets one per release, so the prune reads `tags list` too."""
+    import json
+
+    module = _load()
+    package = "us-east1-docker.pkg.dev/p/ge/zero"
+    named = "projects/p/locations/us-east1/repositories/ge/packages/zero"
+    releases = [f"sha-{n:040x}" for n in range(101)]
+    tags = {
+        "sha256:a": [f"content-{'a' * 64}", *releases],
+        "sha256:b": ["sha-" + "b" * 40],
+        "sha256:c": ["sha-" + "c" * 40],
+    }
+
+    def gcloud(*args: str) -> str:
+        """`images list` stops at 100 tags as in gcloud 590; `tags list` returns all."""
+        if args[2] == "tags":
+            rows = [
+                {
+                    "tag": f"{named}/tags/{t}",
+                    "image": package,
+                    "version": f"{named}/versions/{d}",
+                }
+                for d, listed in tags.items()
+                for t in listed
+            ]
+            return json.dumps(rows)
+        return json.dumps(
+            [
+                {
+                    "version": d,
+                    "createTime": f"2026-11-16T21:0{n}:00.000000Z",
+                    "tags": listed[:100] if "--include-tags" in args else "",
+                    "package": package,
+                }
+                for n, (d, listed) in enumerate(tags.items())
+            ]
+        )
+
+    monkeypatch.setattr(module, "_gcloud", gcloud)
+    versions = module.list_versions(package)
+
+    assert module.superseded(versions, lambda _digest: [], 2, releases[-1]) == []
 
 
 def test_every_hosted_image_row_is_pruned_by_default() -> None:

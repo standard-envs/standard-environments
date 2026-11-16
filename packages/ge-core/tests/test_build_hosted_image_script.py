@@ -1274,6 +1274,29 @@ def test_the_staged_zero_files_are_the_files_its_tag_hashes(
     assert staged == set(hashed.split())
 
 
+@pytest.mark.parametrize(
+    ("path", "edit"),
+    [
+        ("services/zero/Dockerfile", "\nENV GE_LOCAL_TRY=1\n"),
+        ("services/zero/Dockerfile.dockerignore", "\n*.log\n"),
+    ],
+)
+def test_an_uncommitted_dockerfile_or_ignore_edit_names_a_new_image(
+    tmp_path: Path, monkeypatch, capsys, path: str, edit: str
+) -> None:
+    """PR 2081 review: buildx reads the Dockerfile and ignore file from the checkout, so
+    an --allow-dirty edit to either names its own image, never the clean one's."""
+    mod = _load()
+    repo = _zero_repo(tmp_path, monkeypatch, mod, ["20261020-r0"])
+    clean = _printed_tag(mod, capsys)
+    kept = (repo / path).read_text()
+
+    (repo / path).write_text(kept + edit)
+    assert _printed_tag(mod, capsys) != clean
+    (repo / path).write_text(kept)
+    assert _printed_tag(mod, capsys) == clean
+
+
 def test_zero_builds_with_its_version_in_place_of_the_commit(tmp_path: Path) -> None:
     """Zero's build arg is the content version instead of the commit, so a new Alpine
     bundle, which changes that version, reruns the Dockerfile's CA refresh."""
@@ -1305,6 +1328,7 @@ def _tagging(monkeypatch, mod, exit_code: int = 0) -> list[list[str]]:
     earlier = mod.subprocess.run
 
     def run(command, *args, **kwargs):
+        """Record `tags add`, exiting with *exit_code*; other commands run for real."""
         if command[:5] != ["gcloud", "artifacts", "docker", "tags", "add"]:
             return earlier(command, *args, **kwargs)
         added.append(command)
@@ -1356,6 +1380,7 @@ def test_a_new_zero_image_is_pushed_under_both_tags(
     built: list[list[str]] = []
 
     def build(command: list[str]) -> int:
+        """Record the buildx call and write a digest to the metadata file it names."""
         built.append(command)
         metadata = Path(command[command.index("--metadata-file") + 1])
         metadata.write_text(json.dumps({"containerimage.digest": "sha256:" + "d" * 64}))
@@ -1421,6 +1446,7 @@ def test_the_bundle_version_is_read_from_the_last_stages_base(monkeypatch) -> No
     real_run = mod.subprocess.run
 
     def run(command, *args, **kwargs):
+        """Answer `docker run` with bundle 20261020-r0; other commands run for real."""
         if command[:2] != ["docker", "run"]:
             return real_run(command, *args, **kwargs)
         asked.append(command)
@@ -1447,6 +1473,7 @@ def test_an_unreadable_bundle_version_stops_the_build(monkeypatch) -> None:
     real_run = mod.subprocess.run
 
     def run(command, *args, **kwargs):
+        """Answer `docker run` with a DNS warning, no version; others run for real."""
         if command[:2] != ["docker", "run"]:
             return real_run(command, *args, **kwargs)
         said = (
