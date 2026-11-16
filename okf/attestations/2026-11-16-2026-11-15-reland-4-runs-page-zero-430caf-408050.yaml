@@ -40,3 +40,10 @@
   status: pass
   method: "Read searchStages in web/src/data/runs-hooks.ts and everyActiveRun in web/src/data/runs-client.ts against the two edited sentences; did not re-read the rest of the note."
   details: "A reward-sorted search keeps moving runs' job_stage: subjects; the in-flight REST read steps by the rows each page gave."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/reland-4-runs-page-zero"
+  at: "2026-11-16T13:43:44Z"
+  kind: reread
+  status: pass
+  method: "Read searchStages in web/src/data/runs-hooks.ts and the job_stage notify in migration 20261115 run_list_reads against the edited sentence; did not re-read the rest of the note."
+  details: "A reward-sorted search keeps every listed run's job_stage: subject; a status filter or sort keeps each moving run's."
