@@ -2770,6 +2770,8 @@ def _counting_proxy(
     registrations: list[str] = []
 
     async def respond(request: httpx.Request) -> httpx.Response:
+        """Answer 200, or 400 when `refuse` matches a registration; a delayed request
+        first waits on `hold` (when given), then sleeps `delay`."""
         if delay and (delay_for is None or delay_for in request.content.decode()):
             if hold is not None:
                 await hold.wait()
