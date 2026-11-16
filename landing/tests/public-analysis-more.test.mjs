@@ -825,7 +825,7 @@ test("each tile's title carries an (i) that opens on focus or hover and closes o
   assert.equal(card.hidden, true);
   info.dispatchEvent(new root.ownerDocument.defaultView.Event("focus"));
   assert.equal(card.hidden, false);
-  info.dispatchEvent(Object.assign(new root.ownerDocument.defaultView.Event("keydown"), { key: "Escape" }));
+  info.dispatchEvent(Object.assign(new root.ownerDocument.defaultView.Event("keydown", { bubbles: true }), { key: "Escape" }));
   assert.equal(card.hidden, true);
   info.parentElement.dispatchEvent(new root.ownerDocument.defaultView.Event("pointerenter"));
   assert.equal(card.hidden, false);
@@ -849,6 +849,27 @@ test("an (i) opened by hover closes when the pointer leaves, and one whose butto
   info.parentElement.dispatchEvent(new window.Event("pointerenter"));
   info.parentElement.dispatchEvent(new window.Event("pointerleave"));
   assert.equal(card.hidden, false, "a focused button keeps its card");
+});
+
+test("Escape closes an (i) opened by hover while focus is elsewhere, and only an open card listens for it", /** Fails if a hover card ignores Escape or a closed card keeps a listener on the document. */ async () => {
+  const { root } = await opened();
+  const doc = root.ownerDocument, window = doc.defaultView;
+  const info = tile(root, "Per round").querySelector(".aboutButton");
+  const card = tile(root, "Per round").querySelector(".aboutCard");
+  const keydown = key => doc.body.dispatchEvent(Object.assign(new window.Event("keydown", { bubbles: true }), { key }));
+  info.parentElement.dispatchEvent(new window.Event("pointerenter"));
+  assert.equal(card.hidden, false);
+  keydown("a");
+  assert.equal(card.hidden, false, "another key leaves it open");
+  keydown("Escape");
+  assert.equal(card.hidden, true, "Escape closes it with focus on the body");
+  const added = [], removed = [];
+  const { addEventListener, removeEventListener } = doc;
+  doc.addEventListener = (type, listener, ...rest) => { added.push(type); return addEventListener.call(doc, type, listener, ...rest); };
+  doc.removeEventListener = (type, listener, ...rest) => { removed.push(type); return removeEventListener.call(doc, type, listener, ...rest); };
+  info.parentElement.dispatchEvent(new window.Event("pointerenter"));
+  info.parentElement.dispatchEvent(new window.Event("pointerleave"));
+  assert.deepEqual([added, removed], [["keydown"], ["keydown"]], "the document listens only while the card is open");
 });
 
 test("the (i) card is as wide as the app's own info card, and never wider than its tile", /** Fails if the width drifts from the app tooltip's or loses its bound to the tile. */ () => {
