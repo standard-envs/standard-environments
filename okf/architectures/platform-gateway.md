@@ -1012,7 +1012,11 @@ nullable for this. Harbor leaves a multi-step trial's top-level `agent_result`
 null, so its counts come from the steps that ran an agent
 (`step_results[i].agent_result`, picked by `STEPS_WITH_AGENT_JSONPATH`). Each
 ingest deletes the job's calls-only rows and writes the sum over every stored
-trial in the same transaction. A replay writes the same totals, a trial that
+trial in the same transaction. A model and provider whose sum passes
+`MAX_METRIC_COUNT` (2^63-1, the most the bigint `calls` column holds) get no
+row, the same as a trial's bad count, and the job's other rows are still
+written. Gateway rows count spend log entries, so this applies only to
+calls-only rows. A replay writes the same totals, a trial that
 lands later is added once, and a corpus re-import with no receipt, which
 replaces a trial's payload, leaves only the new counts. A job with a
 `job_gateway_routes` row is skipped, because the gateway log already counts its
@@ -1024,8 +1028,7 @@ token counts, so that row's calls and tokens still describe the same calls. A
 gateway row replaces a calls-only row. `cache_share_by_provider` reports a
 prompt-token total, like a cache count, only when every row in the group has
 one. Harbor's own LiteLLM client on a bring-your-own OpenRouter key (terminus-2
-and the other fork agents) still drops the provider, so those runs have no row
-until the Harbor fork reads it (#1610's later slices).
+and the other fork agents) still drops the provider, so those runs have no row.
 
 Whether a model caches, and whether marking helps, is measured with the
 [prompt-cache probe](../runbooks/prompt-cache-probe.md). It is one manual command

@@ -87,6 +87,16 @@ source path, so that edit changed every direct port's source hash. The retained
 snapshot is rebuilt when its hashes no longer match this image
 (`current_harness_registry`), and a smoke proof stays valid after an agent edit
 (ruling 2026-09-30).
+A policy's closure is its declared files plus the shared ones
+(`_COMMON_SOURCE_PATHS`), and `test_direct_port_source_closure.py` fails when a
+hashed file imports a `ge_core` module the closure leaves out. Two names are
+exempt: `model.py` takes `SERVED_BY_CALLS_KEY` from `trajectory_metrics.py` and
+`PROMPT_CACHE_MODELS_ENV` from `provider_upstreams.py`, key names it shares with
+the recorder and the runner, so editing either module is not an agent-source
+change. The check found `enterprisebench-react` running `apex_swe_model.py`'s
+context limit and history count without hashing that file; it was added to the
+policy's closure (2026-11-16, #1983), and the `model.py` note on those two
+imports changed every direct port's hash once.
 Fourteen retained real-run records bind all twelve policies to their current
 source hashes. The runner image contract covers the complete declared source
 closure. Harbor still owns execution and environments; GUI select-to-results

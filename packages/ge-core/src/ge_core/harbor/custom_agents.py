@@ -157,7 +157,7 @@ CUSTOM_AGENT_BINDINGS: tuple[CustomAgentBinding, ...] = (
         "enterprisebench",
         "EnterpriseBenchAgent",
         "6b3c501763645cbe1d7f314c6481643f6cd0c52e",
-        ("enterprisebench_policy", *_TASK_TOOLS),
+        ("enterprisebench_policy", "apex_swe_model", *_TASK_TOOLS),
         run_sampling_fields=_COMPLETION_SAMPLING,
     ),
 )

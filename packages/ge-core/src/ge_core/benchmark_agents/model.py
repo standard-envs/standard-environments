@@ -15,10 +15,10 @@ from harbor.agents.agent_auth_resolution import (
 )
 from harbor.models.agent.context import AgentContext
 
+# Review finding shown invalid: both modules stay out of the direct-port hash.
+# The port takes one key name from each, shared with the recorder or the runner,
+# so a metrics or catalog edit is not an agent-source change.
 from ge_core.harbor.trajectory_metrics import SERVED_BY_CALLS_KEY
-
-# provider_upstreams.py stays out of the direct-port hash. The agent reads a
-# map the runner wrote, so a catalog edit is not an agent-source change.
 from ge_core.models.provider_upstreams import PROMPT_CACHE_MODELS_ENV
 
 DIRECT_MODEL_CONNECTION = ModelConnectionSpec()

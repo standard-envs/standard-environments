@@ -133,3 +133,17 @@ def test_tally_with_no_named_provider_adds_no_served_by_calls() -> None:
 
     assert "served_by_calls" not in usage.as_dict()
     assert context.metadata == {"port_identity": "atlas-direct-harbor"}
+
+
+def test_tally_counts_the_provider_of_a_reply_without_usage() -> None:
+    """A reply naming a provider but reporting no tokens still counts that provider."""
+    usage = Usage()
+    usage.begin_call()
+    usage.record(ModelResponse(model="deepseek/deepseek-v4-flash", provider="Wafer"))
+    context = AgentContext(metadata={"port_identity": "atlas-direct-harbor"})
+
+    usage.populate_context(context)
+
+    assert usage.as_dict()["complete"] is False
+    assert usage.as_dict()["served_by_calls"] == {"Wafer": 1}
+    assert context.metadata["served_by_calls"] == {"Wafer": 1}

@@ -15,7 +15,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import JobGatewayRoute, JobServingProvider, Trial
 from ge_api.services.trial_policy import agent_step_count
 from ge_core.harbor.step_agents import STEPS_WITH_AGENT_JSONPATH
-from ge_core.harbor.trajectory_metrics import SERVED_BY_CALLS_KEY, served_by_calls
+from ge_core.harbor.trajectory_metrics import (
+    SERVED_BY_CALLS_KEY,
+    metric_sum,
+    served_by_calls,
+)
 from ge_core.ports.gateway_route import GatewayUsage
 
 
@@ -85,7 +89,7 @@ async def record_trial_serving_providers(session: AsyncSession, job_id: UUID) ->
             ),
         ).where(Trial.job_id == job_id)
     )
-    totals: dict[tuple[str, str], int] = {}
+    counts: dict[tuple[str, str], list[int]] = {}
     for provider_route, name, agent_steps, single, per_step in reported:
         if not name:
             continue
@@ -97,7 +101,13 @@ async def record_trial_serving_providers(session: AsyncSession, job_id: UUID) ->
             # Review finding shown invalid: the Usage tally never writes a bad entry,
             # so a bad mapping came from another writer and is dropped whole.
             for provider, calls in (served_by_calls(value) or {}).items():
-                totals[(model, provider)] = totals.get((model, provider), 0) + calls
+                counts.setdefault((model, provider), []).append(calls)
+    # A total the bigint column cannot hold is dropped, as a bad per-trial count is.
+    totals = {
+        key: total
+        for key, values in counts.items()
+        if (total := metric_sum(values, count=True)) is not None
+    }
     # A receipt-less re-import replaces a trial's payload, so rebuild, never merge.
     await session.execute(
         sa.delete(JobServingProvider).where(
