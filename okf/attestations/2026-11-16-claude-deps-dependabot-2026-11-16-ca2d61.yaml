@@ -1,0 +1,49 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/deps-dependabot-2026-11-16"
+  at: "2026-11-16T21:20:56Z"
+  kind: reread
+  status: pass
+  method: "Read the Authoring paragraph's BlockNote sentence against web/package.json (@blocknote/core, @blocknote/react and @blocknote/ariakit pinned 0.57.0) and the npm registry publish times (0.57.0 on 2026-10-30, 0.56.0 on 2026-10-14). The rest of the note was not re-read."
+  details: "BlockNote pins 0.56.0 -> 0.57.0; the note keeps the 0.56.0 age fact for the authoring commit and names the new pin."
+- note: "okf/research/aikido-2026-10-20.md"
+  by: "claude/deps-dependabot-2026-11-16"
+  at: "2026-11-16T21:20:57Z"
+  kind: reread
+  status: pass
+  method: "Read the sharp floor passage (lines 53-54) against landing/pnpm-lock.yaml (wrangler 4.156.1 resolves miniflare 5.20261101.0-beta and sharp 0.35.5; the sharp override is unchanged) and the registry (miniflare 5.20261101.0-beta declares sharp 0.35.5; wrangler 4.156.1 published 2026-11-01). The Next.js advisory table and the rest of the note were not re-read."
+  details: "Adds the miniflare that wrangler 4.152.0 -> 4.156.1 brings; the override stays as the floor."
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "claude/deps-dependabot-2026-11-16"
+  at: "2026-11-16T21:20:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because the web, landing and services/zero lockfiles changed. Searched the three lockfiles for undici: web and landing still resolve 7.30.1 and 8.12.3, zero still resolves 7.30.1. The note itself was not read."
+  details: "Lockfiles move; the undici resolutions the note lists are unchanged."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/deps-dependabot-2026-11-16"
+  at: "2026-11-16T21:20:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because landing/package.json and landing/pnpm-lock.yaml changed (astro, @astrojs/mdx, linkedom, wrangler). Searched the note for wrangler, astro and landing: the landing deploy paragraph names the build and deploy commands but no package version. The rest of the note was not read."
+  details: "Landing dependency pins move; the note names no version, so its text is unchanged."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/deps-dependabot-2026-11-16"
+  at: "2026-11-16T21:21:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/zero/package.json and package-lock.json changed (@types/node 26.6.5 -> 26.6.6). Searched the note for @types/node, 26.6 and the other bumped names: no hit. The rest of the note was not read."
+  details: "A dev-only types pin moves; the note names no version of it, so its text is unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/deps-dependabot-2026-11-16"
+  at: "2026-11-16T21:21:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/package.json changed (next, eslint-config-next, @workos-inc/node, @workos-inc/authkit-nextjs, @blocknote/*, @heroui/*, @vitejs/plugin-react, lucide-react, @tanstack/react-query, @assistant-ui/react, @types/node). Searched the note for those names: it mentions the assistant-ui panel at lines 222 and 1497 and no version. The rest of the note was not read."
+  details: "Web dependency pins move; the note names no version, so its text is unchanged."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/deps-dependabot-2026-11-16"
+  at: "2026-11-16T21:21:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/architectures/in-app-docs.md changed, whose only edit is the BlockNote pin sentence (0.56.0 -> 0.57.0). Searched this note for BlockNote, blocknote, 0.56 and 0.57: the one hit (line 27) names the full-screen BlockNote editor and no version. The rest of the note was not read."
+  details: "A pinned version in a note it depends on moved; nothing this note states changes."
