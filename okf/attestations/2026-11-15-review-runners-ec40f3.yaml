@@ -79,3 +79,10 @@
   status: pass
   method: "Re-read the whole note against services/api/src/ge_api/services/review_runners.py (launch, _take_back, retire, Runners and Jobs protocols) and services/api/tests/test_review_runners.py (the launch tests and the new cancel-while-starting tests), and the Flow and route-answer sections against routers/review_runners.py. Did not re-read the image, Terraform or entrypoint sections against their files."
   details: "Flow step 4 now says a Batch job id still held fails the delivery with 500 after the runner is removed, and that a second GitHub check after the VM is created removes an idle runner and deletes the VM of a job cancelled meanwhile. Two rows added to the route-answer table."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runners"
+  at: "2026-11-16T01:15:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Flow section (step 4 launch, step 6 retire, the outcome table) against launch, GithubRunners._status/still_queued/ended and the Runners protocol in services/api/src/ge_api/services/review_runners.py, and against test_review_runners.py (the ended=True idle and busy tests, the other-runner-took-it test, the mock-transport ended test). Did not re-read the runner image, entrypoint or security sections."
+  details: "Step 4 now says the API asks whether the job has ended after the VM is created: a cancelled job loses its idle runner and VM, and a job another runner took keeps its runner."

@@ -88,12 +88,15 @@ class FakeRunners:
         self,
         *,
         queued: bool | list[bool] = True,
+        ended: bool = False,
         busy: bool = False,
         remove_error: Exception | None = None,
     ) -> None:
         """*queued* is the job's state, or one answer per call with the last kept;
-        *busy* makes GitHub refuse a removal; *remove_error* fails a take-back."""
+        *ended* is whether it completed; *busy* makes GitHub refuse a removal;
+        *remove_error* fails a take-back."""
         self.queued = queued
+        self.has_ended = ended
         self.busy = busy
         self.remove_error = remove_error
         self.registered: list[str] = []
@@ -105,6 +108,10 @@ class FakeRunners:
         if isinstance(self.queued, list):
             return self.queued.pop(0) if len(self.queued) > 1 else self.queued[0]
         return self.queued
+
+    async def ended(self, job: ReviewJob) -> bool:
+        """Report whether the job completed."""
+        return self.has_ended
 
     async def register(self, job: ReviewJob) -> tuple[int, str]:
         """Register *job*'s runner, or refuse a name already taken."""
@@ -489,7 +496,7 @@ async def test_a_failed_take_back_of_a_held_job_id_still_raises_that_it_is_held(
 
 async def test_a_job_cancelled_while_its_vm_was_created_loses_both() -> None:
     """The `completed` delivery found nothing to delete, so `launch` undoes it."""
-    runners, batch = FakeRunners(queued=[True, False]), FakeBatch()
+    runners, batch = FakeRunners(queued=[True, False], ended=True), FakeBatch()
 
     launched = await launch(JOB, runners, batch, SHAPE)
 
@@ -500,7 +507,18 @@ async def test_a_job_cancelled_while_its_vm_was_created_loses_both() -> None:
 
 async def test_a_job_that_started_while_its_vm_was_created_keeps_it() -> None:
     """A busy runner is running the job, so its VM stays and the start stands."""
-    runners, batch = FakeRunners(queued=[True, False], busy=True), FakeBatch()
+    runners = FakeRunners(queued=[True, False], ended=True, busy=True)
+    batch = FakeBatch()
+
+    launched = await launch(JOB, runners, batch, SHAPE)
+
+    assert launched is True
+    assert runners.removed == [] and batch.deleted == []
+
+
+async def test_a_job_another_runner_took_keeps_its_own_runner() -> None:
+    """Jobs sharing labels may swap runners, so this idle runner serves the other."""
+    runners, batch = FakeRunners(queued=[True, False], ended=False), FakeBatch()
 
     launched = await launch(JOB, runners, batch, SHAPE)
 
@@ -594,6 +612,21 @@ async def test_a_job_github_reports_started_or_ended_is_not_waiting(
 
     async with httpx.AsyncClient(transport=transport) as client:
         assert await GithubRunners(5772031, pem, client).still_queued(JOB) is False
+
+
+@pytest.mark.parametrize(
+    ("status", "ended"),
+    [("queued", False), ("in_progress", False), ("completed", True)],
+)
+async def test_only_a_completed_job_has_ended(
+    app_key, status: str, ended: bool
+) -> None:
+    """A job another runner took is `in_progress`, so it has not ended."""
+    pem, _ = app_key
+    transport = httpx.MockTransport(GitHub(status=status))
+
+    async with httpx.AsyncClient(transport=transport) as client:
+        assert await GithubRunners(5772031, pem, client).ended(JOB) is ended
 
 
 async def test_a_runner_name_github_already_holds_is_a_redelivery(app_key) -> None:

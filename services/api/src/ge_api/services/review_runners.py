@@ -104,6 +104,10 @@ class Runners(Protocol):
         """Whether GitHub still has the job waiting for a runner."""
         ...
 
+    async def ended(self, job: ReviewJob) -> bool:
+        """Whether GitHub reports the job completed, which a cancelled one is."""
+        ...
+
     async def register(self, job: ReviewJob) -> tuple[int, str]:
         """The new runner's id and one-job configuration; `RunnerExists` if taken."""
         ...
@@ -160,14 +164,22 @@ class GithubRunners:
             self._token = str(response.json()["token"])
         return {**HEADERS, "Authorization": f"Bearer {self._token}"}
 
-    async def still_queued(self, job: ReviewJob) -> bool:
-        """Whether GitHub still has the job waiting, so a late delivery starts none."""
+    async def _status(self, job: ReviewJob) -> str:
+        """GitHub's status for the job: `queued`, `in_progress` or `completed`."""
         response = await self._client.get(
             f"{API}/repos/{job.repository}/actions/jobs/{job.job_id}",
             headers=await self._headers(job),
         )
         response.raise_for_status()
-        return bool(response.json()["status"] == "queued")
+        return str(response.json()["status"])
+
+    async def still_queued(self, job: ReviewJob) -> bool:
+        """Whether GitHub still has the job waiting, so a late delivery starts none."""
+        return await self._status(job) == "queued"
+
+    async def ended(self, job: ReviewJob) -> bool:
+        """Whether the job completed, so a runner started for it has nothing to run."""
+        return await self._status(job) == "completed"
 
     async def register(self, job: ReviewJob) -> tuple[int, str]:
         """The new runner's id and its just-in-time configuration, good for one job."""
@@ -271,7 +283,7 @@ async def launch(
     job: ReviewJob, runners: Runners, jobs: Jobs, shape: RunnerShape
 ) -> bool:
     """Register `job`'s runner and start its VM; False when the job no longer waits,
-    an earlier delivery started it, or it was cancelled while the VM was created."""
+    an earlier delivery started it, or it ended while the VM was created."""
     if not await runners.still_queued(job):
         return False
     try:
@@ -289,8 +301,9 @@ async def launch(
     except Exception:
         await _take_back(job, runners, runner_id)
         raise
-    # A job cancelled meanwhile had its `completed` delivery find nothing to delete.
-    if not await runners.still_queued(job) and await runners.remove_unused(job):
+    # A job cancelled meanwhile had its `completed` delivery find nothing to delete; one
+    # another runner took keeps this runner, which a job sharing its labels still needs.
+    if await runners.ended(job) and await runners.remove_unused(job):
         await jobs.delete_job(shape.job_name(job.runner))
         return False
     return True
