@@ -1869,8 +1869,8 @@ async def ingest_trial_result(
         # of time, so it earns 0; a `no_answer` also earns 0 after agent output
         # (`answered_or_worked`), and a timeout with no model calls still fails above.
         if scored_error:
-            # Harbor's 0 for a refusal names its reason; any other scored agent error
-            # keeps the grade it earned and names none.
+            # Ingest labels Harbor's 0 for a refusal `refusal`; any other scored agent
+            # error keeps the grade it earned and gets no reason.
             score_reason = (
                 REFUSAL
                 if refusal_scored_zero(scrubbed_trial, evidence.agent_record)
