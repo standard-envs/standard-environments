@@ -19,6 +19,8 @@ PASSES_PER_EXECUTION = 100
 REBUILD_GAP = timedelta(seconds=30)
 #: Runs begun before the gap replay the path they took, with no timer.
 GAPPED_PASSES = "analyze-rebuild-gap"
+#: Patch id prefix; each pass appends its number (see `_handed_over`).
+SUGGESTED_HAND_OVER = "analyze-rebuild-suggested-hand-over"
 
 
 @dataclass(frozen=True)
@@ -46,6 +48,14 @@ class AnalyzeBoardRebuildWorkflow:
         self.asked = True
         self.run_finished = self.run_finished or run_finished
 
+    @staticmethod
+    def _handed_over(passes: int) -> bool:
+        """True once the server suggests continuing as new, whatever filled the history.
+        A patch id per pass lets a run begun earlier adopt it at its next live pass."""
+        return workflow.info().is_continue_as_new_suggested() and workflow.patched(
+            f"{SUGGESTED_HAND_OVER}/{passes}"
+        )
+
     async def _wait_out_the_gap(self) -> None:
         """Stay open through the gap, so an ask joins this run instead of starting one
         that would pass at once; a run finishing ends the wait."""
@@ -59,7 +69,13 @@ class AnalyzeBoardRebuildWorkflow:
         """Rebuild the owner's marked boards until a pass and its gap saw no mark and no
         ask."""
         gapped = workflow.patched(GAPPED_PASSES)
-        for _ in range(PASSES_PER_EXECUTION):
+        for passes in range(PASSES_PER_EXECUTION):
+            # The next execution opens with a pass, which answers any ask pending here.
+            # A suggestion on a fresh run's first task cannot loop with no pass:
+            # that task holds four events. Asks inside one pass or gap grow the run
+            # unread, since no workflow code can refuse a signal mid-pass.
+            if self._handed_over(passes):
+                break
             # Review finding (PR 1525, a starting run-finished ask is lost here) does
             # not hold: that ask's pass runs next, with no gap before it, and reads
             # the job.

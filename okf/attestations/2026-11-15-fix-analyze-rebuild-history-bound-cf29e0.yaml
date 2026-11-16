@@ -1,0 +1,26 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-analyze-rebuild-history-bound"
+  at: "2026-11-15T23:21:42Z"
+  kind: reread
+  status: pass
+  method: "Read the AnalyzeBoardRebuildWorkflow paragraph (temporal-orchestration, line 780) and the rebuild-ask paragraphs (analyze-board, lines 1026-1056) against workflows/analyze_rebuild.py, ge_worker/analyze_rebuild.py and tests/test_analyze_rebuild.py: signal, USE_EXISTING, 30 s gap and its patch, pass result, watched-groups check, listing refresh and the new hand-over now match. The 17,705 events, 1,199,793 bytes and 6 to 11 s workflow tasks are the figures the lane lead reported from the 2026-11-15 incident; not re-measured here. The rest of each note was not re-read."
+  details: "AnalyzeBoardRebuildWorkflow also continues as new when the server suggests it, gated per pass by a patch; the next execution opens with a pass that answers an ask pending at the hand-over."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-rebuild-history-bound"
+  at: "2026-11-15T23:21:42Z"
+  kind: reread
+  status: pass
+  method: "Read the AnalyzeBoardRebuildWorkflow paragraph (temporal-orchestration, line 780) and the rebuild-ask paragraphs (analyze-board, lines 1026-1056) against workflows/analyze_rebuild.py, ge_worker/analyze_rebuild.py and tests/test_analyze_rebuild.py: signal, USE_EXISTING, 30 s gap and its patch, pass result, watched-groups check, listing refresh and the new hand-over now match. The 17,705 events, 1,199,793 bytes and 6 to 11 s workflow tasks are the figures the lane lead reported from the 2026-11-15 incident; not re-measured here. The rest of each note was not re-read."
+  details: "AnalyzeBoardRebuildWorkflow also continues as new when the server suggests it, gated per pass by a patch; the next execution opens with a pass that answers an ask pending at the hand-over."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-analyze-rebuild-history-bound"
+  at: "2026-11-15T23:21:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check through the two changed notes. Searched both for AnalyzeBoardRebuild, analyze-rebuild, analyze_rebuild, REBUILD_GAP, PASSES_PER_EXECUTION, continue-as-new and suggest: no match. Not otherwise re-read."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/fix-analyze-rebuild-history-bound"
+  at: "2026-11-15T23:21:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check through the two changed notes. Searched both for AnalyzeBoardRebuild, analyze-rebuild, analyze_rebuild, REBUILD_GAP, PASSES_PER_EXECUTION, continue-as-new and suggest: no match. Not otherwise re-read."
