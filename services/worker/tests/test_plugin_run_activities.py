@@ -36,6 +36,7 @@ from ge_api.db.tables import (
 from ge_api.services.credentials import (
     CredentialUnusable,
     register_credential,
+    replace_credential_secret,
     revoke_credential,
 )
 from ge_core.adapters.cloud_run_jobs import (
@@ -356,21 +357,51 @@ async def test_a_launch_stamping_its_key_holds_no_lock_a_revoke_waits_on(
     await launching
 
 
+def park_claim(module, monkeypatch):  # noqa: ANN001, ANN201
+    """Stop `module`'s launch just before it claims the credential's use: the first
+    event is set when it gets there, and setting the second lets it go on."""
+    real = module.claim_credential_use
+    reached, release = asyncio.Event(), asyncio.Event()
+
+    async def parked(session, credential_id, *rest) -> str:  # noqa: ANN001
+        """Hold the launch between its transactions, then claim as it would."""
+        reached.set()
+        await release.wait()
+        return await real(session, credential_id, *rest)
+
+    monkeypatch.setattr(module, "claim_credential_use", parked)
+    return reached, release
+
+
+async def launch_after_edit(  # noqa: ANN001, ANN201
+    module, monkeypatch, sessions, store, credential_id: UUID, secret: str, launch
+):
+    """Park `launch` before its claim, commit a real edit of the credential's secret and
+    delete the replaced blob as the route does, then let it go and return its result."""
+    reached, release = park_claim(module, monkeypatch)
+    launching = asyncio.create_task(launch())
+    await asyncio.wait_for(reached.wait(), 10)
+    async with sessions() as editor, editor.begin():
+        _, replaced = await replace_credential_secret(
+            editor,
+            store,
+            credential_id=credential_id,
+            user_id=ADMIN,
+            secret=secret,
+            salt=SALT,
+        )
+    assert replaced is not None
+    await store.delete(replaced)
+    release.set()
+    return await launching
+
+
 async def launch_during_revoke(  # noqa: ANN001, ANN201
     module, monkeypatch, sessions, store, credential_id: UUID, launch
 ):
     """Park `launch` just before it claims the credential's use, begin a revoke, let it
     go and return its task once the revoke commits; the launch must have waited."""
-    real = module.claim_credential_use
-    reached, release = asyncio.Event(), asyncio.Event()
-
-    async def parked(session, credential_id, *rest) -> None:  # noqa: ANN001
-        """Hold the launch between its transactions, then claim as it would."""
-        reached.set()
-        await release.wait()
-        await real(session, credential_id, *rest)
-
-    monkeypatch.setattr(module, "claim_credential_use", parked)
+    reached, release = park_claim(module, monkeypatch)
     launching = asyncio.create_task(launch())
     await asyncio.wait_for(reached.wait(), 10)
     async with sessions() as revoker, revoker.begin():
@@ -422,6 +453,55 @@ async def test_a_launch_overlapping_a_revoke_waits_for_it_and_starts_nothing(
     with pytest.raises(CredentialUnusable):
         await launching
     assert (jobs.runs, secrets.versions) == ([], {})
+
+
+def edited_auth(refresh_token: str) -> str:
+    """A sign-in for another account: the secret an edit stores in its place."""
+    auth = json.loads(_codex_auth(refresh_token))
+    auth["tokens"]["account_id"] = "acct-2"
+    return json.dumps(auth)
+
+
+async def test_a_launch_reads_the_secret_an_edit_replaced_after_its_first_transaction(
+    sessions, store, tmp_path, monkeypatch
+) -> None:
+    """An edit that commits, and deletes the old blob, between the launch's two
+    transactions does not fail it: it reads the ref its claim saw."""
+    from ge_worker import plugin_runs
+
+    analysis_id = await _seed(
+        sessions,
+        store,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=_codex_auth("rt-seeded"),
+    )
+    async with sessions() as session, session.begin():
+        row = await session.get(Analysis, analysis_id)
+        assert row is not None
+        credential_id = row.credential_id
+        old = await session.get_one(UserCredential, credential_id)
+        old_ref = old.secret_ref
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+
+    launched = await launch_after_edit(
+        plugin_runs,
+        monkeypatch,
+        sessions,
+        store,
+        credential_id,
+        edited_auth("rt-edited"),
+        lambda: activities.launch(
+            str(analysis_id), "cas:sha256:" + "b" * 64 + "/analyze-runs"
+        ),
+    )
+
+    async with sessions() as session:
+        current = await session.get_one(UserCredential, credential_id)
+        new_ref = current.secret_ref
+    assert new_ref != old_ref and launched.secret_ref == new_ref
+    handed = json.loads(secrets.versions[f"ge-plugin-{analysis_id}"][0])
+    assert handed["tokens"]["account_id"] == "acct-2"
 
 
 async def test_refinement_launch_renders_execution_identity(sessions, store, tmp_path):

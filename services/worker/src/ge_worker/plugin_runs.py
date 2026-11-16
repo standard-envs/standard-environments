@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol, TypeGuard
 from uuid import UUID
@@ -469,8 +469,14 @@ class PluginRunActivities:
         # No transaction is held across the Secret Manager and Cloud Run calls.
         async with deps.sessions() as session, session.begin():
             # In id order, as a submission locks the credentials it names.
-            for credential_id in sorted({item.credential_id for item in launches}):
-                await claim_credential_use(session, credential_id)
+            refs = {
+                credential_id: await claim_credential_use(session, credential_id)
+                for credential_id in sorted({item.credential_id for item in launches})
+            }
+        # Each role reads the ref its claim saw, not the one captured before an edit.
+        launches = [
+            replace(item, secret_ref=refs[item.credential_id]) for item in launches
+        ]
         versions = [
             await deps.secrets.ensure_secret(
                 _role_secret_id(analysis_id, None if index == 0 else item.role),

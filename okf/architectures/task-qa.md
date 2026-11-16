@@ -842,8 +842,10 @@ value, which for its three CLIs is the stored secret unchanged. A conversation's
 plugin run's launch each set the credential's `last_used_at`, so Settings shows the key's use, when
 the stored time is missing or over five minutes old (`LAST_USED_WINDOW`), in a transaction holding
 nothing else, since a revoke locks the credential and then its runs. Before it stamps, the launch
-takes the credential's admission scope shared and refuses a revoked credential
-(`claim_credential_use`), so a revoke in flight commits before the sign-in is read.
+takes the credential's admission scope shared, refuses a credential that is no longer
+usable and reads back its current `secret_ref` (`claim_credential_use`), so a revoke or
+edit in flight commits before the sign-in is read, and the launch reads the replaced
+blob rather than the ref it captured earlier.
 Antigravity 1.4.2 uses native stream input, incremental step text and SIGINT to stop
 a turn. Its custom primary agent has no built-in tools and enables only the GE MCP
 server. A PreToolUse hook denies every other native tool, server or tool name; the

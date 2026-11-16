@@ -612,7 +612,8 @@ launched on a key it never admitted. OpenRouter submissions and model-route
 retries hold that lock through enqueue (`_hold_route_admission`), so an edit
 committed after admission is seen before the job row exists. A plugin-run or
 conversation launch takes the same lock shared before it reads the vault
-(`claim_credential_use`), so it waits for a revoke or edit in flight, not for another launch.
+(`claim_credential_use`), so it waits for a revoke or edit in flight, not for another launch,
+then reads the credential's current `secret_ref` and health, as the launch's own check does.
 
 ## Task secrets and the verifier handoff (2026-10-29)
 

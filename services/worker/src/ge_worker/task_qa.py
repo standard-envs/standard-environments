@@ -205,7 +205,8 @@ class TaskQaActivities:
                 gateway_base_url=runtime.base_url if runtime is not None else None,
             )
         async with deps.sessions() as db, db.begin():
-            await claim_credential_use(db, credential_id)
+            # The ref the claim saw: an edit it waited for may have replaced the blob.
+            secret_ref = await claim_credential_use(db, credential_id)
         if runtime is not None:
             # The CLI holds the generation's gateway key; the stored key stays there.
             secret = runtime.key

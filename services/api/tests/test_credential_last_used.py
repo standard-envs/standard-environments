@@ -10,7 +10,12 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from test_credentials import FAKE_ANTHROPIC_KEY, FAKE_HF_TOKEN, SALT
+from test_credentials import (
+    FAKE_ANTHROPIC_KEY,
+    FAKE_ANTHROPIC_KEY_2,
+    FAKE_HF_TOKEN,
+    SALT,
+)
 
 from ge_api.db.tables import User, UserCredential
 from ge_api.services.credentials import (
@@ -18,6 +23,7 @@ from ge_api.services.credentials import (
     claim_credential_use,
     record_credential_use,
     register_credential,
+    replace_credential_secret,
     resolve_for_run,
     resolve_gateway_api_key,
     resolve_task_secrets,
@@ -237,6 +243,89 @@ async def test_a_launch_waits_for_a_revoke_in_flight_then_is_refused(
 
     with pytest.raises(CredentialUnusable):
         await launching
+
+
+async def test_a_claim_returns_the_ref_an_edit_replaced_while_it_waited(
+    isolated_engine, store
+) -> None:
+    """A claim that waited for an edit in flight returns the edit's ref, not the one it
+    would have read before waiting, so the launch reads the blob that still exists."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    credential_id = await _committed_credential(
+        factory, store, datetime.now(UTC) - LAST_USED_WINDOW / 2
+    )
+    async with factory() as before:
+        old_ref = await before.scalar(
+            sa.select(UserCredential.secret_ref).where(
+                UserCredential.credential_id == credential_id
+            )
+        )
+
+    async def claim() -> str:
+        """Claim the credential's use from a second session."""
+        async with factory() as other, other.begin():
+            return await claim_credential_use(other, credential_id)
+
+    async with factory() as editor, editor.begin():
+        await replace_credential_secret(
+            editor,
+            store,
+            credential_id=credential_id,
+            user_id=OWNER,
+            secret=FAKE_ANTHROPIC_KEY_2,
+            salt=SALT,
+        )
+        claiming = asyncio.create_task(claim())
+        await asyncio.wait({claiming}, timeout=0.3)
+    returned = await claiming
+
+    async with factory() as check:
+        current = await check.scalar(
+            sa.select(UserCredential.secret_ref).where(
+                UserCredential.credential_id == credential_id
+            )
+        )
+    assert returned == current and returned != old_ref
+
+
+@pytest.mark.parametrize("state", ["revoked", "expired", "gone"])
+async def test_a_claim_refuses_a_credential_the_launch_could_not_use_and_stamps_nothing(
+    isolated_engine, store, state
+) -> None:
+    """The claim applies the launch's own health gate after any wait, so an expired or
+    vanished credential is refused as a revoked one is, and its use is not stamped."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    before = datetime.now(UTC) - LAST_USED_WINDOW - timedelta(minutes=1)
+    credential_id = await _committed_credential(factory, store, before)
+    async with factory() as session, session.begin():
+        if state == "expired":
+            await session.execute(
+                sa.update(UserCredential)
+                .where(UserCredential.credential_id == credential_id)
+                .values(expires_at=datetime.now(UTC) - timedelta(minutes=1))
+            )
+        elif state == "revoked":
+            await revoke_credential(
+                session, store, credential_id=credential_id, user_id=OWNER
+            )
+        else:
+            await session.execute(
+                sa.delete(UserCredential).where(
+                    UserCredential.credential_id == credential_id
+                )
+            )
+
+    async with factory() as other, other.begin():
+        with pytest.raises(CredentialUnusable):
+            await claim_credential_use(other, credential_id)
+
+    async with factory() as check:
+        stored = await check.scalar(
+            sa.select(UserCredential.last_used_at).where(
+                UserCredential.credential_id == credential_id
+            )
+        )
+    assert stored == (None if state == "gone" else before)
 
 
 async def test_two_launches_do_not_wait_for_each_other(isolated_engine, store) -> None:

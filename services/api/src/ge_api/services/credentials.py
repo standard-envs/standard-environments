@@ -2099,22 +2099,27 @@ async def record_credential_use(
 
 async def claim_credential_use(
     session: AsyncSession, credential_id: UUID, moment: datetime | None = None
-) -> None:
-    """For a launch that reads the vault after this transaction: wait for a revoke in
-    flight, refuse a revoked credential, then stamp its use."""
+) -> str:
+    """A launch's claim before it reads the vault: waits out a revoke or edit in flight,
+    refuses an unusable credential, stamps its use, returns the secret_ref to read."""
     # Before any row lock, as revoke orders its own; shared, so a launch never queues
     # on a gateway launch's row lock or on another launch.
     await lock_credential_admission_scope(
         session, credential_id=credential_id, shared=True
     )
-    live = await session.scalar(
-        sa.select(UserCredential.revoked_at.is_(None)).where(
-            UserCredential.credential_id == credential_id
-        )
+    credential = await session.scalar(
+        sa.select(UserCredential)
+        .where(UserCredential.credential_id == credential_id)
+        .execution_options(populate_existing=True)
     )
-    if not live:
-        raise CredentialUnusable("the credential is revoked or gone")
-    await record_credential_use(session, credential_id, moment)
+    if credential is None:
+        raise CredentialUnusable("the credential is gone")
+    now = moment or datetime.now(UTC)
+    health = credential_health(credential, now=now)
+    if health not in RUNNABLE_HEALTH:
+        raise CredentialUnusable(unusable_reason(credential, health))
+    await record_credential_use(session, credential_id, now, credential)
+    return credential.secret_ref
 
 
 async def resolve_for_run(

@@ -23,6 +23,8 @@ from test_plugin_run_activities import (
     _route,
     _route_row,
     _seed,
+    edited_auth,
+    launch_after_edit,
     launch_during_revoke,
 )
 from test_plugin_run_activities import sessions as sessions
@@ -303,6 +305,48 @@ async def test_a_conversation_launch_overlapping_a_revoke_waits_and_starts_nothi
     with pytest.raises(CredentialUnusable):
         await launching
     assert (jobs.runs, secrets.versions) == ([], {})
+
+
+async def test_a_conversation_launch_reads_the_secret_an_edit_replaced(
+    sessions, store, tmp_path, monkeypatch
+):
+    """As a plugin run: an edit committed between the launch's transactions, its old
+    blob deleted, does not fail the launch; the session gets the new ref's secret."""
+    session_id = await seed_conversation(
+        sessions,
+        store,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=_codex_auth("rt-seeded"),
+    )
+    async with sessions() as db:
+        row = await db.get_one(TaskQaSession, session_id)
+        credential = await db.get_one(UserCredential, row.credential_id)
+        credential_id, old_ref = credential.credential_id, credential.secret_ref
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = TaskQaActivities(
+        _deps(sessions, store, tmp_path, jobs, secrets),
+        None,
+        "test",
+        "qa-test",
+        "https://api.example.test",
+        sessions,
+    )
+
+    await launch_after_edit(
+        task_qa_module,
+        monkeypatch,
+        sessions,
+        store,
+        credential_id,
+        edited_auth("rt-edited"),
+        lambda: activities.launch(str(session_id), 1),
+    )
+
+    async with sessions() as db:
+        new_ref = (await db.get_one(UserCredential, credential_id)).secret_ref
+    private = json.loads(secrets.versions[f"ge-task-qa-{session_id}-1"][0])
+    assert new_ref != old_ref and private["source_ref"] == new_ref
+    assert json.loads(private["credential"])["tokens"]["account_id"] == "acct-2"
 
 
 async def test_launch_names_only_a_second_plugin_and_meters_it(
