@@ -1,0 +1,134 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:13:48Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Stored Claude Code soft refusals' section against soft_refusal_backfill.py (safety_stop_event, safety_stop_error) and harbor claude_code.py at f2d83ea9"
+  details: "Names the two stops harbor-patches#100 adds, the 6 stored trials that held them, and Harbor's safety_stop_event and safety_stop_error as what the backfill applies"
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:13:49Z"
+  kind: reread
+  status: pass
+  method: "Read the new pin-move section against harbor claude_code.py at f2d83ea9 and test_harbor_pin_refusals.py, and ran that test file on efd01db7 (the 4 new-event cases failed, the rest passed)"
+  details: "Adds the efd01db7 to f2d83ea9 pin move for harbor-patches#100"
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:13:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for read-a-trial.json, whose one sentence on the safety classifier now names all three stops; searched the note for read-a-trial and refusal wording, did not re-read the note"
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:13:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for uv.lock, whose only change is the harbor and harbor-rewardkit git rev (efd01db7 to f2d83ea9); searched the note for harbor and found no pinned rev, did not re-read it"
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:13:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for uv.lock, whose only change is the harbor and harbor-rewardkit git rev (efd01db7 to f2d83ea9); searched the note for harbor and found no pinned rev, did not re-read it"
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:13:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for uv.lock, whose only change is the harbor and harbor-rewardkit git rev (efd01db7 to f2d83ea9); searched the note for harbor and found no pinned rev, did not re-read it"
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:13:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for uv.lock, whose only change is the harbor and harbor-rewardkit git rev (efd01db7 to f2d83ea9); searched the note for harbor and found no pinned rev, did not re-read it"
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:13:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for uv.lock, whose only change is the harbor and harbor-rewardkit git rev (efd01db7 to f2d83ea9); searched the note for harbor and found no pinned rev, did not re-read it"
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:17:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the soft-refusal section after the review fix against soft_refusal_backfill.py and harbor claude_code.py at f2d83ea9"
+  details: "The #100 stops now sit in their own paragraph after the #99 history, and the section says an informational notice of any other kind is not a stop and that the pass keeps its soft-refusal name"
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:17:55Z"
+  kind: reread
+  status: pass
+  method: "Re-read the #100 pin-move section after the prose pass against test_harbor_pin_refusals.py and its run on efd01db7"
+  details: "Clarified which trials score 0 and what the red-before cases show"
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:17:56Z"
+  kind: reread
+  status: pass
+  method: "Read the Harbor 0.25 pin section against packages/ge-core/pyproject.toml and git diff --stat efd01db7 f2d83ea9 in harbor-patches (only claude_code.py and its test changed)"
+  details: "The pin is f2d83ea9, the patch list names harbor-patches#100, efd01db7 joins the earlier pins, and packages/rewardkit is the same at f2d83ea9"
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:18:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because it depends on run-outcome-classification.md; searched it for refusal, safety, fallback and that note's name: it cites only the reward contract (line 30), which this change did not touch; did not re-read it"
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:36:25Z"
+  kind: reread
+  status: pass
+  method: "Checked every changed pin mention reads d81a1977, the squash merge of harbor-patches#100 and head of patched/v0.25.0, whose tree equals the tested f2d83ea9 (beb85bc6); 29 targeted tests pass on it"
+  details: "The pin is now the #100 merge commit d81a1977 in place of its branch commit f2d83ea9"
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:36:26Z"
+  kind: reread
+  status: pass
+  method: "Checked every changed pin mention reads d81a1977, the squash merge of harbor-patches#100 and head of patched/v0.25.0, whose tree equals the tested f2d83ea9 (beb85bc6); 29 targeted tests pass on it"
+  details: "The pin is now the #100 merge commit d81a1977 in place of its branch commit f2d83ea9"
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:36:27Z"
+  kind: reread
+  status: pass
+  method: "Checked every changed pin mention reads d81a1977, the squash merge of harbor-patches#100 and head of patched/v0.25.0, whose tree equals the tested f2d83ea9 (beb85bc6); 29 targeted tests pass on it"
+  details: "The pin is now the #100 merge commit d81a1977 in place of its branch commit f2d83ea9"
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:37:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for uv.lock, whose only change is the harbor and harbor-rewardkit git rev (f2d83ea9 to d81a1977, the same tree); searched the note for harbor and found no pinned rev, did not re-read it"
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:37:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for uv.lock, whose only change is the harbor and harbor-rewardkit git rev (f2d83ea9 to d81a1977, the same tree); searched the note for harbor and found no pinned rev, did not re-read it"
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:37:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for uv.lock, whose only change is the harbor and harbor-rewardkit git rev (f2d83ea9 to d81a1977, the same tree); searched the note for harbor and found no pinned rev, did not re-read it"
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:37:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for uv.lock, whose only change is the harbor and harbor-rewardkit git rev (f2d83ea9 to d81a1977, the same tree); searched the note for harbor and found no pinned rev, did not re-read it"
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:37:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for uv.lock, whose only change is the harbor and harbor-rewardkit git rev (f2d83ea9 to d81a1977, the same tree); searched the note for harbor and found no pinned rev, did not re-read it"
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:37:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because it depends on run-outcome-classification.md, whose only change is the pin id; searched it for refusal, safety and fallback: it cites only the reward contract, did not re-read it"

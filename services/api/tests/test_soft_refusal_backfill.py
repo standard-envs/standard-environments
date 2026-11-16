@@ -57,7 +57,9 @@ _CONFIG = {
 }
 
 
-async def _stored_trial(session, root: Path, *, refused: bool) -> Trial:
+async def _stored_trial(
+    session, root: Path, *, refused: bool, stop: dict | None = None
+) -> Trial:
     """A finished batch trial shaped as ingest stored a286085d, its stream on disk."""
     job_id = uuid4()
     session.add(
@@ -135,7 +137,7 @@ async def _stored_trial(session, root: Path, *, refused: bool) -> Trial:
     agent.mkdir(parents=True)
     events = [
         {"type": "system", "subtype": "init", "model": "claude-sonnet-5-5"},
-        *([_FALLBACK] if refused else []),
+        *([stop or _FALLBACK] if refused else []),
         {"type": "result", "subtype": "success", "is_error": False, "result": "nmap"},
     ]
     (agent / "claude-code.txt").write_text(
@@ -414,3 +416,68 @@ async def test_the_parsed_flag_runs_the_pass_and_exits_1_on_a_failure(
     )
 
     assert await cli._run_attempt_outcome_backfill(args) == 1
+
+
+#: The two stops harbor-patches#100 adds, as trials a6fa87d8 and 0fa109b8 logged them.
+_NO_FALLBACK = {
+    "type": "system",
+    "subtype": "model_refusal_no_fallback",
+    "original_model": "claude-sonnet-5-5",
+    "api_refusal_category": "reasoning_extraction",
+}
+_STOPPED = {
+    "type": "system",
+    "subtype": "informational",
+    "content": "Sonnet 5.5's safeguards stopped the response above · continuing once"
+    " with that noted",
+    "level": "notice",
+}
+
+
+@pytest.mark.parametrize("stop", [_NO_FALLBACK, _STOPPED], ids=lambda e: e["subtype"])
+async def test_every_safety_stop_scores_0(session, users, tmp_path, stop) -> None:
+    """A stop no model could go on from, or one the same model went on after, scores 0
+    too (harbor-patches#100); before #100 only the fallback event counted."""
+    trial = await _stored_trial(session, tmp_path, refused=True, stop=stop)
+    trial_id = trial.trial_id
+    # These stops never left the requested model, so ingest filed the trial under it.
+    trial.resolved_model_name = "claude-sonnet-5-5"
+    trial.evaluation_config = {**_CONFIG, "model_name": "claude-sonnet-5-5"}
+    await session.flush()
+    resolve = _resolver(
+        tmp_path, {trial_id: (trial.job_id, trial.trial_name)}, stored=False
+    )
+
+    report = await backfill_soft_refusals(session, resolve)
+
+    assert [r.trial_id for r in report.repaired] == [trial_id]
+    assert report.failed_trial_ids == []
+    await session.refresh(trial)
+    payload = trial.harbor_payload
+    assert payload["exception_info"]["exception_type"] == "AgentSafetyRefusalError"
+    assert f'"{stop["subtype"]}"' in payload["exception_info"]["exception_message"]
+    assert payload["_ge_score_reason"] == "refusal"
+    assert await _rewards(session, trial_id) == {"reward": (0.0, "scored")}
+    assert trial.resolved_model_name == "claude-sonnet-5-5"
+
+
+async def test_another_informational_notice_leaves_the_trial_as_stored(
+    session, users, tmp_path
+) -> None:
+    """Only a notice saying the safeguards stopped a reply is a stop; any other
+    informational notice leaves the stored grade, so the trial is not repaired."""
+    notice = {**_STOPPED, "content": "Context compacted to fit the window"}
+    trial = await _stored_trial(session, tmp_path, refused=True, stop=notice)
+    trial_id = trial.trial_id
+    before = await _rewards(session, trial_id)
+    resolve = _resolver(
+        tmp_path, {trial_id: (trial.job_id, trial.trial_name)}, stored=False
+    )
+
+    report = await backfill_soft_refusals(session, resolve)
+
+    assert report.repaired == []
+    assert report.failed_trial_ids == []
+    await session.refresh(trial)
+    assert REPAIR_KEY not in trial.harbor_payload
+    assert await _rewards(session, trial_id) == before != {}

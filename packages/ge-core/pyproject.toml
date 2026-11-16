@@ -78,12 +78,12 @@ dependencies = [
     # agent's bind mounts (artifacts/logs/artifacts, verifier/), and trusts only rows it stamped
     # `provenance: 1`. The one known swap route, harbor-patches#94, is closed by #96 (first pinned at
     # 3ed8058c); see harbor-fork-chain.md.
-    # Review finding shown invalid: an agent that writes Claude Code's `model_refusal_fallback`
-    # event into its own log only takes its own trial to 0, the lowest grade. Harbor's verdict for
-    # a refusal is never above 0 (`ungraded_verdict`, harbor-patches#99), so the event can raise
-    # no score and reaches no other trial.
-    "harbor[dspy] @ git+https://github.com/davidbzyk/harbor-patches@efd01db7199cac463b2d94f3932db94466ddd9a5",
-    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@efd01db7199cac463b2d94f3932db94466ddd9a5#subdirectory=packages/rewardkit",
+    # Review finding shown invalid: an agent that writes any of Claude Code's safety-stop events
+    # (`safety_stop_event`, harbor-patches#100) into its own log only takes its own trial to 0, the
+    # lowest grade. Harbor's verdict for a refusal is never above 0 (`ungraded_verdict`, #99), so
+    # no stop event, the `informational` one included, can raise a score or reach another trial.
+    "harbor[dspy] @ git+https://github.com/davidbzyk/harbor-patches@d81a19778b4389207cafdbb1d30b7dc74d4be478",
+    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@d81a19778b4389207cafdbb1d30b7dc74d4be478#subdirectory=packages/rewardkit",
     "httpx==0.28.1",
     "jsonschema==4.26.0",
     "pydantic==2.13.4",

@@ -283,12 +283,24 @@ it. On 2026-11-16, 56 stored trials held Claude Code's
 "stopped by a safety classifier" notice in their trajectory, and 46 of them were filed under
 the fallback model.
 
+Claude Code logs two other stream events when its safety classifier stops the requested
+model's reply. Since harbor-patches#100 (pin `d81a1977`) Harbor's `safety_stop_event` counts
+both as the same refusal, however the CLI exits:
+- `model_refusal_no_fallback`: no other model could go on.
+- An `informational` notice whose content says the model's safeguards stopped a reply: the
+  same model went on with the stop noted. An informational notice of any other kind is not a
+  stop.
+
+On 2026-11-16, 6 of the 56 trials with the notice carried one of these two events and no
+fallback event: 4 `model_refusal_no_fallback` and 2 informational stops. The pass below keeps
+its soft-refusal name and flag and repairs all three kinds of stop.
+
 `attempt-outcome-backfill --include-soft-refusals` repairs them. It runs alone and pages
 with `--job-id`, `--limit` and `--after`. Its candidates are Claude Code trials
 (`ClaudeCode.name()`) with no recorded `AgentSafetyRefusalError` and no `_ge_refusal_repair`.
 For each candidate it reads the retained `agent/claude-code.txt` through the admin resolver
-(local tree or bucket) and applies Harbor's own `refusal_fallback_event`. The database rows
-hold only the notice, not the event. A stepped trial is not read: its streams sit under each
+(local tree or bucket) and applies Harbor's own `safety_stop_event`. The refusal message it
+records is the one Harbor's `safety_stop_error` builds. The database rows hold only the notice, not the event. A stepped trial is not read: its streams sit under each
 step, and none of the 344 stored stepped Claude Code trials held the notice on 2026-11-16.
 A trial in a run whose public evidence is a projection (`protected_projection`, such as
 `numeric-grading-v1`) is skipped before its tree is opened, as both retained-evidence
