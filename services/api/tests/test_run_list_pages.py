@@ -519,10 +519,8 @@ async def _set_built(session, built: bool) -> None:
 async def test_a_cursor_pages_on_past_a_run_that_finished_between_two_reads(
     client, session, users, built
 ) -> None:
-    """Three runs in flight, two to a page. The first run finishes between the reads.
-    The cursor the first page ends on carries the second read past it, so both runs
-    still in flight come back across the two reads. An offset would start the second
-    read one row too far."""
+    """Three runs in flight, two to a page; the first finishes between the reads.
+    The cursor carries the second read past it; an offset starts one row too far."""
     session.info["score_projector"] = False  # the harness's drain is no part of a read
     newest, middle, oldest = await _running(session, [2, 1, 0])
     await _set_built(session, built)
@@ -554,8 +552,7 @@ async def test_runs_sharing_a_submit_time_are_each_listed_once_across_pages(
     client, session, users, built
 ) -> None:
     """Two runs share a submit minute, one run to a page. The cursor's time and job id
-    together place the second of them, so the walk lists every run in the order the
-    route sorts by, once each."""
+    together place the second, so the walk lists each run once, in the route's order."""
     session.info["score_projector"] = False  # the harness's drain is no part of a read
     jobs = await _running(session, [1, 1, 0])
     await _set_built(session, built)

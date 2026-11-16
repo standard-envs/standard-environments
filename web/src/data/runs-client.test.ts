@@ -560,6 +560,22 @@ describe("fetchActiveRuns", () => {
       "/runs/active?custom_benchmark=5d0c1e2f-0000-4000-8000-00000000c0de",
     );
   });
+
+  it.each([
+    ["with a limit", { limit: 2 }],
+    ["without one", {}],
+  ])("sends the caller's cursor and reads only the page it starts, %s", async (_label, scope) => {
+    const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(page([runWire({ job_id: id(5) })], { next_cursor: id(5) }))
+      .mockResolvedValueOnce(page([runWire({ job_id: id(4) })], { next_cursor: null })));
+
+    const answer = await fetchActiveRuns({ ...scope, cursor: id(9) });
+
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
+    expect(new URLSearchParams(lastRequestUrl().split("?")[1]).get("cursor")).toBe(id(9));
+    expect(answer?.items.map((run) => run.jobId)).toEqual([id(5)]);
+  });
 });
 
 describe("runQueryString", () => {

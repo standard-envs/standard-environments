@@ -821,8 +821,12 @@ export function fetchActiveRuns(
     q: query.q,
     limit: query.limit,
     offset: query.offset,
+    cursor: query.cursor,
   };
-  if (query.limit !== undefined || query.offset) return runsPage(`/runs/active?${runQueryString(active)}`, signal);
+  // A limit, an offset or a cursor each reads one page; the caller continues from that page's nextCursor.
+  if (query.limit !== undefined || query.offset || query.cursor !== undefined) {
+    return runsPage(`/runs/active?${runQueryString(active)}`, signal);
+  }
   return everyActiveRun(active, signal);
 }
 
