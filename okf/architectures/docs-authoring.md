@@ -67,6 +67,9 @@ every lane in `EXECUTION_LANES`, and the report location.
 The admin row of that roles table says only the owner runs on the owner's keys (the gateway's provider keys). No
 checked-in guide may call them "platform keys" or "platform funding", or a variant such as "platform-funded";
 `test_owner_keys_copy.py` fails on any of these in a guide's title or block text, styled runs read as one sentence (#1581).
+It also reads each row of the roles table and fails unless the row of the role `Principal.is_owner` is true for (`admin`)
+says "only the owner runs on the owner's keys" and no other row does, so deleting the clause, rewording it vaguely or
+moving it to another row turns it red (#1952).
 Run setup's Who pays section (issue #1658, second slice) is a cost table (model calls on the user's own
 credential, on the owner's keys and on a self-hosted server, GCP Batch and Local Docker compute, plugin runs and
 Task QA chats), a table of who pays for an attempt, and The owner's keys with the words each surface shows for

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 from unittest.mock import MagicMock
@@ -12,10 +13,11 @@ import pytest
 from ge_api.db.tables import JobGatewayRoute, JobSubmission
 from ge_api.routers.judges import OWNERS_JUDGE_REASON
 from ge_api.services import round_completion
-from ge_api.services.docs_content import block_map
+from ge_api.services.docs_content import block_map, inline_text, walk_blocks
 from ge_api.services.docs_seed import load_seed_guides
 from ge_api.services.owner_key_spend import OWNER_KEYS_SPEND_REFUSAL
 from ge_api.services.plugin_runs import NO_OWN_CREDENTIAL
+from ge_core.ports.identity import Principal, Role
 
 
 # Review finding shown invalid: each refusal is also asserted where its route runs, so
@@ -63,6 +65,74 @@ def test_the_guide_check_reads_styled_runs_and_variants_as_a_reader_does(
     content = [{"type": "text", "text": t, "styles": s} for t, s in runs]
     block = {"id": "b", "type": "paragraph", "props": {}, "content": content}
     assert _names_platform_funding({"title": "T", "blocks": [block]}) is named
+
+
+#: The clause a reader sees on the owner's row of the Getting started roles table.
+_OWNER_ONLY_CLAUSE = "only the owner runs on the owner's keys"
+
+#: The roles `Principal.is_owner` is true for, so the row that carries the clause is
+#: read from the code and not named here.
+_OWNER_ROLES = {r.value for r in Role if Principal(user_id="u", role=r).is_owner}
+
+
+def _getting_started() -> dict[str, Any]:
+    """The checked-in Getting started guide."""
+    return next(g for g in load_seed_guides() if g["slug"] == "getting-started")
+
+
+def _roles_saying_only_the_owner_pays(guide: dict[str, Any]) -> set[str]:
+    """The roles whose row of the roles table says only the owner runs on the owner's
+    keys, styled runs read as one sentence, case and spacing folded."""
+    table = next(
+        b
+        for b in walk_blocks(guide["blocks"])
+        if b["id"] == "getting-started-roles-table"
+    )
+    rows = [
+        [inline_text(cell["content"]) for cell in row["cells"]]
+        for row in table["content"]["rows"][1:]
+    ]
+    return {
+        role
+        for role, *rest in rows
+        if _OWNER_ONLY_CLAUSE in " ".join(" ".join(rest).lower().split())
+    }
+
+
+def test_the_roles_table_says_only_the_owner_runs_on_the_owners_keys() -> None:
+    """The owner's row of the roles table names who runs on the owner's keys, and no
+    other row does."""
+    assert _roles_saying_only_the_owner_pays(_getting_started()) == _OWNER_ROLES
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("Only the owner runs on the owner's keys, ", ""),
+        ("Only the owner runs on the owner's keys, ", "Only the owner pays, "),
+        (
+            "Only the owner runs on the owner's keys, ",
+            "Every admin runs on the owner's keys, ",
+        ),
+        (
+            "Only the owner runs on the owner's keys, ",
+            "Only the owner runs on the platform's keys, ",
+        ),
+        (
+            "and every run that is not owner-only",
+            "and every run that is not owner-only. "
+            "Only the owner runs on the owner's keys",
+        ),
+    ],
+)
+def test_the_roles_table_check_fails_when_the_owners_clause_goes_or_moves(
+    old: str, new: str
+) -> None:
+    """Deleting the clause, rewording it vaguely or moving it to another row fails."""
+    guide = _getting_started()
+    reworded = json.loads(json.dumps(guide).replace(old, new))
+    assert reworded != guide
+    assert _roles_saying_only_the_owner_pays(reworded) != _OWNER_ROLES
 
 
 def _gateway_job(model: str, alias: str | None = None) -> JobSubmission:
