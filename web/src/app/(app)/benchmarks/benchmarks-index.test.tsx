@@ -1054,6 +1054,23 @@ describe("BenchmarksPage", () => {
       expect(submit).toHaveBeenCalledWith({ idempotency_key: "with-judge" });
     });
 
+    it("closes the confirm sentence on an own credential while only the judge route refuses", /** No plan names a payer yet, so the sentence keeps its default. */ async () => {
+      const user = userEvent.setup();
+      stubJudgePicker();
+      vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+        kind: "refused",
+        reason: "completing this round needs your own anthropic subscription credential for the judge; add one in Settings",
+        judgeReplaceable: true,
+      });
+      await showRound(user, twoMissing());
+
+      await user.click(await screen.findByRole("button", { name: "Complete this round (2 tasks)" }));
+
+      expect(await screen.findByRole("group", { name: "Confirm round completion" })).toHaveTextContent(
+        /with its model locked \([^)]+\) on your own credential\./,
+      );
+    });
+
     it("drops a chosen judge the server refuses at launch, so a retry asks anew", /** Review 1444: a judge key revoked in another tab refused every retry with the picker hidden. */ async () => {
       const user = userEvent.setup();
       stubJudgePicker();

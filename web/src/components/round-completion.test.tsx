@@ -780,6 +780,50 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     expect(within(confirm).getByRole("button", { name: "Start campaign" })).toBeDisabled();
   });
 
+  it("says a round a campaign already holds is joined, not converted", /** The refusal names the one campaign that fills the round. */ async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+      kind: "ready", missingTaskCount: 1, regrades: [], requests: [{ run: { credential_id: "cred-1" } }],
+      campaignId: "camp-1",
+    });
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)), true);
+
+    await user.click(screen.getByRole("button", { name: "Convert to Campaign" }));
+
+    const confirm = await screen.findByRole("group", { name: "Convert round to campaign" });
+    expect(within(confirm).getByRole("alert")).toHaveTextContent("Join that campaign instead: one round fills one campaign.");
+  });
+
+  it("says a round that only needs regrades is completed, not converted", /** A plan of regrades alone has no run for a campaign to claim. */ async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+      kind: "ready", missingTaskCount: 1, requests: [],
+      regrades: [{ taskId: "0d6f3c1e-9a2b-4c7d-8e5f-1a2b3c4d5e6f", trialId: "5a4b3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d" }],
+    });
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)), true);
+
+    await user.click(screen.getByRole("button", { name: "Convert to Campaign" }));
+
+    const confirm = await screen.findByRole("group", { name: "Convert round to campaign" });
+    expect(within(confirm).getByRole("alert")).toHaveTextContent("Every missing task only needs a regrade, so complete this round instead.");
+    expect(within(confirm).getByRole("button", { name: "Start campaign" })).toBeDisabled();
+  });
+
+  it("closes the convert sentence without naming a payer", /** A campaign pledge runs on the person's own route, so the sentence needs no payer. */ async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+      kind: "ready", missingTaskCount: 1, regrades: [], requests: [{ run: { credential_id: "cred-1" } }],
+    });
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)), true);
+
+    await user.click(screen.getByRole("button", { name: "Convert to Campaign" }));
+
+    const confirm = await screen.findByRole("group", { name: "Convert round to campaign" });
+    expect(confirm).toHaveTextContent(/The campaign locks the round's model \([^)]+\)\./);
+    expect(confirm).not.toHaveTextContent("on your own credential");
+    expect(confirm).not.toHaveTextContent("on the owner's keys");
+  });
+
   it("offers a conversion only where the page allows one, and on a Community model group but not a Library one", /** A Library model group's round is not converted. */ () => {
     mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
     expect(screen.queryByRole("button", { name: "Convert to Campaign" })).not.toBeInTheDocument();

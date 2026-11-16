@@ -2329,6 +2329,35 @@ describe("source groups (principal, 2026-09-16)", () => {
     expect(screen.queryByRole("group", { name: "Owner's key" })).toBeNull();
   });
 
+  // Review finding shown invalid: this pins output the code already has, on purpose, and
+  // reverting the group label to "Platform key" turns it red.
+  it("files a live row with no provider and no direct route under the Owner's key group", /** A gateway-only agent's unstamped live row has no provider to name its group. */ async () => {
+    const searchModels = vi.fn().mockResolvedValue({
+      items: [model("acme/unstamped", { provider: undefined })],
+      total: 1,
+      limit: 20,
+      offset: 0,
+      providerTotal: 1,
+    });
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="goose model"
+        agent={agent({
+          credentialProvider: undefined,
+          modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh" },
+        })}
+        value=""
+        onSelect={vi.fn()}
+        searchModels={searchModels}
+        debounceMs={0}
+      />,
+    );
+    const group = await screen.findByRole("group", { name: "Owner's key" });
+    expect(within(group).getByRole("option", { name: /acme\/unstamped/ })).toBeInTheDocument();
+    expect(screen.queryByText(/Platform key/)).toBeNull();
+  });
+
   it("keeps two same-labelled credentials in two contiguous groups (Codex, PR 412)", async () => {
     const first = "11111111-1111-4111-8111-111111111111";
     const second = "22222222-2222-4222-8222-222222222222";
