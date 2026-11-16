@@ -13,7 +13,8 @@ from typing import Any, Literal, Protocol
 import httpx
 
 from ge_core.gcp_batch.client import (
-    TERMINAL_STATES,
+    CANCELLATION_IN_PROGRESS,
+    LIVE_STATES,
     BatchJobMissing,
     BatchJobRequest,
     BatchJobView,
@@ -104,7 +105,7 @@ class RunnerExists(Exception):
 
 class RunnerWithoutVm(Exception):
     """GitHub holds the job's runner and Batch has no job for it, or one that
-    has ended, so nothing will run it."""
+    can no longer run the job, so nothing will run it."""
 
 
 class Runners(Protocol):
@@ -303,8 +304,8 @@ async def launch(
     try:
         runner_id, jit_config = await runners.register(job)
     except RunnerExists:
-        # A held name means started only while its VM can still run; a missing or ended
-        # Batch job fails the delivery, and nothing is removed here.
+        # A held name counts as started only while its Batch job is queued, scheduled
+        # or running; any other state fails the delivery, and nothing is removed here.
         try:
             vm = await jobs.get_job(shape.job_name(job.runner))
         except BatchJobMissing:
@@ -312,9 +313,9 @@ async def launch(
                 f"{job.runner} is registered and has no Batch job: remove the runner"
                 " or re-run the job"
             ) from None
-        if vm.state in TERMINAL_STATES:
+        if vm.state not in LIVE_STATES or vm.state == CANCELLATION_IN_PROGRESS:
             raise RunnerWithoutVm(
-                f"{job.runner} is registered and its Batch job {vm.state}:"
+                f"{job.runner} is registered and its Batch job is {vm.state}:"
                 " re-run the job"
             ) from None
         return False
