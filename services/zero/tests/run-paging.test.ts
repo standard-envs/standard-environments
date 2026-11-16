@@ -109,6 +109,17 @@ test('two runs floored at different times each pass or fail only against their o
   }
 });
 
+/** A reader holding no key reaches a run only as a live share, and that path is held to the run's floor too. */
+test('a live-share-only reader is held to the floor of the run it reaches by id', async () => {
+  const delegate = replica([1, 2, 3, 4, 5], {1: 1000.25});
+  const shared = (at: number) => ({userId: 'u', runKeys: [], runExtras: [job(1)], runFloors: [{id: job(1), at}]});
+  for (const [at, shown] of [[1000.5, []], [1000.25, [1]]] as const) {
+    assert.deepEqual((await listed(delegate, {}, shared(at))).map(r => r.id), shown.map(job), `list, floor ${at}`);
+    assert.deepEqual(await active(delegate, shared(at)), shown.map(job), `active, floor ${at}`);
+    assert.deepEqual(await byIds(delegate, [job(1)], shared(at)), shown.map(job), `byIds, floor ${at}`);
+  }
+});
+
 /** The ids narrow the visible set, so a search page syncs only its own rows. */
 test('runs.byIds returns exactly the visible runs it is asked for, not every visible run', async () => {
   const delegate = replica();

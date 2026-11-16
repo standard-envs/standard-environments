@@ -862,24 +862,32 @@ async def _shown(
     session: AsyncSession, job_ids: Collection[UUID]
 ) -> dict[UUID, set[tuple[str, ...]]]:
     """What each stored row of *job_ids* shows: its viewer keys (not `FILTER_KEYS`),
-    the trials whose reward its row and each part hold, and any preference it holds."""
+    the trials whose reward its row and each part hold, and each preference by value."""
     bound = RunListRow.job_id == _bound(job_ids)
     rewards = sa.func.jsonb_object_keys(RunListRow.row["trial_rewards"])
     part_rewards = sa.func.jsonb_object_keys(RunListPart.body["trial_rewards"])
+    preference = RunListRow.row["human_preference"].as_string()
+    part_preference = RunListPart.body["human_preference"].as_string()
     queries: list[sa.Select[Any]] = [
         sa.select(RunListKey.job_id, sa.literal("key"), RunListKey.key).where(
             RunListKey.job_id == _bound(job_ids),
             ~sa.or_(*(RunListKey.key.startswith(key) for key in FILTER_KEYS)),
         ),
         sa.select(RunListRow.job_id, sa.literal("reward"), rewards).where(bound),
-        sa.select(RunListRow.job_id, sa.literal("preference"), sa.literal("")).where(
-            bound, RunListRow.row["human_preference"].as_string().is_not(None)
+        # The preference by value: a regrade trading its source's for its own drops one.
+        sa.select(RunListRow.job_id, sa.literal("preference"), preference).where(
+            bound, preference.is_not(None)
         ),
         sa.select(
             RunListPart.job_id,
             sa.literal("part"),
             sa.func.concat_ws(" ", RunListPart.part, RunListPart.key, part_rewards),
         ).where(RunListPart.job_id == _bound(job_ids)),
+        sa.select(
+            RunListPart.job_id,
+            sa.literal("part preference"),
+            sa.func.concat_ws(" ", RunListPart.part, RunListPart.key, part_preference),
+        ).where(RunListPart.job_id == _bound(job_ids), part_preference.is_not(None)),
     ]
     shown: dict[UUID, set[tuple[str, ...]]] = {}
     for query in queries:

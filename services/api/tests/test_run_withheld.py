@@ -27,6 +27,7 @@ from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services import run_list_rows as stored
 from ge_api.services.run_visibility import (
     job_visible_to,
+    run_floors,
     viewer_run_extras,
     viewer_run_keys,
     withheld_runs,
@@ -504,7 +505,7 @@ async def _computed_ms(session, job_id: UUID) -> float:
     computed = await session.scalar(
         sa.select(RunListRow.computed_at).where(RunListRow.job_id == job_id)
     )
-    return computed.timestamp() * 1000
+    return _zero_ms(computed)
 
 
 @pytest.mark.parametrize("narrowing", ["owner only", "purged", "task private"])
@@ -632,6 +633,60 @@ async def test_a_floor_admits_its_own_row_and_no_row_from_earlier_in_its_millise
     floor = (await _floors(session, NON_OWNER))[str(job.job_id)]
     assert floor == _zero_ms(computed)
     assert floor > _zero_ms(computed - timedelta(microseconds=1))
+
+
+@pytest.mark.parametrize("holder", ["row", "owner part"])
+async def test_a_preference_swapped_for_another_floors_the_old_one(
+    session, users, monkeypatch, holder
+) -> None:
+    """A regrade's row or part can trade its source's preference for its own; the
+    old one is no longer shown, so its readers get a floor though one is still held."""
+    job, _trial, task = await _public_run(session)
+    calculate = stored.calculate_runs
+    preference = {"value": {"choice": "A"}}
+
+    async def preferring(db, job_ids):
+        """Calculate the runs, then give *job*'s row or owner part the preference."""
+        calculated = await calculate(db, job_ids)
+        values, _held, bodies = calculated[job.job_id]
+        body = (
+            values["row"]
+            if holder == "row"
+            else next(body for part, _key, body in bodies if part == "owner_part")
+        )
+        body["human_preference"] = preference["value"]
+        return calculated
+
+    monkeypatch.setattr(stored, "calculate_runs", preferring)
+    task.title = "Renamed"
+    await session.flush()
+    await _answer_asks(session)
+    await session.execute(sa.delete(RunListFloor))
+    preference["value"] = {"choice": "B"}
+    task.title = "Renamed again"
+    await session.flush()
+
+    await _answer_asks(session)
+
+    assert str(job.job_id) in await _floors(session, NON_OWNER)
+
+
+async def test_a_reader_reaching_a_run_only_by_live_share_is_given_its_floor(
+    session, users
+) -> None:
+    """A reader holding no key at all, only the run as a live share, is answered the
+    narrowed run's floor by its id; with neither, no floor."""
+    job, trial, _task = await _public_run(session)
+    trial.owner_only = True
+    await session.flush()
+
+    await _answer_asks(session)
+
+    floored = dict((await session.execute(run_floors([], [job.job_id]))).all())
+    assert floored[job.job_id] == await session.scalar(
+        sa.select(RunListRow.computed_at).where(RunListRow.job_id == job.job_id)
+    )
+    assert not (await session.execute(run_floors([], []))).all()
 
 
 async def test_a_pass_that_narrows_nothing_leaves_no_floor(session, users) -> None:

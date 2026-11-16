@@ -188,3 +188,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Sub-ms floor fix (2026-11-16): named only as dependencies of zero-display-sync.md; searched each for floor, computedAt and millisecond, finding none about run floors; not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:03:06Z"
+  kind: reread
+  status: pass
+  method: "Read the release-floor paragraphs against run_list_rows._shown (preference compared by value in the row and each part) and run_visibility.run_floors (live-share ids); held by the preference-swap and live-share floor tests."
+  details: "_shown now carries each preference by value, so a swapped preference floors its run."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:03:06Z"
+  kind: reread
+  status: pass
+  method: "Read the release-floor paragraphs against run_list_rows._shown (preference compared by value in the row and each part) and run_visibility.run_floors (live-share ids); held by the preference-swap and live-share floor tests."
+  details: "_shown now carries each preference by value, so a swapped preference floors its run."
