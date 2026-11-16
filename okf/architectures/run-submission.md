@@ -3465,6 +3465,16 @@ reader who holds a key of it or a live share of it
 (`test_a_run_whose_row_no_key_of_the_reader_opens_is_not_named_to_it`), so the rule discloses
 no run's id to a stranger.
 
+The withholding ends with the ask, but a Zero replica can trail that commit, so the pass also
+writes `run_list_floors` (revision `3f1d6b9a2c47`): `_store_with_floors` in `run_list_rows.py`
+reads each asked run's keys and `narrowed_row()` (the reward, part and preference conditions
+above, without a reader) before `store_runs`, and the keys after. A run that was narrowed, or
+lost a key other than the filter keys (`FILTER_KEYS`), is floored under every key its old row
+held, at the commit's `now()`. A floor never reaches a reader who held none of those keys
+(`test_a_floor_reaches_no_reader_who_held_no_key_of_the_old_row`), and a pass that narrows
+nothing writes none (`test_a_pass_that_narrows_nothing_leaves_no_floor`). Zero's side of the
+rule is in `okf/architectures/zero-display-sync.md`.
+
 ## Custom benchmark source (2026-09-30)
 
 A run group names exactly one task source: `dataset_id` (a canonical

@@ -21,6 +21,7 @@ from ge_api.db.tables import (
     RunGroupAttemptExecution,
     RunGroupJob,
     RunListAsk,
+    RunListFloor,
     RunListKey,
     RunListPart,
     RunListRow,
@@ -486,6 +487,37 @@ def withheld_runs(
     )
     reached = sa.or_(keyed, RunListRow.job_id == sa.any_(uuid_array(live)))
     refused = sa.and_(keyed, job_visible_to(principal).is_not(True))
+    return (
+        sa.select(RunListRow.job_id)
+        .join(JobSubmission, JobSubmission.job_id == RunListRow.job_id)
+        .where(
+            sa.exists().where(RunListAsk.job_id == RunListRow.job_id),
+            reached,
+            sa.or_(refused, narrowed_row()),
+        )
+        .correlate(None)
+    )
+
+
+def run_floors(keys: Sequence[str], live: Sequence[UUID]) -> sa.Select:
+    """Each run whose old row a holder of *keys* or a reader of *live* shares read, and
+    the time of the last pass that narrowed it (`RunListFloor`)."""
+    return (
+        sa.select(RunListFloor.job_id, sa.func.max(RunListFloor.floor_at))
+        .where(
+            sa.or_(
+                RunListFloor.key == sa.any_(text_array(keys)),
+                RunListFloor.job_id == sa.any_(uuid_array(live)),
+            )
+        )
+        .group_by(RunListFloor.job_id)
+        .order_by(RunListFloor.job_id)
+    )
+
+
+def narrowed_row() -> sa.ColumnElement[bool]:
+    """Whether the stored `RunListRow` shows any reader more than the live rule gives:
+    a reward or a part's reward not all its readers read, or a hidden preference."""
     shown = sa.select(
         sa.cast(sa.func.jsonb_object_keys(RunListRow.row["trial_rewards"]), sa.Uuid)
     ).correlate(RunListRow)
@@ -518,13 +550,4 @@ def withheld_runs(
         RunListRow.row["human_preference"].as_string().is_not(None),
         ~everyone_reads,
     )
-    return (
-        sa.select(RunListRow.job_id)
-        .join(JobSubmission, JobSubmission.job_id == RunListRow.job_id)
-        .where(
-            sa.exists().where(RunListAsk.job_id == RunListRow.job_id),
-            reached,
-            sa.or_(refused, hidden_reward, stale_part, hidden_preference),
-        )
-        .correlate(None)
-    )
+    return sa.or_(hidden_reward, stale_part, hidden_preference)

@@ -1,6 +1,7 @@
 """Zero's permission endpoint: which resources and stored pages a viewer may read now,
 decided by the application's own read policies and written nowhere."""
 
+import math
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -48,6 +49,7 @@ from ge_api.services.run_groups import (
 )
 from ge_api.services.run_visibility import (
     job_visible_to,
+    run_floors,
     viewer_run_extras,
     viewer_run_keys,
     withheld_runs,
@@ -499,6 +501,12 @@ async def authorize(
     # Keys ride only with a runs ask, so every other caller's answer keeps its shape.
     if body.run_lists:
         answer["run_keys"] = run_keys
+        live = [r.id for r in run_resources if r.kind == "run_extra"]
+        # Whole milliseconds, never above Zero's own `computedAt` for the same instant.
+        answer["run_floors"] = [
+            {"id": str(job_id), "at": math.floor(at.timestamp() * 1000)}
+            for job_id, at in await session.execute(run_floors(run_keys, live))
+        ]
     return answer
 
 

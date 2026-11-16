@@ -86,6 +86,17 @@ test('an answer with no run keys and no live shares returns no run from any runs
   assert.deepEqual(await byIds(delegate, [1, 2, 3, 4, 5].map(job), none), []);
 });
 
+/** A replica trailing the pass that narrowed a run holds a row computed before its floor, so no runs query serves it. */
+test('a run whose replica row is older than its floor leaves every runs query until the row reaches it', async () => {
+  const delegate = replica([1, 2, 3, 4, 5]);
+  const floored = (at: number) => ({...ctx, runFloors: [{id: job(1), at}, {id: job(2), at}]});
+  for (const [at, shown] of [[1, [5, 4, 3]], [0, [5, 4, 3, 2, 1]]] as const) {
+    assert.deepEqual((await listed(delegate, {}, floored(at))).map(r => r.id), shown.map(job), `list, floor ${at}`);
+    assert.deepEqual(await active(delegate, floored(at)), shown.map(job), `active, floor ${at}`);
+    assert.deepEqual(await byIds(delegate, [1, 2, 3].map(job), floored(at)), shown.filter(n => n <= 3).map(job).sort(), `byIds, floor ${at}`);
+  }
+});
+
 /** The ids narrow the visible set, so a search page syncs only its own rows. */
 test('runs.byIds returns exactly the visible runs it is asked for, not every visible run', async () => {
   const delegate = replica();

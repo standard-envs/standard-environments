@@ -93,9 +93,14 @@ const keyed = (rows: RunRows, key: string): RunRows => rows.whereExists('keys', 
 function visibleRuns(rows: RunRows, ctx: SyncContext): RunRows {
   // The server always sets the keys (the endpoint answer defaults them to [], pinned in handler.test.ts), so only a client lacks them.
   const keys = ctx.runKeys;
+  // One term per narrowing pass, since a pass floors all its runs at one time; none when the viewer has no floor.
+  const passes = new Map<number, string[]>();
+  for (const {id, at} of ctx.runFloors ?? []) passes.set(at, [...passes.get(at) ?? [], id]);
   return keys ? rows.where(({and, or, exists, cmp}) => and(
     or(exists('keys', held => held.where('key', 'IN', keys)), cmp('jobId', 'IN', ctx.runExtras ?? [])),
-    cmp('jobId', 'NOT IN', ctx.runWithheld ?? []))) : rows;
+    cmp('jobId', 'NOT IN', ctx.runWithheld ?? []),
+    ...(passes.size ? [or(cmp('jobId', 'NOT IN', [...passes.values()].flat()),
+      ...[...passes].map(([at, ids]) => and(cmp('jobId', 'IN', ids), cmp('computedAt', '>=', at))))] : []))) : rows;
 }
 /** The rows within a scope; a custom benchmark the endpoint did not grant selects nothing, as REST answers it not found. */
 function scopedRuns(rows: RunRows, scope: z.output<typeof runScope>, ctx: SyncContext): RunRows {

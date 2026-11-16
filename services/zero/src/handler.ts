@@ -39,7 +39,9 @@ const authorization = z.object({user_id: z.string().min(1),
   // Unbounded: a list grant is server-built per source, and the request cap bounds the rest.
   allowed: z.array(z.object({kind: z.string(), id: z.uuid()})), pages: z.array(allowedPage).max(8).default([]),
   // The viewer's run keys: strings, so they cannot ride in `allowed`; empty when no runs query asked.
-  run_keys: z.array(z.string()).default([])});
+  run_keys: z.array(z.string()).default([]),
+  // Each narrowed run's floor (`run_floors` in sync_reads.authorize); a number, so it cannot ride in `allowed` either.
+  run_floors: z.array(z.object({id: z.uuid(), at: z.number()})).default([])});
 
 /** The ids a resource query names in its kind's id fields; undefined when one is not a UUID or a bounded list of them. */
 function namedIds(fields: string[], args: unknown): string[] | undefined {
@@ -125,7 +127,7 @@ export async function handleRequest(request: Request, authorizationURL: string, 
     {status: auth.status === 401 || auth.status === 403 ? auth.status : 503});
   const result = authorization.parse(await auth.json());
   const asked = new Set(pages.keys());
-  const context: Record<string, unknown> = {userId: result.user_id, runKeys: result.run_keys,
+  const context: Record<string, unknown> = {userId: result.user_id, runKeys: result.run_keys, runFloors: result.run_floors,
     allowedLeaderboardPages: result.pages.filter(page => asked.has(pageKey(page))).map(page => page.page_id)};
   // Review finding (PR 1260, unchecked context cast) does not hold: a registry key that names no
   // query list fails 'each kind takes its list from the endpoint' in handler.test.ts.

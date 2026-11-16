@@ -15,6 +15,7 @@ from test_run_list_rows import _reviewed_regrade
 from ge_api.db.tables import (
     JobSubmission,
     RunListAsk,
+    RunListFloor,
     RunListKey,
     RunListPart,
     RunListRow,
@@ -481,3 +482,83 @@ async def test_the_answer_names_a_withheld_run_only_to_a_reader_who_read_it_befo
 
     assert str(job.job_id) in await _answer_ids(session, NON_OWNER)
     assert not await _live(session, NON_OWNER, job.job_id)
+
+
+async def _floors(session, principal) -> dict[str, int]:
+    """The release floors (`run_floors`) the authorize answer for a runs ask gives
+    *principal*: each run's id and the epoch milliseconds its replica row must reach."""
+    if await session.get(User, principal.user_id) is None:
+        session.add(User(user_id=principal.user_id, role=principal.role))
+        await session.flush()
+    answer = await authorize(
+        session,
+        principal.user_id,
+        SyncAuthorizationRequest(run_lists=[RunListSelection()]),
+    )
+    assert answer is not None
+    return {floor["id"]: floor["at"] for floor in answer["run_floors"]}
+
+
+async def _computed_ms(session, job_id: UUID) -> float:
+    """The epoch milliseconds of *job_id*'s stored row, as Zero's replica carries it."""
+    computed = await session.scalar(
+        sa.select(RunListRow.computed_at).where(RunListRow.job_id == job_id)
+    )
+    return computed.timestamp() * 1000
+
+
+@pytest.mark.parametrize("narrowing", ["owner only", "purged", "task private"])
+async def test_a_pass_that_narrows_a_run_leaves_its_old_readers_a_floor(
+    session, users, narrowing
+) -> None:
+    """Once the pass deletes the ask, a reader holding a key of the old row still gets
+    a floor its rewritten row meets, so a replica trailing the pass cannot serve it."""
+    job, trial, task = await _public_run(session)
+    if narrowing == "owner only":
+        trial.owner_only = True
+    elif narrowing == "purged":
+        job.purged_at = datetime.now(UTC)
+    else:
+        task.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+
+    await _answer_asks(session)
+
+    assert await _asked(session) == set()
+    assert await _withheld(session, NON_OWNER) == set()
+    floor = (await _floors(session, NON_OWNER))[str(job.job_id)]
+    assert floor <= await _computed_ms(session, job.job_id)
+
+
+async def test_a_pass_that_narrows_nothing_leaves_no_floor(session, users) -> None:
+    """A rename moves the run's family key, which only filters, and narrows nothing,
+    so no signed-in reader is given a floor for it (a visitor asks no answer)."""
+    job, _trial, task = await _public_run(session)
+    task.title = "Renamed"
+    await session.flush()
+
+    await _answer_asks(session)
+
+    for name, principal in VIEWERS.items():
+        if principal is not None:
+            assert str(job.job_id) not in await _floors(session, principal), name
+
+
+async def test_a_floor_reaches_no_reader_who_held_no_key_of_the_old_row(
+    session, users
+) -> None:
+    """A taskless run's old row holds no audience key, so a stranger is never told of
+    its floor, while its submitter, who held its key, is."""
+    job, trial, _task = await _public_run(session)
+    job.task_id = None
+    await session.flush()
+    await _answer_asks(session)
+    # Going taskless dropped `audience:public` and floored it; ask only the next pass.
+    await session.execute(sa.delete(RunListFloor))
+    trial.owner_only = True
+    await session.flush()
+
+    await _answer_asks(session)
+
+    assert str(job.job_id) not in await _floors(session, NON_OWNER)
+    assert str(job.job_id) in await _floors(session, SUBMITTER)

@@ -20,6 +20,7 @@ from ge_api.db.tables import (
     JobSubmission,
     RunGroupAttemptExecution,
     RunListAsk,
+    RunListFloor,
     RunListKey,
     RunListPart,
     RunListRow,
@@ -36,6 +37,7 @@ from ge_api.services.run_group_summaries import without_prose
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.run_visibility import (
     HARBOR_RUN_KIND,
+    narrowed_row,
     run_audience_keys,
     run_family,
     run_lineage,
@@ -81,6 +83,8 @@ RUN_BATCH = 500
 EVIDENCE_KEY = "audience:evidence"
 #: The owner part's key, which no viewer holds: a run with no submitter has one too.
 OWNER_KEY = "owner"
+#: Keys `_keys` adds to filter a list by source or family; no viewer holds one.
+FILTER_KEYS = ("dataset:", "cb:", "family:")
 
 
 class Part(NamedTuple):
@@ -850,6 +854,52 @@ async def store_runs(session: AsyncSession, job_ids: Collection[UUID]) -> int:
     return len(written)
 
 
+async def _held_keys(
+    session: AsyncSession, job_ids: Collection[UUID]
+) -> dict[UUID, set[str]]:
+    """The keys a viewer may hold (not `FILTER_KEYS`) each of *job_ids* holds now."""
+    held: dict[UUID, set[str]] = {}
+    rows = await session.execute(
+        sa.select(RunListKey.job_id, RunListKey.key).where(
+            RunListKey.job_id == _bound(job_ids)
+        )
+    )
+    for job_id, key in rows:
+        if not key.startswith(FILTER_KEYS):
+            held.setdefault(job_id, set()).add(key)
+    return held
+
+
+async def _store_with_floors(session: AsyncSession, job_ids: Collection[UUID]) -> None:
+    """Store the runs, flooring each whose write narrows it (a row showing more than the
+    live rule gives, or a key lost) under every key its old row held."""
+    before = await _held_keys(session, job_ids)
+    narrowed = set(
+        await session.scalars(
+            sa.select(RunListRow.job_id).where(
+                RunListRow.job_id == _bound(job_ids), narrowed_row()
+            )
+        )
+    )
+    await store_runs(session, job_ids)
+    after = await _held_keys(session, job_ids)
+    floors = [
+        {"job_id": job_id, "key": key}
+        for job_id, held in before.items()
+        if job_id in narrowed or held - after.get(job_id, set())
+        for key in held
+    ]
+    if floors:
+        statement = insert(RunListFloor)
+        await session.execute(
+            statement.on_conflict_do_update(
+                index_elements=[RunListFloor.job_id, RunListFloor.key],
+                set_={"floor_at": sa.func.now()},
+            ),
+            floors,
+        )
+
+
 async def _answer(
     factory: async_sessionmaker[AsyncSession], asked: Sequence[tuple[int, UUID]]
 ) -> None:
@@ -857,7 +907,7 @@ async def _answer(
     commits during the pass stays for the next one."""
     async with factory() as session, session.begin():
         await session.execute(sa.select(sa.func.pg_advisory_xact_lock(_LOCK_CLASS, 0)))
-        await store_runs(session, {job_id for _ask, job_id in asked})
+        await _store_with_floors(session, {job_id for _ask, job_id in asked})
         await session.execute(
             sa.delete(RunListAsk).where(
                 RunListAsk.ask_id

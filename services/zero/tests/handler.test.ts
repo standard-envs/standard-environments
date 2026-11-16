@@ -456,14 +456,14 @@ type RunAST = QueryAST & {orderBy?: [string, string][]; limit?: number; start?: 
 
 /** Transform runs queries as Zero posts them, the endpoint answering as given, and keep what it was asked. */
 async function runsAsts(asked: {name: string; args: unknown}[],
-  answer: {allowed?: {kind: string; id: string}[]; run_keys?: string[]; omitKeys?: boolean} = {}) {
+  answer: {allowed?: {kind: string; id: string}[]; run_keys?: string[]; omitKeys?: boolean; run_floors?: {id: string; at: number}[]} = {}) {
   const calls: unknown[] = [];
   const response = await handleRequest(new Request('http://localhost/query', {method: 'POST', headers: {Authorization: 'Bearer scoped-token'},
     body: JSON.stringify(['transform', asked.map(({name, args}, i) => ({id: `q${i}`, name, args: [args]}))])}), 'https://api.example.test',
   async (_input, init) => {
     calls.push(JSON.parse(String(init?.body)));
     return Response.json({user_id: 'verified-account', allowed: answer.allowed ?? [], pages: [],
-      ...(answer.omitKeys ? {} : {run_keys: answer.run_keys ?? []})});
+      ...(answer.omitKeys ? {} : {run_keys: answer.run_keys ?? []}), ...(answer.run_floors ? {run_floors: answer.run_floors} : {})});
   });
   assert.equal(response.status, 200);
   return {calls, asts: (await response.json()).queries.map((query: {ast: RunAST}) => query.ast) as RunAST[]};
@@ -507,6 +507,16 @@ test('an endpoint answer with no run keys opens no run, so a missing field canno
   const {asts} = await runsAsts([{name: 'runs.list', args: {}}, {name: 'runs.active', args: {}}, {name: 'runs.byIds', args: {jobIds: [taskId]}}],
     {omitKeys: true});
   for (const ast of asts) requireOpenTo(ast, [], []);
+});
+
+/** The endpoint's floors reach every runs query as a bound on the row's `computedAt`; with none the query holds no such bound. */
+test('each run floor the endpoint answers bounds its run by computedAt in every runs query', async () => {
+  const asked = [{name: 'runs.list', args: {}}, {name: 'runs.active', args: {}}, {name: 'runs.byIds', args: {jobIds: [taskId]}}];
+  const {asts} = await runsAsts(asked, {run_keys: ['audience:public'], run_floors: [{id: taskId, at: 1700000000000}]});
+  const bound = JSON.stringify({type: 'simple', op: '>=', left: {type: 'column', name: 'computed_at'}, right: {type: 'literal', value: 1700000000000}});
+  for (const ast of asts) assert.ok(JSON.stringify(ast.where).includes(bound), `${ast.table} must bound computed_at by the floor`);
+  const {asts: none} = await runsAsts(asked, {run_keys: ['audience:public']});
+  for (const ast of none) assert.ok(!JSON.stringify(ast.where).includes('computed_at'), `${ast.table} holds no floor`);
 });
 
 /** A benchmark scope narrows only by a grant the endpoint gave, never by the caller's say-so. */

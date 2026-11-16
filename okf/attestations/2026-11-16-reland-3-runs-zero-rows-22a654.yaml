@@ -19,3 +19,53 @@
   status: unknown
   method: "Dependency-only: Named by the impact check only because zero-display-sync.md changed. Searched both for run_list, runs.list, withheld, run-list and search_text: no match in either. Neither note was read through."
   details: "No change; this PR touched only the run-list part of zero-display-sync.md."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T01:50:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Release floors (2026-11-16): named only as dependencies of run-submission.md and zero-display-sync.md; searched each body for run_list, withheld, run_floors, computedAt, runs.list, sync/authorize and floor and found none outside earlier stamps; not re-read in full."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T01:50:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Release floors (2026-11-16): named only as dependencies of run-submission.md and zero-display-sync.md; searched each body for run_list, withheld, run_floors, computedAt, runs.list, sync/authorize and floor and found none outside earlier stamps; not re-read in full."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T01:50:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Release floors (2026-11-16): named only as dependencies of run-submission.md and zero-display-sync.md; searched each body for run_list, withheld, run_floors, computedAt, runs.list, sync/authorize and floor and found none outside earlier stamps; not re-read in full."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T01:50:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Release floors (2026-11-16): named only as dependencies of run-submission.md and zero-display-sync.md; searched each body for run_list, withheld, run_floors, computedAt, runs.list, sync/authorize and floor and found none outside earlier stamps; not re-read in full."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T01:50:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Release floors (2026-11-16): named only as dependencies of run-submission.md and zero-display-sync.md; searched each body for run_list, withheld, run_floors, computedAt, runs.list, sync/authorize and floor and found none outside earlier stamps; not re-read in full."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T01:50:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Release floors (2026-11-16): read the stored run row consumer paragraph (serve_asks loop, record_built_shape); the floors are written inside the pass it describes, so the loop text stands; the rest of the runbook was searched for run_list and floor, not re-read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T01:50:07Z"
+  kind: reread
+  status: pass
+  method: "Read the release-floor paragraphs against run_list_rows._store_with_floors, run_visibility.narrowed_row and run_floors, sync_reads.authorize, queries.ts visibleRuns and handler.ts; held by the three floor tests in test_run_withheld.py and the floor tests in run-paging.test.ts and handler.test.ts."
+  details: "Replaced the Known limit paragraph with the release-floor rule; added the floor paragraph to the withheld-runs section."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T01:50:07Z"
+  kind: reread
+  status: pass
+  method: "Read the release-floor paragraphs against run_list_rows._store_with_floors, run_visibility.narrowed_row and run_floors, sync_reads.authorize, queries.ts visibleRuns and handler.ts; held by the three floor tests in test_run_withheld.py and the floor tests in run-paging.test.ts and handler.test.ts."
+  details: "Replaced the Known limit paragraph with the release-floor rule; added the floor paragraph to the withheld-runs section."
