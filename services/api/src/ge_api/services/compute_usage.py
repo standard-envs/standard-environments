@@ -552,9 +552,11 @@ def _part_of(sku: str) -> str:
     return part_of(sku)
 
 
-def _allocation_shares(month: Any = None) -> list[sa.ColumnElement[bool]]:
-    """The allocated amounts a month's lines rank: those booked into *month*, or every
-    one when it is not named."""
+def _allocation_filters(
+    month: str | sa.ColumnElement[str] | None = None,
+) -> list[sa.ColumnElement[bool]]:
+    """The conditions picking the allocated amounts a month's lines rank: those booked
+    into *month*, or every one when it is not named."""
     where = [ComputeUsageAmount.kind == AmountKind.ALLOCATED]
     if month is not None:
         where.append(ComputeUsageAmount.booked_month == month)
@@ -566,7 +568,7 @@ def _latest_runs(
 ) -> sa.Subquery:
     """Allocation runs ranked newest first per (service, day), within *month* or the
     pairs *days* selects when named, in the worker's `_latest_split` order."""
-    where = _allocation_shares(month)
+    where = _allocation_filters(month)
     if days is not None:
         where.append(
             sa.tuple_(
@@ -739,9 +741,11 @@ class CloudRunDay:
     estimate_cents: int = 0
 
 
-def _pool_lines(start: Any, end: Any) -> list[sa.ColumnElement[bool]]:
-    """The bill lines a Cloud Run jobs pool sums: run compute used from *start* up to
-    *end*, whatever month each is booked into."""
+def _pool_filters(
+    start: date | sa.ColumnElement[date], end: date | sa.ColumnElement[date]
+) -> list[sa.ColumnElement[bool]]:
+    """The conditions picking the bill lines a Cloud Run jobs pool sums: run compute
+    used from *start* up to *end*, whatever month each is booked into."""
     return [
         ComputeBillLine.service == LANE_SERVICE[CLOUD_RUN_LANE],
         ComputeBillLine.cost_class == CostClass.RUN_COMPUTE,
@@ -755,7 +759,7 @@ async def cloud_run_pools(session: AsyncSession, month: str) -> dict[date, int]:
     start, end = _month_bounds(month)
     pools = await session.execute(
         sa.select(ComputeBillLine.usage_date, sa.func.sum(ComputeBillLine.cost_micros))
-        .where(*_pool_lines(start.date(), end.date()))
+        .where(*_pool_filters(start.date(), end.date()))
         .group_by(ComputeBillLine.usage_date)
     )
     return {day: int(micros or 0) for day, micros in pools.tuples()}
@@ -866,11 +870,13 @@ async def months(session: AsyncSession) -> list[tuple[str, bool, date | None]]:
     undated = sa.select(stored.month).where(current, stored.latest_usage_date.is_(None))
     unread = sa.union(sa.select(live.c.month), undated).subquery()
     first = sa.func.to_date(unread.c.month, "YYYY-MM")
+    # Review finding shown invalid: a live month is probed only while its ask waits; the
+    # pass then stores it and it leaves `live`, so the steady cost is the undated rows'.
     filled = sa.or_(
         sa.exists().where(
-            *_pool_lines(first, first + sa.literal_column("interval '1 month'"))
+            *_pool_filters(first, first + sa.literal_column("interval '1 month'"))
         ),
-        sa.exists().where(*_allocation_shares(unread.c.month)),
+        sa.exists().where(*_allocation_filters(unread.c.month)),
     )
     listed = sa.union_all(
         sa.select(stored.month, stored.latest_usage_date).where(dated),

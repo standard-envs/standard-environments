@@ -717,6 +717,22 @@ async def test_the_worker_asks_again_for_a_month_row_of_an_older_version(
     assert row is not None and row.version == LINES_VERSION
 
 
+async def test_the_worker_asks_for_a_month_only_allocations_are_booked_into(
+    session,
+) -> None:
+    """Worker start asks for a month holding only allocated amounts when no ask or row
+    names it, as for a month of lines or attempts, and the list then shows it."""
+    month = await _allocation_booked_into_december(session)
+    await session.execute(sa.delete(ComputeUsageMonthAsk))
+    await session.flush()
+
+    await stored.ask_for_stale_rows(worker_sessions(session))
+
+    assert month in set(await session.scalars(sa.select(ComputeUsageMonthAsk.month)))
+    await drain_usage_asks(session)
+    assert (month, False, None) in await months(session)
+
+
 async def test_months_lists_a_stale_month_from_the_books(session) -> None:
     """A month row of an older calculation is read like a missing one: the list shows
     the books' newest usage day, not the stale row's."""
