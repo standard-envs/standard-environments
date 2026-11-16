@@ -23,16 +23,21 @@ class CloudRunIdentityTokenProvider:
         self._credentials_file = credentials_file
         self._token: str | None = None
         self._expires_at = 0.0
-        self._lock = asyncio.Lock()
+        self._fetching: asyncio.Task[str] | None = None
 
     async def __call__(self) -> str:
+        """The cached token, else that of the one fetch in flight, which outlives any
+        cancelled caller, so later callers wait on it instead of starting another."""
         if self._fresh():
             assert self._token is not None
             return self._token
-        async with self._lock:
-            if self._fresh():
-                assert self._token is not None
-                return self._token
+        if self._fetching is None:
+            self._fetching = asyncio.create_task(self._refresh())
+        return await asyncio.shield(self._fetching)
+
+    async def _refresh(self) -> str:
+        """Fetch and cache a token off the event loop, then clear `_fetching`."""
+        try:
             token = await asyncio.to_thread(self._fetch)
             claims = google.auth.jwt.decode(token, verify=False)
             expires_at = claims.get("exp")
@@ -41,6 +46,8 @@ class CloudRunIdentityTokenProvider:
             self._token = token
             self._expires_at = float(expires_at)
             return token
+        finally:
+            self._fetching = None
 
     def _fetch(self) -> str:
         if self._credentials_file is None:

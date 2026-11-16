@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import threading
 import time
 
 import pytest
@@ -27,6 +29,24 @@ async def test_identity_token_is_cached_until_refresh_window(monkeypatch) -> Non
     assert await provider() == "secret-id-token"
     assert await provider() == "secret-id-token"
     assert calls == 1
+
+
+@pytest.mark.asyncio
+async def test_a_token_inside_its_refresh_window_is_fetched_again(monkeypatch) -> None:
+    """A token within 60 s of its expiry is not served; each call fetches a new one."""
+    tokens = iter(["first-id-token", "second-id-token"])
+    monkeypatch.setattr(
+        "ge_cloud_run_identity.id_token.fetch_id_token",
+        lambda _request, _audience: next(tokens),
+    )
+    monkeypatch.setattr(
+        "ge_cloud_run_identity.google.auth.jwt.decode",
+        lambda _token, verify: {"exp": time.time() + 30},
+    )
+    provider = CloudRunIdentityTokenProvider("https://management.example")
+
+    assert await provider() == "first-id-token"
+    assert await provider() == "second-id-token"
 
 
 @pytest.mark.asyncio
@@ -89,3 +109,70 @@ async def test_a_credentials_file_mints_the_token_without_ambient_adc(
     )
 
     assert await provider() == "file-id-token"
+
+
+@pytest.mark.asyncio
+async def test_callers_after_a_timed_out_wait_share_the_fetch_still_running(
+    monkeypatch,
+) -> None:
+    """A cancelled wait leaves its fetch thread running, so later callers wait on that
+    fetch instead of starting a second one beside it."""
+    started = threading.Event()
+    release = threading.Event()
+    calls = 0
+
+    def fetch(_request, _audience: str) -> str:
+        """Count the fetch, then stall until the test releases it."""
+        nonlocal calls
+        calls += 1
+        started.set()
+        release.wait()
+        return "secret-id-token"
+
+    monkeypatch.setattr("ge_cloud_run_identity.id_token.fetch_id_token", fetch)
+    monkeypatch.setattr(
+        "ge_cloud_run_identity.google.auth.jwt.decode",
+        lambda _token, verify: {"exp": time.time() + 600},
+    )
+    provider = CloudRunIdentityTokenProvider("https://management.example")
+    try:
+        timed_out = asyncio.create_task(provider())
+        assert await asyncio.to_thread(started.wait, 5)
+        timed_out.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await timed_out
+        later = [asyncio.create_task(provider()) for _ in range(2)]
+        # One yield lets both callers reach their wait while the fetch still stalls.
+        await asyncio.sleep(0)
+    finally:
+        release.set()
+
+    assert await asyncio.gather(*later) == ["secret-id-token"] * 2
+    assert calls == 1
+
+
+@pytest.mark.asyncio
+async def test_a_failed_fetch_is_not_shared_with_the_next_caller(monkeypatch) -> None:
+    """A failed fetch raises to its waiters, and the next caller starts a new fetch."""
+    outcomes: list[str | Exception] = [
+        RuntimeError("metadata server unavailable"),
+        "secret-id-token",
+    ]
+
+    def fetch(_request, _audience: str) -> str:
+        """Fail once, then return the token."""
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr("ge_cloud_run_identity.id_token.fetch_id_token", fetch)
+    monkeypatch.setattr(
+        "ge_cloud_run_identity.google.auth.jwt.decode",
+        lambda _token, verify: {"exp": time.time() + 600},
+    )
+    provider = CloudRunIdentityTokenProvider("https://management.example")
+
+    with pytest.raises(RuntimeError, match="metadata server unavailable"):
+        await provider()
+    assert await provider() == "secret-id-token"
