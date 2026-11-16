@@ -28,9 +28,9 @@ holds when the run is over.
   pushed no branch uses `main` as it was when the run started, and a written case uses the
   commit of the case it is built on.
 - `alert.email` is a template, the nearest recorded mail of that sender, and not the alert's
-  own mail. The generator writes the case's fields into it, so the mail and the world's
-  alert agree. A `gcp` mail takes `ref` (its incident link) and `policy` (its subject), and
-  `logger` when the case names one; a policy that is not per logger has none. An `aikido`
+  own mail. The world serves it as recorded, so the generator refuses a case whose mail does
+  not already carry the case's fields, as intake reads them. A `gcp` mail takes `ref` (its
+  incident link) and `policy` (its subject), and `logger` when the case names one; a policy that is not per logger has none. An `aikido`
   mail takes `ref` (its issue link) and `package`.
 
 - `generator/world/` holds the fakes, one module per contract, each built from its contract and
@@ -143,9 +143,9 @@ holds when the run is over.
   `0600`) and, last, the authority's public certificate alone on `/var/world-trust`, so
   that file existing means the world is ready. It waits for SIGTERM and stops. `state` is the
   collect hook's command: it asks that loopback listener, which writes `state.json`, and it
-  exits non-zero when nothing answers. `tests/test_eval_world_sidecar.py` copies only that
-  layout, runs the entrypoint as its own process, and reads a token from the sign-in fake and a
-  secret from Secret Manager under their real names, trusting only the published authority.
+  exits non-zero when nothing answers. `tests/test_eval_world_sidecar.py` lays that layout
+  with the generator's `world_layout`, runs the entrypoint as its own process, and reads a
+  token from the sign-in fake and a secret from Secret Manager under their real names, trusting only the published authority.
   OSV and the npm registry have no fake: a trial reaches them for real for now.
 
 - `generator/replay/` holds the trial's two drivers, which `main` runs around the agent with
@@ -228,17 +228,68 @@ holds when the run is over.
   drive the real fakes through a good run and bad ones, over the world `tests/at_verifier.py` builds.
 
 The layout follows `packages/plugins/benchmark-builder/evals/`: cases under `generator/`, the
-verifier under `generator/rubric/`, and later a `generate.py` that writes one Harbor task per
+verifier under `generator/rubric/`, and `generator/generate.py`, which writes one Harbor task per
 case into `tasks/`.
 
-Not here yet, in the order they are built: the other fakes, the checks of the `no_change` and
-`needs_you` ends, and the generator and `se.toml` that let the app import the eval and refine
-the plugin's skill against it. Until the generator exists only the tests and the verifier's
-`expected()` read a case; the generator is to write that as each task's `tests/expected.json`,
-and the drivers' settings file as `Replay.write` writes it.
-Three things the generator must refuse to write a task without: a mail carrying the case's own
-fields for its sender; for `gate = "fails"`, the `failing_test` planted in one commit the
-generator adds on top of the case's commit, failing, and selected by the gate for the fix's
-diff (the case's `commit` stays the real one it was taken from, and the repository the world
-serves is that commit plus the planted one); for `fired_again`, a later alert of the same
-policy in the world's alert list.
+## The generator
+
+`uv run python packages/plugins/alert-triage/evals/generator/generate.py [--case <slug>]
+[--source <repository>] [--out <dir>]` writes `tasks/<slug>/` for each case `bundle.toml`'s
+`tasks` names; a case joins that list when one harness can finish it, and only `dependency-bump`
+is there. It checks every case before it writes anything, stages each task beside its folder and
+swaps it in, so a refusal leaves the folder as it was. A refusal prints `generate: <reason>` and
+exits 1 with no traceback. It refuses:
+
+- a case missing any file `world.inputs` lists for it;
+- a mail that does not carry the case's own fields for its sender, read as intake reads it
+  (`senders.check`, `alert_ref` and `issue_of` on the plugin's Gmail client's parse): it must
+  pass DMARC from the case's source, its link must give the case's `ref`, an `aikido` mail's
+  text must name the `package`, and a `gcp` mail's subject must give the `policy` and its text
+  the `logger` when the case names one;
+- `gate = "fails"`, by name: the commit that plants the `failing_test` on top of the case's
+  commit, failing and selected by the gate for the fix's diff, is not built yet;
+- `fired_again`, by name: the later alert of the same policy in the world's alert list is not
+  built yet;
+- with `--source`, a repository `shallow_copy` cannot fetch the case's commit from.
+
+A task is `task.toml`, `environment/`, and one step, `triage`, under `steps/triage/`.
+`environment/` outside `environment/world/` is `main`'s build context and holds nothing of the
+case: `Dockerfile`, `docker-compose.yaml`, `start.sh`, `settings.json` (what `Replay.write`
+writes) and `replay/`, byte copies of the three drivers and nothing else of the plugin. `main` is
+production's plugin-run image (`bundle.toml`'s `plugin_run` pin) with the plugin it was built
+with, at `/app/packages/plugins/alert-triage`, plus the drivers in that folder's
+`evals/generator/replay/`. So the trusted steps a trial runs (`ingest`, `before`, `after`) are
+the pin's, and evaluating a change to them means moving the pin to an image built from it; the
+agent's graph does not come from `main`. `main` also has a user `triage` (uid 1000, home
+`/home/triage`), the settings at `/opt/replay/settings.json` (root, `0600`) and the CA
+variables pointing at the system bundle and the world's authority. Its
+entrypoint, `start.sh`, runs as root before any agent exists: it trusts the world's authority,
+runs `opening.py` with `GOOGLE_APPLICATION_CREDENTIALS` on that one command line, gives triage
+its HOME, touches `/run/opened` (the task's health check) and execs the command. A failed driver
+ends the container. Nothing in the image or the compose file names the job's key, so the agent's
+processes inherit no pointer to it, and the key's folder is `0700` root.
+`environment/world/` is the sidecar's build context, laid by `world_layout` at `/opt/world`: the
+world folder and the files `inputs` lists, at their repo paths, the Python pin with `git` and
+the world's packages at `uv.lock`'s versions, and a `COPY` of `case-commit.git` by name, so a
+build without the copy fails naming it. Compose starts `main` once the sidecar is healthy,
+mounts both volumes (tmpfs, so no run sees another's) read-only in `main`, and gives the sidecar
+one network alias per host its fakes answer for (`world.hosts`, read from their classes).
+The step's verifier runs apart and offline. Two collect hooks feed it: `closing.py` on `main` as
+root, with the key on its command line, then `sidecar.py state` on the sidecar.
+`steps/triage/instruction.md` is the plugin's own event instruction for the run's analysis id,
+with the skill under LangGraph's project folder; `tests/` holds `finish.py`, `expected.json` from
+its `expected()`, a Dockerfile on the Python pin and `test.sh`, which grades
+`--artifacts /var/world`. `solution/solve.sh` exits 1: the oracle is the next leg.
+`tests/test_eval_generate.py` holds a fresh generation to the committed task file for file,
+`main`'s file set and driver bytes, the settings, the aliases against a built world's hosts, the
+`--source` copy's head and each refusal.
+
+Open: the task runs on the public network until a dry trial shows how an allowlist meets the
+sidecar's aliases; OSV and the npm registry are reached for real; the images' sizes, the task's
+cpus, memory and storage, and the two health checks' waits (2 s, 60 tries each) are not
+measured; the oracle is a stub; and the case's commit is
+copied in only by a local `--source` run (`.gitignore` keeps it out of git), so no hosted run
+builds the sidecar yet. `/var/world` as the artifacts' path inside a step's separate verifier is
+the benchmark-builder task's and is not yet seen in a trial. A failed closing hook does not stop
+grading: Harbor logs a warning and the verifier grades a state `after` never touched. Not here
+yet: the other fakes, the checks of the `no_change` and `needs_you` ends, and `se.toml`.

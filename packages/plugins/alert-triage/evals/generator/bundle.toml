@@ -1,4 +1,45 @@
 # The alert-triage evals: one scenario per folder under cases/, each to become one Harbor task.
-# No generator reads this yet; `tests/test_eval_world.py` holds each case to its keys.
+# generate.py writes the cases `tasks` names; `tests/test_eval_world.py` holds each case to its keys.
 version = "0.1.0"
 dataset = "alert-triage"
+schema_version = "1.4"
+canary = "1484b241-3b69-437c-870b-b684e3d46336"
+# The cases generate.py writes: a case joins when one harness can finish it.
+tasks = ["dependency-bump"]
+
+[images]
+# The other evals' Python pin, for the sidecar and the verifier.
+python = "python:3.13-slim@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c"
+# Production's plugin-run image, which `main` is built from.
+plugin_run = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/plugin-run:sha-b7a4c2f4eebc0691de05ce70e6d9b024152c3e84@sha256:88ec0836ab7de82ff4060f85961ac7b2e032caff883f8e0fef67b5ece59cd50b"
+# Where that image keeps the app, and so each plugin (WORKDIR in images/control-plane/Dockerfile).
+app = "/app"
+# What the builds fetch: git from Debian for the sidecar, its packages from PyPI.
+build_hosts = ["deb.debian.org", "pypi.org", "files.pythonhosted.org"]
+
+# The sidecar's own packages, the third-party imports of world/; uv.lock gives each its version.
+[world]
+packages = ["cryptography", "pyjwt"]
+
+[agent]
+user = "triage"
+home = "/home/triage"
+uid = 1000
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+# As both precedent tasks (benchmark-builder's change-of-mind, code-review's ge-d02) set it.
+build_timeout_sec = 1200
+
+# The drivers' settings in `main`, and the folders outside every HOME they use.
+[replay]
+settings = "/opt/replay/settings.json"
+root = "/var/replay"
+start = "/opt/replay/start.sh"
+# Written by start.sh once the opening driver has returned and HOME is the agent's.
+opened = "/run/opened"
+
+# The interval and retries the benchmark-builder sidecar waits with.
+[healthcheck]
+interval_sec = 2
+retries = 60

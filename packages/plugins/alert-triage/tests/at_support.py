@@ -28,6 +28,16 @@ def world_module(name: str) -> ModuleType:
     return module
 
 
+def generator() -> ModuleType:
+    """The eval's generator, imported from its own folder as `python generate.py` runs it."""
+    folder = WORLD.parent
+    if str(folder) not in sys.path:
+        sys.path.append(str(folder))  # last, so its `world/` and `replay/` folders never hide the modules inside them
+    module = importlib.import_module("generate")
+    assert Path(module.__file__ or "").parent == folder, f"generate came from {module.__file__}"
+    return module
+
+
 def plugin_root() -> Path:
     """The folder of plugins the repo ships."""
     return PLUGIN.parent
