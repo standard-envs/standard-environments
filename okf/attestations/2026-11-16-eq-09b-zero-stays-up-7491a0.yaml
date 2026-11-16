@@ -51,3 +51,10 @@
   status: pass
   method: "Read the Zero paragraph's hash sentence and the Deploy row's tag-hold sentence against scripts/build_hosted_image.py content_version (inputs by ls-tree at HEAD, Dockerfile and ignore file by git hash-object from the checkout) and scripts/prune_hosted_images.py list_versions (images list for versions and createTime, gcloud artifacts docker tags list for every tag, mapped by version basename). The 100-tag limit is from gcloud 590.0.1's own help for images list --include-tags; 154 is the longest run of first-parent main merges from 2026-10-17 to 2026-11-16 that left Zero's inputs alone. The rest of the runbook was not re-read."
   details: "PR 2081 review round 1: the prune reads the paged tags list and the tag hashes the checked-out Dockerfile and ignore file."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/eq-09b-zero-stays-up"
+  at: "2026-11-16T22:02:22Z"
+  kind: reread
+  status: pass
+  method: "Read the new trust paragraph and its four commands against deployer.tf:61-73 (the release bucket's Terraform writers), infra/zero/ge-zero-release.sh:43 (the Zero VM reads zero.json) and build-images.yml (no auth step, so it runs as beast's own login). The IAM facts are the orchestrator's read-only reads of 2026-11-16, not repeated from this lane. The rest of the runbook was not re-read."
+  details: "PR 2081 review round 3: Zero's content tag is trusted because only project owners and editors can write the ge registry, and each can already write zero.json; lists the commands that showed it on 2026-11-16."

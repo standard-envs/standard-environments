@@ -105,6 +105,20 @@ as it does a commit-named image, reading no Alpine index. On 2026-11-15 all 46 r
 each about 30 seconds from `Recreate` to `Healthy` (`journalctl -t ge-zero-release` on the VM).
 A new Alpine bundle changes the hash, so the next release builds and swaps Zero even when no Zero file changed.
 
+The tag is trusted because only the project's owners and editors can write the `ge` registry, and each
+of them can already write `zero.json`, which picks Zero's image. A record of built digests in the
+release bucket would have those same writers, so none is kept. Checked on 2026-11-16 with read-only
+commands:
+
+- The repository's own bindings grant only `artifactregistry.reader`:
+  `gcloud artifacts repositories get-iam-policy ge --location us-east1 --project general-envs-poc-20260824`.
+- Registry write comes only through the project's `roles/owner` (the project owner's user account)
+  and `roles/editor` (the Compute Engine default service account):
+  `gcloud projects get-iam-policy general-envs-poc-20260824`.
+- Owners and editors write the release bucket through its legacy bindings:
+  `gcloud storage buckets get-iam-policy gs://general-envs-poc-20260824-main-vm-release`.
+- Build images runs on `beast` as the project owner's user account: `gcloud auth list` there.
+
 ## Developer access
 
 The control-plane and Beast templates require the exact client-specific WorkOS
