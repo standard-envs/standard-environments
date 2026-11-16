@@ -148,6 +148,28 @@ holds when the run is over.
   secret from Secret Manager under their real names, trusting only the published authority.
   OSV and the npm registry have no fake: a trial reaches them for real for now.
 
+- `generator/replay/` holds the trial's two drivers, which `main` runs around the agent with
+  the job's key and the world's authority, so the plugin's own code does what the worker and the
+  runner do in production. Both read one settings file (`replay.py`, `Replay`): the case's
+  slug, the project the world serves, the run's id (fixed by the slug) and four paths (the
+  staged inputs and the step's shared folder, both outside every HOME, triage's HOME, and the
+  done marker). The plugin is found through its manifest and ge-core's loader, and the step's
+  context is built as `run_plugin` builds it.
+  `opening.py` runs before any agent exists. It reads the case's mail through the plugin's
+  Gmail client for the history record it was added at, and seeds the intake's state with the
+  cursor one record before it and the stored senders (the rows `senders.toml` seeds). It hands
+  `ingest` one Gmail push notice as the worker does, and exits 1 naming the count unless the
+  batch holds exactly one event. It writes that event's verdict as `event.json` with sorted
+  keys, the bytes the API stages, then calls `before`. Triage's HOME gets a copy of the inputs,
+  an empty report folder and `before`'s files for triage, as `_run_role` lays them, and the done
+  marker is written last.
+  `closing.py` runs after the agent exits. It builds triage's outcome as the runner does for a
+  first role that exited 0: its report folder and the recorded files in it, or "the role wrote
+  no report" when there are none. The executor and the reviewer are reported as not run. It
+  calls `after`, prints the return as JSON, and exits non-zero only when `after` raises.
+  `tests/test_eval_replay.py` runs both against the dependency-bump sidecar as its own process,
+  with `git` sent to it through a CONNECT proxy.
+
 - `generator/rubric/finish.py` is the verifier, for the `ready` end so far
   (`error-line-right-fix`). It reads the world's `calls.jsonl` and `state.json` (each fake's
   `state()` under the name its log lines carry) and `expected.json`, which its `expected()`
@@ -200,8 +222,9 @@ case into `tasks/`.
 
 Not here yet, in the order they are built: the other fakes, the checks of the `no_change` and
 `needs_you` ends, and the generator and `se.toml` that let the app import the eval and refine
-the plugin's skill against it. Until the generator exists only the test and the verifier's
-`expected()` read a case; the generator is to write that as each task's `tests/expected.json`.
+the plugin's skill against it. Until the generator exists only the tests and the verifier's
+`expected()` read a case; the generator is to write that as each task's `tests/expected.json`,
+and the drivers' settings file as `Replay.write` writes it.
 Three things the generator must refuse to write a task without: a mail carrying the case's own
 fields for its sender; for `gate = "fails"`, the `failing_test` planted in one commit the
 generator adds on top of the case's commit, failing, and selected by the gate for the fix's
