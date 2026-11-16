@@ -5,7 +5,7 @@ import type { Zero } from "@rocicorp/zero";
 
 import { schema, type Schema } from "../../../services/zero/src/schema";
 import type { ZeroRunActiveArgs, ZeroRunListArgs, ZeroRunRow } from "./zero-run-types";
-import { ZERO_PENDING, ZeroReadStartingContext, useZeroConnection, useZeroReadStarting, useZeroConnectionWait, useZeroWait } from "./zero-connection";
+import { ZERO_PENDING, ZeroReadStartingContext, useZeroConnection, useZeroConnectionWait, useZeroWait } from "./zero-connection";
 import { ANALYSIS_FILE_PAGE, queries } from "../../../services/zero/src/queries";
 import type { BoardPart } from "@/data/analyze-board";
 import type { CampaignTask } from "@/data/campaigns-client";
@@ -242,22 +242,20 @@ export function useZeroConnected(): boolean {
   return useZeroConnection(useContext(ZeroReadContext)).connected;
 }
 
-/** Whether a replica is mounted or on its way, so REST is not the only reader; false with no sync URL, a failed start or a revoked client. */
+/** Whether a replica will answer, so REST is not the only reader; false with no sync URL, a failed start, a revoked client or one offline or unable to connect. */
 export function useZeroReplica(): boolean {
-  const zero = useContext(ZeroReadContext);
-  const starting = useZeroReadStarting();
-  return !!zero || starting;
+  return useZeroWait(useContext(ZeroReadContext));
 }
 
 /** How a list read takes an empty or changing answer; each is off unless a list names it, and an empty answer is pending or an answer, never both. */
-type ZeroRowsOptions = { readonly keepWhilePending?: boolean; readonly waitOffline?: boolean } & (
+type ZeroRowsOptions = { readonly keepWhilePending?: boolean } & (
   | { readonly emptyIsPending?: boolean; readonly emptyIsAnswer?: false }
   | { readonly emptyIsPending?: false; readonly emptyIsAnswer: true }
 );
 
 /** The replica's rows once complete, kept through a reconnect. Pending while a replica will answer (the id before's rows with `keepWhilePending`); undefined, so REST answers,
- *  when none will (with `waitOffline` only when no client is mounted) or it answers none (pending with `emptyIsPending`). With `emptyIsAnswer` an empty answer is `[]`; otherwise it is a revocation once shown rows go. */
-export function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, { emptyIsPending = false, keepWhilePending = false, emptyIsAnswer = false, waitOffline = false }: ZeroRowsOptions = {}): Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+ *  when none will or it answers none (pending with `emptyIsPending`). With `emptyIsAnswer` an empty answer is `[]`; otherwise it is a revocation once shown rows go. */
+export function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, { emptyIsPending = false, keepWhilePending = false, emptyIsAnswer = false }: ZeroRowsOptions = {}): Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
   const { wait, connected, epoch } = useZeroConnectionWait(zero);
@@ -291,7 +289,7 @@ export function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schem
   // Rows shown stay through a disconnect and the reconnect's re-sync, until a complete answer replaces them.
   if (mine && read.rows) return read.rows;
   const kept = keepWhilePending && read?.zero === zero ? (read.id === id ? read.held : read.rows ?? read.held) : undefined;
-  if (!connected) return wait || waitOffline ? kept ?? ZERO_PENDING : undefined;
+  if (!connected) return wait ? kept ?? ZERO_PENDING : undefined;
   if (!mine || read.epoch !== epoch || !read.complete) return kept ?? ZERO_PENDING;
   if (read.revokedAt !== undefined) return { zeroReadRevokedAt: read.revokedAt };
   // A read that always has rows once replicated takes an empty first answer as the grant still on its way.
@@ -401,12 +399,12 @@ const pickRunRow = ({ jobId, row, submittedAt, statusRank, hasReward, bestReward
 
 /** One window of the runs list in REST's order, the last window held until the next answers; undefined (REST answers) when given no args. */
 export function useZeroRunList(args: ZeroRunListArgs | undefined, enabled: boolean): ZeroRunRow[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  return useZeroRows(args && JSON.stringify(args), openRunList, pickRunRow, enabled, { emptyIsAnswer: true, keepWhilePending: true, waitOffline: true });
+  return useZeroRows(args && JSON.stringify(args), openRunList, pickRunRow, enabled, { emptyIsAnswer: true, keepWhilePending: true });
 }
 
 /** Every run in flight within a scope, newest first, the last answer held while the next is on its way; undefined (REST answers) when given no args. */
 export function useZeroActiveRuns(args: ZeroRunActiveArgs | undefined, enabled: boolean): ZeroRunRow[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  return useZeroRows(args && JSON.stringify(args), openRunActive, pickRunRow, enabled, { emptyIsAnswer: true, keepWhilePending: true, waitOffline: true });
+  return useZeroRows(args && JSON.stringify(args), openRunActive, pickRunRow, enabled, { emptyIsAnswer: true, keepWhilePending: true });
 }
 
 /** The listed runs a search named, so their rows stay live; undefined (REST answers) when it named none. */

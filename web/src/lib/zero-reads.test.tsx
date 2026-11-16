@@ -397,7 +397,7 @@ it("opens the in-flight runs by their args and leaves REST the answer when it is
 });
 
 it.each([["list", (args: object) => useZeroRunList(args, true)], ["in-flight set", (args: object) => useZeroActiveRuns(args, true)]])(
-  "waits on a mounted replica that has not connected, keeping the %s it showed, and reads REST only with none mounted", async (_name, read) => {
+  "reads REST while a mounted replica cannot connect, and keeps the %s it showed through a disconnect", async (_name, read) => {
     vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
     sync.connection = "connecting";
@@ -408,7 +408,7 @@ it.each([["list", (args: object) => useZeroRunList(args, true)], ["in-flight set
     }
     render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
     await waitFor(() => expect(sync.options).toHaveLength(1));
-    expect(screen.getByTestId("runs")).toHaveTextContent("pending");
+    expect(screen.getByTestId("runs")).toHaveTextContent("rest");
     act(() => connectTo("connected"));
     await waitFor(() => expect(sync.listeners).toHaveLength(1));
     act(() => sync.listeners[0]([runRow("a1")], "complete"));
