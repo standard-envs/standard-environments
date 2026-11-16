@@ -275,7 +275,14 @@ status is `failed`) and in `attempt-outcome-backfill`, which reclassifies stored
 A soft refusal is a Claude Code run where the requested model refused and the CLI went on
 with a fallback model (the `model_refusal_fallback` stream event). Since harbor-patches#99
 (pin `efd01db7`) Harbor raises `AgentSafetyRefusalError` for it and records `reward` 0 under
-the requested model. Trials stored before that pin carry no exception and the fallback
+the requested model. Since harbor-patches#100, Harbor's `safety_stop_event` also counts two
+other stops the safety classifier makes, however the CLI exits:
+- `model_refusal_no_fallback`: no model could go on.
+- An `informational` notice saying the model's safeguards stopped a reply: the same model
+  went on with the stop noted.
+
+On 2026-11-16, 6 of the 56 trials with the notice carried one of these two events and no
+fallback event: 4 `model_refusal_no_fallback` and 2 informational stops. Trials stored before that pin carry no exception and the fallback
 model's grade. Ingest also filed most of them under the fallback model. It took
 `resolved_model_name` from the trajectory's `agent.model_name`, which named the fallback
 model, and a model group matches `evaluation_config.model_name`, which ingest derives from
@@ -287,8 +294,8 @@ the fallback model.
 with `--job-id`, `--limit` and `--after`. Its candidates are Claude Code trials
 (`ClaudeCode.name()`) with no recorded `AgentSafetyRefusalError` and no `_ge_refusal_repair`.
 For each candidate it reads the retained `agent/claude-code.txt` through the admin resolver
-(local tree or bucket) and applies Harbor's own `refusal_fallback_event`. The database rows
-hold only the notice, not the event. A stepped trial is not read: its streams sit under each
+(local tree or bucket) and applies Harbor's own `safety_stop_event`. The refusal message it
+records is the one Harbor's `safety_stop_error` builds. The database rows hold only the notice, not the event. A stepped trial is not read: its streams sit under each
 step, and none of the 344 stored stepped Claude Code trials held the notice on 2026-11-16.
 A trial in a run whose public evidence is a projection (`protected_projection`, such as
 `numeric-grading-v1`) is skipped before its tree is opened, as both retained-evidence

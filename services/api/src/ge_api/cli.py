@@ -819,7 +819,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=(
             "Run only the soft-refusal pass: a Claude Code trial whose retained stream "
-            "holds the model_refusal_fallback event scores 0 under its requested model."
+            "holds a safety-stop event scores 0 under its requested model."
         ),
     )
     outcome_backfill.add_argument("--limit", type=int, default=None)

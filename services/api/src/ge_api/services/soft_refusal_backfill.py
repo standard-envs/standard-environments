@@ -1,5 +1,5 @@
-"""Record stored Claude Code soft refusals as Harbor now does (harbor-patches#99): the
-requested model refused, so the trial scores 0 under that model, reason `refusal`."""
+"""Record stored Claude Code safety stops as Harbor does (harbor-patches#99 and #100):
+the requested model refused, so the trial scores 0 under it, reason `refusal`."""
 
 from __future__ import annotations
 
@@ -13,7 +13,11 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from harbor.agents.installed.base import AgentSafetyRefusalError
-from harbor.agents.installed.claude_code import ClaudeCode, refusal_fallback_event
+from harbor.agents.installed.claude_code import (
+    ClaudeCode,
+    safety_stop_error,
+    safety_stop_event,
+)
 from harbor.models.trial.result import ExceptionInfo
 from harbor.trial.verification import ungraded_verdict
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -105,16 +109,12 @@ async def _repair(
     if not timeout_grade_evidence(payload.get("_ge_evidence_authority")):
         raise ValueError("the trial's evidence is not counted, so its 0 would not be")
     finished = payload.get("agent_execution") or {}
+    error = safety_stop_error(event)
     info = ExceptionInfo(
-        exception_type=AgentSafetyRefusalError.__name__,
-        # Harbor's own message for this refusal (`ClaudeCode.run`), scrubbed as ingest
-        # scrubs a failure message. Review (#2083, an unrecorded cap), shown invalid:
-        # the `[:1000]` is Harbor's (claude_code.py:2376 at the pin), kept so the
-        # record matches what Harbor writes for a new run.
-        exception_message=shape_scrub(
-            "The requested model refused the task and Claude Code continued on "
-            f"another model: {json.dumps(event)[:1000]}"
-        ),
+        exception_type=type(error).__name__,
+        # Harbor's own refusal for this stop (`ClaudeCode.run`), scrubbed as ingest
+        # scrubs a failure message.
+        exception_message=shape_scrub(str(error)),
         exception_traceback="",
         # Review (66810c89b, a missing time mis-stamps): no Claude Code trial lacked
         # both finish times on 2026-11-16; one that did fails validation and is named.
@@ -221,7 +221,7 @@ async def backfill_soft_refusals(
     after: UUID | None = None,
     dry_run: bool = False,
 ) -> SoftRefusalBackfillReport:
-    """Repair each stored Claude Code trial whose retained stream holds the fallback
+    """Repair each stored Claude Code trial whose retained stream holds a safety-stop
     event, one commit per trial; a dry run repairs in a savepoint and rolls it back."""
     query = (
         sa.select(Trial.trial_id)
@@ -277,7 +277,7 @@ async def backfill_soft_refusals(
                 logger.warning("soft refusal stream unread for trial %s", trial_id)
                 failed.append(trial_id)
                 continue
-            event = refusal_fallback_event(stream.decode("utf-8", errors="replace"))
+            event = safety_stop_event(stream.decode("utf-8", errors="replace"))
             if event is None:
                 continue
             async with (

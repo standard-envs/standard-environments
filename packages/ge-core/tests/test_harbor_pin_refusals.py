@@ -268,6 +268,22 @@ _FALLBACK_EVENT = {
     "api_refusal_category": "bio",
     "content": "Sonnet 5.5's safeguards flagged this message.",
 }
+# The two other stops harbor-patches#100 records, as trials a6fa87d8 and 0fa109b8 logged
+# them: no model could go on, or the same model went on with the stop noted.
+_NO_FALLBACK_EVENT = {
+    "type": "system",
+    "subtype": "model_refusal_no_fallback",
+    "original_model": "claude-haiku-5-5",
+    "api_refusal_category": "bio",
+}
+_STOPPED_EVENT = {
+    "type": "system",
+    "subtype": "informational",
+    "content": "Fable 5.2's safeguards stopped the response above · continuing once"
+    " with that noted",
+    "level": "notice",
+}
+_SAFETY_STOPS = [_FALLBACK_EVENT, _NO_FALLBACK_EVENT, _STOPPED_EVENT]
 
 
 def _single_step_trial(tmp_path: Path, error: Exception) -> Any:
@@ -314,7 +330,10 @@ def _single_step_trial(tmp_path: Path, error: Exception) -> Any:
     ("raised", "events", "recorded", "reward"),
     [
         ("AgentSafetyRefusalError", [], "AgentSafetyRefusalError", 0),
-        ("AgentTimeoutError", [_FALLBACK_EVENT], "AgentSafetyRefusalError", 0),
+        *(
+            ("AgentTimeoutError", [stop], "AgentSafetyRefusalError", 0)
+            for stop in _SAFETY_STOPS
+        ),
         ("AgentTimeoutError", [{"type": "assistant"}], "AgentTimeoutError", 1),
     ],
 )
@@ -356,16 +375,16 @@ async def test_the_pinned_harbor_scores_a_refusal_0_without_its_verifier(
     assert trial._run_separate_verifier.await_count == (1 if reward else 0)
 
 
-@pytest.mark.parametrize("refused", [True, False])
+@pytest.mark.parametrize("stop", [*_SAFETY_STOPS, None])
 async def test_the_pinned_claude_code_raises_the_refusal_when_its_run_ends_after_one(
-    tmp_path: Path, refused: bool
+    tmp_path: Path, stop: dict[str, Any] | None
 ) -> None:
-    """A Claude Code run that exits 0 after the fallback event raises the refusal the
-    trial scores 0; the same run without the event ends normally."""
+    """A Claude Code run that exits 0 after any safety-stop event raises the refusal the
+    trial scores 0; the same run without one ends normally."""
     from harbor.agents.installed.base import AgentSafetyRefusalError
     from harbor.agents.installed.claude_code import ClaudeCode
 
-    events: list[dict[str, Any]] = [_FALLBACK_EVENT] if refused else []
+    events: list[dict[str, Any]] = [stop] if stop is not None else []
     events.append({"type": "result", "is_error": False, "total_cost_usd": 0.42})
     stream = "".join(json.dumps(event) + "\n" for event in events)
 
@@ -379,8 +398,8 @@ async def test_the_pinned_claude_code_raises_the_refusal_when_its_run_ends_after
     environment.task_env_config.env = {}
     environment.exec.side_effect = run
     ending = (
-        pytest.raises(AgentSafetyRefusalError, match="model_refusal_fallback")
-        if refused
+        pytest.raises(AgentSafetyRefusalError, match=stop["subtype"])
+        if stop is not None
         else contextlib.nullcontext()
     )
 

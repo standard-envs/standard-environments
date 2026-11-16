@@ -763,3 +763,25 @@ and `test_the_pin_runs_setup_clear_of_a_task_preload` in `packages/ge-core/tests
 so a later replay that loses either fails at the pin move. Grok's MCP connection on this task is
 unverified: with an invalid key the run stops at sign-in, so the first run with a real key will
 show it.
+
+
+## 2026-11-16 pin move for every Claude Code safety stop
+
+The pin moved from `efd01db7` to `f2d83ea9`, harbor-patches#100 on top of `patched/v0.25.0`.
+Upstream's base did not move, and `packages/rewardkit` is identical at both commits.
+
+- #100, Claude Code: `safety_stop_event` replaces `refusal_fallback_event`. It also returns two
+  other stream-json events for a reply the safety classifier stopped, whatever the CLI did next:
+  - `model_refusal_no_fallback`: no other model could go on, and the CLI exits 0 on a synthetic
+    reply.
+  - An `informational` notice whose content says the model's safeguards stopped a reply: the same
+    model went on with the stop noted. Any other informational notice is not a stop.
+  `ClaudeCode.run`, `_classify_exec_error`, `refused_in_logs()` and the trajectory's model name
+  all read it, so a trial whose stream holds any of the three events records
+  `AgentSafetyRefusalError` and scores 0. Harbor's message comes from `safety_stop_error`, which
+  names what followed the stop; the fallback message is unchanged. On 2026-11-16, 6 stored trials
+  held one of the two new events and no fallback event.
+- `test_harbor_pin_refusals.py` runs both pin tests over all three events. On `efd01db7` the
+  cases for the two new events fail: a timeout after either one is recorded as
+  `AgentTimeoutError` and graded 1, and a run that exits 0 after either one does not raise. The
+  fallback cases and the controls pass.

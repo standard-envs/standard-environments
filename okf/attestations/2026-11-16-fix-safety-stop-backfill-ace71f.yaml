@@ -1,0 +1,50 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:13:48Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Stored Claude Code soft refusals' section against soft_refusal_backfill.py (safety_stop_event, safety_stop_error) and harbor claude_code.py at f2d83ea9"
+  details: "Names the two stops harbor-patches#100 adds, the 6 stored trials that held them, and Harbor's safety_stop_event and safety_stop_error as what the backfill applies"
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:13:49Z"
+  kind: reread
+  status: pass
+  method: "Read the new pin-move section against harbor claude_code.py at f2d83ea9 and test_harbor_pin_refusals.py, and ran that test file on efd01db7 (the 4 new-event cases failed, the rest passed)"
+  details: "Adds the efd01db7 to f2d83ea9 pin move for harbor-patches#100"
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:13:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for read-a-trial.json, whose one sentence on the safety classifier now names all three stops; searched the note for read-a-trial and refusal wording, did not re-read the note"
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:13:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for uv.lock, whose only change is the harbor and harbor-rewardkit git rev (efd01db7 to f2d83ea9); searched the note for harbor and found no pinned rev, did not re-read it"
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:13:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for uv.lock, whose only change is the harbor and harbor-rewardkit git rev (efd01db7 to f2d83ea9); searched the note for harbor and found no pinned rev, did not re-read it"
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:13:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for uv.lock, whose only change is the harbor and harbor-rewardkit git rev (efd01db7 to f2d83ea9); searched the note for harbor and found no pinned rev, did not re-read it"
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:13:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for uv.lock, whose only change is the harbor and harbor-rewardkit git rev (efd01db7 to f2d83ea9); searched the note for harbor and found no pinned rev, did not re-read it"
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:13:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for uv.lock, whose only change is the harbor and harbor-rewardkit git rev (efd01db7 to f2d83ea9); searched the note for harbor and found no pinned rev, did not re-read it"

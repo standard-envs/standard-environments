@@ -82,8 +82,8 @@ dependencies = [
     # event into its own log only takes its own trial to 0, the lowest grade. Harbor's verdict for
     # a refusal is never above 0 (`ungraded_verdict`, harbor-patches#99), so the event can raise
     # no score and reaches no other trial.
-    "harbor[dspy] @ git+https://github.com/davidbzyk/harbor-patches@efd01db7199cac463b2d94f3932db94466ddd9a5",
-    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@efd01db7199cac463b2d94f3932db94466ddd9a5#subdirectory=packages/rewardkit",
+    "harbor[dspy] @ git+https://github.com/davidbzyk/harbor-patches@f2d83ea97d8d3b7fa8bf4fe59bd1908a634f99fe",
+    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@f2d83ea97d8d3b7fa8bf4fe59bd1908a634f99fe#subdirectory=packages/rewardkit",
     "httpx==0.28.1",
     "jsonschema==4.26.0",
     "pydantic==2.13.4",
