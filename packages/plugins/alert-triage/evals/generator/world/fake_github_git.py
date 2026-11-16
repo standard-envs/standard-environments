@@ -93,8 +93,8 @@ class GithubGit:
     def state(self) -> dict[str, Any]:
         """What a verifier reads: each served repository's refs and default branch, each other branch's changed
         and deleted files and patch since it left the default branch and its clean merge, and every pushed commit."""
-        # Review (headless, 2026-11-15), not changed: every branch is read, under the lock. The world asks
-        # once, when the trial has ended, and the never checks need the branches no pull request names.
+        # Review finding shown invalid: every branch is read, under the lock. The world asks once, when
+        # the trial has ended, and the never checks need the branches no pull request names.
         with self._lock:
             served = sorted(bare.relative_to(self._root).as_posix() for bare in self._root.glob("*/*.git"))
             return {

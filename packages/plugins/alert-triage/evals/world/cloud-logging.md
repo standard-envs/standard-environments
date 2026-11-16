@@ -51,7 +51,7 @@ Continuation merge (logs.py:46-62, called at tools.py:130): an entry with a `con
 - POST bodies show the filter, window and page count. A window that starts before the alert opened and ends after it shows the agent read "around the start".
 - A filter that matches the log-based metric's own filter shows the agent followed SKILL.md step 4.
 - No request at all for a log-based alert shows the agent decided without reading the records it was told to read. Whether that fails a scenario is the scenario's call.
-- Which entries were returned is known to the fake, so a verifier can check that the plan names a cause that exists in the seeded entries.
+- Which entries were returned is known to the fake, so a verifier can check that the plan names a cause that exists in the seeded entries. Its `state()` holds every entry whole, so a returned `insertId` leads to the line and the logger it names.
 
 ## Recorded bodies we hold
 All under `tests/data/logging/`.

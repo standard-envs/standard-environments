@@ -335,7 +335,7 @@ def test_nothing_a_caller_does_changes_what_the_fake_holds(wired):
 
     again = wired.post({"resourceNames": [f"projects/{PROJECT}"]}).body["entries"]
     assert len(again) == len(ENTRIES) and "changed" not in json.dumps(again)
-    assert wired.fake.state() == {"entries": [entry["insertId"] for entry in sorted(ENTRIES, key=_when)]}
+    assert wired.fake.state() == {"entries": sorted(ENTRIES, key=_when)}
 
 
 def test_a_seed_time_with_no_zone_is_refused_when_the_world_is_built(tmp_path):
