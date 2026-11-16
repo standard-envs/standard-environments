@@ -1,18 +1,26 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { RUN_WINDOW } from "../../../services/zero/src/queries";
 import {
   MAX_RUN_PAGE,
+  RUN_PAGE_SIZE,
   RunRequestError,
   fetchActiveRuns,
   fetchTaskRunBatch,
   fetchRuns,
   fetchRunTrialSummaries,
   FINISHED_RUN_STATUSES,
+  runActiveZeroArgs,
+  runFromZeroRow,
+  runListZeroArgs,
   runQueryString,
+  type RunQuery,
 } from "./runs-client";
 
 const JOB_ID = "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
 const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+const DATASET_ID = "3ca16ac3-0000-4000-8000-000000000001";
+const BENCHMARK_ID = "5f0c4b7e-8a52-4c1d-9b3e-2d6f1a7c9e40";
 const TRIAL_ID = "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f";
 
 function json(body: unknown, status = 200): Response {
@@ -541,4 +549,98 @@ it.each([false, true])("maps current agent retry permission %s", async (allowed)
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([runWire({ can_retry_agent: allowed })])));
   const result = await fetchRuns();
   expect(result?.items[0]).toHaveProperty("canRetryAgent", allowed);
+});
+
+describe("runListZeroArgs", () => {
+  const cursor = { jobId: JOB_ID, submittedAt: 1, statusRank: 2, hasReward: true, bestReward: 0.5 };
+  it.each<[string, RunQuery, unknown]>([
+    ["nothing", {}, { scope: {} }],
+    ["status", { status: "failed" }, { scope: {}, statuses: ["failed"] }],
+    ["several statuses", { status: ["failed", "cancelled"] }, { scope: {}, statuses: ["failed", "cancelled"] }],
+    ["an empty status list", { status: [] }, { scope: {} }],
+    ["taskId", { taskId: TASK_ID }, { scope: { taskId: TASK_ID } }],
+    ["allVersions without a task, which REST ignores", { allVersions: true }, { scope: {} }],
+    ["dataset", { dataset: DATASET_ID }, { scope: { datasetId: DATASET_ID } }],
+    ["customBenchmark", { customBenchmark: BENCHMARK_ID }, { scope: { customBenchmarkId: BENCHMARK_ID } }],
+    ["grouped true", { grouped: true }, { scope: { grouped: true } }],
+    ["grouped false", { grouped: false }, { scope: { grouped: false } }],
+    ["gradedOnly", { gradedOnly: true }, { scope: {}, gradedOnly: true }],
+    ["agent", { agent: "codex" }, { scope: {}, agent: "codex" }],
+    ["since", { since: "2026-08-27T02:15:00Z" }, { scope: {}, since: Date.parse("2026-08-27T02:15:00Z") }],
+    ["submittedBy", { submittedBy: "dev-contributor" }, { scope: {}, submittedBy: "dev-contributor" }],
+    ["sort submitted_at", { sort: "submitted_at" }, { scope: {}, sort: "submittedAt" }],
+    ["sort status", { sort: "status" }, { scope: {}, sort: "status" }],
+    ["sort reward", { sort: "reward" }, { scope: {}, sort: "reward" }],
+    ["order asc", { order: "asc" }, { scope: {}, order: "asc" }],
+    ["order desc", { order: "desc" }, { scope: {}, order: "desc" }],
+    ["the table's page size and a first page", { limit: RUN_PAGE_SIZE, offset: 0 }, { scope: {} }],
+  ])("maps %s", (_name, query, expected) => {
+    expect(runListZeroArgs(query)).toEqual(expected);
+  });
+
+  it.each<[string, RunQuery]>([
+    ["allVersions with a task", { taskId: TASK_ID, allVersions: true }],
+    ["a dataset with a custom benchmark", { dataset: DATASET_ID, customBenchmark: BENCHMARK_ID }],
+    ["a task that is not an id", { taskId: "task-a" }],
+    ["a dataset that is not an id", { dataset: "apex-agents/apex-agents" }],
+    ["a custom benchmark that is not an id", { customBenchmark: "mine" }],
+    ["a search", { q: "gpt" }],
+    ["a page size the window does not hold", { limit: 10 }],
+    ["an offset", { offset: 50 }],
+    ["a since REST would refuse", { since: "yesterday" }],
+  ])("leaves %s to REST", (_name, query) => {
+    expect(runListZeroArgs(query)).toBeUndefined();
+  });
+
+  it("starts after the cursor row", () => {
+    expect(runListZeroArgs({}, cursor)).toEqual({ scope: {}, start: cursor });
+  });
+
+  it("keeps its page one short of the window that tells the table a next page exists", () => {
+    expect(RUN_PAGE_SIZE + 1).toBe(RUN_WINDOW);
+  });
+});
+
+describe("runActiveZeroArgs", () => {
+  it.each<[string, RunQuery, unknown]>([
+    ["nothing", {}, { scope: {} }],
+    ["taskId", { taskId: TASK_ID }, { scope: { taskId: TASK_ID } }],
+    ["dataset", { dataset: DATASET_ID }, { scope: { datasetId: DATASET_ID } }],
+    ["customBenchmark", { customBenchmark: BENCHMARK_ID }, { scope: { customBenchmarkId: BENCHMARK_ID } }],
+    ["grouped false", { grouped: false }, { scope: { grouped: false } }],
+    ["submittedBy", { submittedBy: "dev-contributor" }, { scope: {}, submittedBy: "dev-contributor" }],
+    ["the fields /runs/active ignores", { status: "failed", agent: "codex", gradedOnly: true, since: "2026-08-27T02:15:00Z", sort: "reward", order: "asc" }, { scope: {} }],
+  ])("maps %s", (_name, query, expected) => {
+    expect(runActiveZeroArgs(query)).toEqual(expected);
+  });
+
+  it.each<[string, RunQuery]>([
+    ["allVersions with a task", { taskId: TASK_ID, allVersions: true }],
+    ["a dataset with a custom benchmark", { dataset: DATASET_ID, customBenchmark: BENCHMARK_ID }],
+    ["a task that is not an id", { taskId: "task-a" }],
+    ["a search", { q: "gpt" }],
+    ["a page size", { limit: 10 }],
+    ["an offset", { offset: 10 }],
+  ])("leaves %s to REST", (_name, query) => {
+    expect(runActiveZeroArgs(query)).toBeUndefined();
+  });
+});
+
+describe("runFromZeroRow", () => {
+  /** A stored run row holding the public run json REST would serve. */
+  const stored = (overrides: Record<string, unknown> = {}) => ({ jobId: JOB_ID, row: runWire(overrides), submittedAt: Date.parse("2026-08-27T02:15:00Z"), statusRank: 4, hasReward: true, bestReward: 1 });
+
+  it("reads the stored row as the run REST returns for the same wire row", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([runWire()])));
+    const rest = (await fetchRuns())!.items[0];
+    expect(runFromZeroRow(stored())).toEqual(rest);
+  });
+
+  it("leaves retry permission unknown, since a stored row never holds the viewer's", () => {
+    expect(runFromZeroRow(stored({ can_retry_agent: false }))).toHaveProperty("canRetryAgent", undefined);
+  });
+
+  it("refuses a row that is not a run", () => {
+    expect(() => runFromZeroRow({ ...stored(), row: { job_id: "no" } })).toThrow();
+  });
 });

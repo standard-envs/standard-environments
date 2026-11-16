@@ -165,7 +165,12 @@ since 2026-10-31 `useZeroCampaign`, `useZeroCampaignTasks` and `useZeroCampaignC
 and since 2026-11-01 `useZeroImprovementIssues`, the state of the issues on the Analyze panel
 (`okf/architectures/zero-display-sync.md`). The board parts and the tiles share one row hook,
 `useZeroRows`, which returns undefined until rows arrive complete, then a revocation marker if
-they go. Zero does not
+they go. Four options, each off unless a reader names it, change that: `waitOffline` (a mounted replica that is not connected is waited for like a connecting one, so no REST read stands in; with no replica mounted REST still answers), `emptyIsPending` (board parts: a
+replicated board always has parts, so an empty first answer waits for the grant), `keepWhilePending` (a
+changed id keeps the id before's rows until its first complete answer, so a re-sorted or paged list does
+not blank) and `emptyIsAnswer` (a complete empty answer is `[]` and never a revocation, for a list that
+can be empty); an empty answer is pending or an answer, so the types refuse both on one read. Since 2026-11-15 `useZeroRunList`, `useZeroActiveRuns` and `useZeroRunsByIds` read the
+Runs page's stored rows, each with `keepWhilePending` and `emptyIsAnswer`, and the list and the in-flight set with `waitOffline` too. Zero does not
 replicate raw credentials or the complete evidence store. Chunk bodies remain behind
 the bounded authenticated API. REST remains available when the replica is absent.
 A removed replica row hides cached playback and explicitly revalidates metadata. A

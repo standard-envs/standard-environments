@@ -1,0 +1,28 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/reland-4-review-fixes"
+  at: "2026-11-15T23:24:41Z"
+  kind: reread
+  status: pass
+  method: "Read the run list rows paragraph (line 226) and the run group lists paragraph's sentence on useZeroRows readers (line 224) against runs-hooks.ts (useRuns, useRunCount, withLiveRows, useLiveSubjects call), runs-table.tsx (Next page guard, label), zero-reads.tsx (useZeroRows: rows delivered stay through a disconnect, Q1) and zero-reads.test.tsx (the Q1 test). The other sections of the note were not read."
+  details: "Total shows no figure until the count answers and no plus; the last window and any cursor window ask for the count, and only a first window under a page knows its total; Next waits for the requested window; a search is read again on the viewer's runs and a withdrawn run leaves its total; the useZeroRows sentence now says delivered rows stay through a disconnect, as the code and its Q1 test do."
+- note: "okf/architectures/live-events.md"
+  by: "claude/reland-4-review-fixes"
+  at: "2026-11-15T23:24:43Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on what a list holds while the replica answers (lines 371-380) against runs-hooks.ts (useRuns: asksCount, useRunCount, the useLiveSubjects call with searchLive, runListSubject) and its tests (a list's total beside a window, a search the replica keeps live). The rest of the note was not read."
+  details: "A search keeps its list subscription and drops only per-job subjects; the count subscription is also held on a window past the first page."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/reland-4-review-fixes"
+  at: "2026-11-15T23:24:46Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on the three useZeroRows options (around line 160) against ZeroRowsOptions in zero-reads.tsx and the type test in zero-reads.test.tsx. The rest of the note was not read."
+  details: "States that an empty answer is pending or an answer, so the types refuse both on one read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/reland-4-review-fixes"
+  at: "2026-11-15T23:28:46Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on REST answering while the replica is not connected (run list rows paragraph, line 226) against useZeroRows in zero-reads.tsx (rows shown stay through a disconnect, Q1) and the Q1 test in zero-reads.test.tsx. The rest of the note was not read."
+  details: "States that REST answers while the replica is not connected only when it has delivered no rows for the view."

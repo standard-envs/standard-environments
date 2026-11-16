@@ -18,6 +18,7 @@ import { useCancelRun, useRetryAgentRun, useRuns } from "@/data/runs-hooks";
 import {
   displayRunModels,
   passes,
+  RUN_PAGE_SIZE,
   RUN_STATUSES,
   type Run,
   type RunQuery,
@@ -25,6 +26,8 @@ import {
   type RunSortOrder,
   type RunStatus,
 } from "@/data/runs-client";
+import { useZeroReplica } from "@/lib/zero-reads";
+import type { ZeroRunCursor } from "@/lib/zero-run-types";
 import { cn, formatViewerTimestamp } from "@/lib/utils";
 
 import { isOwnRun, runHref, runLogsHref } from "./run-link";
@@ -47,7 +50,12 @@ import { RunDeleteMenu } from "@/components/run-delete";
  * dataset — and the controls can never widen past it: it is merged last.
  */
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = RUN_PAGE_SIZE;
+
+/** The row a page after the first starts after; null when the page before came from REST, which has no cursor. */
+type RunPageStart = ZeroRunCursor | null;
+/** The stack of a table that has not paged: the first page starts after no row. */
+const FIRST_PAGE: readonly RunPageStart[] = [];
 
 const SINCE_CHOICES = [
   { label: "any time", hours: null },
@@ -125,13 +133,16 @@ export function RunsTable({
   const [since, setSince] = useState<string | undefined>(undefined);
   const [sort, setSort] = useState<RunSort>("submitted_at");
   const [order, setOrder] = useState<RunSortOrder>("desc");
-  const [offset, setOffset] = useState(0);
+  const [starts, setStarts] = useState<readonly RunPageStart[]>(FIRST_PAGE);
+  // A replica cannot continue a page REST gave, which has no cursor row: one that mounts returns the table to the first page.
+  if (useZeroReplica() && starts.includes(null)) setStarts(FIRST_PAGE);
+  const offset = starts.length * PAGE_SIZE;
   const viewportRef = useRef<HTMLDivElement>(null);
 
-  /** Every narrowing returns to the first page; see `BenchmarkDetail.filter`. */
+  /** Every narrowing returns to the first page and drops the starts walked; see `BenchmarkDetail.filter`. */
   function narrow(apply: () => void) {
     apply();
-    setOffset(0);
+    setStarts(FIRST_PAGE);
   }
 
   function toggleSort(key: RunSort) {
@@ -155,7 +166,7 @@ export function RunsTable({
     offset,
     limit: PAGE_SIZE,
     ...scope,
-  });
+  }, { start: starts.at(-1) });
   const cancellation = useCancelRun();
   const agentRetry = useRetryAgentRun();
 
@@ -239,7 +250,7 @@ export function RunsTable({
 
         <div className="flex-1" />
         <span className="self-center font-mono text-[11px] text-faint">
-          {page ? `${window} of ${page.total}` : "—"}
+          {page ? window : "—"}
         </span>
       </div>
 
@@ -321,14 +332,15 @@ export function RunsTable({
             className="flex items-center justify-end gap-2 border-t border-border-soft px-3.5 py-2"
           >
             <Button
-              disabled={offset === 0}
-              onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
+              disabled={starts.length === 0}
+              onClick={() => setStarts(starts.slice(0, -1))}
             >
               Previous page
             </Button>
             <Button
-              disabled={page.offset + shown >= page.total}
-              onClick={() => setOffset(offset + PAGE_SIZE)}
+              // The held window keeps its old cursor, which a second click would push again.
+              disabled={page.offset !== offset || (!page.next && page.offset + shown >= page.total)}
+              onClick={() => setStarts([...starts, page.next ?? null])}
             >
               Next page
             </Button>

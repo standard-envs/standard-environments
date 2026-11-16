@@ -14,6 +14,8 @@ import { VoidTrialLinks } from "./trial-outcomes";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@/components/run-delete", () => ({ RunDeleteMenu: () => null }));
 vi.mock("@/data/person-names-hooks", () => ({ usePersonNames: vi.fn(() => ({ data: undefined })) }));
+const replica = vi.hoisted(() => ({ mounted: false }));
+vi.mock("@/lib/zero-reads", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/zero-reads")>()), useZeroReplica: () => replica.mounted }));
 vi.mock("@/data/runs-hooks", () => ({
   useRuns: vi.fn(), useActiveRuns: vi.fn(),
   useCancelRun: () => ({ cancel: vi.fn(), pendingIds: new Set(), errors: new Map() }),
@@ -90,12 +92,111 @@ it.each([undefined, { dataset: "example/bench-1" }])("shows four complete archiv
   expect(viewport).not.toContainElement(screen.getByRole("navigation", { name: "Run pages" }));
   viewport.scrollTop = 125;
   fireEvent.click(screen.getByRole("button", { name: "Next page" }));
-  expect(hooks.useRuns).toHaveBeenLastCalledWith("viewer", expect.objectContaining({ offset: 50, limit: 50, ...scope }));
+  // The page before came from REST, which has no cursor row to start the next page after.
+  expect(hooks.useRuns).toHaveBeenLastCalledWith("viewer", expect.objectContaining({ offset: 50, limit: 50, ...scope }), { start: null });
   expect(viewport.scrollTop).toBe(0);
   viewport.scrollTop = 125;
   fireEvent.change(screen.getByLabelText("Status"), { target: { value: "failed" } });
-  expect(hooks.useRuns).toHaveBeenLastCalledWith("viewer", expect.objectContaining({ offset: 0, status: "failed", ...scope }));
+  expect(hooks.useRuns).toHaveBeenLastCalledWith("viewer", expect.objectContaining({ offset: 0, status: "failed", ...scope }), { start: undefined });
   expect(viewport.scrollTop).toBe(0);
+});
+
+/** The cursor row a window read from Zero hands the page after it. */
+const NEXT_CURSOR = { jobId: "00000000-0000-4000-8000-000000000050", submittedAt: 1, statusRank: 4, hasReward: true, bestReward: 1 };
+
+/** The cursor row the window at *offset* ends on, one per page so a repeated start shows. */
+const cursorAt = (offset: number) => ({ ...NEXT_CURSOR, jobId: `00000000-0000-4000-8000-${String(offset + 50).padStart(12, "0")}`, submittedAt: offset + 1 });
+
+/** Answer every request with a full page at the offset it asked for, as REST does, carrying the next cursor or not. */
+function answerWindowOfFifty(withNext = true, total = 500) {
+  const items = Array.from({ length: 50 }, (_, index) => run(index + 1));
+  vi.mocked(hooks.useRuns).mockImplementation((_user, query) => ({ data: { ...page(items, query?.offset ?? 0), total, ...(withNext ? { next: cursorAt(query?.offset ?? 0) } : {}) }, error: null }) as ReturnType<typeof hooks.useRuns>);
+}
+
+/** Each Next pushes a page start and each Previous gives one back, so the page asked for follows the stack. */
+it("asks for one page further per Next and one page back per Previous", () => {
+  answerWindowOfFifty();
+  render(<RunsTable devUserId="viewer" {...MINE} />);
+  const previous = screen.getByRole("button", { name: "Previous page" });
+  const next = screen.getByRole("button", { name: "Next page" });
+  expect(screen.getByText("1–50")).toBeInTheDocument();
+  expect(previous).toBeDisabled();
+  fireEvent.click(next);
+  fireEvent.click(next);
+  expect(screen.getByText("101–150")).toBeInTheDocument();
+  expect(hooks.useRuns).toHaveBeenLastCalledWith("viewer", expect.objectContaining({ offset: 100 }), { start: cursorAt(50) });
+  fireEvent.click(previous);
+  expect(screen.getByText("51–100")).toBeInTheDocument();
+  expect(hooks.useRuns).toHaveBeenLastCalledWith("viewer", expect.objectContaining({ offset: 50 }), { start: cursorAt(0) });
+  fireEvent.click(previous);
+  expect(screen.getByText("1–50")).toBeInTheDocument();
+  expect(previous).toBeDisabled();
+});
+
+/** A page that carries its next cursor has a next page; one without a cursor is a REST page, whose own total decides. */
+it.each([[true, 50, true], [false, 50, false], [false, 120, true]])("with a next cursor %s and total %d, Next is enabled: %s", (withNext, total, enabled) => {
+  answerWindowOfFifty(withNext, total);
+  render(<RunsTable devUserId="viewer" {...MINE} />);
+  const button = screen.getByRole("button", { name: "Next page" });
+  if (enabled) expect(button).toBeEnabled();
+  else expect(button).toBeDisabled();
+});
+
+/** The label states the rows on screen and no total, whatever count the page object carries. */
+it("shows only the range of the rows on screen", () => {
+  const items = Array.from({ length: 50 }, (_, index) => run(index + 1));
+  vi.mocked(hooks.useRuns).mockReturnValue({ data: { ...page(items), total: 500, next: NEXT_CURSOR }, error: null } as ReturnType<typeof hooks.useRuns>);
+  render(<RunsTable devUserId="viewer" {...MINE} />);
+  expect(screen.getByText("1–50")).toBeInTheDocument();
+  expect(screen.queryByText(/ of 500/)).not.toBeInTheDocument();
+});
+
+/** The window held while the next one loads still carries the old page's cursor, so a second Next must not push it again. */
+it("ignores Next while the window held is not the page asked for", () => {
+  const items = Array.from({ length: 50 }, (_, index) => run(index + 1));
+  vi.mocked(hooks.useRuns).mockReturnValue({ data: { ...page(items), total: 500, next: NEXT_CURSOR }, error: null } as ReturnType<typeof hooks.useRuns>);
+  render(<RunsTable devUserId="viewer" {...MINE} />);
+  const next = screen.getByRole("button", { name: "Next page" });
+  fireEvent.click(next);
+  expect(hooks.useRuns).toHaveBeenLastCalledWith("viewer", expect.objectContaining({ offset: 50 }), { start: NEXT_CURSOR });
+  expect(next).toBeDisabled();
+  fireEvent.click(next);
+  expect(hooks.useRuns).toHaveBeenLastCalledWith("viewer", expect.objectContaining({ offset: 50 }), { start: NEXT_CURSOR });
+});
+
+/** A replica cannot continue a page REST gave, which has no cursor row, so a replica that mounts returns the table to the first page it reads. */
+it("returns to the first page when a replica mounts after a page REST gave", () => {
+  replica.mounted = false;
+  answerWindowOfFifty(false, 120);
+  const view = render(<RunsTable devUserId="viewer" {...MINE} />);
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  expect(screen.getByText("51–100")).toBeInTheDocument();
+  expect(hooks.useRuns).toHaveBeenLastCalledWith("viewer", expect.objectContaining({ offset: 50 }), { start: null });
+  replica.mounted = true;
+  view.rerender(<RunsTable devUserId="viewer" {...MINE} />);
+  expect(screen.getByText("1–50")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Previous page" })).toBeDisabled();
+  expect(hooks.useRuns).toHaveBeenLastCalledWith("viewer", expect.objectContaining({ offset: 0 }), { start: undefined });
+  replica.mounted = false;
+});
+
+/** Every narrowing returns to the first page and drops the starts walked so far. */
+it.each([
+  ["a search", () => fireEvent.change(screen.getByLabelText("Search"), { target: { value: "gpt" } })],
+  ["a status", () => fireEvent.change(screen.getByLabelText("Status"), { target: { value: "failed" } })],
+  ["a time window", () => fireEvent.change(screen.getByLabelText("Since"), { target: { value: "24" } })],
+  ["Only mine", () => fireEvent.click(screen.getByLabelText("Only mine"))],
+  ["a sort", () => fireEvent.click(screen.getByRole("button", { name: "Reward" }))],
+])("returns to the first page and an empty stack on %s", (_name, narrow) => {
+  answerWindowOfFifty();
+  render(<RunsTable devUserId="viewer" {...MINE} />);
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  expect(screen.getByText("101–150")).toBeInTheDocument();
+  narrow();
+  expect(screen.getByText("1–50")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Previous page" })).toBeDisabled();
+  expect(hooks.useRuns).toHaveBeenLastCalledWith("viewer", expect.objectContaining({ offset: 0 }), { start: undefined });
 });
 
 /** A run of the caller's own fork names the task by its org, an account id, until the names are read. */

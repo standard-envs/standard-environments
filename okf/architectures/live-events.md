@@ -358,7 +358,7 @@ harbor run moves a column its row re-reads REST for: `external_ref` or `wait_rea
 chip, `sandbox_stage`), `cancel_requested_at`, `last_error`, or `finished_at`, the finish signal
 `user_runs` also uses, whose read brings the row's final fields; any other status move sends nothing.
 `user_runs` reaches only the run's owner, so this is how a finish reaches another viewer of a public
-run. `useRuns` and `useActiveRuns` read each listed run's status from Zero (`jobs.viewport`, through
+run. While REST is a list's source, `useRuns` and `useActiveRuns` read each listed run's status from Zero (`jobs.viewport`, through
 `useZeroJobs`), laying it over a REST row that is still active and dropping that row's stage until
 the next read; the replica's `started_at` comes with it when REST had none, so a start costs no read,
 and a settled REST row is never moved back by a replica behind the read. While the replica
@@ -368,6 +368,14 @@ disconnected or absent replica puts every row back on `job:`. The subjects follo
 the overlay, so a replica showing a run finished keeps its subject until the finish read settles it. `external_ref` and `last_error` stay unpublished,
 so those fields stay REST's: `external_ref` is in the run's owner part (`RunOwnerPart`), which
 `run_read` lays only over an owner's or an admin's read.
+
+While the replica answers a list (2026-11-15), `useRuns` and `useActiveRuns` make no REST page read and
+hold no `job:`, `job_stage:`, `user:` or list `user_runs:` subscription: a run finishing arrives as the
+replica's next window. A window holds no run-event subscription at all, since it reads no count and no viewer read. A search keeps REST's page and its list subscription (the list rule above), so a run that starts or stops
+matching joins or leaves the page and its total; it holds no `job:` or `job_stage:` subject while `runs.byIds`
+answers for its ids, and takes those back when it does not. Nothing changes for REST: where no replica is mounted, a signed-out visitor and a query Zero does not
+take (`okf/architectures/zero-display-sync.md`) keep the subjects above; a mounted replica that is not
+connected makes no read and holds no subscription, and the rows it showed stay.
 
 Migration `20261114_live_run_group_retry` sends `run_group_retry:<group id>`, a narrower
 `run_group:` for a group's retry state, and `20261115_retry_state_missed_wakes` replaces

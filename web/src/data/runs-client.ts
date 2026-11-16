@@ -47,6 +47,7 @@ import {
   type UnrecordedReason,
 } from "@/lib/leaderboard-unrecorded";
 import { displayModelName } from "@/lib/self-hosted";
+import type { ZeroRunActiveArgs, ZeroRunCursor, ZeroRunListArgs, ZeroRunRow } from "@/lib/zero-run-types";
 
 /** What a live or pre-flight-held job is doing right now; one list for every wire. */
 const knownSandboxStageSchema = z.enum([
@@ -124,6 +125,9 @@ export type RunSortOrder = "asc" | "desc";
 
 /** The server's own ceiling (`settings.max_page_size`); more is refused. */
 export const MAX_RUN_PAGE = 200;
+
+/** The runs one page of the table shows; the Zero window is one longer, so the extra row tells a next page exists. */
+export const RUN_PAGE_SIZE = 50;
 
 /* Reconciled against the landed RunRead (integration, 2026-08-27): the API
    serves task_org / dataset_id+dataset_name / agents[] / models[] /
@@ -416,9 +420,12 @@ export function evaluationConfigurationFromWire(
 
 export interface RunPage {
   readonly items: readonly Run[];
+  /** REST's count of the list; a window read from Zero holds none and states the rows through its last one. */
   readonly total: number;
   readonly limit: number;
   readonly offset: number;
+  /** The cursor row the next page starts after; only a window read from Zero holds one, and its presence is what says a next page exists. */
+  readonly next?: ZeroRunCursor;
 }
 
 /** One task version's configuration totalled by the server over every visible run. */
@@ -605,8 +612,85 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
   };
 }
 
-/** Exported so the page and its tests build the same string the server reads. */
-export function runQueryString(query: RunQuery): string {
+/** A stored run row read as the run REST returns for it; `canRetryAgent` stays unknown here, as the row holds no viewer. */
+export function runFromZeroRow(stored: ZeroRunRow): Run {
+  return { ...runFromWire(runWireSchema.parse(stored.row)), canRetryAgent: undefined };
+}
+
+/** The cursor a page after this stored row starts from: the row's id and the values every sort reads. */
+export function zeroRunCursor({ jobId, submittedAt, statusRank, hasReward, bestReward }: ZeroRunRow): ZeroRunCursor {
+  return { jobId, submittedAt, statusRank, hasReward, bestReward };
+}
+
+/** Each REST sort key as the stored columns name it. */
+const ZERO_SORT = { submitted_at: "submittedAt", status: "status", reward: "reward" } as const satisfies Record<RunSort, string>;
+
+/** The scope REST narrows by, as Zero takes it; undefined where REST must answer (both benchmarks, every version of a task, an id that is not a UUID). */
+function zeroScope(query: RunQuery): NonNullable<ZeroRunListArgs["scope"]> | undefined {
+  const { taskId, allVersions, dataset, customBenchmark, grouped } = query;
+  const ids = [taskId, dataset, customBenchmark].filter((id): id is string => !!id);
+  if ((taskId && allVersions) || (dataset && customBenchmark) || !ids.every((id) => z.string().uuid().safeParse(id).success)) return undefined;
+  const scope: NonNullable<ZeroRunListArgs["scope"]> = {};
+  if (taskId) scope.taskId = taskId;
+  if (dataset) scope.datasetId = dataset;
+  if (customBenchmark) scope.customBenchmarkId = customBenchmark;
+  if (grouped !== undefined) scope.grouped = grouped;
+  return scope;
+}
+
+/** What `runs.list` takes for one page of a RunQuery after the cursor row; undefined where the replica takes no such query (a search, another page size, an offset, a `since` it would refuse). */
+export function runListZeroArgs(query: RunQuery, start?: ZeroRunCursor): ZeroRunListArgs | undefined {
+  const scope = zeroScope(query);
+  const since = query.since ? Date.parse(query.since) : undefined;
+  if (!scope || query.q || query.offset || (query.limit ?? RUN_PAGE_SIZE) !== RUN_PAGE_SIZE || (since !== undefined && Number.isNaN(since))) return undefined;
+  const args: ZeroRunListArgs = { scope };
+  const statuses = [query.status ?? []].flat();
+  if (statuses.length) args.statuses = statuses;
+  if (since !== undefined) args.since = since;
+  if (query.submittedBy) args.submittedBy = query.submittedBy;
+  if (query.agent) args.agent = query.agent;
+  if (query.gradedOnly) args.gradedOnly = true;
+  if (query.sort) args.sort = ZERO_SORT[query.sort];
+  if (query.order) args.order = query.order;
+  if (start) args.start = start;
+  return args;
+}
+
+/** What `runs.active` takes for a RunQuery, the fields `/runs/active` reads; undefined where the replica takes no such query (a search, a page size or an offset). */
+export function runActiveZeroArgs(query: RunQuery): ZeroRunActiveArgs | undefined {
+  const scope = zeroScope(query);
+  if (!scope || query.q || query.limit !== undefined || query.offset) return undefined;
+  return query.submittedBy ? { scope, submittedBy: query.submittedBy } : { scope };
+}
+
+/** What REST's 422 says for both benchmark filters, which no route lists. */
+const BOTH_BENCHMARKS = new RunRequestError("filter by dataset or custom_benchmark, not both", 422);
+/** The page the table lists is always 50 runs, so another size is no query to ask. */
+const LIST_PAGE_SIZE = new Error(`The runs list shows ${RUN_PAGE_SIZE} runs a page.`);
+/** A page after the first starts after the last run of the page before it. */
+const LIST_PAGE_START = new Error("A page after the first starts after the last run of the page before.");
+/** The runs in flight are one set, with no page size or offset. */
+const ACTIVE_PAGED = new Error("The runs in flight are listed all at once.");
+
+/** Why the page asks nothing for a list query: both benchmarks, or, with a replica to list its filters, another page size or a page with no row to start after. */
+export function runListRefusal(query: RunQuery, start: ZeroRunCursor | null | undefined, replica: boolean): Error | undefined {
+  if (query.dataset && query.customBenchmark) return BOTH_BENCHMARKS;
+  // With no replica REST is the only reader, page size and offset included.
+  if (!replica) return undefined;
+  // A search, every version of a task and the like are the filters REST still answers, page and all.
+  if (!runListZeroArgs({ ...query, limit: undefined, offset: undefined })) return undefined;
+  if ((query.limit ?? RUN_PAGE_SIZE) !== RUN_PAGE_SIZE) return LIST_PAGE_SIZE;
+  return query.offset && !start ? LIST_PAGE_START : undefined;
+}
+
+/** Why the page asks nothing for an in-flight query: both benchmarks, or, with a replica to list its scope, a page size or an offset. */
+export function runActiveRefusal(query: RunQuery, replica: boolean): Error | undefined {
+  if (query.dataset && query.customBenchmark) return BOTH_BENCHMARKS;
+  return replica && zeroScope(query) && !query.q && (query.limit !== undefined || query.offset) ? ACTIVE_PAGED : undefined;
+}
+
+/** The filters `GET /runs` reads, as the server reads them. */
+function runFilterParams(query: RunQuery): URLSearchParams {
   const params = new URLSearchParams();
   for (const status of [query.status ?? []].flat()) params.append(RUN_PARAM.status, status);
   if (query.taskId) params.set(RUN_PARAM.taskId, query.taskId);
@@ -623,9 +707,15 @@ export function runQueryString(query: RunQuery): string {
   if (query.since) params.set(RUN_PARAM.since, query.since);
   if (query.submittedBy) params.set(RUN_PARAM.submittedBy, query.submittedBy);
   if (query.q) params.set(RUN_PARAM.q, query.q);
+  return params;
+}
+
+/** Exported so the page and its tests build the same string the server reads. */
+export function runQueryString(query: RunQuery): string {
+  const params = runFilterParams(query);
   if (query.sort) params.set(RUN_PARAM.sort, query.sort);
   if (query.order) params.set(RUN_PARAM.order, query.order);
-  params.set(RUN_PARAM.limit, String(Math.min(query.limit ?? 50, MAX_RUN_PAGE)));
+  params.set(RUN_PARAM.limit, String(Math.min(query.limit ?? RUN_PAGE_SIZE, MAX_RUN_PAGE)));
   params.set(RUN_PARAM.offset, String(query.offset ?? 0));
   return params.toString();
 }
