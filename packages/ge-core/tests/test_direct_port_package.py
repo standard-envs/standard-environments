@@ -242,7 +242,14 @@ def test_probe_refuses_noninstalled_package_before_collection(
 def test_probe_path_exposes_only_the_declared_binaries(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Past the system default, the probe's PATH holds only `PROBE_BINARIES`."""
+    """Past the system default, the probe's PATH holds exactly `PROBE_BINARIES`,
+    whatever else the caller's PATH carries."""
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for name in (*PROBE_BINARIES, "git", "curl", "docker"):
+        (tools / name).write_text("#!/bin/sh\nexit 0\n")
+        (tools / name).chmod(0o755)
+    monkeypatch.setenv("PATH", str(tools))
     seen: dict[str, str] = {}
 
     def record(
@@ -258,4 +265,4 @@ def test_probe_path_exposes_only_the_declared_binaries(
     default = set(os.defpath.split(os.pathsep))
     extra = [entry for entry in seen["PATH"].split(os.pathsep) if entry not in default]
     exposed = {name for folder in extra for name in os.listdir(folder)}
-    assert exposed <= set(PROBE_BINARIES)
+    assert exposed == set(PROBE_BINARIES)
