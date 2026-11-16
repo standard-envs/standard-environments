@@ -138,11 +138,11 @@ async def test_a_launch_that_stamps_leaves_the_loaded_row_current(
     pending a second write."""
     provider_and_secret, use = SITES[site]
     credential_id = await _credential(session, store, provider_and_secret)
+    row = await session.get(UserCredential, credential_id)
+    assert row is not None and row.last_used_at is None
 
     await use(session, store, credential_id)
 
-    row = await session.get(UserCredential, credential_id)
-    assert row is not None
     assert row.last_used_at is not None
     assert datetime.now(UTC) - row.last_used_at < timedelta(minutes=1)
     assert not session.dirty
