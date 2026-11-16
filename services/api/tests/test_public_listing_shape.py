@@ -1,11 +1,11 @@
 """How a public listing's stored shape and `SOURCED` digests lead the control worker's
-start to ask its pass, and what that pass records (moved from test_public_analysis)."""
+start to ask its pass, and what that pass records."""
 
 from __future__ import annotations
 
 import pytest
 import sqlalchemy as sa
-from test_public_analysis import DOMAINS, _going_run, _labelled, _pass, _startup
+from public_analysis_support import DOMAINS, _going_run, _labelled, _pass, _startup
 from test_public_benchmarks import _listed, _parts, _refresh
 
 from ge_api.db.tables import PublicBenchmarkPart, TaskTaxonomyAssignment

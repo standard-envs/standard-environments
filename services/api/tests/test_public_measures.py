@@ -10,9 +10,7 @@ from contextlib import contextmanager
 from uuid import uuid4
 
 import sqlalchemy as sa
-from test_analyze_board import _copied, _metric_rows
-from test_custom_benchmark_rounds_api import OWNER, STRANGER, _group, _trial
-from test_public_analysis import (
+from public_analysis_support import (
     _going_run,
     _labelled,
     _pass,
@@ -20,6 +18,8 @@ from test_public_analysis import (
     _signed_out_page,
     _startup,
 )
+from test_analyze_board import _copied, _metric_rows
+from test_custom_benchmark_rounds_api import OWNER, STRANGER, _group, _trial
 from test_public_benchmarks import _listed, _parts, _refresh, _second_run, _settle
 
 from ge_api.db.tables import (
