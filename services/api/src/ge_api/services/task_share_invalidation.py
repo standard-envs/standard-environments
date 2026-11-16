@@ -191,15 +191,21 @@ class TaskShareAuthorizationListener:
                 for channel, callback in self._channels.items():
                     try:
                         await connection.remove_listener(channel, callback)
-                    except Exception:
+                    except Exception as error:
                         logger.warning(
-                            "PostgreSQL listener could not leave channel %s",
+                            "PostgreSQL listener could not leave channel %s: %s: %s",
                             channel,
+                            type(error).__name__,
+                            error,
                         )
                 await connection.close()
             except asyncio.CancelledError:
                 connection.terminate()
                 raise
-            except Exception:
-                logger.warning("PostgreSQL listener could not close its connection")
+            except Exception as error:
+                logger.warning(
+                    "PostgreSQL listener could not close its connection: %s: %s",
+                    type(error).__name__,
+                    error,
+                )
                 connection.terminate()
