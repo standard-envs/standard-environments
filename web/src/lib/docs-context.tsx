@@ -279,9 +279,10 @@ export function DocsProvider({ children }: { children: ReactNode }) {
       const currentPath = window.location.pathname;
       if (!pendingPathAllowed(currentPath, pending)) { setPendingTarget(undefined); setAppNotice(undefined); return; }
       if (!pending.arrived && docsTargetHostsPath(pending.key, currentPath)) setPendingTarget({ ...pending, arrived: true });
-      const node = Array.from(document.querySelectorAll<HTMLElement>(`[data-docs-target="${pending.key}"]`)).find(/** Find the first visible matching control. */ (node) => isVisible(node));
+      if (pending.openedOn && pending.openedOn !== currentPath) setPendingTarget(/** Forget a page the reveal has left. */ (current) => current && { ...current, openedOn: undefined });
+      const node =Array.from(document.querySelectorAll<HTMLElement>(`[data-docs-target="${pending.key}"]`)).find(/** Find the first visible matching control. */ (node) => isVisible(node));
       if (!node) {
-        // One click per reveal on each page, spent when its tab is found open too, so a tab the user picks next stays.
+        // One click per visit to a page, spent when its tab is found open too, so a tab the user picks next stays.
         const control = pending.openedOn === currentPath ? undefined : revealControl(pending.key);
         if (control) {
           if (isInactive(control)) {

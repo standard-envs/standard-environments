@@ -104,6 +104,18 @@ it("counts a tab found already open as its click, so a tab the user picks next s
   expect(screen.getByRole("tab", { name: "analyze" })).toHaveAttribute("aria-selected", "false");
 });
 
+it("opens its tab again when the user leaves a benchmark and reopens it with the reveal pending", /** The click is spent per visit, so a remounted page on the same path still gets it. */ async () => {
+  navigation.pathname = "/benchmarks/b1"; window.history.replaceState(null, "", "/benchmarks/b1");
+  const view = render(<DocsProvider><Page key="first" anchor="analyze-cost" mountedIn="qa" /></DocsProvider>);
+  await reveal();
+  expect(screen.getByRole("tab", { name: "analyze" })).toHaveAttribute("aria-selected", "true");
+  navigation.pathname = "/benchmarks"; window.history.pushState(null, "", "/benchmarks");
+  await act(/** Return to the library list. */ async () => { view.rerender(<DocsProvider><Page key="library" anchor="analyze-cost" mountedIn="qa" tabs={false} /></DocsProvider>); });
+  navigation.pathname = "/benchmarks/b1"; window.history.pushState(null, "", "/benchmarks/b1");
+  await act(/** Reopen the same benchmark. */ async () => { view.rerender(<DocsProvider><Page key="second" anchor="analyze-cost" mountedIn="qa" /></DocsProvider>); });
+  expect(screen.getByRole("tab", { name: "analyze" })).toHaveAttribute("aria-selected", "true");
+});
+
 it("opens its tab on the next benchmark while the reveal is still pending",/** The one click is per page, so a second benchmark still gets its Analyze tab. */ async () => {
   navigation.pathname = "/benchmarks/b1"; window.history.replaceState(null, "", "/benchmarks/b1");
   const view = render(<DocsProvider><Page key="b1" anchor="analyze-cost" mountedIn="qa" /></DocsProvider>);
