@@ -122,8 +122,31 @@ holds when the run is over.
   App's private key, the Gmail client's secret, the refresh token, the GitHub sign-in and the
   job's private key, each as made and not as the JSON a secret wraps it in. Its test drives the
   plugin's Secret Manager, Slack, Gmail, reader-token, Monitoring, Logging and IAM code and a
-  real `git` clone through it over TLS. Only `error-line-right-fix` names that data. The
+  real `git` clone through it over TLS. Alerts and log entries are optional: a case naming
+  neither (`dependency-bump`, an Aikido mail) gets a Monitoring and a Logging fake that hold
+  nothing. The policy and the secret names stay required, and the world's project is the one
+  whose own roles (`projects/<id>/roles/...`) the policy binds; a policy naming no project or
+  two, or alerts recorded in another project, is refused. The
   world lets the reader's token read the IAM policy, which is not shown against Google.
+  `inputs(case)` lists every file `build` reads besides the world's modules (the case, the
+  recorded files it names, the plugin's settings, target row and senders, and the grant), and
+  `build` refuses, naming them, when any is missing. `shallow_copy` makes the bare repository
+  that holds one commit with no history and keeps its sha.
+  `authority.py` makes the world's certificate authority and one leaf for every host it fakes;
+  the tests use the same one.
+  `sidecar.py` is the world's entrypoint in a trial, run from a layout that mirrors the repo:
+  the world folder, the files `inputs` lists, the case folder under `generator/cases/`, and
+  `case-commit.git` (the shallow copy) at the layout's root. `serve --case <slug>` builds the
+  world into `/var/world` (where `calls.jsonl` and `state.json` are collected), makes the
+  authority and leaf, and serves every fake over HTTPS on port 443 and a state listener on
+  loopback port 8099. It then puts the job's key on `/var/world-keys` (folder `0700`, file
+  `0600`) and, last, the authority's public certificate alone on `/var/world-trust`, so
+  that file existing means the world is ready. It waits for SIGTERM and stops. `state` is the
+  collect hook's command: it asks that loopback listener, which writes `state.json`, and it
+  exits non-zero when nothing answers. `tests/test_eval_world_sidecar.py` copies only that
+  layout, runs the entrypoint as its own process, and reads a token from the sign-in fake and a
+  secret from Secret Manager under their real names, trusting only the published authority.
+  OSV and the npm registry have no fake: a trial reaches them for real for now.
 
 - `generator/rubric/finish.py` is the verifier, for the `ready` end so far
   (`error-line-right-fix`). It reads the world's `calls.jsonl` and `state.json` (each fake's
@@ -175,12 +198,13 @@ The layout follows `packages/plugins/benchmark-builder/evals/`: cases under `gen
 verifier under `generator/rubric/`, and later a `generate.py` that writes one Harbor task per
 case into `tasks/`.
 
-Not here yet, in the order they are built: the other fakes, the certificate the server
-is given in a trial, the checks of the `no_change` and `needs_you` ends, and the generator and
-`se.toml` that let the app import the eval and refine the plugin's skill against it. Until the
-generator exists only the test and the verifier's `expected()` read a case; the generator is
-to write that as each task's `tests/expected.json`. Three things the generator must refuse to
-write a task without: a mail carrying the case's own fields for its sender; for `gate = "fails"`, the `failing_test` planted in one commit the generator adds on top of the
-case's commit, failing, and selected by the gate for the fix's diff (the case's `commit` stays the
-real one it was taken from, and the repository the world serves is that commit plus the planted one); for `fired_again`, a later alert of the
-same policy in the world's alert list.
+Not here yet, in the order they are built: the other fakes, the checks of the `no_change` and
+`needs_you` ends, and the generator and `se.toml` that let the app import the eval and refine
+the plugin's skill against it. Until the generator exists only the test and the verifier's
+`expected()` read a case; the generator is to write that as each task's `tests/expected.json`.
+Three things the generator must refuse to write a task without: a mail carrying the case's own
+fields for its sender; for `gate = "fails"`, the `failing_test` planted in one commit the
+generator adds on top of the case's commit, failing, and selected by the gate for the fix's
+diff (the case's `commit` stays the real one it was taken from, and the repository the world
+serves is that commit plus the planted one); for `fired_again`, a later alert of the same
+policy in the world's alert list.

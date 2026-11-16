@@ -306,10 +306,52 @@ def test_a_proxy_in_the_environment_is_not_used(proxied, served):
     assert _job_token()
 
 
-def test_a_case_without_the_worlds_data_names_what_it_lacks(tmp_path):
-    """A case written before the world took recorded seeds is refused before anything is fetched or made."""
-    with pytest.raises(ValueError, match="names no world alerts"):
-        world_builder.build(CASES / "dependency-bump", tmp_path, REPO_ROOT)
+def test_a_case_that_names_no_alerts_or_log_lines_is_served_empty_lists(tmp_path):
+    """An Aikido alert has no Monitoring alert or log line behind it: those fakes answer with nothing, and the
+    project is the one the recorded policy's own roles name."""
+    world = world_builder.build(CASES / "dependency-bump", tmp_path, REPO_ROOT)
+
+    assert world.project == "general-envs-poc-20260824"
+    assert world.fakes["monitoring"].state() == {"alerts": [], "series": []}
+    assert world.fakes["logging"].state() == {"entries": []}
+
+
+def test_a_case_without_a_policy_names_what_it_lacks(tmp_path):
+    """The policy names the world's project, so a case without it is refused before anything is made."""
+    folder = tmp_path / "world"
+    folder.mkdir()
+    with pytest.raises(ValueError, match="names no world policy"):
+        world_builder.build(_case(tmp_path, 'policy = "tests/data/iam/project-policy.json"\n', ""), folder, REPO_ROOT)
+    assert list(folder.iterdir()) == []
+
+
+def _policy(monkeypatch: pytest.MonkeyPatch, roles: list[str]) -> None:
+    """Make the case's recorded policy hold only bindings of these roles."""
+    recorded = world_builder._recorded
+    wanted = tomllib.loads((CASE / "case.toml").read_text())["world"]["policy"]
+
+    def changed(path: str):
+        """The recorded file, the policy's bindings replaced."""
+        got = recorded(path)
+        return got | {"bindings": [{"role": role, "members": []} for role in roles]} if path == wanted else got
+
+    monkeypatch.setattr(world_builder, "_recorded", changed)
+
+
+@pytest.mark.parametrize(
+    ("roles", "refusal"),
+    [
+        (["roles/viewer"], "names 0 projects"),
+        (["projects/one/roles/a", "projects/two/roles/b"], "names 2 projects"),
+        (["projects/elsewhere/roles/a"], "alerts are recorded in general-envs-poc-20260824, not elsewhere"),
+    ],
+    ids=["no project's own role", "two projects", "alerts of another project"],
+)
+def test_a_policy_that_names_no_one_project_of_the_alerts_is_refused(tmp_path, monkeypatch, roles, refusal):
+    """Only a role a project defines carries its id; alerts recorded in another project could not be served."""
+    _policy(monkeypatch, roles)
+    with pytest.raises(ValueError, match=refusal):
+        world_builder.build(CASE, tmp_path, REPO_ROOT)
     assert list(tmp_path.iterdir()) == []
 
 

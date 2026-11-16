@@ -63,6 +63,6 @@ All under `tests/data/monitoring/`.
 
 ## Not known yet
 - The `filter` strings the agent sends to `timeSeries`. SKILL.md says "the alert's metric type and resource labels"; the tests use `metric.type = "..."`. The fake reads the terms listed under "What the fake answers"; an agent that writes another form gets a 400 it may not get from Google.
-- How the fake gets requests. `triage_run.py:93` passes no `base_url`, and no environment variable overrides it, so the fake must be reached by the real hostname. The code comment "points at a fake in evals" (client.py:99) names no mechanism. `layout.py:3-4` passes `SSL_CERT_FILE` to child processes, which suggests a world CA, but that is an inference.
+- How the fake gets requests. `triage_run.py:93` passes no `base_url`, and no environment variable overrides it, so the fake must be reached by the real hostname. The code comment "points at a fake in evals" (client.py:99) names no mechanism. `layout.py:3-4` passes `SSL_CERT_FILE` to child processes, which suggests a world CA, but that is an inference. The eval now makes one: the world's sidecar (`generator/world/sidecar.py`) creates an authority at start and publishes its public certificate for `main` to trust; the names reach the sidecar through compose network aliases, which the generator is to write.
 - Whether `alerts` returns newest first or oldest first on the real API. The code does not depend on order, but `proof.py` compares `opened` times.
 - Real behavior for an unknown project or a revoked token (no recorded body).
