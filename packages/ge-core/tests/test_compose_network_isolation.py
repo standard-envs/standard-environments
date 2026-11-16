@@ -40,6 +40,8 @@ def bundle(tmp_path, compose, role):
 @pytest.mark.parametrize("compose", UNSAFE)
 @pytest.mark.parametrize("role", ["environment", "tests"])
 def test_run_admission_rejects_network_escape(tmp_path, compose, role):
+    """Run admission refuses every Compose network escape in UNSAFE, whether the file
+    sits in the task's environment folder or its tests folder."""
     bundle(tmp_path, compose, role)
     with pytest.raises(ValueError):
         validate_task_compose(tmp_path)
