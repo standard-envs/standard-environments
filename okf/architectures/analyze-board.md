@@ -1033,8 +1033,10 @@ the setup and returns, so it never waits out a build's `store_model_group_settin
 board marks can wait on a build only between that build's `clear_mark` and its commit, a few
 statements later. The save holds the setup row meanwhile, so a scoring commit that marks it
 waits that same window. A build reads the setup and its groups in one statement
-(`model_group_context`, `populate_existing`) and stamps that statement's `updated_at`, so a
-save during a build leaves the setup dirty for the next pass. Every scoring commit marks
+(`model_group_context`, `populate_existing`) and builds both its page and its board's
+failure windows (`store_model_setup`'s `windows`) from that read. It stamps that
+statement's `updated_at`, so a save during a build leaves the setup dirty for the next pass
+and never mixes into the board it stores (2026-11-16). Every scoring commit marks
 that row, and while a build held it `FOR UPDATE` those commits waited for the build to end
 (production, 2026-11-12, 5:15 to 6:15 PM ET: 363 marks at a mean of 1,154 ms, 419 s of lock
 wait). The build stores the page and board without writing the row; after it commits,

@@ -893,11 +893,17 @@ async def store_model_group_settings(
         available = principal is not None
     page = None
     compared: list[UUID] = []
+    windows: dict[UUID, tuple[int, int]] = {}
     if available:
         owner_id = settings_row.custom_benchmark_id or settings_row.dataset_id
         assert owner_id is not None
         owner = ModelGroupOwner(owner_id, principal, benchmark, settings_row.kind)
         context = await model_group_context(session, owner)
+        # The board counts failures in the windows this read saw, as the page does.
+        windows = {
+            group.group_id: (group.task_version_from, group.task_version_to)
+            for group in context.groups
+        }
         if context.groups:
             try:
                 # `_families` raises, as the page does, for an unavailable saved task.
@@ -912,4 +918,6 @@ async def store_model_group_settings(
                     )
             except BenchmarkRevisionNotFound:
                 page = None
-    await store_model_setup(session, settings_row, principal, page, compared)
+    await store_model_setup(
+        session, settings_row, principal, page, compared, windows=windows
+    )

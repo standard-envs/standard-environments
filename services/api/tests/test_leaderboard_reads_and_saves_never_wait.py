@@ -38,6 +38,7 @@ from ge_api.routers.custom_benchmarks import (
     update_leaderboard_groups,
 )
 from ge_api.schemas import LeaderboardComparisonGroup, LeaderboardGroupsWrite
+from ge_api.services import analyze_stats
 from ge_api.services import leaderboard_model_groups as groups
 from ge_api.services.custom_benchmarks import load_owned
 from ge_api.services.leaderboard_model_refresh import (
@@ -310,6 +311,61 @@ async def test_a_save_during_a_build_leaves_the_setup_dirty_for_the_next_pass(
     async with factory() as after:
         rebuilt = await after.get(LeaderboardModelSettings, row.id)
         assert rebuilt is not None and not rebuilt.dirty
+
+
+@pytest.mark.parametrize("audience", AUDIENCES)
+async def test_a_build_counts_failures_in_the_windows_it_read(
+    isolated_engine: AsyncEngine, monkeypatch, audience: str
+) -> None:
+    """A save that widens every group's task versions while a build runs leaves that
+    build's board counting failures in the windows its page was built from."""
+    factory, principal, row = await _built_setup(isolated_engine, audience)
+    kind, owner_id = setup_kind(row), _owner_id(row)
+    async with factory() as seed:
+        read_windows = await analyze_stats._group_windows(seed, row.id)
+        await mark_setups(seed, kind, [row.id])
+        await seed.commit()
+        body = await _renamed(seed, principal, row, audience, "Saved")
+    widened = body.model_copy(
+        update={
+            "groups": [
+                group.model_copy(update={"task_version_to": group.task_version_to + 1})
+                for group in body.groups
+            ]
+        }
+    )
+    started, release = asyncio.Event(), asyncio.Event()
+    stored: list[dict] = []
+    read, document = groups.model_group_context, analyze_stats._document
+
+    async def a_long_build(session, owner):
+        """The first build holds the definition it read until released."""
+        context = await read(session, owner)
+        if not started.is_set():
+            started.set()
+            await release.wait()
+        return context
+
+    async def a_board(session, source, items, incomplete, group, windows, board):
+        """Record the windows a board counts failures in."""
+        stored.append(dict(windows or {}))
+        return await document(session, source, items, incomplete, group, windows, board)
+
+    monkeypatch.setattr(groups, "model_group_context", a_long_build)
+    monkeypatch.setattr(analyze_stats, "_document", a_board)
+    building = asyncio.create_task(
+        rebuild_model_group_settings(factory, kind, owner_id)
+    )
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5)
+        async with _impatient(isolated_engine) as impatient, impatient() as saver:
+            await _save(saver, principal, row, audience, widened)
+    finally:
+        release.set()
+    assert await building
+    async with factory() as after:
+        assert await analyze_stats._group_windows(after, row.id) != read_windows
+    assert stored[0] == read_windows
 
 
 class _SlotPerCall(dict):
