@@ -5,3 +5,17 @@
   status: pass
   method: "Read only the two paragraphs this round added to the run-list part (the replica-lag limit and what Zero does not give a viewer) against run_list_rows.py PARTS, _readers and the row assembly, publication.json and publication.test.ts, queries.ts runScope and visibleRuns, run_visibility.withheld_runs, and the scratch replica-lag proof logs. The rest of the note was not re-read."
   details: "Adds the replica-lag known limit (reproduced 2026-11-15 on a running zero-cache with a stand-in authorize, not fixed) and the list of values REST shows that Zero does not: unpublished parts, search_text, task family."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/reland-3-fix-l3"
+  at: "2026-11-16T00:22:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because zero-display-sync.md changed. Searched both for run_list, runs.list, withheld, run-list and search_text: no match in either. Neither note was read through."
+  details: "No change; this PR touched only the run-list part of zero-display-sync.md."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/reland-3-fix-l3"
+  at: "2026-11-16T00:22:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because zero-display-sync.md changed. Searched both for run_list, runs.list, withheld, run-list and search_text: no match in either. Neither note was read through."
+  details: "No change; this PR touched only the run-list part of zero-display-sync.md."
