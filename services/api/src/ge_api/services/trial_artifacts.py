@@ -1481,6 +1481,25 @@ def read_live_control(resolved: ResolvedTrialArtifacts, name: str) -> bytes | No
         return None
 
 
+def read_agent_file(resolved: ResolvedTrialArtifacts, filename: str) -> bytes | None:
+    """One whole file of the trial's `agent/` directory, on this host or stored; None
+    when absent or unsafe. Blocking; a stored file that fails its digest raises."""
+    opened = _open_entry(
+        _Entry(
+            name=f"agent/{filename}",
+            kind="agent-log",
+            root=resolved.trial_dir,
+            segments=("agent",),
+            filename=filename,
+            tree=resolved.tree,
+        )
+    )
+    if opened is None:
+        return None
+    with opened:
+        return opened.read_exact()
+
+
 @dataclass(frozen=True)
 class TrajectoryMetricsSource:
     """A bounded trajectory and original per-source final metrics, including gaps."""

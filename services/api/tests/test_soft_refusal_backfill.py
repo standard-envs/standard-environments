@@ -1,0 +1,241 @@
+"""Stored Claude Code soft refusals (56 on 2026-11-16) keep the fallback model's grade
+until the soft-refusal pass records them as Harbor does: 0 under the requested model."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path, PurePosixPath
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+
+from ge_api.db.tables import Job, JobSubmission, Trial, TrialReward
+from ge_api.services.run_outputs import JobOutputReference, StoredTree
+from ge_api.services.soft_refusal_backfill import REPAIR_KEY, backfill_soft_refusals
+from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
+from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
+from ge_core.models.market import CredentialSource
+from ge_core.ports.runner import RunStatus
+
+#: Trial a286085d's stored grade: the fallback model's, on six dimensions.
+_GRADE = {
+    "reward": 0.5555555555555555,
+    "tool_score": 1.0,
+    "optional_f1": 0.0,
+    "format_error": 0,
+    "positional_f1": 0.6666666666666666,
+    "upstream_reward": 0.0,
+}
+#: The CLI's event in a286085d's retained `agent/claude-code.txt`.
+_FALLBACK = {
+    "type": "system",
+    "subtype": "model_refusal_fallback",
+    "trigger": "refusal",
+    "direction": "retry",
+    "api_refusal_category": "cyber",
+    "model": None,
+    "fallback_model": "claude-sonnet-5",
+}
+_CONFIG = {
+    "judge": {
+        "model": "claude-haiku-5-5",
+        "effort": "medium",
+        "backend": "claude-code",
+        "credential_source": "byo_api_key",
+    },
+    "harness": "claude-code",
+    "model_name": "claude-sonnet-5",
+    "environment": {"type": "docker", "source_build": False},
+    "agent_options": {"reasoning_effort": "high"},
+    "model_provider": "anthropic",
+    "harness_version": "2.1.323",
+    "reasoning_effort": "high",
+    "credential_source": "byo_api_key",
+}
+
+
+async def _stored_trial(session, root: Path, *, refused: bool) -> Trial:
+    """A finished batch trial shaped as ingest stored a286085d, its stream on disk."""
+    job_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            env=[],
+            credentials=[],
+            submitted_by="dev-admin",
+            status=RunStatus.SUCCEEDED,
+            environment="gcpbatch",
+            harbor_job_config={},
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=job_id, n_total_trials=1))
+    await session.flush()
+    name = "sha256-e1140f0a94a6d962e23fab9f2__qrAWHrn"
+    finished = {
+        "started_at": "2026-11-15T21:40:01Z",
+        "finished_at": "2026-11-15T21:41:12Z",
+    }
+    trial = Trial(
+        trial_id=uuid4(),
+        job_id=job_id,
+        trial_name=name,
+        task_name="cybench/nmap-scan-001",
+        agent_name="claude-code",
+        agent_version="2.1.323",
+        model_name="claude-sonnet-5-5",
+        model_provider="anthropic",
+        resolved_model_name="claude-sonnet-5",
+        submitted_by="dev-admin",
+        credential_source=CredentialSource.BYO_API_KEY,
+        started_at=datetime(2026, 11, 15, 21, 40, tzinfo=UTC),
+        evaluation_config=_CONFIG,
+        evaluation_config_digest=(
+            "sha256:1fcdb0284375f35d2122e8ae86a31082d30f8c00a0aba51db9e75101d10d030e"
+        ),
+        harbor_payload={
+            "trial_name": name,
+            "task_name": "cybench/nmap-scan-001",
+            "config": {
+                "agent": {
+                    "name": "claude-code",
+                    "model_name": "anthropic/claude-sonnet-5-5",
+                    "kwargs": {"version": "2.1.323", "reasoning_effort": "high"},
+                }
+            },
+            "agent_info": {
+                "name": "claude-code",
+                "version": "2.1.323",
+                "model_info": {"name": "claude-sonnet-5-5", "provider": "anthropic"},
+            },
+            "agent_execution": finished,
+            "verifier": finished,
+            "exception_info": None,
+            "verifier_result": {"rewards": dict(_GRADE)},
+            "_ge_evidence_authority": "batch_attested",
+            **finished,
+        },
+    )
+    session.add(trial)
+    await session.flush()
+    for dimension, value in _GRADE.items():
+        session.add(
+            TrialReward(
+                trial_id=trial.trial_id,
+                dimension=dimension,
+                value=float(value),
+                status="scored",
+            )
+        )
+    await session.flush()
+    agent = root / "jobs" / str(job_id) / name / "agent"
+    agent.mkdir(parents=True)
+    events = [
+        {"type": "system", "subtype": "init", "model": "claude-sonnet-5-5"},
+        *([_FALLBACK] if refused else []),
+        {"type": "result", "subtype": "success", "is_error": False, "result": "nmap"},
+    ]
+    (agent / "claude-code.txt").write_text(
+        "".join(json.dumps(event) + "\n" for event in events)
+    )
+    return trial
+
+
+def _resolver(root: Path, trials: dict[UUID, tuple[UUID | None, str]], *, stored: bool):
+    """Each trial's tree (by its job id and name) on this host, or (*stored*) shipped
+    to a bucket and read from its manifest, as the admin resolver reads a phase tree."""
+
+    async def resolve(trial_id: UUID) -> ResolvedTrialArtifacts | None:
+        """The trial's artifacts, stored or on this host."""
+        job_id, name = trials[trial_id]
+        local = root / "jobs" / str(job_id) / name
+        if not stored:
+            return ResolvedTrialArtifacts(
+                trial_id=trial_id,
+                trial_dir=local,
+                job_dir=root,
+                agent_name="claude-code",
+            )
+        bucket = LocalFileStorage(root.parent / f"{root.name}-bucket")
+        shipped = await bucket.put_dir_layered(root / "jobs")
+        entries = decode_layer_manifest(
+            await read_layer_manifest(bucket, shipped.digest)
+        )
+        return ResolvedTrialArtifacts(
+            trial_id=trial_id,
+            trial_dir=PurePosixPath(local.relative_to(root / "jobs").as_posix()),
+            job_dir=PurePosixPath("."),
+            agent_name="claude-code",
+            tree=StoredTree(bucket, {entry.path: entry for entry in entries}),
+            reference=JobOutputReference(None, bucket, shipped.digest),
+        )
+
+    return resolve
+
+
+async def _rewards(session, trial_id: UUID) -> dict[str, tuple[float | None, str]]:
+    """The trial's stored reward rows by dimension."""
+    rows = await session.execute(
+        sa.select(TrialReward.dimension, TrialReward.value, TrialReward.status).where(
+            TrialReward.trial_id == trial_id
+        )
+    )
+    return {dimension: (value, status) for dimension, value, status in rows}
+
+
+@pytest.mark.parametrize("stored", [False, True])
+async def test_a_stored_soft_refusal_scores_0_under_the_requested_model(
+    session, users, tmp_path, stored
+) -> None:
+    """Red before: no such pass. The retained stream's fallback event, not the stored
+    grade, decides; a dry run changes nothing and a second run finds nothing."""
+    refused = await _stored_trial(session, tmp_path, refused=True)
+    graded = await _stored_trial(session, tmp_path, refused=False)
+    # The pass commits per trial, which expires these objects until a refresh.
+    refused_id, graded_id = refused.trial_id, graded.trial_id
+    resolve = _resolver(
+        tmp_path,
+        {t.trial_id: (t.job_id, t.trial_name) for t in (refused, graded)},
+        stored=stored,
+    )
+
+    preview = await backfill_soft_refusals(session, resolve, dry_run=True)
+    assert [
+        (r.trial_id, r.filed_under, r.filed_after, r.reward_before)
+        for r in preview.repaired
+    ] == [(refused_id, "claude-sonnet-5", "claude-sonnet-5-5", _GRADE["reward"])]
+    assert preview.failed_trial_ids == []
+    await session.refresh(refused)
+    assert REPAIR_KEY not in refused.harbor_payload
+    assert refused.resolved_model_name == "claude-sonnet-5"
+    assert len(await _rewards(session, refused_id)) == len(_GRADE)
+
+    applied = await backfill_soft_refusals(session, resolve)
+    assert [r.trial_id for r in applied.repaired] == [refused_id]
+    assert applied.failed_trial_ids == []
+    await session.refresh(refused)
+    payload = refused.harbor_payload
+    assert payload["exception_info"]["exception_type"] == "AgentSafetyRefusalError"
+    assert '"model_refusal_fallback"' in payload["exception_info"]["exception_message"]
+    assert payload["verifier_result"]["rewards"] == {"reward": 0}
+    assert payload["_ge_score_reason"] == "refusal"
+    assert await _rewards(session, refused_id) == {"reward": (0.0, "scored")}
+    assert refused.exception_type is None
+    assert refused.resolved_model_name == "claude-sonnet-5-5"
+    assert (refused.evaluation_config or {}).get("model_name") == "claude-sonnet-5-5"
+    audit = payload[REPAIR_KEY]
+    assert audit["verifier_result"] == {"rewards": _GRADE}
+    assert audit["resolved_model_name"] == "claude-sonnet-5"
+    assert {row["dimension"] for row in audit["rewards"]} == set(_GRADE)
+
+    await session.refresh(graded)
+    assert REPAIR_KEY not in graded.harbor_payload
+    assert graded.resolved_model_name == "claude-sonnet-5"
+    assert len(await _rewards(session, graded_id)) == len(_GRADE)
+
+    again = await backfill_soft_refusals(session, resolve)
+    assert again.repaired == []
+    assert again.failed_trial_ids == []

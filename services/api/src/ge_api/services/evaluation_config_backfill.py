@@ -64,6 +64,7 @@ async def backfill_evaluation_configs(
     job_id: UUID | None = None,
     dry_run: bool = False,
     after: UUID | None = None,
+    trial_id: UUID | None = None,
 ) -> EvaluationConfigBackfillReport:
     """Populate missing trial configuration identities, and re-prove a regrade proven
     under a credential source other than its source agent job's, in stable pages."""
@@ -99,6 +100,8 @@ async def backfill_evaluation_configs(
     )
     if job_id is not None:
         query = query.where(Trial.job_id == job_id)
+    if trial_id is not None:
+        query = query.where(Trial.trial_id == trial_id)
     if after is not None:
         query = query.where(Trial.trial_id > after)
     if limit is not None:

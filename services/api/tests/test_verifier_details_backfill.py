@@ -1177,6 +1177,7 @@ async def test_a_dry_run_prints_what_the_applied_run_then_does(
             include_score_reasons=False,
             include_graded_timeouts=True,
             include_grader_refusals=True,
+            include_soft_refusals=False,
         )
         assert await cli._run_attempt_outcome_backfill(args) == 0
         printed.append(capsys.readouterr().out)
