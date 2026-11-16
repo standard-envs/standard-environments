@@ -1,0 +1,32 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/eq-09b-zero-stays-up"
+  at: "2026-11-16T20:23:26Z"
+  kind: reread
+  status: pass
+  method: "Read the new Zero paragraph after the pilot rollout text, the Build images row and the prune sentence in the Deploy row against scripts/build_hosted_image.py (content_version, add_tag, main), build-images.yml:67, deploy.yml:100-102, scripts/prune_hosted_images.py superseded (both holds read every tag; descends skips non-sha- tags) and infra/zero/ge-zero-release.sh's same-image branch. Counts are from one journalctl -t ge-zero-release read on ge-dev-zero and gh run list for deploy.yml. The rest of the runbook was not re-read."
+  details: "Zero's image is tagged by a hash of its build inputs and Alpine's CA bundle; a merge that changes neither reuses the running digest and adds its sha- tag, so the Zero VM keeps its container (46 recreations on 2026-11-15); both prune holds read every tag."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/eq-09b-zero-stays-up"
+  at: "2026-11-16T20:23:27Z"
+  kind: reread
+  status: pass
+  method: "Read the CA bundle sentence against services/zero/Dockerfile (ARG GE_CONTENT_VERSION before the apk upgrade) and build_hosted_image.py's content_version and build_command; a local --no-push build showed the CA step cached at the same version and rerun at another. The rest of the note was not re-read."
+  details: "The CA refresh layer follows GE_CONTENT_VERSION, the content tag, instead of GE_SOURCE_COMMIT."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/eq-09b-zero-stays-up"
+  at: "2026-11-16T20:23:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli/tests/test_aikido_dependency_floors.py changed one row of test_the_ca_refresh_reruns_on_each_release (Zero's ARG is now GE_CONTENT_VERSION). Searched the note for ca_refresh, CA bundle, ca-certificates, GE_SOURCE_COMMIT and apk and found none; its floor-row and lockfile steps are untouched. Not read otherwise."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-09b-zero-stays-up"
+  at: "2026-11-16T20:24:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md, which it depends on, changed one sentence (Zero's CA refresh layer now follows GE_CONTENT_VERSION, the content tag). Searched it for GE_SOURCE_COMMIT, GE_CONTENT_VERSION, ca-certificates, CA bundle, build_hosted_image, zero image, image tag, content-, sha-< and recreat and found none. Not read otherwise."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/eq-09b-zero-stays-up"
+  at: "2026-11-16T20:24:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md, which it depends on, changed one sentence (Zero's CA refresh layer now follows GE_CONTENT_VERSION, the content tag). Searched it for GE_SOURCE_COMMIT, GE_CONTENT_VERSION, ca-certificates, CA bundle, build_hosted_image, zero image, image tag, content-, sha-< and recreat and found none. Not read otherwise."

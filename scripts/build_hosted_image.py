@@ -216,8 +216,8 @@ def _stage_web(context: Path) -> None:
     )
 
 
-#: Zero's manifest, lockfile, sources and the pinned Node installer at HEAD: the stage
-#: archives them and the tag hashes them, so the two never disagree.
+#: Zero's manifest, lockfile, sources and pinned Node installer. The stage archives
+#: these paths at HEAD and the tag hashes them there, so the tag covers every file.
 _ZERO_INPUTS = (
     "services/zero/package.json",
     "services/zero/package-lock.json",
@@ -256,11 +256,11 @@ class HostedImage:
     stage: Callable[[Path], None]
     base: str | None = None
     build_args: tuple[str, ...] = ()
-    #: For an image whose content does not depend on the commit, the HEAD paths it is
-    #: built from: its tag is then a hash of them, not the commit.
+    #: The HEAD paths an image is built from, set only when its content does not
+    #: depend on the commit; its tag is then a hash of these files, not the commit.
     inputs: tuple[str, ...] = ()
-    #: Alpine packages its Dockerfile upgrades unpinned; the versions Alpine's index
-    #: offers when the build starts join that hash.
+    #: Alpine packages its Dockerfile upgrades without a pin; the tag also hashes the
+    #: version of each that Alpine's index offers when the build starts.
     apk_upgrades: tuple[str, ...] = ()
 
 
@@ -307,8 +307,8 @@ def final_base(dockerfile: Path) -> str:
 
 
 def alpine_version(image: str, package: str) -> str:
-    """The version of *package* Alpine's index offers *image* now, asked of the image's
-    own apk without installing it, so it reads the repositories the build will."""
+    """The version of *package* Alpine's index offers *image* now, read with the
+    image's own apk, which installs nothing and reads the build's repositories."""
     found = subprocess.run(
         ["docker", "run", "--rm", "--platform", "linux/amd64", "--user", "root"]
         + ["--entrypoint", "apk", image, "--no-cache", "search", "-x", package],
@@ -327,8 +327,8 @@ def alpine_version(image: str, package: str) -> str:
 
 
 def content_version(image: HostedImage) -> str:
-    """The version of an image named by what goes into it: its inputs, Dockerfile and
-    ignore file at HEAD, and the Alpine upgrades the index offers now, hashed."""
+    """`content-` and a SHA-256 of the image's inputs, Dockerfile and ignore file at
+    HEAD and of the versions Alpine's index offers now for its `apk_upgrades`."""
     dockerfile = image.dockerfile.relative_to(REPO_ROOT).as_posix()
     listed = subprocess.run(
         ["git", "-C", str(REPO_ROOT), "ls-tree", "-r", "HEAD", "--", *image.inputs]
@@ -353,8 +353,8 @@ def build_command(
 ) -> list[str]:
     """The buildx command for *image* at *tag*, and at *release* when given, pushing
     or loading it."""
-    # An image named by its content never hears of the commit: its version reruns the
-    # layers that follow it, so a newer Alpine bundle is installed rather than cached.
+    # A content-named image gets its version as the build arg instead of the commit,
+    # so the layers after the ARG rerun when a new Alpine bundle changes the version.
     if image.inputs:
         version = f"GE_CONTENT_VERSION={tag.rsplit(':', 1)[1]}"
     else:
@@ -411,8 +411,8 @@ def pushed_reference(tag: str) -> str | None:
 
 
 def add_tag(ref: str, tag: str) -> None:
-    """Put *tag* on the pushed digest *ref*, which stays the same; a refusal stops the
-    build, since the prune holds a release's build only by its tag."""
+    """Add *tag* to the pushed digest *ref*, leaving the digest unchanged. A refusal
+    exits, since the prune's release hold finds a release's image only by this tag."""
     added = subprocess.run(
         ["gcloud", "artifacts", "docker", "tags", "add", ref, tag, "--quiet"],
         capture_output=True,
@@ -477,7 +477,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--image-version",
         default=None,
-        help="The tag's version; an image named by its content gets it as a 2nd tag.",
+        help="The tag's version, or a second tag on an image named by its content.",
     )
     parser.add_argument("--print", dest="print_only", action="store_true")
     parser.add_argument("--no-push", action="store_true")

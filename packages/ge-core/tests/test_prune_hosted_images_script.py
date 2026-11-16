@@ -285,6 +285,29 @@ def test_a_build_a_release_reuses_keeps_every_tag_it_carries(monkeypatch) -> Non
     }
 
 
+def test_a_queued_merge_that_reuses_an_older_build_keeps_it(monkeypatch) -> None:
+    """PR 09b: a queued later merge whose Zero inputs match an older build just tags
+    it, and the 2026-11-14 later-commit hold reads every tag, so that build stays."""
+    reused = _pushed(_NIGHT["9f94"], "05:00:50")
+    reused[-1]["tags"] += [f"content-{'a' * 64}", f"sha-{_NIGHT['99c3']}"]
+    versions = [
+        *reused,
+        *_pushed(_NIGHT["00e5"], "05:09:00"),
+        *_pushed(_NIGHT["52d4"], "05:14:57"),
+        *_pushed(_NIGHT["7106"], "05:19:28"),
+    ]
+
+    kept = _replay(monkeypatch, versions, _NIGHT["7106"])
+
+    assert kept == {
+        f"sha-{_NIGHT['9f94']}",
+        f"content-{'a' * 64}",
+        f"sha-{_NIGHT['99c3']}",
+        f"sha-{_NIGHT['52d4']}",
+        f"sha-{_NIGHT['7106']}",
+    }
+
+
 def test_a_tag_whose_commit_git_cannot_place_falls_back_to_the_newest_builds(
     monkeypatch,
 ) -> None:

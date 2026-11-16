@@ -1180,7 +1180,7 @@ def test_two_commits_with_the_same_zero_inputs_name_the_same_image(
 def test_one_changed_byte_in_any_zero_input_names_a_new_image(
     path: str, tmp_path: Path, monkeypatch, capsys
 ) -> None:
-    """Every file the build reads, the ignore file BuildKit filters it with included,
+    """Every file the build reads, including the ignore file BuildKit filters it with,
     is in the tag, so a change to any of them builds and swaps Zero."""
     mod = _load()
     repo = _zero_repo(tmp_path, monkeypatch, mod, ["20261020-r0"])
@@ -1221,7 +1221,8 @@ def test_a_new_base_digest_names_a_new_image(
 def test_a_newer_ca_bundle_names_a_new_image(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
-    """Alpine serves only its newest bundle; a new one renames Zero with no commit."""
+    """Alpine serves only its newest bundle, and a new one renames Zero though no file
+    changed."""
     mod = _load()
     bundle = ["20261020-r0"]
     _zero_repo(tmp_path, monkeypatch, mod, bundle)
@@ -1274,8 +1275,8 @@ def test_the_staged_zero_files_are_the_files_its_tag_hashes(
 
 
 def test_zero_builds_with_its_version_in_place_of_the_commit(tmp_path: Path) -> None:
-    """The commit leaves Zero's build: the content version, which moves with Alpine's
-    bundle, is what reruns the Dockerfile's CA refresh."""
+    """Zero's build arg is the content version instead of the commit, so a new Alpine
+    bundle, which changes that version, reruns the Dockerfile's CA refresh."""
     mod = _load()
     tag = "r.example/p/ge/zero:content-abc"
 
@@ -1317,8 +1318,8 @@ def _tagging(monkeypatch, mod, exit_code: int = 0) -> list[list[str]]:
 def test_a_reused_zero_image_gets_the_releases_tag_on_the_same_digest(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
-    """Proposal A (PR 09b): the release's `sha-` tag goes on the digest it reuses, so
-    the prune's release and later-commit holds keep the build Zero runs."""
+    """PR 09b: a release that reuses a digest puts its own `sha-` tag on it, so the
+    prune's release and later-commit holds keep the build Zero runs."""
     mod = _load()
     _zero_repo(tmp_path, monkeypatch, mod, ["20261020-r0"])
     monkeypatch.setattr(mod, "_refuse_if_dirty", lambda *, allow_dirty: None)
@@ -1380,7 +1381,7 @@ def test_a_new_zero_image_is_pushed_under_both_tags(
 def test_a_refused_release_tag_stops_the_release(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
-    """Without its `sha-` tag the reused build has nothing holding it in the prune, so
+    """Without its `sha-` tag the prune's release hold cannot find the reused build, so
     the step fails instead of naming a digest the next prune may delete."""
     mod = _load()
     _zero_repo(tmp_path, monkeypatch, mod, ["20261020-r0"])
@@ -1413,8 +1414,8 @@ def test_a_reuse_with_no_release_version_tags_nothing(
 
 
 def test_the_bundle_version_is_read_from_the_last_stages_base(monkeypatch) -> None:
-    """The final stage's own apk answers, in the shape apk-tools 3.0.8 printed in Zero's
-    base on 2026-11-16 while the image itself held 20260909-r0."""
+    """The search runs in the final stage's base; the stub prints what apk-tools 3.0.8
+    printed there on 2026-11-16, when that image itself held 20260909-r0."""
     mod = _load()
     asked: list[list[str]] = []
     real_run = mod.subprocess.run
@@ -1439,7 +1440,7 @@ def test_the_bundle_version_is_read_from_the_last_stages_base(monkeypatch) -> No
 
 
 def test_an_unreadable_bundle_version_stops_the_build(monkeypatch) -> None:
-    """No version means no honest tag, so the build stops rather than guess one."""
+    """With no version the tag cannot cover the bundle, so the build stops."""
     mod = _load()
     real_run = mod.subprocess.run
 
