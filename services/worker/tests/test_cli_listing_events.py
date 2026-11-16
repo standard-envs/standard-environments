@@ -476,6 +476,9 @@ async def test_the_reconcile_wakes_the_consumer_only_while_a_listing_waits(queue
     assert queue.notices.empty()
     await enqueue(queue)
     await settle(queue)
+    assert await listing.wake_for_waiting_listings(pending) is True
+    notice = await asyncio.wait_for(queue.notices.get(), 2)
+    assert notice == listing.LISTING_QUEUE_SUBJECT
     async with pending() as session, session.begin():
         await claim_listings(session, lease=timedelta(seconds=1.5), limit=1)
     await settle(queue)

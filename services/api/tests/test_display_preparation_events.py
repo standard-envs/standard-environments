@@ -461,34 +461,40 @@ async def test_a_failed_retry_delay_doubles_with_no_ceiling(queue, monkeypatch):
     assert 2**10 - 5 < queue.delay <= 2**10
 
 
-async def test_the_reconcile_wakes_the_consumer_only_while_a_request_is_due(queue):
-    """The `display-preparation-asks` pass sends the queue's notice for a due request,
-    so work a long failure backoff left drains within one reconcile period."""
-
-    async def quiet() -> bool:
-        """Whether the pass sent no notice, once any the setup committed is drained."""
-        await asyncio.sleep(0.2)
-        return queue.notices.empty()
-
-    async def settle() -> None:
-        """Drain the notices a setup write committed."""
-        await asyncio.wait_for(queue.notices.get(), 2)
-        await asyncio.sleep(0.2)
-        while not queue.notices.empty():
-            queue.notices.get_nowait()
-
+@pytest.mark.parametrize(
+    ("row", "wakes"),
+    [
+        ({"delay": 3600}, False),
+        ({"attempts": preparation.MAX_ATTEMPTS}, False),
+        ({"attempts": preparation.MAX_ATTEMPTS, "lease": True}, True),
+        ({"attempts": preparation.MAX_ATTEMPTS - 1}, True),
+    ],
+    ids=[
+        "not due",
+        "exhausted",
+        "exhausted with a lease",
+        "due retry with attempts left",
+    ],
+)
+async def test_the_reconcile_wakes_the_consumer_only_for_a_claimable_request(
+    queue, row, wakes
+):
+    """The `display-preparation-asks` pass sends the queue's notice for a request a
+    claim could take, so work a long failure backoff left drains within one period."""
     assert await preparation.wake_for_due_display_jobs(queue.factory) is False
-    assert await quiet()
-    await enqueue(queue, delay=3600)
-    await settle()
-    await enqueue(queue, attempts=preparation.MAX_ATTEMPTS)
-    await settle()
-    assert await preparation.wake_for_due_display_jobs(queue.factory) is False
-    assert await quiet()
-    await enqueue(queue, attempts=preparation.MAX_ATTEMPTS, lease=True)
-    await settle()
-    assert await preparation.wake_for_due_display_jobs(queue.factory) is True
+    await asyncio.sleep(0.2)
+    assert queue.notices.empty()
+    await enqueue(queue, **row)
     await asyncio.wait_for(queue.notices.get(), 2)
+    await asyncio.sleep(0.2)
+    while not queue.notices.empty():
+        queue.notices.get_nowait()
+    assert await preparation.wake_for_due_display_jobs(queue.factory) is wakes
+    if wakes:
+        await asyncio.wait_for(queue.notices.get(), 2)
+    else:
+        await asyncio.sleep(0.2)
+        assert queue.notices.empty()
 
 
 async def test_failed_preparation_retries_at_its_persisted_deadline(queue):

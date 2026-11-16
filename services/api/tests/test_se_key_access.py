@@ -1292,11 +1292,12 @@ async def test_a_notice_ends_the_wait_a_failed_pass_rests_in(monkeypatch) -> Non
         await asyncio.wait_for(running, 1)
 
 
+@pytest.mark.parametrize("kind", ["saved_key", "se_key", "record_switch"])
 async def test_the_reconcile_wakes_the_consumer_only_while_an_ask_waits(
-    session,
+    session, kind: str
 ) -> None:
-    """The `gateway-sync-asks` pass sends the consumer's notice for any waiting ask, so
-    asks a failing pass left drain within one reconcile period."""
+    """The `gateway-sync-asks` pass sends the consumer's notice for a waiting ask of any
+    kind, so asks a failing pass left drain within one reconcile period."""
     sessions = worker_sessions(session)
     with _notified(session) as sent:
         assert await se_key_access.wake_for_waiting_syncs(sessions) is False
@@ -1304,7 +1305,7 @@ async def test_the_reconcile_wakes_the_consumer_only_while_an_ask_waits(
 
     session.add(
         GatewaySyncAsk(
-            kind="se_key", subject="beast-prefix", gateway_id="https://gateway.test"
+            kind=kind, subject="beast-prefix", gateway_id="https://gateway.test"
         )
     )
     await session.flush()
