@@ -300,9 +300,9 @@ async def _suggesting_server(at: int) -> AsyncIterator[WorkflowEnvironment]:
     skip when the CLI is not installed."""
     binary = shutil.which("temporal")
     if binary is None:
-        # Review findings (a skip hides the hand-over; CI skips it) do not hold:
-        # mise.toml pins this CLI for the pre-push gate, the record (ci.yml tests only
-        # on dispatch), and five sibling test files skip the same way without it.
+        # Skipping without the CLI is deliberate: mise.toml pins it for the pre-push
+        # gate, the record (ci.yml runs tests only on dispatch), and five sibling
+        # test files skip the same way.
         pytest.skip("the temporal CLI (mise.toml) is not installed")
     env = await WorkflowEnvironment.start_local(
         dev_server_existing_path=binary,
@@ -357,8 +357,8 @@ async def test_asks_arriving_during_passes_end_the_run_before_the_pass_budget() 
         ]
         await env.client.get_workflow_handle(handle.id).terminate()
         passes.gate.set()
-    # Review finding (the bound is flaky) does not hold: a run ends at its first pass
-    # after 40 events, and 15 asks add at most 60 (measured: 57 to 60 when it ended).
+    # The bound does not flake: a run ends at its first pass after 40 events, and 15
+    # asks add at most 60 (measured: 57 to 60 when it ended).
     assert len(runs) > 1
     assert max(lengths) < 3 * SUGGEST_AT, lengths
 
