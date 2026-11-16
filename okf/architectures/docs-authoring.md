@@ -83,7 +83,8 @@ payer row of the attempt table, the quoted refusals (`OWNER_KEYS_SPEND_REFUSAL`,
 reason and `NO_OWN_CREDENTIAL`), the labels `compute-usage.tsx` and `compute-usage-client.ts` draw, the Python
 floor, the words "checkout" and "clone" and the commands `uv sync` and `uv run se doctor` in the CLI's Set up (`se` is
 a script in `cli/pyproject.toml` whose target must resolve to the `app` the test imports, so a retargeted script turns it
-red, and `doctor` a command of that app), and both switch defaults against `plugin_launch`.
+red, and `doctor` a command of that app; the `ge` alias of the same target is not checked, since no guide names it), and
+both switch defaults against `plugin_launch`.
 `validate-and-push` states what stops `se push` (a structure failure or a flagged credential stops
 it; a missing `[ge]` profile or canary only prints a note), how `--allow` globs clear a checked file,
 and that `--repo` says after the upload whether that GitHub repository is connected, even when a `--trust` receipt is then refused, and which URLs it takes (`repo-sources.md`);
