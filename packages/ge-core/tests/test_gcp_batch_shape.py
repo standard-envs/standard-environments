@@ -316,6 +316,8 @@ async def test_a_run_groups_shared_machine_type_is_never_shrunk(tmp_path, monkey
     assert request.machine_type == "n2-standard-4"
 
 
+# Review finding shown invalid: these cases test `_submit_shape`, this module's subject,
+# and share its `_launched` harness, so they stay in this module.
 async def test_a_named_machine_type_sizes_up_to_the_task(tmp_path, monkeypatch):
     """#1785: a launch naming e2-standard-4 kept it for an 8-CPU task; the task is now
     sized in the named type's family, to e2-standard-8."""
@@ -339,17 +341,32 @@ async def test_a_named_machine_type_whose_family_cannot_hold_the_task_is_refused
 
 
 async def test_a_named_type_of_unknown_size_is_refused(tmp_path, monkeypatch):
-    """PR 1890 review: e2-micro's memory is not in any table, so it cannot be shown
-    to hold the 8-CPU task and is refused."""
+    """e2-micro's memory is not in any table, so it cannot be shown to hold the 8-CPU
+    task and is refused."""
     from ge_core.adapters.gcp_batch_runner import GcpBatchRefused
 
     with pytest.raises(GcpBatchRefused, match="8 vCPUs.*e2-micro"):
         await _launched(tmp_path, monkeypatch, REMOTION, machine_type="e2-micro")
 
 
+@pytest.mark.parametrize(
+    ("named", "memory_mb"), [("c2-standard-4", 16384), ("n1-standard-8", 32768)]
+)
+async def test_a_known_named_type_smaller_than_the_task_is_refused(
+    tmp_path, monkeypatch, named, memory_mb
+):
+    """A named type with no sizing row is refused when its known shape is short of the
+    task's vCPUs (c2-standard-4 has 4 of 8) or memory (n1-standard-8, 30 of 32 GiB)."""
+    from ge_core.adapters.gcp_batch_runner import GcpBatchRefused
+
+    task = REMOTION.replace(b"memory_mb = 16384", f"memory_mb = {memory_mb}".encode())
+    with pytest.raises(GcpBatchRefused, match=f"the named {named} is smaller"):
+        await _launched(tmp_path, monkeypatch, task, machine_type=named)
+
+
 async def test_a_named_highcpu_type_below_the_task_sizes_up(tmp_path, monkeypatch):
-    """PR 1890 review: e2-highcpu-4 (4 vCPUs, 4 GiB) named for an 8-CPU, 16 GiB task
-    is a floor, so the task runs on e2-standard-8 instead of being refused."""
+    """e2-highcpu-4 (4 vCPUs, 4 GiB) named for an 8-CPU, 16 GiB task is a floor, so
+    the task runs on e2-standard-8 instead of being refused."""
     h, _ = await _launched(tmp_path, monkeypatch, REMOTION, machine_type="e2-highcpu-4")
     [request] = h.batch.requests
     assert request.machine_type == "e2-standard-8"
@@ -367,8 +384,8 @@ async def test_a_named_highcpu_type_that_holds_the_task_is_kept(tmp_path, monkey
 async def test_a_named_highmem_type_may_size_up_to_a_standard_one(
     tmp_path, monkeypatch
 ):
-    """PR 1890 review: no n2d highmem type has 128 vCPUs, so the named n2d-highmem-96
-    was refused; n2d-standard-224 holds the task and the named type's 768 GiB."""
+    """No n2d highmem type has 128 vCPUs, so a named n2d-highmem-96 sizes up to
+    n2d-standard-224, which holds the task and the named type's 768 GiB."""
     big = REMOTION.replace(b"cpus = 8", b"cpus = 128").replace(
         b"memory_mb = 16384", b"memory_mb = 512000"
     )
@@ -383,8 +400,8 @@ async def test_a_named_highmem_type_may_size_up_to_a_standard_one(
 async def test_a_named_type_that_holds_the_task_floors_its_fallbacks(
     tmp_path, monkeypatch, named
 ):
-    """PR 1890 review: a named type that holds an 8-CPU task, from a sized family or
-    one with no sizing row (c2), was not marked sized, so a 4-vCPU fallback stayed."""
+    """A named type that holds an 8-CPU task, from a sized family or one with no
+    sizing row (c2), is marked sized, so every fallback holds its vCPUs and memory."""
     from ge_core.adapters.gcp_batch_runner import _chosen
     from ge_core.gcp_batch.handle import GcpBatchHandle
     from ge_core.metering.shapes import machine_shape
@@ -577,8 +594,8 @@ async def test_declared_storage_alone_sizes_the_boot_disk(tmp_path, monkeypatch)
 
 
 async def test_a_quota_check_reads_the_disk_the_launch_gives(tmp_path, monkeypatch):
-    """PR 1890 review: a group's quota check counted the 50 GB default for a task
-    declaring 100 GiB of storage; the runner reports 120 GB before and after submit."""
+    """A group's quota check reads the disk the launch gives, 120 GB for 100 GiB of
+    declared storage, both before submit and from the handle after."""
     from ge_core.gcp_batch.handle import GcpBatchHandle
     from ge_core.gcp_batch.testing import Harness
 
@@ -1061,8 +1078,8 @@ def test_a_named_highcpu_type_is_its_own_fit():
 
 
 def test_a_fallback_fits_a_named_custom_types_memory():
-    """PR 1890 review (Devin): custom memory read as 0, so e2-standard-32 shrank to
-    e2-standard-8 (32 GiB) and n1-standard-8 (30 GiB) stayed under 64 GiB."""
+    """Fallbacks hold a named custom type's memory, so e2-standard-32 fits
+    n2-custom-8-65536 as e2-highmem-8 and n1-standard-8 (30 GiB) is dropped."""
     from ge_core.adapters.gcp_batch_runner import _fit_to
 
     named = "n2-custom-8-65536"
@@ -1381,8 +1398,8 @@ async def test_a_grader_that_peaked_low_gets_a_smaller_vm_and_matching_limits(
 
 
 async def test_a_named_cpu_type_floors_a_grader_that_peaked_low(tmp_path, monkeypatch):
-    """PR 1890 review: the floor test checked the agent only; a separately sized grader
-    that peaked low keeps the named type's vCPUs and memory, with no lowered limits."""
+    """A separately sized grader that peaked low keeps the named type's vCPUs and
+    memory, with no lowered limits."""
     from ge_core.gcp_batch.manifest import GRADER_PEAK
     from ge_core.metering.shapes import machine_shape
 
