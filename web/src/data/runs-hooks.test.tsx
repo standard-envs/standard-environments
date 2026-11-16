@@ -614,8 +614,19 @@ describe("a search the replica keeps live", () => {
     const { Wrapper } = liveWrapper();
     renderHook(() => useRuns(VIEWER, { q: "gpt", status: "running" }), { wrapper: Wrapper });
     await settle();
-    expect(streamSubjects()).toEqual([`user:${VIEWER}`]);
+    expect(streamSubjects()).toEqual([`job_stage:${rowId(1)}`, `job_stage:${rowId(2)}`, `user:${VIEWER}`]);
     await act(async () => { emitChange([`user:${VIEWER}`]); await vi.advanceTimersByTimeAsync(1); });
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a status-filtered search's moving runs on their stage subjects, so another person's run finishing leaves it", async () => {
+    const read = vi.spyOn(api, "fetchRuns").mockResolvedValue(page(listed));
+    replica.connected = true;
+    replica.byIds = [stored(1, "running"), stored(2, "running")];
+    const { Wrapper } = liveWrapper();
+    renderHook(() => useRuns(VIEWER, { q: "gpt", status: "running" }), { wrapper: Wrapper });
+    await settle();
+    await act(async () => { emitChange([`job_stage:${rowId(1)}`]); await vi.advanceTimersByTimeAsync(1); });
     expect(read).toHaveBeenCalledTimes(2);
   });
 

@@ -142,8 +142,12 @@ function useReplicatedStatus(page: RunPage | null | undefined): { data: RunPage 
 /** The subject that says a list changed: a run moving adds a row to a list filtered to an active
  *  status and reorders one sorted by status, which `user_runs:` leaves out. */
 function runListSubject(devUserId: string, query: RunQuery) {
-  const moves = query.sort === "status" || [query.status ?? []].flat().some(isActiveRunStatus);
-  return moves ? liveSubject.user(devUserId) : liveSubject.userRuns(devUserId);
+  return movesWithStatus(query) ? liveSubject.user(devUserId) : liveSubject.userRuns(devUserId);
+}
+
+/** Whether a run's status moving changes which runs the query lists or their order: a filter to an active status, or a sort by status. */
+function movesWithStatus(query: RunQuery) {
+  return query.sort === "status" || [query.status ?? []].flat().some(isActiveRunStatus);
 }
 
 /** The runs a stored row set holds as REST lists them; undefined where a row the web code cannot parse leaves the page to REST. */
@@ -239,9 +243,10 @@ export function useRuns(
   if (delivered.key !== deliveredKey || deliveredIds.size !== delivered.ids.size) setDelivered({ key: deliveredKey, ids: deliveredIds });
   const searchLive = viaRest && Boolean(query.q) && (searched === ZERO_PENDING || Array.isArray(searched));
   const live = useReplicatedStatus(searchLive ? undefined : rest);
-  // The viewer's runs changing re-read a list or a search, whose matches move with them; a search's rows ride `runs.byIds`, so it keeps no job subjects.
-  // Each run REST still shows moving keeps its subject, so a replica showing it finished does not drop the notice that brings the final read.
-  useLiveSubjects(viaRest ? [enabled && runListSubject(devUserId, query), ...(searchLive ? [] : activeJobSubjects(rest, live.staged))] : [], queryKey);
+  // The viewer's runs changing re-read a list or a search; a search's rows ride `runs.byIds`, which reapplies none of its filters, so a search
+  // whose matches move with status keeps each moving run's stage subject. Each run REST still shows moving keeps its subject the same way.
+  const searchStages = searchLive && movesWithStatus(query) ? activeJobSubjects(rest, () => true) : [];
+  useLiveSubjects(viaRest ? [enabled && runListSubject(devUserId, query), ...(searchLive ? searchStages : activeJobSubjects(rest, live.staged))] : [], queryKey);
   const windowData = useMemo<RunPage | undefined>(() => window && { ...window, items: withViewerRetry(window.items, devUserId) }, [window, devUserId]);
   const restData = useMemo(() => (searchLive ? rest && (Array.isArray(searched) ? withLiveRows(rest, searched, deliveredIds) : rest) : live.data), [searchLive, rest, searched, deliveredIds, live.data]);
   // Same result object with the window or the replica's statuses laid over it; the data's type is unchanged.
