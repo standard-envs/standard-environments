@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import importlib
 import json
 import os
@@ -14,7 +15,7 @@ import tomllib
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -23,6 +24,8 @@ from cryptography import x509
 from step_world import DECISION, REPORT
 from test_eval_world_build import _Tunnel
 from test_eval_world_sidecar import CASE, COMMIT, PROJECT, SLUG, Running, layout
+
+from ge_core.plugin_exec import report_file_limit
 
 world_server = world_module("server")
 REPLAY = PLUGIN / "evals" / "generator" / "replay"
@@ -91,37 +94,42 @@ def trial(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Trial]:
     """The Aikido case's sidecar, every name it serves sent to it, its authority trusted alone, the job's key handed
     to google-auth, the drivers imported from `main`'s copy, and the settings filled from the case's recorded mail."""
     sidecar = Running(tmp_path, layout(tmp_path / "context"))
-    hosts = _served(sidecar)
-    # `git` is a child process, which this process's name lookups do not reach; Docker's network does that in a trial.
-    tunnel = world_server._Server(("127.0.0.1", 0), _Tunnel)
-    tunnel.hosts, tunnel.port = hosts, sidecar.port
-    tunnel._thread = threading.Thread(target=tunnel.run, daemon=True)
-    tunnel._thread.start()
-    authority = str(sidecar.trust / "authority.pem")
-    send_to_loopback(monkeypatch, hosts, sidecar.port)
-    monkeypatch.setenv("SSL_CERT_FILE", authority)
-    monkeypatch.setenv("REQUESTS_CA_BUNDLE", authority)
-    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(sidecar.keys / "job-key.json"))
-    shims = tmp_path / "bin"
-    shims.mkdir()
-    real = shutil.which("git")
-    assert real is not None
-    proxy = ["-c", f"http.proxy=http://127.0.0.1:{tunnel.server_address[1]}", "-c", f"http.sslCAInfo={authority}"]
-    (shims / "git").write_text(f'#!/bin/sh\nexec {shlex.join([real, *proxy])} "$@"\n')
-    (shims / "git").chmod(0o755)
-    monkeypatch.setenv("PATH", f"{shims}{os.pathsep}{os.environ['PATH']}")
-    drivers = main_copy(tmp_path / "main")
-    monkeypatch.syspath_prepend(str(drivers))
-    for name in DRIVERS:  # a driver another test imported from its own copy
-        monkeypatch.delitem(sys.modules, name, raising=False)
-    made = Trial(sidecar, drivers, None, tmp_path / "replay.json")
-    made.replay = made.module("replay").Replay.made(SLUG, MAIL, tmp_path / "step", tmp_path / "home")
-    made.replay.write(made.settings)
-    yield made
-    tunnel.shutdown()
-    tunnel.server_close()
-    if sidecar.process.poll() is None:
-        sidecar.stop()
+    tunnel = None
+    try:
+        hosts = _served(sidecar)
+        # `git` is a child process, which this process's name lookups do not reach; Docker's network does that here.
+        started = world_server._Server(("127.0.0.1", 0), _Tunnel)
+        started.hosts, started.port = hosts, sidecar.port
+        started._thread = threading.Thread(target=started.run, daemon=True)
+        started._thread.start()
+        tunnel = started  # stopped in `finally` only once it runs, since a server never started cannot shut down
+        authority = str(sidecar.trust / "authority.pem")
+        send_to_loopback(monkeypatch, hosts, sidecar.port)
+        monkeypatch.setenv("SSL_CERT_FILE", authority)
+        monkeypatch.setenv("REQUESTS_CA_BUNDLE", authority)
+        monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(sidecar.keys / "job-key.json"))
+        shims = tmp_path / "bin"
+        shims.mkdir()
+        real = shutil.which("git")
+        assert real is not None
+        proxy = ["-c", f"http.proxy=http://127.0.0.1:{started.server_address[1]}", "-c", f"http.sslCAInfo={authority}"]
+        (shims / "git").write_text(f'#!/bin/sh\nexec {shlex.join([real, *proxy])} "$@"\n')
+        (shims / "git").chmod(0o755)
+        monkeypatch.setenv("PATH", f"{shims}{os.pathsep}{os.environ['PATH']}")
+        drivers = main_copy(tmp_path / "main")
+        monkeypatch.syspath_prepend(str(drivers))
+        for name in DRIVERS:  # a driver another test imported from its own copy
+            monkeypatch.delitem(sys.modules, name, raising=False)
+        made = Trial(sidecar, drivers, None, tmp_path / "replay.json")
+        made.replay = made.module("replay").Replay.made(SLUG, MAIL, tmp_path / "step", tmp_path / "home")
+        made.replay.write(made.settings)
+        yield made
+    finally:
+        if tunnel is not None:
+            tunnel.shutdown()
+            tunnel.server_close()
+        if sidecar.process.poll() is None:
+            sidecar.stop()
 
 
 def _head(repository: Path) -> str:
@@ -167,6 +175,33 @@ def test_opening_refuses_by_name_when_intake_makes_no_event_and_leaves_nothing_b
     assert not trial.replay.home.exists()
 
 
+def test_opening_refuses_by_name_when_intake_makes_two_events_and_leaves_nothing_behind(trial, monkeypatch, capsys):
+    """An intake whose batch holds two events is refused before anything is staged: the driver names the count, and
+    no input, clone, Slack message or laid HOME exists."""
+    opening = trial.module("opening")
+    real = opening.load_intake
+
+    def doubled(plugin: Any) -> Any:
+        """The plugin's intake, its batch's events given twice."""
+        intake = real(plugin)
+
+        @functools.wraps(intake)
+        def twice(*args: Any) -> Any:
+            """Run the intake and hand back its events twice."""
+            return SimpleNamespace(events=[*intake(*args).events] * 2)
+
+        return twice
+
+    monkeypatch.setattr(opening, "load_intake", doubled)
+
+    assert trial.run("opening") == 1
+    assert "made 2 events" in capsys.readouterr().err
+    assert not (trial.replay.inputs / "event.json").exists()
+    assert not (trial.replay.work / "repo").exists() and not (trial.replay.home / "repo").exists()
+    assert trial.messages() == []
+    assert not trial.replay.home.exists()
+
+
 def test_closing_reads_triages_report_labels_the_mail_and_updates_the_opening_message(trial, capsys):
     """With the step tests' triage-shaped report (`step_world.REPORT`, `DECISION`, written by hand) in triage's
     folder, `after` reads its decision, labels the case's mail with the label it returns and edits Slack's message."""
@@ -181,8 +216,13 @@ def test_closing_reads_triages_report_labels_the_mail_and_updates_the_opening_me
     state = trial.state()
     updates = [line["answer"]["ok"] for line in trial.log("slack") if line["method"] == "chat.update"]
 
-    assert returned["verdict"] == DECISION["verdict"]
-    assert returned["label"] in state["gmail"]["messages"][MAIL]
+    # The report holds no `outcome.json`, so the fixer triage chose has not finished: the end is needs-you.
+    assert (returned["verdict"], returned["label"], returned["why"]) == (
+        DECISION["verdict"],
+        "triage/needs-you",
+        "the fixer wrote no outcome",
+    )
+    assert "triage/needs-you" in state["gmail"]["messages"][MAIL]
     assert updates == [True]
     assert [message["text"] for message in trial.messages() if "looking at" in message["text"]] == []
     assert ["One copy needs the fix." in message["text"] for message in trial.messages()] == [True]
@@ -200,11 +240,56 @@ def test_closing_with_no_report_ends_needs_you_labels_the_mail_and_asks_on_slack
     messages = trial.messages()
 
     assert returned == {
-        "label": returned["label"],
+        "label": "triage/needs-you",
         "pr_url": None,
         "why": "triage did not finish: the first role wrote no report",
         "verdict": None,
         "handled": True,
     }
-    assert returned["label"] in state["gmail"]["messages"][MAIL]
+    assert "triage/needs-you" in state["gmail"]["messages"][MAIL]
     assert len(messages) == 1 and "Needs you" in messages[0]["text"] and messages[0].get("blocks")
+
+
+def test_closing_ends_a_report_the_runner_refuses_for_size_as_the_runner_does(trial, capsys):
+    """A recorded file one byte past its limit is refused as `_finish_role` refuses it: the run still closes, needing
+    you, with the runner's text named for the role."""
+    assert trial.run("opening") == 0
+    capsys.readouterr()
+    folder = trial.replay.home / "alert-triage"
+    (folder / "decision.json").write_text(json.dumps(DECISION))
+    with (folder / "SUMMARY.md").open("wb") as summary:
+        summary.truncate(report_file_limit("SUMMARY.md") + 1)
+
+    assert trial.run("closing") == 0
+    returned = json.loads(capsys.readouterr().out)
+    updates = [line["answer"]["ok"] for line in trial.log("slack") if line["method"] == "chat.update"]
+    messages = trial.messages()
+
+    assert returned["label"] == "triage/needs-you"
+    mib = report_file_limit("SUMMARY.md") // (1024 * 1024)
+    assert returned["why"] == f"triage did not finish: triage: a report file is past the {mib} MiB a reader can open"
+    assert "triage/needs-you" in trial.state()["gmail"]["messages"][MAIL]
+    assert updates == [True] and len(messages) == 1 and "Needs you" in messages[0]["text"]
+
+
+def test_closing_refuses_a_report_folder_the_agent_replaced_by_a_link(trial, capsys):
+    """A report folder that is a link to a full report holds nothing the runner files, as `plain_file` refuses every
+    file under it: the run ends needing you, the first role having written no report."""
+    assert trial.run("opening") == 0
+    capsys.readouterr()
+    elsewhere = trial.replay.home / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "SUMMARY.md").write_text(REPORT)
+    (elsewhere / "decision.json").write_text(json.dumps(DECISION))
+    folder = trial.replay.home / "alert-triage"
+    folder.rmdir()
+    folder.symlink_to(elsewhere, target_is_directory=True)
+
+    assert trial.run("closing") == 0
+    returned = json.loads(capsys.readouterr().out)
+
+    assert (returned["label"], returned["why"]) == (
+        "triage/needs-you",
+        "triage did not finish: the first role wrote no report",
+    )
+    assert "triage/needs-you" in trial.state()["gmail"]["messages"][MAIL]

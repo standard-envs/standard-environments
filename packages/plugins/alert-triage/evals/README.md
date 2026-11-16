@@ -168,7 +168,12 @@ holds when the run is over.
   status is its only signal; when the agent may start is the compose command's to decide.
   `closing.py` runs after the agent exits. It builds triage's outcome as the runner does for a
   first role that exited 0: its report folder and the recorded files in it, or "the role wrote
-  no report" when there are none. The executor and the reviewer are reported as not run. The
+  no report" when there are none. The report folder is read where `_run_role` makes it, never
+  through a link. The executor and the reviewer are reported as not run. A report the runner
+  refuses for its size ends as it does in production: triage ran and exited 0 with the runner's
+  refusal as its error and no report, and the step error is that text named for the role. When
+  triage wrote no report the runner names the agent's last message as the reason if there is
+  one; the driver has no agent output, so it always gives the runner's fallback text. The
   runner's refusal of a report holding the role's own model credential is not replayed: Harbor
   hands that credential to the agent, and the driver never holds it. It
   calls `after`, prints the return as JSON, and exits non-zero only when `after` raises.
