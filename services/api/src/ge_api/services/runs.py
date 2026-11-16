@@ -45,7 +45,6 @@ from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.selectable import Select, Subquery
 
-from ge_api.db.base import uuid_array
 from ge_api.db.load_setting_columns import load_setting_columns, load_settings_from
 from ge_api.db.sampling_columns import sampling_columns, sampling_from
 from ge_api.db.tables import (
@@ -658,8 +657,7 @@ async def list_runs(
     limit: int,
     offset: int,
 ) -> tuple[list[RunRow], int]:
-    """Select an authorized page before loading its scores and benchmark membership;
-    with a *limit* of 0 only the total is read."""
+    """Select an authorized page before loading its scores and benchmark membership."""
     conditions: list[sa.ColumnElement[bool]] = [
         JobSubmission.kind == HARBOR_RUN_KIND,
         job_visible_to(principal),
@@ -744,8 +742,6 @@ async def list_runs(
         )
 
     total = await session.scalar(filtered(sa.select(sa.func.count())))
-    if limit == 0:
-        return [], total or 0  # a page of no rows needs no read of one
     page = filtered(sa.select(JobSubmission.job_id, JobSubmission.task_id))
     sort_reward: sa.ColumnElement[Any] = sa.null()
     if sort is RunSort.REWARD:
@@ -902,38 +898,6 @@ async def visitor_run_rows(
         )
     ).all()
     return await _hydrate_run_rows(session, _seeds(fetched), None)
-
-
-async def live_run_reads(
-    session: AsyncSession, principal: Principal | None, job_ids: Sequence[UUID]
-) -> dict[UUID, RunRead]:
-    """The runs among *job_ids* as `list_runs` reads them for *principal*, for a stored
-    row the reader cannot use; the caller has shown each run is visible to them."""
-    page = (
-        sa.select(JobSubmission.job_id, JobSubmission.task_id)
-        .where(JobSubmission.job_id == sa.any_(uuid_array(job_ids)))
-        .cte("live_runs")
-    )
-    statement, _best_reward = _seed_statement(page, principal)
-    fetched = (await session.execute(statement)).all()
-    rows = await _hydrate_run_rows(session, _seeds(fetched), principal)
-    return {row.job.job_id: run_read(row, principal) for row in rows}
-
-
-async def retry_access(
-    session: AsyncSession, principal: Principal, job_ids: Sequence[UUID]
-) -> set[UUID]:
-    """The runs among *job_ids* whose agent *principal* may retry (`can_retry_agent`),
-    the one field no stored row holds."""
-    allowed = await session.scalars(
-        sa.select(JobSubmission.job_id)
-        .outerjoin(Task, Task.task_id == JobSubmission.task_id)
-        .where(
-            JobSubmission.job_id == sa.any_(uuid_array(job_ids)),
-            _retry_execution_access(principal),
-        )
-    )
-    return set(allowed)
 
 
 def _graded_runs_by_tasks_statement(

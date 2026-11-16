@@ -905,7 +905,7 @@ async def drain_run_asks(
     # Once per pass, one with no asks too so a failed write is retried: unbuilt, it
     # scans every listed run.
     # Review finding (no test drains the pass) shown invalid: the consumer test in
-    # `test_run_list_reads.py` that records the build at a pass fails without this call.
+    # `test_run_list_state.py` that records the build at a pass fails without this call.
     async with factory() as session, session.begin():
         await session.execute(sa.select(sa.func.pg_advisory_xact_lock(_LOCK_CLASS, 0)))
         await record_built_shape(session)
@@ -928,7 +928,7 @@ def _stale_runs() -> sa.Select[Any]:
 
 async def record_built_shape(session: AsyncSession) -> None:
     """Record `SHAPE` as built when no listed run is stale, in the commit that leaves
-    none: REST serves from the rows only while the record equals the reader's shape."""
+    none: a reader serves from the rows only while the record equals its shape."""
     if await session.scalar(sa.select(RunListState.shape)) == SHAPE:
         return
     built = sa.select(sa.true(), sa.literal(SHAPE)).where(~sa.exists(_stale_runs()))

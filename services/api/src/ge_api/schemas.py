@@ -5031,23 +5031,6 @@ class TaskRunBatchRead(BaseModel):
     tasks: list[TaskRunPage]
 
 
-class RunCountRead(BaseModel):
-    """How many runs the caller may read under a list's filters, with no page."""
-
-    total: int
-
-
-class ViewerReadsRead(BaseModel):
-    """What no stored run row holds for everyone, for the runs a signed-in viewer asked
-    about; a run the viewer cannot read is in neither field."""
-
-    #: The asked runs whose agent the viewer may retry.
-    can_retry_agent: list[UUID]
-    #: The asked runs whose preference the viewer reads other than the row's, null when
-    #: they read none.
-    human_preference: dict[UUID, HumanPreferenceRead | None]
-
-
 # --------------------------------------------------------------------------
 # run purge (455) -- admin deletion of failed/cancelled runs
 # --------------------------------------------------------------------------

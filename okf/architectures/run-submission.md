@@ -362,7 +362,7 @@ covers:
   - "services/api/src/ge_api/db/tables/run_list_rows.py"
   - "services/api/migrations/versions/20261114_run_list_rows.py"
   - "services/api/migrations/versions/20261115_run_list_reads.py"
-  - "services/api/src/ge_api/services/run_list_reads.py"
+  - "services/api/src/ge_api/services/run_visibility.py"
   - "services/api/src/ge_api/services/trial_records.py"
   - "services/api/src/ge_api/db/tables/trial_records.py"
   - "services/api/migrations/versions/20261101_trial_records.py"
@@ -3314,9 +3314,8 @@ two fields matches nothing, as in `text_search`; the joined pattern ends in one 
 text alone could not tell. Then a `digest`, the `shape` and `computed_at`. `run_list_keys`
 holds each run's keys: its audiences, its submitter (none when the submitter is NULL), its
 shares, and each value of a filter a scalar column cannot hold (`dataset:`, `cb:`, `family:`,
-`agent:`). Two REST routes read these tables, `GET /runs/count` and `GET /runs/viewer-reads`
-(`services/run_list_reads.py`, below); every other route still answers from its own queries,
-and its output is unchanged.
+`agent:`). No REST route reads these tables; REST still answers from its own queries, and
+its output is unchanged. The one reader in this layer is `withheld_runs` (below).
 
 `run_list_parts` holds what some viewers read on top of `row`, one row per key that unlocks it:
 
@@ -3417,79 +3416,41 @@ them took a median 14.4 s (3.8 to 22.4 s, 1,078 statements). One pass over all 1
 the backfill, took 22.2 s once. Those figures are for one commit over all the runs; a pass now
 commits every 500, and only a failing batch's runs go alone, 1 to 7 minutes at those medians.
 
-### Reading the stored rows over REST (2026-11-15)
+### The build record and the withheld runs (2026-11-15)
 
 `run_list_state` (revision `8c3e5a17d924`) holds one row, the `shape` the rows were last built
 for and when. `record_built_shape` writes `SHAPE` in the commit that leaves no listed run
-without a row of that shape, which the start ask and every pass run, one that finds no ask too,
-so a failed write is retried. A run listed later does not take the record back: its count lacks
-it until its ask is answered (`test_a_run_listed_after_the_build_is_counted_once_its_row_is_stored`).
-A deploy that changes `SHAPE` leaves the old record until every row is rebuilt. A REST read
-serves from the rows only while the record equals its `SHAPE`; until then it answers from the live queries and logs
-`run_list_live_read reason=building`.
+without a row of that shape, which the start ask and every pass run, one that finds no ask
+too, so a failed write is retried
+(`test_a_build_record_that_failed_is_written_by_the_next_pass_with_no_asks`). A run listed
+later does not take the record back; its row waits for its ask like any write
+(`test_a_build_is_recorded_only_once_no_listed_run_lacks_a_current_row`). A deploy that changes
+`SHAPE` leaves the old record until every row is rebuilt
+(`test_a_marker_of_an_older_shape_is_replaced_by_the_next_finished_build`). No route reads the
+record in this layer.
 
-`GET /runs/count` takes the filters `GET /runs` takes, both through the one dependency
-`run_filters` (`test_the_count_takes_the_filters_the_list_takes` holds the published lists
-equal), refuses a
-`custom_benchmark` filter as `GET /runs` does, and lists purged runs only to a signed-in
-caller. From the rows it counts in one statement over the viewer's keys (`viewer_run_keys`)
-and the runs it shares through a live check, with the record read in the same statement.
-Before the first build it answers `list_runs`' total, which a zero limit reads with no page. Either way the number
-is the `total` of `GET /runs` (`test_a_count_answers_the_same_from_stored_rows_as_from_live_queries`)
-while no ask waits.
+While a run's ask waits in `run_list_asks`, its stored keys, rewards and preference can be
+older than the live rule. `withheld_runs` (`services/run_visibility.py`) names, for a reader's
+keys and live shares, the asked runs the reader reaches but must not be served the stored row
+of until the pass rewrites it and deletes the ask. A run is named when:
 
-While a run's ask waits in `run_list_asks`, its stored keys and rewards can be older than the
-live rule. So the count leaves out, inside the same statement, the runs `withheld_runs`
-(`services/run_visibility.py`) names for the viewer. That is a run holding one of the viewer's
-keys that `job_visible_to` now refuses them (its task gone private, or purged for a visitor),
-and a run whose row still shows a trial's reward that not every reader reads (a trial turned
-owner-only, or the run purged). This applies to every signed-in viewer and to visitors (the key
-`audience:public`). A run of the second kind is counted for no one, its submitter and operators
-included, until the pass rewrites its row; the list Zero serves withholds that row from everyone
-too. The pass deletes the ask, and the run counts again wherever the live rule admits it. Until
-then the count can be lower than `GET /runs`' total. A run the viewer has just been let read is
-not counted until the pass writes its new keys.
+- it holds one of the reader's keys that `job_visible_to` now refuses (its task gone private,
+  or purged for a visitor);
+- its row still shows a trial's reward that not every reader reads (a trial turned owner-only,
+  or the run purged), for every reader, the submitter and operators included;
+- it is a regrade whose row holds a preference and the trial it regrades stopped being
+  everyone's (`test_a_regrade_whose_source_turned_owner_only_is_withheld_with_its_preference`).
+  The row takes its source run's preference while that trial is everyone's, and `withheld_runs`
+  cannot tell that preference from the regrade's own, so a regrade holding its own is held too
+  until the pass: the rule errs toward withholding and never toward showing.
 
-`GET /runs/viewer-reads?job_id=...` (repeatable, signed in; a visitor is refused with 401)
-answers `{"can_retry_agent": [job ids], "human_preference": {job id: preference or null}}`
-for the asked runs the viewer may read. `can_retry_agent` is `retry_access`, which applies
-`_retry_execution_access` to the asked ids on every call, so a draft that moved on changes the
-next answer with no row rewritten. `human_preference` holds a run only when the row with the
-parts the viewer's keys unlock and the owner part laid over it (`assemble_run`) reads a
-different preference than the row alone, null when the viewer reads none, so a viewer holding
-no key of a redirected preference is told nothing. A run the viewer cannot read, and an
-unknown id, are in neither field. The call sends the same number of statements for 1 run as
-for 50, and one of them reads the asked rows with the parts the viewer unlocks. The share check
-of a non-admin viewer (`shared_job`, for the runs a `live:` key unlocks) runs only over the
-asked runs and the runs the `live:` keys of their parts name, a regrade's source among them
-(`test_the_share_check_reads_the_asked_runs_not_every_live_checked_run`,
-`test_a_part_keyed_by_a_source_run_is_unlocked_by_that_runs_live_share`), and not at all before
-the first build. `GET /runs/count` still checks every live-checked run, as its asked set is
-every run its filters match.
-
-The same statement flags each run with an ask waiting in `run_list_asks`. Such a run, and a row
-of another shape, is read live, each logged `run_list_live_read` with `reason=asked` or
-`reason=shape`. The live read gives the runs `list_runs` would list for the viewer (purged ones
-too) and, for each, the preference `live_run_reads` gives the viewer where it differs from the
-one the run's row holds, the one a page shows. So while a narrowing write's ask waits (the
-run's group or task gone private, the run purged, a regrade's source run purged), a signed-in
-viewer gets REST's answer, not a stale key's or part's. A call with nothing asked sends no extra
-statement. One that reads asked runs live sends more, the same number for 1 asked run as for 50:
-29 statements against 6 for a benchmark owner, and 26 against 3 for an operator. The 23 extra are
-the live visibility check and one `live_run_reads`, as many as a 50-run `GET /runs` page sends.
-These were measured in the test database on 2026-11-15 (`ASKED_STATEMENTS` and
-`RUNS_PAGE_STATEMENTS` in `test_run_viewer_reads.py`). Before the first build a call reads
-`live_run_reads` twice, for the viewer and a signed-out reader: 50 and 47. Before the first build there is no row, so the live read compares the viewer's
-preference with the one `live_run_reads` gives a signed-out reader. That can differ from a
-row's for a regrade whose source run is purged, the case above where REST shows a visitor what
-the row does not; this is derived from the code and not tested. A run the viewer has just been
-let read is answered only once the pass writes its new keys. An admin whose own `owner_only`
-trial in a purged run a regrade points at is told no override once the pass ran, though `GET
-/runs` gives one: no key tells that admin from another submitter, the case of the admin's
-reward above (derived from the code, not tested).
-
-Neither route filters `best_reward`. The row holds it for the run, for every reader, as `GET
-/runs` reads it from `job_outcomes` (`best_reward_summary`) with no viewer rule.
+The rule applies to every run that has a stored row, so to a run of every lane (`docker`,
+`gke` and `gcpbatch`): neither it nor the rows' run set (`_stale_runs`) reads a lane. The runs
+outside it are the ones with no row, an additional grading and any job whose kind is not
+`harbor_run`. That is read from the code, not tested lane by lane. A run is named only to a
+reader who holds a key of it or a live share of it
+(`test_a_run_whose_row_no_key_of_the_reader_opens_is_not_named_to_it`), so the rule discloses
+no run's id to a stranger.
 
 ## Custom benchmark source (2026-09-30)
 

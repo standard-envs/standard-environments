@@ -111,8 +111,8 @@ class RunListPart(Base):
 
 
 class RunListState(Base):
-    """The one row naming the shape a finished build of the stored rows was for; a REST
-    read serves from them only while it equals the shape the reader was built for."""
+    """The one row naming the shape a finished build of the stored rows was for; a
+    reader serves from the rows only while it equals the shape it was built for."""
 
     __tablename__ = "run_list_state"
     __table_args__ = (sa.CheckConstraint("id", name="one_row"),)
