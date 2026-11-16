@@ -43,7 +43,7 @@ class StateWriter:
         self._world, self._path = world, path
 
     def answer(self, call: Call) -> Answer:
-        """A POST to `/state` writes the file; anything else is not here."""
+        """A POST to `/state` writes the file; any other request gets a 404."""
         if (call.method, call.path) != ("POST", "/state"):
             return Answer(404, {"error": "only POST /state is answered here"})
         self._world.write_state(self._path)
@@ -61,7 +61,7 @@ def _publish(made: Path, volume: Path, *, mode: int) -> None:
 
 def start(args: argparse.Namespace) -> tuple[World, list[ThreadingHTTPServer]]:
     """Build the case's world, serve it over HTTPS and its state on loopback, then publish the job's key and, last,
-    the authority's certificate, whose presence is what says the world is ready."""
+    the authority's certificate, the file a caller waits for to know the world is ready."""
     args.out.mkdir(parents=True, exist_ok=True)
     world = build(CASES / args.case, args.out, SOURCE)
     tls = args.out / "tls"

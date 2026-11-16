@@ -317,7 +317,7 @@ def test_a_case_that_names_no_alerts_or_log_lines_is_served_empty_lists(tmp_path
 
 
 def test_a_case_without_a_policy_names_what_it_lacks(tmp_path):
-    """The policy is what names the world's project, so a case without it is refused before anything is made."""
+    """The policy names the world's project, so a case without it is refused before anything is made."""
     folder = tmp_path / "world"
     folder.mkdir()
     with pytest.raises(ValueError, match="names no world policy"):
@@ -325,7 +325,7 @@ def test_a_case_without_a_policy_names_what_it_lacks(tmp_path):
     assert list(folder.iterdir()) == []
 
 
-def _policy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, roles: list[str]) -> None:
+def _policy(monkeypatch: pytest.MonkeyPatch, roles: list[str]) -> None:
     """Make the case's recorded policy hold only bindings of these roles."""
     recorded = world_builder._recorded
     wanted = tomllib.loads((CASE / "case.toml").read_text())["world"]["policy"]
@@ -349,7 +349,7 @@ def _policy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, roles: list[str]) -
 )
 def test_a_policy_that_names_no_one_project_of_the_alerts_is_refused(tmp_path, monkeypatch, roles, refusal):
     """Only a role a project defines carries its id; alerts recorded in another project could not be served."""
-    _policy(tmp_path, monkeypatch, roles)
+    _policy(monkeypatch, roles)
     with pytest.raises(ValueError, match=refusal):
         world_builder.build(CASE, tmp_path, REPO_ROOT)
     assert list(tmp_path.iterdir()) == []

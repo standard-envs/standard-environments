@@ -37,8 +37,8 @@ def _usage(*, signs_certificates: bool) -> x509.KeyUsage:
 
 
 def certificate(folder: Path, hosts: Iterable[str]) -> tuple[Path, ssl.SSLContext]:
-    """A new authority and a leaf it signed for `hosts`, written to `folder` (the leaf's key with them, so the
-    folder is the world's own); returns the authority's file and the server's context."""
+    """A new authority and a leaf it signed for `hosts`, written to `folder` with the leaf's private key, so `folder`
+    stays inside the world; returns the authority's file and the server's context."""
     start = datetime.now(UTC) - timedelta(minutes=5)
     authority_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     builder = x509.CertificateBuilder().not_valid_before(start).not_valid_after(start + timedelta(days=1))

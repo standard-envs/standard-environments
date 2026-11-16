@@ -138,8 +138,8 @@ holds when the run is over.
   the world folder, the files `inputs` lists, the case folder under `generator/cases/`, and
   `case-commit.git` (the shallow copy) at the layout's root. `serve --case <slug>` builds the
   world into `/var/world` (where `calls.jsonl` and `state.json` are collected), makes the
-  authority and leaf, serves every fake over HTTPS on port 443 and a state listener on
-  loopback port 8099, then puts the job's key on `/var/world-keys` (folder `0700`, file
+  authority and leaf, and serves every fake over HTTPS on port 443 and a state listener on
+  loopback port 8099. It then puts the job's key on `/var/world-keys` (folder `0700`, file
   `0600`) and, last, the authority's public certificate alone on `/var/world-trust`, so
   that file existing means the world is ready. It waits for SIGTERM and stops. `state` is the
   collect hook's command: it asks that loopback listener, which writes `state.json`, and it
