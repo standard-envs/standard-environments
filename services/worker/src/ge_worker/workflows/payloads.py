@@ -111,7 +111,8 @@ class ReconcileInput:
     dispatcher_id: str = ""
     wake_every_ticks: int = 3
     #: Ticks one run loops before it continues as new, which bounds its history.
-    iterations_per_run: int = 180
+    #: 2026-11-16: 180 ticks reached 3,041 events and 438,595 bytes; 50 stays near 1k.
+    iterations_per_run: int = 50
     #: When the last tick ran; carried over a continue-as-new so no period is skipped.
     last_at: datetime | None = None
 

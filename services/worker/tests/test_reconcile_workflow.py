@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import gc
+import json
 import logging
 import shutil
 from collections.abc import AsyncIterator
@@ -440,6 +441,50 @@ async def test_a_run_continues_as_new_without_losing_a_tick(temporal) -> None:
         assert latest.status == WorkflowExecutionStatus.RUNNING
         assert latest.run_id != handle.first_execution_run_id
     assert 5 <= STARTED.count("every") <= 8
+
+
+async def _chain(client, workflow_id: str) -> list[str]:
+    """Each run's history as JSON, oldest first, following continue-as-new back."""
+    histories: list[str] = []
+    run_id: str | None = None
+    while True:
+        history = await client.get_workflow_handle(
+            workflow_id, run_id=run_id
+        ).fetch_history()
+        histories.insert(0, history.to_json())
+        started = history.events[0].workflow_execution_started_event_attributes
+        if not started.continued_execution_run_id:
+            return histories
+        run_id = started.continued_execution_run_id
+
+
+async def test_no_run_of_the_loop_outgrows_the_default_history_bound() -> None:
+    """2026-11-16: 180 ticks reached 3,041 events, and a cold replay held the loop
+    past Temporal's 2 s check. Default ticks over several runs keep each under 1,000."""
+    request = ReconcileInput(
+        tick_seconds=1.0,
+        deployment="prod",
+        rows=[ReconcileRow("every", 1, "every")],
+    )
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        async with Worker(
+            env.client,
+            task_queue=QUEUE,
+            workflows=WORKFLOWS,
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            handle = await env.client.start_workflow(
+                ReconcileWorkflow.run,
+                request,
+                id=f"reconcile.{uuid4()}",
+                task_queue=QUEUE,
+            )
+            await env.sleep(timedelta(seconds=5 * request.iterations_per_run))
+            await handle.terminate()
+        histories = await _chain(env.client, handle.id)
+    lengths = [len(json.loads(text)["events"]) for text in histories]
+    assert len(histories) >= 4
+    assert max(lengths) <= 1_000
 
 
 async def test_a_configure_signal_swaps_the_registry_in_the_running_loop(
