@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import binascii
 import struct
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -313,7 +312,7 @@ def _decode_active_cursor(cursor: str) -> tuple[datetime, UUID]:
         payload = base64.b64decode(cursor + padding, altchars=b"-_", validate=True)
         micros, job_id = _ACTIVE_CURSOR.unpack(payload)
         return _EPOCH + timedelta(microseconds=micros), UUID(bytes=job_id)
-    except (binascii.Error, struct.error, OverflowError) as exc:
+    except (ValueError, struct.error, OverflowError) as exc:
         raise HTTPException(status_code=422, detail="invalid run cursor") from exc
 
 
@@ -335,7 +334,7 @@ async def list_active_runs(
     """Pending and running runs, newest first.
 
     `cursor`, the `next_cursor` the page before gave, starts the page after the last run
-    that page fetched; `offset` counts from the first.
+    that page fetched. A cursor and an `offset` cannot be combined (422).
 
     The same predicate and the same projection as `GET /runs`, narrowed by
     status. A separate route rather than a documented filter because "what is
@@ -363,6 +362,10 @@ async def list_active_runs(
     Declared above `/runs/{...}`-shaped routes would matter if this module had
     any; it does not, and `active` is deliberately not a job id.
     """
+    if cursor is not None and offset:
+        raise HTTPException(
+            status_code=422, detail="a cursor and an offset cannot be combined"
+        )
     after = _decode_active_cursor(cursor) if cursor is not None else None
     limit = min(limit, settings.max_page_size)
     filters = await _checked_filters(

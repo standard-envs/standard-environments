@@ -833,6 +833,8 @@ async function everyActiveRun(active: RunQuery, signal?: AbortSignal): Promise<R
   // Each page starts after the run the server's `next_cursor` names; a null cursor is the last page.
   // Review (#2004, Codex security), shown invalid: bounding this read is a cap with no recorded incident, which Code rule 12
   // forbids; Zero's `runs.active` lists the same whole set, so the fallback adds no reach the replica lacks.
+  // Review (round 1), shown invalid: the cursor always advances (it names the last row fetched, and the next page
+  // starts strictly after it), so a repeated cursor needs a server defect; an abort reaches the fetch through `signal`.
   let cursor: string | undefined;
   for (;;) {
     const page = await runsPage(`/runs/active?${runQueryString({ ...active, limit: MAX_RUN_PAGE, cursor })}`, signal);

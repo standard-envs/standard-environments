@@ -387,11 +387,9 @@ async def read_runs(
     order: SortOrder = SortOrder.DESC,
     limit: int,
     offset: int,
-    after: tuple[datetime, UUID] | None = None,
 ) -> tuple[list[RunRead], int]:
     """A page of the runs *principal* may read and their total: the stored rows once a
-    build finished, `list_runs` until then or while an ask moves one. *after* starts the
-    page past a run, by submit time and job id, and leaves the total alone."""
+    build finished, `list_runs` until then or while an ask moves one."""
     items, total, _ = await read_runs_page(
         session,
         principal,
@@ -400,7 +398,6 @@ async def read_runs(
         order=order,
         limit=limit,
         offset=offset,
-        after=after,
     )
     return items, total
 
@@ -418,6 +415,9 @@ async def read_runs_page(
 ) -> tuple[list[RunRead], int, tuple[datetime, UUID] | None]:
     """`read_runs` and the last fetched run's key, or None if the fetch came back short.
     A dropped run still counts as fetched, so a short page can have a next one."""
+    ordered = (sort, order) == (RunSort.SUBMITTED_AT, SortOrder.DESC)
+    if after is not None and not ordered:
+        raise ValueError("a cursor pages only the submit-time, newest-first order")
     viewer = await _viewer(session, principal)
     total = await _stored_count(session, viewer, filters)
     if total is None:

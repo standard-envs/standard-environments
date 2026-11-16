@@ -24,6 +24,7 @@ from test_runs_surface import visitors  # noqa: F401 -- a fixture
 
 from ge_api.db.tables import JobSubmission, RunListRow, RunListState, Trial
 from ge_api.db.tables.jobs import ADDITIONAL_GRADING
+from ge_api.routers.runs import _encode_active_cursor
 from ge_api.schemas import RunRead
 from ge_api.services import run_list_reads
 from ge_api.services import run_list_rows as stored
@@ -635,9 +636,37 @@ async def test_a_finish_between_count_and_page_drops_out_and_the_walk_goes_on(
     assert second.json()["next_cursor"] is None
 
 
-async def test_a_cursor_that_does_not_decode_is_a_422(client, session, users) -> None:
+@pytest.mark.parametrize("cursor", ["not a cursor!", "é"])
+async def test_a_cursor_that_does_not_decode_is_a_422(
+    client, session, users, cursor
+) -> None:
     """An opaque cursor that does not decode is refused, not read as the first page."""
     response = await client.get(
-        "/runs/active", params={"cursor": "not a cursor!"}, headers=HEADERS["owner"]
+        "/runs/active", params={"cursor": cursor}, headers=HEADERS["owner"]
     )
     assert response.status_code == 422, response.text
+
+
+async def test_a_cursor_with_an_offset_is_a_422(client, session, users) -> None:
+    """A cursor starts its own page, so an offset cannot be given with one."""
+    cursor = _encode_active_cursor((datetime(2026, 11, 1, tzinfo=UTC), uuid4()))
+    response = await client.get(
+        "/runs/active",
+        params={"cursor": cursor, "offset": 1},
+        headers=HEADERS["owner"],
+    )
+    assert response.status_code == 422, response.text
+
+
+async def test_a_cursor_pages_only_the_submit_time_order(session) -> None:
+    """A cursor names a submit time and job id, so it cannot page any other order."""
+    with pytest.raises(ValueError):
+        await run_list_reads.read_runs_page(
+            session,
+            None,
+            RunFilters(),
+            sort=RunSort.REWARD,
+            limit=2,
+            offset=0,
+            after=(datetime(2026, 11, 1, tzinfo=UTC), uuid4()),
+        )
