@@ -8,11 +8,16 @@ import hmac
 import json
 import logging
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 import httpx
 
-from ge_core.gcp_batch.client import BatchJobMissing, BatchJobRequest
+from ge_core.gcp_batch.client import (
+    TERMINAL_STATES,
+    BatchJobMissing,
+    BatchJobRequest,
+    BatchJobView,
+)
 from ge_core.github_app import API, HEADERS, GithubAppConfig, app_jwt
 
 logger = logging.getLogger(__name__)
@@ -49,7 +54,7 @@ def signature_matches(secret: str, header: str, body: bytes) -> bool:
 class ReviewJob:
     """One workflow job that asks for a review runner, as a delivery reports it."""
 
-    action: str
+    action: Literal["queued", "completed"]
     job_id: int
     repository: str
     installation_id: int
@@ -98,8 +103,8 @@ class RunnerExists(Exception):
 
 
 class RunnerWithoutVm(Exception):
-    """GitHub holds the job's runner and Batch has no job for it, so nothing
-    will run it."""
+    """GitHub holds the job's runner and Batch has no job for it, or one that
+    has ended, so nothing will run it."""
 
 
 class Runners(Protocol):
@@ -133,7 +138,7 @@ class Jobs(Protocol):
         """Create the Batch job; `BatchJobExists` when its id is taken."""
         ...
 
-    async def get_job(self, name: str) -> Any:
+    async def get_job(self, name: str) -> BatchJobView:
         """The Batch job with this full name; `BatchJobMissing` when there is none."""
         ...
 
@@ -298,14 +303,19 @@ async def launch(
     try:
         runner_id, jit_config = await runners.register(job)
     except RunnerExists:
-        # A held name means started only if its VM exists; one without is a failed
-        # start's leftover or a launch still in flight, and neither is removed here.
+        # A held name means started only while its VM can still run; a missing or ended
+        # Batch job fails the delivery, and nothing is removed here.
         try:
-            await jobs.get_job(shape.job_name(job.runner))
+            vm = await jobs.get_job(shape.job_name(job.runner))
         except BatchJobMissing:
             raise RunnerWithoutVm(
                 f"{job.runner} is registered and has no Batch job: remove the runner"
                 " or re-run the job"
+            ) from None
+        if vm.state in TERMINAL_STATES:
+            raise RunnerWithoutVm(
+                f"{job.runner} is registered and its Batch job {vm.state}:"
+                " re-run the job"
             ) from None
         return False
     try:
