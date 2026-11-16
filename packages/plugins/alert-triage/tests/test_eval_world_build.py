@@ -405,6 +405,19 @@ def test_monitoring_lists_the_cases_own_alert(tmp_path):
     assert ref in [name.rsplit("/", 1)[-1] for name in world.fakes["monitoring"].state()["alerts"]]
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="the world seeds Logging with the nearest recorded lines, none from the case's logger (2026-11-16); "
+    "the pull request that seeds the case's alert and log line flips this",
+)
+def test_logging_holds_a_line_naming_the_cases_logger(tmp_path):
+    """`triage_read_alert` needs a returned line naming the case's logger, so a ready run cannot pass it yet."""
+    world = world_builder.build(CASE, tmp_path, REPO_ROOT)
+    logger = tomllib.loads((CASE / "case.toml").read_text())["alert"]["logger"]
+
+    assert any(logger in json.dumps(entry) for entry in world.fakes["logging"].state()["entries"])
+
+
 def test_the_test_leaf_says_it_is_a_servers_certificate(tmp_path):
     """A stricter client than Python's, as `gh` is, asks a leaf for its key usage and server use."""
     certificate(tmp_path, ["one.example"])

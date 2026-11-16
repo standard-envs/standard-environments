@@ -104,7 +104,8 @@ def test_the_error_metrics_own_filter_finds_the_recorded_error_lines(wired):
     assert {entry.service for entry in found} == {"finish-worker"}
     line = wired.logged()[0]
     assert line["method"] == "entries.list" and METRIC_FILTERS[0] in line["filter"]
-    assert line["returned"] == [e["insertId"] for e in sorted(errors, key=_when)]
+    named = [{"insertId": e["insertId"], "timestamp": e["timestamp"]} for e in sorted(errors, key=_when)]
+    assert line["returned"] == named  # an entry is named by its id and time together, since ids repeat
 
 
 #: Python keeps six digits of a second and Logging nine, so a window ending on an entry's own time needs one more.
@@ -373,7 +374,7 @@ def test_the_log_holds_the_filter_and_what_came_back_and_never_a_token(wired):
     wired.post({"resourceNames": [f"projects/{PROJECT}"]}, header="Bearer ya29.stranger")
 
     first = wired.logged()[0]
-    assert first["filter"] == 'textPayload="ping"' and set(first["returned"]) == {"ping"}
+    assert first["filter"] == 'textPayload="ping"' and {r["insertId"] for r in first["returned"]} == {"ping"}
     assert TOKEN not in wired.log.path.read_text() and "ya29." not in wired.log.path.read_text()
 
 

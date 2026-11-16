@@ -101,5 +101,6 @@ class Logging:
             )
         if ORDERS[order]:  # a stable sort: newest first, and entries of one time still by `insertId`
             found.sort(key=_stamped, reverse=True)
-        returned = [held["insertId"] for held in found]
+        # An entry is named by its `insertId` and `timestamp` together: Logging lets two entries share an id.
+        returned = [{"insertId": held["insertId"], "timestamp": held["timestamp"]} for held in found]
         return {**entry, "returned": returned}, Answer(200, {"entries": found} if found else {})

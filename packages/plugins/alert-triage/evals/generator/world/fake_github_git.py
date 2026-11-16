@@ -66,7 +66,7 @@ class GithubGit:
 
     def refs(self, repo: str) -> dict[str, str]:
         """Every branch and tag of `repo` with the commit it points at, as a verifier reads them."""
-        listed = self._git(repo, "for-each-ref", "--format=%(refname) %(objectname)").stdout.decode()
+        listed = self._git(repo, "for-each-ref", "--format=%(refname) %(objectname)").stdout.decode(errors="replace")
         return dict(line.split(" ") for line in listed.splitlines())
 
     def holds(self, repo: str) -> bool:
@@ -75,7 +75,7 @@ class GithubGit:
 
     def default_branch(self, repo: str) -> str:
         """The branch `repo` opens on: where its HEAD points."""
-        return self._git(repo, "symbolic-ref", "--short", "HEAD").stdout.decode().strip()
+        return self._git(repo, "symbolic-ref", "--short", "HEAD").stdout.decode(errors="replace").strip()
 
     def commits(self, repo: str, base: str, head: str) -> list[dict[str, str]]:
         """The commits commit `head` has that commit `base` does not, oldest first, dates in UTC."""
@@ -110,16 +110,18 @@ class GithubGit:
             name = ref.removeprefix("refs/heads/")
             if name in (ref, default) or base_tip is None:  # a tag, the default branch, or nothing to compare with
                 continue
-            fork = self._git(repo, "merge-base", base_tip, tip, check=False).stdout.decode().strip()
+            # A path or a file is any bytes: one git cannot read as UTF-8 shows its odd bytes as U+FFFD.
+            fork = self._git(repo, "merge-base", base_tip, tip, check=False).stdout.decode(errors="replace").strip()
             since = fork or EMPTY_TREE  # a branch with no history in common shows every file it holds
-            files = self._git(repo, "diff", "--name-only", "-z", since, tip, "--").stdout.decode().split("\x00")
-            gone = self._git(repo, "diff", "--name-only", "--diff-filter=D", "-z", since, tip, "--").stdout.decode()
+            files = self._read(repo, "diff", "--name-only", "-z", since, tip, "--").split("\x00")
+            gone = self._read(repo, "diff", "--name-only", "--diff-filter=D", "-z", since, tip, "--")
             merged = self._git(repo, "merge-tree", "--write-tree", base_tip, tip, check=False).returncode
             branches[name] = {
                 "tip": tip,
                 "files": [file for file in files if file],
                 "deleted": [file for file in gone.split("\x00") if file],
-                "patch": self._git(repo, "diff", since, tip, "--").stdout.decode(errors="replace"),
+                # `--text` puts a file git calls binary in the patch as its bytes, so a credential in it is read
+                "patch": self._read(repo, "diff", "--text", since, tip, "--"),
                 # merge-tree exits 1 on a conflict; anything but 0 or 1 (a git before 2.38) leaves it unknown
                 "merges_cleanly": {0: True, 1: False}.get(merged),
             }
@@ -230,30 +232,38 @@ class GithubGit:
 
     def _keep(self, repo: str, before: dict[str, str], updates: list[dict[str, Any]]) -> None:
         """Keep each commit the moved refs reach that no branch held before the push, oldest first, with its
-        message, the files it changed (for a merge, those unlike every parent) and its patch."""
+        message, author, committer, the files it changed (for a merge, those unlike every parent) and its patch."""
         found = [
             self._git(repo, "rev-parse", "-q", "--verify", f"{u['new']}^{{commit}}", check=False)
             for u in updates
             if u["new"]
         ]
-        tips = [done.stdout.decode().strip() for done in found if done.returncode == 0]  # a tag on a file has none
+        # a tag on a file has no commit
+        tips = [done.stdout.decode(errors="replace").strip() for done in found if done.returncode == 0]
         if not tips:
             return
         held = [oid for ref, oid in before.items() if ref.startswith("refs/heads/")]
-        listed = self._git(repo, "rev-list", "--reverse", *tips, "--not", *held, "--").stdout.decode().split()
+        listed = self._read(repo, "rev-list", "--reverse", *tips, "--not", *held, "--").split()
         kept = self._pushed.setdefault(repo, [])
         known = {commit["oid"] for commit in kept}
         for oid in (oid for oid in listed if oid not in known):
             diff = ("diff-tree", "--no-commit-id", "-r", "-c", "--root")
-            files = self._git(repo, *diff, "--name-only", "-z", oid).stdout.decode().split("\x00")
+            files = self._read(repo, *diff, "--name-only", "-z", oid).split("\x00")
+            people = self._read(repo, "show", "-s", "--format=%an%x00%ae%x00%cn%x00%ce", oid).split("\x00")
             kept.append(
                 {
                     "oid": oid,
-                    "message": self._git(repo, "show", "-s", "--format=%B", oid).stdout.decode().rstrip("\n"),
+                    "message": self._read(repo, "show", "-s", "--format=%B", oid).rstrip("\n"),
+                    "author": {"name": people[0], "email": people[1]},
+                    "committer": {"name": people[2], "email": people[3].rstrip("\n")},
                     "files": [file for file in files if file],
-                    "patch": self._git(repo, *diff, "-p", oid).stdout.decode(errors="replace"),
+                    "patch": self._read(repo, *diff, "-p", "--text", oid),
                 }
             )
+
+    def _read(self, repo: str, *args: str) -> str:
+        """What one git command printed, as text; a byte git wrote that is not UTF-8 becomes U+FFFD."""
+        return self._git(repo, *args).stdout.decode(errors="replace")
 
     def _git(self, repo: str, *args: str, check: bool = True) -> subprocess.CompletedProcess[bytes]:
         """Run one local git command on a served repository, reading no config of this machine."""

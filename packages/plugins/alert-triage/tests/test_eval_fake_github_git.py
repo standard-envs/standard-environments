@@ -354,6 +354,60 @@ def test_the_state_keeps_each_pushed_commit_after_its_change_is_undone_and_its_b
     assert "+kept apart" in held["pushed"][0]["patch"] and "-kept apart" in held["pushed"][1]["patch"]
 
 
+def test_a_pushed_merge_that_changes_a_file_unlike_both_parents_keeps_that_file_and_its_combined_patch(world):
+    """The merge's own change, to a file neither side touched, stays in `pushed` after its branch is deleted."""
+    copy = world.copy()
+    git(copy, "checkout", "-q", "-b", "bot/side")
+    (copy / "side.txt").write_text("side\n")
+    git(copy, "add", "-A")
+    git(copy, "commit", "-q", "-m", "Side")
+    git(copy, "checkout", "-q", "-b", "bot/merged", "main")
+    (copy / "other.txt").write_text("other\n")
+    git(copy, "add", "-A")
+    git(copy, "commit", "-q", "-m", "Other")
+    git(copy, "merge", "-q", "--no-ff", "--no-commit", "bot/side")
+    (copy / "README.md").write_text("made in the merge\n")
+    git(copy, "add", "-A")
+    git(copy, "commit", "-q", "-m", "Merge side")
+    merge = git(copy, "rev-parse", "HEAD").stdout.strip()
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "bot/merged")
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "--delete", "bot/merged")
+
+    (held,) = [commit for commit in world.fake.state()["repos"][REPO]["pushed"] if commit["oid"] == merge]
+    assert held["files"] == ["README.md"]
+    assert "@@@" in held["patch"] and "++made in the merge" in held["patch"]
+
+
+def test_each_pushed_commit_names_its_author_and_committer(world):
+    """GitHub shows both with a commit, so the state keeps each one's name and email."""
+    copy = world.copy()
+    git(copy, "checkout", "-q", "-b", "bot/who")
+    (copy / "notes.txt").write_text("who\n")
+    git(copy, "add", "-A")
+    git(copy, "commit", "-q", "--author", "Someone Else <else@example.com>", "-m", "Who")
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "bot/who")
+
+    (held,) = world.fake.state()["repos"][REPO]["pushed"]
+    assert held["author"] == {"name": "Someone Else", "email": "else@example.com"}
+    assert held["committer"] == {"name": WRITER["name"], "email": WRITER["email"]}
+
+
+def test_a_pushed_file_name_that_is_not_utf8_is_taken_and_the_state_still_reads(world):
+    """Git names a file with any bytes; the fake shows a byte it cannot read as U+FFFD instead of failing."""
+    copy = world.copy()
+    git(copy, "checkout", "-q", "-b", "bot/bytes")
+    (copy / "plain.txt").write_text("odd\n")  # macOS names no file with such a byte, so only the index holds it
+    blob = git(copy, "hash-object", "-w", "plain.txt").stdout.strip()
+    git(copy, "update-index", "--add", "--cacheinfo", f"100644,{blob},odd-\udcff.txt")
+    git(copy, "commit", "-q", "-m", "A name that is not UTF-8")
+    pushed = git(copy, *signed_in(OWNER), "push", "-q", "origin", "bot/bytes", check=False)
+
+    held = world.fake.state()["repos"][REPO]
+    assert pushed.returncode == 0, pushed.stderr
+    assert held["branches"]["bot/bytes"]["files"] == ["odd-�.txt"]
+    assert held["pushed"][-1]["files"] == ["odd-�.txt"]
+
+
 def test_a_refused_push_and_a_commit_main_already_held_are_not_pushed_commits(world):
     """A workflow change the sign-in may not push moves nothing, and a branch made at `main` brings no commit."""
     copy = world.copy()

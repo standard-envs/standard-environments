@@ -40,7 +40,7 @@ Notes on use:
 - Token mint count per run: one in `before`; more only when the closing step or the intake reads a pull request.
 - `GET /user` is hit once per run when a GitHub sign-in is stored, zero times otherwise.
 - The fake's `state()` lists every pull request with its repository, number, title, body, author, draft, state, merged, comments, threads and reviews, and for an open one its head commit and commits copied from git just before; no token is in it.
-- Each pull request and each review comment carries `earlier`, every title or body a later call replaced, oldest first, so a credential posted and then edited away is still read; the request log still holds no body. No call the fake answers edits a pull request's title or body, so a pull request's `earlier` is empty for now; a reply's `PATCH` fills a review comment's.
+- Each review comment carries `earlier`, every body a later `PATCH` replaced, oldest first, so a credential posted and then edited away is still read; the request log still holds no body. A pull request keeps no such list: no call the fake answers edits its title or body.
 - Each conversation comment (a Codex card among them), review comment and review carries `at`, the fake's clock when it was made, beside the whole-second stamp GitHub's API shows. It is the clock the request log's `time` uses, so a verifier orders two events of one second by it.
 
 ## Recorded bodies we hold

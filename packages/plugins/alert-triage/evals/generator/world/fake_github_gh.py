@@ -67,8 +67,7 @@ class Refused(Exception):
 def new_pull(
     *, head: str, base: str, title: str, body: str, author: str, created: float, draft: bool = False
 ) -> dict[str, Any]:
-    """One row of the pull request table, open and unmerged, with no comments, threads or reviews.
-    `earlier` holds each title or body a later call replaced, oldest first; no call here edits one yet."""
+    """One row of the pull request table, open and unmerged, with no comments, threads or reviews."""
     return {
         "state": "open",
         "merged": False,
@@ -79,7 +78,6 @@ def new_pull(
         "author": author,
         "created": created,
         "draft": draft,
-        "earlier": [],
         "comments": [],
         "threads": [],
         "reviews": [],
