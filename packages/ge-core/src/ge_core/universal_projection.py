@@ -710,6 +710,11 @@ class UniversalProjector:
             self.last_agent_message = message
 
 
+#: Words a usage key uses for tokens the model spent reasoning: `thinking_tokens` (agy),
+#: `reasoning` (pi, OpenCode), `thoughts` (the Gemini CLI records Harbor reads).
+_REASONING_WORDS = ("reason", "think", "thought")
+
+
 def _usage_total(usage: Mapping[str, Any]) -> int | None:
     for key in ("total", "total_tokens", "totalTokens"):
         value = usage.get(key)
@@ -730,6 +735,7 @@ def _usage_total(usage: Mapping[str, Any]) -> int | None:
 
 
 def _metrics(usage: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """One step's ATIF metrics from a native usage object; reasoning goes in `extra`."""
     if not usage:
         return None
     metrics: dict[str, Any] = {}
@@ -737,7 +743,12 @@ def _metrics(usage: Mapping[str, Any] | None) -> dict[str, Any] | None:
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             continue
         lower = key.lower()
-        if "cache" in lower and ("write" in lower or "creat" in lower):
+        if any(word in lower for word in _REASONING_WORDS):
+            # Reasoning is part of the output a harness bills, so it travels beside the
+            # completion and never adds to it.
+            extra = metrics.setdefault("extra", {})
+            extra["reasoning_tokens"] = extra.get("reasoning_tokens", 0) + value
+        elif "cache" in lower and ("write" in lower or "creat" in lower):
             # A cache write is input billed at its own rate, never a cache read.
             extra = metrics.setdefault("extra", {})
             extra["cache_write_input_tokens"] = (

@@ -434,7 +434,7 @@ def test_universal_projection_carries_everything_whole() -> None:
 
 
 @pytest.mark.parametrize(
-    ("usage", "prompt", "cached"),
+    ("usage", "prompt", "cached", "extra"),
     [
         # pi-stream.jsonl's message_end usage, with Claude writing 2000 to its cache.
         (
@@ -449,6 +449,7 @@ def test_universal_projection_carries_everything_whole() -> None:
             },
             24135,
             18176,
+            {"cache_write_input_tokens": 2000, "reasoning_tokens": 72},
         ),
         # cline-cli-stream.jsonl's run_result usage, likewise.
         (
@@ -461,11 +462,12 @@ def test_universal_projection_carries_everything_whole() -> None:
             },
             34760,
             14499,
+            {"cache_write_input_tokens": 2000},
         ),
     ],
 )
 def test_cache_writes_count_as_input_but_not_as_cache_reads(
-    usage: dict, prompt: int, cached: int
+    usage: dict, prompt: int, cached: int, extra: dict
 ) -> None:
     """A write is billed at 1.25x and a read at 0.1x, so the write stays out of
     `cached_tokens` and travels as the per-call key trajectory totals sum."""
@@ -474,4 +476,35 @@ def test_cache_writes_count_as_input_but_not_as_cache_reads(
     assert metrics is not None
     assert metrics["prompt_tokens"] == prompt
     assert metrics["cached_tokens"] == cached
-    assert metrics["extra"] == {"cache_write_input_tokens": 2000}
+    assert metrics["extra"] == extra
+
+
+def test_a_thinking_count_is_kept_apart_from_the_completion_it_is_part_of() -> None:
+    """antigravity-cli-stream.jsonl's step 3 usage: `thinking_tokens` is inside
+    `output_tokens`; `total_tokens` is input plus output, so the completion is 122."""
+    usage = {
+        "input_tokens": 15971,
+        "output_tokens": 122,
+        "thinking_tokens": 63,
+        "cache_read_tokens": 0,
+        "total_tokens": 16093,
+    }
+    assert universal_projection._metrics(usage) == {
+        "prompt_tokens": 15971,
+        "completion_tokens": 122,
+        "cached_tokens": 0,
+        "total_tokens": 16093,
+        "extra": {"reasoning_tokens": 63},
+    }
+
+
+def test_antigravity_steps_carry_the_thinking_tokens_the_stream_reports() -> None:
+    """Every agent step that carries usage names its thinking tokens, and none exceeds
+    the step's own completion, which holds them."""
+    lines = _lines("antigravity-cli-stream.jsonl")
+    projector = shaped(HARNESS_SHAPES["antigravity-cli"])()
+    steps = [s for s in projector.feed(lines, finalize=True).steps if s.get("metrics")]
+    assert steps
+    for step in steps:
+        metrics = step["metrics"]
+        assert 0 < metrics["extra"]["reasoning_tokens"] <= metrics["completion_tokens"]

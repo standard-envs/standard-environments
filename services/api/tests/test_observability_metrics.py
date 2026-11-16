@@ -432,3 +432,31 @@ def test_readable_zero_step_sources_keep_named_metrics(tmp_path, copied_only, mi
     assert result["metrics"]["steps"]["covered"] == 2
     assert result["metrics"]["steps"]["eligible"] == (3 if missing else 2)
     assert result["trace_status"] == ("unavailable" if missing else "available")
+
+
+def test_an_agy_trial_folded_from_its_stream_reports_its_thinking_tokens(tmp_path):
+    """A one-step sealed trace is folded from `agent/antigravity-cli.txt`, and the
+    `thinking_tokens` its usage names become the trial's reasoning count."""
+    stream = (
+        Path(__file__).resolve().parents[3]
+        / "packages/ge-core/tests/fixtures/antigravity-cli-stream.jsonl"
+    )
+    agent = tmp_path / "agent"
+    agent.mkdir()
+    (agent / "antigravity-cli.txt").write_text(stream.read_text())
+    (agent / "trajectory.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "ATIF-v1.7",
+                "agent": {"name": "antigravity-cli", "version": "1.4.0"},
+                "steps": [{"step_id": 1, "source": "agent", "message": "done"}],
+                "final_metrics": {"total_prompt_tokens": 1},
+            }
+        )
+    )
+    result = extract_metrics(
+        ResolvedTrialArtifacts(uuid4(), tmp_path, tmp_path, "antigravity-cli")
+    )
+    reasoning = result["metrics"]["reasoning_tokens"]
+    assert reasoning["source"] == "ATIF step metrics extra"
+    assert 0 < reasoning["value"] <= 7779  # the stream's own total

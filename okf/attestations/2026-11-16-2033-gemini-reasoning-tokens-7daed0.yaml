@@ -1,0 +1,7 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2033-gemini-reasoning-tokens"
+  at: "2026-11-16T21:50:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read the reasoning_tokens and cache_write_tokens bullet of the trace metrics section against STEP_TOKEN_EXTRAS and FINAL_TOKEN_EXTRAS in trace_metrics.py, universal_projection._metrics, and the installed Harbor antigravity_cli._stream_usage_totals (input, output and cache reads only). The rest of the note was not re-read."
+  details: "The bullet now says a folded native transcript records a reasoning-named usage field as the step's metrics.extra.reasoning_tokens, that a one-step or missing sealed trace reads it from there, and that a sealed multi-step antigravity-cli trace reports reasoning only when Harbor records it."

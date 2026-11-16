@@ -1490,7 +1490,14 @@ to drop. Each one's source is a data row, so the next harness is a row:
   Codex's `reasoning_output_tokens`), summed
   over a multi-step trial's source trajectories when every one sealed it;
   otherwise the turns' `metrics.extra` paths are summed (`STEP_TOKEN_EXTRAS`, including
-  Qwen's `thoughts_tokens` and mini-swe-agent's `prompt_tokens_details.cache_write_tokens`).
+  Qwen's `thoughts_tokens` and mini-swe-agent's `prompt_tokens_details.cache_write_tokens`). A
+  native transcript GE folds into steps (`universal_projection._metrics`) records a usage
+  field that names reasoning (`thinking_tokens` from antigravity-cli, `reasoning` from pi and
+  OpenCode, `thoughts`) as the step's `metrics.extra.reasoning_tokens`, kept inside the
+  completion the harness already reports; a sealed trace of one step, or none, reads it
+  from there. A sealed multi-step trace is read as Harbor wrote it, so antigravity-cli
+  reports reasoning only when Harbor's `antigravity_cli` conversion records it (its stream
+  totals keep input, output and cache reads only).
 - **`stop_reasons` and `models`.** Counted per agent turn, and each `trace_steps` row
   also carries its `model` and timestamp (`at`). A turn naming no model takes the
   trajectory's `agent.model_name`. `truncated_turns` and `models_used` are complete
