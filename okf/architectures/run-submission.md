@@ -361,6 +361,8 @@ covers:
   - "services/api/src/ge_api/services/run_list_rows.py"
   - "services/api/src/ge_api/db/tables/run_list_rows.py"
   - "services/api/migrations/versions/20261114_run_list_rows.py"
+  - "services/api/migrations/versions/20261115_run_list_reads.py"
+  - "services/api/src/ge_api/services/run_visibility.py"
   - "services/api/src/ge_api/services/trial_records.py"
   - "services/api/src/ge_api/db/tables/trial_records.py"
   - "services/api/migrations/versions/20261101_trial_records.py"
@@ -3312,8 +3314,8 @@ two fields matches nothing, as in `text_search`; the joined pattern ends in one 
 text alone could not tell. Then a `digest`, the `shape` and `computed_at`. `run_list_keys`
 holds each run's keys: its audiences, its submitter (none when the submitter is NULL), its
 shares, and each value of a filter a scalar column cannot hold (`dataset:`, `cb:`, `family:`,
-`agent:`). Nothing reads these tables yet; REST still answers from its own queries, and its
-output is unchanged.
+`agent:`). No REST route reads these tables; REST still answers from its own queries, and
+its output is unchanged. The one reader in this layer is `withheld_runs` (below).
 
 `run_list_parts` holds what some viewers read on top of `row`, one row per key that unlocks it:
 
@@ -3413,6 +3415,46 @@ statements. The widest single write, one dataset's members, reaches 2,978 runs; 
 them took a median 14.4 s (3.8 to 22.4 s, 1,078 statements). One pass over all 10,670 runs,
 the backfill, took 22.2 s once. Those figures are for one commit over all the runs; a pass now
 commits every 500, and only a failing batch's runs go alone, 1 to 7 minutes at those medians.
+
+### The build record and the withheld runs (2026-11-15)
+
+`run_list_state` (revision `8c3e5a17d924`) holds one row, the `shape` the rows were last built
+for and when. `record_built_shape` writes `SHAPE` in the commit that leaves no listed run
+without a row of that shape, which the start ask and every pass run, one that finds no ask
+too, so a failed write is retried
+(`test_a_build_record_that_failed_is_written_by_the_next_pass_with_no_asks`). A run listed
+later does not take the record back; its row waits for its ask like any write
+(`test_a_build_is_recorded_only_once_no_listed_run_lacks_a_current_row`). A deploy that changes
+`SHAPE` leaves the old record until every row is rebuilt
+(`test_a_marker_of_an_older_shape_is_replaced_by_the_next_finished_build`). No route reads the
+record in this layer.
+
+While a run's ask waits in `run_list_asks`, its stored keys, rewards and preference can be
+older than the live rule. `withheld_runs` (`services/run_visibility.py`) names, for a reader's
+keys and live shares, the asked runs the reader reaches but must not be served the stored row
+of until the pass rewrites it and deletes the ask. A run is named when:
+
+- it holds one of the reader's keys that `job_visible_to` now refuses (its task gone private,
+  or purged for a visitor);
+- its row still shows a trial's reward that not every reader reads (a trial turned owner-only,
+  or the run purged), for every reader, the submitter and operators included;
+- one of its parts still holds a trial's reward that `_readers` no longer gives that part: a
+  share or evidence part once the trial is owner-only, a share or submitter part once the run
+  is purged. It is named to every reader who reaches the run, not only that part's key holders
+  (`test_a_trial_turned_owner_only_withholds_a_share_part_holding_its_reward`);
+- it is a regrade whose row holds a preference and the trial it regrades stopped being
+  everyone's (`test_a_regrade_whose_source_turned_owner_only_is_withheld_with_its_preference`).
+  The row takes its source run's preference while that trial is everyone's, and `withheld_runs`
+  cannot tell that preference from the regrade's own, so a regrade holding its own is held too
+  until the pass: the rule errs toward withholding and never toward showing.
+
+The rule applies to every run that has a stored row, so to a run of every lane (`docker`,
+`gke` and `gcpbatch`): neither it nor the rows' run set (`_stale_runs`) reads a lane. The runs
+outside it are the ones with no row, an additional grading and any job whose kind is not
+`harbor_run`. That is read from the code, not tested lane by lane. A run is named only to a
+reader who holds a key of it or a live share of it
+(`test_a_run_whose_row_no_key_of_the_reader_opens_is_not_named_to_it`), so the rule discloses
+no run's id to a stranger.
 
 ## Custom benchmark source (2026-09-30)
 
