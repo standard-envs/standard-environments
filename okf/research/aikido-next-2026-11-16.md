@@ -47,11 +47,11 @@ Exposure is read from the code in `web/` and `ramp-up/`, not from the advisory t
 | GHSA-rhh4-g77r-r9qj (CVE-2026-119349) | 16.0.0 to 16.4.4 | `'use cache'` with binary arguments shares cache keys | No: no `'use cache'`. |
 | GHSA-f3mh-rxg3-f5g2 (CVE-2026-119346) | 16.0.0 to 16.4.4 | Edge-runtime routes expose `HttpOnly` cookies through an internal header | No: no route sets `runtime = "edge"`, and `src/proxy.ts` runs on Node. |
 | GHSA-7qx7-33qx-rqx2 (CVE-2026-119347) | 16.0.0 to 16.4.4 | `/_next/image` processes an attacker-supplied SVG even with `dangerouslyAllowSVG: false` | Yes, in part: the endpoint exists on every self-hosted Next app and `web/src/proxy.ts` leaves `_next/image` unauthenticated. Our own `<Image>` uses are `unoptimized`, which does not remove the endpoint. |
-| GHSA-pc58-hwjq-p385 (CVE-2026-119348) | 16.0.0 to 16.4.4 | A route handler that returns a fetched upstream response unchanged can desynchronize responses behind an HTTP/1.1 reverse proxy | In shape, yes: `web/src/app/api/ge/[...path]/route.ts` returns the API's response unchanged. The attack needs a crafted upstream response, and the upstream is our own API. |
+| GHSA-pc58-hwjq-p385 (CVE-2026-119348) | 16.0.0 to 16.4.4 | A route handler that returns a fetched upstream response unchanged can declare framing that does not match its body; behind an HTTP/1.1 reverse proxy that queues pipelined responses, one client can receive another's response | Mostly no: `web/src/lib/api-transport.ts`, which serves `api/ge`, passes only the upstream body through. It builds new headers from an allowlist with no `content-length` or `transfer-encoding`, and handles redirects itself. `api/zero/authorize` also sets its own headers. The attack would also need a crafted upstream response, and the upstream is our own API. |
 
-So two of the seven describe a surface the apps have.
-Both are denial-of-service or response-framing issues rather than data disclosure, and neither was shown to be exploitable here.
-Nothing was probed against a running server.
+So one of the seven, the image endpoint, describes a surface the apps clearly have; the response-framing advisory matches only in shape.
+The image advisory adds exposure to denial of service and SVG decoder flaws; the response-framing one, if it applied, would disclose other clients' responses.
+Neither was shown to be exploitable here, and nothing was probed against a running server.
 
 ## Versions
 
