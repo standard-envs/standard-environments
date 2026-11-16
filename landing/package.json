@@ -11,14 +11,14 @@
   },
   "devDependencies": {
     "@astrojs/check": "0.9.12",
-    "@astrojs/mdx": "8.1.1",
+    "@astrojs/mdx": "8.1.2",
     "@astrojs/rss": "4.0.19",
     "@astrojs/sitemap": "3.7.4",
     "@observablehq/plot": "0.6.17",
-    "astro": "7.4.2",
-    "linkedom": "0.18.14",
+    "astro": "7.4.4",
+    "linkedom": "0.18.15",
     "typescript": "6.0.3",
-    "wrangler": "4.152.0"
+    "wrangler": "4.156.1"
   },
   "pnpm": {
     "overrides": {
