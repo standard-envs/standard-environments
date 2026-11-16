@@ -5,13 +5,6 @@
   status: unknown
   method: "Dependency-only: named by the impact policy because a build-system pin in a pyproject.toml changed. Searched the note for hatchling, build-backend, build backend, wheelhouse, 1.32 and pyproject. It describes the offline backend wheelhouse and the hash-locked backends without naming a Hatchling version, and a patch-level move of the pinned version leaves that description true. Not re-read beyond the matching passages."
   details: "Hatchling 1.32.0 moves to 1.33.0 in ten pyproject build-system pins and in images/batch-runner/build-backends/hatchling.txt; the runner toolchain image needs a rebuild and repin before managed builds can use it."
-- note: "okf/architectures/in-app-docs.md"
-  by: "claude-code/deps-hatchling-1.33.0"
-  at: "2026-11-16T22:46:42Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: named by the impact policy because a build-system pin in a pyproject.toml changed. Searched the note for hatchling, build-backend, build backend, wheelhouse, 1.32 and pyproject. It describes the offline backend wheelhouse and the hash-locked backends without naming a Hatchling version, and a patch-level move of the pinned version leaves that description true. Not re-read beyond the matching passages."
-  details: "Hatchling 1.32.0 moves to 1.33.0 in ten pyproject build-system pins and in images/batch-runner/build-backends/hatchling.txt; the runner toolchain image needs a rebuild and repin before managed builds can use it."
 - note: "okf/architectures/security-threat-model.md"
   by: "claude-code/deps-hatchling-1.33.0"
   at: "2026-11-16T22:46:43Z"
@@ -19,3 +12,10 @@
   status: unknown
   method: "Dependency-only: named by the impact policy because a build-system pin in a pyproject.toml changed. Searched the note for hatchling, build-backend, build backend, wheelhouse, 1.32 and pyproject. It describes the offline backend wheelhouse and the hash-locked backends without naming a Hatchling version, and a patch-level move of the pinned version leaves that description true. Not re-read beyond the matching passages."
   details: "Hatchling 1.32.0 moves to 1.33.0 in ten pyproject build-system pins and in images/batch-runner/build-backends/hatchling.txt; the runner toolchain image needs a rebuild and repin before managed builds can use it."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude-code/deps-hatchling-1.33.0"
+  at: "2026-11-16T22:52:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact policy because services/api/pyproject.toml, which the note lists in its sources, changed (a build-system pin). Searched the note for hatchling, build-backend, build backend, wheelhouse, 1.32 and pyproject; its only match is the services/api/pyproject.toml entry in its sources list. The note describes in-app documentation storage and APIs and says nothing about the build backend, so a patch-level move of the pinned Hatchling leaves it true."
+  details: "Hatchling 1.32.0 moves to 1.33.0 in services/api/pyproject.toml and nine other pyproject build-system pins, and in images/batch-runner/build-backends/hatchling.txt."
