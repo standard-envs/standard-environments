@@ -1108,7 +1108,12 @@ async def test_a_later_list_leaves_kept_members_in_the_page_order(
     ]
 
 
-async def _edited(session, storage, fork_id) -> Task:
+REWORDED = "Reconcile the ledger, then report.\n"
+
+
+async def _edited(
+    session, storage, fork_id, text: str = "Edited on the page.\n"
+) -> Task:
     """Save an edit of a member fork, which moves the benchmark to its next version."""
     draft = await create_or_resume_draft(session, storage, OWNER, fork_id)
     draft = await write_draft_file(
@@ -1117,7 +1122,7 @@ async def _edited(session, storage, fork_id) -> Task:
         OWNER,
         draft.draft_id,
         "instruction.md",
-        "Edited on the page.\n",
+        text,
         expected_revision=draft.current_revision_id,
     )
     return await save_private_version(
@@ -1174,13 +1179,16 @@ async def test_a_list_keeping_an_edited_fork_does_not_fork_it_again(
     assert await _member_names(session, chat) == ["p-task-0-fork"]
 
 
-async def _republished(session, storage, tmp_path, task: Task) -> Task:
-    """The catalog's next version of *task*, its instruction and image changed, in its
-    place."""
+async def _republished(
+    session, storage, tmp_path, task: Task, *, image: bool = True
+) -> Task:
+    """The catalog's next version of *task*, its instruction and, unless *image* is
+    false, its image changed, in its place."""
     root = write_bundle(tmp_path / f"{task.name}-v2", name=f"{task.org}/{task.name}")
-    (root / "instruction.md").write_text("Reconcile the ledger, then report.\n")
-    dockerfile = root / "environment" / "Dockerfile"
-    dockerfile.write_text(dockerfile.read_text() + "RUN true\n")
+    (root / "instruction.md").write_text(REWORDED)
+    if image:
+        dockerfile = root / "environment" / "Dockerfile"
+        dockerfile.write_text(dockerfile.read_text() + "RUN true\n")
     newer = (await ingest_bundle(session, storage, CURATOR, root, layered=True)).task
     newer.provenance = TaskProvenance.BENCHMARK_REFERENCE
     newer.state = ReviewState.ACCEPTED
@@ -1209,6 +1217,42 @@ async def test_a_member_updated_to_the_picked_version_is_not_forked_again(
     conflict = await tools.call("build_benchmark", {"list_id": later})
     tools, settled = await _replied(
         session, bundle_storage, chat, [newer], settles=conflict["member_digest"]
+    )
+
+    built = await tools.call("build_benchmark", {"list_id": settled})
+
+    assert built["status"] == "built"
+    assert built["added"] == {}
+    assert await _member_names(session, chat) == ["p-task-0-fork"]
+    assert await _forks_held(session) == held
+
+
+async def test_a_kept_member_caught_up_to_the_picked_version_is_not_forked_again(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A member an update found already holding the picked version follows it, so a
+    list keeping it and picking that version forks nothing."""
+    parents = await _parents(session, bundle_storage, tmp_path, 1)
+    chat = await _chat(session)
+    _, members = await _built(session, bundle_storage, chat, parents)
+    edited = await _edited(session, bundle_storage, members[0], text=REWORDED)
+    newer = await _republished(
+        session, bundle_storage, tmp_path, parents[0], image=False
+    )
+    caught = await apply_update(
+        session, bundle_storage, OWNER, edited.task_id, to_version=2
+    )
+    assert caught.task_id == edited.task_id
+    held = await _forks_held(session)
+    tools, later = await _replied(session, bundle_storage, chat, [newer])
+    conflict = await tools.call("build_benchmark", {"list_id": later})
+    tools, settled = await _replied(
+        session,
+        bundle_storage,
+        chat,
+        [newer],
+        keep=[str(edited.task_id)],
+        settles=conflict["member_digest"],
     )
 
     built = await tools.call("build_benchmark", {"list_id": settled})

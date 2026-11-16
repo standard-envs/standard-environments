@@ -11,6 +11,7 @@ from typing import Literal
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
@@ -18,6 +19,7 @@ from ge_api.db.tables import (
     CustomBenchmarkTask,
     DraftRevision,
     EnvironmentImage,
+    ForkCatchup,
     Task,
     TaskDraft,
     TaskEnvironmentImage,
@@ -46,7 +48,11 @@ from ge_api.services.task_access import (
     visible_to,
 )
 from ge_api.services.task_images import inherit_image_bindings
-from ge_api.services.task_reads import fork_origins, fork_origins_query
+from ge_api.services.task_reads import (
+    followed_origin,
+    fork_origins,
+    fork_origins_query,
+)
 from ge_core.bundle import (
     CorruptBundleObject,
     LegacyTarballBundle,
@@ -276,10 +282,11 @@ async def _sources(
         raise ForkUpdateRefused(
             f"{fork.qualified_name} is no fork, so it has no origin to update from"
         )
+    followed = await session.scalar(
+        sa.select(followed_origin()).where(Task.task_id == fork.task_id)
+    )
     base = await session.scalar(
-        sa.select(Task).where(
-            Task.digest == fork.forked_from_digest, visible_to(principal)
-        )
+        sa.select(Task).where(Task.digest == followed, visible_to(principal))
     )
     if base is None:
         raise ForkUpdateRefused(
@@ -400,7 +407,7 @@ def _fork_candidates(benchmark_id: UUID, principal: Principal) -> sa.Select:
             Task.task_id,
             Task.org,
             Task.name,
-            Task.forked_from_digest,
+            followed_origin().label("origin_digest"),
         )
         .where(
             Task.contributor_id == principal.user_id,
@@ -460,7 +467,7 @@ async def has_behind_forks(
         _fork_candidates(benchmark_id, principal).order_by(None).cte("fork_candidates")
     )
     origins = fork_origins_query(
-        principal, sa.select(candidates.c.forked_from_digest)
+        principal, sa.select(candidates.c.origin_digest)
     ).subquery()
     has_updates = await session.scalar(
         sa.select(
@@ -617,6 +624,33 @@ async def _bind_images(
     )
 
 
+async def _catch_up(session: AsyncSession, fork: Task, target: Task) -> Task:
+    """Record that *fork* follows *target* from its own version on, and return it
+    unchanged; a concurrent identical Update leaves the one row as it is."""
+    assert fork.forked_from_digest is not None, "_sources refuses a fork with no origin"
+    row = pg_insert(ForkCatchup).values(
+        org=fork.org,
+        name=fork.name,
+        forked_from_digest=fork.forked_from_digest,
+        from_version=fork.version,
+        origin_digest=target.digest,
+    )
+    await session.execute(
+        row.on_conflict_do_update(
+            constraint="pk_fork_catchups",
+            set_={"origin_digest": target.digest, "caught_up_at": sa.func.now()},
+            where=ForkCatchup.origin_digest != target.digest,
+        )
+    )
+    logger.info(
+        "fork %s v%d now follows origin v%d (content unchanged)",
+        fork.qualified_name,
+        fork.version,
+        target.version,
+    )
+    return fork
+
+
 async def apply_update(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -627,7 +661,7 @@ async def apply_update(
     keep_fork: Collection[str] = (),
 ) -> Task:
     """Save the update as the fork line's next version, forked from the newer origin
-    version, with no draft step; *to_version*, as previewed, must still be newest."""
+    version, or record that the fork follows it when the merge is its own files."""
     fork, base, target = await _sources(session, principal, fork_task_id, lock=True)
     if target.version != to_version:
         raise ForkUpdateRefused(
@@ -644,6 +678,8 @@ async def apply_update(
         kept.add(path)
     draft = await _require_saved_draft(session, fork, lock=True)
     prepared, owned = await _prepare(storage, plan, kept)
+    if prepared.digest == fork.digest:
+        return await _catch_up(session, fork, target)
     held = await session.scalar(
         sa.select(Task.version).where(Task.digest == prepared.digest)
     )

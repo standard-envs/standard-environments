@@ -165,8 +165,8 @@ async def update_fork(
     session: DbSession,
     storage: Storage,
 ) -> TaskRead:
-    """Saves the fork's next version from the origin version the owner previewed;
-    its benchmarks move to it and runs on the old version stay there."""
+    """Saves the fork's next version from the previewed origin version, moving its
+    benchmarks; a fork already holding that version's changes is returned as current."""
     try:
         task = await apply_update(
             session,

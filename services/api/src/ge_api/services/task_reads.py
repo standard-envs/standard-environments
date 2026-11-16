@@ -4,6 +4,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import aggregate_order_by, array_agg
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -11,6 +12,7 @@ from ge_api.db.base import text_array, uuid_array
 from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
+    ForkCatchup,
     Task,
     TaskTaxonomyAssignment,
     TaskTaxonomyRegistryTerm,
@@ -163,6 +165,26 @@ async def attach_source_benchmark(
             read.source_benchmark = nearest.get(read.forked_from_digest)
 
 
+def followed_origin(task: type[Task] = Task) -> sa.ColumnElement[str | None]:
+    """The origin digest a fork version follows: its line's newest catch-up on the same
+    lineage at or below its version, else its own fixed `forked_from_digest`."""
+    # An ordered aggregate rather than LIMIT 1, so a page query's only LIMIT is its own.
+    newest = array_agg(
+        aggregate_order_by(ForkCatchup.origin_digest, ForkCatchup.from_version.desc())
+    )[1]
+    caught = (
+        sa.select(newest)
+        .where(
+            ForkCatchup.org == task.org,
+            ForkCatchup.name == task.name,
+            ForkCatchup.forked_from_digest == task.forked_from_digest,
+            ForkCatchup.from_version <= task.version,
+        )
+        .scalar_subquery()
+    )
+    return sa.func.coalesce(caught, task.forked_from_digest)
+
+
 def fork_origins_query(principal: Principal, parents: sa.Select) -> sa.Select:
     """Project visible origins with their newest accepted and runnable versions."""
     # Origin visibility depends on the reader; a line's immutable identity is
@@ -215,17 +237,23 @@ async def fork_origins(
 async def attach_fork_origin(
     session: AsyncSession, principal: Principal, reads: Sequence[TaskRead]
 ) -> None:
-    """Set each fork's `fork_origin` from `fork_origins`; `can_update` also needs the
-    reader to own the fork's newest version."""
-    found = await fork_origins(
-        session,
-        principal,
-        {read.forked_from_digest for read in reads if read.forked_from_digest},
-    )
+    """Set each fork's `fork_origin` from `fork_origins` at the origin it follows;
+    `can_update` also needs the reader to own the fork's newest version."""
+    forks = [read.task_id for read in reads if read.forked_from_digest]
+    followed: dict[UUID, str] = {}
+    if forks:
+        rows = await session.execute(
+            sa.select(Task.task_id, followed_origin()).where(
+                Task.task_id == sa.any_(uuid_array(forks))
+            )
+        )
+        followed = dict(rows.tuples().all())
+    found = await fork_origins(session, principal, set(followed.values()))
     for read in reads:
-        if read.forked_from_digest is None or read.forked_from_digest not in found:
+        parent = followed.get(read.task_id)
+        if parent is None or parent not in found:
             continue
-        version, latest, copyable = found[read.forked_from_digest]
+        version, latest, copyable = found[parent]
         read.fork_origin = ForkOriginRead(
             version=version,
             latest_version=latest,
@@ -267,6 +295,7 @@ __all__ = [
     "attach_task_taxonomy",
     "fork_origins",
     "fork_origins_query",
+    "followed_origin",
     "task_read",
     "task_reads",
 ]

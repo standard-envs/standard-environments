@@ -35,6 +35,8 @@ from ge_core.ports.identity import Principal, Role
 
 DOCKERFILE = "environment/Dockerfile"
 FIXED_DOCKERFILE = (SHARED_TASK_BUNDLE_DIR / DOCKERFILE).read_text() + "RUN true\n"
+TEST_SH = "tests/test.sh"
+FIXED_TEST_SH = (SHARED_TASK_BUNDLE_DIR / TEST_SH).read_text() + "true\n"
 
 
 def _path(fork_id: str) -> str:
@@ -392,10 +394,11 @@ async def test_a_file_both_changed_takes_the_origins_copy_unless_the_owner_keeps
     assert kept_files["tests/test.sh"] == origin_files["tests/test.sh"]
 
 
-async def test_update_refuses_content_already_held_by_an_earlier_fork_version(
+async def test_keeping_every_conflict_records_the_fork_current_without_a_version(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:
-    """Keeping the fork's side of a conflict cannot append an identical version."""
+    """Keeping the fork's side of every conflict leaves its content as it is: no new
+    version, and the fork now follows the origin version it was compared with."""
     origin = await _origin(session, bundle_storage, tmp_path / "v1")
     fork_id, benchmark_id = await _fork_into_benchmark(client, origin)
     edited_id = await _save(
@@ -417,13 +420,12 @@ async def test_update_refuses_content_already_held_by_an_earlier_fork_version(
     )
     assert members_before == [UUID(edited_id)]
 
-    refused = await _update(client, edited_id, keep_fork=["instruction.md"])
+    applied = await _update(client, edited_id, keep_fork=["instruction.md"])
 
-    assert refused.status_code == 409, refused.text
-    assert (
-        refused.json()["detail"]
-        == "version 2 of this fork already has exactly this content"
-    )
+    assert applied.status_code == 201, applied.text
+    assert applied.json()["task_id"] == edited_id
+    assert applied.json()["fork_origin"]["version"] == 2
+    assert applied.json()["fork_origin"]["latest_version"] is None
     assert await _line_versions(session, edited_id) == 2
     fork = await session.get(Task, UUID(edited_id))
     assert fork is not None
@@ -436,6 +438,169 @@ async def test_update_refuses_content_already_held_by_an_earlier_fork_version(
         )
     )
     assert members_after == members_before
+
+
+async def _also(client, draft: dict, path: str, content: str) -> dict:
+    """FORKER writes *content* at *path* in the open *draft* too, without saving."""
+    written = await client.put(
+        f"/drafts/{draft['draft_id']}/files/{path}",
+        json={
+            "content": content,
+            "expected_revision_id": draft["current"]["revision_id"],
+        },
+        headers=as_user(FORKER),
+    )
+    assert written.status_code == 200, written.text
+    return written.json()
+
+
+async def _caught_up(session, client, storage, root: Path) -> tuple[str, str, str]:
+    """A fork whose saved edit made the origin v2's tests/test.sh change and its own
+    instruction.md; returns the original fork, the edited version and the benchmark."""
+    origin = await _origin(session, storage, root / "v1")
+    fork_id, benchmark_id = await _fork_into_benchmark(client, origin)
+    draft = await _edit(client, fork_id, TEST_SH, FIXED_TEST_SH)
+    draft = await _also(client, draft, "instruction.md", "The fork's own wording.\n")
+    edited_id = await _save(client, draft)
+    await _origin(session, storage, root / "v2", {TEST_SH: FIXED_TEST_SH})
+    return fork_id, edited_id, benchmark_id
+
+
+async def test_a_fork_already_holding_the_origins_changes_updates_without_a_version(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Both lines saved the same edit, so the merge is the fork's own content: Update
+    records that it follows the newer origin, and the chip and Update all clear."""
+    fork_id, edited_id, benchmark_id = await _caught_up(
+        session, client, bundle_storage, tmp_path
+    )
+    path = f"/custom-benchmarks/{benchmark_id}/behind-forks"
+    before = await client.get(path, headers=as_user(FORKER))
+    assert [item["task_id"] for item in before.json()["items"]] == [edited_id]
+
+    applied = await _update(client, edited_id)
+
+    assert applied.status_code == 201, applied.text
+    assert applied.json()["task_id"] == edited_id
+    assert await _line_versions(session, edited_id) == 2
+    read = await client.get(f"/tasks/{edited_id}", headers=as_user(FORKER))
+    assert read.json()["fork_origin"] == {
+        "version": 2,
+        "latest_version": None,
+        "can_update": False,
+    }
+    after = await client.get(path, headers=as_user(FORKER))
+    assert after.json()["items"] == []
+    summary = await client.get(f"{path}/summary", headers=as_user(FORKER))
+    assert summary.json() == {"has_updates": False}
+    preview = await client.get(_path(edited_id), headers=as_user(FORKER))
+    assert preview.status_code == 409, preview.text
+    assert "current with its origin" in preview.json()["detail"]
+    # The version saved before the edit does not hold the origin's change.
+    older = await client.get(f"/tasks/{fork_id}", headers=as_user(FORKER))
+    assert older.json()["fork_origin"]["latest_version"] == 2
+
+
+async def test_a_save_after_catching_up_stays_current(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """The owner's next save keeps the fork's lineage, so it keeps following the origin
+    version the update recorded."""
+    _, edited_id, _ = await _caught_up(session, client, bundle_storage, tmp_path)
+    applied = await _update(client, edited_id)
+    assert applied.status_code == 201, applied.text
+
+    next_id = await _save(
+        client, await _edit(client, edited_id, "instruction.md", "Reworded again.\n")
+    )
+
+    read = await client.get(f"/tasks/{next_id}", headers=as_user(FORKER))
+    assert read.json()["fork_origin"]["version"] == 2
+    assert read.json()["fork_origin"]["latest_version"] is None
+
+
+async def test_a_push_after_catching_up_stays_current(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A push onto the fork's line copies its lineage too, so it keeps following the
+    origin version the update recorded."""
+    _, edited_id, _ = await _caught_up(session, client, bundle_storage, tmp_path)
+    applied = await _update(client, edited_id)
+    assert applied.status_code == 201, applied.text
+    head = await session.get(Task, UUID(edited_id))
+    assert head is not None
+    root = write_bundle(tmp_path / "push", name=head.qualified_name)
+    (root / TEST_SH).write_text(FIXED_TEST_SH)
+    (root / "instruction.md").write_text("Pushed from the command line.\n")
+
+    pushed = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            Principal(user_id=FORKER, role=Role.CONTRIBUTOR),
+            root,
+            layered=True,
+        )
+    ).task
+
+    assert pushed.version == head.version + 1
+    read = await client.get(f"/tasks/{pushed.task_id}", headers=as_user(FORKER))
+    assert read.json()["fork_origin"]["version"] == 2
+    assert read.json()["fork_origin"]["latest_version"] is None
+
+
+async def test_a_merge_equal_to_an_older_version_of_the_line_is_still_refused(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """When the origin's copy wins and the result is an earlier fork version, not the
+    head, no version can hold it, so the update is refused and the fork stays behind."""
+    origin = await _origin(session, bundle_storage, tmp_path / "v1")
+    fork_id, _ = await _fork_into_benchmark(client, origin)
+    first_id = await _save(
+        client, await _edit(client, fork_id, "instruction.md", "A\n")
+    )
+    head_id = await _save(
+        client, await _edit(client, first_id, "instruction.md", "B\n")
+    )
+    await _origin(session, bundle_storage, tmp_path / "v2", {"instruction.md": "A\n"})
+
+    refused = await _update(client, head_id)
+
+    assert refused.status_code == 409, refused.text
+    assert "already has exactly this content" in refused.json()["detail"]
+    assert await _line_versions(session, head_id) == 3
+    read = await client.get(f"/tasks/{head_id}", headers=as_user(FORKER))
+    assert read.json()["fork_origin"]["latest_version"] == 2
+
+
+async def test_the_next_update_after_catching_up_merges_from_the_followed_version(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A change the origin's v3 makes over the v2 the fork already holds is the origin's
+    alone, not a conflict with the fork's copy of v2."""
+    _, edited_id, _ = await _caught_up(session, client, bundle_storage, tmp_path)
+    applied = await _update(client, edited_id)
+    assert applied.status_code == 201, applied.text
+    await _origin(
+        session,
+        bundle_storage,
+        tmp_path / "v3",
+        {TEST_SH: FIXED_TEST_SH + "echo v3\n"},
+    )
+
+    plan = await client.get(_path(edited_id), headers=as_user(FORKER))
+
+    assert plan.status_code == 200, plan.text
+    assert plan.json()["from_version"] == 2
+    assert plan.json()["to_version"] == 3
+    assert {"path": TEST_SH, "source": "origin"} in plan.json()["files"]
+    updated = await _update(client, edited_id, to_version=3)
+    assert updated.status_code == 201, updated.text
+    files = await _files(session, bundle_storage, updated.json()["task_id"])
+    assert (
+        files["instruction.md"]
+        == (await _files(session, bundle_storage, edited_id))["instruction.md"]
+    )
 
 
 @pytest.mark.parametrize("keep", [False, True])

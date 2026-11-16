@@ -6474,3 +6474,27 @@ def test_the_facet_migration_waits_for_its_trigger_locks_holding_no_reader_lock(
         finally:
             sa.event.remove(sa.engine.Engine, "before_cursor_execute", note_triggers)
             engine.dispose()
+
+
+def test_fork_catchups_is_keyed_by_the_line_lookup_and_downgrades_cleanly(
+    database_url: str,
+) -> None:
+    """The primary key is the followed-origin lookup's columns in order, and dropping
+    the table leaves every task row as it was."""
+    with temporary_migrated_database(database_url, purpose="fork-catchups") as url:
+        config = _alembic_config(url)
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        try:
+            key = sa.inspect(engine).get_pk_constraint("fork_catchups")
+            assert key["constrained_columns"] == [
+                "org",
+                "name",
+                "forked_from_digest",
+                "from_version",
+            ]
+            command.downgrade(config, "3f1d6b9a2c47")
+            assert not sa.inspect(engine).has_table("fork_catchups")
+            command.upgrade(config, "head")
+            assert sa.inspect(engine).has_table("fork_catchups")
+        finally:
+            engine.dispose()

@@ -61,6 +61,7 @@ from ge_api.services.task_catalog_search import (
 )
 from ge_api.services.task_qa import append_event
 from ge_api.services.task_qa_tools import PAGE_SIZE, QaTools
+from ge_api.services.task_reads import followed_origin
 from ge_api.services.task_runtime import DeclaredLimits
 from ge_api.services.task_tree import (
     TaskFileNotFound,
@@ -490,12 +491,13 @@ class BuilderTools:
         )
 
     async def _members(self, benchmark_id: UUID) -> dict[UUID, sa.Row[Any]]:
-        """The live members in order, each with the digest it was forked from."""
+        """The live members in order, each with the origin digest it follows, so a kept
+        member that caught up stands for that version as an updated one does."""
         rows = await self.db.execute(
             sa.select(
                 Task.task_id,
                 Task.qualified_name.label("name"),
-                Task.forked_from_digest,
+                followed_origin().label("forked_from_digest"),
                 Task.version,
             )
             .join(CustomBenchmarkTask, CustomBenchmarkTask.task_id == Task.task_id)

@@ -1,0 +1,69 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/2029-fork-update-dead-end"
+  at: "2026-11-16T14:29:01Z"
+  kind: reread
+  status: pass
+  method: "Re-read the fork origin, single Update and Update all sections against task_reads.followed_origin and attach_fork_origin, fork_updates._sources, _fork_candidates, has_behind_forks, _catch_up and apply_update, routers/forks.update_fork and web/src/components/fork-update.tsx; the note's other sections were not re-read."
+  details: "fork_origin.version is now the followed origin (fork_catchups, else lineage); an Update whose merge is the fork's own files records a catch-up and returns the fork unchanged; the refusal now covers only an earlier non-head version; lists readers that keep lineage; dialog and Update all outcome text."
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/2029-fork-update-dead-end"
+  at: "2026-11-16T14:29:02Z"
+  kind: reread
+  status: pass
+  method: "Re-read the lineage paragraph under 'For an existing org/name' against bundles.index_prepared_bundle's lineage copy, review.py's saved-draft lineage and fork_updates.apply_update and _catch_up; other sections not re-read."
+  details: "An Update whose merge is the fork's own files writes no version; it records a fork_catchups row and lineage stays."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/2029-fork-update-dead-end"
+  at: "2026-11-16T14:29:04Z"
+  kind: reread
+  status: pass
+  method: "Re-read the built-pick and unedited-member paragraphs against benchmark_builder_tools._members, _unedited and the made map in build_benchmark; other sections not re-read."
+  details: "A pick counts as built by the member's followed origin; a kept member caught up to the picked version stands for it."
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "claude/2029-fork-update-dead-end"
+  at: "2026-11-16T14:29:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py, docs_seed/tasks.json, tests/test_migrations.py or benchmark-builder.md changed. Searched each for forked_from_digest, fork_origin, fork_catchups, behind origin, fork update, unedited and fork: run-submission's one lineage mention is run attribution through tasks.forked_from_digest, which stays on lineage since a catch-up writes no version, membership or run; the rest mention forks only as labels, Skill2Env forks or source lists. None was read in full."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/2029-fork-update-dead-end"
+  at: "2026-11-16T14:29:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py, docs_seed/tasks.json, tests/test_migrations.py or benchmark-builder.md changed. Searched each for forked_from_digest, fork_origin, fork_catchups, behind origin, fork update, unedited and fork: run-submission's one lineage mention is run attribution through tasks.forked_from_digest, which stays on lineage since a catch-up writes no version, membership or run; the rest mention forks only as labels, Skill2Env forks or source lists. None was read in full."
+- note: "okf/research/catalog-search-bakeoff-2026-11-09.md"
+  by: "claude/2029-fork-update-dead-end"
+  at: "2026-11-16T14:29:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py, docs_seed/tasks.json, tests/test_migrations.py or benchmark-builder.md changed. Searched each for forked_from_digest, fork_origin, fork_catchups, behind origin, fork update, unedited and fork: run-submission's one lineage mention is run attribution through tasks.forked_from_digest, which stays on lineage since a catch-up writes no version, membership or run; the rest mention forks only as labels, Skill2Env forks or source lists. None was read in full."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/2029-fork-update-dead-end"
+  at: "2026-11-16T14:29:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py, docs_seed/tasks.json, tests/test_migrations.py or benchmark-builder.md changed. Searched each for forked_from_digest, fork_origin, fork_catchups, behind origin, fork update, unedited and fork: run-submission's one lineage mention is run attribution through tasks.forked_from_digest, which stays on lineage since a catch-up writes no version, membership or run; the rest mention forks only as labels, Skill2Env forks or source lists. None was read in full."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2029-fork-update-dead-end"
+  at: "2026-11-16T14:29:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py, docs_seed/tasks.json, tests/test_migrations.py or benchmark-builder.md changed. Searched each for forked_from_digest, fork_origin, fork_catchups, behind origin, fork update, unedited and fork: run-submission's one lineage mention is run attribution through tasks.forked_from_digest, which stays on lineage since a catch-up writes no version, membership or run; the rest mention forks only as labels, Skill2Env forks or source lists. None was read in full."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/2029-fork-update-dead-end"
+  at: "2026-11-16T14:29:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py, docs_seed/tasks.json, tests/test_migrations.py or benchmark-builder.md changed. Searched each for forked_from_digest, fork_origin, fork_catchups, behind origin, fork update, unedited and fork: run-submission's one lineage mention is run attribution through tasks.forked_from_digest, which stays on lineage since a catch-up writes no version, membership or run; the rest mention forks only as labels, Skill2Env forks or source lists. None was read in full."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/2029-fork-update-dead-end"
+  at: "2026-11-16T14:29:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py, docs_seed/tasks.json, tests/test_migrations.py or benchmark-builder.md changed. Searched each for forked_from_digest, fork_origin, fork_catchups, behind origin, fork update, unedited and fork: run-submission's one lineage mention is run attribution through tasks.forked_from_digest, which stays on lineage since a catch-up writes no version, membership or run; the rest mention forks only as labels, Skill2Env forks or source lists. None was read in full."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/2029-fork-update-dead-end"
+  at: "2026-11-16T14:29:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because db/tables/__init__.py, docs_seed/tasks.json, tests/test_migrations.py or benchmark-builder.md changed. Searched each for forked_from_digest, fork_origin, fork_catchups, behind origin, fork update, unedited and fork: run-submission's one lineage mention is run attribution through tasks.forked_from_digest, which stays on lineage since a catch-up writes no version, membership or run; the rest mention forks only as labels, Skill2Env forks or source lists. None was read in full."
