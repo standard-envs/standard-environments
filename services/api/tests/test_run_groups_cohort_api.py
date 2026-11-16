@@ -123,7 +123,7 @@ async def test_a_closed_benchmarks_cohort_keeps_only_groups_the_viewer_reads(
     client, session, users, closing
 ) -> None:
     """A cohort opened from either account's group holds the viewer's own groups;
-    a closed benchmark drops the other account's from it and the list."""
+    a closed benchmark drops the other account's from it and from the group list."""
     _, tasks = await _benchmark(session, count=1)
     benchmark = CustomBenchmark(
         owner_id="dev-admin",
@@ -291,7 +291,7 @@ async def test_near_match_and_ineligible_groups_do_not_enter_a_cohort(
     client, session, users
 ) -> None:
     """A changed attempt policy or harness keeps a group out of the cohort, and a
-    group whose runs have not finished answers 409."""
+    cohort opened from a group whose runs have not finished answers 409."""
     dataset_id, tasks = await _benchmark(session, count=1)
     base_request = _request(dataset_id, tasks, key="base")
     near_request = _request(dataset_id, tasks, key="near-attempt-policy")
