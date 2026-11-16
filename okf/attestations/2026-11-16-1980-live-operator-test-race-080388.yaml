@@ -1,0 +1,20 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/1980-live-operator-test-race"
+  at: "2026-11-16T13:24:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: read the passage on operator and owner subjects revalidating before ready, changed batches and resyncs (demotion removes them; inactive, deleted or tombstoned loses all; revocation sends no frame) against routers/live.py stream_changes; the change is test-only and matches it. The rest of the note was not re-read."
+  details: "test_live_operator_authorization.py now waits for the stream's re-check to narrow the subscription instead of a fixed 0.1 s before asserting a revoked subject is gone."
+- note: "okf/architectures/live-events.md"
+  by: "claude/1980-live-operator-test-race"
+  at: "2026-11-16T18:27:47Z"
+  kind: reread
+  status: pass
+  method: "Read the sources list and the heartbeat passage (LiveWakes keeps streams by subject and runs one heartbeat timer per process while any stream is open) against live_changes.LiveWakes.wake_all, _wake_on_timer and HEARTBEAT_SECONDS; they match. The rest of the note was not re-read."
+  details: "Sources now list test_live_operator_recheck_race.py, which holds the re-check race tests moved out of test_live_operator_authorization.py; those tests keep the shared timer quiet so each heartbeat comes from the test's own wake_all()."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/1980-live-operator-test-race"
+  at: "2026-11-16T18:27:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because live-events.md changed. Searched in-app-docs.md for live, heartbeat and stream; its Live subjects section covers documentation subjects on ge_live_changes and nothing about the operator stream tests. The change adds one test file to live-events' sources. The note was not re-read."

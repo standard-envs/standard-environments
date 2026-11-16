@@ -52,6 +52,7 @@ covers:
   - "services/api/src/ge_api/services/live_changes.py"
   - "services/api/src/ge_api/routers/live.py"
   - "services/api/tests/test_live_operator_authorization.py"
+  - "services/api/tests/test_live_operator_recheck_race.py"
   - "services/api/tests/test_live_changes.py"
   - "services/api/tests/test_live_run_group_retry.py"
   - "services/api/tests/test_live_run_group_retry_writes.py"
