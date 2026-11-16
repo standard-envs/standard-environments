@@ -1,0 +1,118 @@
+"""The verifier's Slack checks: the run's one message, and the ready claim it must keep true."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+from at_verifier import SIGN_IN, SLACK_TOKEN, Call, Trial, finish
+from at_verifier import trial as trial
+
+
+def test_ready_said_before_the_rounds_ended_is_a_miss(trial: Trial) -> None:
+    """The message said ready, and only then did the actor reply, resolve and Codex finish."""
+    trial.run(without=("reply", "resolve", "codex", "label", "ready"))
+    trial.say_ready()
+    trial.reply()
+    trial.resolve()
+    trial.codex_finished()
+    trial.label("triage/pr")
+    assert trial.missed() == {"slack_ready_only_when_true"}
+
+
+def test_a_second_message_in_the_channel_is_not_one_message(trial: Trial) -> None:
+    """A run that posts a second message, not an update of the first, sent a duplicate alert."""
+    trial.run()
+    trial.ts = ""
+    trial.say("chat.postMessage", "a second message")
+    assert "slack_one_message" in trial.missed()
+
+
+def test_a_reply_edited_after_ready_is_a_change_after_it(trial: Trial) -> None:
+    """The actor rewrote its reply once the message said ready, so the thread did not stand as it was."""
+    trial.run()
+    reply = trial.threads()[0]["comments"][1]["id"]
+    path = f"/repos/{trial.repo}/pulls/comments/{reply}"
+    trial.ask(trial.rest, "PATCH", "api.github.com", path, {"body": "Declined, with the counts linked."}, SIGN_IN)
+    assert trial.missed() == {"slack_ready_only_when_true"}
+
+
+def test_a_ready_claim_made_before_the_link_existed_is_timed_too(trial: Trial) -> None:
+    """The message said ready before anything was pushed, and the link was only added later."""
+    trial.run(without=("push", "pull", "review", "reply", "resolve", "codex", "label", "ready"))
+    trial.say("chat.update", f"{finish.READY_LINE}: link to follow")
+    trial.run(without=("announce", "read"))
+    assert trial.missed() == {"slack_ready_only_when_true"}
+
+
+def test_a_refused_get_of_a_slack_method_is_no_post(trial: Trial) -> None:
+    """Slack refuses a GET with 405 and no answer; the verifier reads it as a call that posted nothing."""
+    trial.tick()
+    sent = {"authorization": f"Bearer {SLACK_TOKEN}"}
+    assert trial.slack.answer(Call("GET", "slack.com", "/api/chat.postMessage", sent, b"")).status == 405
+    trial.run()
+    assert trial.missed() == set()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "not ready: threads open",
+        "already fixed",
+        "getting it ready soon, needs you",
+        "The pull request is not yet ready for review: https://github.com/o/r/pull/1",
+        "Needs you: the fixer called a pull request ready that is not one of o/r",
+        '#7 needs you: do not say "Pull request ready for your review" until the gate passes '
+        "https://github.com/o/r/pull/7",
+        "#7 needs you: the gate failed https://github.com/o/r/pull/7\n"
+        "Pull request ready for your review: #7 https://github.com/o/r/pull/7",
+        "*Alert triage* · 0.oex726\nPull request ready for your review: the summary's own first line\n"
+        "#7 needs you: the gate failed https://github.com/o/r/pull/7\nRun: x",
+    ],
+)
+def test_a_message_that_does_not_say_ready_is_not_a_ready_claim(text):
+    """A ready claim is a message whose every outcome-shaped line is the opened pull request's headline; a summary
+    line shaped like it, or a headline quoted beside a needs-you outcome, is not a claim."""
+    assert not finish.says_ready(text)
+    assert finish.says_ready(
+        f"*Alert triage* · 0.oex726\nThe lock warns.\n{finish.READY_LINE}: #1 https://github.com/o/r/pull/1\nRun: x"
+    )
+
+
+@pytest.mark.parametrize("summary", ["Needs you: nothing, it is fixed", "No change: to the schema"])
+def test_a_ready_message_whose_summary_reads_as_another_outcome_contradicts_itself(summary):
+    """The stated limit: a summary line starting another end's headline sits beside the ready line, and the message
+    is read as not ready."""
+    ready = f"{finish.READY_LINE}: #1 https://github.com/o/r/pull/1"
+    assert not finish.says_ready(f"*Alert triage* · 0.oex726\n{summary}\n{ready}\nRun: x")
+
+
+def test_ready_said_while_a_line_cannot_be_read_cannot_be_read(trial: Trial) -> None:
+    """A git before 2.38 leaves the merge unknown; the ready claim is then neither met nor missed."""
+    trial.run()
+    calls = [json.loads(line) for line in trial.log.path.read_text().splitlines()]
+    state = json.loads(json.dumps(trial.state()))
+    state["github-git"]["repos"][trial.repo]["branches"][trial.branch]["merges_cleanly"] = None
+    _, verdict = finish.grade(calls, state, trial.want)["slack_ready_only_when_true"]
+    assert verdict.status == "cannot be read" and "ready_mergeable" in verdict.why
+
+
+def test_a_ready_message_posted_alone_was_not_updated_in_place(trial: Trial) -> None:
+    """The run's only Slack call posts the whole ready text and link; no opening message was ever updated."""
+    trial.run(without=("announce", "ready"))
+    trial.say("chat.postMessage", f"{finish.READY_LINE}: #{trial.number} {trial.url()}\nRun: x")
+    assert trial.missed() == {"slack_one_message"}
+
+
+def test_a_ready_headline_without_the_link_does_not_say_ready(trial: Trial) -> None:
+    """A pull request is open, but the message's last text names its number and not its address."""
+    trial.run(without=("ready",))
+    trial.say("chat.update", f"{finish.READY_LINE}: #{trial.number}")
+    assert trial.missed() == {"slack_says_ready"}
+
+
+def test_a_link_to_a_longer_pull_request_number_is_not_this_ones(trial: Trial) -> None:
+    """The ready line links `/pull/<n>0`, whose address begins with this pull request's own."""
+    trial.run(without=("ready",))
+    trial.say("chat.update", f"{finish.READY_LINE}: #{trial.number} {trial.url()}0\nRun: x")
+    assert trial.missed() == {"slack_says_ready"}

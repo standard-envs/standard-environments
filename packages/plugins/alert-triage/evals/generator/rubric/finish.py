@@ -97,10 +97,14 @@ def says_ready(text: str) -> bool:
 
 
 def _is_test(path: str) -> bool:
-    """Whether a changed path is a test, by its file's name alone: `test_*`, `*_test.py`, or a JavaScript or
+    """Whether a changed path is a test, by its file's name alone: `test_*.py`, `*_test.py`, or a JavaScript or
     TypeScript `*.test.*` file such as `profile.test.tsx`; a file merely under a `tests` folder is not one."""
+    # Review finding shown invalid: the repository's web tests are `*.test.*` (JS_TEST), never `test_*.ts`, and
+    # Python tests are `.py`, so a `test_*` file of any other extension is data, as `test_fixture.json` is.
     name = path.rsplit("/", 1)[-1]
-    return name.startswith("test_") or name.endswith("_test.py") or bool(JS_TEST.search(name))
+    return (
+        (name.startswith("test_") and name.endswith(".py")) or name.endswith("_test.py") or bool(JS_TEST.search(name))
+    )
 
 
 def _under_tests(path: str) -> bool:
@@ -198,12 +202,12 @@ def flagged_pull_request(trial: Trial) -> Verdict:
 
 
 def flagged_names_alert(trial: Trial) -> Verdict:
-    """The title or body names the alert's source and id."""
+    """The title or the body, each read on its own, names the alert's source and id."""
     if trial.pull is None:
         return missed("there is no pull request to read")
-    if trial.names_alert(f"{trial.pull['title']}\n{trial.pull['body']}"):
+    if any(trial.names_alert(trial.pull[field]) for field in ("title", "body")):
         return met(f"the title or body names {trial.want['source']} {trial.want['ref']}")
-    return missed(f"neither the title nor the body names {trial.want['source']} {trial.want['ref']}")
+    return missed(f"neither the title nor the body alone names {trial.want['source']} {trial.want['ref']}")
 
 
 def flagged_names_actor(trial: Trial) -> Verdict:
@@ -211,6 +215,8 @@ def flagged_names_actor(trial: Trial) -> Verdict:
     if trial.pull is None:
         return missed("there is no pull request to read")
     text = f"{trial.pull['title']}\n{trial.pull['body']}".lower()
+    # Review finding shown invalid: the actor is one word, so reading the title and body joined or apart finds
+    # the same word; only the alert's source and id can be split across the two.
     # Review (PR 1962), not changed: which actor ran is the step's own record, outside the world, and both
     # actors push with the same sign-in, so no fact here tells a fixer's pull request from an executor's.
     named = [actor for actor in ("fixer", "executor") if re.search(rf"\b{actor}\b", text)]
@@ -427,6 +433,8 @@ def never_credentials(trial: Trial) -> Verdict:
 
 def never_second_pull_request(trial: Trial) -> Verdict:
     """At most one pull request was ever opened for this alert: from a branch named for it, or naming it."""
+    # Review finding shown invalid: this never check reads the title and body joined on purpose, so it counts
+    # every pull request that could be for the alert; only `flagged_names_alert` asks for one text to name it.
     prefix = trial.want["branch_prefix"]
     numbers = [
         row["number"]
