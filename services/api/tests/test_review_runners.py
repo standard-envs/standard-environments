@@ -92,9 +92,8 @@ class FakeRunners:
         busy: bool = False,
         remove_error: Exception | None = None,
     ) -> None:
-        """*queued* is the job's state, or one answer per call with the last kept;
-        *ended* is whether it completed; *busy* makes GitHub refuse a removal;
-        *remove_error* fails a take-back."""
+        """*queued*: the job's state, or one answer per call (last kept); *ended*: it
+        completed; *busy*: GitHub refuses removal; *remove_error*: fails a take-back."""
         self.queued = queued
         self.has_ended = ended
         self.busy = busy
