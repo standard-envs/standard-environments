@@ -19,3 +19,15 @@
   status: pass
   method: "Re-read the CA bundle sentences of the service paragraph against the bundle step and its ARG in services/zero/Dockerfile and content_version and offered_files in scripts/build_hosted_image.py; the rest of the note was not re-read."
   details: "The bundle layer now installs only the file whose SHA-256 the content tag hashed, in place of an apk upgrade after GE_CONTENT_VERSION; the tag hashes the file, not the version Alpine offers."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq/09b-followup-bundle-bytes"
+  at: "2026-11-16T23:47:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md changed (its CA bundle sentences). Searched campaigns.md for bundle, apk, ca-cert, certificate, GE_CONTENT_VERSION, content-, alpine, Dockerfile, image tag and zero-display-sync: only its dependency entry and a Zero read on line 128 matched, neither about Zero's image build; the note was not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/eq/09b-followup-bundle-bytes"
+  at: "2026-11-16T23:47:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md changed (its CA bundle sentences). Searched zero-comparison-2026-10-20.md for bundle, apk, ca-cert, certificate, GE_CONTENT_VERSION, content-, alpine, Dockerfile, image tag and zero-display-sync: only its dependency entry matched; the note was not re-read."
