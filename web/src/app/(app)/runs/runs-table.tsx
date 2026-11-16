@@ -168,7 +168,12 @@ export function RunsTable({
     ...scope,
   };
   // A replica cannot continue a page REST gave for a query it lists, which has no cursor row: one that mounts returns it to the first page.
-  if (replica && starts.includes(null) && runListZeroArgs({ ...query, offset: 0 })) setStarts(FIRST_PAGE);
+  // Only the mount does, so pages REST gives while a mounted replica falls back (a row it cannot parse, a revoked window) still page on.
+  const [replicaBefore, setReplicaBefore] = useState(replica);
+  if (replica !== replicaBefore) {
+    setReplicaBefore(replica);
+    if (replica && starts.includes(null) && runListZeroArgs({ ...query, offset: 0 })) setStarts(FIRST_PAGE);
+  }
   const runs = useRuns(devUserId, query, { start: starts.at(-1) });
   const cancellation = useCancelRun();
   const agentRetry = useRetryAgentRun();
