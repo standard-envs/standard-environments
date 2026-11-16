@@ -1,0 +1,81 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-refusal-score-reason"
+  at: "2026-11-16T16:01:51Z"
+  kind: reread
+  status: pass
+  method: "Read the classification table, the graded-agent-error and timeout-zero paragraphs and the recorded-cost bullet against refusal_scored_zero, results.py's score_reason branch and trial_projection. The rest of the note was not re-read."
+  details: "A scored + refusal row; a refusal's 0 is Harbor's since harbor-patches#99, named score_reason refusal; the timeout-zero and f8adda3f sentences say so."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/fix-refusal-score-reason"
+  at: "2026-11-16T16:01:56Z"
+  kind: reread
+  status: pass
+  method: "Read the no-answer verifier-panel paragraph against verifier-panel/module.tsx and trial-review.tsx. The rest of the note was not re-read."
+  details: "The verifier-panel paragraph names the refusal label and header chip."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-refusal-score-reason"
+  at: "2026-11-16T16:01:57Z"
+  kind: reread
+  status: pass
+  method: "Read the timeout-rate sentence against results.py's TIMEOUT_ZERO_KEY write. The rest of the note was not re-read."
+  details: "The timeout-rate sentence says the timeout zero is the only agent error SE itself scores 0; Harbor writes a refusal's."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/fix-refusal-score-reason"
+  at: "2026-11-16T16:01:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for score_reason, no_answer, no answer, AgentSafetyRefusal, model refus, refusal_, Scored 0, read-a-trial and scoreReason; the only matches (run-submission's secret-scan refusal text, task-qa's listener probe) are unrelated. The notes were not otherwise read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-refusal-score-reason"
+  at: "2026-11-16T16:01:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for score_reason, no_answer, no answer, AgentSafetyRefusal, model refus, refusal_, Scored 0, read-a-trial and scoreReason; the only matches (run-submission's secret-scan refusal text, task-qa's listener probe) are unrelated. The notes were not otherwise read."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/fix-refusal-score-reason"
+  at: "2026-11-16T16:01:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for score_reason, no_answer, no answer, AgentSafetyRefusal, model refus, refusal_, Scored 0, read-a-trial and scoreReason; the only matches (run-submission's secret-scan refusal text, task-qa's listener probe) are unrelated. The notes were not otherwise read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-refusal-score-reason"
+  at: "2026-11-16T16:01:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for score_reason, no_answer, no answer, AgentSafetyRefusal, model refus, refusal_, Scored 0, read-a-trial and scoreReason; the only matches (run-submission's secret-scan refusal text, task-qa's listener probe) are unrelated. The notes were not otherwise read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-refusal-score-reason"
+  at: "2026-11-16T16:01:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for score_reason, no_answer, no answer, AgentSafetyRefusal, model refus, refusal_, Scored 0, read-a-trial and scoreReason; the only matches (run-submission's secret-scan refusal text, task-qa's listener probe) are unrelated. The notes were not otherwise read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/fix-refusal-score-reason"
+  at: "2026-11-16T16:01:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for score_reason, no_answer, no answer, AgentSafetyRefusal, model refus, refusal_, Scored 0, read-a-trial and scoreReason; the only matches (run-submission's secret-scan refusal text, task-qa's listener probe) are unrelated. The notes were not otherwise read."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-refusal-score-reason"
+  at: "2026-11-16T16:01:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for score_reason, no_answer, no answer, AgentSafetyRefusal, model refus, refusal_, Scored 0, read-a-trial and scoreReason; the only matches (run-submission's secret-scan refusal text, task-qa's listener probe) are unrelated. The notes were not otherwise read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-refusal-score-reason"
+  at: "2026-11-16T16:01:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for score_reason, no_answer, no answer, AgentSafetyRefusal, model refus, refusal_, Scored 0, read-a-trial and scoreReason; the only matches (run-submission's secret-scan refusal text, task-qa's listener probe) are unrelated. The notes were not otherwise read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-refusal-score-reason"
+  at: "2026-11-16T16:02:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md changed one timeout-rate sentence. Searched each for score_reason, no_answer, no answer, AgentSafetyRefusal, model refus, refusal_, Scored 0 and scoreReason; no match. The notes were not otherwise read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/fix-refusal-score-reason"
+  at: "2026-11-16T16:02:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md changed one timeout-rate sentence. Searched each for score_reason, no_answer, no answer, AgentSafetyRefusal, model refus, refusal_, Scored 0 and scoreReason; no match. The notes were not otherwise read."
