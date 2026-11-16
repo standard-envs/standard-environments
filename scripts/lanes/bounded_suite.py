@@ -25,7 +25,7 @@ from pathlib import Path
 
 if __package__ != "scripts.lanes":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scripts.lanes.lane_plugin.lane_share import OVER_BUDGET, SHARE
+from scripts.lanes.lane_plugin.lane_share import OVER_BUDGET, SHARE, SKIP_MARK
 from scripts.suite_lock import (
     CloneLease,
     acquire_slots,
@@ -575,6 +575,19 @@ def _meaning(code: int) -> str:
     return "pytest could not run it"
 
 
+def skip_lines(log: str) -> list[str]:
+    """The lines a chunk's `skip_report` plugin printed into *log*."""
+    return [line for line in log.splitlines() if line.startswith(SKIP_MARK)]
+
+
+def skip_recap(lines: list[str]) -> list[str]:
+    """The record that ends a run: how many tests skipped, then a line for each file
+    and reason."""
+    total = sum(int(line.removeprefix(SKIP_MARK).split()[0]) for line in lines)
+    by_file = sorted(lines, key=lambda line: line.partition(" in ")[2])
+    return [f"bounded-suite: {total} skipped (not run), by file:", *by_file]
+
+
 # Workers, slot_fds and holders stay three arguments. Both callers pass one
 # HeldSlots, and a missing map only skips the pid rewrite.
 def run(
@@ -607,6 +620,7 @@ def run(
     codes: set[int] = set()
     fatal = started = 0
     completed: list[int] = []
+    skipped: list[str] = []
     over: set[int] = set()
     stop = threading.Event()
     if share := environment.get(SHARE):
@@ -642,7 +656,8 @@ def run(
                         process = subprocess.Popen(
                             [
                                 *(python, "-m", "pytest", "-c", "pyproject.toml"),
-                                *(*chunk, "-q", "-p", "rss_budget", *pytest_args),
+                                *(*chunk, "-q", "-p", "rss_budget"),
+                                *("-p", "skip_report", *pytest_args),
                             ],
                             cwd=cwd,
                             stdout=log.open("wb"),
@@ -670,8 +685,11 @@ def run(
                 free.append(lane)
                 codes.add(code)
                 print(f"bounded-suite: chunk exited {code}: {' '.join(chunk)}")
-                sys.stdout.write(log.read_text(errors="replace"))
+                text = log.read_text(errors="replace")
+                sys.stdout.write(text)
                 sys.stdout.flush()
+                if code in CONTINUE:
+                    skipped += skip_lines(text)
                 if on_chunk_exit is not None:
                     on_chunk_exit(chunk, code)
                 if code == OVER_BUDGET and len(chunk) > 1:
@@ -692,6 +710,8 @@ def run(
             stop.set()
             end(list(running))
             stops.restore()
+    if skipped:
+        print(*skip_recap(skipped), sep="\n", flush=True)
     if fatal:
         return fatal
     # As one pytest session would: 5 only when no chunk collected a test.

@@ -20,6 +20,7 @@ sources:
   - "scripts/lanes/bounded_suite.py"
   - "scripts/lanes/lane_plugin/rss_budget.py"
   - "scripts/lanes/lane_plugin/lane_share.py"
+  - "scripts/lanes/lane_plugin/skip_report.py"
   - "cli/tests/test_bounded_suite.py"
   - "cli/tests/test_bounded_suite_cleanup.py"
   - "cli/tests/test_bounded_suite_lock.py"
@@ -294,11 +295,18 @@ holds two files that would import under one module name (`pytest_sessions`), as
 the package-less `test_compare.py` in `ge-criteria` and in the run-analysis plugin
 would. A failed test fails the gate after every chunk has run; a chunk over its
 share runs again a file at a time, and one the memory cap kills, or a single file
-over its share, stops it at once. Where no cap holds the tree, `scripts/lanes/lane_plugin/rss_budget.py`
+over its share, stops it at once. A skipped test exits 0, as a passed one does, so each
+lane also loads `scripts/lanes/lane_plugin/skip_report.py`: it prints a line for each test
+file that skipped, with its reason and how many of its tests skipped, naming the file
+selected, not the helper that called `pytest.skip`. When the run ends the runner prints
+how many tests skipped and those lines by file, from each chunk's final run. The exit
+status does not change: a test that skips while running exits 0, a file skipped whole at
+import (`importorskip`) exits 5 for its own chunk as a file that collects nothing does,
+and the run exits 5 only when every chunk did. Where no cap holds the tree, `scripts/lanes/lane_plugin/rss_budget.py`
 checks that share after each test against the lane's own peak (`VmHWM` on Linux, `ru_maxrss`
 elsewhere) or its largest finished child's, whichever is larger and never their sum, since a
 child starts at its launcher's peak. A lane's `PYTHONPATH` gets only `lane_plugin/`, whose
-two files import nothing of the runner: under an absolute `core.hooksPath` the runner is the
+three files import nothing of the runner: under an absolute `core.hooksPath` the runner is the
 root checkout's, and its own folder would load that checkout's `bounded_suite` and
 `scripts.suite_lock` ahead of the tested tree's. Each lane leads its own session. After a lane
 leader exits, the runner discovers live members of that lane's process group and

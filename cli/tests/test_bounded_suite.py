@@ -739,6 +739,92 @@ def test_a_run_that_collects_nothing_says_so_as_pytest_does(tmp_path: Path) -> N
     assert _run(tmp_path / "none", empty) == 5
 
 
+def _skips(*reasons: str) -> str:
+    """A test file whose tests each skip, one for every one of *reasons*."""
+    tests = "".join(
+        f"\n\ndef test_{n}():\n    pytest.skip({reason!r})\n"
+        for n, reason in enumerate(reasons)
+    )
+    return "import pytest\n" + tests
+
+
+def test_a_skipped_test_is_named_with_its_file_and_reason(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A skip exits 0 as a pass does, so the run ends by naming each skipped file."""
+    reason = "`temporal` is not on PATH"
+    files = {
+        "test_tool.py": _skips(reason, reason),
+        "test_ok.py": "def test_ok():\n    pass\n",
+    }
+    assert _run(tmp_path, files) == 0
+    out = capsys.readouterr().out.rstrip()
+    assert out.endswith(
+        "bounded-suite: 2 skipped (not run), by file:\n"
+        f"bounded-suite: skipped 2 in test_tool.py: {reason}"
+    )
+
+
+def test_a_skip_raised_in_a_helper_is_named_under_the_selected_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Pytest's own summary names the helper that called `pytest.skip`; the gate's
+    record names the file the push selected."""
+    helper = "import pytest\n\n\ndef need(tool):\n    pytest.skip(f'{tool} missing')\n"
+    test = "import tools\n\n\ndef test_uses():\n    tools.need('node')\n"
+    _write(
+        tmp_path,
+        {
+            "pyproject.toml": "[tool.pytest.ini_options]\n",
+            "tools.py": helper,
+            "test_uses.py": test,
+        },
+    )
+    budget = bounded_suite.Budget("t", 1, 512, 1)
+    planned = [[str(tmp_path / "test_uses.py")]]
+    assert bounded_suite.run(planned, budget, [], cwd=tmp_path) == 0
+    assert "bounded-suite: skipped 1 in test_uses.py: node missing" in (
+        capsys.readouterr().out
+    )
+
+
+def test_a_module_that_skips_at_import_is_named(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A file skipped whole, as `importorskip` does, is counted like a skipped test."""
+    gone = "import pytest\n\npytest.importorskip('no_such_module_for_the_gate')\n"
+    files = {"test_gone.py": gone, "test_ok.py": "def test_ok():\n    pass\n"}
+    assert _run(tmp_path, files) == 0
+    assert "bounded-suite: skipped 1 in test_gone.py: " in capsys.readouterr().out
+
+
+def test_every_lane_names_the_skips_it_saw(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Two lanes each skip one file; the recap lists both, in file order."""
+    files = {
+        "test_a.py": _skips("node is missing"),
+        "test_b.py": _skips("mise is missing"),
+    }
+    assert _run(tmp_path, files, lanes=2) == 0
+    out = capsys.readouterr().out.rstrip()
+    assert out.endswith(
+        "bounded-suite: 2 skipped (not run), by file:\n"
+        "bounded-suite: skipped 1 in test_a.py: node is missing\n"
+        "bounded-suite: skipped 1 in test_b.py: mise is missing"
+    )
+
+
+def test_a_run_with_nothing_skipped_prints_no_skip_record(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An expected failure is not a skip, and a clean run adds nothing to its record."""
+    xfail = "import pytest\n\n\n@pytest.mark.xfail\ndef test_x():\n    assert False\n"
+    files = {"test_x.py": xfail, "test_ok.py": "def test_ok():\n    pass\n"}
+    assert _run(tmp_path, files) == 0
+    assert "skipped" not in capsys.readouterr().out
+
+
 def test_a_child_process_counts_against_its_lanes_share(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

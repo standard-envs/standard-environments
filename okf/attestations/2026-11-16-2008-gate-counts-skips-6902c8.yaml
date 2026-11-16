@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2008-gate-counts-skips"
+  at: "2026-11-16T17:57:38Z"
+  kind: reread
+  status: pass
+  method: "Read the bounded-runner paragraph of the note (chunks, exit statuses, the lane_plugin folder) against run, skip_lines, skip_recap and CONTINUE in scripts/lanes/bounded_suite.py, scripts/lanes/lane_plugin/skip_report.py and lane_share.py, and checked the new sentences' claims by running the gate runner on real files: 26 cli and package test files, five worker files with temporal off PATH, and ge-okf test_graph.py with node off PATH. The rest of the note was not re-read."
+  details: "The note now says each lane loads skip_report, which names every skipped test file with its reason and count, that the runner ends with a recap of them, that the exit status is unchanged, and that lane_plugin holds three files."
