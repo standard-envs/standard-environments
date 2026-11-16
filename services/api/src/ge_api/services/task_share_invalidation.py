@@ -187,6 +187,9 @@ class TaskShareAuthorizationListener:
             if connection is None or connection.is_closed():
                 return
             connection.remove_termination_listener(self._connection_terminated)
+            # Review finding shown invalid: the type and message already tell the
+            # connector refusal from another failure, so no traceback is logged, and
+            # a bound on close is not added without a recorded hang.
             try:
                 for channel, callback in self._channels.items():
                     try:

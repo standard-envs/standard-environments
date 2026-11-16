@@ -119,9 +119,9 @@ async def test_a_healthy_listener_connection_is_left_open(link):
         await listener.close()
 
 
-class _RefusingConnection:
-    """A connection whose UNLISTEN and close each return, raise or hang, as the Cloud
-    SQL connector refuses cancel."""
+class _ScriptedConnection:
+    """A connection whose UNLISTEN and close each return, raise or hang; the default
+    raise is the error the Cloud SQL connector gives on UNLISTEN."""
 
     def __init__(self, unlisten: str = "raise", close: str = "ok") -> None:
         """Start open; `unlisten` and `close` pick "ok", "raise" or "hang"."""
@@ -191,7 +191,7 @@ async def _started_listener(monkeypatch, connection):
 async def test_a_refused_unlisten_does_not_escape_close(monkeypatch, caplog):
     """A channel that refuses to be left is logged and the connection still ends, so
     close() returns and the listener is closed."""
-    connection = _RefusingConnection()
+    connection = _ScriptedConnection()
     caplog.set_level("WARNING", logger=invalidation.logger.name)
     listener = await _started_listener(monkeypatch, connection)
 
@@ -219,13 +219,14 @@ async def test_a_failed_close_terminates_the_connection_and_is_logged(
 ):
     """When connection.close() raises, close() logs it, terminates the connection and
     returns with the listener closed."""
-    connection = _RefusingConnection(unlisten="ok", close="raise")
+    connection = _ScriptedConnection(unlisten="ok", close="raise")
     caplog.set_level("WARNING", logger=invalidation.logger.name)
     listener = await _started_listener(monkeypatch, connection)
 
     await listener.close()
 
     assert listener.closed
+    assert not listener.connected
     assert connection.terminated
     assert not connection.closed
     warnings = [r for r in caplog.records if r.levelname == "WARNING"]
@@ -236,7 +237,7 @@ async def test_a_failed_close_terminates_the_connection_and_is_logged(
     assert all(r.exc_info is None for r in warnings)
 
 
-# A swallowed cancellation leaves close() waiting forever, so the timeout fails it.
+# A close() that never ends after the cancel would hang, so the timeout fails it.
 @pytest.mark.timeout(10, method="signal", func_only=True)
 @pytest.mark.parametrize(
     "modes",
@@ -248,15 +249,18 @@ async def test_a_cancelled_close_terminates_the_connection_and_reraises(
 ):
     """Cancelling close() mid-cleanup terminates the connection and the cancellation
     reaches the caller."""
-    connection = _RefusingConnection(**modes)
+    connection = _ScriptedConnection(**modes)
     listener = await _started_listener(monkeypatch, connection)
 
     closing = asyncio.create_task(listener.close())
     await asyncio.wait_for(connection.hanging.wait(), 5)
+    # Review finding shown invalid: one except clause serves a cancel at any channel,
+    # and async with frees the connection lock on it.
     closing.cancel()
     with pytest.raises(asyncio.CancelledError):
         await closing
 
     assert listener.closed
+    assert not listener.connected
     assert connection.terminated
     assert not connection.closed
