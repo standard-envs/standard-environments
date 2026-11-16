@@ -1,0 +1,9 @@
+# Written by `ge-okf attest`, which stamps the current second (attestations.py);
+# a round :00 here is chance, four seconds before the commit's own 22:10:04Z.
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2093-two-skip-reasons"
+  at: "2026-11-16T22:10:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the skip-recap paragraph (lines 306-318) against skip_rows and skip_recap in scripts/lanes/bounded_suite.py: rows are keyed on (file, reason) and the recap prints a line for each file and reason, and the new test runs two reasons in one file through real lanes. The rest of the note was not re-read."
+  details: "No text change: the note already says the recap has a line for each file and reason; the new test holds that claim for two reasons in one file."

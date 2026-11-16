@@ -92,6 +92,21 @@ def test_every_lane_names_the_skips_it_saw(
     )
 
 
+def test_two_tests_in_one_file_skipping_for_different_reasons_get_a_row_each(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A file's skips are counted for each reason, so the recap keeps both, in reason
+    order, and the total still adds them."""
+    files = {"test_tool.py": _skips("node is missing", "mise is missing")}
+    assert _run(tmp_path, files) == 0
+    out = capsys.readouterr().out.rstrip()
+    assert out.endswith(
+        "bounded-suite: 2 skipped (not run), by file:\n"
+        "bounded-suite: skipped 1 in test_tool.py: mise is missing\n"
+        "bounded-suite: skipped 1 in test_tool.py: node is missing"
+    )
+
+
 def test_a_skip_whose_report_is_not_the_usual_tuple_is_still_named(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
