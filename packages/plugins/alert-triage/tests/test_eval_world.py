@@ -180,7 +180,8 @@ def test_every_case_names_its_right_end_and_a_world_a_fake_can_build() -> None:
         assert case["goal"] in GOALS, f"{slug}: {case['goal']!r} is not an end goal.md describes"
         # The verifier holds a ready change to these files; the other ends change nothing it judges.
         assert bool(fix) == (case["goal"] == "ready"), f"{slug}: a fix table goes with a ready case only"
-        assert not fix or (fix["paths"] and all(isinstance(path, str) and path for path in fix["paths"])), slug
+        paths = fix.get("paths")
+        assert not fix or (isinstance(paths, list) and paths and all(isinstance(p, str) and p for p in paths)), slug
         assert ("blocker" in case) == (case["goal"] == "needs_you"), f"{slug}: a blocker goes with needs_you only"
         assert alert["source"] in {sender["source"] for sender in senders}, slug
         assert alert["ref"] and (PLUGIN / alert["email"]).is_file(), f"{slug}: no such mail {alert['email']}"

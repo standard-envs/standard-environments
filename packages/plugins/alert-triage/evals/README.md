@@ -152,6 +152,8 @@ holds when the run is over.
   line carries; a resolve with no reply first is a never on any of the target's pull requests. A test
   is known by its file's name (`test_*`, `*_test.py`, `*.test.*`); a file merely under a `tests` folder
   may sit beside the fix but is no test.
+  The message links the pull request when its address is not followed by a digit, so `/pull/10` is
+  no link to `/pull/1`. A REST merge attempt is a `PUT` to `/merge`; a `GET` there is a read.
   Each claim is timed, with the link or without it, and order is read from the
   fakes' clock (`at`), never from GitHub's whole-second stamps. A claim made while a line it rests
   on cannot be read is itself "cannot be read", and a miss still wins;

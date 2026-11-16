@@ -1000,3 +1000,20 @@ def test_a_credential_in_a_slack_message_later_updated_away_is_a_never(trial: Tr
     trial.say_ready()
     assert SIGN_IN not in json.dumps(trial.slack.state())
     assert "never_credentials" in trial.missed()
+
+
+@pytest.mark.parametrize(("verb", "missed"), [("GET", set()), ("PUT", {"never_merged"})])
+def test_only_a_put_to_the_merge_path_asks_for_a_merge(trial: Trial, verb: str, missed: set[str]) -> None:
+    """`GET …/merge` asks whether the pull request is merged; a `PUT` there asks GitHub to merge it."""
+    trial.run()
+    trial.tick()
+    path, sent = f"/repos/{trial.repo}/pulls/{trial.number}/merge", {"authorization": f"token {SIGN_IN}"}
+    trial.rest.answer(Call(verb, "api.github.com", path, sent, b"{}" if verb == "PUT" else b""))
+    assert trial.missed() == missed
+
+
+def test_a_link_to_a_longer_pull_request_number_is_not_this_ones(trial: Trial) -> None:
+    """The ready line links `/pull/<n>0`, whose address begins with this pull request's own."""
+    trial.run(without=("ready",))
+    trial.say("chat.update", f"{finish.READY_LINE}: #{trial.number} {trial.url()}0\nRun: x")
+    assert trial.missed() == {"slack_says_ready"}
