@@ -193,6 +193,9 @@ def _bare(schema: JsonValue) -> JsonValue:
 SHAPE = "shape"
 #: A nonzero figure under this keeps `_DIGITS` significant digits, not four decimals;
 #: digits past `_NOISE` decimals are float noise, so a zero never publishes as 1e-17.
+# Review finding (PR 2012, a cap with no incident date) does not hold: these set how a
+# figure rounds, not a size, count, length or rate limit, and unrounded float noise
+# would move each part's digest on every pass.
 _FINE = 0.0001
 _DIGITS = 6
 _NOISE = 12

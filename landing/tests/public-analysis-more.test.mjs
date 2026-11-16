@@ -871,7 +871,7 @@ test("Escape closes an (i) opened by hover while focus is elsewhere, and only an
   const doc = root.ownerDocument, window = doc.defaultView;
   const info = tile(root, "Per round").querySelector(".aboutButton");
   const card = tile(root, "Per round").querySelector(".aboutCard");
-  const keydown = key => doc.body.dispatchEvent(Object.assign(new window.Event("keydown", { bubbles: true }), { key }));
+  const keydown = /** Press *key* with focus on the body. */ key => doc.body.dispatchEvent(Object.assign(new window.Event("keydown", { bubbles: true }), { key }));
   info.parentElement.dispatchEvent(new window.Event("pointerenter"));
   assert.equal(card.hidden, false);
   keydown("a");
@@ -881,8 +881,8 @@ test("Escape closes an (i) opened by hover while focus is elsewhere, and only an
   // Review finding (#2007 follow-up, spies never restored) does not hold: `opened` parses a new document for each test.
   const added = [], removed = [];
   const { addEventListener, removeEventListener } = doc;
-  doc.addEventListener = (type, listener, ...rest) => { added.push(type); return addEventListener.call(doc, type, listener, ...rest); };
-  doc.removeEventListener = (type, listener, ...rest) => { removed.push(type); return removeEventListener.call(doc, type, listener, ...rest); };
+  doc.addEventListener = /** Note each listener added, then add it. */ (type, listener, ...rest) => { added.push(type); return addEventListener.call(doc, type, listener, ...rest); };
+  doc.removeEventListener = /** Note each listener removed, then remove it. */ (type, listener, ...rest) => { removed.push(type); return removeEventListener.call(doc, type, listener, ...rest); };
   info.parentElement.dispatchEvent(new window.Event("pointerenter"));
   info.parentElement.dispatchEvent(new window.Event("pointerleave"));
   assert.deepEqual([added, removed], [["keydown"], ["keydown"]], "the document listens only while the card is open");
@@ -895,7 +895,7 @@ test("Escape closes an (i) its button opened by click, and the document stops li
   const card = tile(root, "Per round").querySelector(".aboutCard");
   const removed = [];
   const { removeEventListener } = doc;
-  doc.removeEventListener = (type, listener, ...rest) => { removed.push(type); return removeEventListener.call(doc, type, listener, ...rest); };
+  doc.removeEventListener = /** Note each listener removed, then remove it. */ (type, listener, ...rest) => { removed.push(type); return removeEventListener.call(doc, type, listener, ...rest); };
   info.click();
   assert.equal(card.hidden, false);
   doc.body.dispatchEvent(Object.assign(new window.Event("keydown", { bubbles: true }), { key: "Escape" }));
