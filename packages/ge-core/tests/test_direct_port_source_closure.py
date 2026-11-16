@@ -10,6 +10,7 @@ from collections.abc import Callable
 from importlib.resources import files
 from pathlib import Path, PurePosixPath
 from types import ModuleType
+from typing import Any
 
 import pytest
 
@@ -17,10 +18,10 @@ from ge_core.harbor import import_environment
 from ge_core.harbor.custom_agent_loader import load_custom_agent_class
 from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS, CustomAgentBinding
 from ge_core.harbor.source_identity import (
-    _declaration,
     custom_agent_source_paths,
     custom_agent_source_sha256,
 )
+from ge_core.ports.gateway_route import GatewayProtocol, gateway_protocol_definition
 
 #: These names are binding data the hash covers field by field; any other name
 #: imported from the declaration file is flagged as unhashed.
@@ -110,9 +111,35 @@ def test_editing_the_port_loader_moves_every_source_hash(
         ) != custom_agent_source_sha256(binding, source_root=root)
 
 
-def test_the_declaration_hashes_every_binding_field() -> None:
-    """Every binding field is in the hashed declaration, so the declaration file's
-    data names need no file hash."""
-    declared = set(_declaration(CUSTOM_AGENT_BINDINGS[0], {}))
-    fields = {field.name for field in dataclasses.fields(CustomAgentBinding)}
-    assert fields - {"direct_source_paths"} | {"files"} <= declared
+def test_changing_any_binding_field_moves_its_source_hash() -> None:
+    """A changed value in any binding field changes the hash, so the declaration
+    file's data names need no file hash; a new field fails here until listed."""
+    binding = CUSTOM_AGENT_BINDINGS[0]
+    other = next(
+        protocol
+        for protocol in GatewayProtocol
+        if protocol not in {binding.gateway_protocol, GatewayProtocol.UNPROVEN}
+    )
+    changed: dict[str, Any] = {
+        "name": f"{binding.name}-changed",
+        "import_path": f"{binding.import_path}Changed",
+        "upstream_revision": "0" * 40,
+        "direct_source_paths": binding.direct_source_paths[:-1],
+        "model_api_operation": (
+            "responses"
+            if binding.model_api_operation == "chat_completions"
+            else "chat_completions"
+        ),
+        "gateway_protocol": other,
+        "gateway_channel": gateway_protocol_definition(other),
+        "admission_blocker": "changed",
+        "routing_symbol": "changed_symbol",
+        "run_sampling_fields": (*binding.run_sampling_fields, "seed"),
+    }
+    assert set(changed) == {field.name for field in dataclasses.fields(binding)}
+    original = custom_agent_source_sha256(binding)
+    for field, value in changed.items():
+        moved = custom_agent_source_sha256(
+            dataclasses.replace(binding, **{field: value})
+        )
+        assert moved != original, field

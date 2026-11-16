@@ -1,10 +1,3 @@
-- note: "okf/architectures/harbor-harness-matrix.md"
-  by: "claude/2024-custom-agent-loader"
-  at: "2026-11-16T13:57:56Z"
-  kind: reread
-  status: pass
-  method: "Re-read the Direct benchmark policies closure paragraph against _COMMON_SOURCE_PATHS, custom_agent_source_paths and _declaration in ge_core/harbor/source_identity.py, the new harbor/custom_agent_loader.py, the data-only harbor/custom_agents.py and test_direct_port_source_closure.py (name exemption, loader and import_environment hash-mutation cases, field-coverage guard). Checked that all twelve hashes match main's under the _declaration extraction on an unchanged tree. Did not re-read the other sections."
-  details: "Added that custom_agent_binding and load_custom_agent_class moved from custom_agents.py to the shared, hashed custom_agent_loader.py, joined by import_environment.py; custom_agents.py holds only binding data hashed field by field, the closure test accepts only its three data names, and every direct port's hash moved once."
 - note: "okf/architectures/harness-library.md"
   by: "claude/2024-custom-agent-loader"
   at: "2026-11-16T13:57:58Z"
@@ -63,3 +56,10 @@
   status: pass
   method: "Re-read the direct-harness qualification paragraph (twelve bindings through custom_agents.py, maintained import paths, refused caller-supplied paths, bindings shipped in the ge-core wheel) against CUSTOM_AGENT_BINDINGS and LocalHarborRunner in adapters/local_runner.py, which refuses a name with ':' or an import_path and resolves a bound name through custom_agent_binding and load_custom_agent_class. Did not re-read the rest of the note."
   details: "Named load_custom_agent_class in custom_agent_loader.py as where the runner resolves the maintained import paths, since custom_agents.py now holds only the bindings."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/2024-custom-agent-loader"
+  at: "2026-11-16T14:23:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Direct benchmark policies closure paragraph against _COMMON_SOURCE_PATHS, custom_agent_source_paths and custom_agent_source_sha256 in ge_core/harbor/source_identity.py, the new harbor/custom_agent_loader.py, the data-only harbor/custom_agents.py and test_direct_port_source_closure.py (name exemption, loader and import_environment hash-mutation cases, and a value change in every CustomAgentBinding field moving the hash). Did not re-read the other sections."
+  details: "Added that custom_agent_binding and load_custom_agent_class moved from custom_agents.py to the shared, hashed custom_agent_loader.py, joined by import_environment.py; custom_agents.py holds only binding data hashed field by field, a hashed file may import only its three data names, and every direct port's hash moved once."

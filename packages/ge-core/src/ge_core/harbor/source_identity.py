@@ -122,18 +122,7 @@ def custom_agent_source_sha256(
         ).hexdigest()
         for relative in source_paths
     }
-    payload = json.dumps(
-        _declaration(binding, files), sort_keys=True, separators=(",", ":")
-    )
-    return hashlib.sha256(payload.encode()).hexdigest()
-
-
-def _declaration(
-    binding: CustomAgentBinding, files: dict[str, str]
-) -> dict[str, object]:
-    """Every binding field the hash covers, with `files` (each path's content hash)
-    in place of `direct_source_paths`."""
-    return {
+    declaration = {
         "schema_version": 4,
         "name": binding.name,
         "import_path": binding.import_path,
@@ -146,6 +135,8 @@ def _declaration(
         "run_sampling_fields": list(binding.run_sampling_fields),
         "files": files,
     }
+    payload = json.dumps(declaration, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode()).hexdigest()
 
 
 def _replace_direct_port_source(
