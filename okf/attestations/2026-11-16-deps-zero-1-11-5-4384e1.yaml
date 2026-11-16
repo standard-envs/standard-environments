@@ -48,3 +48,10 @@
   status: pass
   method: "Re-read after the review round: the pin paragraph against services/zero/package.json, the three lockfiles and the Dockerfile FROM line; the authorization experiment paragraph against proof/auth-events-patch.ts and proof/auth-events.ts, the full 1.11.3-to-1.11.5 diff of the five patched Zero files (about 210 lines), and the passing GE_ZERO_EVENT_PROOF=1 run on 1.11.5 (candidate-complete)."
   details: "Pin moved to Zero 1.11.5 for advisory GHSA-5mv3-647j-j599 in its own sentence; the proof patch's version gate and five hashes moved to 1.11.5 and its patched run passed."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/deps-zero-1.11.5"
+  at: "2026-11-16T22:54:28Z"
+  kind: reread
+  status: pass
+  method: "Re-read after rebasing onto main 94aab6ec2: the merged pin line (main's GE_CONTENT_VERSION sentence kept), and every remaining Zero version claim. The run-list cursor sentence against services/zero/tests/run-paging.test.ts, which passes on 1.11.5 against the real zqlite; the release-floor decoding sentence against rocicorp/mono's zero/v1.11.3...zero/v1.11.5 compare: packages/zero-cache/src/types/pg.ts changed only by a plainJSON option for json and jsonb parsing (timestampToFpMillis untouched), and db/pg-copy-binary.ts (decodeTimestamp) is not in the compare. The dated 2026-11-15 reproduction on zero-cache 1.11.3 stays as a record. sync_reads.py was not re-read."
+  details: "Two behavior claims (null cursor, the two timestamptz decodings zero_millis takes the lower of) now name 1.11.5; the rebase kept main's GE_CONTENT_VERSION wording beside this PR's pin."
