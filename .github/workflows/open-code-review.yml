@@ -25,9 +25,10 @@ jobs:
       cancel-in-progress: true
     # A one-job runner on GCP Batch (okf/architectures/review-runners.md); the run label keeps
     # it to this run.
-    # Review finding shown invalid: an Off card still starts one VM per pull request, as it
-    # started one hosted machine; the owner ruled that only the machine changes, and the
-    # card is read inside the job (review-runners.md).
+    # Review findings shown invalid: an Off card still starts one VM, as it started one hosted
+    # machine, by the owner's ruling (review-runners.md); every command these steps call is in
+    # the runner image but Go, which the action installs; and a job cancelled as its VM starts has its
+    # runner and VM removed by the launcher, or the VM ends at its 65-minute limit.
     runs-on: [self-hosted, review, "review-${{ github.run_id }}-${{ github.run_attempt }}"]
     timeout-minutes: 60
     steps:

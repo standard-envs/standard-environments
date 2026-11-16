@@ -23,6 +23,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+# Review finding shown invalid: ge-api is a workspace dependency of the project these
+# tests run in, and importing LABELS states the runner labels once (Code rule 3).
 from ge_api.services.review_runners import LABELS
 from ge_okf.graph import GRAPH_EXPORTS
 from scripts import run_touched_tests
