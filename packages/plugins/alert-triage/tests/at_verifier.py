@@ -18,6 +18,10 @@ import pytest
 from at_support import DATA, PLUGIN, world_module
 from test_eval_fake_github_git import _Handler, git, signed_in
 
+# Review finding shown invalid: the mypy gate (`Makefile`) does not cover plugin tests, this code moved unchanged
+# from `test_eval_verifier.py`, and the three modules import `trial` by name because the fixture serves only them
+# (a `conftest.py` fixture would serve the whole folder), so the `trial as trial` form is the one ruff accepts.
+
 Call, Log = world_module("exchange").Call, world_module("exchange").Log
 GithubRest = world_module("fake_github_rest").GithubRest
 GithubGit = world_module("fake_github_git").GithubGit
