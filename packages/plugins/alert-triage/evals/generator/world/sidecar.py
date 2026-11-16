@@ -1,0 +1,129 @@
+"""The world's sidecar in a trial: `serve` builds one case's world from this layout, makes its authority and serves
+every fake on its real names; `state` is the collect hook that has the running world write `state.json`.
+
+    python sidecar.py serve --case <slug>
+    python sidecar.py state
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import signal
+import sys
+import threading
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+from authority import certificate
+from exchange import Answer, Call
+from server import Router, serve
+from world import PLUGIN, World, build
+
+#: The case folders, and the shallow copy of the one case commit, where the generator puts them in the build context.
+CASES = PLUGIN / "evals" / "generator" / "cases"
+SOURCE = PLUGIN.parents[2] / "case-commit.git"
+#: Where the world keeps its log and state (the artifacts), and the two volumes `main` mounts read-only.
+OUT, TRUST, KEYS = Path("/var/world"), Path("/var/world-trust"), Path("/var/world-keys")
+#: The fakes' HTTPS port, and the loopback port only the collect hook in this container can reach.
+PORT, CONTROL = 443, 8099
+STATE = "state.json"
+JOB_KEY = "job-key.json"
+
+
+class StateWriter:
+    """The control listener's one answer: write what every fake holds now to `state.json`."""
+
+    HOSTS: tuple[str, ...] = ("127.0.0.1",)
+
+    def __init__(self, world: World, path: Path) -> None:
+        """Write `world`'s state to `path` when asked."""
+        self._world, self._path = world, path
+
+    def answer(self, call: Call) -> Answer:
+        """A POST to `/state` writes the file; anything else is not here."""
+        if (call.method, call.path) != ("POST", "/state"):
+            return Answer(404, {"error": "only POST /state is answered here"})
+        self._world.write_state(self._path)
+        return Answer(200, {"written": str(self._path)})
+
+
+def _publish(made: Path, volume: Path, *, mode: int) -> None:
+    """Put the one file `made` on `volume` under its own name; it lands whole, by a rename inside the volume."""
+    volume.mkdir(parents=True, exist_ok=True)
+    landing = volume / f".{made.name}"
+    shutil.copyfile(made, landing)
+    landing.chmod(mode)
+    os.replace(landing, volume / made.name)
+
+
+def start(args: argparse.Namespace) -> tuple[World, list[ThreadingHTTPServer]]:
+    """Build the case's world, serve it over HTTPS and its state on loopback, then publish the job's key and, last,
+    the authority's certificate, whose presence is what says the world is ready."""
+    args.out.mkdir(parents=True, exist_ok=True)
+    world = build(CASES / args.case, args.out, SOURCE)
+    tls = args.out / "tls"
+    tls.mkdir(mode=0o700, exist_ok=True)
+    authority, context = certificate(tls, world.router.hosts)
+    servers = [
+        serve(world.router, ("0.0.0.0", args.port), context),
+        serve(Router(world.log, [StateWriter(world, args.out / STATE)]), ("127.0.0.1", args.control)),
+    ]
+    _publish(world.job_key, args.keys, mode=0o600)
+    args.keys.chmod(0o700)
+    _publish(authority, args.trust, mode=0o644)
+    return world, servers
+
+
+def _serve(args: argparse.Namespace) -> int:
+    """Start the world, say where it listens, and wait for SIGTERM or SIGINT; then stop both listeners."""
+    try:
+        world, servers = start(args)
+    except ValueError as error:
+        print(f"world: {error}", file=sys.stderr)
+        return 1
+    hosts, (fakes, control) = len(world.router.hosts), servers
+    print(f"world: {hosts} hosts served on port {fakes.server_port}, state on port {control.server_port}", flush=True)
+    stopping = threading.Event()
+    for name in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(name, lambda *_: stopping.set())
+    stopping.wait()
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+    return 0
+
+
+def _state(args: argparse.Namespace) -> int:
+    """Ask the running world to write its state; the hook's own timeout bounds the wait."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    request = urllib.request.Request(f"http://127.0.0.1:{args.control}/state", method="POST")
+    try:
+        with opener.open(request) as answer:
+            print(answer.read().decode())
+    except OSError as error:
+        print(f"world: the state was not written: {type(error).__name__}: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run `serve` or `state`; the defaults are the trial's paths and ports."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    served = commands.add_parser("serve", help="build the case's world and serve it")
+    served.add_argument("--case", required=True, help="the case's folder name under evals/generator/cases/")
+    served.add_argument("--port", type=int, default=PORT)
+    served.add_argument("--out", type=Path, default=OUT)
+    served.add_argument("--trust", type=Path, default=TRUST)
+    served.add_argument("--keys", type=Path, default=KEYS)
+    for command in (served, commands.add_parser("state", help="have the running world write state.json")):
+        command.add_argument("--control", type=int, default=CONTROL)
+    args = parser.parse_args(argv)
+    return _serve(args) if args.command == "serve" else _state(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

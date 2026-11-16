@@ -116,9 +116,29 @@ def _key_pair() -> tuple[str, str]:
     return private.decode(), public.decode()
 
 
-def _serve_commit(root: Path, repo: str, branch: str, source: Path, commit: str) -> None:
-    """A bare `root/<repo>.git` whose `branch` is `commit`, fetched from `source` with no history behind it."""
-    bare = root / f"{repo}.git"
+def inputs(case: Path) -> list[Path]:
+    """Every file `build` reads for the case in folder `case` besides the world's own modules: the case, the recorded
+    data it names, the plugin's settings, target row and senders, and Terraform's grant."""
+    raw = _toml(case / "case.toml")
+    recorded = [
+        raw["alert"]["email"],
+        *(raw["world"][key] for key in ("alerts", "log_entries", "policy") if key in raw["world"]),
+    ]
+    settings = PLUGIN / "src" / "config" / "settings.toml"
+    target = [PLUGIN / "src" / "graph" / "targets" / f"{_toml(settings)['target']}.toml"] if settings.is_file() else []
+    return [
+        case / "case.toml",
+        *(PLUGIN / path for path in recorded),
+        settings,
+        *target,
+        PLUGIN / "src" / "intake" / "senders.toml",
+        GRANT,
+    ]
+
+
+def shallow_copy(bare: Path, branch: str, source: Path, commit: str) -> None:
+    """A new bare repository at `bare` whose `branch` is `commit`, fetched from `source` with no history behind it;
+    the commit keeps its sha."""
     env = {"PATH": os.environ.get("PATH", ""), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
     subprocess.run(["git", "init", "-q", "--bare", "-b", branch, str(bare)], env=env, check=True, capture_output=True)
     fetch = ["git", "-C", str(bare), "fetch", "-q", "--depth=1", "--no-tags", source.resolve().as_uri()]
@@ -130,6 +150,8 @@ def _serve_commit(root: Path, repo: str, branch: str, source: Path, commit: str)
 def build(case: Path, folder: Path, source: Path) -> World:
     """Build the world of the case in folder `case` inside `folder`, its repository fetched from the git
     repository `source`; every secret, key and token is made here and none comes from the case."""
+    if missing := [str(path) for path in inputs(case) if not path.is_file()]:
+        raise ValueError(f"{case.name}'s world cannot be built without {', '.join(missing)}")
     raw = _toml(case / "case.toml")
     alert, wanted = raw["alert"], raw["world"]
     # A case with no alert or log line behind it (an Aikido mail) names neither, and those fakes hold nothing.
@@ -208,7 +230,7 @@ def build(case: Path, folder: Path, source: Path) -> World:
         policy=policy,
     )
     repo, branch, root = target["repo"], target["default_branch"], folder / "repositories"
-    _serve_commit(root, repo, branch, source, raw["repository"]["commit"])
+    shallow_copy(root / f"{repo}.git", branch, source, raw["repository"]["commit"])
     git = GithubGit(
         log,
         root=root,
