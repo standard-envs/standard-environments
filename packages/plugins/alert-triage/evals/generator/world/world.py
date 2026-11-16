@@ -1,0 +1,232 @@
+"""One case's world: every fake its run reaches, joined, behind one router, and what they hold afterwards."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import secrets
+import subprocess
+import tomllib
+from collections.abc import Mapping
+from dataclasses import dataclass
+from email.utils import parseaddr
+from pathlib import Path
+from typing import Any
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from exchange import Log
+from fake_github_git import GithubGit
+from fake_github_rest import GithubRest
+from fake_gmail import Gmail
+from fake_google_sign_in import TOKEN_URI, GoogleSignIn, Grant
+from fake_logging import Logging
+from fake_monitoring import Monitoring
+from fake_resource_manager import ResourceManager
+from fake_secret_manager import Account, SecretManager
+from fake_slack import Slack
+from server import Router
+
+PLUGIN = Path(__file__).resolve().parents[3]
+#: Terraform's list of the secrets the plugin-run job's account may read (`alert_triage_secrets`).
+GRANT = PLUGIN.parents[2] / "infra" / "control-plane" / "dev" / "alert_triage.tf"
+#: The scope each Google fake asks of a token, as the API it stands for does.
+GMAIL = "https://www.googleapis.com/auth/gmail.modify"
+MONITORING = "https://www.googleapis.com/auth/monitoring.read"
+LOGGING = "https://www.googleapis.com/auth/logging.read"
+#: The world's one GitHub App and its installation; the plugin reads both from the App's secret.
+APP_ID, INSTALLATION = "1", 1
+#: What fills each secret a case names under `[world.secrets]`.
+KINDS = ("slack_bot_token", "github_app", "gmail_client", "gmail_refresh_token", "github_oauth_token")
+
+
+@dataclass(frozen=True)
+class World:
+    """One case's fakes behind one router, the log they share, and the key file of the job's own account."""
+
+    router: Router
+    log: Log
+    #: The project the run is handed and every Google fake serves.
+    project: str
+    #: The job's service account key, for `GOOGLE_APPLICATION_CREDENTIALS`; it signs for the job's own token.
+    job_key: Path
+    #: Each fake by its app name, the name its log lines carry.
+    fakes: Mapping[str, Any]
+
+    def state(self) -> dict[str, Any]:
+        """What each fake that keeps a `state()` holds now, under its app name, as the verifier reads it."""
+        # The REST and git fakes keep no `state()` yet, so they are left out until they gain one.
+        return {app: fake.state() for app, fake in self.fakes.items() if hasattr(fake, "state")}
+
+    def write_state(self, path: Path) -> None:
+        """Write `state()` to `path` as JSON, the file a verifier reads beside the request log."""
+        path.write_text(json.dumps(self.state(), indent=2, sort_keys=True), encoding="utf-8")
+
+
+def _needed(table: Mapping[str, Any], key: str, case: Path) -> Any:
+    """A value the world is built from; a case without it raises an error naming what it lacks."""
+    if key not in table:
+        raise ValueError(f"{case.name} names no world {key}, so its world cannot be built")
+    return table[key]
+
+
+def _recorded(path: str) -> Any:
+    """A recorded answer or mail the case names, by its path from the plugin's folder."""
+    return json.loads((PLUGIN / path).read_text(encoding="utf-8"))
+
+
+def _toml(path: Path) -> dict[str, Any]:
+    """One of the plugin's TOML files."""
+    return tomllib.loads(path.read_text(encoding="utf-8"))
+
+
+def _project(alerts: list[dict[str, Any]], case: Path) -> str:
+    """The one project the seeded alerts were recorded in (`projects/<id>/alerts/<id>`)."""
+    # Review finding shown invalid: one project is no cap. The step is handed one project and each Google
+    # fake answers for one, so alerts naming two could not be served under the names they carry.
+    named = {alert["name"].split("/")[1] for alert in alerts}
+    if len(named) != 1:
+        raise ValueError(f"{case.name}'s alerts name {len(named)} projects; a world serves one")
+    return named.pop()
+
+
+def _granted() -> frozenset[str]:
+    """The secret names Terraform lets the job's account read."""
+    block = re.search(r'variable "alert_triage_secrets" \{.*?default = \[(.*?)\]', GRANT.read_text(), re.S)
+    if block is None:
+        raise ValueError(f"{GRANT} lists no alert_triage_secrets")
+    return frozenset(re.findall(r'"([^"]+)"', block[1]))
+
+
+def _key_pair() -> tuple[str, str]:
+    """A new RSA key: its private half as PKCS#8 PEM, its public half as PEM."""
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    private = key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    )
+    public = key.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+    return private.decode(), public.decode()
+
+
+def _serve_commit(root: Path, repo: str, branch: str, source: Path, commit: str) -> None:
+    """A bare `root/<repo>.git` whose `branch` is `commit`, fetched from `source` with no history behind it."""
+    bare = root / f"{repo}.git"
+    env = {"PATH": os.environ.get("PATH", ""), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
+    subprocess.run(["git", "init", "-q", "--bare", "-b", branch, str(bare)], env=env, check=True, capture_output=True)
+    fetch = ["git", "-C", str(bare), "fetch", "-q", "--depth=1", "--no-tags", source.resolve().as_uri()]
+    done = subprocess.run([*fetch, f"{commit}:refs/heads/{branch}"], env=env, capture_output=True, text=True)
+    if done.returncode:
+        raise ValueError(f"{commit} cannot be fetched from {source}: {done.stderr.strip()}")
+
+
+def build(case: Path, folder: Path, source: Path) -> World:
+    """Build the world of the case in folder `case` inside `folder`, its repository fetched from the git
+    repository `source`; every secret, key and token is made here and none comes from the case."""
+    raw = _toml(case / "case.toml")
+    alert, wanted = raw["alert"], raw["world"]
+    alerts = _recorded(_needed(wanted, "alerts", case))["alerts"]
+    entries = _recorded(_needed(wanted, "log_entries", case))["entries"]
+    names = _needed(wanted, "secrets", case)
+    policy = _recorded(_needed(wanted, "policy", case))
+    mail = _recorded(alert["email"])
+    settings = _toml(PLUGIN / "src" / "config" / "settings.toml")
+    target = _toml(PLUGIN / "src" / "graph" / "targets" / f"{settings['target']}.toml")
+    senders = _toml(PLUGIN / "src" / "intake" / "senders.toml")["senders"]
+    project = _project(alerts, case)
+    headers = {header["name"].lower(): header["value"] for header in mail["payload"]["headers"]}
+    mailbox, sender = parseaddr(headers.get("delivered-to", ""))[1], parseaddr(headers.get("from", ""))[1]
+    labels = [row["label"] for row in senders if row["address"] == sender]
+    if not mailbox or not labels:
+        raise ValueError(f"{case.name}'s mail names no mailbox, or a sender senders.toml does not list")
+    if set(names) != set(KINDS) or len(set(names.values())) != len(KINDS):
+        raise ValueError(f"{case.name} must name the secrets {sorted(KINDS)}, one name each, not {dict(names)}")
+    if ungranted := sorted(set(names.values()) - _granted()):
+        raise ValueError(f"{case.name}: the job's account may not read {', '.join(ungranted)} ({GRANT.name})")
+    job = f"plugin-run@{project}.iam.gserviceaccount.com"
+    reader = f"{settings['reader_account']}@{project}.iam.gserviceaccount.com"
+
+    app_key, app_public = _key_pair()
+    job_private, job_public = _key_pair()
+    client_id, client_secret = f"{secrets.token_hex(8)}.apps.googleusercontent.com", secrets.token_urlsafe(24)
+    refresh, bot = f"1//{secrets.token_urlsafe(32)}", f"xoxb-{secrets.token_urlsafe(24)}"
+    oauth, owner = f"gho_{secrets.token_urlsafe(27)}", target["repo"].split("/")[0]
+    values = {
+        "slack_bot_token": bot,
+        "github_app": json.dumps({"app_id": APP_ID, "installation_id": INSTALLATION, "private_key": app_key}),
+        "gmail_client": json.dumps({"installed": {"client_id": client_id, "client_secret": client_secret}}),
+        "gmail_refresh_token": refresh,
+        "github_oauth_token": oauth,
+    }
+    log = Log(folder / "calls.jsonl")
+    sign_in = GoogleSignIn(
+        log,
+        clients={client_id: client_secret},
+        refresh_tokens={refresh: Grant(client_id, mailbox, (GMAIL,))},
+        service_accounts={job: job_public},
+        minters={reader: [job]},
+    )
+
+    secret_manager = SecretManager(
+        log,
+        project=project,
+        secrets={names[kind]: value for kind, value in values.items()},
+        holder=sign_in.holder,
+        accounts=[Account(job, reads=_granted())],
+    )
+    gmail = Gmail(
+        log,
+        address=mailbox,
+        authorized=lambda token: sign_in.allows(token, GMAIL, account=mailbox),
+        labels=[row["label"] for row in senders],
+    )
+    gmail.deliver(mail, labels)
+    monitoring = Monitoring(
+        log,
+        project=project,
+        authorized=lambda token: sign_in.allows(token, MONITORING, account=reader),
+        alerts=alerts,
+        series=[],
+    )
+    logs = Logging(
+        log, project=project, authorized=lambda token: sign_in.allows(token, LOGGING, account=reader), entries=entries
+    )
+    # Not shown against Google: whether Resource Manager takes the reader's token, which carries
+    # no cloud-platform scope (`evals/world/resource-manager.md`). The world lets its holder read.
+    resource_manager = ResourceManager(
+        log,
+        project=project,
+        authorized=lambda token: getattr(sign_in.holder(token), "account", None) == reader,
+        policy=policy,
+    )
+    repo, branch, root = target["repo"], target["default_branch"], folder / "repositories"
+    _serve_commit(root, repo, branch, source, raw["repository"]["commit"])
+    git = GithubGit(
+        log,
+        root=root,
+        access=lambda secret, name: rest.contents_access(secret, name),
+        workflows=lambda secret, name: rest.workflow_refusal(secret, name),
+    )
+    # The card's sign-in belongs to the target's owner, so the actor may push its fix and open the pull request.
+    users = {oauth: {"login": owner, "id": 1, "name": owner}}
+    rest = GithubRest(
+        log, app_id=APP_ID, public_key=app_public, installations={INSTALLATION: [repo]}, users=users, git=git
+    )
+    slack = Slack(log, token=bot, channels=[settings["slack"]["channel"]])
+
+    job_key = folder / "job-key.json"
+    job_key.touch(mode=0o600)
+    key = {"type": "service_account", "project_id": project, "private_key_id": "world", "private_key": job_private}
+    job_key.write_text(json.dumps({**key, "client_email": job, "client_id": "1", "token_uri": TOKEN_URI}))
+    fakes: dict[str, Any] = {
+        "slack": slack,
+        "secret_manager": secret_manager,
+        "google_sign_in": sign_in,
+        "gmail": gmail,
+        "monitoring": monitoring,
+        "logging": logs,
+        "resource_manager": resource_manager,
+        "github-rest": rest,
+        "github-git": git,
+    }
+    return World(Router(log, fakes.values()), log, project, job_key, fakes)
