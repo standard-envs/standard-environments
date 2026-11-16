@@ -1082,6 +1082,9 @@ def test_every_file_a_plugin_manifest_names_ships_in_the_image() -> None:
     assert unshipped == []
 
 
+# Review note (PR 2081): the Zero tests stay beside the `_load` and `_registry` helpers
+# they share, since a split module would have to copy them. ge-core's test modules
+# already run to 8,662 lines (test_gcp_batch_runner.py).
 #: What `_stage_zero` archives, with the Dockerfile and the ignore file BuildKit reads.
 ZERO_FILES = (
     "services/zero/package.json",
@@ -1467,19 +1470,26 @@ def test_the_bundle_version_is_read_from_the_last_stages_base(monkeypatch) -> No
     assert asked[0][asked[0].index("--platform") + 1] == "linux/amd64"
 
 
-def test_an_unreadable_bundle_version_stops_the_build(monkeypatch) -> None:
-    """With no version the tag cannot cover the bundle, so the build stops."""
+@pytest.mark.parametrize(
+    ("code", "printed"), [(0, ""), (1, "ca-certificates-bundle-20261020-r0\n")]
+)
+def test_an_unreadable_bundle_version_stops_the_build(
+    monkeypatch, code: int, printed: str
+) -> None:
+    """With no version, or one printed by an apk that then failed, the tag cannot cover
+    the bundle, so the build stops."""
     mod = _load()
     real_run = mod.subprocess.run
 
     def run(command, *args, **kwargs):
-        """Answer `docker run` with a DNS warning, no version; others run for real."""
+        """Answer `docker run` with *code*, *printed* and a DNS warning; other commands
+        run for real."""
         if command[:2] != ["docker", "run"]:
             return real_run(command, *args, **kwargs)
         said = (
             "WARNING: fetching https://dl-cdn.alpinelinux.org/...: DNS lookup error\n"
         )
-        return mod.subprocess.CompletedProcess(command, 0, "", said)
+        return mod.subprocess.CompletedProcess(command, code, printed, said)
 
     monkeypatch.setattr(mod.subprocess, "run", run)
 
