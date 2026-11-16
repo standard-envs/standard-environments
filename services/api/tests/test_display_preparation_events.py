@@ -480,7 +480,7 @@ async def test_the_reconcile_wakes_the_consumer_only_for_a_claimable_request(
     queue, row, wakes
 ):
     """The `display-preparation-asks` pass sends the queue's notice for a request a
-    claim could take, so work a long failure backoff left drains within one period."""
+    claim could take, so a request delayed by a long backoff is taken in a period."""
     assert await preparation.wake_for_due_display_jobs(queue.factory) is False
     await asyncio.sleep(0.2)
     assert queue.notices.empty()

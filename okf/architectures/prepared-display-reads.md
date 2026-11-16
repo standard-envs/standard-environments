@@ -88,9 +88,9 @@ unchanged unlock, which emits no notification. A failed database operation backs
 exponentially from one second with no ceiling (Code rule 12) while the listener is
 available, and a failed request retries `2**attempts` seconds later, at most five
 attempts. The reconcile's `display-preparation-asks` row sends the queue's notice every
-5 minutes while a request is due, so work a long backoff left drains. Exhausted
-unleased requests do not schedule a deadline. Shutdown interrupts idle waits and lets
-active preparation finish.
+5 minutes while a request is due, so a request delayed by a long backoff is picked up.
+Exhausted unleased requests do not schedule a deadline. Shutdown interrupts idle waits
+and lets active preparation finish.
 
 On 2026-11-05, three warm 10.2-second idle runs against the empty local
 `ge_test_polling_display` queue each made three queue SELECTs before this change:

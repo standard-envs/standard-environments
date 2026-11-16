@@ -301,8 +301,8 @@ _wait_for_display_change = wait_for_change
 
 
 async def wake_for_due_display_jobs(factory: async_sessionmaker[AsyncSession]) -> bool:
-    """The reconcile's `display-preparation-asks` pass: send the queue's notice when a
-    request is due, so work a long failure backoff left drains within one period."""
+    """The reconcile's `display-preparation-asks` pass: when a request is due, send the
+    queue's notice so a request delayed by a long backoff is picked up in a period."""
     async with factory() as session, session.begin():
         due = sa.exists().where(_claimable(sa.func.clock_timestamp()))
         if not await session.scalar(sa.select(due)):

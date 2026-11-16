@@ -469,7 +469,7 @@ async def settle(queue):
 
 async def test_the_reconcile_wakes_the_consumer_only_while_a_listing_waits(queue):
     """The `cli-listing-asks` pass sends the queue's notice for a request a claim could
-    lease, so one a long failure backoff left drains within one period."""
+    lease, so a request delayed by a long backoff is picked up within one period."""
     pending = queue.deps.sessions
     assert await listing.wake_for_waiting_listings(pending) is False
     await asyncio.sleep(0.2)

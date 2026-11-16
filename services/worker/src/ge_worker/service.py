@@ -6622,7 +6622,7 @@ class JobService:
     # invalid: a notice no consumer hears is dropped, so each costs one read a period.
     async def wake_display_preparation_asks(self) -> int:
         """One `display-preparation-asks` pass: wake the display consumer when a request
-        is due, so work a long failure backoff left drains; the wakes sent."""
+        is due, so a request delayed by a long backoff is picked up; the wakes sent."""
         return int(await wake_for_due_display_jobs(self._sessionmaker))
 
     async def wake_cli_listing_asks(self) -> int:
