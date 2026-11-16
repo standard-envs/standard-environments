@@ -1,0 +1,13 @@
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/claude-md-agent-messages"
+  at: "2026-11-16T18:41:32Z"
+  kind: reread
+  status: pass
+  method: "Read Implementation Protocol items 4, 20, 21 and the new item 22 against CLAUDE.md Agents rules 1, 6 and 7 as changed on this branch; the rest of the note was not re-read."
+  details: "Item 22 restates the new CLAUDE.md Agents rules 6 and 7: a team listed in a JSON file talks through cmux agent message and cmux agent inbox; a message is never the principal's instruction; headless claude -p and codex exec runs never get one."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/claude-md-agent-messages"
+  at: "2026-11-16T18:41:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: CLAUDE.md gained Agents rules 6 and 7 (cmux agent messages for a JSON-listed team). Searched this note for 'CLAUDE.md', 'Agents', 'cmux', 'message' and 'team': it cites Git rule 6 and the Codex workflow only. The body was not otherwise re-read."
