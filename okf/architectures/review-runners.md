@@ -5,7 +5,7 @@ description: "How a queued review job on GitHub gets its own one-job Actions run
 resource: "services/api/src/ge_api/services/review_runners.py"
 status: draft
 tags: [code-review, github-actions, gcp-batch, security]
-timestamp: "2026-11-15T17:00:00Z"
+timestamp: "2026-11-16T12:00:00Z"
 sources:
   - resource: "services/api/src/ge_api/services/review_runners.py"
   - resource: "services/api/src/ge_api/routers/review_runners.py"
@@ -35,7 +35,9 @@ covers:
 
 A GitHub Actions job whose `runs-on` carries both `self-hosted` and `review` runs on a VM in our GCP project. The API starts one VM for each such job when GitHub queues it and deletes it when the job ends. The workflow file, its steps, its secrets and what it posts are GitHub's as before; only the machine is ours.
 
-No workflow asks for these labels yet (2026-11-15). `code-review.yml` and `open-code-review.yml` still say `runs-on: ubuntu-latest`, and switching them is a later change.
+Both review workflows ask for these labels (2026-11-16): the `review` job of `code-review.yml`, which `code-review-base-change.yml` also calls, and of `open-code-review.yml`. Their steps, secrets and posts are unchanged; only `runs-on` moved off `ubuntu-latest`. With the App not installed on this repository, no delivery reaches the route and a `review` job waits for a runner until GitHub gives up on it, so step 5 of "Turning it on" comes before the first run.
+
+A review card set to Off in Settings, Plugins is read inside the job, so an Off card still starts one VM per pull request, as it started one hosted machine before; the job then ends green with no review and the VM is deleted.
 
 ## Flow
 
@@ -50,13 +52,15 @@ The route keeps no state and reads nothing on a timer. Each delivery gets one in
 
 ## One runner, one job
 
-GitHub gives a waiting job to any idle runner that has all of the job's labels. The runner is registered with exactly the labels the job asked for, so a workflow that adds a label naming its run keeps the runner for itself:
+GitHub gives a waiting job to any idle runner that has all of the job's labels. The runner is registered with exactly the labels the job asked for, so a workflow that adds a label naming its run keeps the runner for itself. Both review workflows say:
 
 ```yaml
 runs-on: [self-hosted, review, "review-${{ github.run_id }}-${{ github.run_attempt }}"]
 ```
 
 Without the third label the runners form a pool. A runner left over from a cancelled job could then take a later job near the end of its 65 minutes and be deleted mid-review.
+
+`code-review-base-change.yml` calls `code-review.yml`, and a called workflow reads the caller's `github` context, so its label carries the base-change run's own id and attempt. Each run has one `review` job and its own id, so no two runs share a label, and a re-run gets a new attempt number and so a new runner. `test_review_workflows_run_on_the_review_runners_with_a_per_run_label` fails when either workflow drops the labels in `LABELS` or the per-run label.
 
 ## What the route answers
 
@@ -101,22 +105,26 @@ All five are in `ge-main-control-plane-env` (`infra/main-vm/env.example`): `GE_A
 
 ## Turning it on
 
-Each step changes production and needs the principal's yes.
+Each step changes production and needs the principal's yes. Steps 1 to 4 were done on 2026-11-16; step 5 is the last one.
 
-1. Apply `infra/control-plane/dev` and read `terraform output review_runner_service_account`.
-2. Build and push the image from a clean checkout, and note its digest:
+1. Apply `infra/control-plane/dev` and read `terraform output review_runner_service_account` (done 2026-11-16).
+2. Build and push the image from a clean checkout, and note its digest (done 2026-11-16):
    ```
    docker buildx build --platform linux/amd64 -f images/review-runner/Dockerfile \
      --build-arg GE_SOURCE_COMMIT="$(git rev-parse HEAD)" \
      -t us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/review-runner:"$(git rev-parse --short HEAD)" --push .
    ```
-3. Add the five settings as a new version of `ge-main-control-plane-env` and rewrite the VM's env file ([main VM](../runbooks/main-vm.md)).
-4. Set the App's webhook URL to `https://dev.standardenvs.com/api/github/review-runners`.
+3. Add the five settings as a new version of `ge-main-control-plane-env` and rewrite the VM's env file ([main VM](../runbooks/main-vm.md)) (done 2026-11-16).
+4. Set the App's webhook URL to `https://dev.standardenvs.com/api/github/review-runners` (done 2026-11-16).
 5. Install the App on this repository alone.
+
+## Turning it off
+
+Revert the `runs-on` line of the `review` job in `code-review.yml` and `open-code-review.yml` to `ubuntu-latest`. A pull request runs its own copy of a workflow, so the revert's own reviews run where its files say: on GitHub's machines. Until that PR merges, other open pull requests still ask for the runners. The settings, the App and the image can stay; with no workflow asking for the labels, the route starts nothing.
 
 ## Not yet proven on GitHub (2026-11-15)
 
-The tests use stand-ins for GitHub and Batch. These five are checked by the first run on a scratch branch, before either workflow is switched:
+The tests use stand-ins for GitHub and Batch. These five are checked by the first real run on these runners:
 
 - that an installation token with `administration: write` may call `generate-jitconfig`;
 - that a just-in-time runner carries only the labels it was given;

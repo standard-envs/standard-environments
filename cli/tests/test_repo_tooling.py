@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from ge_api.services.review_runners import LABELS
 from ge_okf.graph import GRAPH_EXPORTS
 from scripts import run_touched_tests
 from scripts.surface_map import dotted_names, is_source
@@ -473,6 +474,20 @@ def test_review_workflows_run_the_default_branch_tool_on_bot_branches() -> None:
     assert ocr["with"]["ref"] == (
         f"${{{{ {is_bot} && {trusted} || github.event.pull_request.head.sha }}}}"
     )
+
+
+def test_review_workflows_run_on_the_review_runners_with_a_per_run_label() -> None:
+    """Both review jobs ask for the review runners' labels and one naming the run, so
+    the one-job runner started for a run serves that run alone."""
+    workflows = Path(__file__).parents[2] / ".github" / "workflows"
+    for name in ("code-review.yml", "open-code-review.yml"):
+        runs_on = yaml.safe_load((workflows / name).read_text(encoding="utf-8"))[
+            "jobs"
+        ]["review"]["runs-on"]
+        assert set(runs_on) >= LABELS, name
+        assert [label for label in runs_on if label not in LABELS] == [
+            "review-${{ github.run_id }}-${{ github.run_attempt }}"
+        ], name
 
 
 def test_code_review_title_or_body_edit_leaves_the_review_check_alone() -> None:

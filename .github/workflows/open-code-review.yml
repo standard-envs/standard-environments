@@ -23,7 +23,9 @@ jobs:
     concurrency:
       group: open-code-review-${{ github.event.pull_request.number }}
       cancel-in-progress: true
-    runs-on: ubuntu-latest
+    # A one-job runner on GCP Batch (okf/architectures/review-runners.md); the run label keeps
+    # it to this run.
+    runs-on: [self-hosted, review, "review-${{ github.run_id }}-${{ github.run_attempt }}"]
     timeout-minutes: 60
     steps:
       # The order client, the runner rows and the command table are this PR's own copies, as

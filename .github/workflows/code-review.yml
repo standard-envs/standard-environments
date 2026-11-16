@@ -25,7 +25,9 @@ jobs:
     concurrency:
       group: code-review-${{ github.event.pull_request.number }}
       cancel-in-progress: true
-    runs-on: ubuntu-latest
+    # A one-job runner on GCP Batch (okf/architectures/review-runners.md); the run label keeps
+    # it to this run.
+    runs-on: [self-hosted, review, "review-${{ github.run_id }}-${{ github.run_attempt }}"]
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

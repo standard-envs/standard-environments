@@ -1,0 +1,27 @@
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runners-switch"
+  at: "2026-11-16T12:57:57Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against .github/workflows/code-review.yml, open-code-review.yml and code-review-base-change.yml after the runs-on change, LABELS and review_job in services/api/src/ge_api/services/review_runners.py (the runner takes the job's own labels, so the per-run label binds one runner to one run), and the new test in cli/tests/test_repo_tooling.py. The Off-card sentence was read against code-review-plugin.md's card-step description and the open-code-review.yml card step. Turning it on and off were not run against GitHub, and the image, VM and settings sections were not re-read against their code."
+  details: "Both review workflows ask for the runners; steps 1 to 4 of Turning it on are done and step 5 is last; adds Turning it off, the called-workflow label note and the Off-card VM statement."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/review-runners-switch"
+  at: "2026-11-16T12:57:59Z"
+  kind: reread
+  status: pass
+  method: "Read the two new Where it runs bullets and the How a pull request is reviewed (CI) and Open Code Review sections against code-review.yml, open-code-review.yml and the card step (Off sets off=true and ends the job green). The grader, eval and team sections were not re-read."
+  details: "Adds where each review workflow runs (the GCP Batch runners) and that an Off card still starts one VM per pull request."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/review-runners-switch"
+  at: "2026-11-16T12:58:00Z"
+  kind: reread
+  status: pass
+  method: "Read TM-37 against the two workflows' runs-on lines and review-runners.md; the two edited phrases (the 'no workflow asks yet' clause and the review trigger) only. The rest of the note was not re-read."
+  details: "TM-37 now says both review workflows run on the runners from 2026-11-16 and names the review trigger."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/review-runners-switch"
+  at: "2026-11-16T12:58:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because security-threat-model.md, which it depends on, changed one row about review runners. Searched it for review runner, review-runner, TM-37, self-hosted, code-review.yml and ubuntu-latest and found none. Not read otherwise."
