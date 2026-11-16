@@ -31,3 +31,21 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because zero-display-sync.md changed (its CA bundle sentences). Searched zero-comparison-2026-10-20.md for bundle, apk, ca-cert, certificate, GE_CONTENT_VERSION, content-, alpine, Dockerfile, image tag and zero-display-sync: only its dependency entry matched; the note was not re-read."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/eq/09b-followup-bundle-bytes"
+  at: "2026-11-16T23:55:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because cli/tests/test_aikido_dependency_floors.py changed: its CA refresh row for services/zero/Dockerfile now names GE_APK_SHA256_CA_CERTIFICATES_BUNDLE and the apk fetch step. Searched aikido-2026-10-25.md for ca-cert, CA refresh, bundle, apk, GE_CONTENT_VERSION, GE_SOURCE_COMMIT, zero and the test's name: no match describes the CA bundle layer or that test (bundle.toml eval images and Zero's npm lock and Node pins only); the note was not re-read."
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "claude/eq/09b-followup-bundle-bytes"
+  at: "2026-11-16T23:55:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because cli/tests/test_aikido_dependency_floors.py changed: its CA refresh row for services/zero/Dockerfile now names GE_APK_SHA256_CA_CERTIFICATES_BUNDLE and the apk fetch step. Searched aikido-undici-2026-11-03.md for ca-cert, CA refresh, bundle, apk, GE_CONTENT_VERSION, GE_SOURCE_COMMIT, zero and the test's name: no match describes the CA bundle layer or that test (bundle.toml eval images and Zero's npm lock and Node pins only); the note was not re-read."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/eq/09b-followup-bundle-bytes"
+  at: "2026-11-16T23:55:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because cli/tests/test_aikido_dependency_floors.py changed: its CA refresh row for services/zero/Dockerfile now names GE_APK_SHA256_CA_CERTIFICATES_BUNDLE and the apk fetch step. Searched aikido-findings.md for ca-cert, CA refresh, bundle, apk, GE_CONTENT_VERSION, GE_SOURCE_COMMIT, zero and the test's name: no match describes the CA bundle layer or that test (bundle.toml eval images and Zero's npm lock and Node pins only); the note was not re-read."
