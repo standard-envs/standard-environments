@@ -18,10 +18,10 @@ from ge_api.db.tables import (
     TrialGrade,
     TrialOutcome,
 )
-from ge_api.schemas import RunConfigurationTotalRead
+from ge_api.schemas import RunConfigurationTotalRead, RunRead
 from ge_api.services.leaderboard_scoring import binary_pass_at_k
 from ge_api.services.run_visibility import job_visible_to
-from ge_api.services.runs import RunRow, public_evaluation_configuration
+from ge_api.services.runs import public_evaluation_configuration
 from ge_api.services.score_state import family_states
 from ge_api.services.visibility import trial_visible_to
 from ge_core.ports.identity import Principal
@@ -163,7 +163,7 @@ async def _grade_counts(
 async def task_run_totals(
     session: AsyncSession,
     principal: Principal,
-    pages: Mapping[UUID, Sequence[RunRow]],
+    pages: Mapping[UUID, Sequence[RunRead]],
 ) -> dict[UUID, TaskRunTotals]:
     """Totals, grade counts and projection state for each requested task's page."""
     rows = [row for page in pages.values() for row in page]
@@ -171,8 +171,14 @@ async def task_run_totals(
     # so there is no number an "updating" hint could qualify; empty pages read nothing.
     if not rows:
         return {task_id: TaskRunTotals([], {}, False, False) for task_id in pages}
-    versions = list({row.task.task_id for row in rows if row.task is not None})
-    families = list({(row.task.org, row.task.name) for row in rows if row.task})
+    versions = list({row.task_id for row in rows if row.task_id is not None})
+    families = list(
+        {
+            (row.task_org, row.task_name)
+            for row in rows
+            if row.task_org is not None and row.task_name is not None
+        }
+    )
     trial_ids = [trial_id for row in rows for trial_id in row.trial_ids]
     states = await family_states(
         session, [task_id for task_id in pages if pages[task_id]]
@@ -182,9 +188,9 @@ async def task_run_totals(
     result: dict[UUID, TaskRunTotals] = {}
     for task_id, page in pages.items():
         keys = dict.fromkeys(
-            (row.task.task_id, configuration.digest)
+            (row.task_id, configuration.digest)
             for row in page
-            if row.task is not None
+            if row.task_id is not None
             for configuration in row.evaluation_configurations
         )
         queued, stale = states.get(task_id, (False, False))

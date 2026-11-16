@@ -1,0 +1,508 @@
+"""REST pages read from the stored run rows. Until a build finishes, or while a waiting
+ask moves a run into or out of a page, the live queries answer the page instead."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass
+from datetime import datetime
+from typing import Any, NamedTuple
+from uuid import UUID
+
+import sqlalchemy as sa
+from pydantic import ValidationError
+from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.base import text_array, uuid_array
+from ge_api.db.tables import (
+    JobSubmission,
+    RunListAsk,
+    RunListKey,
+    RunListPart,
+    RunListRow,
+    RunListState,
+    Task,
+)
+from ge_api.schemas import RunRead
+from ge_api.services.run_list_rows import (
+    OWNER_KEY,
+    PARTS,
+    SHAPE,
+    assemble_run,
+    stored_text_search,
+)
+from ge_api.services.run_visibility import (
+    run_family,
+    viewer_run_extras,
+    viewer_run_keys,
+    withheld_runs,
+)
+from ge_api.services.runs import (
+    RunSort,
+    SortOrder,
+    _order_by,
+    graded_run_conditions,
+    list_graded_runs_by_tasks,
+    list_runs,
+    live_run_reads,
+    retry_access,
+    run_conditions,
+    run_read,
+)
+from ge_api.services.visibility import visible_to
+from ge_core.ports.identity import Principal
+from ge_core.ports.runner import RunStatus
+
+logger = logging.getLogger(__name__)
+
+#: What a page carries from a stored row: the row, the shape it was written for, the
+#: submitter, and what the sorts read.
+_CARRIED = ("job_id", "row", "shape", "submitted_by", "submitted_at", "status_rank")
+
+
+@dataclass(frozen=True, slots=True)
+class RunFilters:
+    """What narrows a list of runs, as `list_runs` takes it."""
+
+    statuses: Sequence[RunStatus] | None = None
+    task_id: UUID | None = None
+    all_versions: bool = False
+    dataset_id: UUID | None = None
+    custom_benchmark_id: UUID | None = None
+    grouped: bool | None = None
+    graded_only: bool = False
+    agent: str | None = None
+    submitted_by: str | None = None
+    q: str | None = None
+    since: datetime | None = None
+    include_purged: bool = False
+
+
+class Viewer(NamedTuple):
+    """A reader of stored runs: who, the keys its rows and parts unlock by, and the runs
+    it shares only through `shared_job`'s per-reader check (`viewer_run_extras`)."""
+
+    principal: Principal | None
+    keys: list[str]
+    live: list[UUID]
+
+    @property
+    def part_keys(self) -> list[str]:
+        """The keys a part is stored under that this reader holds, and a `live:` key for
+        each live share."""
+        prefixes = tuple(prefix for part in PARTS for prefix in part.keys)
+        return [
+            *(key for key in self.keys if key.startswith(prefixes)),
+            *(f"live:{job_id}" for job_id in self.live),
+        ]
+
+
+async def _viewer(session: AsyncSession, principal: Principal | None) -> Viewer:
+    """The keys *principal* holds and the live-checked runs it reads beyond them."""
+    keys = await viewer_run_keys(session, principal)
+    return Viewer(principal, keys, await viewer_run_extras(session, principal))
+
+
+def _has_key(keys: Sequence[str]) -> sa.ColumnElement[bool]:
+    """Whether the run holds any of *keys*."""
+    return sa.exists().where(
+        RunListKey.job_id == RunListRow.job_id,
+        RunListKey.key == sa.any_(text_array(keys)),
+    )
+
+
+def _readable(viewer: Viewer) -> sa.ColumnElement[bool]:
+    """Whether the viewer may read the stored run: it holds a key of the run, or the run
+    is one it shares through a live check."""
+    held = _has_key(viewer.keys)
+    if not viewer.live:
+        return held
+    return sa.or_(held, RunListRow.job_id == sa.any_(uuid_array(viewer.live)))
+
+
+def _conditions(viewer: Viewer, filters: RunFilters) -> list[sa.ColumnElement[bool]]:
+    """`list_runs`' visibility and filters over the stored columns and keys, less the
+    asked runs no stored row serves this viewer yet (`withheld_runs`)."""
+    # NOT IN over the primary key: `withheld_runs` is uncorrelated, over its own rows.
+    withheld = withheld_runs(viewer.principal, viewer.keys, viewer.live)
+    where = [_readable(viewer), RunListRow.job_id.not_in(withheld)]
+    if filters.graded_only:
+        where.append(RunListRow.graded.is_(True))
+    if not filters.include_purged:
+        where.append(RunListRow.purged.is_(False))
+    if filters.statuses:
+        where.append(RunListRow.status.in_(list(filters.statuses)))
+    if filters.task_id is not None and filters.all_versions:
+        # Only a task the reader can see names its family; a hidden id reads nothing.
+        family = (
+            sa.select(sa.literal("family:") + Task.org + "/" + Task.name)
+            .where(Task.task_id == filters.task_id, visible_to(viewer.principal))
+            .scalar_subquery()
+        )
+        where.append(
+            sa.exists().where(
+                RunListKey.job_id == RunListRow.job_id, RunListKey.key == family
+            )
+        )
+    elif filters.task_id is not None:
+        where.append(RunListRow.task_id == filters.task_id)
+    if filters.submitted_by:
+        where.append(RunListRow.submitted_by == filters.submitted_by)
+    if filters.q:
+        where.append(stored_text_search(filters.q))
+    for prefix, value in (
+        ("dataset:", filters.dataset_id),
+        ("cb:", filters.custom_benchmark_id),
+        ("agent:", filters.agent or None),
+    ):
+        if value is not None:
+            where.append(_has_key([f"{prefix}{value}"]))
+    if filters.grouped is not None:
+        where.append(RunListRow.grouped == filters.grouped)
+    if filters.since is not None:
+        where.append(RunListRow.submitted_at >= filters.since)
+    return where
+
+
+def _moving(
+    stored: Sequence[sa.ColumnElement[bool]],
+    live: sa.ColumnElement[bool],
+    among: sa.Select[Any] | None = None,
+) -> sa.ColumnElement[bool]:
+    """Whether a run whose ask waits (only those in *among*, if given) meets the *live*
+    rule and not the *stored* one, or the reverse, so the rows would list other runs."""
+    asked = sa.select(RunListAsk.job_id)
+    if among is not None:
+        asked = asked.where(RunListAsk.job_id.in_(among))
+    lives = (
+        sa.select(JobSubmission.job_id)
+        .outerjoin(Task, Task.task_id == JobSubmission.task_id)
+        .where(JobSubmission.job_id.in_(asked), live)
+    )
+    rows = sa.select(RunListRow.job_id).where(RunListRow.job_id.in_(asked), *stored)
+    return sa.or_(lives.except_(rows).exists(), rows.except_(lives).exists())
+
+
+def _served(moving: sa.ColumnElement[bool]) -> tuple[sa.ColumnElement[Any], ...]:
+    """The build's shape and, only once it is `SHAPE`, whether *moving* holds, for a
+    statement to read beside its own columns."""
+    shape = sa.select(RunListState.shape).scalar_subquery()
+    return shape, sa.case((shape == SHAPE, moving), else_=sa.false())
+
+
+def _live_reason(shape: str | None, moving: bool) -> str | None:
+    """Why a read comes from the live queries: no build of `SHAPE` finished, or a
+    waiting ask moves a run into or out of it; None when the rows serve it."""
+    if shape != SHAPE:
+        return "building"
+    return "pending" if moving else None
+
+
+def _read_live(reason: str) -> None:
+    """Log that a whole read came from the live queries, and why."""
+    logger.warning("run_list_live_read reason=%s", reason)
+
+
+async def _stored_count(
+    session: AsyncSession, viewer: Viewer, filters: RunFilters
+) -> int | None:
+    """How many stored runs match the viewer's filters, read with whether the rows can
+    serve the page; None, after logging why, when the live queries must answer it."""
+    stored = _conditions(viewer, filters)
+    live = run_conditions(viewer.principal, **asdict(filters))
+    counted = sa.select(sa.func.count()).select_from(RunListRow).where(*stored)
+    total, shape, moving = (
+        await session.execute(
+            sa.select(counted.scalar_subquery(), *_served(_moving(stored, live)))
+        )
+    ).one()
+    if reason := _live_reason(shape, moving):
+        _read_live(reason)
+        return None
+    return int(total)
+
+
+def _unlocked(source: Any, viewer: Viewer) -> sa.ColumnElement[Any]:
+    """The part bodies *viewer*'s keys unlock for each run of *source*; no viewer holds
+    the owner part's key (`OWNER_KEY`), so `_owner` reads that part."""
+    held = viewer.part_keys
+    unlocked: sa.ColumnElement[Any] = sa.null()
+    if held:
+        unlocked = (
+            sa.select(
+                sa.func.jsonb_agg(
+                    aggregate_order_by(
+                        RunListPart.body, RunListPart.part, RunListPart.key
+                    ),
+                    type_=JSONB,
+                )
+            )
+            .where(
+                RunListPart.job_id == source.c.job_id,
+                RunListPart.key == sa.any_(text_array(held)),
+            )
+            .scalar_subquery()
+        )
+    return unlocked
+
+
+def _owner(source: Any, principal: Principal | None) -> sa.ColumnElement[Any]:
+    """The owner part of each run of *source* where `viewer_owns` holds: every row for
+    an operator, otherwise the reader's own runs, and none for a visitor."""
+    owner = (
+        sa.select(RunListPart.body)
+        .where(RunListPart.job_id == source.c.job_id, RunListPart.key == OWNER_KEY)
+        .scalar_subquery()
+    )
+    if principal is None:
+        return sa.null()
+    if principal.is_admin:
+        return owner
+    return sa.case((source.c.submitted_by == principal.user_id, owner))
+
+
+def _asked(source: Any) -> sa.ColumnElement[bool]:
+    """Whether an ask for the run of *source* waits in `run_list_asks`."""
+    return sa.exists().where(RunListAsk.job_id == source.c.job_id)
+
+
+def _stale(row: Any, shape: str, asked: bool) -> str | None:
+    """Why a stored row cannot serve its reader, read live instead: another shape, a run
+    whose ask waits, or no reward map to lay parts over; None when the row serves."""
+    if shape != SHAPE:
+        return "shape"
+    if asked:
+        return "asked"
+    return None if isinstance(row.get("trial_rewards"), dict) else "schema"
+
+
+def _order(sort: RunSort, order: SortOrder, source: Any) -> list[sa.ColumnElement[Any]]:
+    """`list_runs`' `ORDER BY` (`runs._order_by`) over *source*'s stored columns."""
+    return _order_by(
+        sort,
+        order,
+        source.best_reward,
+        submitted_at=source.submitted_at,
+        status=source.status_rank,
+        job_id=source.job_id,
+    )
+
+
+def _page(
+    viewer: Viewer,
+    filters: RunFilters,
+    sort: RunSort,
+    order: SortOrder,
+    limit: int,
+    offset: int,
+) -> sa.Select[Any]:
+    """One page of the viewer's runs with each run's unlocked parts and owner part."""
+    columns = RunListRow.__table__.c
+    ranked = (
+        sa.select(*(columns[name] for name in (*_CARRIED, "best_reward")))
+        .where(*_conditions(viewer, filters))
+        .order_by(*_order(sort, order, columns))
+        .limit(limit)
+        .offset(offset)
+        .subquery("ranked")
+    )
+    return sa.select(
+        *(ranked.c[name] for name in _CARRIED[:4]),
+        _asked(ranked).label("asked"),
+        _unlocked(ranked, viewer).label("unlocked"),
+        _owner(ranked, viewer.principal).label("owner"),
+    ).order_by(*_order(sort, order, ranked.c))
+
+
+async def _read(
+    session: AsyncSession, viewer: Viewer, fetched: Sequence[Any]
+) -> list[RunRead]:
+    """Each fetched run's `RunRead`: its row with the viewer's parts laid over, and the
+    one field no row holds, computed here; a row that cannot serve is read live."""
+    principal = viewer.principal
+    # `own` only spares a statement for runs `retry_access` refuses (it needs the
+    # submitter); the retry-access test holds the two together.
+    own = [
+        run.job_id
+        for run in fetched
+        if principal is not None and run.submitted_by == principal.user_id
+    ]
+    retry = await retry_access(session, principal, own) if principal and own else set()
+    reads: dict[UUID, RunRead] = {}
+    unread: dict[UUID, str] = {}
+    for run in fetched:
+        if reason := _stale(run.row, run.shape, run.asked):
+            unread[run.job_id] = reason
+            continue
+        owner = [run.owner] if run.owner else []
+        body = assemble_run(run.row, [*(run.unlocked or []), *owner])
+        try:
+            reads[run.job_id] = RunRead.model_validate(
+                {**body, "can_retry_agent": run.job_id in retry}
+            )
+        except ValidationError:
+            unread[run.job_id] = "schema"
+    for job_id, reason in unread.items():
+        logger.warning("run_list_live_read job=%s reason=%s", job_id, reason)
+    if unread:
+        # Review: "unread runs skip a visibility check" was shown invalid: each came
+        # from a page whose `_conditions` keep only runs the viewer reads, `_moving`
+        # found no asked run the live rule lists otherwise; the read only swaps values.
+        reads.update(await live_run_reads(session, principal, list(unread)))
+    return [reads[run.job_id] for run in fetched if run.job_id in reads]
+
+
+async def read_runs(
+    session: AsyncSession,
+    principal: Principal | None,
+    filters: RunFilters,
+    *,
+    sort: RunSort = RunSort.SUBMITTED_AT,
+    order: SortOrder = SortOrder.DESC,
+    limit: int,
+    offset: int,
+) -> tuple[list[RunRead], int]:
+    """A page of the runs *principal* may read and their total: the stored rows once a
+    build finished, `list_runs` until then or while an ask moves one."""
+    viewer = await _viewer(session, principal)
+    total = await _stored_count(session, viewer, filters)
+    if total is None:
+        rows, total = await list_runs(
+            session,
+            principal,
+            **asdict(filters),
+            sort=sort,
+            order=order,
+            limit=limit,
+            offset=offset,
+        )
+        return [run_read(row, principal) for row in rows], total
+    if offset >= total:
+        return [], total
+    page = (
+        await session.execute(_page(viewer, filters, sort, order, limit, offset))
+    ).all()
+    return await _read(session, viewer, page), total
+
+
+def _family_runs(principal: Principal | None, task_ids: Sequence[UUID]) -> sa.Select:
+    """The runs of every version and returned fork of the visible tasks in *task_ids*,
+    found by `run_family` over the current task rows, as the live by-tasks read does."""
+    named = (
+        sa.select(Task.org, Task.name)
+        .where(Task.task_id == sa.any_(uuid_array(task_ids)), visible_to(principal))
+        .subquery("requested_named")
+    )
+    ran = run_family("ran")
+    return (
+        sa.select(JobSubmission.job_id)
+        .join(ran, ran.c.task_id == JobSubmission.task_id)
+        .join(named, sa.and_(named.c.org == ran.c.org, named.c.name == ran.c.name))
+    )
+
+
+async def _graded_live_reason(
+    session: AsyncSession, viewer: Viewer, task_ids: Sequence[UUID]
+) -> str | None:
+    """Why the by-tasks read of *task_ids* comes from the live queries, read in one
+    statement; None when the rows serve it (`_live_reason`)."""
+    moving = _moving(
+        _conditions(viewer, RunFilters(graded_only=True)),
+        graded_run_conditions(viewer.principal),
+        _family_runs(viewer.principal, task_ids),
+    )
+    shape, moved = (await session.execute(sa.select(*_served(moving)))).one()
+    return _live_reason(shape, moved)
+
+
+def _graded_page(
+    viewer: Viewer, task_ids: Sequence[UUID], limit: int, offset: int
+) -> sa.Select[Any]:
+    """Each requested task's newest graded runs the viewer may read, of any version or
+    returned fork, *limit* + 1 of each so a caller sees whether more follow."""
+    requested = (
+        sa.values(sa.column("task_id", sa.Uuid), name="requested_tasks")
+        .data([(task_id,) for task_id in task_ids])
+        .alias()
+    )
+    seeds = (
+        sa.select(
+            requested.c.task_id.label("requested_id"),
+            (sa.literal("family:") + Task.org + "/" + Task.name).label("family"),
+        )
+        .join(Task, Task.task_id == requested.c.task_id)
+        .where(visible_to(viewer.principal))
+        .cte("requested_families")
+    )
+    columns = RunListRow.__table__.c
+    candidates = (
+        sa.select(*(columns[name] for name in _CARRIED))
+        .where(
+            *_conditions(viewer, RunFilters(graded_only=True)),
+            sa.exists()
+            .where(
+                RunListKey.job_id == RunListRow.job_id, RunListKey.key == seeds.c.family
+            )
+            .correlate(seeds, RunListRow),
+        )
+        .order_by(columns.submitted_at.desc().nullslast(), columns.job_id.desc())
+        .limit(limit + 1)
+        .offset(offset)
+        .correlate(seeds)
+        .lateral("candidate_runs")
+    )
+    picked = (
+        sa.select(seeds.c.requested_id, *(candidates.c[name] for name in _CARRIED))
+        .select_from(seeds)
+        .join(candidates, sa.true())
+        .subquery("picked")
+    )
+    return sa.select(
+        picked.c.requested_id,
+        *(picked.c[name] for name in _CARRIED[:4]),
+        _asked(picked).label("asked"),
+        _unlocked(picked, viewer).label("unlocked"),
+        _owner(picked, viewer.principal).label("owner"),
+    ).order_by(
+        picked.c.requested_id,
+        picked.c.submitted_at.desc().nullslast(),
+        picked.c.job_id.desc(),
+    )
+
+
+async def graded_runs_by_tasks(
+    session: AsyncSession,
+    principal: Principal,
+    *,
+    task_ids: Sequence[UUID],
+    limit: int,
+    offset: int = 0,
+) -> dict[UUID, tuple[list[RunRead], bool]]:
+    """Each task's newest completed graded runs and whether more follow: the stored
+    rows once a build finished, else `list_graded_runs_by_tasks` (`_live_reason`)."""
+    requested = list(task_ids)
+    if not requested:
+        return {}
+    viewer = await _viewer(session, principal)
+    if reason := await _graded_live_reason(session, viewer, requested):
+        _read_live(reason)
+        live = await list_graded_runs_by_tasks(
+            session, principal, task_ids=requested, limit=limit, offset=offset
+        )
+        return {
+            task_id: ([run_read(row, principal) for row in rows], more)
+            for task_id, (rows, more) in live.items()
+        }
+    fetched = (
+        await session.execute(_graded_page(viewer, requested, limit, offset))
+    ).all()
+    reads = {read.job_id: read for read in await _read(session, viewer, fetched)}
+    held: dict[UUID, list[RunRead]] = {task_id: [] for task_id in requested}
+    seen = dict.fromkeys(requested, 0)
+    for run in fetched:
+        seen[run.requested_id] += 1
+        if seen[run.requested_id] <= limit and run.job_id in reads:
+            held[run.requested_id].append(reads[run.job_id])
+    return {task_id: (held[task_id], seen[task_id] > limit) for task_id in requested}

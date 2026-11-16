@@ -1,0 +1,46 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/reland-5-runs-rest-stored"
+  at: "2026-11-16T12:14:32Z"
+  kind: reread
+  status: pass
+  method: "Read the REST reads section and the build-record paragraph against services/run_list_reads.py (_conditions, _moving, _served, _live_reason, _stored_count, _stale, _page, graded_runs_by_tasks), services/runs.py (run_conditions, graded_run_conditions, live_run_reads, retry_access) and routers/runs.py; test_run_list_pages.py and test_run_list_waiting.py pass (82 passed, 2 skipped), and 9 of the 10 new waiting cases fail with _served's moving check replaced by false. The rest of the note was not re-read."
+  details: "REST reads (2026-11-16 port of #2005 onto the relanded layers): no GET /runs/count or /runs/viewer-reads; the total statement also compares asked runs the live rule lists (run_conditions, graded_run_conditions) against the stored columns (_moving) and reads the whole page live with reason=pending when they differ; an owner-only-trial run is read live on REST while Zero withholds it; the build-record paragraph says REST serves rows only while the record equals SHAPE."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/reland-5-runs-rest-stored"
+  at: "2026-11-16T12:14:34Z"
+  kind: reread
+  status: pass
+  method: "Read the run-list paragraph against run_list_rows.record_built_shape and run_list_reads._stored_count (shape compared with SHAPE). The rest of the runbook was not re-read."
+  details: "Merged the base's build-record text with 2005's: record_built_shape writes run_list_state and the REST lists check it."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/reland-5-runs-rest-stored"
+  at: "2026-11-16T12:14:35Z"
+  kind: reread
+  status: pass
+  method: "Read that sentence against run_list_reads._viewer/_has_key (viewer_run_keys, run_list_keys) and services/zero/src/queries.ts visibleRuns. The rest of the note was not re-read."
+  details: "The keys paragraph now says REST's run lists (services/run_list_reads.py) and Zero's visibleRuns read the keys, replacing 'Nothing reads the keys yet'."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/reland-5-runs-rest-stored"
+  at: "2026-11-16T12:14:36Z"
+  kind: reread
+  status: pass
+  method: "Read the additional-grading sentence, the purged-run paragraph and the shared Runs hook sentence against runs.run_conditions (~adds_grade, purged_at unless include_purged), run_list_reads._conditions (RunListRow.purged), test_a_judges_added_grade_is_no_run_by_tasks_either and web runs-hooks.ts (runListSubjects, activeJobSubjects); runs-hooks.test.tsx 59 passed. The rest of the note was not re-read."
+  details: "No text change: list_runs' predicate moved into run_conditions unchanged and the Runs hook's moving runs hear job_stage: as well as job:."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/reland-5-runs-rest-stored"
+  at: "2026-11-16T12:14:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because docs_seed/runs.json changed (runs-api-reads blocks removed, the row-update paragraphs rewritten). Searched this note for runs, runs-api, block ids and guide-content checks: it describes guide structure, media and the checks in test_docs_seed*.py, and names no runs-guide block. Not re-read otherwise."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/reland-5-runs-rest-stored"
+  at: "2026-11-16T12:14:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because okf/datasets/custom-benchmarks.md changed one sentence (who reads the run keys). Searched both notes for run_list, run keys, visibleRuns and their custom-benchmarks.md links: each link points at listings, leaderboard pages or the model-allowed exclusion, none at the run-keys paragraph. Not re-read otherwise."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/reland-5-runs-rest-stored"
+  at: "2026-11-16T12:14:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because okf/datasets/custom-benchmarks.md changed one sentence (who reads the run keys). Searched both notes for run_list, run keys, visibleRuns and their custom-benchmarks.md links: each link points at listings, leaderboard pages or the model-allowed exclusion, none at the run-keys paragraph. Not re-read otherwise."

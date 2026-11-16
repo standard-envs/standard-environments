@@ -1,0 +1,397 @@
+"""REST pages while a run's ask waits: a withheld row is left out, a page whose asked
+runs the live rule lists otherwise is read live, and an asked row is read live."""
+
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+import pytest
+import sqlalchemy as sa
+from test_custom_benchmark_rounds_api import _benchmark, _group
+from test_custom_benchmark_rounds_api import _trial as _graded_trial
+from test_dataset_reads_api import _run
+from test_run_audience_keys import VIEWERS
+from test_run_list_pages import (
+    HEADERS,
+    READS_LOG,
+    _built_corpus,
+    _dump,
+    _live,
+)
+from test_run_list_rows import _asked, _runs, _stored
+from test_run_withheld import NON_OWNER, SUBMITTER, _answer_asks, _public_run
+from test_run_withheld import _asked as _waiting
+
+from ge_api.db.tables import JobSubmission
+from ge_api.services import run_list_reads
+from ge_api.services import run_list_rows as stored
+from ge_api.services.run_list_reads import RunFilters, graded_runs_by_tasks, read_runs
+from ge_api.services.runs import list_graded_runs_by_tasks, live_run_reads, run_read
+from ge_core.models.task import TaskVisibility
+from ge_core.ports.runner import RunStatus
+
+PENDING_READ = "run_list_live_read reason=pending"
+SIGNED_IN = [p for p in VIEWERS.values() if p is not None]
+
+
+async def _page_ids(session, principal, task_id) -> set[UUID]:
+    """The runs of *task_id* that *principal*'s stored page lists."""
+    page, _total = await read_runs(
+        session, principal, RunFilters(task_id=task_id), limit=50, offset=0
+    )
+    return {run.job_id for run in page}
+
+
+async def _live_page_ids(session, principal, task_id) -> set[UUID]:
+    """The runs of *task_id* that the live queries list *principal*."""
+    live, _total = await _live(
+        session, principal, RunFilters(task_id=task_id), limit=50, offset=0
+    )
+    return {UUID(run["job_id"]) for run in live}
+
+
+async def _same_page(
+    session, principal, filters: RunFilters, caplog, limit: int = 500
+) -> list[dict]:
+    """*principal*'s page under *filters*, asserted equal to the live one, page and
+    total, and logged as read live; the live page."""
+    live, live_total = await _live(session, principal, filters, limit=limit, offset=0)
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger=READS_LOG):
+        page, total = await read_runs(
+            session, principal, filters, limit=limit, offset=0
+        )
+    assert (_dump(page), total) == (live, live_total)
+    assert PENDING_READ in caplog.text
+    return live
+
+
+async def test_a_page_leaves_out_a_task_gone_private_for_a_non_owner_until_the_pass(
+    session, users
+) -> None:
+    """While the ask waits a non-owner's page omits the run and its submitter's lists
+    it; after the pass each page is the live one."""
+    job, _trial, task = await _public_run(session, owner_only=True)
+    readers = {"non-owner": NON_OWNER, "submitter": SUBMITTER}
+    for reader in readers.values():
+        assert await _page_ids(session, reader, task.task_id) == {job.job_id}
+
+    task.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+
+    assert await _waiting(session)
+    assert await _page_ids(session, NON_OWNER, task.task_id) == set()
+    assert await _page_ids(session, SUBMITTER, task.task_id) == {job.job_id}
+    await _answer_asks(session)
+    for reader in readers.values():
+        assert await _page_ids(session, reader, task.task_id) == (
+            await _live_page_ids(session, reader, task.task_id)
+        )
+
+
+@pytest.mark.parametrize("narrowing", ["purged", "task private"])
+async def test_a_page_leaves_out_a_run_a_visitor_no_longer_reads(
+    session, users, narrowing
+) -> None:
+    """A purge or a task gone private leaves the run holding `audience:public` until the
+    pass, and the visitor's page omits it meanwhile and after."""
+    job, _trial, task = await _public_run(session)
+    assert await _page_ids(session, None, task.task_id) == {job.job_id}
+
+    if narrowing == "purged":
+        job.purged_at = datetime.now(UTC)
+    else:
+        task.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+
+    assert await _waiting(session)
+    assert await _page_ids(session, None, task.task_id) == set()
+    await _answer_asks(session)
+    assert await _page_ids(session, None, task.task_id) == set()
+
+
+async def test_a_trial_turned_owner_only_is_read_live_for_every_reader_until_the_pass(
+    session, users, caplog
+) -> None:
+    """No reader is served the row, which still shows the trial's reward. Until the pass
+    each page is the live one, showing the reward only to readers allowed it."""
+    job, trial, task = await _public_run(session)
+    trial.owner_only = True
+    await session.flush()
+
+    assert await _waiting(session)
+    rewards: dict[Any, bool] = {}
+    for name, principal in VIEWERS.items():
+        filters = RunFilters(task_id=task.task_id)
+        [read] = await _same_page(session, principal, filters, caplog)
+        assert read["job_id"] == str(job.job_id)
+        rewards[name] = str(trial.trial_id) in read["trial_rewards"]
+    assert rewards["benchmark owner"] and not rewards["visitor"]
+    assert not rewards["grant-less account"], rewards
+    await _answer_asks(session)
+    for principal in VIEWERS.values():
+        assert await _page_ids(session, principal, task.task_id) == (
+            await _live_page_ids(session, principal, task.task_id)
+        )
+
+
+async def _by_tasks(session, principal, task_ids, **page) -> dict[UUID, Any]:
+    """Each task's stored by-tasks runs as the wire sends them, and if more follow."""
+    read = await graded_runs_by_tasks(session, principal, task_ids=task_ids, **page)
+    return {task_id: (_dump(runs), more) for task_id, (runs, more) in read.items()}
+
+
+async def _live_by_tasks(session, principal, task_ids, **page) -> dict[UUID, Any]:
+    """Each task's live by-tasks runs as the wire sends them, and if more follow."""
+    live = await list_graded_runs_by_tasks(
+        session, principal, task_ids=task_ids, **page
+    )
+    return {
+        task_id: (_dump(run_read(row, principal) for row in rows), more)
+        for task_id, (rows, more) in live.items()
+    }
+
+
+async def test_by_tasks_reads_a_trial_turned_owner_only_live_for_every_reader(
+    session, users
+) -> None:
+    """While the ask waits no reader is served the row holding the trial's reward, and
+    each by-tasks read is the live one; after the pass too."""
+    _job, trial, task = await _public_run(session)
+    trial.owner_only = True
+    await session.flush()
+
+    assert await _waiting(session)
+    for answered in (False, True):
+        if answered:
+            await _answer_asks(session)
+        for principal in SIGNED_IN:
+            assert await _by_tasks(session, principal, [task.task_id], limit=50) == (
+                await _live_by_tasks(session, principal, [task.task_id], limit=50)
+            ), (answered, principal.user_id)
+
+
+@pytest.mark.parametrize("include_purged", [False, True])
+async def test_a_run_purged_while_its_ask_waits_reads_as_the_live_page_lists_it(
+    session, users, caplog, include_purged
+) -> None:
+    """A run with no reward to withhold, purged while its ask waits: a page that leaves
+    purged runs out leaves it out at once, and one that asks for them lists it live."""
+    session.info["score_projector"] = False  # the harness's drain would add its asks
+    ctx = await _built_corpus(session, "published")
+    purged = ctx.jobs["dataset run failed"]
+    principal = VIEWERS["operator"]
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == purged.job_id)
+        .values(purged_at=datetime.now(UTC))
+    )
+    assert purged.job_id in await _waiting(session)
+    filters = RunFilters(include_purged=include_purged)
+
+    if include_purged:  # the run is in both sets, so only its row is read live
+        live, live_total = await _live(session, principal, filters, limit=500, offset=0)
+        page, total = await read_runs(session, principal, filters, limit=500, offset=0)
+        assert (_dump(page), total) == (live, live_total)
+    else:
+        live = await _same_page(session, principal, filters, caplog)
+    assert (str(purged.job_id) in {r["job_id"] for r in live}) is include_purged
+
+
+@pytest.mark.parametrize("route", ["/runs", "/runs/active"])
+async def test_a_run_submitted_after_the_build_is_listed_before_its_row_is_written(
+    client, session, users, caplog, route
+) -> None:
+    """A run with an ask and no row yet is in its submitter's list and its total at
+    once, as the live queries list it, then from its row after the pass."""
+    session.info["score_projector"] = False  # the harness's drain would add its asks
+    ctx = await _built_corpus(session, "published")
+    principal = VIEWERS["benchmark owner"]
+    new = await _run(
+        session, ctx.task, status=RunStatus.PENDING, submitted_by=principal.user_id
+    )
+    assert new.job_id in await _waiting(session)
+
+    response = await client.get(route, headers=HEADERS["owner"])
+    assert response.status_code == 200, response.text
+    filters = RunFilters(
+        statuses=[RunStatus.PENDING, RunStatus.RUNNING] if route != "/runs" else None
+    )
+    live = await _same_page(session, principal, filters, caplog, limit=50)
+    assert str(new.job_id) in {run["job_id"] for run in live}
+    assert response.json()["items"] == live
+
+    await _answer_asks(session)
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger=READS_LOG):
+        page, _total = await read_runs(session, principal, filters, limit=50, offset=0)
+    assert new.job_id in {run.job_id for run in page}
+    assert "run_list_live_read" not in caplog.text
+
+
+@pytest.mark.parametrize("move", ["starts running", "finishes"])
+async def test_a_run_whose_status_moves_while_its_ask_waits_is_listed_as_live(
+    session, users, caplog, move
+) -> None:
+    """A run starting joins a running filter's page and a run finishing leaves it at
+    once, with the total, as `list_runs` lists them, though the row is not rewritten."""
+    session.info["score_projector"] = False  # the harness's drain would add its asks
+    ctx = await _built_corpus(session, "published")
+    if move == "starts running":
+        moved = await _run(session, ctx.task, status=RunStatus.PENDING)
+        await stored.store_runs(session, [moved.job_id])
+        await _asked(session)  # as the pass deletes the asks it answers
+        status = RunStatus.RUNNING
+    else:
+        moved, status = ctx.jobs["dataset run running"], RunStatus.SUCCEEDED
+    principal, filters = VIEWERS["operator"], RunFilters(statuses=[RunStatus.RUNNING])
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == moved.job_id)
+        .values(status=status)
+    )
+    assert moved.job_id in await _waiting(session)
+
+    live = await _same_page(session, principal, filters, caplog)
+
+    assert (str(moved.job_id) in {r["job_id"] for r in live}) is (
+        move == "starts running"
+    )
+
+
+@pytest.mark.parametrize("change", ["a run finishes", "a retry replaces a run"])
+async def test_by_tasks_lists_a_run_moving_while_its_ask_waits_as_live(
+    session, users, caplog, change
+) -> None:
+    """A run finishing joins its task's graded history and a retry finishing replaces
+    the run it retried at once, page and `has_more`, before either row is rewritten."""
+    session.info["score_projector"] = False  # the harness's drain would add its asks
+    benchmark, tasks = await _benchmark(session, 1)
+    group, task = await _group(session, benchmark, tasks), tasks[0]
+    runs = [(await _graded_trial(session, group, task))[0] for _ in range(3)]
+    if change == "a run finishes":
+        moving = runs[-1]
+    else:
+        moving, _trial = await _graded_trial(session, group, task, retry_of=runs[-1])
+        runs.append(moving)
+    start = datetime(2026, 11, 1, tzinfo=UTC)
+    for minute, job in enumerate(runs):
+        job.submitted_at = start + timedelta(minutes=minute)
+    moving.status = RunStatus.RUNNING
+    await session.flush()
+    await _stored(session)
+    await _asked(session)  # as the pass deletes the asks it answers
+    await stored.record_built_shape(session)
+    principal, task_ids = VIEWERS["operator"], [task.task_id]
+    before = await _by_tasks(session, principal, task_ids, limit=2)
+    assert str(moving.job_id) not in {run["job_id"] for run in before[task.task_id][0]}
+
+    moving.status = RunStatus.SUCCEEDED
+    await session.flush()
+    assert moving.job_id in await _waiting(session)
+
+    pages = [{"limit": 2}, {"limit": 2, "offset": 2}, {"limit": 50}]
+    for page in pages:
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger=READS_LOG):
+            read = await _by_tasks(session, principal, task_ids, **page)
+        assert read == await _live_by_tasks(session, principal, task_ids, **page), page
+        assert PENDING_READ in caplog.text
+    [(newest, *_rest), _more] = read[task.task_id]
+    assert newest["job_id"] == str(moving.job_id)
+    if change == "a retry replaces a run":
+        listed = {run["job_id"] for run in read[task.task_id][0]}
+        assert str(runs[-2].job_id) not in listed
+
+
+@pytest.mark.parametrize("route", ["/runs", "/runs/active", "/runs/by-tasks"])
+async def test_a_run_whose_ask_waits_is_read_live_on_each_stored_route(
+    client, session, users, caplog, route
+) -> None:
+    """A write after the pass leaves the run's row older than the run until the next
+    pass, so each route reads that run live and names it, never its row."""
+    session.info["score_projector"] = False  # the harness's drain would add its asks
+    ctx = await _built_corpus(session, "published")
+    task_ids = list(
+        dict.fromkeys(str(j.task_id) for j in ctx.jobs.values() if j.task_id)
+    )
+
+    async def items() -> list[dict[str, Any]]:
+        """The runs *route* answers an operator, as the wire sends them."""
+        if route == "/runs/by-tasks":
+            body = {"task_ids": task_ids, "limit": 50}
+            response = await client.post(route, json=body, headers=HEADERS["operator"])
+            assert response.status_code == 200, response.text
+            return [run for page in response.json()["tasks"] for run in page["items"]]
+        response = await client.get(route, headers=HEADERS["operator"])
+        assert response.status_code == 200, response.text
+        return response.json()["items"]
+
+    first, *_rest = await items()
+    job_id = UUID(first["job_id"])
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == job_id)
+        .values(estimated_usd=(first["estimated_usd"] or 0) + 1.25)
+    )
+    assert job_id in await _waiting(session)
+    [live] = _dump(
+        (await live_run_reads(session, VIEWERS["operator"], [job_id])).values()
+    )
+    assert live["estimated_usd"] != first["estimated_usd"], "the premise: row is old"
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger=READS_LOG):
+        found = [run for run in await items() if run["job_id"] == str(job_id)]
+
+    # By-tasks lists a run under each requested task its family covers.
+    assert found and all(run == live for run in found)
+    assert f"run_list_live_read job={job_id} reason=asked" in caplog.text
+    assert PENDING_READ not in caplog.text
+
+
+async def test_by_tasks_pages_by_the_rows_it_fetched_when_a_run_vanishes(
+    session, users, monkeypatch
+) -> None:
+    """A run asked for and gone before its live read leaves a hole in the page, not a
+    shorter page that ends the history or repeats the next page's first run."""
+    session.info["score_projector"] = False  # the harness's drain would add its asks
+    runs = await _runs(session, 3)
+    start = datetime(2026, 11, 1, tzinfo=UTC)
+    for minute, (job, _trial) in enumerate(runs):
+        job.submitted_at = start + timedelta(minutes=minute)
+    await session.flush()
+    await _stored(session)
+    await stored.record_built_shape(session)
+    principal, task_ids = VIEWERS["operator"], [runs[0][0].task_id]
+    [(whole, _more)] = (
+        await graded_runs_by_tasks(session, principal, task_ids=task_ids, limit=3)
+    ).values()
+    newest, second, third = (run.job_id for run in whole)
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == newest)
+        .values(estimated_usd=1.25)
+    )
+    assert newest in await _waiting(session)
+    live_reads = run_list_reads.live_run_reads
+
+    async def vanished(db, who, job_ids):
+        """The live read, less the run that was deleted since the page was selected."""
+        return {
+            job_id: read
+            for job_id, read in (await live_reads(db, who, job_ids)).items()
+            if job_id != newest
+        }
+
+    monkeypatch.setattr(run_list_reads, "live_run_reads", vanished)
+
+    [(page, more)] = (
+        await graded_runs_by_tasks(session, principal, task_ids=task_ids, limit=2)
+    ).values()
+
+    assert [run.job_id for run in page] == [second]
+    assert more is True, third

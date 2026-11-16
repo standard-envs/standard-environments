@@ -45,6 +45,7 @@ from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.selectable import Select, Subquery
 
+from ge_api.db.base import uuid_array
 from ge_api.db.load_setting_columns import load_setting_columns, load_settings_from
 from ge_api.db.sampling_columns import sampling_columns, sampling_from
 from ge_api.db.tables import (
@@ -610,7 +611,13 @@ def _membership(task_ids: Select[tuple[UUID | None]]) -> sa.Subquery:
 
 
 def _order_by(
-    sort: RunSort, order: SortOrder, best_reward: sa.ColumnElement[float | None]
+    sort: RunSort,
+    order: SortOrder,
+    best_reward: sa.ColumnElement[float | None],
+    *,
+    submitted_at: Any = JobSubmission.submitted_at,
+    status: Any = JobSubmission.status,
+    job_id: Any = JobSubmission.job_id,
 ) -> list[sa.ColumnElement[Any]]:
     """The `ORDER BY`, always ending in a total order.
 
@@ -624,20 +631,19 @@ def _order_by(
     a page of blanks is the version of this that gets reported as a bug.
     """
     columns = {
-        RunSort.SUBMITTED_AT: JobSubmission.submitted_at,
+        RunSort.SUBMITTED_AT: submitted_at,
         # Postgres orders an enum by its declared order, which for `run_status`
         # is pending, running, succeeded, failed, cancelled -- lifecycle order,
         # so ascending puts what is still happening first.
-        RunSort.STATUS: JobSubmission.status,
+        RunSort.STATUS: status,
         RunSort.REWARD: best_reward,
     }
     column = columns[sort]
     directed = column.asc() if order is SortOrder.ASC else column.desc()
-    return [directed.nullslast(), JobSubmission.job_id.desc()]
+    return [directed.nullslast(), job_id.desc()]
 
 
-async def list_runs(
-    session: AsyncSession,
+def run_conditions(
     principal: Principal | None,
     *,
     statuses: Sequence[RunStatus] | None = None,
@@ -652,12 +658,9 @@ async def list_runs(
     q: str | None = None,
     since: datetime | None = None,
     include_purged: bool = False,
-    sort: RunSort = RunSort.SUBMITTED_AT,
-    order: SortOrder = SortOrder.DESC,
-    limit: int,
-    offset: int,
-) -> tuple[list[RunRow], int]:
-    """Select an authorized page before loading its scores and benchmark membership."""
+) -> sa.ColumnElement[bool]:
+    """Which runs `list_runs` lists *principal* under these filters, over
+    `JobSubmission` with its `Task` outer-joined."""
     conditions: list[sa.ColumnElement[bool]] = [
         JobSubmission.kind == HARBOR_RUN_KIND,
         job_visible_to(principal),
@@ -730,8 +733,46 @@ async def list_runs(
         conditions.append(agent_filter(agent))
     if since is not None:
         conditions.append(JobSubmission.submitted_at >= since)
+    return sa.and_(*conditions)
 
-    where = sa.and_(*conditions)
+
+async def list_runs(
+    session: AsyncSession,
+    principal: Principal | None,
+    *,
+    statuses: Sequence[RunStatus] | None = None,
+    task_id: UUID | None = None,
+    all_versions: bool = False,
+    dataset_id: UUID | None = None,
+    custom_benchmark_id: UUID | None = None,
+    grouped: bool | None = None,
+    graded_only: bool = False,
+    agent: str | None = None,
+    submitted_by: str | None = None,
+    q: str | None = None,
+    since: datetime | None = None,
+    include_purged: bool = False,
+    sort: RunSort = RunSort.SUBMITTED_AT,
+    order: SortOrder = SortOrder.DESC,
+    limit: int,
+    offset: int,
+) -> tuple[list[RunRow], int]:
+    """Select an authorized page before loading its scores and benchmark membership."""
+    where = run_conditions(
+        principal,
+        statuses=statuses,
+        task_id=task_id,
+        all_versions=all_versions,
+        dataset_id=dataset_id,
+        custom_benchmark_id=custom_benchmark_id,
+        grouped=grouped,
+        graded_only=graded_only,
+        agent=agent,
+        submitted_by=submitted_by,
+        q=q,
+        since=since,
+        include_purged=include_purged,
+    )
 
     def filtered(statement: sa.Select[Any]) -> sa.Select[Any]:
         """Apply the same visibility and search predicate to counts and pages."""
@@ -900,6 +941,50 @@ async def visitor_run_rows(
     return await _hydrate_run_rows(session, _seeds(fetched), None)
 
 
+async def live_run_reads(
+    session: AsyncSession, principal: Principal | None, job_ids: Sequence[UUID]
+) -> dict[UUID, RunRead]:
+    """The runs among *job_ids* as `list_runs` reads them for *principal*, for a stored
+    row the reader cannot use; the caller has shown each run is visible to them."""
+    page = (
+        sa.select(JobSubmission.job_id, JobSubmission.task_id)
+        .where(JobSubmission.job_id == sa.any_(uuid_array(job_ids)))
+        .cte("live_runs")
+    )
+    statement, _best_reward = _seed_statement(page, principal)
+    fetched = (await session.execute(statement)).all()
+    rows = await _hydrate_run_rows(session, _seeds(fetched), principal)
+    return {row.job.job_id: run_read(row, principal) for row in rows}
+
+
+async def retry_access(
+    session: AsyncSession, principal: Principal, job_ids: Sequence[UUID]
+) -> set[UUID]:
+    """The runs among *job_ids* whose agent *principal* may retry (`can_retry_agent`),
+    the one field no stored row holds."""
+    allowed = await session.scalars(
+        sa.select(JobSubmission.job_id)
+        .outerjoin(Task, Task.task_id == JobSubmission.task_id)
+        .where(
+            JobSubmission.job_id == sa.any_(uuid_array(job_ids)),
+            _retry_execution_access(principal),
+        )
+    )
+    return set(allowed)
+
+
+def graded_run_conditions(principal: Principal | None) -> sa.ColumnElement[bool]:
+    """Which runs a task's graded history (`list_graded_runs_by_tasks`) lists for
+    *principal*: completed and graded, not replaced by a retry, not purged."""
+    return sa.and_(
+        JobSubmission.kind == HARBOR_RUN_KIND,
+        job_visible_to(principal),
+        completed_graded_run(),
+        ~replaced_by_retry(),
+        JobSubmission.purged_at.is_(None),
+    )
+
+
 def _graded_runs_by_tasks_statement(
     principal: Principal,
     *,
@@ -944,13 +1029,7 @@ def _graded_runs_by_tasks_statement(
             families,
             sa.and_(families.c.org == ran.c.org, families.c.name == ran.c.name),
         )
-        .where(
-            JobSubmission.kind == HARBOR_RUN_KIND,
-            job_visible_to(principal),
-            completed_graded_run(),
-            ~replaced_by_retry(),
-            JobSubmission.purged_at.is_(None),
-        )
+        .where(graded_run_conditions(principal))
         .cte("eligible_runs")
         .prefix_with("MATERIALIZED")
     )
