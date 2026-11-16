@@ -499,12 +499,40 @@ def test_a_thinking_count_is_kept_apart_from_the_completion_it_is_part_of() -> N
 
 
 def test_antigravity_steps_carry_the_thinking_tokens_the_stream_reports() -> None:
-    """Every agent step that carries usage names its thinking tokens, and none exceeds
-    the step's own completion, which holds them."""
+    """Each step names the `thinking_tokens` of the usage it carries, in stream order;
+    the first usage is flushed with no turn pending, so it lands on no step."""
     lines = _lines("antigravity-cli-stream.jsonl")
+    reported = [
+        e["step_update"]["usage"]["thinking_tokens"]
+        for e in (json.loads(line) for line in lines if line.strip())
+        if e.get("step_update", {}).get("usage")
+    ]
     projector = shaped(HARNESS_SHAPES["antigravity-cli"])()
     steps = [s for s in projector.feed(lines, finalize=True).steps if s.get("metrics")]
-    assert steps
-    for step in steps:
-        metrics = step["metrics"]
-        assert 0 < metrics["extra"]["reasoning_tokens"] <= metrics["completion_tokens"]
+    assert [s["metrics"]["extra"]["reasoning_tokens"] for s in steps] == reported[1:]
+
+
+@pytest.mark.parametrize(
+    ("fixture", "harness", "reasoning", "completion"),
+    [
+        # The fixtures' own `message_end` usage `reasoning` and `output` fields.
+        (
+            "pi-stream.jsonl",
+            "pi",
+            [166, 239, 24, 72, 31],
+            [408, 594, 259, 409, 392],
+        ),
+        # The fixture's `step_finish` `part.tokens`: a model that did not reason.
+        ("opencode-stream.jsonl", "opencode", [0, 0, 0, 0], [208, 120, 77, 35]),
+    ],
+)
+def test_each_step_keeps_the_reasoning_count_its_harness_reports(
+    fixture: str, harness: str, reasoning: list[int], completion: list[int]
+) -> None:
+    """pi and OpenCode name `reasoning` in their usage, which the fold dropped; the
+    completion stays the reported output."""
+    projector = shaped(HARNESS_SHAPES[harness])()
+    steps = [s for s in projector.feed(_lines(fixture), finalize=True).steps]
+    metrics = [s["metrics"] for s in steps if s.get("metrics")]
+    assert [m["extra"]["reasoning_tokens"] for m in metrics] == reasoning
+    assert [m["completion_tokens"] for m in metrics] == completion

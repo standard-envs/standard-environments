@@ -457,6 +457,8 @@ def test_an_agy_trial_folded_from_its_stream_reports_its_thinking_tokens(tmp_pat
     result = extract_metrics(
         ResolvedTrialArtifacts(uuid4(), tmp_path, tmp_path, "antigravity-cli")
     )
+    assert result is not None
     reasoning = result["metrics"]["reasoning_tokens"]
     assert reasoning["source"] == "ATIF step metrics extra"
-    assert 0 < reasoning["value"] <= 7779  # the stream's own total
+    # The stream reports 7,779; the first response's 295 lands on no step of the fold.
+    assert reasoning["value"] == 7484

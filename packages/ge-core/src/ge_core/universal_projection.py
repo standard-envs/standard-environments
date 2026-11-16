@@ -743,12 +743,7 @@ def _metrics(usage: Mapping[str, Any] | None) -> dict[str, Any] | None:
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             continue
         lower = key.lower()
-        if any(word in lower for word in _REASONING_WORDS):
-            # Reasoning is part of the output a harness bills, so it travels beside the
-            # completion and never adds to it.
-            extra = metrics.setdefault("extra", {})
-            extra["reasoning_tokens"] = extra.get("reasoning_tokens", 0) + value
-        elif "cache" in lower and ("write" in lower or "creat" in lower):
+        if "cache" in lower and ("write" in lower or "creat" in lower):
             # A cache write is input billed at its own rate, never a cache read.
             extra = metrics.setdefault("extra", {})
             extra["cache_write_input_tokens"] = (
@@ -764,6 +759,11 @@ def _metrics(usage: Mapping[str, Any] | None) -> dict[str, Any] | None:
             metrics["prompt_tokens"] = metrics.get("prompt_tokens", 0) + value
         elif "output" in lower or "completion" in lower:
             metrics["completion_tokens"] = metrics.get("completion_tokens", 0) + value
+        elif any(word in lower for word in _REASONING_WORDS):
+            # A reasoning count no branch above took (its name holds no input, output or
+            # cache word) sits beside the completion and never adds to it.
+            extra = metrics.setdefault("extra", {})
+            extra["reasoning_tokens"] = extra.get("reasoning_tokens", 0) + value
     total = _usage_total(usage)
     if total is not None:
         metrics["total_tokens"] = total

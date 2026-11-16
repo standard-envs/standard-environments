@@ -1493,8 +1493,9 @@ to drop. Each one's source is a data row, so the next harness is a row:
   Qwen's `thoughts_tokens` and mini-swe-agent's `prompt_tokens_details.cache_write_tokens`). A
   native transcript GE folds into steps (`universal_projection._metrics`) records a usage
   field that names reasoning (`thinking_tokens` from antigravity-cli, `reasoning` from pi and
-  OpenCode, `thoughts`) as the step's `metrics.extra.reasoning_tokens`, kept inside the
-  completion the harness already reports; a sealed trace of one step, or none, reads it
+  OpenCode, `thoughts`) and no input, output or cache word as the step's
+  `metrics.extra.reasoning_tokens`, beside the completion and never added to it (antigravity-cli
+  and pi report it inside their output tokens); a sealed trace of one step, or none, reads it
   from there. A sealed multi-step trace is read as Harbor wrote it, so antigravity-cli
   reports reasoning only when Harbor's `antigravity_cli` conversion records it (its stream
   totals keep input, output and cache reads only).
