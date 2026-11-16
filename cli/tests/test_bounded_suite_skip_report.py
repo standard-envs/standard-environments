@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -67,7 +68,11 @@ def test_a_module_that_skips_at_import_is_named(
     gone = "import pytest\n\npytest.importorskip('no_such_module_for_the_gate')\n"
     files = {"test_gone.py": gone, "test_ok.py": "def test_ok():\n    pass\n"}
     assert _run(tmp_path, files) == 0
-    assert "bounded-suite: skipped 1 in test_gone.py: " in capsys.readouterr().out
+    reason = "could not import 'no_such_module_for_the_gate': No module named "
+    reason += "'no_such_module_for_the_gate'"
+    assert (
+        f"bounded-suite: skipped 1 in test_gone.py: {reason}" in capsys.readouterr().out
+    )
 
 
 def test_every_lane_names_the_skips_it_saw(
@@ -230,4 +235,47 @@ def test_a_failing_test_beside_a_skip_still_names_the_skip(
     assert _run(tmp_path, {"test_a.py": both}) == 1
     out = capsys.readouterr().out
     assert "bounded-suite: skipped 1 in test_a.py: node missing" in out
+    assert "bounded-suite: 1 skipped (not run), by file:" in out
+
+
+def test_a_record_cut_short_by_a_kill_keeps_its_complete_rows(tmp_path: Path) -> None:
+    """A kill mid-append cuts the last line short; the complete rows before it count."""
+    record = tmp_path / "chunk1.skips"
+    whole = '["test_a.py", "node missing"]\n'
+    record.write_text(whole * 2 + '["test_b.py", "mise mis')
+    assert bounded_suite.skip_rows(record) == [("test_a.py", "node missing", 2)]
+
+
+def test_a_line_that_is_not_json_before_the_last_is_an_error(tmp_path: Path) -> None:
+    """Only a kill cuts a line, and only the last, so a bad line before it is a bug."""
+    record = tmp_path / "chunk1.skips"
+    record.write_text('["test_a.py", "node missing"]\nnot json\n["test_b.py", "x"]\n')
+    with pytest.raises(json.JSONDecodeError):
+        bounded_suite.skip_rows(record)
+
+
+def test_a_chunk_run_again_keeps_the_skips_of_files_it_never_reran(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The file-by-file re-run stops at its first fatal exit, so a file it never reached
+    keeps the skip its chunk's first run reported."""
+    monkeypatch.setenv(bounded_suite.SHARE, "1")
+    monkeypatch.setattr(bounded_suite, "INTERVAL", 3600.0)
+    gone = "import pytest\n\npytest.importorskip('no_such_module_for_the_gate')\n"
+    _write(
+        tmp_path,
+        {
+            "pyproject.toml": "[tool.pytest.ini_options]\n",
+            "test_a.py": "def test_a():\n    pass\n",
+            "test_b.py": gone,
+        },
+    )
+    budget = bounded_suite.Budget("t", 1, 512, 1)
+    planned = [[str(tmp_path / "test_a.py"), str(tmp_path / "test_b.py")]]
+    assert (
+        bounded_suite.run(planned, budget, [], cwd=tmp_path)
+        == bounded_suite.OVER_BUDGET
+    )
+    out = capsys.readouterr().out
+    assert "bounded-suite: skipped 1 in test_b.py: " in out
     assert "bounded-suite: 1 skipped (not run), by file:" in out

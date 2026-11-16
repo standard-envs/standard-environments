@@ -301,9 +301,11 @@ lane also loads `scripts/lanes/lane_plugin/skip_report.py`: it appends a line fo
 skipped test, with its file and reason, to the file the runner names for the chunk in
 `GE_TEST_SKIPS_FILE`, naming the file selected, not the helper that called `pytest.skip`.
 Each line is written as the skip is reported, so `--no-summary`, a lane over its share and a
-lane the memory cap kills all keep the skips they had reported. When the run ends the runner
+lane the memory cap kills all keep the skips they had reported; a last line a kill cut short
+is ignored, and any other line that is not JSON is an error. When the run ends the runner
 prints how many tests skipped and a line for each file and reason, from each chunk's
-final run; output a test prints is never read as a skip. The exit
+final run; a file the file-by-file re-run stops before reaching keeps the skips its chunk's
+first run reported. Output a test prints is never read as a skip. The exit
 status does not change: a test that skips while running exits 0, a file skipped whole at
 import (`importorskip`) exits 5 for its own chunk as a file that collects nothing does,
 and the run exits 5 only when every chunk did. Where no cap holds the tree, `scripts/lanes/lane_plugin/rss_budget.py`

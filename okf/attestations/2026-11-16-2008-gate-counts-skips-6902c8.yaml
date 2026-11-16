@@ -26,3 +26,10 @@
   status: pass
   method: "Read the bounded-runner paragraph of the note against skip_rows, skip_recap and the again guard in scripts/lanes/bounded_suite.py and SkipRecord in scripts/lanes/lane_plugin/skip_report.py after the record became one appended line per skip, and ran cli/tests/test_bounded_suite_skip_report.py: a lane that skips and is then killed by SIGKILL, a skip beside a failing test, --no-summary, and an over-budget exit each still name the skip. The rest of the note was not re-read."
   details: "The note now says each skip is appended as it is reported, so --no-summary, a lane over its share and a lane the memory cap kills keep the skips they had reported."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2008-gate-counts-skips"
+  at: "2026-11-16T21:34:03Z"
+  kind: reread
+  status: pass
+  method: "Read the bounded-runner paragraph of the note against skip_rows, _names, the held map and the again guard in scripts/lanes/bounded_suite.py and SkipRecord in scripts/lanes/lane_plugin/skip_report.py, and ran cli/tests/test_bounded_suite_skip_report.py: a record whose last line is cut short keeps its complete rows, a bad line before the last raises, and a chunk re-run a file at a time whose re-run stops at a fatal exit keeps the skip of a file it never reached. The rest of the note was not re-read."
+  details: "The note now says a last line a kill cut short is ignored, any other line that is not JSON is an error, and a file the file-by-file re-run never reaches keeps the skips its chunk's first run reported."
