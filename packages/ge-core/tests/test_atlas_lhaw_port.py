@@ -358,6 +358,9 @@ async def _completion_upstream() -> AsyncIterator[
             },
         )
 
+    # Review finding shown invalid: if a LiteLLM bump stops sending through this
+    # client, `bodies` stays empty and `len(bodies) == 1` fails, so the test cannot
+    # pass while bypassing the recorded transport.
     handler = AsyncHTTPHandler()
     await handler.client.aclose()
     async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
@@ -389,6 +392,8 @@ async def test_atlas_lhaw_claude_request_keeps_its_own_markers_when_points_are_i
         model=model,
         messages=request_messages,
         tools=request_tools,
+        # Review finding shown invalid: `.test` is reserved (RFC 6761) and never
+        # resolves, so no real host can answer if the client were ignored.
         api_base="http://upstream.test/api/v1",
         api_key="sk-test",
         client=client,

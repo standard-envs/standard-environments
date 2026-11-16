@@ -157,14 +157,9 @@ The source library now lists every installed Harbor factory entry plus the 26 ma
 
 ## Attestation 2026-11-16
 
-The installed-wheel smoke in `test_direct_port_package.py` errored, unrelated to any
-change under test, for two reasons. In
-`test_atlas_lhaw_claude_request_keeps_its_own_markers_when_points_are_injected`, the
-local `ThreadingHTTPServer` bind called `socket.getfqdn`, which the probe's DNS guard
-refuses, and the probe's guard also refuses the loopback connection that followed. The
-test now gives LiteLLM a client on an `httpx.MockTransport` that records the request
-body, so no socket opens. Separately, the real-tmux final-wait test skipped because the
-probe's `PATH` is `os.defpath`, and the smoke allows no skips; `PROBE_BINARIES` now
-adds the folder of each binary a direct suite runs (`tmux`) to that `PATH`. The probe's
-DNS and connection guards and its no-skip rule are unchanged (#2023). Nothing else on
-this page changed.
+The installed-wheel smoke this page cites was failing on main for reasons outside the
+code under test (#2023). Its Atlas LHAW wire test now records the request through an
+`httpx.MockTransport` instead of a loopback server the probe's network guard refuses,
+and the probe's `PATH` now carries a link to the `tmux` binary the real-tmux test runs
+(`PROBE_BINARIES`) and no other host tool. The probe's guards and its no-skip rule are
+unchanged. Nothing else on this page changed.
