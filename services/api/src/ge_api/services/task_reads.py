@@ -164,34 +164,35 @@ async def attach_source_benchmark(
             read.source_benchmark = nearest.get(read.forked_from_digest)
 
 
-def followed_origin(task: type[Task] = Task) -> sa.ColumnElement[str | None]:
+def followed_origin() -> sa.ColumnElement[str | None]:
     """The origin digest a fork version follows: its line's newest catch-up on the same
     lineage at or below its version, else its own fixed `forked_from_digest`."""
     # Postgres reads max() over the key range as one backward index probe, with no LIMIT
     # added to the page query that embeds this.
     line = aliased(ForkCatchup)
+    # No caller reads another model, so the query names `Task` directly.
     newest = (
         sa.select(sa.func.max(line.from_version))
         .where(
-            line.org == task.org,
-            line.name == task.name,
-            line.forked_from_digest == task.forked_from_digest,
-            line.from_version <= task.version,
+            line.org == Task.org,
+            line.name == Task.name,
+            line.forked_from_digest == Task.forked_from_digest,
+            line.from_version <= Task.version,
         )
-        .correlate(task)
+        .correlate(Task)
         .scalar_subquery()
     )
     caught = (
         sa.select(ForkCatchup.origin_digest)
         .where(
-            ForkCatchup.org == task.org,
-            ForkCatchup.name == task.name,
-            ForkCatchup.forked_from_digest == task.forked_from_digest,
+            ForkCatchup.org == Task.org,
+            ForkCatchup.name == Task.name,
+            ForkCatchup.forked_from_digest == Task.forked_from_digest,
             ForkCatchup.from_version == newest,
         )
         .scalar_subquery()
     )
-    return sa.func.coalesce(caught, task.forked_from_digest)
+    return sa.func.coalesce(caught, Task.forked_from_digest)
 
 
 def fork_origins_query(principal: Principal, parents: sa.Select) -> sa.Select:

@@ -11,14 +11,20 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_benchmark_sharing_authoring_locks import _wait_locked
 
-from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, Task, User
+from ge_api.db.tables import (
+    CustomBenchmark,
+    CustomBenchmarkTask,
+    ForkCatchup,
+    Task,
+    User,
+)
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services import fork_updates
 from ge_api.services.benchmark_sharing import grant_benchmark
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.fork_updates import ForkUpdateRefused, apply_update
 from ge_api.services.forks import fork_for_user
-from ge_api.testing import write_bundle
+from ge_api.testing import SHARED_TASK_BUNDLE_DIR, write_bundle
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -245,3 +251,72 @@ async def test_two_owners_updating_forks_of_each_others_origins_both_commit(
             await first.rollback()
             await second.rollback()
     assert versions == [2, 2]
+
+
+async def _seed_catch_up(factory, storage, path: Path) -> tuple[Principal, UUID]:
+    """A fork of an owner's v1 saved with v2's test.sh change plus its own wording, so
+    an Update records a catch-up; returns the editor and the fork's head."""
+    owner = Principal(user_id=f"owner-{uuid4().hex}", role=Role.CONTRIBUTOR)
+    editor = Principal(user_id=f"editor-{uuid4().hex}", role=Role.CONTRIBUTOR)
+    name = f"race/{uuid4().hex}"
+    fixed = (SHARED_TASK_BUNDLE_DIR / "tests/test.sh").read_text() + "true\n"
+    async with factory() as db:
+        db.add_all(
+            [
+                User(user_id=owner.user_id, role=owner.role),
+                User(user_id=editor.user_id, role=editor.role),
+            ]
+        )
+        await db.flush()
+        v1 = (
+            await ingest_bundle(
+                db, storage, owner, write_bundle(path / "v1", name=name), layered=True
+            )
+        ).task
+        v1.state = ReviewState.ACCEPTED
+        await db.flush()
+        fork = (await fork_for_user(db, storage, editor, [v1.task_id])).forks[0]
+        root = write_bundle(path / "head", name=fork.qualified_name)
+        (root / "tests/test.sh").write_text(fixed)
+        (root / "instruction.md").write_text("The fork's own wording.\n")
+        head = (await ingest_bundle(db, storage, editor, root, layered=True)).task
+        root = write_bundle(path / "v2", name=name)
+        (root / "tests/test.sh").write_text(fixed)
+        v2 = (await ingest_bundle(db, storage, owner, root, layered=True)).task
+        v2.state = ReviewState.ACCEPTED
+        await db.commit()
+        return editor, head.task_id
+
+
+async def test_an_update_waiting_on_a_catch_up_reads_the_origin_it_now_follows(
+    isolated_engine, bundle_storage, tmp_path: Path
+) -> None:
+    """The first Update records that the fork follows origin v2 while the second waits
+    on the identity lock; the second then finds the fork current, not merging v1."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    editor, head_id = await _seed_catch_up(factory, bundle_storage, tmp_path)
+    pending = None
+    async with factory() as first, factory() as second, factory() as observer:
+        try:
+            caught = await apply_update(
+                first, bundle_storage, editor, head_id, to_version=2
+            )
+            assert caught.task_id == head_id
+            pid = await second.scalar(sa.text("SELECT pg_backend_pid()"))
+            pending = asyncio.create_task(
+                apply_update(second, bundle_storage, editor, head_id, to_version=2)
+            )
+            await _wait_locked(observer, pid, pending)
+            await first.commit()
+            with pytest.raises(ForkUpdateRefused, match="current with its origin"):
+                await asyncio.wait_for(pending, 5)
+            await second.rollback()
+            rows = await observer.scalar(sa.select(sa.func.count(ForkCatchup.org)))
+            assert rows == 1
+        finally:
+            if pending is not None and not pending.done():
+                pending.cancel()
+                with suppress(asyncio.CancelledError):
+                    await pending
+            await second.rollback()
+            await first.rollback()

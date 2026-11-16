@@ -23,6 +23,7 @@ from ge_api.db.tables import (
     Trial,
     User,
 )
+from ge_api.main import create_app
 from ge_api.services.authoring import manifest_entries_at
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.fork_updates import _complete_folders, merge_paths
@@ -854,3 +855,12 @@ def test_parent_completion_keeps_entries_and_fills_each_missing_directory() -> N
         },
         "a-b": LayerEntry(path="a-b", directory=True),
     }
+
+
+def test_the_update_route_declares_the_fork_it_returns_for_a_catch_up_too() -> None:
+    """A new version (201) and a catch-up (200) both answer with the task read."""
+    update = create_app().openapi()["paths"]["/forks/{fork_task_id}/update"]["post"]
+    body = {"application/json": {"schema": {"$ref": "#/components/schemas/TaskRead"}}}
+    assert {
+        code: update["responses"][code].get("content") for code in ("200", "201")
+    } == {"200": body, "201": body}

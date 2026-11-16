@@ -1095,8 +1095,9 @@ This keeps deeply nested manifests from repeatedly rebuilding the same ancestors
 or parent completion (2026-11-15). Each
 `keep_fork` path is checked, in the order sent, against the preview's conflicts, which the manifest
 bounds; the first that is no conflict is refused with 422, naming that path alone. No count cap
-applies (Code rule 12). There is no text merge. The save locks both identities (sorted), then the
-fork and target rows, then, in one `lock_in_id_order` pass before its `runnable_to` check, every
+applies (Code rule 12). There is no text merge. The save locks both identities (sorted), reads the
+origin the fork follows again once they are held (an Update that held them first may have recorded a
+catch-up, below), then locks the fork and target rows, then, in one `lock_in_id_order` pass before its `runnable_to` check, every
 benchmark it touches: those opening the target to the caller (Edit grants exclusively, publications
 shared; none for an admin or the target's owner) and the owner's benchmarks that hold the fork,
 which `repoint_members` later moves. That is `fork_for_user`'s single sorted source-and-destination
@@ -1124,10 +1125,11 @@ as its version-3 merge, so it catches up. An equal digest with any entry that di
 instead (`_unsavable`): no version can hold it, the reason names the differing paths, and it adds
 "keep your copy to follow origin vN" when every one is a conflict. Otherwise it records a `fork_catchups` row
 `(org, name, forked_from_digest, from_version, origin_digest)` keyed by its lookup (a CHECK keeps `from_version` at 1 or above, as `tasks.version` is), returns the fork
-unchanged with 200 (a new version answers 201) (files, version, state, images, labels and memberships untouched) and logs
+unchanged with 200 (files, version, state, images, labels and memberships untouched; a new version answers 201, and both carry the task read, which `openapi.json` declares for each) and logs
 "now follows origin vN (content unchanged)". Lineage stays fixed: trigger
-`trg_tasks_source_fork_lineage` refuses any change to it. A concurrent identical save leaves the one
-row; a repeat after it is "current with its origin". A later save or push copies the lineage, so
+`trg_tasks_source_fork_lineage` refuses any change to it. A concurrent Update waits on the identity
+lock, reads the origin the first recorded and is refused as "current with its origin", as a repeat after it is
+(`test_fork_update_locks.py`). A later save or push copies the lineage, so
 it stays caught up, and a version older than `from_version` stays behind. Deleting a version
 (`task_deletion.remove_version`, which draft deletion also runs) deletes the line's catch-ups whose
 `from_version` exceeds its highest surviving version, all of them when the line empties: only a new
