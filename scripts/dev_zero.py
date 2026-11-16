@@ -220,40 +220,45 @@ def pinned_node() -> Path:
     )
 
 
-def run_until_stopped(command: list[str], env: dict[str, str]) -> int:
-    """Run *command* in the service folder until it exits, passing a TERM on to it; a
-    group kill would end `tee` first and miss zero-cache's detached workers."""
-    started: list[subprocess.Popen[bytes]] = []
+def run_until_stopped(commands: Sequence[list[str]], env: dict[str, str]) -> int:
+    """Run *commands* in turn in the service folder until one fails or a TERM comes,
+    passing it on; a group kill would end `tee` first and miss zero-cache's workers."""
+    running: list[subprocess.Popen[bytes]] = []
     stopping: list[bool] = []
 
     def forward(*_: object) -> None:
-        """Pass a TERM on to the command, or keep it until the command has started."""
+        """Pass a TERM on to the running command, or keep it until one has started."""
         stopping.append(True)
-        for child in started:
+        for child in running:
             child.send_signal(signal.SIGTERM)
 
     signal.signal(signal.SIGTERM, forward)
-    with subprocess.Popen(command, cwd=ZERO, env=env or None) as child:
-        started.append(child)
-        if stopping:
-            child.send_signal(signal.SIGTERM)
-        return child.wait()
+    code = 0
+    for command in commands:
+        if code or stopping:
+            break
+        with subprocess.Popen(command, cwd=ZERO, env=env or None) as child:
+            running[:] = [child]
+            if stopping:
+                child.send_signal(signal.SIGTERM)
+            code = child.wait()
+    return code
 
 
 def launch_zero(zero_env: dict[str, str]) -> int:
-    """Install the service's packages when `npm ci` never ran here, then run its start
-    script under `.nvmrc`'s Node directly, as production does, so a TERM reaches it."""
+    """Run `npm ci` where it never ran, then the start script under `.nvmrc`'s Node
+    directly, as production does; a TERM reaches whichever of the two is running."""
     node = pinned_node()
     env = {**os.environ, **zero_env}
     env["PATH"] = f"{node.parent}{os.pathsep}{env.get('PATH', '')}"
-    npm = str(node.parent / "npm")
+    start = json.loads((ZERO / "package.json").read_text())["scripts"]["start"]
+    commands = [[str(node), *shlex.split(start)[1:]]]
     # Review note (2026-11-16): web's make target only adds missing links and never
     # removes `.package-lock.json`, so `npm ci` runs once per checkout, as the
     # runbook says.
     if not (ZERO / "node_modules" / ".package-lock.json").exists():
-        subprocess.run([npm, "ci"], cwd=ZERO, env=env, check=True)
-    start = json.loads((ZERO / "package.json").read_text())["scripts"]["start"]
-    return run_until_stopped([str(node), *shlex.split(start)[1:]], env)
+        commands.insert(0, [str(node.parent / "npm"), "ci"])
+    return run_until_stopped(commands, env)
 
 
 def start(

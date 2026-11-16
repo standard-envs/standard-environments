@@ -82,3 +82,10 @@
   status: pass
   method: "Reread the Zero stop paragraph against launch_zero in scripts/dev_zero.py and services/zero/Dockerfile's ENTRYPOINT, then started and stopped Zero once on web 3093"
   details: "PR #2089 review round 2 (2026-11-16): dev_zero.py runs services/zero's start script under .nvmrc's Node directly (no npm or /bin/sh); live start had the launcher as the script's direct child, and one TERM left no Zero process or listener within 3 s."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "opus4"
+  at: "2026-11-16T21:55:06Z"
+  kind: reread
+  status: pass
+  method: "Reread the Zero stop paragraph against run_until_stopped and launch_zero in scripts/dev_zero.py, then started and stopped Zero once on web 3093"
+  details: "PR #2089 review round 3 (2026-11-16): npm ci and the start script run in turn under one TERM handler, so a TERM during the first start's install stops it and Zero never starts, and a failed install ends the start with its code; both now stated."

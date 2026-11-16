@@ -249,14 +249,167 @@ def test_zero_runs_its_start_script_under_node_with_no_npm_or_shell_between(
     node = tmp_path / "node"
     ran: list[list[str]] = []
     monkeypatch.setattr(dev_zero, "pinned_node", lambda: node)
-    monkeypatch.setattr(dev_zero.subprocess, "run", lambda *_, **__: None)
     monkeypatch.setattr(
-        dev_zero, "run_until_stopped", lambda command, env: ran.append(command) or 0
+        dev_zero, "run_until_stopped", lambda commands, env: ran.extend(commands) or 0
     )
 
     assert dev_zero.launch_zero({}) == 0
 
-    assert ran == [[str(node), "--experimental-strip-types", "src/launcher.ts"]]
+    assert ran[-1] == [str(node), "--experimental-strip-types", "src/launcher.ts"]
+
+
+#: Loads the script by path and runs `launch_zero` on a stand-in service and Node.
+LAUNCH = """
+import importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location("ge_test_dev_zero_harness", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = module
+spec.loader.exec_module(module)
+module.ZERO = pathlib.Path(sys.argv[2])
+module.pinned_node = lambda: pathlib.Path(sys.argv[3])
+sys.exit(module.launch_zero({}))
+"""
+#: Stands in for `node` and `npm`, logging each call; NPM_CI makes `npm ci` fail, or
+#: say it is ready and exit 9 on a TERM.
+STAND_IN = """
+import os, signal, sys
+name = os.path.basename(sys.argv[0])
+with open(os.environ["RAN_LOG"], "a") as log:
+    log.write(" ".join([name, *sys.argv[1:]]) + "\\n")
+if name == "npm" and os.environ["NPM_CI"] == "fail":
+    sys.exit(3)
+if name == "npm" and os.environ["NPM_CI"] == "wait":
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(9))
+    print("ready", os.getpid(), flush=True)
+    signal.pause()
+"""
+
+
+def _launch(
+    tmp_path: Path, *, installed: bool, npm_ci: str = ""
+) -> subprocess.Popen[str]:
+    """Run `launch_zero` in its own process on a service folder whose start script is
+    `node launcher.js`, with stand-ins for `.nvmrc`'s `node` and `npm`."""
+    zero, bin_folder = tmp_path / "zero", tmp_path / "bin"
+    (zero / "node_modules").mkdir(parents=True)
+    (zero / "package.json").write_text('{"scripts": {"start": "node launcher.js"}}')
+    if installed:
+        (zero / "node_modules" / ".package-lock.json").write_text("{}")
+    bin_folder.mkdir()
+    for name in ("node", "npm"):
+        program = bin_folder / name
+        program.write_text(f"#!{sys.executable}\n{STAND_IN}")
+        program.chmod(0o755)
+    path = Path(__file__).parents[2] / "scripts" / "dev_zero.py"
+    return subprocess.Popen(
+        [sys.executable, "-c", LAUNCH, str(path), str(zero), str(bin_folder / "node")],
+        stdout=subprocess.PIPE,
+        text=True,
+        env={**os.environ, "RAN_LOG": str(tmp_path / "ran.log"), "NPM_CI": npm_ci},
+    )
+
+
+def _ran(tmp_path: Path) -> list[str]:
+    """The stand-ins' calls, in order."""
+    log = tmp_path / "ran.log"
+    return log.read_text().splitlines() if log.exists() else []
+
+
+@pytest.mark.parametrize(
+    ("installed", "expected"),
+    [(False, ["npm ci", "node launcher.js"]), (True, ["node launcher.js"])],
+    ids=["fresh", "installed"],
+)
+def test_a_fresh_checkout_installs_the_packages_before_the_start_script(
+    tmp_path: Path, installed: bool, expected: list[str]
+) -> None:
+    """Review finding (2026-11-16): `npm ci` runs only in a checkout that never ran it,
+    before the start script, which runs as `package.json` names it."""
+    launch = _launch(tmp_path, installed=installed)
+
+    assert launch.wait(timeout=30) == 0
+    assert _ran(tmp_path) == expected
+
+
+def test_a_failed_install_ends_the_start_with_its_exit_code(tmp_path: Path) -> None:
+    """Review finding (2026-11-16): a failed `npm ci` stops the start before Zero."""
+    launch = _launch(tmp_path, installed=False, npm_ci="fail")
+
+    assert launch.wait(timeout=30) == 3
+    assert _ran(tmp_path) == ["npm ci"]
+
+
+def test_a_term_during_the_install_stops_it_and_never_starts_zero(
+    tmp_path: Path,
+) -> None:
+    """Review finding (2026-11-16): a TERM while `npm ci` ran ended only the script, and
+    the install kept writing `node_modules` and holding the log's pipe."""
+    launch = _launch(tmp_path, installed=False, npm_ci="wait")
+    child = None
+    try:
+        assert launch.stdout is not None
+        word, child = launch.stdout.readline().split()
+        assert word == "ready"
+
+        launch.send_signal(signal.SIGTERM)
+
+        assert launch.wait(timeout=10) == 9
+        assert _ran(tmp_path) == ["npm ci"]
+    finally:
+        launch.kill()
+        if child:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(int(child), signal.SIGKILL)
+
+
+class _Connection:
+    """Stands in for asyncpg's connection, answering whether the publication exists
+    and keeping the SQL it was given."""
+
+    def __init__(self, exists: bool) -> None:
+        """Answer *exists* to the publication check."""
+        self.exists = exists
+        self.executed: list[str] = []
+        self.closed = False
+
+    async def fetchval(self, *_: object) -> bool:
+        """Whether the publication exists."""
+        return self.exists
+
+    async def execute(self, sql: str) -> None:
+        """Keep *sql*."""
+        self.executed.append(sql)
+
+    async def close(self) -> None:
+        """Note that the connection was closed."""
+        self.closed = True
+
+
+@pytest.mark.parametrize("exists", [False, True], ids=["absent", "existing"])
+def test_the_publication_is_created_only_where_absent_and_alters_no_role(
+    monkeypatch: pytest.MonkeyPatch, exists: bool
+) -> None:
+    """Review finding (2026-11-16): nothing ran `_bootstrap` itself, so a start that
+    skipped the SQL, or ran it on every start, still passed."""
+    dev_zero = _load_dev_zero()
+    connection = _Connection(exists)
+
+    async def connect(_: str) -> _Connection:
+        """Hand out the stand-in."""
+        return connection
+
+    monkeypatch.setattr(dev_zero.asyncpg, "connect", connect)
+
+    dev_zero.bootstrap_publication("postgresql://ge:ge@localhost:5432/ge_test_eq_03")
+
+    assert connection.closed
+    if exists:
+        assert connection.executed == []
+        return
+    [sql] = connection.executed
+    assert "CREATE PUBLICATION" in sql
+    assert 'ON DATABASE "ge_test_eq_03"' in sql
+    assert "ALTER ROLE" not in sql
 
 
 #: Loads the script by path and runs CHILD under it, as `launch_zero` runs the launcher.
@@ -266,7 +419,7 @@ spec = importlib.util.spec_from_file_location("ge_test_dev_zero_harness", sys.ar
 module = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = module
 spec.loader.exec_module(module)
-sys.exit(module.run_until_stopped([sys.executable, "-c", sys.argv[2]], {}))
+sys.exit(module.run_until_stopped([[sys.executable, "-c", sys.argv[2]]], {}))
 """
 #: HARNESS with a TERM sent to the script once CHILD is ready, before `Popen` returns.
 EARLY_TERM = """
@@ -282,7 +435,7 @@ def popen(*args, **kwargs):
     os.kill(os.getpid(), signal.SIGTERM)
     return child
 module.subprocess.Popen = popen
-sys.exit(module.run_until_stopped([sys.executable, "-c", sys.argv[2]], {}))
+sys.exit(module.run_until_stopped([[sys.executable, "-c", sys.argv[2]]], {}))
 """
 #: Stands in for npm: says it is ready, then exits 7 on TERM.
 CHILD = """

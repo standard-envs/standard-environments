@@ -250,8 +250,11 @@ kill -TERM "$(pgrep -f "$PWD/.venv/bin/python scripts/dev_zero.py start")"
 
 The script runs `services/zero`'s start script under `.nvmrc`'s Node itself, with no
 `npm` or `/bin/sh` between them. Production's image does the same, and a `/bin/sh` that
-keeps its child would take the TERM and leave the launcher running. The script passes
-the TERM to the launcher, waits, and exits with its code. `tee` then
+keeps its child would take the TERM and leave the launcher running. On a checkout's
+first start the script runs `npm ci` in `services/zero` before it. A TERM during the
+install stops the install, and Zero does not start; a failed install also stops the
+start, with its exit code. The script passes the TERM to whichever is running, waits,
+and exits with its code. `tee` then
 reaches the end of its input, so the log keeps zero-cache's shutdown. zero-cache starts
 its workers detached, each in a process group of its own, so a group kill never reaches
 them. A group kill also ends `tee` first. On 2026-11-16 that left the
