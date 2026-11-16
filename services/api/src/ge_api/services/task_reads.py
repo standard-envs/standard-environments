@@ -237,23 +237,32 @@ async def fork_origins(
 async def attach_fork_origin(
     session: AsyncSession, principal: Principal, reads: Sequence[TaskRead]
 ) -> None:
-    """Set each fork's `fork_origin` from `fork_origins` at the origin it follows;
+    """Set each fork's `fork_origin` at the origin it follows, in one query;
     `can_update` also needs the reader to own the fork's newest version."""
     forks = [read.task_id for read in reads if read.forked_from_digest]
-    followed: dict[UUID, str] = {}
-    if forks:
-        rows = await session.execute(
-            sa.select(Task.task_id, followed_origin()).where(
-                Task.task_id == sa.any_(uuid_array(forks))
-            )
+    if not forks:
+        return
+    followed = (
+        sa.select(Task.task_id, followed_origin().label("parent"))
+        .where(Task.task_id == sa.any_(uuid_array(forks)))
+        .cte("followed_origin")
+    )
+    origins = fork_origins_query(principal, sa.select(followed.c.parent)).subquery()
+    rows = await session.execute(
+        sa.select(
+            followed.c.task_id, origins.c.version, origins.c.latest, origins.c.runnable
         )
-        followed = dict(rows.tuples().all())
-    found = await fork_origins(session, principal, set(followed.values()))
+        .select_from(followed)
+        .join(origins, origins.c.digest == followed.c.parent)
+    )
+    found = {
+        task_id: (version, latest, latest is not None and runnable == latest)
+        for task_id, version, latest, runnable in rows.tuples()
+    }
     for read in reads:
-        parent = followed.get(read.task_id)
-        if parent is None or parent not in found:
+        if read.task_id not in found:
             continue
-        version, latest, copyable = found[parent]
+        version, latest, copyable = found[read.task_id]
         read.fork_origin = ForkOriginRead(
             version=version,
             latest_version=latest,
@@ -293,9 +302,9 @@ __all__ = [
     "attach_run_readiness",
     "attach_source_benchmark",
     "attach_task_taxonomy",
+    "followed_origin",
     "fork_origins",
     "fork_origins_query",
-    "followed_origin",
     "task_read",
     "task_reads",
 ]

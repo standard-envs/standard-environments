@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Response, status
 
 from ge_api.deps import Admin, Contributor, DbSession, Storage
 
@@ -154,6 +154,7 @@ async def preview_fork_update(
     status_code=status.HTTP_201_CREATED,
     responses={
         **_UPDATE_ERRORS,
+        200: {"description": "The update leaves the fork as it is; it now follows it"},
         422: {"description": "A kept file is not one both sides changed"},
     },
     summary="Update a fork to its origin's newer accepted version",
@@ -164,9 +165,10 @@ async def update_fork(
     principal: Contributor,
     session: DbSession,
     storage: Storage,
+    response: Response,
 ) -> TaskRead:
     """Saves the fork's next version from the previewed origin version, moving its
-    benchmarks; a fork already holding that version's changes is returned as current."""
+    benchmarks; when the merge is the fork's own files it answers 200 with the fork."""
     try:
         task = await apply_update(
             session,
@@ -184,6 +186,8 @@ async def update_fork(
     ) as exc:
         raise _update_error(exc) from exc
     await session.commit()
+    if task.task_id == fork_task_id:
+        response.status_code = status.HTTP_200_OK
     return await task_read(session, task, principal=principal)
 
 

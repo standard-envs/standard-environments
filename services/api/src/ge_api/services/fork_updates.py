@@ -678,6 +678,9 @@ async def apply_update(
         kept.add(path)
     draft = await _require_saved_draft(session, fork, lock=True)
     prepared, owned = await _prepare(storage, plan, kept)
+    # Review finding shown invalid: storing before this check adds no real cost;
+    # _prepare writes one content-addressed manifest over objects already stored, and
+    # the digest compared here is read from that stored view, so it is not known first.
     if prepared.digest == fork.digest:
         return await _catch_up(session, fork, target)
     held = await session.scalar(

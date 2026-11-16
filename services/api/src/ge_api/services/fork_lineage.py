@@ -58,6 +58,9 @@ async def read_task_forks(
     )
     if parent is None:
         raise AuthoringNotFound(f"no task {task_id}")
+    # Review finding shown invalid: a fork that caught up (`fork_catchups`) still lists
+    # under the version it was forked from; this list is provenance, like the run and
+    # reward attribution reading the same lineage, not whether the fork is current.
     draft_filters = [TaskDraft.forked_from_digest == parent.digest]
     task_filters = [
         Task.forked_from_digest == parent.digest,

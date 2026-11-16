@@ -216,7 +216,9 @@ async def test_a_page_of_forks_asks_for_their_origins_once_and_others_never(
         reads = await task_reads(session, forks, principal=reader)
     finally:
         sa.event.remove(engine, "before_cursor_execute", record)
-    assert len([text for text in statements if "fork_origin" in text]) == 1
+    # The followed origin (`fork_catchups`) is read in that same statement.
+    fork_reads = [s for s in statements if "fork_origin" in s or "fork_catchups" in s]
+    assert len(fork_reads) == 1
     assert [read.fork_origin and read.fork_origin.model_dump() for read in reads] == [
         {"version": 1, "latest_version": None, "can_update": False}
     ] * 2

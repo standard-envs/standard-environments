@@ -67,3 +67,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because db/tables/__init__.py, docs_seed/tasks.json, tests/test_migrations.py or benchmark-builder.md changed. Searched each for forked_from_digest, fork_origin, fork_catchups, behind origin, fork update, unedited and fork: run-submission's one lineage mention is run attribution through tasks.forked_from_digest, which stays on lineage since a catch-up writes no version, membership or run; the rest mention forks only as labels, Skill2Env forks or source lists. None was read in full."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/2029-fork-update-dead-end"
+  at: "2026-11-16T17:58:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read the fork origin and single Update passages again after the review fixes, against task_reads.attach_fork_origin (now one statement), routers/forks.update_fork (200 for a catch-up) and fork-update.tsx's status line; other sections not re-read."
+  details: "A catch-up answers 200, a new version 201; attach_fork_origin is one query per page again; the dialog's outcome text no longer claims the fork had every change, since kept conflicts also lead there."

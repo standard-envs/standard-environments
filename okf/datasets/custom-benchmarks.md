@@ -1060,8 +1060,8 @@ version. The rule does not depend on the lane a fork runs on. `task_reads` takes
 required `principal`, so every route that returns task reads fills the field with the signed-in
 caller. The public benchmark snapshot passes `None`, a page with no viewer, so it sends no origin
 query and its rows carry no origin. `attach_fork_origin` sends one
-query per page (a CTE named `fork_origin`), plus one for the pages' followed origins, and none for
-a page with no fork. The read writes nothing. The value is fixed at each read, so a page learns of an origin's newly accepted version on
+query per page (CTEs named `followed_origin` and `fork_origin`) and none for a page with no fork.
+The read writes nothing. The value is fixed at each read, so a page learns of an origin's newly accepted version on
 its next read, with no event or poll for it. `ForkOriginChip` (`components/fork-origin-chip.tsx`) draws
 "behind origin vN → vM" in the warn tone beside the state chip, in the task page header and in every
 `TaskSetTable` row (a custom benchmark's Tasks tab, and My tasks and Forks on `/tasks`), and
@@ -1118,7 +1118,7 @@ follows the update as after a save: it gets a revision holding the new version's
 digest ignores file modes, so a draft that only changed a mode would have been dropped. When the merged digest is the fork's own (the fork already made every change the origin made, or
 every conflict kept the fork's copy), the save writes no version. It records a `fork_catchups` row
 `(org, name, forked_from_digest, from_version, origin_digest)` keyed by its lookup, returns the fork
-unchanged with 201 (files, version, state, images, labels and memberships untouched) and logs
+unchanged with 200 (a new version answers 201) (files, version, state, images, labels and memberships untouched) and logs
 "now follows origin vN (content unchanged)". Lineage stays fixed: trigger
 `trg_tasks_source_fork_lineage` refuses any change to it. A concurrent identical save leaves the one
 row; a repeat after it is "current with its origin". A later save or push copies the lineage, so
@@ -1144,8 +1144,8 @@ opens the same dialog instead (third slice, below), so a row never shows both, a
 keeps the inline button. It fetches the preview when its dialog opens, fetches it
 again after a refused save (keeping only kept conflicts the new preview still offers, and refreshing
 the page's chip and the benchmark rows, as a save does), and closes and opens the new version's task page
-after the save. When the save returns the fork's own id, the dialog stays open and says "This fork
-already has every change in origin vN, so it now follows vN without a new version." Close and Escape cannot dismiss it while the save is pending, so success still
+after the save. When the save returns the fork's own id, the dialog stays open and says "The update
+leaves this fork's files as they are, so it now follows origin vN without a new version." Close and Escape cannot dismiss it while the save is pending, so success still
 opens the new version; both work again after a refusal. Each Keep my copy checkbox names its file
 path for assistive technology. A refusal stays shown above the list, even when the reread plan
 fails to load. The dialog renders on

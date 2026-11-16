@@ -227,7 +227,7 @@ export function ForkUpdateDialog({
       ) : null}
       {followed !== null ? (
         <p role="status" className="font-mono text-[11.5px] text-ok">
-          This fork already has every change in origin v{followed}, so it now follows
+          The update leaves this fork&apos;s files as they are, so it now follows origin
           v{followed} without a new version.
         </p>
       ) : null}

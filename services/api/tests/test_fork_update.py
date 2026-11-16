@@ -422,7 +422,7 @@ async def test_keeping_every_conflict_records_the_fork_current_without_a_version
 
     applied = await _update(client, edited_id, keep_fork=["instruction.md"])
 
-    assert applied.status_code == 201, applied.text
+    assert applied.status_code == 200, applied.text
     assert applied.json()["task_id"] == edited_id
     assert applied.json()["fork_origin"]["version"] == 2
     assert applied.json()["fork_origin"]["latest_version"] is None
@@ -480,7 +480,7 @@ async def test_a_fork_already_holding_the_origins_changes_updates_without_a_vers
 
     applied = await _update(client, edited_id)
 
-    assert applied.status_code == 201, applied.text
+    assert applied.status_code == 200, applied.text
     assert applied.json()["task_id"] == edited_id
     assert await _line_versions(session, edited_id) == 2
     read = await client.get(f"/tasks/{edited_id}", headers=as_user(FORKER))
@@ -508,7 +508,7 @@ async def test_a_save_after_catching_up_stays_current(
     version the update recorded."""
     _, edited_id, _ = await _caught_up(session, client, bundle_storage, tmp_path)
     applied = await _update(client, edited_id)
-    assert applied.status_code == 201, applied.text
+    assert applied.status_code == 200, applied.text
 
     next_id = await _save(
         client, await _edit(client, edited_id, "instruction.md", "Reworded again.\n")
@@ -526,7 +526,7 @@ async def test_a_push_after_catching_up_stays_current(
     origin version the update recorded."""
     _, edited_id, _ = await _caught_up(session, client, bundle_storage, tmp_path)
     applied = await _update(client, edited_id)
-    assert applied.status_code == 201, applied.text
+    assert applied.status_code == 200, applied.text
     head = await session.get(Task, UUID(edited_id))
     assert head is not None
     root = write_bundle(tmp_path / "push", name=head.qualified_name)
@@ -580,7 +580,7 @@ async def test_the_next_update_after_catching_up_merges_from_the_followed_versio
     alone, not a conflict with the fork's copy of v2."""
     _, edited_id, _ = await _caught_up(session, client, bundle_storage, tmp_path)
     applied = await _update(client, edited_id)
-    assert applied.status_code == 201, applied.text
+    assert applied.status_code == 200, applied.text
     await _origin(
         session,
         bundle_storage,
