@@ -19,6 +19,7 @@ covers:
   - "services/api/src/ge_api/docs_seed/media/*"
   - "services/api/src/ge_api/services/docs_seed.py"
   - "services/api/tests/test_docs_seed.py"
+  - "services/api/tests/test_docs_seed_content.py"
 ---
 
 # Documentation authoring
@@ -58,8 +59,11 @@ a run carrying a private skill's instructions is owner-only even for an admin. R
 lanes (Local Docker, GCP Batch); its boot disk row is not part of this slice. The Analyze guide has one heading for each board section and `analyze-se-analyze-where` for where a finished
 SE analyze report opens; Read a trial's section table lists what the trial page draws, and its transcript, grades
 and SE analyze headings are bound. Custom benchmarks' Tabs heading is bound to the tab strip (issue #1658, first
-slice). `test_docs_seed.py` checks the Round row, that the roles table has one row for each `Role`, the readers table's
-first and last rows, that the Run on row names every lane in `EXECUTION_LANES`, and the report location.
+slice). `test_docs_seed.py` holds the import and update tests. `test_docs_seed_content.py` holds the checks of what
+the guides say and runs without the database. It checks the Round row, that the roles table has one row for each
+`Role`, every row of the readers table and the words of its rule (the audience rows widest first, the reverse of
+the order `AUDIENCES` lists them in, and the admin row naming each role in `ADMIN_ROLES`), that the Run on row names
+every lane in `EXECUTION_LANES`, and the report location.
 The admin row of that roles table says only the owner runs on the owner's keys (the gateway's provider keys). No
 checked-in guide may call them "platform keys" or "platform funding", or a variant such as "platform-funded";
 `test_owner_keys_copy.py` fails on any of these in a guide's title or block text, styled runs read as one sentence (#1581).
@@ -74,10 +78,11 @@ shows (Invoice, Difference, Credits difference), the three amounts and the five 
 launches only inside a Task QA chat, so Task QA's switch (Admins only until saved) comes before Skill refinement's
 own (Everyone until saved). The Credentials guide's lead links Who pays instead of saying compute is metered,
 and the CLI guide's Set up says `se` is not published and runs from a checkout with the Python `cli/pyproject.toml`
-declares. `test_docs_seed.py` checks these against code: the cost rows against `LANES`' `meters_compute`, each
+declares. `test_docs_seed_content.py` checks these against code: the cost rows against `LANES`' `meters_compute`, each
 payer row of the attempt table, the quoted refusals (`OWNER_KEYS_SPEND_REFUSAL`, `OWNERS_JUDGE_REASON`, the roster
 reason and `NO_OWN_CREDENTIAL`), the labels `compute-usage.tsx` and `compute-usage-client.ts` draw, the Python
-floor and both switch defaults against `plugin_launch`.
+floor, the words "checkout" and "clone" and the commands `uv sync` and `uv run se doctor` in the CLI's Set up (`se` is
+a script in `cli/pyproject.toml`, `doctor` a command of its app), and both switch defaults against `plugin_launch`.
 `validate-and-push` states what stops `se push` (a structure failure or a flagged credential stops
 it; a missing `[ge]` profile or canary only prints a note), how `--allow` globs clear a checked file,
 and that `--repo` says after the upload whether that GitHub repository is connected, even when a `--trust` receipt is then refused, and which URLs it takes (`repo-sources.md`);

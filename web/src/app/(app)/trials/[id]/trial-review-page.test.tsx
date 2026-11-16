@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import type { Transcript } from "@/contracts";
@@ -54,11 +54,29 @@ function renderPage(trialId: string, transcript?: Transcript, detail: Record<str
   // The page's other reads (verifier, traces, grading retry) are not this test's subject.
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 404 })));
   const queries = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-  return render(
+  const page = render(
     <QueryClientProvider client={queries}>
       <TrialReview trialId={trialId} />
     </QueryClientProvider>,
   );
+  return { ...page, queries };
+}
+
+/** Resolve once *client*'s launch options query has an answer, on the cache's own notification, then let React hear it. */
+async function launchOptionsAnswered(client: QueryClient) {
+  const answered = () => client.getQueryCache().findAll({ queryKey: ["analyses", "launch-options"] }).some((query) => query.state.status !== "pending");
+  if (!answered()) {
+    await new Promise<void>((resolve) => {
+      const stop = client.getQueryCache().subscribe(() => {
+        if (answered()) {
+          stop();
+          resolve();
+        }
+      });
+    });
+  }
+  // One timer, queued after the observers' own notify timer, so the DOM shows the answer once act flushes.
+  await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 it("mounts SE analyze on an API trial's page, beside Harbor's controls", async () => {
@@ -169,7 +187,7 @@ it("anchors the transcript pane, the grades pane and the SE analyze control for 
 });
 
 it("leaves the SE analyze anchor empty, so the docs treat it as hidden, while the reader has no control", /** An empty anchor hides itself, so a reveal shows its notice instead of focusing nothing. */ async () => {
-  renderPage(TRIAL, undefined, {}, "off");
+  const { queries } = renderPage(TRIAL, undefined, {}, "off");
 
   const anchor = await waitFor(() => {
     const node = document.querySelector('[data-docs-target="trial-analyze"]');
@@ -177,6 +195,8 @@ it("leaves the SE analyze anchor empty, so the docs treat it as hidden, while th
     return node as HTMLElement;
   });
   await waitFor(() => expect(analysesApi.fetchAnalysisLaunchOptions).toHaveBeenCalled());
+  // The anchor is empty while the launch options load too, so wait for the cache to answer them.
+  await act(() => launchOptionsAnswered(queries));
 
   expect(anchor).toBeEmptyDOMElement();
   expect(anchor).toHaveClass("empty:hidden");
