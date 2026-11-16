@@ -1,5 +1,5 @@
-"""Pins for harbor-patches#98, read from the installed Harbor, so a replay that loses
-one of its rules fails at the pin move."""
+"""Pins for harbor-patches#98 and #99, read from the installed Harbor, so a replay that
+loses one of its rules fails at the pin move."""
 
 from __future__ import annotations
 
@@ -254,3 +254,65 @@ async def test_the_pinned_claude_code_runs_a_task_without_a_preload_as_before(
 
     assert "LD_PRELOAD" not in launch.kwargs["env"]
     assert "settings.json" not in launch.kwargs["command"]
+
+
+# Claude Code's stream-json event when the requested model refuses and the CLI goes on
+# with another one, as harbor-patches#99's own tests write it.
+_FALLBACK_EVENT = {
+    "type": "system",
+    "subtype": "model_refusal_fallback",
+    "trigger": "refusal",
+    "direction": "retry",
+    "api_refusal_category": "bio",
+    "content": "Sonnet 5.5's safeguards flagged this message.",
+}
+
+
+def test_the_pinned_harbor_scores_a_refusal_0_in_place_of_its_verifier() -> None:
+    """Harbor records a 0 primary reward for a refused task without grading it, and
+    still sends a timeout to the verifier."""
+    from harbor.agents.installed.base import AgentSafetyRefusalError
+    from harbor.models.trial.result import ExceptionInfo
+    from harbor.trial.errors import AgentTimeoutError
+    from harbor.trial.verification import ungraded_verdict
+
+    refused = ungraded_verdict(
+        ExceptionInfo.from_exception(AgentSafetyRefusalError("refused"))
+    )
+    timed_out = ungraded_verdict(
+        ExceptionInfo.from_exception(AgentTimeoutError("timed out"))
+    )
+
+    assert refused is not None and refused.rewards == {"reward": 0}
+    assert timed_out is None
+
+
+@pytest.mark.parametrize(
+    ("events", "recorded"),
+    [
+        ([_FALLBACK_EVENT], "AgentSafetyRefusalError"),
+        ([{"type": "assistant"}], "AgentTimeoutError"),
+    ],
+)
+def test_the_pinned_harbor_records_a_claude_code_timeout_after_a_refusal_as_it(
+    tmp_path: Path, events: list[dict[str, Any]], recorded: str
+) -> None:
+    """Harbor records a Claude Code run that timed out after the model refused as the
+    refusal, from the synced `claude-code.txt`; one with no refusal stays a timeout."""
+    from harbor.agents.installed.claude_code import ClaudeCode
+    from harbor.models.trial.result import ExceptionInfo
+    from harbor.trial.errors import AgentTimeoutError
+    from harbor.trial.trial import Trial
+
+    stream = "".join(json.dumps(event) + "\n" for event in events)
+    (tmp_path / "claude-code.txt").write_text(stream)
+    target = SimpleNamespace(
+        exception_info=ExceptionInfo.from_exception(AgentTimeoutError("timed out"))
+    )
+
+    Trial._record_refusal_behind_timeout(
+        SimpleNamespace(agent=ClaudeCode(logs_dir=tmp_path)),
+        target,
+    )
+
+    assert target.exception_info.exception_type == recorded

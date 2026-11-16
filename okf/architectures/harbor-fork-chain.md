@@ -208,6 +208,41 @@ verifier retains its own network policy. These changes do not change the Harbor
 pin, wheel manifests or installed-commit proof rules.
 
 
+## 2026-11-16 pin move for refusals that score 0
+
+The pin moved from `5c21e3b6` to `efd01db7`, the head of `patched/v0.25.0` after
+harbor-patches#99. Upstream's base did not move, and `packages/rewardkit` is identical at both
+commits.
+
+- #99, error policy: the `agent_refused_task` row (`AgentSafetyRefusalError`,
+  `ContentPolicyViolationError`) is now `grade=False`, and `ErrorPolicy.ungraded_reward` is 0 for
+  it. Harbor skips the verifier for a trial whose agent refused and records
+  `verifier_result.rewards == {"reward": 0}` (`ungraded_verdict` in `trial/verification.py`).
+  In a multi-step trial the refused step scores 0 and ends the trial. A regrade does the same from
+  the source record's agent-phase exception, for one step or many, so a split agent phase also
+  records the 0. Before #99, the refusal's exception ended the trial in the agent phase and the
+  verifier never ran.
+- #99, Claude Code: the CLI writes a stream-json `model_refusal_fallback` event when the
+  requested model refuses and it continues with another model. Harbor's Claude Code agent now
+  raises `AgentSafetyRefusalError` on that event, so the fallback model's work is no longer graded
+  under the requested model. A run that timed out after the event is recorded the same way. After
+  the logs sync, `Trial._record_refusal_behind_timeout` asks the agent `refused_in_logs()`, which
+  Claude Code answers from the synced `claude-code.txt` and every other agent answers False. The
+  installed-agent error classifier's free-text needles (phrases it matches in the agent's output)
+  no longer skip `AgentSafetyRefusalError` when that output mentions `model_refusal_fallback`.
+- `packages/ge-core/tests/test_harbor_pin_refusals.py` runs the installed Harbor on both rules:
+  `test_the_pinned_harbor_scores_a_refusal_0_in_place_of_its_verifier` (a timeout still goes to
+  the verifier) and `test_the_pinned_harbor_records_a_claude_code_timeout_after_a_refusal_as_it`
+  (a stream with no fallback event stays a timeout). All three cases fail on `5c21e3b6`.
+
+What changes for GE:
+
+- A refused trial has Harbor's 0, which ingestion reads as scored with the reason `refusal`
+  (general-environments#2066), so it counts as a 0 for the requested model on every lane.
+- The launch snapshot (`harness_launches.json`) does not change.
+- Not verified: no platform trial has run on this pin. The trials stored before it keep the grade
+  they were given until they are repaired.
+
 ## 2026-11-13 pin move for judge refusals, a Codex home and a task preload under Claude Code
 
 The pin moved from `3ed8058c` to `5c21e3b6`, the head of `patched/v0.25.0` after
