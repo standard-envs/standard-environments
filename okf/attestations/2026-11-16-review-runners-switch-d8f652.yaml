@@ -25,3 +25,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because security-threat-model.md, which it depends on, changed one row about review runners. Searched it for review runner, review-runner, TM-37, self-hosted, code-review.yml and ubuntu-latest and found none. Not read otherwise."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/review-runners-switch"
+  at: "2026-11-16T13:05:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Runner rows bullet's new sentence against runners.toml (codex-ci, codex-ci-key and claude-ci install with npm install -g, agy-ci copies into the npm prefix bin) and test_no_runner_rows_install_calls_sudo. Ran agy-ci's install text in the pushed review-runner image as the runner user: agy 1.4.2 landed in /opt/node/bin. Rest of the note not re-read."
+  details: "Rows' install never calls sudo; agy goes to npm's global bin directory."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runners-switch"
+  at: "2026-11-16T13:05:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read the image paragraph's new sentence against images/review-runner/Dockerfile (no sudo, /opt/node owned by runner), runners.toml's agy-ci row and the container run of its install text (/opt/node/bin/agy, 1.4.2). Rest of the note not re-read."
+  details: "No runner row's install calls sudo; agy-ci copies into /opt/node/bin here."

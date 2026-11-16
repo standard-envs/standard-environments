@@ -85,7 +85,7 @@ The route serves every repository the App is installed on, and the App is instal
 
 ## The runner image
 
-`images/review-runner/Dockerfile` builds on Ubuntu 24.04 by digest, the release `ubuntu-latest` is. It holds the Actions runner 2.338.2 (SHA256 from its release notes), Node from `.nvmrc` through the web image's installer, and git, Python, jq, make, curl, tar, unzip, xz and zstd. The `runner` user has uid 1001, has no sudo and owns `/opt/node`, so `npm install -g` works without it. A step that needs root fails here, unlike on a hosted runner. The actions the workflows call install the rest themselves.
+`images/review-runner/Dockerfile` builds on Ubuntu 24.04 by digest, the release `ubuntu-latest` is. It holds the Actions runner 2.338.2 (SHA256 from its release notes), Node from `.nvmrc` through the web image's installer, and git, Python, jq, make, curl, tar, unzip, xz and zstd. The `runner` user has uid 1001, has no sudo and owns `/opt/node`, so `npm install -g` works without it. A step that needs root fails here, unlike on a hosted runner, so no runner row's `install` calls `sudo`: the Antigravity row copies `agy` into npm's global bin directory, `/opt/node/bin` here, where `npm install -g` puts the other CLIs. The actions the workflows call install the rest themselves.
 
 The image is built by hand for `linux/amd64` and named by digest in `GE_API_REVIEW_RUNNERS_IMAGE`; no release rebuilds it. The entrypoint unsets `RUNNER_JIT_CONFIG` before it starts the runner, so job steps do not inherit it.
 

@@ -42,6 +42,13 @@ def test_the_packaged_codex_picks_find_their_ci_rows() -> None:
     assert registry["codex"].harness is None and registry["codex-net"].credential is None
 
 
+def test_no_runner_rows_install_calls_sudo() -> None:
+    """Review jobs run on an image without sudo, so an install that needs it fails the job."""
+    registry = load_registry()
+
+    assert [name for name, row in registry.items() if "sudo" in (row.install or "")] == []
+
+
 def test_a_pick_with_no_row_or_two_rows_is_refused_by_name(tmp_path: Path) -> None:
     """The refusal names the pick, so the job log says which row is missing or doubled."""
     pick = 'harness = "agy"\ncredential = "sign_in"\nteam = "separate"'
