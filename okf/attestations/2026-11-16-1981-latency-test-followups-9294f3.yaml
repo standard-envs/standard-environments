@@ -1,0 +1,7 @@
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/1981-latency-test-followups"
+  at: "2026-11-16T14:28:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read the platform_models paragraph (lines 86-100) against LiteLlmProxyClient.platform_models, _refresh_platform_models and _PLATFORM_CATALOG_CACHE_SECONDS in litellm_proxy.py, and the on_change callers in routers/agents.py and routers/judges.py; the rest of the note was not re-read."
+  details: "A process's cold /model/info load is now bounded only by the client timeout; the 2 s cap is gone, and the paragraph says so."
