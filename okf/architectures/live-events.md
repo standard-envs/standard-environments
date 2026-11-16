@@ -303,11 +303,12 @@ once per run per commit, and that insert sends `queue:run-list` to the worker's
 `run_list_rows` consumer. A run write the calculator reads, such as a status change, so sends
 `queue:run-list` on the live channel beside the run's page subjects. A row's own write sends
 page subjects too (revision `8c3e5a17d924`, 2026-11-15): the `live_change_write` trigger on
-`run_list_rows` fires per row on an insert, a delete, or an update that moves `digest`, and
+`run_list_rows` fires per row on an insert, a delete, or an update that names `digest`, and
 sends `job_stage:<job>` and, unless the submitter is NULL, `user_runs:<submitter>`. The pass
 writes the row after the run's own commit has already told pages, so a page that re-read on
-that commit hears again when the stored values land. An update that leaves `digest` alone
-sends nothing.
+that commit hears again when the stored values land. An update that does not name `digest`
+sends nothing; the pass's upsert always names it, so a rewrite with the same digest sends
+too (Postgres's `UPDATE OF` rule, read from the migration and not tested).
 
 | Kind | Key | Who may hear it |
 |---|---|---|
