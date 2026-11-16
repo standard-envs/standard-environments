@@ -36,7 +36,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 5. Use your own test database: `postgresql+asyncpg://ge:ge@localhost:5432/ge_test_<ticket>` in `GE_API_TEST_DATABASE_URL`.
 6. Before blaming a change for a red test, re-run it alone on a freshly created test database.
 7. Run each test suite and gate on one lane per 25 test files, up to four and only from free slots, at most ten lanes at a time, each on its slot's worker database, as [pre-push reviews](okf/runbooks/pre-push-reviews.md) describes.
-8. Never write a tautological test, one that still passes when the code under test is broken (it asserts only that a mock returned what it was given, or compares against a value the code itself computed); if you cannot write one that catches a real break, write none and hand the test to a Haiku subagent (Luna in Codex) that follows the `test-driven-development` skill and checks its work with `test-guard`.
+8. Never write a tautological test, one that still passes when the code under test is broken (it asserts only that a mock returned what it was given, or compares against a value the code itself computed); if you cannot write one that catches a real break, write none and hand the test to a Haiku subagent (Luna in Codex; an exception to Agents rule 1) that follows the `test-driven-development` skill and checks its work with `test-guard`.
 
 ## Evidence
 
@@ -89,7 +89,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 1. Do all task work in a dedicated git worktree and branch, keep the root checkout on `main`, and never edit or commit task changes in the root checkout; create a worktree only under this repo's `.worktrees/` (Claude Code and Codex keep their own managed worktree folders), never in `~/Projects` or any other directory, which `scripts/hooks/worktree_guard.py` refuses.
 2. Fast-forward the root `main` to `origin/main` before creating a worktree or reporting status.
 3. One purpose per PR, about a thousand hand-written lines, with a one-line reason in the body when larger.
-4. Claude Code sessions enter `/compound-engineering:ce-babysit-pr` for every opened non-draft PR; Codex sessions follow the monitoring and manual fallback rules in the Codex workflow below unless the principal requests babysitting.
+4. Claude Code sessions always enter `/compound-engineering:ce-babysit-pr` for every opened non-draft PR, follow-up and Markdown-only PRs included, with no exceptions; Codex sessions follow the monitoring and manual fallback rules in the Codex workflow below unless the principal requests babysitting.
 5. Run `/compound-engineering:ce-noslop` on the comments, docstrings and docs a change adds, not on PR bodies.
 6. Before the first push of a branch that changes anything but Markdown, an independent headless session reviews it once using Codex for Codex sessions and Claude Code for Claude Code sessions, and its findings are fixed under rule 8 without another pass; the pre-push hook refuses such a first push that contains no reviewed commit and asks no review of a Markdown-only branch.
    Codex sessions run this command as a background process with an output watcher:
@@ -110,7 +110,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 10. Run a check only where it has something to judge: a code review, gate or suite is skipped for a change it cannot assess (prompt, skill or brief text, docs, rules files like this one, a version bump), the push goes up with `--no-verify` when the hook would demand it, and the PR body names what was skipped and why.
 11. Push through the pre-push hook, which selects the tests itself from the complete PR diff (the changed tests, every test that names a changed path, and the tests `scripts/surface_map.py` finds aimed at the code that changed, remapped before every push), and its printed selection is the record; a red test, even one unrelated to the change, is fixed and the hook run again before the push, and `--no-verify` is only for a held gate lock or a change rule 10 exempts, named in the PR body.
 12. Review bots read the diff statically and are not always right about what runs, so check each finding against running behavior (its failing test, production data, or the page) before acting on it, and after any review round that changes what a page shows, walk that page again on worktree servers before calling the PR ready.
-13. A PR's fifth review round is its last: stop pushing fixes to it, tell the principal it is ready to merge (or merge it yourself when they have given you permission), and fix that round's valid findings in a follow-up PR.
+13. A PR's fifth review round is its last (2026-11-16: PRs were taking whole days of review rounds): stop pushing fixes to it, tell the principal it is ready to merge and which valid findings remain (or merge it yourself when they have given you permission), and fix those findings in a follow-up PR, watched under rule 4.
 
 ## After merge
 
