@@ -767,7 +767,7 @@ show it.
 
 ## 2026-11-16 pin move for every Claude Code safety stop
 
-The pin moved from `efd01db7` to `f2d83ea9`, harbor-patches#100 on top of `patched/v0.25.0`.
+The pin moved from `efd01db7` to `d81a1977`, the head of `patched/v0.25.0` after harbor-patches#100.
 Upstream's base did not move, and `packages/rewardkit` is identical at both commits.
 
 - #100, Claude Code: `safety_stop_event` replaces `refusal_fallback_event`. It also returns two

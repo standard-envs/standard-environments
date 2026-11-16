@@ -75,3 +75,60 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because it depends on run-outcome-classification.md; searched it for refusal, safety, fallback and that note's name: it cites only the reward contract (line 30), which this change did not touch; did not re-read it"
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:36:25Z"
+  kind: reread
+  status: pass
+  method: "Checked every changed pin mention reads d81a1977, the squash merge of harbor-patches#100 and head of patched/v0.25.0, whose tree equals the tested f2d83ea9 (beb85bc6); 29 targeted tests pass on it"
+  details: "The pin is now the #100 merge commit d81a1977 in place of its branch commit f2d83ea9"
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:36:26Z"
+  kind: reread
+  status: pass
+  method: "Checked every changed pin mention reads d81a1977, the squash merge of harbor-patches#100 and head of patched/v0.25.0, whose tree equals the tested f2d83ea9 (beb85bc6); 29 targeted tests pass on it"
+  details: "The pin is now the #100 merge commit d81a1977 in place of its branch commit f2d83ea9"
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:36:27Z"
+  kind: reread
+  status: pass
+  method: "Checked every changed pin mention reads d81a1977, the squash merge of harbor-patches#100 and head of patched/v0.25.0, whose tree equals the tested f2d83ea9 (beb85bc6); 29 targeted tests pass on it"
+  details: "The pin is now the #100 merge commit d81a1977 in place of its branch commit f2d83ea9"
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:37:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for uv.lock, whose only change is the harbor and harbor-rewardkit git rev (f2d83ea9 to d81a1977, the same tree); searched the note for harbor and found no pinned rev, did not re-read it"
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:37:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for uv.lock, whose only change is the harbor and harbor-rewardkit git rev (f2d83ea9 to d81a1977, the same tree); searched the note for harbor and found no pinned rev, did not re-read it"
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:37:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for uv.lock, whose only change is the harbor and harbor-rewardkit git rev (f2d83ea9 to d81a1977, the same tree); searched the note for harbor and found no pinned rev, did not re-read it"
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:37:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for uv.lock, whose only change is the harbor and harbor-rewardkit git rev (f2d83ea9 to d81a1977, the same tree); searched the note for harbor and found no pinned rev, did not re-read it"
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:37:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for uv.lock, whose only change is the harbor and harbor-rewardkit git rev (f2d83ea9 to d81a1977, the same tree); searched the note for harbor and found no pinned rev, did not re-read it"
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/fix/safety-stop-backfill"
+  at: "2026-11-16T22:37:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because it depends on run-outcome-classification.md, whose only change is the pin id; searched it for refusal, safety and fallback: it cites only the reward contract, did not re-read it"

@@ -284,7 +284,7 @@ it. On 2026-11-16, 56 stored trials held Claude Code's
 the fallback model.
 
 Claude Code logs two other stream events when its safety classifier stops the requested
-model's reply. Since harbor-patches#100 (pin `f2d83ea9`) Harbor's `safety_stop_event` counts
+model's reply. Since harbor-patches#100 (pin `d81a1977`) Harbor's `safety_stop_event` counts
 both as the same refusal, however the CLI exits:
 - `model_refusal_no_fallback`: no other model could go on.
 - An `informational` notice whose content says the model's safeguards stopped a reply: the
