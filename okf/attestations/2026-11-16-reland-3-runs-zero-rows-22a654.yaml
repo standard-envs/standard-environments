@@ -252,3 +252,53 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Preference-token fix (2026-11-16): named only as dependents of run-submission.md and zero-display-sync.md; searched each for run_list_floors, release floor and _shown, finding none; not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:44:41Z"
+  kind: reread
+  status: pass
+  method: "Read the release-floor paragraphs against the new run_list_floors.py (store_with_floors, _shown, FILTER_KEYS, job_ids_bound) and run_list_rows._answer, which now passes store_runs in."
+  details: "The floor pass moved to run_list_floors.py unchanged."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:44:41Z"
+  kind: reread
+  status: pass
+  method: "Read the release-floor paragraphs against the new run_list_floors.py (store_with_floors, _shown, FILTER_KEYS, job_ids_bound) and run_list_rows._answer, which now passes store_runs in."
+  details: "The floor pass moved to run_list_floors.py unchanged."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:44:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Floor-module move (2026-11-16): named only as dependents of run-submission.md and zero-display-sync.md; searched each for run_list_floors, _shown and store_with_floors, finding none; not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:44:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Floor-module move (2026-11-16): named only as dependents of run-submission.md and zero-display-sync.md; searched each for run_list_floors, _shown and store_with_floors, finding none; not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:44:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Floor-module move (2026-11-16): named only as dependents of run-submission.md and zero-display-sync.md; searched each for run_list_floors, _shown and store_with_floors, finding none; not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:44:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Floor-module move (2026-11-16): named only as dependents of run-submission.md and zero-display-sync.md; searched each for run_list_floors, _shown and store_with_floors, finding none; not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:44:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Floor-module move (2026-11-16): named only as dependents of run-submission.md and zero-display-sync.md; searched each for run_list_floors, _shown and store_with_floors, finding none; not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:44:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Floor-module move (2026-11-16): named only as dependents of run-submission.md and zero-display-sync.md; searched each for run_list_floors, _shown and store_with_floors, finding none; not re-read."

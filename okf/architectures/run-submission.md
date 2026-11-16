@@ -359,6 +359,7 @@ verified:
     status: pass
 covers:
   - "services/api/src/ge_api/services/run_list_rows.py"
+  - "services/api/src/ge_api/services/run_list_floors.py"
   - "services/api/src/ge_api/db/tables/run_list_rows.py"
   - "services/api/migrations/versions/20261114_run_list_rows.py"
   - "services/api/migrations/versions/20261115_run_list_reads.py"
@@ -3466,7 +3467,7 @@ reader who holds a key of it or a live share of it
 no run's id to a stranger.
 
 The withholding ends with the ask, but a Zero replica can trail that commit, so the pass also
-writes `run_list_floors` (revision `3f1d6b9a2c47`): `_store_with_floors` in `run_list_rows.py`
+writes `run_list_floors` (revision `3f1d6b9a2c47`): `store_with_floors` in `run_list_floors.py`
 reads what each asked run's stored row shows (`_shown`: its keys other than the filter keys
 `FILTER_KEYS`, the trial rewards in its row and parts, a preference in the row unless a part holds a
 replacement, and each part holding one; a regrade whose source is hidden moves the source's preference
