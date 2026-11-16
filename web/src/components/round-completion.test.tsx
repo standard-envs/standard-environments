@@ -794,10 +794,11 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     expect(within(confirm).getByRole("alert")).toHaveTextContent("Join that campaign instead: one round fills one campaign.");
   });
 
-  it("says a round that only needs regrades is completed, not converted", /** A plan with no run has nothing for a campaign to claim. */ async () => {
+  it("says a round that only needs regrades is completed, not converted", /** A plan of regrades alone has no run for a campaign to claim. */ async () => {
     const user = userEvent.setup();
     vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
-      kind: "ready", missingTaskCount: 1, regrades: [], requests: [{}],
+      kind: "ready", missingTaskCount: 1, requests: [],
+      regrades: [{ taskId: "0d6f3c1e-9a2b-4c7d-8e5f-1a2b3c4d5e6f", trialId: "5a4b3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d" }],
     });
     mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)), true);
 
