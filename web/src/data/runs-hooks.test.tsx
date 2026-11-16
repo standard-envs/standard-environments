@@ -244,6 +244,17 @@ describe("a list the replica answers", () => {
     expect(view.result.current.data?.items.map((run) => run.jobId)).toEqual(["job-moving"]);
   });
 
+  it("reads REST and shows its page when the window holds a row this bundle cannot parse", async () => {
+    const read = vi.spyOn(api, "fetchRuns").mockResolvedValue(page([moving]));
+    replica.connected = true;
+    replica.list = [stored(1), { ...stored(2), row: { job_id: "no" } }];
+    const { Wrapper } = liveWrapper();
+    const view = renderHook(() => useRuns(VIEWER), { wrapper: Wrapper });
+    await settle();
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(view.result.current.data?.items.map((run) => run.jobId)).toEqual(["job-moving"]);
+  });
+
   it("answers an empty window as a page with no runs", async () => {
     const read = vi.spyOn(api, "fetchRuns").mockResolvedValue(page([moving]));
     replica.list = [];
@@ -465,6 +476,32 @@ describe("the active runs the replica answers", () => {
     expect(view.result.current.data).toMatchObject({ total: 1, items: [{ jobId: rowId(2) }] });
     expect(read).not.toHaveBeenCalled();
     expect(streamSubjects()).toEqual([]);
+  });
+
+  it("reads REST and shows its page when the set holds a row this bundle cannot parse", async () => {
+    const read = vi.spyOn(api, "fetchActiveRuns").mockResolvedValue(page([moving]));
+    replica.connected = true;
+    replica.active = [{ ...stored(1, "running"), row: { job_id: "no" } }];
+    const { Wrapper } = liveWrapper();
+    const view = renderHook(() => useActiveRuns(VIEWER), { wrapper: Wrapper });
+    await settle();
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(view.result.current.data?.items.map((run) => run.jobId)).toEqual(["job-moving"]);
+  });
+
+  it("reads REST and shows its page once a set it showed is revoked", async () => {
+    const read = vi.spyOn(api, "fetchActiveRuns").mockResolvedValue(page([moving]));
+    replica.connected = true;
+    replica.active = [stored(1, "running")];
+    const { Wrapper } = liveWrapper();
+    const view = renderHook(() => useActiveRuns(VIEWER), { wrapper: Wrapper });
+    await settle();
+    expect(read).not.toHaveBeenCalled();
+    replica.active = { zeroReadRevokedAt: 1 };
+    view.rerender();
+    await settle();
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(view.result.current.data?.items.map((run) => run.jobId)).toEqual(["job-moving"]);
   });
 
   it("answers an empty set as a page with no runs, which a new run needs no read to join", async () => {
