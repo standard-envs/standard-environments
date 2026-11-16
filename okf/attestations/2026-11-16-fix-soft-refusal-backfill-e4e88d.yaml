@@ -11,3 +11,16 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because it links run-outcome-classification.md. Searched it for the link (line 30, the reward contract); the diff adds a backfill section and changes no reward contract text. The survey was not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-soft-refusal-backfill"
+  at: "2026-11-16T21:06:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Stored Claude Code soft refusals' section against soft_refusal_backfill.py after the #2083 review fixes: the missing-stream branch now appends to failed, and repaired is appended after session.commit()."
+  details: "States that a candidate with no tree or no agent/claude-code.txt counts as unread, and that a repair counts as done only after its commit succeeds."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/fix-soft-refusal-backfill"
+  at: "2026-11-16T21:06:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because it links run-outcome-classification.md. Searched it for that link (the reward contract); this change adds two sentences on unread streams and commit ordering and changes no reward contract text. The survey was not re-read."

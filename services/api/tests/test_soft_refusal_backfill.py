@@ -270,3 +270,59 @@ async def test_the_soft_refusal_pass_refuses_any_other_pass_flag(monkeypatch) ->
 
     assert await cli._run_soft_refusal_backfill(args) == 2
     assert ran == []
+
+
+async def test_a_candidate_without_a_stream_is_reported_unread(
+    session, users, tmp_path
+) -> None:
+    """Review (#2083): a tree without `agent/claude-code.txt` is a failed read, never
+    a checked trial; red before, the pass skipped it and reported nothing."""
+    trial = await _stored_trial(session, tmp_path, refused=True)
+    trial_id = trial.trial_id
+    stream = tmp_path / "jobs" / str(trial.job_id) / trial.trial_name / "agent"
+    (stream / "claude-code.txt").unlink()
+    resolve = _resolver(
+        tmp_path, {trial_id: (trial.job_id, trial.trial_name)}, stored=False
+    )
+
+    report = await backfill_soft_refusals(session, resolve)
+
+    assert report.repaired == []
+    assert report.failed_trial_ids == [trial_id]
+
+
+async def test_a_repair_whose_commit_fails_is_not_reported_repaired(
+    session, users, tmp_path, monkeypatch
+) -> None:
+    """Review (#2083): a repair rolled back by a failed commit is reported failed only;
+    red before, it was listed as repaired and failed both."""
+    from ge_api.services import soft_refusal_backfill
+
+    trial = await _stored_trial(session, tmp_path, refused=True)
+    trial_id = trial.trial_id
+    resolve = _resolver(
+        tmp_path, {trial_id: (trial.job_id, trial.trial_name)}, stored=False
+    )
+    repair, commit = soft_refusal_backfill._repair, session.commit
+    pending: list[bool] = []
+
+    async def repairing(*args, **kwargs):
+        """Run the real repair, then arm the failing commit."""
+        found = await repair(*args, **kwargs)
+        pending.append(True)
+        return found
+
+    async def committing() -> None:
+        """Fail the commit that follows a repair, as a lost connection would."""
+        if pending:
+            pending.clear()
+            raise RuntimeError("connection lost at commit")
+        await commit()
+
+    monkeypatch.setattr(soft_refusal_backfill, "_repair", repairing)
+    monkeypatch.setattr(session, "commit", committing)
+
+    report = await backfill_soft_refusals(session, resolve)
+
+    assert report.repaired == []
+    assert report.failed_trial_ids == [trial_id]

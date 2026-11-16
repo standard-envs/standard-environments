@@ -306,7 +306,9 @@ The replaced exception, verdict, rows, model and settings are kept under
 reward writes fire the score queue's triggers, so the boards rebuild as for any score change.
 A dry run applies each repair in a savepoint and rolls it back, printing the model each trial
 was filed under before and after, and its old reward. The command exits 1 when a candidate
-could not be read or repaired. It never writes to the bucket. The retained files keep the
+could not be read or repaired. A candidate with no tree, or with no `agent/claude-code.txt`
+in it, counts as unread, and a repair counts as done only once its commit succeeds; until
+then it is listed as failed. It never writes to the bucket. The retained files keep the
 original record, and ingest upserts a trial row on conflict, so an ingest replay of one of
 these jobs from its files would undo the repair.
 

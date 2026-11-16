@@ -260,8 +260,11 @@ async def backfill_soft_refusals(
                 stream = await asyncio.to_thread(read_agent_file, resolved, STREAM_FILE)
             finally:
                 await resolved.aclose()
-            text = stream.decode("utf-8", errors="replace") if stream else None
-            event = refusal_fallback_event(text)
+            if stream is None:
+                logger.warning("soft refusal stream unread for trial %s", trial_id)
+                failed.append(trial_id)
+                continue
+            event = refusal_fallback_event(stream.decode("utf-8", errors="replace"))
             if event is None:
                 continue
             async with (
@@ -270,9 +273,9 @@ async def backfill_soft_refusals(
                 found = await _repair(session, trial_id, event)
                 if preview is not None:
                     await preview.rollback()
+            await session.commit()
             if found is not None:
                 repaired.append(found)
-            await session.commit()
         except Exception:
             logger.exception("soft refusal backfill failed for trial %s", trial_id)
             failed.append(trial_id)
