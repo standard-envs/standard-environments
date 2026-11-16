@@ -45,14 +45,20 @@ def _path(fork_id: str) -> str:
 
 
 async def _origin(
-    session, storage, root: Path, files: dict[str, str] | None = None
+    session,
+    storage,
+    root: Path,
+    files: dict[str, str] | None = None,
+    executable: tuple[str, ...] = (),
 ) -> Task:
     """One accepted version of `acme/widget` pushed by OWNER, with *files* written over
-    the corpus bundle."""
+    the corpus bundle and the *executable* paths given mode 0755."""
     write_bundle(root, name="acme/widget")
     for path, content in (files or {}).items():
         (root / path).parent.mkdir(parents=True, exist_ok=True)
         (root / path).write_text(content)
+    for path in executable:
+        (root / path).chmod(0o755)
     task = (
         await ingest_bundle(
             session,
@@ -547,6 +553,133 @@ async def test_a_push_after_catching_up_stays_current(
     read = await client.get(f"/tasks/{pushed.task_id}", headers=as_user(FORKER))
     assert read.json()["fork_origin"]["version"] == 2
     assert read.json()["fork_origin"]["latest_version"] is None
+
+
+async def _push(session, storage, root: Path, name: str, files: dict[str, str]) -> Task:
+    """FORKER pushes the corpus bundle under *name*, with *files* written over it."""
+    write_bundle(root, name=name)
+    for path, content in files.items():
+        (root / path).write_text(content)
+    return (
+        await ingest_bundle(
+            session,
+            storage,
+            Principal(user_id=FORKER, role=Role.CONTRIBUTOR),
+            root,
+            layered=True,
+        )
+    ).task
+
+
+async def test_a_version_reusing_a_deleted_caught_up_heads_number_stays_behind(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Deleting the caught-up head drops its catch-up, so a later push that reuses its
+    version number shows behind and merges from the origin version it forked from."""
+    origin = await _origin(session, bundle_storage, tmp_path / "v1")
+    fork_id, _ = await _fork_into_benchmark(client, origin)
+    fork = await session.get(Task, UUID(fork_id))
+    assert fork is not None
+    caught = await _push(
+        session,
+        bundle_storage,
+        tmp_path / "caught",
+        fork.qualified_name,
+        {TEST_SH: FIXED_TEST_SH, "instruction.md": "The fork's own wording.\n"},
+    )
+    await _origin(session, bundle_storage, tmp_path / "v2", {TEST_SH: FIXED_TEST_SH})
+    applied = await _update(client, str(caught.task_id))
+    assert applied.status_code == 200, applied.text
+    assert applied.json()["task_id"] == str(caught.task_id)
+    preview = await client.post(
+        f"/tasks/{caught.task_id}/delete/preview", headers=as_user(FORKER)
+    )
+    assert preview.status_code == 200, preview.text
+    deleted = await client.post(
+        f"/tasks/{caught.task_id}/delete",
+        json={"preview_token": preview.json()["preview_token"]},
+        headers=as_user(FORKER),
+    )
+    assert deleted.status_code == 200, deleted.text
+
+    pushed = await _push(
+        session,
+        bundle_storage,
+        tmp_path / "push",
+        fork.qualified_name,
+        {"instruction.md": "A different edit, without the origin's.\n"},
+    )
+
+    assert pushed.version == caught.version == 2
+    read = await client.get(f"/tasks/{pushed.task_id}", headers=as_user(FORKER))
+    assert read.json()["fork_origin"] == {
+        "version": 1,
+        "latest_version": 2,
+        "can_update": True,
+    }
+    plan = await client.get(_path(str(pushed.task_id)), headers=as_user(FORKER))
+    assert plan.status_code == 200, plan.text
+    assert plan.json()["from_version"] == 1
+    assert {"path": TEST_SH, "source": "origin"} in plan.json()["files"]
+
+
+async def test_a_merge_that_differs_only_in_a_kept_files_mode_is_refused(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """The task digest ignores modes, so a merge whose only difference from the fork is
+    the origin's executable bit is no catch-up; keeping the fork's copy follows it."""
+    origin = await _origin(session, bundle_storage, tmp_path / "v1")
+    fork_id, _ = await _fork_into_benchmark(client, origin)
+    edited_id = await _save(
+        client, await _edit(client, fork_id, TEST_SH, FIXED_TEST_SH)
+    )
+    await _origin(
+        session,
+        bundle_storage,
+        tmp_path / "v2",
+        {TEST_SH: FIXED_TEST_SH},
+        executable=(TEST_SH,),
+    )
+    plan = await client.get(_path(edited_id), headers=as_user(FORKER))
+    assert {"path": TEST_SH, "source": "conflict"} in plan.json()["files"]
+
+    refused = await _update(client, edited_id)
+
+    assert refused.status_code == 409, refused.text
+    assert TEST_SH in refused.json()["detail"]
+    assert "keep your copy" in refused.json()["detail"]
+    assert await _line_versions(session, edited_id) == 2
+    read = await client.get(f"/tasks/{edited_id}", headers=as_user(FORKER))
+    assert read.json()["fork_origin"]["latest_version"] == 2
+    kept = await _update(client, edited_id, keep_fork=[TEST_SH])
+    assert kept.status_code == 200, kept.text
+    assert kept.json()["task_id"] == edited_id
+
+
+async def test_a_merge_that_differs_only_in_an_origin_mode_change_is_refused(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """An origin-only executable bit on a file the fork never touched is refused too,
+    with no keep to offer, since only a file both sides changed can keep its copy."""
+    origin = await _origin(session, bundle_storage, tmp_path / "v1")
+    fork_id, _ = await _fork_into_benchmark(client, origin)
+    edited_id = await _save(
+        client, await _edit(client, fork_id, "instruction.md", "Shared wording.\n")
+    )
+    await _origin(
+        session,
+        bundle_storage,
+        tmp_path / "v2",
+        {"instruction.md": "Shared wording.\n"},
+        executable=(TEST_SH,),
+    )
+
+    refused = await _update(client, edited_id)
+
+    assert refused.status_code == 409, refused.text
+    assert TEST_SH in refused.json()["detail"]
+    assert "keep your copy" not in refused.json()["detail"]
+    assert await _line_versions(session, edited_id) == 2
 
 
 async def test_a_merge_equal_to_an_older_version_of_the_line_is_still_refused(

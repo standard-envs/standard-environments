@@ -74,3 +74,10 @@
   status: pass
   method: "Re-read the fork origin and single Update passages again after the review fixes, against task_reads.attach_fork_origin (now one statement), routers/forks.update_fork (200 for a catch-up) and fork-update.tsx's status line; other sections not re-read."
   details: "A catch-up answers 200, a new version 201; attach_fork_origin is one query per page again; the dialog's outcome text no longer claims the fork had every change, since kept conflicts also lead there."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/2029-fork-update-dead-end"
+  at: "2026-11-16T18:51:25Z"
+  kind: reread
+  status: pass
+  method: "Read the single Update passage and its Refusals list against fork_updates.apply_update and _unsavable (an equal Harbor digest records a catch-up only when archive_digest matches too; otherwise the refusal names the differing paths, with the keep hint when all are conflicts) and task_deletion.remove_version (deletes catch-ups above the line's highest surviving version). Other sections not re-read."
+  details: "Catch-ups now need an equal stored manifest, because Harbor's digest ignores file modes; a merge that differs only there is refused, naming the paths. Deleting a version deletes the line's catch-ups above its highest surviving version, so a later version that reuses the number does not inherit one."

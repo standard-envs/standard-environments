@@ -17,6 +17,7 @@ from ge_api.db.tables import (
     AnalysisSource,
     CustomBenchmark,
     CustomBenchmarkTask,
+    ForkCatchup,
     JobSubmission,
     RunGroup,
     RunGroupTask,
@@ -477,6 +478,18 @@ async def remove_version(session: AsyncSession, task: Task) -> None:
     await undo_return(session, task_id)
     await session.delete(task)
     await session.flush()
+    # A catch-up above every surviving version could only reach a new version reusing
+    # its number, which never caught up; one at or below it still covers descendants.
+    await session.execute(
+        sa.delete(ForkCatchup).where(
+            ForkCatchup.org == family[0],
+            ForkCatchup.name == family[1],
+            ForkCatchup.from_version
+            > sa.select(sa.func.coalesce(sa.func.max(Task.version), 0))
+            .where(Task.org == family[0], Task.name == family[1])
+            .scalar_subquery(),
+        )
+    )
     # Its runs went in their own commit, while it was still listed or pinned; the boards
     # that held it now compare without it, as a member removal recalculates.
     for benchmark in listed:

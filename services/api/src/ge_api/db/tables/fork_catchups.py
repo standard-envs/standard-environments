@@ -24,6 +24,8 @@ class ForkCatchup(Base):
     org: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     name: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     forked_from_digest: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    #: A deleted head's number is reused, so `remove_version` drops rows above the
+    #: line's highest surviving version.
     from_version: Mapped[int] = mapped_column(sa.Integer, primary_key=True)
     origin_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     caught_up_at: Mapped[datetime] = created_at()

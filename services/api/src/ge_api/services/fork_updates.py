@@ -651,6 +651,29 @@ async def _catch_up(session: AsyncSession, fork: Task, target: Task) -> Task:
     return fork
 
 
+async def _unsavable(
+    storage: ObjectStorage, plan: ForkUpdatePlan, prepared: PreparedBundle
+) -> ForkUpdateRefused:
+    """The refusal naming the paths where a merge differs from the fork outside the task
+    digest, which no version can hold since that digest is unique."""
+    own = {path: merge.fork for path, merge in plan.paths.items() if merge.fork}
+    merged = {
+        entry.path: entry
+        for entry in await bundle_entries(storage, prepared.archive_digest)
+    }
+    paths = sorted(p for p in own.keys() | merged.keys() if own.get(p) != merged.get(p))
+    keep = (
+        f"; keep your copy to follow origin v{plan.target.version}"
+        if set(paths) <= plan.conflicts
+        else ""
+    )
+    return ForkUpdateRefused(
+        f"the update would change only {', '.join(paths)}, in ways a version's content "
+        f"digest does not record (such as a file mode), so no new version can hold it"
+        f"{keep}"
+    )
+
+
 async def apply_update(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -682,6 +705,10 @@ async def apply_update(
     # _prepare writes one content-addressed manifest over objects already stored, and
     # the digest compared here is read from that stored view, so it is not known first.
     if prepared.digest == fork.digest:
+        # The task digest skips modes and files outside its hashed folders, so only an
+        # equal stored manifest is the fork's own files.
+        if prepared.archive_digest != fork.archive_digest:
+            raise await _unsavable(storage, plan, prepared)
         return await _catch_up(session, fork, target)
     held = await session.scalar(
         sa.select(Task.version).where(Task.digest == prepared.digest)

@@ -1116,13 +1116,21 @@ draft of the old version (its current revision's `manifest_digest` is the fork's
 follows the update as after a save: it gets a revision holding the new version's manifest and its
 `base_task_id` moves to the new version. The manifest is compared, not Harbor's digest, because that
 digest ignores file modes, so a draft that only changed a mode would have been dropped. When the merged digest is the fork's own (the fork already made every change the origin made, or
-every conflict kept the fork's copy), the save writes no version. It records a `fork_catchups` row
+every conflict kept the fork's copy) and so is the stored manifest (`archive_digest`), the save
+writes no version. Harbor's digest ignores file modes and files outside its hashed folders, so an
+equal digest with a different manifest is refused instead (`_unsavable`): no version can hold it,
+the reason names the differing paths, and it adds "keep your copy to follow origin vN" when every
+one is a conflict. Otherwise it records a `fork_catchups` row
 `(org, name, forked_from_digest, from_version, origin_digest)` keyed by its lookup, returns the fork
 unchanged with 200 (a new version answers 201) (files, version, state, images, labels and memberships untouched) and logs
 "now follows origin vN (content unchanged)". Lineage stays fixed: trigger
 `trg_tasks_source_fork_lineage` refuses any change to it. A concurrent identical save leaves the one
 row; a repeat after it is "current with its origin". A later save or push copies the lineage, so
-it stays caught up, and a version older than `from_version` stays behind. The preview, the chip,
+it stays caught up, and a version older than `from_version` stays behind. Deleting a version
+(`task_deletion.remove_version`, which draft deletion also runs) deletes the line's catch-ups whose
+`from_version` exceeds its highest surviving version, all of them when the line empties: only a new
+version reusing that number could reach one, and it never caught up. A catch-up at or below that
+version still covers the surviving versions after it. The preview, the chip,
 `can_update`, the behind list and its summary, the next Update's merge base and the benchmark
 builder's match of a kept member to a pick read the followed origin. Readers of the fixed lineage
 keep it, since they ask where a version came from, not whether it is current: the reward map
@@ -1136,7 +1144,8 @@ The preview refuses it too, so the dialog shows that reason instead of a plan th
 refusals: the target moved past `to_version` since the preview; an earlier version of the fork
 already holds the merged digest exactly ("already has exactly this content"), since `tasks.digest`
 is unique (so the chip stays when the origin's copy wins and returns the fork to bytes an earlier
-version holds); the fork is superseded; the fork is current or not a fork. `test_fork_update.py` covers each rule. The Update
+version holds); the merge differs from the fork only outside Harbor's digest, such as a file mode
+(above); the fork is superseded; the fork is current or not a fork. `test_fork_update.py` covers each rule. The Update
 button (`components/fork-update.tsx`) sits beside the chip in the task page header and in every
 `TaskSetTable` row except where the row menu offers the update (the Tasks tab of a custom benchmark
 the caller owns and may edit, `updateInRowMenu`, the item's own condition); there the menu's item
