@@ -15,7 +15,7 @@ from ge_api.db.migration_retry import (
     LockLossAfterCommit,
     bound_lock_waits,
     oldest_lock_holder,
-    replay_only_if_nothing_committed,
+    replay_only_from_a_stamp,
     upgrade_until_applied,
 )
 
@@ -131,7 +131,7 @@ def test_a_deadlock_after_an_autocommit_block_is_not_replayed() -> None:
         """Commit part of the work the way `autocommit_block` does, then lose."""
         with (
             engine.connect() as connection,
-            replay_only_if_nothing_committed(connection),
+            replay_only_from_a_stamp(connection),
         ):
 
             def lose_on_drop(
@@ -160,7 +160,7 @@ def test_a_deadlock_before_any_commit_is_still_retried() -> None:
         """Lose a deadlock inside an open transaction on the first attempt only."""
         with (
             engine.connect() as connection,
-            replay_only_if_nothing_committed(connection),
+            replay_only_from_a_stamp(connection),
         ):
             connection.begin()
             if not sleeps:
@@ -180,7 +180,7 @@ def test_a_deadlock_raised_by_the_commit_itself_is_still_retried() -> None:
         """Lose the deadlock inside the first attempt's COMMIT, then apply."""
         with (
             engine.connect() as connection,
-            replay_only_if_nothing_committed(connection),
+            replay_only_from_a_stamp(connection),
         ):
 
             def lose_at_commit(_connection: object) -> None:
@@ -192,6 +192,36 @@ def test_a_deadlock_raised_by_the_commit_itself_is_still_retried() -> None:
             transaction = connection.begin()
             connection.execute(text("SELECT 1"))
             transaction.commit()
+
+    upgrade_until_applied(upgrade, sleep=sleeps.append)
+
+    assert sleeps == [RETRY_DELAYS_SECONDS[0]]
+
+
+def test_a_lock_lost_after_a_stamped_revision_committed_is_retried() -> None:
+    """A revision's stamped COMMIT covers what its autocommit block committed, so a
+    later revision that loses a lock is replayed from that stamp."""
+    engine = create_engine("sqlite://")
+    sleeps: list[float] = []
+
+    def upgrade() -> None:
+        """Commit one revision mid-way and again with its stamp, then lose once."""
+        with (
+            engine.connect() as connection,
+            replay_only_from_a_stamp(connection) as revision_stamped,
+        ):
+            if sleeps:
+                return
+            transaction = connection.begin()
+            connection.execute(text("CREATE TABLE custom_benchmarks (id integer)"))
+            transaction.commit()
+            transaction = connection.begin()
+            connection.execute(text("SELECT 1"))
+            revision_stamped()
+            transaction.commit()
+            connection.begin()
+            connection.execute(text("SELECT 1"))
+            raise _lock_timeout()
 
     upgrade_until_applied(upgrade, sleep=sleeps.append)
 
@@ -220,7 +250,7 @@ def test_a_read_queued_behind_blocked_migration_ddl_waits_only_its_lock_limit(
         attempts.append(len(attempts) + 1)
         with (
             engine.connect() as connection,
-            replay_only_if_nothing_committed(connection),
+            replay_only_from_a_stamp(connection),
         ):
             event.listen(connection, "before_cursor_execute", note_ddl)
             with connection.begin():

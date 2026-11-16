@@ -30,7 +30,7 @@ if str(_SRC) not in sys.path:
 from ge_api.db.migration_retry import (  # noqa: E402
     bound_lock_waits,
     oldest_lock_holder,
-    replay_only_if_nothing_committed,
+    replay_only_from_a_stamp,
     upgrade_until_applied,
 )
 from ge_api.db.tables import Base  # noqa: E402  -- needs the path above
@@ -83,7 +83,7 @@ def run_migrations_online() -> None:
         with (
             connectable.connect() as connection,
             publication_notifications(connection) as watch_publication,
-            replay_only_if_nothing_committed(connection),
+            replay_only_from_a_stamp(connection) as revision_stamped,
         ):
             context.configure(
                 connection=connection,
@@ -92,6 +92,10 @@ def run_migrations_online() -> None:
                 # autogenerate silently and diverge from the live schema.
                 compare_type=True,
                 compare_server_default=True,
+                # Each revision commits with its stamp, so a lost lock replays only
+                # the revision that lost it.
+                transaction_per_migration=True,
+                on_version_apply=revision_stamped,
             )
             with context.begin_transaction():
                 connection.execute(
@@ -99,7 +103,7 @@ def run_migrations_online() -> None:
                     {"lock_id": MIGRATION_LOCK_ID},
                 )
                 # After the advisory lock, so migrators still queue for each other;
-                # `begin` reapplies it once an autocommit block reopens a transaction.
+                # `begin` reapplies it to every transaction after the first.
                 bound_lock_waits(connection)
                 event.listen(connection, "begin", bound_lock_waits)
                 watch_publication()

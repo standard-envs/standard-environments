@@ -110,8 +110,8 @@ SELECT pg_notify('ge_zero_publication_changed', 'ge_zero_display');
 ```
 
 Once it holds the advisory lock, every migration transaction gets `lock_timeout = '2s'`
-(`MIGRATION_LOCK_TIMEOUT_SECONDS`), including the one Alembic reopens after an
-`autocommit_block`. A revision blocked by live traffic gives up its tables instead of holding
+(`MIGRATION_LOCK_TIMEOUT_SECONDS`): each revision's own transaction, including the one Alembic
+reopens after an `autocommit_block`. A revision blocked by live traffic gives up its tables instead of holding
 them while it waits, and a read queued behind its pending lock waits at most 2 s:
 
 - 2026-10-27: a migration held `tasks` exclusively behind a leaked session and stalled every read.
@@ -136,9 +136,18 @@ starts again on a fresh connection (`ge_api.db.migration_retry`, called from `mi
   literal values into migrate logs. If the lookup itself fails, the line says
   "lock holder unknown" and the retry goes ahead.
 
-Any other error still fails the run. An attempt that already committed part of a revision through
-an `autocommit_block` is not replayed (`LockLossAfterCommit`), since Alembic stamps a revision
-only at its end.
+Each revision runs in its own transaction and commits together with its stamp in
+`alembic_version` (`transaction_per_migration` in `env.py`). A lost attempt therefore rolls back
+only the revision that lost, and the next attempt resumes after the last stamped revision, even
+when an earlier revision in the run committed through an `autocommit_block`. The replay guard
+(`replay_only_from_a_stamp`) learns of each stamp through Alembic's `on_version_apply`. One case
+is still not replayed (`LockLossAfterCommit`): a revision whose own `autocommit_block` committed
+before its later statement lost, because that revision's stamp is written only at its end.
+
+Any other error still fails the run. A failed run leaves every revision before the failing one
+applied and stamped: the next migrate run resumes there, and Deploy refuses a release until the
+head matches. A fix therefore goes forward in a new revision; reverting an applied revision's file
+would leave the database stamped at a revision the code no longer has.
 
 A migration that changes many trials in one statement queues one `score_refresh_queue` row
 per job, and the flush that follows fires the stored page flag trigger once per queued row.
