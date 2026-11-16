@@ -459,3 +459,25 @@ async def test_every_safety_stop_scores_0(session, users, tmp_path, stop) -> Non
     assert payload["_ge_score_reason"] == "refusal"
     assert await _rewards(session, trial_id) == {"reward": (0.0, "scored")}
     assert trial.resolved_model_name == "claude-sonnet-5-5"
+
+
+async def test_another_informational_notice_leaves_the_trial_as_stored(
+    session, users, tmp_path
+) -> None:
+    """Only a notice saying the safeguards stopped a reply is a stop; any other
+    informational notice leaves the stored grade, so the trial is not repaired."""
+    notice = {**_STOPPED, "content": "Context compacted to fit the window"}
+    trial = await _stored_trial(session, tmp_path, refused=True, stop=notice)
+    trial_id = trial.trial_id
+    before = await _rewards(session, trial_id)
+    resolve = _resolver(
+        tmp_path, {trial_id: (trial.job_id, trial.trial_name)}, stored=False
+    )
+
+    report = await backfill_soft_refusals(session, resolve)
+
+    assert report.repaired == []
+    assert report.failed_trial_ids == []
+    await session.refresh(trial)
+    assert REPAIR_KEY not in trial.harbor_payload
+    assert await _rewards(session, trial_id) == before != {}

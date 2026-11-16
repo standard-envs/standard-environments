@@ -1,6 +1,10 @@
 """Record stored Claude Code safety stops as Harbor does (harbor-patches#99 and #100):
 the requested model refused, so the trial scores 0 under it, reason `refusal`."""
 
+# Review (safety-stop names), shown invalid: the pass keeps its soft-refusal names
+# and its `--include-soft-refusals` flag, which the OKF note and the 2026-11-16 runs
+# name; this docstring, the CLI help and run-outcome-classification.md say it covers
+# every stop.
 from __future__ import annotations
 
 import asyncio
@@ -153,9 +157,10 @@ async def _repair(
             if key in payload
         },
     }
-    # Review (66810c89b, another failure is overwritten), shown invalid: Harbor itself
-    # turns any CLI error into this refusal when the event is present
-    # (`ClaudeCode._classify_exec_error`), and the replaced record stays in the audit.
+    # Review (66810c89b, another failure is overwritten), shown invalid: Harbor turns
+    # any CLI error or timeout into this refusal when a stop event is present
+    # (`_classify_exec_error`, `refused_in_logs`: both read `safety_stop_event` since
+    # harbor-patches#100), and the replaced record stays in the audit.
     rewritten = {k: v for k, v in payload.items() if k not in _REPLACED_KEYS}
     rewritten.update(
         exception_info=info.model_dump(mode="json"),
