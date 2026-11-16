@@ -38,6 +38,7 @@ from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.live_changes import LIVE_CHANNEL, LiveWakes, readable_subjects
 from ge_api.services.run_group_summaries import store_run_group
 from ge_api.services.run_groups import _run_group_reads
+from ge_api.services.run_list_rows import RUN_LIST_SUBJECT
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
@@ -297,8 +298,8 @@ async def test_only_the_owner_hears_activity(session, users) -> None:
 
 
 async def test_a_committed_status_change_names_its_job_and_owner(isolated_engine):
-    """A watched column notifies each subject once at commit; an unwatched one, none.
-    A status change also wakes Settings > Activity and Studio loads (9f3d7a2c4e61)."""
+    """A watched column notifies each subject once at commit, an unwatched one none; a
+    status change also wakes Activity and Studio and asks for the run's stored row."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     async with factory() as seed:
         seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
@@ -315,18 +316,20 @@ async def test_a_committed_status_change_names_its_job_and_owner(isolated_engine
                     .values(status=status)
                 )
             await writer.commit()
-        subjects = {await asyncio.wait_for(heard.get(), timeout=5) for _ in range(4)}
+        subjects = {await asyncio.wait_for(heard.get(), timeout=5) for _ in range(5)}
         assert subjects == {
             f"job:{job.job_id}",
             "user:owner",
             "activity",
             "studio-in-use:jobs",
+            RUN_LIST_SUBJECT,
         }
         async with factory() as writer:
+            # No live, summary-ask or run-list registry watches `max_attempts`.
             await writer.execute(
                 sa.update(JobSubmission)
                 .where(JobSubmission.job_id == job.job_id)
-                .values(attempts=JobSubmission.attempts + 1)
+                .values(max_attempts=JobSubmission.max_attempts + 1)
             )
             await writer.commit()
         with pytest.raises(TimeoutError):
