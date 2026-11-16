@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: Named because routers/tasks.py changed. The change cuts a date from get_task's comment; no code changed. Searched for fork_origin, GET /tasks/{id} and forked_from: its fork_origin.can_update and latest_version passages still hold. Not re-read otherwise."
   details: "Comment-only change in routers/tasks.py: removed '(review, 2026-11-14)' from get_task's fork-origin note."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1942-fork-origin-guards"
+  at: "2026-11-16T12:39:55Z"
+  kind: reread
+  status: pass
+  method: "Re-read the fork-origin paragraph (task reads attach fork_origin, through the ForkOriginChip sentence) against fork_origins_query, fork_origins and attach_fork_origin in services/api/src/ge_api/services/task_reads.py and test_fork_origin.py. The rest of the note was not re-read."
+  details: "Added that the origin version is named in any review state the reader may open, so a fork of a draft, in-review or rejected version names it to its forker, and that test_fork_origin.py fails under an accepted-only origin filter."

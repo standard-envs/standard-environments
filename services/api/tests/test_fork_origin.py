@@ -130,6 +130,9 @@ async def test_a_fork_of_the_newest_accepted_version_is_current(
     assert (await _read(client, f"/tasks/{origin.task_id}"))["fork_origin"] is None
 
 
+# Review finding shown invalid: FORKER pushes each source so it can open and fork it;
+# who else may read an origin is `visible_to`'s rule, which the unreadable-origin test
+# below checks for another reader and an admin.
 @pytest.mark.parametrize(
     "source_state", [ReviewState.DRAFT, ReviewState.IN_REVIEW, ReviewState.REJECTED]
 )
