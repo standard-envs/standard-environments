@@ -1,0 +1,56 @@
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/1898-group-launch-shape"
+  at: "2026-11-16T22:58:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for placement, headroom, quota, SSD, disk, machine type and sized, and read each hit; the R estimate (lowest of N2_CPUS/4, SSD_TOTAL_GB/50 and INSTANCES for n2-standard-4 on 50 GB) and the CPUS_ALL_REGIONS read gap describe quota figures, not the group fit, and still hold. The rest of the note was not re-read."
+  details: "Per-sibling launch needs (#1898): placement.eligible_candidates and binding_metric take needs= and sum each sibling's sized type and disk per quota row; this note's text was not changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/1898-group-launch-shape"
+  at: "2026-11-16T22:58:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for job_launch, job_sandbox_gpus, job_provider_phases, sibling, run group, eligible_candidates, available_vm_count, boot_disk and wave, and read each hit; none lists job_submissions' child tables or describes run-group placement sizing. The rest of each note was not re-read."
+  details: "Per-sibling launch needs (#1898): jobs.py adds the JobLaunchNeed table (job_launch_needs, one worker-written row per gcpbatch run-group child) and tables/__init__.py exports it; no note text was changed."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/1898-group-launch-shape"
+  at: "2026-11-16T22:58:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for job_launch, job_sandbox_gpus, job_provider_phases, sibling, run group, eligible_candidates, available_vm_count, boot_disk and wave, and read each hit; none lists job_submissions' child tables or describes run-group placement sizing. The rest of each note was not re-read."
+  details: "Per-sibling launch needs (#1898): jobs.py adds the JobLaunchNeed table (job_launch_needs, one worker-written row per gcpbatch run-group child) and tables/__init__.py exports it; no note text was changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/1898-group-launch-shape"
+  at: "2026-11-16T22:58:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for job_launch, job_sandbox_gpus, job_provider_phases, sibling, run group, eligible_candidates, available_vm_count, boot_disk and wave, and read each hit; none lists job_submissions' child tables or describes run-group placement sizing. The rest of each note was not re-read."
+  details: "Per-sibling launch needs (#1898): jobs.py adds the JobLaunchNeed table (job_launch_needs, one worker-written row per gcpbatch run-group child) and tables/__init__.py exports it; no note text was changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/1898-group-launch-shape"
+  at: "2026-11-16T22:58:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for job_launch, job_sandbox_gpus, job_provider_phases, sibling, run group, eligible_candidates, available_vm_count, boot_disk and wave, and read each hit; none lists job_submissions' child tables or describes run-group placement sizing. The rest of each note was not re-read."
+  details: "Per-sibling launch needs (#1898): jobs.py adds the JobLaunchNeed table (job_launch_needs, one worker-written row per gcpbatch run-group child) and tables/__init__.py exports it; no note text was changed."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/1898-group-launch-shape"
+  at: "2026-11-16T22:58:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for job_launch, job_sandbox_gpus, job_provider_phases, sibling, run group, eligible_candidates, available_vm_count, boot_disk and wave, and read each hit; none lists job_submissions' child tables or describes run-group placement sizing. The rest of each note was not re-read."
+  details: "Per-sibling launch needs (#1898): jobs.py adds the JobLaunchNeed table (job_launch_needs, one worker-written row per gcpbatch run-group child) and tables/__init__.py exports it; no note text was changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/1898-group-launch-shape"
+  at: "2026-11-16T22:58:22Z"
+  kind: reread
+  status: pass
+  method: "Read the rewritten paragraphs against GcpBatchRunner.launch_need and _submit_shape, placement._siblings, _sibling_fit and binding_metric, ge_worker.service._sibling_needs and _group_needs, store.run_group_launch_needs and record_launch_needs; the rest of each note was not re-read."
+  details: "Per-sibling launch needs (#1898): the group placement paragraph (worker-loop) and the phase 1 disk paragraph (two-vm-gcp-batch) now describe launch_need, job_launch_needs and the smallest-first per-row fit, replacing launch_boot_disk and handle_boot_disk."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/1898-group-launch-shape"
+  at: "2026-11-16T22:58:22Z"
+  kind: reread
+  status: pass
+  method: "Read the rewritten paragraphs against GcpBatchRunner.launch_need and _submit_shape, placement._siblings, _sibling_fit and binding_metric, ge_worker.service._sibling_needs and _group_needs, store.run_group_launch_needs and record_launch_needs; the rest of each note was not re-read."
+  details: "Per-sibling launch needs (#1898): the group placement paragraph (worker-loop) and the phase 1 disk paragraph (two-vm-gcp-batch) now describe launch_need, job_launch_needs and the smallest-first per-row fit, replacing launch_boot_disk and handle_boot_disk."

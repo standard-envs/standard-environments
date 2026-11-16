@@ -422,6 +422,36 @@ def sized_for(
     return sized_like(machine_type, cpus, memory_mib, floor=floor)
 
 
+@dataclass(frozen=True)
+class LaunchNeed:
+    """One job's VM need: what its agent phase sizes a type to, and its boot disk. A
+    need with no CPUs or memory keeps the placed type, as a GPU agent's does."""
+
+    cpus: int = 0
+    memory_mib: int = 0
+    at_once: int = 1
+    declared: bool = False
+    reserve: bool = False
+    floor: bool = False
+    #: None until derived: a fit then counts the placement's own disk.
+    boot_disk_gb: int | None = None
+
+    def sized(self, machine_type: str) -> str | None:
+        """The type in *machine_type*'s family holding this need; None when nothing is
+        needed or no type of the family holds it."""
+        if not (self.cpus or self.memory_mib):
+            return None
+        return sized_for(
+            machine_type,
+            self.cpus,
+            self.memory_mib,
+            at_once=self.at_once,
+            declared=self.declared,
+            reserve=self.reserve,
+            floor=self.floor,
+        )
+
+
 def sized_from_peak(
     machine_type: str,
     cpus: int,

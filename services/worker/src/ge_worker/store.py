@@ -18,6 +18,7 @@ in flight. At-least-once, not exactly-once: ingestion is idempotent (`ingest.py`
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
+from dataclasses import asdict, fields
 from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple
 from uuid import UUID
@@ -32,6 +33,7 @@ from ge_api.db.tables import (
     GcpZoneStockout,
     JobCredential,
     JobEnv,
+    JobLaunchNeed,
     JobSubmission,
     RunGroup,
     RunGroupAttemptCurrentExecution,
@@ -44,6 +46,7 @@ from ge_api.services.jobs import publish_org
 from ge_api.services.zone_stockouts import (
     recent_zone_stockouts as recent_zone_stockouts,
 )
+from ge_core.gcp_batch.shape import LaunchNeed
 from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
 from ge_core.lanes import RUNNER_IMAGE_LANES
 from ge_core.models.credential import CredentialRole
@@ -638,7 +641,19 @@ async def run_group_vm_count(session: AsyncSession, group_id: UUID) -> int:
     """Distinct current sibling jobs still needing a VM (pending or running); finished
     siblings no longer count against headroom (Devin r11). Never below one."""
     count = await session.scalar(
-        sa.select(sa.func.count(sa.distinct(RunGroupAttemptCurrentExecution.job_id)))
+        _siblings_needing_vms(
+            group_id,
+            sa.func.count(sa.distinct(RunGroupAttemptCurrentExecution.job_id)),
+        )
+    )
+    return max(1, int(count or 0))
+
+
+def _siblings_needing_vms(group_id: UUID, *columns: Any) -> sa.Select[Any]:
+    """*columns* over a group's current sibling jobs still needing a VM: pending or
+    running, and not cancelled."""
+    return (
+        sa.select(*columns)
         .select_from(RunGroupAttemptCurrentExecution)
         .join(
             RunGroupAttemptSlot,
@@ -654,7 +669,46 @@ async def run_group_vm_count(session: AsyncSession, group_id: UUID) -> int:
             JobSubmission.cancel_requested_at.is_(None),
         )
     )
-    return max(1, int(count or 0))
+
+
+async def run_group_launch_needs(
+    session: AsyncSession, group_id: UUID
+) -> dict[UUID, LaunchNeed | None]:
+    """Each sibling `run_group_vm_count` counts, with its stored launch need; None
+    where none is stored yet."""
+    names = [field.name for field in fields(LaunchNeed)]
+    rows = await session.execute(
+        _siblings_needing_vms(
+            group_id,
+            RunGroupAttemptCurrentExecution.job_id,
+            *(getattr(JobLaunchNeed, name) for name in names),
+        )
+        .outerjoin(
+            JobLaunchNeed,
+            JobLaunchNeed.job_id == RunGroupAttemptCurrentExecution.job_id,
+        )
+        .distinct()
+    )
+    return {
+        row.job_id: None
+        if row.boot_disk_gb is None
+        else LaunchNeed(**{name: getattr(row, name) for name in names})
+        for row in rows
+    }
+
+
+async def record_launch_needs(
+    session: AsyncSession, needs: Mapping[UUID, LaunchNeed]
+) -> None:
+    """Store each job's derived need, keeping any already stored; rows are sorted by
+    `job_id` so concurrent idempotent inserts cannot deadlock."""
+    if not needs:
+        return
+    await session.execute(
+        pg_insert(JobLaunchNeed)
+        .values([{"job_id": job, **asdict(needs[job])} for job in sorted(needs)])
+        .on_conflict_do_nothing(index_elements=["job_id"])
+    )
 
 
 async def run_group_membership(

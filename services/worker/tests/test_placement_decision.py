@@ -47,6 +47,7 @@ from ge_core.gcp_batch.placement import (
     eligible_candidates,
     is_zero_wave,
 )
+from ge_core.gcp_batch.shape import LaunchNeed
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -1580,16 +1581,14 @@ async def test_group_placement_fits_the_jobs_boot_disk_not_the_default(
 
 
 class _DerivedDiskRunner(PlacementFakeRunner):
-    """A gcpbatch fake whose launch derives a 100 GB disk and whose stored handle
-    names 125 GB, neither of which the job's `disk_gb` set."""
+    """A gcpbatch fake whose launch derives a `disk_gb` boot disk for every job, which
+    no job's own `disk_gb` set."""
 
-    async def launch_boot_disk(self, spec: JobSpec) -> int:
-        """The disk `submit` would give *spec*."""
-        return 100
+    disk_gb = 100
 
-    async def handle_boot_disk(self, job_id: UUID) -> int:
-        """The disk *job_id*'s stored handle launches with."""
-        return 125
+    async def launch_need(self, spec: JobSpec) -> LaunchNeed:
+        """The need `submit` would give *spec*: no sizing, and this disk."""
+        return LaunchNeed(boot_disk_gb=self.disk_gb)
 
 
 def _ssd(gb: float) -> FakeCapacity:
@@ -1614,21 +1613,19 @@ async def test_a_groups_seed_fits_the_disk_its_launch_derives(session, users) ->
     assert (paced["metric"], paced["wave_size"]) == (BOOT_DISK_METRIC, 5)
 
 
-async def test_a_groups_re_pick_fits_the_deciding_jobs_handle_disk(
+async def test_a_groups_re_pick_holds_on_the_disk_its_launch_derives(
     session, users
 ) -> None:
-    """The observer's re-pick counts the 125 GB disk the deciding job's handle names,
-    so four VMs fit in 500 GB and none in 100."""
+    """A sibling whose launch derives 125 GB fits in no 100 GB of SSD, so the re-pick
+    finds no candidate and names SSD, though the 50 GB default would fit."""
     _, [job] = await _seed_group(session, count=1)
     await session.commit()
     await session.refresh(job, ["sandbox_gpus", "sandbox_images"])
-    runner = _DerivedDiskRunner(capacity=_ssd(500.0))
+    runner = _DerivedDiskRunner(capacity=_ssd(100.0))
+    runner.disk_gb = 125
     service = _service(session, runner)
     pick = service._group_eligible_from(job, runner)
-    fitted, *_ = await pick(0, 12)
-    assert fitted is not None and fitted.available_vm_count == 4
-    runner.capacity = _ssd(100.0)
-    unfit, metric, _headroom, _limit = await pick(0, 12)
+    unfit, metric, _headroom, _limit = await pick(0, 1)
     assert (unfit, metric) == (None, BOOT_DISK_METRIC)
 
 

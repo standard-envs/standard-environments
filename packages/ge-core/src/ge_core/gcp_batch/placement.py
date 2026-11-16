@@ -10,7 +10,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from functools import partial
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
@@ -26,6 +27,7 @@ from ge_core.gcp_batch.gpus import (
     gpu_shapes,
     machine_of,
 )
+from ge_core.gcp_batch.shape import LaunchNeed
 from ge_core.gcp_batch.transport import compute_rest_transport
 
 if TYPE_CHECKING:
@@ -405,6 +407,8 @@ class _MetricFit(NamedTuple):
     headroom: float
     limit: float
     fit: int
+    #: What one VM draws from the row, so siblings of other sizes can share it.
+    per_vm: float = 0.0
 
 
 def _fit_count(headroom: float, per_vm: float) -> int:
@@ -438,7 +442,7 @@ def _project_fit(
         return None
     limit, usage = row
     headroom = limit - usage
-    return _MetricFit(metric, headroom, limit, _fit_count(headroom, per_vm))
+    return _MetricFit(metric, headroom, limit, _fit_count(headroom, per_vm), per_vm)
 
 
 async def _global_metric_fit(
@@ -449,10 +453,11 @@ async def _global_metric_fit(
     return _project_fit(await _project_quotas(capacity), GLOBAL_CPUS_METRIC, vcpus)
 
 
-async def _global_fits(capacity: CapacityClient, machine_type: str) -> list[_MetricFit]:
+def _global_rows(
+    project: dict[str, tuple[float, float]], machine_type: str
+) -> list[_MetricFit]:
     """Each project-wide cap one VM of `machine_type` draws on: CPUs unless its
     family needs none, and `GPUS_ALL_REGIONS` when it carries GPUs."""
-    project = await _project_quotas(capacity)
     gpu = _gpu_of(machine_type)
     fits = [
         _project_fit(project, GLOBAL_CPUS_METRIC, machine_vcpus(machine_type))
@@ -475,7 +480,8 @@ def _gpu_fit(
     if metric not in quotas and provisioning_model.upper() == "SPOT":
         metric = gpu.offering.quota_metric  # the standard pool bounds Spot too
     limit, usage = quotas.get(metric, (0.0, 0.0))
-    return _MetricFit(metric, limit - usage, limit, _fit_count(limit - usage, gpu.gpus))
+    headroom = limit - usage
+    return _MetricFit(metric, headroom, limit, _fit_count(headroom, gpu.gpus), gpu.gpus)
 
 
 def _quota_row(
@@ -595,6 +601,7 @@ async def group_eligible_candidates(
     provisioning_model: str = "STANDARD",
     boot_disk_gb: int | None = None,
     stockouts: Mapping[tuple[str, str], datetime] | None = None,
+    needs: Sequence[LaunchNeed] | None = None,
 ) -> list[EligibleCandidate]:
     """Ranked by available_vm_count descending (183) among unmarked candidates;
     stocked-out ones stay eligible behind them, oldest mark first (2026-09-28)."""
@@ -608,6 +615,7 @@ async def group_eligible_candidates(
             vm_count=vm_count,
             provisioning_model=provisioning_model,
             boot_disk_gb=boot_disk_gb,
+            needs=needs,
         )
         by_type[machine_type] = {
             e.index: _with_stockouts(e, stockouts or {}) for e in found
@@ -652,12 +660,14 @@ def _regional_fits(
             regional = quota_metric_for(machine_type)
         assert regional is not None
         cpu_limit, cpu_usage = _quota_row(quotas, region, regional)
+        vcpus = machine_vcpus(machine_type)
         fits.append(
             _MetricFit(
                 regional,
                 cpu_limit - cpu_usage,
                 cpu_limit,
-                _fit_count(cpu_limit - cpu_usage, machine_vcpus(machine_type)),
+                _fit_count(cpu_limit - cpu_usage, vcpus),
+                vcpus,
             )
         )
     per_vm_rows = [(INSTANCES_METRIC, 1), (BOOT_DISK_METRIC, disk_gb)]
@@ -666,10 +676,91 @@ def _regional_fits(
     for metric, per_vm in per_vm_rows:
         limit, usage = _quota_row(quotas, region, metric)
         fits.append(
-            _MetricFit(metric, limit - usage, limit, _fit_count(limit - usage, per_vm))
+            _MetricFit(
+                metric, limit - usage, limit, _fit_count(limit - usage, per_vm), per_vm
+            )
         )
     gpu = _gpu_fit(quotas, machine_type, provisioning_model)
     return fits if gpu is None else [*fits, gpu]
+
+
+#: One launch a group's siblings make: its sized type and boot disk, and how many.
+_Siblings = list[tuple[tuple[str, int], int]]
+
+
+def _launch_rows(
+    project: dict[str, tuple[float, float]],
+    launched: str,
+    disk_gb: int,
+    *,
+    quotas: dict[str, tuple[float, float]] | None = None,
+    region: str = "",
+    provisioning_model: str = "STANDARD",
+    external_ip: bool = False,
+) -> list[_MetricFit]:
+    """Every row one *launched* VM draws on: *region*'s rows when its *quotas* are
+    given, then the project-wide ones."""
+    regional = (
+        []
+        if quotas is None
+        else _regional_fits(
+            quotas, region, launched, provisioning_model, disk_gb, external_ip
+        )
+    )
+    return [*regional, *_global_rows(project, launched)]
+
+
+def _siblings(
+    machine_type: str,
+    disk_gb: int,
+    vm_count: int,
+    needs: Sequence[LaunchNeed] | None,
+) -> _Siblings:
+    """Each distinct launch on *machine_type*, smallest first; without *needs*, every
+    one of *vm_count* siblings launches *machine_type* on *disk_gb*."""
+    # A GPU shape keeps its own size, as the runner never sizes one.
+    gpu = _gpu_of(machine_type) is not None
+    counts = (
+        Counter(
+            (
+                (None if gpu else need.sized(machine_type)) or machine_type,
+                need.boot_disk_gb or disk_gb,
+            )
+            for need in needs
+        )
+        if needs
+        else Counter({(machine_type, disk_gb): vm_count})
+    )
+    return sorted(counts.items(), key=lambda s: (machine_vcpus(s[0][0]), s[0][1]))
+
+
+def _sibling_fit(
+    siblings: _Siblings, rows: Callable[[str, int], list[_MetricFit]]
+) -> tuple[int, _MetricFit | None]:
+    """How many siblings fit, smallest first and past any that do not, and the row
+    that refused the first sibling left out, or None when every sibling fits."""
+    used: dict[str, float] = {}
+    taken, binding = 0, None
+    for (machine_type, disk_gb), count in siblings:
+        drawn = rows(machine_type, disk_gb)
+        fits = [
+            row._replace(
+                fit=_fit_count(row.headroom - used.get(row.metric, 0.0), row.per_vm)
+            )
+            for row in drawn
+        ]
+        # A tie prefers a global metric (fobSy): it binds every other region
+        # too, so it is the one worth raising, not whichever row sorts first.
+        short = min(
+            fits, key=lambda f: (f.fit, f.metric not in GLOBAL_METRICS), default=None
+        )
+        took = count if short is None else min(short.fit, count)
+        if took < count and binding is None:
+            binding = short
+        taken += took
+        for row in drawn:
+            used[row.metric] = used.get(row.metric, 0.0) + row.per_vm * took
+    return taken, binding
 
 
 async def eligible_candidates(
@@ -680,6 +771,7 @@ async def eligible_candidates(
     vm_count: int,
     provisioning_model: str = "STANDARD",
     boot_disk_gb: int | None = None,
+    needs: Sequence[LaunchNeed] | None = None,
 ) -> list[EligibleCandidate]:
     """Ranked by capacity (183), filtered to zones offering `machine_type` with room
     for one VM or more (180: partial fits are eligible)."""
@@ -687,12 +779,17 @@ async def eligible_candidates(
     quota_metric_for(machine_type, provisioning_model)
     machine_vcpus(machine_type)
     _gpu_of(machine_type)
+    siblings = _siblings(
+        machine_type, boot_disk_gb or settings.boot_disk_gb, vm_count, needs
+    )
+    vm_count = sum(count for _, count in siblings)
     try:
-        global_fits = await _global_fits(capacity, machine_type)
+        project = await _project_quotas(capacity)
     except _CapacityReadFailed:
         logger.debug("global quota read failed; deferring eligibility (frlM_)")
         return []  # unknown project cap: poll again rather than launch unbound
-    for global_fit in global_fits:
+    smallest = siblings[0][0][0]
+    for global_fit in _global_rows(project, smallest):
         if global_fit.fit > 0:
             continue
         logger.warning(
@@ -701,7 +798,7 @@ async def eligible_candidates(
             global_fit.metric,
             global_fit.headroom,
             global_fit.limit,
-            machine_type,
+            smallest,
             global_fit.metric,
         )
         return []
@@ -716,29 +813,25 @@ async def eligible_candidates(
     ) -> EligibleCandidate | None:
         async with reads:
             quotas = await capacity.region_quotas(candidate.region)
-        fits = _regional_fits(
-            quotas,
-            candidate.region,
-            machine_type,
-            provisioning_model,
-            boot_disk_gb or settings.boot_disk_gb,
-            settings.external_ip,
+        rows = partial(
+            _launch_rows,
+            project,
+            quotas=quotas,
+            region=candidate.region,
+            provisioning_model=provisioning_model,
+            external_ip=settings.external_ip,
         )
-        fits.extend(global_fits)
-        # A tie prefers a global metric (fobSy): it binds every other region
-        # too, so it is the one worth raising, not whichever row sorts first.
-        binding = min(fits, key=lambda f: (f.fit, f.metric not in GLOBAL_METRICS))
-        available = min(binding.fit, vm_count)
+        available, binding = _sibling_fit(siblings, rows)
         if available <= 0:
             return None
         pacing = (
-            QuotaPacing(
+            None
+            if binding is None
+            else QuotaPacing(
                 metric=binding.metric,
                 headroom=binding.headroom,
                 limit=binding.limit,
             )
-            if available < vm_count
-            else None
         )
         offered = await asyncio.gather(
             *(offered_in(z) for z in candidate.zones), return_exceptions=True
@@ -866,6 +959,7 @@ async def binding_metric(
     requested_machine_type: str | None,
     provisioning_model: str = "STANDARD",
     boot_disk_gb: int | None = None,
+    needs: Sequence[LaunchNeed] | None = None,
 ) -> BindingMetric:
     """The metric holding every candidate at zero (183, fpFEO): a real metric means
     raise it, `UNKNOWN_METRIC` means wait, None means stockout with quota to spare."""
@@ -882,13 +976,17 @@ async def binding_metric(
 
     for candidate in settings.placements:
         for machine_type in try_list(candidate, requested_machine_type):
+            # Zero means no sibling fits alone: the row refusing the smallest binds.
+            siblings = _siblings(
+                machine_type, boot_disk_gb or settings.boot_disk_gb, 1, needs
+            )
             try:
-                global_fits = await _global_fits(capacity, machine_type)
+                project = await _project_quotas(capacity)
             except _CapacityReadFailed:
                 inconclusive = True
                 continue
-            short = next((f for f in global_fits if f.fit <= 0), None)
-            if short is not None:
+            taken, short = _sibling_fit(siblings, partial(_launch_rows, project))
+            if not taken and short is not None:
                 if blocking is None:
                     blocking, blocking_row = short.metric, short
                 elif blocking != short.metric:
@@ -902,20 +1000,20 @@ async def binding_metric(
                 )
                 inconclusive = True
                 continue
+            rows = partial(
+                _launch_rows,
+                project,
+                quotas=quotas,
+                region=candidate.region,
+                provisioning_model=provisioning_model,
+                external_ip=settings.external_ip,
+            )
             try:
-                fits = _regional_fits(
-                    quotas,
-                    candidate.region,
-                    machine_type,
-                    provisioning_model,
-                    boot_disk_gb or settings.boot_disk_gb,
-                    settings.external_ip,
-                )
+                taken, binding = _sibling_fit(siblings, rows)
             except (PlacementConfigError, QuotaRowAbsent):
                 inconclusive = True
                 continue
-            binding = min(fits, key=lambda f: f.fit)
-            if binding.fit <= 0:
+            if not taken and binding is not None:
                 if blocking is None:
                     blocking, blocking_row = binding.metric, binding
                 elif blocking != binding.metric:

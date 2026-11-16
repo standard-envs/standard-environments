@@ -515,14 +515,29 @@ since 2026-11-01 one running a single trial that needs less gets a smaller one
 measured peak (`grader_peak`, from `ge_worker.metering.measured_grader_peak`) for
 the runner to size the grader from.
 
-The `SSD_TOTAL_GB` part of that fit counts each VM at the disk its launch gets
-(2026-11-14, #1890). The seeding sibling asks the runner's
-`launch_boot_disk(spec)` for the disk `submit` derives from the task's images and
-declared storage. When the runner has no such method or refuses the shape, the seed
-counts the job's own `disk_gb`, else the 50 GB default. The observer's
-re-pick reads the deciding job's stored handle through `handle_boot_disk`. Both
-count every sibling at that one job's disk; siblings whose launches derive bigger
-disks are not counted at their own size (#1898).
+Since 2026-11-16 (#1898) that fit prices each sibling at its own launch. The
+runner's `launch_need(spec)` runs `submit`'s own shape rule and returns a
+`LaunchNeed`: the agent phase's vCPUs and MiB, its sizing flags, and the boot disk
+`submit` derives from the task's images and declared storage. Each sibling's need is
+derived once and kept in `job_launch_needs` (one row per child job, inserted in
+`job_id` order and never rewritten). The seed derives every missing need at once with
+`asyncio.gather`, from each sibling row's `environment_kwargs` and
+`harbor_job_config`, and stores them in the claim's transaction. The observer's
+re-pick does the same in a short session of its own. At each candidate a sibling
+counts as `LaunchNeed.sized(candidate type)`, the type its task sizes up to in that
+family, on its own disk; a GPU shape keeps its size. Siblings are grouped by type and
+disk and walked smallest first: each group takes as many VMs as every row's remaining
+headroom holds, a group that fits none is passed over, and the wave is the total
+taken. The first row to refuse a VM is the binding metric, and a candidate is at zero
+only when no sibling fits on its own. A sibling whose shape the runner refuses is not
+stored and counts at the group's type and the deciding job's `disk_gb` (else the
+50 GB default) until `submit` fails it. A sibling whose derivation raises, such as a
+failed task read, is logged, counted the same way and derived again by the next pick,
+so it never fails another job's launch. Before, the seed counted every sibling at the seeding job's disk
+(`launch_boot_disk`, 2026-11-14, #1890) and the re-pick at the deciding job's handle
+disk (`handle_boot_disk`), both on the group's machine type. The sibling set is still
+`run_group_vm_count`'s, pending and running, so a running sibling is counted in both
+quota usage and the fit (#2099).
 
 Candidates are ranked by that live `available_vm_count`, descending, with
 declared order only as the tie-break (ticket 183, reversing 164's KD1 "eligibility

@@ -177,6 +177,33 @@ class JobSandboxImage(Base):
     job: Mapped[JobSubmission] = relationship(back_populates="sandbox_images")
 
 
+class JobLaunchNeed(Base):
+    """What a gcpbatch run-group child's VM needs, derived once from its tasks so its
+    group's placement sums every sibling; no row: not derived yet."""
+
+    __tablename__ = "job_launch_needs"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "cpus >= 0 AND memory_mib >= 0 AND boot_disk_gb >= 0",
+            name="sizes_non_negative",
+        ),
+    )
+
+    job_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("job_submissions.job_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    #: The agent phase's vCPU and MiB need; zero for a GPU agent or none declared.
+    cpus: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    memory_mib: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    at_once: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    declared: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
+    reserve: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
+    floor: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
+    boot_disk_gb: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+
+
 class JobSandboxGpu(Base):
     """The GPUs one phase of a gcpbatch job's task declares; no row: none."""
 

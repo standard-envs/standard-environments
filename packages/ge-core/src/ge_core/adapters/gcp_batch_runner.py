@@ -110,9 +110,9 @@ from ge_core.gcp_batch.registry import (
 )
 from ge_core.gcp_batch.shape import (
     DeclaredTask,
+    LaunchNeed,
     declared_task,
     run_seconds,
-    sized_for,
     sized_from_peak,
     sized_like,
     sizes,
@@ -2769,9 +2769,9 @@ class GcpBatchRunner:
             )
         return {**platform_images, **images}
 
-    async def launch_boot_disk(self, spec: JobSpec) -> int | None:
-        """The boot disk `submit` gives *spec*, for a group's quota check; None when
-        its shape is refused here, as `submit` then refuses it with the reason."""
+    async def launch_need(self, spec: JobSpec) -> LaunchNeed | None:
+        """The VM need and disk `submit` gives *spec*, for a group's quota check; None
+        when its shape is refused here, as `submit` then refuses it with the reason."""
         kwargs = dict(spec.environment_kwargs)
         regrade = _foreign_regrade_reference(spec.harbor_job_config) is not None
         try:
@@ -2784,12 +2784,7 @@ class GcpBatchRunner:
             )
         except GcpBatchRefused:
             return None
-        return shape.boot_disk_gb
-
-    async def handle_boot_disk(self, job_id: UUID) -> int | None:
-        """The boot disk *job_id*'s handle launches with; None before it has one."""
-        typed = await self.read_typed_handle(job_id)
-        return None if typed is None else self._boot_disk_of(typed)
+        return shape.need
 
     async def _submit_shape(
         self,
@@ -2836,6 +2831,7 @@ class GcpBatchRunner:
             provisioning_model=provisioning_model,
             gpu_shapes=gpu_shapes,
             run_seconds=derived.run_seconds,
+            need=replace(derived.agent_need, boot_disk_gb=boot_disk_gb),
         )
 
     async def _derived_shape(
@@ -2905,29 +2901,33 @@ class GcpBatchRunner:
         in_place = bool(kwargs.get(GRADED_IN_PLACE))
         at_once = trials_at_once(spec.harbor_job_config, self._n_concurrent_trials)
 
-        def phase_type(
+        def phase_need(
             phase: str, cpus: int, memory_mib: int, compose: tuple[int, int] = (0, 0)
-        ) -> str:
-            """*base*'s family type for one phase's need; *base* when none declared."""
+        ) -> LaunchNeed:
+            """What one phase sizes *base*'s family to; an empty need on a GPU phase."""
+            # A GPU phase runs on its GPU shape, never on the family sized here.
+            if phase in gpu_phases:
+                return LaunchNeed()
             # Compose only raises the need: task.toml alone says whether both sizes are
             # declared, so a sidecar cannot turn an unsized `main` into a smaller VM.
-            need_cpus, need_mib = max(cpus, compose[0]), max(memory_mib, compose[1])
-            # A GPU phase runs on its GPU shape, never on the family sized here.
-            # Finding shown invalid (headless review, 2026-11-14): a named CPU type
-            # is a resource floor, never an override (#1785); a regrade re-reads the
-            # same digest, and a family that cannot hold it could not run the
-            # task's declared limits either.
-            if phase in gpu_phases or not (need_cpus or need_mib):
-                return base
-            sized = sized_for(
-                base,
-                need_cpus,
-                need_mib,
+            return LaunchNeed(
+                cpus=max(cpus, compose[0]),
+                memory_mib=max(memory_mib, compose[1]),
                 at_once=at_once,
                 declared=bool(cpus and memory_mib),
                 reserve=compose[1] > memory_mib,
                 floor=bool(floor),
             )
+
+        def phase_type(need: LaunchNeed) -> str:
+            """*base*'s family type for one phase's need; *base* when none declared."""
+            need_cpus, need_mib = need.cpus, need.memory_mib
+            # Review finding shown invalid: a named CPU type is a resource floor, never
+            # an override; a regrade re-reads the same digest, and a family that cannot
+            # hold it could not run the task's declared limits either.
+            if not (need_cpus or need_mib):
+                return base
+            sized = need.sized(base)
             # A family with no sizing row keeps the configured default.
             if sized is None and sizes(base):
                 named = f" (the launch named {floor})" if floor else ""
@@ -2949,14 +2949,17 @@ class GcpBatchRunner:
 
         compose = (declared.compose_cpus, declared.compose_memory_mib)
         # Graded in place, one VM holds the task and each verifier environment in turn.
-        agent = (
-            phase_type("agent", declared.cpus, declared.memory_mib, compose)
+        agent_need = (
+            phase_need("agent", declared.cpus, declared.memory_mib, compose)
             if in_place
-            else phase_type(
+            else phase_need(
                 "agent", declared.task_cpus, declared.task_memory_mib, compose
             )
         )
-        grader = phase_type("grader", declared.grader_cpus, declared.grader_memory_mib)
+        agent = phase_type(agent_need)
+        grader = phase_type(
+            phase_need("grader", declared.grader_cpus, declared.grader_memory_mib)
+        )
         limits = None
         # Only the grader drops to what it measured: an agent's run is what scores
         # compare, so it keeps its declared size and limits.
@@ -3032,6 +3035,7 @@ class GcpBatchRunner:
             grader_limits=limits,
             boot_disk_gb=disk,
             run_seconds=run,
+            agent_need=agent_need,
         )
 
     def _shapes(self, kwargs: dict[str, Any]) -> tuple[str, bool, dict[str, list[str]]]:
@@ -4117,6 +4121,8 @@ class _SubmitShape:
     provisioning_model: str
     gpu_shapes: dict[str, list[str]]
     run_seconds: dict[str, int]
+    #: The agent's need and this disk, which a run group's quota check prices.
+    need: LaunchNeed
 
 
 @dataclass(frozen=True)
@@ -4130,6 +4136,7 @@ class _DerivedShape:
     grader_limits: ContainerLimits | None = None
     boot_disk_gb: int | None = None
     run_seconds: dict[str, int] = field(default_factory=dict)
+    agent_need: LaunchNeed = LaunchNeed()
 
 
 def _gpu_types(shapes: list[str]) -> str:

@@ -1,0 +1,114 @@
+"""A run group's fit sums each sibling's own launch: a candidate takes the siblings
+that fit smallest first, and the row that stops that count is the binding metric."""
+
+from __future__ import annotations
+
+from test_gcp_batch_placement import SUBNET, FakeCapacity, _quotas, _settings
+
+from ge_core.gcp_batch.placement import (
+    BOOT_DISK_METRIC,
+    PlacementCandidate,
+    QuotaPacing,
+    binding_metric,
+    eligible_candidates,
+)
+from ge_core.gcp_batch.shape import LaunchNeed
+
+#: An 8-vCPU, 16 GiB task: alone and declared, it launches e2-standard-8.
+EIGHT = LaunchNeed(cpus=8, memory_mib=16384, declared=True)
+
+
+def _one_region():
+    """us-east1 alone, trying e2-standard-4 in one zone."""
+    return _settings(
+        placements=[
+            PlacementCandidate(
+                region="us-east1",
+                zones=["us-east1-b"],
+                subnetwork=SUBNET,
+                machine_types=["e2-standard-4"],
+            )
+        ]
+    )
+
+
+def _capacity(*, cpus: float = 200.0, disk_gb: float = 100000.0) -> FakeCapacity:
+    """us-east1 with *cpus* and *disk_gb* of headroom, offering e2-standard-4."""
+    return FakeCapacity(
+        _quotas("us-east1", cpus=cpus, disk_gb=disk_gb),
+        {"us-east1-b": {"e2-standard-4"}},
+    )
+
+
+async def _fit(capacity: FakeCapacity, needs: list[LaunchNeed]):
+    """The one candidate's fit for *needs* on e2-standard-4, or None."""
+    found = await eligible_candidates(
+        _one_region(),
+        capacity,
+        machine_type="e2-standard-4",
+        vm_count=len(needs),
+        needs=needs,
+    )
+    return found[0] if found else None
+
+
+async def test_a_wave_takes_the_smallest_siblings_and_names_the_disk_row():
+    """Disks of 300, 50 and 100 GB against 200 GB: 50 and 100 fit, 300 does not."""
+    needs = [LaunchNeed(boot_disk_gb=gb) for gb in (300, 50, 100)]
+    fitted = await _fit(_capacity(disk_gb=200.0), needs)
+    assert fitted is not None
+    assert fitted.available_vm_count == 2
+    assert fitted.pacing == QuotaPacing(
+        metric=BOOT_DISK_METRIC, headroom=200.0, limit=200.0
+    )
+
+
+async def test_the_row_that_stops_the_count_is_the_binding_metric():
+    """4 + 4 vCPUs fit in 12 and the 8-vCPU sibling's e2-standard-8 does not, so the
+    wave is two and CPUS is the row that stopped it."""
+    needs = [EIGHT, LaunchNeed(boot_disk_gb=200), LaunchNeed()]
+    fitted = await _fit(_capacity(cpus=12.0), needs)
+    assert fitted is not None
+    assert fitted.available_vm_count == 2
+    assert fitted.pacing == QuotaPacing(metric="CPUS", headroom=12.0, limit=12.0)
+
+
+async def test_siblings_that_all_fit_are_a_full_fit():
+    """4 + 4 + 8 vCPUs fit in 16: every sibling, with no pacing."""
+    fitted = await _fit(_capacity(cpus=16.0), [EIGHT, LaunchNeed(), LaunchNeed()])
+    assert fitted is not None
+    assert (fitted.available_vm_count, fitted.pacing) == (3, None)
+
+
+async def test_a_sibling_left_out_does_not_hold_back_one_that_fits():
+    """A 4-vCPU sibling with a 500 GB disk misses 100 GB of SSD, yet the 8-vCPU one
+    with 50 GB fits in 10 vCPUs: one VM starts, and SSD names the shortfall."""
+    needs = [LaunchNeed(boot_disk_gb=500), EIGHT]
+    fitted = await _fit(_capacity(cpus=10.0, disk_gb=100.0), needs)
+    assert fitted is not None
+    assert fitted.available_vm_count == 1
+    assert fitted.pacing == QuotaPacing(
+        metric=BOOT_DISK_METRIC, headroom=100.0, limit=100.0
+    )
+
+
+async def test_a_candidate_whose_smallest_sibling_does_not_fit_is_not_eligible():
+    """Two 8-vCPU siblings against 6 vCPUs: none can start, so no candidate."""
+    assert await _fit(_capacity(cpus=6.0), [EIGHT, EIGHT]) is None
+
+
+async def test_the_binding_metric_prices_the_smallest_sibling():
+    """With 6 vCPUs no e2-standard-8 fits but an e2-standard-4 does, so a group
+    holding a 4-vCPU sibling is not held at zero by CPUS."""
+    capacity = _capacity(cpus=6.0)
+    held = await binding_metric(
+        _one_region(), capacity, requested_machine_type=None, needs=[EIGHT, EIGHT]
+    )
+    assert held.metric == "CPUS"
+    open_ = await binding_metric(
+        _one_region(),
+        capacity,
+        requested_machine_type=None,
+        needs=[EIGHT, LaunchNeed()],
+    )
+    assert open_.metric is None and open_.eligible_now
