@@ -154,8 +154,8 @@ holds when the run is over.
   (`plugin.toml` and `src/`, `_plugin_paths` in `scripts/build_hosted_image.py`), this folder
   and the settings file, and nothing of the case. Both drivers read that one settings file
   (`replay.py`, `Replay`): the case's slug, the Gmail id of its recorded mail, the run's id
-  (fixed by the slug) and four paths (the staged inputs and the step's shared folder, both
-  outside every HOME, triage's HOME, and the done marker). The project is the one google-auth
+  (fixed by the slug) and three paths (the staged inputs and the step's shared folder, both
+  outside every HOME, and triage's HOME). The project is the one google-auth
   reports for the job's key. The plugin is found through its manifest and ge-core's loader, and
   the step's context is built as `run_plugin` builds it.
   `opening.py` runs before any agent exists. It reads the case's mail by that id through the
@@ -164,11 +164,13 @@ holds when the run is over.
   `ingest` one Gmail push notice as the worker does, and exits 1 naming the count unless the
   batch holds exactly one event. It writes that event's verdict as `event.json` with sorted
   keys, the bytes the API stages, then calls `before`. Triage's HOME gets a copy of the inputs,
-  an empty report folder and `before`'s files for triage, as `_run_role` lays them, and the done
-  marker is written last.
+  an empty report folder and `before`'s files for triage, as `_run_role` lays them. Its exit
+  status is its only signal; when the agent may start is the compose command's to decide.
   `closing.py` runs after the agent exits. It builds triage's outcome as the runner does for a
   first role that exited 0: its report folder and the recorded files in it, or "the role wrote
-  no report" when there are none. The executor and the reviewer are reported as not run. It
+  no report" when there are none. The executor and the reviewer are reported as not run. The
+  runner's refusal of a report holding the role's own model credential is not replayed: Harbor
+  hands that credential to the agent, and the driver never holds it. It
   calls `after`, prints the return as JSON, and exits non-zero only when `after` raises.
   `tests/test_eval_replay.py` runs both from a copy holding only `plugin.toml`, `src/` and this
   folder, against the dependency-bump sidecar as its own process, with `git` sent to it

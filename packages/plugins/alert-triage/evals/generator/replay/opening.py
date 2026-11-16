@@ -32,7 +32,7 @@ def _beside(function: object, name: str) -> ModuleType:
 
 def main(argv: list[str] | None = None) -> int:
     """Seed the intake's state, run it on one notice, and when it makes exactly one event stage it, run `before`,
-    lay triage's HOME and write the done marker; any other count exits 1 naming it."""
+    and lay triage's HOME; any other count exits 1 naming it."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--settings", type=Path, required=True)
     replay = Replay.read(parser.parse_args(argv).settings)
@@ -42,6 +42,8 @@ def main(argv: list[str] | None = None) -> int:
         raise ValueError(f"{plugin.name} names no before step")
     sources, store, mailbox = (_beside(intake, name) for name in ("sources", "secret_store", "gmail.mailbox"))
     with store.SecretStore(project, token=token) as secrets, mailbox.gmail_client(secrets) as gmail:
+        # Review finding shown invalid: a message's `historyId` is the last record that changed it, not the one that
+        # added it. Here they are one record: the world has just delivered the mail and nothing has touched it yet.
         address, added_at = gmail.address(), gmail.message(replay.mail).history_id
     now = datetime.now(UTC)
     state = {
@@ -65,8 +67,6 @@ def main(argv: list[str] | None = None) -> int:
     shutil.copytree(replay.inputs, replay.home / plugin.inputs.folder, symlinks=True)
     (replay.home / plugin.report.folder).mkdir()
     _place(replay.home, files.get(plugin.role_names[0], {}))
-    replay.done.parent.mkdir(parents=True, exist_ok=True)
-    replay.done.write_text(f"{events[0].key}\n")
     return 0
 
 

@@ -26,6 +26,8 @@ def main(argv: list[str] | None = None) -> int:
         raise ValueError(f"{plugin.name} names no after step")
     first = plugin.role_names[0]
     out = (replay.home / plugin.report.folder).resolve()
+    # No `material`: the runner's is the role's own model credential, which Harbor hands the agent and no driver
+    # holds, so a report refused for holding it is not replayed here.
     filed = _report_files(plugin, out)
     ok = bool(filed)  # the first role's report must hold a recorded file
     # A role after the first stays as never run: the executor had no prompt to run on, and a `serves` role is skipped.

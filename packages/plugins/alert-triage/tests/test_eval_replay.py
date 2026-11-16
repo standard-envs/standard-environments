@@ -132,7 +132,7 @@ def _head(repository: Path) -> str:
 
 def test_opening_reads_the_case_mail_through_intake_and_hands_triage_its_event_clone_and_files(trial):
     """From `main`'s copy, which holds no case file, one Gmail notice takes the case's mail through intake; its verdict
-    is the run's input, `before` clones the case commit in the job's own project, and the marker is written last."""
+    is the run's input, `before` clones the case commit in the job's own project, and triage's HOME is laid."""
     assert trial.run("opening") == 0
     state = trial.state()
     reads = [(line["method"], line.get("start"), line["status"]) for line in trial.log("gmail")]
@@ -152,12 +152,11 @@ def test_opening_reads_the_case_mail_through_intake_and_hands_triage_its_event_c
     assert (home / "inputs" / "event.json").read_text() == raw
     assert json.loads((home / ".alert-triage" / "run.json").read_text())["project"] == PROJECT
     assert (home / "alert-triage").is_dir() and not any((home / "alert-triage").iterdir())
-    assert trial.replay.done.is_file()
 
 
 def test_opening_refuses_by_name_when_intake_makes_no_event_and_leaves_nothing_behind(trial, monkeypatch, capsys):
     """A cursor seeded past the case's mail reads nothing new: the driver exits non-zero naming the count, and no
-    input, clone, Slack message or marker exists."""
+    input, clone, Slack message or laid HOME exists."""
     monkeypatch.setattr(trial.module("opening"), "cursor", lambda added_at: added_at)
 
     assert trial.run("opening") == 1
@@ -165,7 +164,7 @@ def test_opening_refuses_by_name_when_intake_makes_no_event_and_leaves_nothing_b
     assert not (trial.replay.inputs / "event.json").exists()
     assert not (trial.replay.work / "repo").exists() and not (trial.replay.home / "repo").exists()
     assert trial.messages() == []
-    assert not trial.replay.done.exists()
+    assert not trial.replay.home.exists()
 
 
 def test_closing_reads_triages_report_labels_the_mail_and_updates_the_opening_message(trial, capsys):
