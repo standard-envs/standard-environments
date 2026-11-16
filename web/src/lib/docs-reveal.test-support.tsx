@@ -11,5 +11,5 @@ function RevealButton({ target }: { target: DocsTargetKey }) {
 /** Reveal a target in the page already rendered, as the reader's Show in app does, and let a tab switch settle. */
 export async function revealInApp(target: DocsTargetKey) {
   render(<DocsProvider><RevealButton target={target} /></DocsProvider>);
-  await act(async () => { fireEvent.click(screen.getByText("Reveal in app")); });
+  await act(/** Click Reveal in app. */ async () => { fireEvent.click(screen.getByText("Reveal in app")); });
 }

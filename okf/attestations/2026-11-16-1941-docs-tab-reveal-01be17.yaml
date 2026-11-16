@@ -51,3 +51,10 @@
   status: pass
   method: "Read the two sentences this round edits (the one-click tab reveal and the analysis-report exclusion for the nine Analyze rows, and the analysis report in the benchmark-tabs fallback list) against the opened flag in the reveal callback in web/src/lib/docs-context.tsx, ANALYSIS_REPORT_EXCLUDED in web/src/lib/docs-targets.ts and the report-route and one-click cases in web/src/lib/docs-context.tab-reveal.test.tsx. The rest of the note was not re-read."
   details: "A reveal clicks its row's tab once; the nine Analyze rows and benchmark-tabs are not hosted on /benchmarks/analyses/<id>, so a reveal there opens /benchmarks."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/1941-docs-tab-reveal"
+  at: "2026-11-16T12:43:43Z"
+  kind: reread
+  status: pass
+  method: "Read the one-click tab reveal sentence this round edits against the openedOn page key in the reveal callback in web/src/lib/docs-context.tsx and the next-benchmark case in web/src/lib/docs-context.tab-reveal.test.tsx. The rest of the note was not re-read."
+  details: "A reveal clicks its row's tab once on each page, so a tab the user picks stays on that page and a second benchmark still gets its Analyze tab."

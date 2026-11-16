@@ -45,7 +45,7 @@ function Page({ anchor, mountedIn, tabs = true }: { anchor: DocsTargetKey; mount
 
 /** Press Reveal and let the provider's observer see the page the tab switch mounts. */
 async function reveal() {
-  await act(async () => { fireEvent.click(screen.getByText("Reveal")); });
+  await act(/** Click Reveal. */ async () => { fireEvent.click(screen.getByText("Reveal")); });
 }
 
 for (const pathname of ["/benchmarks/custom/b1", "/benchmarks/b1"]) {
@@ -79,7 +79,7 @@ it("waits on the library list and opens the Analyze tab once a benchmark page mo
   const view = render(<DocsProvider><Page anchor="analyze-cost" mountedIn="analyze" tabs={false} /></DocsProvider>);
   await reveal();
   navigation.pathname = "/benchmarks/b1"; window.history.pushState(null, "", "/benchmarks/b1");
-  await act(async () => { view.rerender(<DocsProvider><Page anchor="analyze-cost" mountedIn="analyze" /></DocsProvider>); });
+  await act(/** Open a benchmark page. */ async () => { view.rerender(<DocsProvider><Page anchor="analyze-cost" mountedIn="analyze" /></DocsProvider>); });
   expect(screen.getByRole("tab", { name: "analyze" })).toHaveAttribute("aria-selected", "true");
   expect(screen.getByText("Mounted section")).toHaveFocus();
 });
@@ -89,9 +89,20 @@ it("opens its tab once, so a tab the user picks next stays when the section cann
   render(<DocsProvider><Page anchor="analyze-cost" mountedIn="qa" /></DocsProvider>);
   await reveal();
   expect(screen.getByRole("tab", { name: "analyze" })).toHaveAttribute("aria-selected", "true");
-  await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "tasks" })); });
+  await act(/** Pick the Tasks tab. */ async () => { fireEvent.click(screen.getByRole("tab", { name: "tasks" })); });
   expect(screen.getByRole("tab", { name: "tasks" })).toHaveAttribute("aria-selected", "true");
   expect(screen.getByRole("tab", { name: "analyze" })).toHaveAttribute("aria-selected", "false");
+});
+
+it("opens its tab on the next benchmark while the reveal is still pending", /** The one click is per page, so a second benchmark still gets its Analyze tab. */ async () => {
+  navigation.pathname = "/benchmarks/b1"; window.history.replaceState(null, "", "/benchmarks/b1");
+  const view = render(<DocsProvider><Page key="b1" anchor="analyze-cost" mountedIn="qa" /></DocsProvider>);
+  await reveal();
+  await act(/** Pick the Tasks tab. */ async () => { fireEvent.click(screen.getByRole("tab", { name: "tasks" })); });
+  expect(screen.getByRole("tab", { name: "tasks" })).toHaveAttribute("aria-selected", "true");
+  navigation.pathname = "/benchmarks/b2"; window.history.pushState(null, "", "/benchmarks/b2");
+  await act(/** Open another benchmark. */ async () => { view.rerender(<DocsProvider><Page key="b2" anchor="analyze-cost" mountedIn="qa" /></DocsProvider>); });
+  expect(screen.getByRole("tab", { name: "analyze" })).toHaveAttribute("aria-selected", "true");
 });
 
 it.each(["benchmark-tabs", ...ANALYZE_KEYS] as const)("opens the benchmark library from an analysis report for %s", /** A report has no tab strip or board, so the reveal falls back instead of waiting on it. */ async (key) => {
