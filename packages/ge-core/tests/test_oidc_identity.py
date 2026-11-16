@@ -41,6 +41,7 @@ def setup_identity(key, *, handler=None, audience=None, clock=time.monotonic):
     repository.resolve.return_value = Principal(
         user_id="ge-alice", role=Role.CONTRIBUTOR
     )
+    repository.principal_for_identity.return_value = repository.resolve.return_value
     jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key()))
     jwk["kid"] = "key_1"
     requests = []
@@ -360,7 +361,10 @@ async def test_stream_auth_distinguishes_temporary_jwks_failure(signing_key):
     unavailable[0] = False
     assert await wrapped.authenticate_for_stream(headers) is not None
     assert len(requests) == 2
-    repository.resolve.assert_awaited_once()
+    repository.principal_for_identity.assert_awaited_once_with(
+        "oidc:https://api.workos.com/:client_test", "user_alice"
+    )
+    repository.resolve.assert_not_awaited()
     wrong_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     bad = {"Authorization": f"Bearer {token(wrong_key)}"}
     assert await wrapped.authenticate_for_stream(bad) is None
