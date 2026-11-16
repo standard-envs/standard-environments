@@ -855,10 +855,13 @@ async function openLeaderboardOverUnsavedWork() {
 /** Withdraws the stored row past its hold, which moves the access boundary and starts the held detail re-read. */
 async function withdrawStoredRow({ replica, detail, reads }: Awaited<ReturnType<typeof openLeaderboardOverUnsavedWork>>) {
   vi.useFakeTimers({ shouldAdvanceTime: true });
-  act(() => replica.publish(() => undefined));
-  act(() => { vi.advanceTimersByTime(ROW_HOLD_MS); });
-  await waitFor(() => expect(detail.mock.calls.length).toBeGreaterThan(reads));
-  vi.useRealTimers();
+  try {
+    act(() => replica.publish(() => undefined));
+    act(() => { vi.advanceTimersByTime(ROW_HOLD_MS); });
+    await waitFor(() => expect(detail.mock.calls.length).toBeGreaterThan(reads));
+  } finally {
+    vi.useRealTimers();
+  }
 }
 
 /** Answers the held detail re-read with the same benchmark, then waits two macrotasks, because TanStack Query
@@ -926,7 +929,7 @@ it("keeps every view and control while a withdrawn row's re-read is slow", async
 });
 
 // A refusal is the only answer that takes the page away; any other failure leaves it and offers a retry.
-it.each([403, 404])("removes the page's content when the re-read is refused with %i", async (status) => {
+it.each([401, 403, 404])("removes the page's content when the re-read is refused with %i", async (status) => {
   const opened = await openLeaderboardOverUnsavedWork();
   const appeared = watchForText("Checking access");
   await withdrawStoredRow(opened);

@@ -73,6 +73,7 @@ export function useCustomBenchmark(devUserId: string, benchmarkId: string, readE
   useEffect(() => {
     if (!Number.isFinite(readEpoch)) return;
     // A read in flight began before this boundary, and refetch() joins it while no data is loaded, so cancel it first.
+    // A page test holds the first read open across a boundary move and checks that its old answer is dropped.
     if (readEpoch > readAt.current) {
       void queryClient.cancelQueries({ queryKey: customBenchmarkKeys.detail(devUserId, benchmarkId), exact: true }).then(() => refetch());
     }

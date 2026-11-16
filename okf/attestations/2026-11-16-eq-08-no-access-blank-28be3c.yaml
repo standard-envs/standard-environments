@@ -40,3 +40,10 @@
   status: pass
   method: "Read the added clause (an infinite value turns off the read's focus and reconnect refetches) against useCustomBenchmark in web/src/data/custom-benchmarks-hooks.ts, which passes refetchOnWindowFocus and refetchOnReconnect as false while the epoch is infinite; the hooks test 're-reads a stale benchmark when the window regains focus, but not while the replica is away' fails before the change (3 reads, 2 allowed) and passes after. The rest of the note was not re-read."
   details: "Review round 1 (Codex P2): with the enabled gate gone, a focus return still read the benchmark over REST while the replica was away."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/eq-08-no-access-blank"
+  at: "2026-11-16T20:53:41Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence (a 401, 403 or 404 from the detail read, the browser cache's accessFailure, or a change of user takes the page away) against accessFailure and the query-cache error handler in web/src/lib/benchmark-cache/provider.tsx, which clear data for any custom-benchmarks key on those three statuses, and against refused in custom-benchmark-detail.tsx, which now calls accessFailure; the page test 'removes the page's content when the re-read is refused with 401' fails before the change and passes after. The rest of the note was not re-read."
+  details: "Review round 3: the paragraph said only 403 or 404 drop the page, but the cache provider already drops it on 401 too."

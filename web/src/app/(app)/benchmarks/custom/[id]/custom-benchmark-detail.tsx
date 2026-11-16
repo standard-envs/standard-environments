@@ -55,6 +55,7 @@ import type { CorpusTask } from "@/data/dataset-client";
 import { usePersonNames } from "@/data/person-names-hooks";
 import { customBenchmarkSource } from "@/data/run-groups-client";
 import { useChatAccess } from "@/data/chat-access";
+import { accessFailure } from "@/lib/benchmark-cache/provider";
 import { useIdentity } from "@/lib/identity";
 import { CUSTOM_BENCHMARK_VIEWS } from "@/lib/benchmark-views";
 import { type BenchmarkView as View, replaceUrl, useUrlParam, useUrlView } from "@/lib/url-view";
@@ -249,9 +250,9 @@ function CustomBenchmarkDetailView({
   const list = (listed: boolean) =>
     adminChange(() => setBenchmarkListed(benchmarkId, listed), listed ? "Listing failed" : "Unlisting failed");
 
-  // A re-read keeps the data on screen, so hidden tabs keep unsaved work; only a refusal drops it.
+  // A re-read keeps the data on screen, so hidden tabs keep unsaved work; only an access failure (401, 403, 404) drops it.
   // Any other failed re-read keeps the page with Retry, since a blip must not discard unsaved work.
-  const refused = benchmark.error instanceof CustomBenchmarkRequestError && (benchmark.error.status === 403 || benchmark.error.status === 404);
+  const refused = accessFailure(benchmark.error);
   const data = refused ? undefined : benchmark.data;
   const hasPrompts = data?.hasPrompts === true;
   const listed = Boolean(data?.listedAt);
