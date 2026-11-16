@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol, TypeGuard
 from uuid import UUID
@@ -43,10 +43,10 @@ from ge_api.services.analysis_usage import retain_final_usage
 from ge_api.services.credentials import (
     REFRESHABLE,
     CredentialUnusable,
+    claim_credential_use,
     credential_health,
     preflight_lead,
     publish_rotated_sign_in,
-    record_credential_use,
     refresh_subscription_credential_if_due,
     resolve_gateway_api_key,
 )
@@ -468,8 +468,15 @@ class PluginRunActivities:
             timeout = execution_timeout(found)
         # No transaction is held across the Secret Manager and Cloud Run calls.
         async with deps.sessions() as session, session.begin():
-            for item in launches:
-                await record_credential_use(session, item.credential_id)
+            # In id order, as a submission locks the credentials it names.
+            refs = {
+                credential_id: await claim_credential_use(session, credential_id)
+                for credential_id in sorted({item.credential_id for item in launches})
+            }
+        # Each role reads the ref its claim saw, not the one captured before an edit.
+        launches = [
+            replace(item, secret_ref=refs[item.credential_id]) for item in launches
+        ]
         versions = [
             await deps.secrets.ensure_secret(
                 _role_secret_id(analysis_id, None if index == 0 else item.role),
