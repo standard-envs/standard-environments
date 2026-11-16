@@ -1,0 +1,43 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/deps-zero-1.11.5"
+  at: "2026-11-16T22:36:35Z"
+  kind: reread
+  status: pass
+  method: "Read the pin paragraph against services/zero/package.json, the three lockfiles and the Dockerfile FROM line; read the server authorization experiment paragraph against proof/auth-events-patch.ts, proof/auth-events.ts and tests/auth-events-patch.test.ts; checked the npm 10.9.9 claim by comparing the 1.11.3 and 1.11.5 image configs (same Node 22.23.4, same 29 build steps, no npm install step)."
+  details: "Pin moved to Zero 1.11.5 for advisory GHSA-5mv3-647j-j599; the proof patch's version gate and five source hashes moved to 1.11.5 after reading the diff of the patched files."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/deps-zero-1.11.5"
+  at: "2026-11-16T22:36:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because the web and landing package and lock files or zero-display-sync.md changed. Searched each for rocicorp/zero, zero@, 1.1x.y version strings and change-streamer: only the two aikido notes name Zero versions (historical 1.9.0 to 1.11.1 oxfmt and undici chains); 1.11.5 declares the same dependencies as 1.11.3 and the lock diffs touch only @rocicorp/zero, so those chains are unchanged. The rest of each note was not read."
+- note: "okf/research/aikido-2026-10-20.md"
+  by: "claude/deps-zero-1.11.5"
+  at: "2026-11-16T22:36:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because the web and landing package and lock files or zero-display-sync.md changed. Searched each for rocicorp/zero, zero@, 1.1x.y version strings and change-streamer: only the two aikido notes name Zero versions (historical 1.9.0 to 1.11.1 oxfmt and undici chains); 1.11.5 declares the same dependencies as 1.11.3 and the lock diffs touch only @rocicorp/zero, so those chains are unchanged. The rest of each note was not read."
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "claude/deps-zero-1.11.5"
+  at: "2026-11-16T22:36:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because the web and landing package and lock files or zero-display-sync.md changed. Searched each for rocicorp/zero, zero@, 1.1x.y version strings and change-streamer: only the two aikido notes name Zero versions (historical 1.9.0 to 1.11.1 oxfmt and undici chains); 1.11.5 declares the same dependencies as 1.11.3 and the lock diffs touch only @rocicorp/zero, so those chains are unchanged. The rest of each note was not read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/deps-zero-1.11.5"
+  at: "2026-11-16T22:36:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because the web and landing package and lock files or zero-display-sync.md changed. Searched each for rocicorp/zero, zero@, 1.1x.y version strings and change-streamer: only the two aikido notes name Zero versions (historical 1.9.0 to 1.11.1 oxfmt and undici chains); 1.11.5 declares the same dependencies as 1.11.3 and the lock diffs touch only @rocicorp/zero, so those chains are unchanged. The rest of each note was not read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/deps-zero-1.11.5"
+  at: "2026-11-16T22:36:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because the web and landing package and lock files or zero-display-sync.md changed. Searched each for rocicorp/zero, zero@, 1.1x.y version strings and change-streamer: only the two aikido notes name Zero versions (historical 1.9.0 to 1.11.1 oxfmt and undici chains); 1.11.5 declares the same dependencies as 1.11.3 and the lock diffs touch only @rocicorp/zero, so those chains are unchanged. The rest of each note was not read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/deps-zero-1.11.5"
+  at: "2026-11-16T22:36:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because the web and landing package and lock files or zero-display-sync.md changed. Searched each for rocicorp/zero, zero@, 1.1x.y version strings and change-streamer: only the two aikido notes name Zero versions (historical 1.9.0 to 1.11.1 oxfmt and undici chains); 1.11.5 declares the same dependencies as 1.11.3 and the lock diffs touch only @rocicorp/zero, so those chains are unchanged. The rest of each note was not read."
