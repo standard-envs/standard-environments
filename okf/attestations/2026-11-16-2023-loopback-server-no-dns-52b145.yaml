@@ -1,0 +1,7 @@
+- note: "okf/agents/qualification-2026-09-10.md"
+  by: "claude/2023-loopback-server-no-dns"
+  at: "2026-11-16T12:52:11Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Verification scope section and every Attestation section against test_direct_port_package.py (_probe_env, PROBE_BINARIES, the skipped == 0 and network checks), fixtures/direct_package_probe.py (_install_network_guard refuses DNS and AF_INET/AF_INET6 connects), test_atlas_lhaw_port.py (_completion_upstream on httpx.MockTransport) and test_apex_swe_port.py (the tmux skipif). Did not re-read the Observed trials, Failures and limits, or Retained evidence sections."
+  details: "Added an Attestation 2026-11-16 section: the Atlas LHAW wire test now records the request through a LiteLLM client on httpx.MockTransport instead of a loopback server, and the probe's PATH adds the folder of each PROBE_BINARIES entry (tmux) so the real-tmux test runs. The probe's guards and no-skip rule are unchanged."

@@ -34,6 +34,8 @@ DIRECT_TESTS = (
     "test_enterpriseops_react_port.py",
     "test_harbor_task_tools.py",
 )
+#: Binaries a direct suite runs; the probe's PATH adds only their folders.
+PROBE_BINARIES = ("tmux",)
 LICENSE_FILES = (
     Path("LICENSE-MIT-APEX-SWE"),
     Path("LICENSE-MIT-ENTERPRISEBENCH"),
@@ -134,12 +136,19 @@ def copied_test_root(tmp_path: Path) -> Path:
 
 
 def _probe_env() -> dict[str, str]:
+    """A minimal environment for the probe, its PATH the system default plus the
+    folders that hold `PROBE_BINARIES` here."""
+    folders = {
+        os.path.dirname(found)
+        for name in PROBE_BINARIES
+        if (found := shutil.which(name)) is not None
+    }
     return {
         "LANG": "C.UTF-8",
         "LC_ALL": "C.UTF-8",
         "LITELLM_LOCAL_MODEL_COST_MAP": "true",
         "LITELLM_MODE": "PRODUCTION",
-        "PATH": os.defpath,
+        "PATH": os.pathsep.join([os.defpath, *sorted(folders)]),
         "PYTEST_ADDOPTS": "",
         "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
     }

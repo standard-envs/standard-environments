@@ -1,19 +1,19 @@
 import asyncio
 import importlib
 import json
-import threading
-from collections.abc import Iterator
+from collections.abc import AsyncIterator
 from copy import deepcopy
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import litellm
 import pytest
 from direct_port_fakes import ScopedEnvironment
 from harbor.models.agent.context import AgentContext
 from harbor.models.task.config import MCPServerConfig, TaskOS
 from harbor.models.trajectories.trajectory import Trajectory
+from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler
 
 USAGE = {"prompt_tokens": 3, "completion_tokens": 2}
 
@@ -326,18 +326,19 @@ def _wire_cache_marks(body: dict[str, Any]) -> list[tuple[Any, ...]]:
 
 
 @pytest.fixture
-def _completion_upstream() -> Iterator[tuple[list[dict[str, Any]], str]]:
-    """A local chat-completions server that records each request body."""
+async def _completion_upstream() -> AsyncIterator[
+    tuple[list[dict[str, Any]], AsyncHTTPHandler]
+]:
+    """A LiteLLM client whose transport records each request body and answers it;
+    no socket opens, so the installed-package probe's network guard stays quiet."""
     bodies: list[dict[str, Any]] = []
 
-    class Handler(BaseHTTPRequestHandler):
-        """Record the JSON body and answer with one assistant message."""
-
-        def do_POST(self) -> None:
-            """Store the request and return a tiny completion."""
-            length = int(self.headers.get("Content-Length", "0"))
-            bodies.append(json.loads(self.rfile.read(length)))
-            payload = {
+    def answer(request: httpx.Request) -> httpx.Response:
+        """Store the request and return a tiny completion."""
+        bodies.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={
                 "id": "x",
                 "object": "chat.completion",
                 "created": 0,
@@ -354,35 +355,23 @@ def _completion_upstream() -> Iterator[tuple[list[dict[str, Any]], str]]:
                     "completion_tokens": 1,
                     "total_tokens": 2,
                 },
-            }
-            data = json.dumps(payload).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
+            },
+        )
 
-        def log_message(self, format: str, *args: object) -> None:
-            """Drop the default access log."""
-            return
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    host, port = server.server_address
-    try:
-        yield bodies, f"http://{host}:{port}/api/v1"
-    finally:
-        server.shutdown()
+    handler = AsyncHTTPHandler()
+    await handler.client.aclose()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+        handler.client = client
+        yield bodies, handler
 
 
 async def test_atlas_lhaw_claude_request_keeps_its_own_markers_when_points_are_injected(
-    _completion_upstream: tuple[list[dict[str, Any]], str],
+    _completion_upstream: tuple[list[dict[str, Any]], AsyncHTTPHandler],
 ) -> None:
     """Injected points must not add breakpoints beside Atlas's own Claude marks."""
     from ge_core.models.provider_upstreams import CACHE_CONTROL_INJECTION_POINTS
 
-    bodies, api_base = _completion_upstream
+    bodies, client = _completion_upstream
     module = _module()
     model = "openrouter/anthropic/claude-sonnet-4.5"
     messages = [
@@ -400,8 +389,9 @@ async def test_atlas_lhaw_claude_request_keeps_its_own_markers_when_points_are_i
         model=model,
         messages=request_messages,
         tools=request_tools,
-        api_base=api_base,
+        api_base="http://upstream.test/api/v1",
         api_key="sk-test",
+        client=client,
         num_retries=0,
         timeout=20,
         cache_control_injection_points=[
