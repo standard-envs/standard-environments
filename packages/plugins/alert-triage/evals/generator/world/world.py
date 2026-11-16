@@ -84,14 +84,18 @@ def _toml(path: Path) -> dict[str, Any]:
     return tomllib.loads(path.read_text(encoding="utf-8"))
 
 
-def _project(alerts: list[dict[str, Any]], case: Path) -> str:
-    """The one project the seeded alerts were recorded in (`projects/<id>/alerts/<id>`)."""
+def _project(policy: Mapping[str, Any], alerts: list[dict[str, Any]], case: Path) -> str:
+    """The one project whose own roles (`projects/<id>/roles/<name>`) the recorded policy binds; any seeded
+    alert must have been recorded there (`projects/<id>/alerts/<id>`)."""
     # Review finding shown invalid: one project is no cap. The step is handed one project and each Google
-    # fake answers for one, so alerts naming two could not be served under the names they carry.
-    named = {alert["name"].split("/")[1] for alert in alerts}
+    # fake answers for one, so a policy or alerts naming two could not be served under the names they carry.
+    named = {role.split("/")[1] for binding in policy["bindings"] if (role := binding["role"]).startswith("projects/")}
     if len(named) != 1:
-        raise ValueError(f"{case.name}'s alerts name {len(named)} projects; a world serves one")
-    return named.pop()
+        raise ValueError(f"{case.name}'s policy names {len(named)} projects by their own roles; a world serves one")
+    project = named.pop()
+    if elsewhere := sorted({alert["name"].split("/")[1] for alert in alerts} - {project}):
+        raise ValueError(f"{case.name}'s alerts are recorded in {', '.join(elsewhere)}, not {project}")
+    return project
 
 
 def _granted() -> frozenset[str]:
@@ -128,15 +132,16 @@ def build(case: Path, folder: Path, source: Path) -> World:
     repository `source`; every secret, key and token is made here and none comes from the case."""
     raw = _toml(case / "case.toml")
     alert, wanted = raw["alert"], raw["world"]
-    alerts = _recorded(_needed(wanted, "alerts", case))["alerts"]
-    entries = _recorded(_needed(wanted, "log_entries", case))["entries"]
+    # A case with no alert or log line behind it (an Aikido mail) names neither, and those fakes hold nothing.
+    alerts = _recorded(wanted["alerts"])["alerts"] if "alerts" in wanted else []
+    entries = _recorded(wanted["log_entries"])["entries"] if "log_entries" in wanted else []
     names = _needed(wanted, "secrets", case)
     policy = _recorded(_needed(wanted, "policy", case))
     mail = _recorded(alert["email"])
     settings = _toml(PLUGIN / "src" / "config" / "settings.toml")
     target = _toml(PLUGIN / "src" / "graph" / "targets" / f"{settings['target']}.toml")
     senders = _toml(PLUGIN / "src" / "intake" / "senders.toml")["senders"]
-    project = _project(alerts, case)
+    project = _project(policy, alerts, case)
     headers = {header["name"].lower(): header["value"] for header in mail["payload"]["headers"]}
     mailbox, sender = parseaddr(headers.get("delivered-to", ""))[1], parseaddr(headers.get("from", ""))[1]
     labels = [row["label"] for row in senders if row["address"] == sender]

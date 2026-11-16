@@ -29,3 +29,15 @@ paths = [
 [world]
 gate = "passes"
 codex = "finishes"
+# An Aikido alert has no Monitoring alert or log line, so the world serves none. The project's IAM
+# policy, as Resource Manager answered for it; its own roles name the project.
+policy = "tests/data/iam/project-policy.json"
+
+# The secrets the world fills, by what fills each, under the names the plugin reads them by
+# (`src/intake/secret_store.py`, `src/step/credentials.py`).
+[world.secrets]
+slack_bot_token = "alert-triage-slack-bot-token"
+github_app = "alert-triage-github-app"
+gmail_client = "alert-triage-gmail-oauth-client"
+gmail_refresh_token = "alert-triage-gmail-refresh-token"
+github_oauth_token = "alert-triage-github-oauth-token"
