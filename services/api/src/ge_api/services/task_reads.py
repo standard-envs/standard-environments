@@ -4,7 +4,6 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import aggregate_order_by, array_agg
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -168,19 +167,27 @@ async def attach_source_benchmark(
 def followed_origin(task: type[Task] = Task) -> sa.ColumnElement[str | None]:
     """The origin digest a fork version follows: its line's newest catch-up on the same
     lineage at or below its version, else its own fixed `forked_from_digest`."""
-    # Review finding shown invalid: LIMIT 1 here breaks test_fork_origin's pins on the
-    # behind list's only LIMIT and the summary's none, and this reads only one line's
-    # catch-ups, at most one per version, through the primary key's range.
-    newest = array_agg(
-        aggregate_order_by(ForkCatchup.origin_digest, ForkCatchup.from_version.desc())
-    )[1]
+    # Postgres reads max() over the key range as one backward index probe, with no LIMIT
+    # added to the page query that embeds this.
+    line = aliased(ForkCatchup)
+    newest = (
+        sa.select(sa.func.max(line.from_version))
+        .where(
+            line.org == task.org,
+            line.name == task.name,
+            line.forked_from_digest == task.forked_from_digest,
+            line.from_version <= task.version,
+        )
+        .correlate(task)
+        .scalar_subquery()
+    )
     caught = (
-        sa.select(newest)
+        sa.select(ForkCatchup.origin_digest)
         .where(
             ForkCatchup.org == task.org,
             ForkCatchup.name == task.name,
             ForkCatchup.forked_from_digest == task.forked_from_digest,
-            ForkCatchup.from_version <= task.version,
+            ForkCatchup.from_version == newest,
         )
         .scalar_subquery()
     )
