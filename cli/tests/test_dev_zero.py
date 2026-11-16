@@ -37,6 +37,7 @@ class _Calls:
             "wal_level": "logical",
             "user": "ge",
             "user_replicates": True,
+            "superuser": False,
             "login": LOGIN,
             "login_exists": True,
             "major": 18,
@@ -156,6 +157,35 @@ def test_a_server_that_cannot_feed_zero_stops_with_the_fix(
     assert calls.bootstrapped == [] and calls.launched == []
 
 
+def test_a_superuser_is_not_asked_for_the_replication_attribute(
+    tmp_path: Path,
+) -> None:
+    """Review finding (2026-11-16): Postgres lets a superuser replicate without
+    `REPLICATION`, so a superuser stack user starts with no `ALTER ROLE` printed."""
+    dev_zero = _load_dev_zero()
+    calls = _Calls(dev_zero, user_replicates=False, superuser=True)
+
+    assert _start(dev_zero, calls, tmp_path) == 0
+
+    assert len(calls.launched) == 1
+
+
+def test_an_api_url_without_a_port_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review finding (2026-11-16): `http://localhost` handed zero-cache
+    `127.0.0.1:None`; the start now stops before reading the database."""
+    dev_zero = _load_dev_zero()
+    calls = _Calls(dev_zero)
+
+    assert _start(dev_zero, calls, tmp_path, api_url="http://localhost") == 1
+
+    assert "GE_API_INTERNAL_URL names no port: http://localhost" in (
+        capsys.readouterr().out
+    )
+    assert calls.read == [] and calls.launched == []
+
+
 def test_a_server_that_can_feed_zero_bootstraps_and_starts(tmp_path: Path) -> None:
     """Spec test 3, the other half: with `logical` and both roles it goes on."""
     dev_zero = _load_dev_zero()
@@ -218,6 +248,22 @@ sys.modules[spec.name] = module
 spec.loader.exec_module(module)
 sys.exit(module.run_until_stopped([sys.executable, "-c", sys.argv[2]], {}))
 """
+#: HARNESS with a TERM sent to the script once CHILD is ready, before `Popen` returns.
+EARLY_TERM = """
+import importlib.util, os, signal, subprocess, sys
+spec = importlib.util.spec_from_file_location("ge_test_dev_zero_harness", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = module
+spec.loader.exec_module(module)
+real = subprocess.Popen
+def popen(*args, **kwargs):
+    child = real(*args, stdout=subprocess.PIPE, text=True, **kwargs)
+    print(child.stdout.readline().strip(), flush=True)
+    os.kill(os.getpid(), signal.SIGTERM)
+    return child
+module.subprocess.Popen = popen
+sys.exit(module.run_until_stopped([sys.executable, "-c", sys.argv[2]], {}))
+"""
 #: Stands in for npm: says it is ready, then exits 7 on TERM.
 CHILD = """
 import os, signal, sys
@@ -227,12 +273,15 @@ signal.pause()
 """
 
 
-def test_one_term_to_the_script_stops_zero_and_waits_for_it() -> None:
+@pytest.mark.parametrize("harness_source", [HARNESS, EARLY_TERM], ids=["late", "early"])
+def test_one_term_to_the_script_stops_zero_and_waits_for_it(
+    harness_source: str,
+) -> None:
     """The runbook's stop: a group kill took `tee` down before Zero and left a detached
-    zero-cache worker spinning (2026-11-16), so the script passes TERM on and waits."""
+    zero-cache worker spinning (2026-11-16); early is a TERM before `Popen` returns."""
     path = Path(__file__).parents[2] / "scripts" / "dev_zero.py"
     harness = subprocess.Popen(
-        [sys.executable, "-c", HARNESS, str(path), CHILD],
+        [sys.executable, "-c", harness_source, str(path), CHILD],
         stdout=subprocess.PIPE,
         text=True,
     )
@@ -242,7 +291,8 @@ def test_one_term_to_the_script_stops_zero_and_waits_for_it() -> None:
         word, child = harness.stdout.readline().split()
         assert word == "ready"
 
-        harness.send_signal(signal.SIGTERM)
+        if harness_source is HARNESS:
+            harness.send_signal(signal.SIGTERM)
 
         assert harness.wait(timeout=10) == 7
     finally:

@@ -54,3 +54,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by ge-okf impact because .env.local.example, mise.toml or zero-display-sync.md changed. Searched each with rg for dev:db, dev:zero, dev_db, dev_zero, ge_test_dev, dev-admin, dev identities, users row, 4848, 4870, wal_level, Isolated mode, process group, Developer and Shared mode, .env.local.example; read the hits: main-vm.md:92, :686 and :752-760 (its switch-row tests on .env.local.example were run: 209 passed), live-events.md:575 and :865 (other process groups), local-workos-setup.md:203. No hit in harbor-update.md, nightly-database-dumps.md, campaigns.md or the research note. The rest of each note not read."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "opus4"
+  at: "2026-11-16T21:16:43Z"
+  kind: reread
+  status: pass
+  method: "Reread the Zero section's two edited lines against scripts/dev_zero.py after the review fixes"
+  details: "Review fixes (2026-11-16): setup_statements skips ALTER ROLE for a superuser stack user (rolsuper read in _read_server); zero_environment refuses a GE_API_INTERNAL_URL with no port before any database read; both now stated in the Zero section."

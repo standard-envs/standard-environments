@@ -38,6 +38,9 @@ def local_test_url(database_url: str) -> URL:
     """*database_url* when it names a loopback `ge_test*` database, refused first with
     the launcher's own words when the launcher would refuse it."""
     url = make_url(database_url)
+    # Review note (2026-11-16): a loopback tunnel to a shared ge_test database passes,
+    # and stands: this is the spec's refusal (its tests 2 and 5), Database rule 3 bars
+    # side proxies, and no shared database carries a `ge_test` name.
     if url.host not in LOOPBACK:
         raise Refused("Non-local databases require the in-process Cloud SQL connector")
     if not (url.database or "").startswith("ge_test"):

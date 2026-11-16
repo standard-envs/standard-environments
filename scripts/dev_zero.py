@@ -30,6 +30,10 @@ from sqlalchemy.engine import make_url  # noqa: E402
 from ge_api.db import zero_publication  # noqa: E402
 from ge_api.settings import get_api_settings  # noqa: E402
 from scripts.dev_db import Refused, local_test_url  # noqa: E402
+
+# Review note (2026-11-16): the private helper is reused, not copied (Code rule 3); its
+# module imports only the standard library and its own package, and a rename fails
+# this script's tests at import.
 from scripts.polling_guard.javascript import _pinned_node  # noqa: E402
 from scripts.web_dev import DEFAULT_PORT  # noqa: E402
 
@@ -48,6 +52,7 @@ class ServerFacts:
     wal_level: str
     user: str
     user_replicates: bool
+    superuser: bool
     login: str
     login_exists: bool
     major: int
@@ -77,7 +82,7 @@ def setup_statements(facts: ServerFacts) -> list[str]:
     statements = []
     if facts.wal_level != "logical":
         statements.append("ALTER SYSTEM SET wal_level = 'logical';")
-    if not facts.user_replicates:
+    if not (facts.user_replicates or facts.superuser):
         user = zero_publication.quote(facts.user)
         statements.append(f"ALTER ROLE {user} WITH REPLICATION;")
     if not facts.login_exists:
@@ -111,10 +116,12 @@ def zero_environment(
     """What the launcher reads: this stack's database, API, replica file and ports, and
     the admin password zero-cache requires, made for this start only."""
     zero, streamer, query = zero_ports(web_port)
+    if (api_port := urlsplit(api_url).port) is None:
+        raise Refused(f"GE_API_INTERNAL_URL names no port: {api_url}")
     return {
         "ZERO_ADMIN_PASSWORD": secrets.token_hex(32),
         "ZERO_UPSTREAM_DB": upstream,
-        "GE_ZERO_AUTHORIZE_URL": f"http://127.0.0.1:{urlsplit(api_url).port}/sync/authorize",
+        "GE_ZERO_AUTHORIZE_URL": f"http://127.0.0.1:{api_port}/sync/authorize",
         "ZERO_REPLICA_FILE": str(replica_folder(checkout) / "replica.db"),
         "ZERO_PORT": str(zero),
         "ZERO_CHANGE_STREAMER_PORT": str(streamer),
@@ -129,15 +136,17 @@ async def _read_server(upstream: str) -> ServerFacts:
     try:
         row = await connection.fetchrow(
             "SELECT current_setting('wal_level'), current_user, rolreplication, "
-            "EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1), "
+            "rolsuper, EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1), "
             "current_setting('server_version_num')::int / 10000 "
             "FROM pg_roles WHERE rolname = current_user",
             login,
         )
     finally:
         await connection.close()
-    wal_level, user, replicates, login_exists, major = row
-    return ServerFacts(wal_level, user, replicates, login, login_exists, major)
+    wal_level, user, replicates, superuser, login_exists, major = row
+    return ServerFacts(
+        wal_level, user, replicates, superuser, login, login_exists, major
+    )
 
 
 def read_server(upstream: str) -> ServerFacts:
@@ -165,6 +174,10 @@ async def _bootstrap(upstream: str) -> None:
             "SELECT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = $1)",
             document["publication"],
         ):
+            # Review note (2026-11-16): an existing publication is left as is, as
+            # production's once-only bootstrap leaves it; locally zero-cache connects as
+            # the stack's user, who created the database, so the login role's grants
+            # never gate it.
             return
         sql = _bootstrap_module().bootstrap_sql(
             document["zero_server_db_login"],
@@ -202,8 +215,20 @@ def pinned_node() -> Path:
 def run_until_stopped(command: list[str], env: dict[str, str]) -> int:
     """Run *command* in the service folder until it exits, passing a TERM on to it; a
     group kill would end `tee` first and miss zero-cache's detached workers."""
+    started: list[subprocess.Popen[bytes]] = []
+    stopping: list[bool] = []
+
+    def forward(*_: object) -> None:
+        """Pass a TERM on to the command, or keep it until the command has started."""
+        stopping.append(True)
+        for child in started:
+            child.send_signal(signal.SIGTERM)
+
+    signal.signal(signal.SIGTERM, forward)
     with subprocess.Popen(command, cwd=ZERO, env=env or None) as child:
-        signal.signal(signal.SIGTERM, lambda *_: child.send_signal(signal.SIGTERM))
+        started.append(child)
+        if stopping:
+            child.send_signal(signal.SIGTERM)
         return child.wait()
 
 
@@ -214,6 +239,9 @@ def launch_zero(zero_env: dict[str, str]) -> int:
     env = {**os.environ, **zero_env}
     env["PATH"] = f"{bin_folder}{os.pathsep}{env.get('PATH', '')}"
     npm = str(bin_folder / "npm")
+    # Review note (2026-11-16): web's make target only adds missing links and never
+    # removes `.package-lock.json`, so `npm ci` runs once per checkout, as the
+    # runbook says.
     if not (ZERO / "node_modules" / ".package-lock.json").exists():
         subprocess.run([npm, "ci"], cwd=ZERO, env=env, check=True)
     return run_until_stopped([npm, "start"], env)
@@ -233,12 +261,13 @@ def start(
     Zero; anything missing stops the start with what to do."""
     try:
         upstream = upstream_url(database_url)
+        zero_env = zero_environment(checkout, upstream, web_port, api_url)
         facts = read_server(upstream)
         if statements := setup_statements(facts):
             print(setup_message(statements, facts), flush=True)
             return 1
         bootstrap(upstream)
-        return launch(zero_environment(checkout, upstream, web_port, api_url))
+        return launch(zero_env)
     except Refused as refusal:
         print(f"dev zero: {refusal}", flush=True)
         return 1
@@ -302,6 +331,9 @@ def main(argv: Sequence[str]) -> int:
     database_url = get_api_settings().required_database_url()
     if args.action == "drop":
         return drop(ROOT, database_url=database_url)
+    # Review note (2026-11-16): the web reads PORT and GE_API_INTERNAL_URL from its
+    # process environment too (`scripts/web_dev.py`), and neither mise task loads
+    # `.env`, so the web and its Zero always see the same two values.
     port = os.environ.get("PORT")
     return start(
         ROOT,

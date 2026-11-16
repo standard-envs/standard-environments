@@ -189,7 +189,8 @@ psql postgresql://ge:ge@localhost:5432/postgres -tAc "show wal_level"   # logica
 ```
 
 `wal_level = logical` lets zero-cache read the database's changes. zero-cache connects
-as `ge`, which needs REPLICATION to hold its slot. `ge` cannot grant itself either,
+as `ge`, which needs REPLICATION to hold its slot (a superuser stack user needs none,
+and is not asked for it). `ge` cannot grant itself either,
 because it may not run `ALTER SYSTEM` or alter a role. The third role has production's
 login name (`zero_server_db_login` in `services/zero/publication.json`) because every
 `migrate.py` run's `converge` grants that login the published columns and fails without
@@ -220,7 +221,8 @@ PORT=3090 GE_API_INTERNAL_URL=http://localhost:8020 \
 ```
 
 The API that mints a sync token is the one that checks it, so the secret never leaves
-that shell. zero-cache asks `http://127.0.0.1:<API port>/sync/authorize` directly, and
+that shell. zero-cache asks `http://127.0.0.1:<API port>/sync/authorize` directly,
+with the port from `GE_API_INTERNAL_URL`; a URL that names no port stops the start, and
 its replica lives in `.ge-data/zero/` of the checkout. Its log is
 `logs/zero-<date>.log`. Each start takes one logical slot (`ge_display_0_a` on the first
 start, 2026-11-16) and gets an admin password made for that start, which zero-cache
