@@ -44,7 +44,7 @@ def local_dsn() -> str:
     dsn = os.environ.get("GE_API_TEST_DATABASE_URL", DEFAULT_DSN)
     parsed = urlsplit(dsn)
     if (
-        parsed.scheme not in {"postgresql", "postgresql+asyncpg", "postgresql+psycopg"}
+        parsed.scheme not in {"postgresql+asyncpg", "postgresql+psycopg"}
         or parsed.hostname not in {"localhost", "127.0.0.1", "::1"}
         or parsed.query
         or parsed.fragment

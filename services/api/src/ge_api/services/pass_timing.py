@@ -60,10 +60,8 @@ def lap(
 class PassTally:
     """What one rebuild pass has counted, readable even after it raised."""
 
-    kind: str
-    owner_id: UUID
     laps: dict[str, float] = field(default_factory=dict)
-    counts: Counter[str] = field(default_factory=Counter)
+    counts: Counter[Count] = field(default_factory=Counter)
 
 
 #: The tally of the pass this task is running, absent outside one.
@@ -94,7 +92,7 @@ def pass_count(name: Count) -> None:
 def timed_pass(kind: str, owner_id: UUID) -> Iterator[PassTally]:
     """Tally one rebuild pass of an owner for the length of the block and log its line
     in `finally`, so a pass that raises still logs what it counted."""
-    tally = PassTally(kind, owner_id)
+    tally = PassTally()
     token = PASS.set(tally)
     started = time.monotonic()
     try:

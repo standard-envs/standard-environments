@@ -117,3 +117,10 @@
   status: pass
   method: "Re-read the pass's timing line section after this round's edits (the line's fields as prose, how total_ms and the step sum are rounded, setups counted when a build starts, the Literal labels, the script's database guard) against pass_timing.py, the pass_count placement in leaderboard_model_refresh.py, scripts/time_board_rebuild.py local_dsn and the tests that hold them; the rest of the note was not re-read in this round."
   details: "Fenced sample line replaced by prose; setups defined as builds started, a failed one counted like a failed group; names cli/tests/test_time_board_rebuild.py in covers and in the script sentence; dense sentences split."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-01-rebuild-timings"
+  at: "2026-11-16T21:58:22Z"
+  kind: reread
+  status: pass
+  method: "Re-read the two edited sentences of the pass's timing line section (the counter keyed by Count, and the script's guard naming the async drivers) against pass_timing.py PassTally.counts and scripts/time_board_rebuild.py local_dsn; the rest of the note was not re-read in this round."
+  details: "Names the counter's key type and that the script accepts only postgresql+asyncpg and postgresql+psycopg URLs (review round 4)."
