@@ -2954,6 +2954,35 @@
         "title": "AuthoringTreeRead",
         "type": "object"
       },
+      "BehindForkPage": {
+        "description": "Behind members from one candidate page, with its next scanned ordinal.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BehindForkRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "BehindForkPage",
+        "type": "object"
+      },
       "BehindForkRead": {
         "description": "A benchmark member the reader owns that an Update would move from its origin\nversion to the origin's newest accepted one.",
         "properties": {
@@ -39462,7 +39491,7 @@
     },
     "/custom-benchmarks/{benchmark_id}/behind-forks": {
       "get": {
-        "description": "The caller's members whose origin has a newer accepted version they may run, in\nmember order: what Update all to latest version would update.",
+        "description": "One candidate page of the caller's members whose origin has a newer accepted\nversion they may run, in member order, with the next scanned ordinal.",
         "operationId": "listBehindForks",
         "parameters": [
           {
@@ -39474,6 +39503,35 @@
               "title": "Benchmark Id",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
           }
         ],
         "responses": {
@@ -39481,11 +39539,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/BehindForkRead"
-                  },
-                  "title": "Response Listbehindforks",
-                  "type": "array"
+                  "$ref": "#/components/schemas/BehindForkPage"
                 }
               }
             },

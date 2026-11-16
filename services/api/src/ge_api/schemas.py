@@ -2746,6 +2746,13 @@ class BehindForkRead(BaseModel):
     to_version: int
 
 
+class BehindForkPage(BaseModel):
+    """Behind members from one candidate page, with its next scanned ordinal."""
+
+    items: list[BehindForkRead]
+    next_cursor: int | None
+
+
 class ForkUpdateRequest(BaseModel):
     """The origin version the owner was shown, and conflicts whose fork copy stays."""
 

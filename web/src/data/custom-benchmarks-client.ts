@@ -594,24 +594,44 @@ const behindForkWireSchema = z.object({
   to_version: z.number().int().positive(),
 });
 
+const behindForkPageWireSchema = z.object({
+  items: z.array(behindForkWireSchema),
+  next_cursor: z.number().int().nonnegative().max(2 ** 31 - 1).nullable(),
+});
+
 /** The caller's members an update would bring to their origin's newest accepted version. */
 export async function fetchBehindForks(
   benchmarkId: string,
   signal?: AbortSignal,
 ): Promise<readonly BehindFork[]> {
-  const wire = z.array(behindForkWireSchema).parse(
-    await fetchCustomBenchmarkJson(
-      `/custom-benchmarks/${encodeURIComponent(benchmarkId)}/behind-forks`,
-      { signal },
-    ),
-  );
-  return wire.map((row) => ({
-    taskId: row.task_id,
-    org: row.org,
-    name: row.name,
-    fromVersion: row.from_version,
-    toVersion: row.to_version,
-  }));
+  const members: BehindFork[] = [];
+  let cursor: number | undefined;
+  for (;;) {
+    signal?.throwIfAborted();
+    const params = new URLSearchParams({ limit: "500" });
+    if (cursor !== undefined) params.set("cursor", String(cursor));
+    const page = behindForkPageWireSchema.parse(
+      await fetchCustomBenchmarkJson(
+        `/custom-benchmarks/${encodeURIComponent(benchmarkId)}/behind-forks?${params}`,
+        { signal },
+      ),
+    );
+    signal?.throwIfAborted();
+    members.push(
+      ...page.items.map((row) => ({
+        taskId: row.task_id,
+        org: row.org,
+        name: row.name,
+        fromVersion: row.from_version,
+        toVersion: row.to_version,
+      })),
+    );
+    if (page.next_cursor === null) return members;
+    if (cursor !== undefined && page.next_cursor <= cursor) {
+      throw new Error("Behind-forks cursor did not advance");
+    }
+    cursor = page.next_cursor;
+  }
 }
 
 export interface ForkProgress {

@@ -379,31 +379,60 @@ async def _merge(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class BehindFork:
+    """An owned member and the origin versions an update would move between."""
+
+    task_id: UUID
+    org: str
+    name: str
+    from_version: int
+    to_version: int
+
+
 async def behind_forks(
-    session: AsyncSession, principal: Principal, benchmark_id: UUID
-) -> list[tuple[Task, int, int]]:
-    """Each member the reader could update now, with its origin version and the newer
-    one, in member order: the chip's `can_update` rule, with one origin query."""
+    session: AsyncSession,
+    principal: Principal,
+    benchmark_id: UUID,
+    *,
+    limit: int,
+    cursor: int | None = None,
+) -> tuple[list[BehindFork], int | None]:
+    """Scan one page of the reader's current forks in member order; the cursor
+    advances over current or unrunnable origins even when no fork is behind."""
     await load_owned(session, principal, benchmark_id, edit=False)
-    rows = await session.execute(
-        member_rows_query(benchmark_id, principal).where(
+    # This stored-row read bounds candidates before origin enrichment; admission
+    # gates live leaderboard computation rather than bounded stored-row pages.
+    query = (
+        member_rows_query(benchmark_id, principal)
+        .with_only_columns(
+            CustomBenchmarkTask.ordinal,
+            Task.task_id,
+            Task.org,
+            Task.name,
+            Task.forked_from_digest,
+        )
+        .where(
             Task.contributor_id == principal.user_id,
             Task.forked_from_digest.is_not(None),
             Task.superseded_by_task_id.is_(None),
         )
+        .limit(limit + 1)
     )
-    members = [task for _, task in rows.tuples()]
+    if cursor is not None:
+        query = query.where(CustomBenchmarkTask.ordinal > cursor)
+    candidates = (await session.execute(query)).tuples().all()
+    members = candidates[:limit]
+    next_cursor = members[-1][0] if len(candidates) > limit else None
     found = await fork_origins(
-        session, principal, {task.forked_from_digest or "" for task in members}
+        session, principal, {parent or "" for _, _, _, _, parent in members}
     )
-    behind: list[tuple[Task, int, int]] = []
-    for task in members:
-        version, latest, runnable = found.get(
-            task.forked_from_digest or "", (0, None, False)
-        )
+    behind: list[BehindFork] = []
+    for _, task_id, org, name, parent in members:
+        version, latest, runnable = found.get(parent or "", (0, None, False))
         if runnable and latest is not None:
-            behind.append((task, version, latest))
-    return behind
+            behind.append(BehindFork(task_id, org, name, version, latest))
+    return behind, next_cursor
 
 
 async def plan_update(

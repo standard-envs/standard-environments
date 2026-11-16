@@ -1050,10 +1050,15 @@ overlay took the header's size and covered "Keep my copy".
 
 A benchmark's owner can update every behind fork in it at once (#1841, third slice, 2026-11-15).
 `GET /custom-benchmarks/{id}/behind-forks` (`fork_updates.behind_forks`) lists, in member order,
-each member whose chip would say `can_update`, as `{task_id, org, name, from_version,
-to_version}`: `load_owned(edit=False)` (404 for a benchmark the caller cannot see), one member
-query kept to the caller's own unsuperseded forks, and `fork_origins`. It has no row limit and sends
-the same statements for one behind member or many (`test_fork_origin.py`). The header's menu
+each member whose chip would say `can_update`, as `{items, next_cursor}`; each item holds
+`{task_id, org, name, from_version, to_version}`. `load_owned(edit=False)` gives 404 for a benchmark
+the caller cannot see. A page projects only the caller's unsuperseded fork identifiers, names and origin digests,
+then asks `fork_origins` for that page's origin digests. `limit` follows the shared list maximum
+(500 by default), and `cursor` continues after the last scanned member ordinal. An empty items
+list can still have a next cursor when those origins are current or cannot be run. The client
+follows cursors until null, including empty pages, so Update all still includes every eligible
+member; cancelling the list read stops further pages. This bounds each request before
+origin enrichment and avoids full task/membership objects (`test_fork_origin.py`). The header's menu
 (`RowMenu label="Benchmark actions"`) shows "Update all to latest version" only when the benchmark is
 the caller's, `editable` (live, and unpublished unless the caller is an admin), and the list is not
 empty: `repoint_members`'s conditions, so the members always move. The list is read on every tab,

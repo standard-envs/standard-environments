@@ -40,6 +40,7 @@ from ge_api.schemas import (
     AnalyzeBoardRead,
     AnalyzeBoardStatus,
     AnalyzeNewTrials,
+    BehindForkPage,
     BehindForkRead,
     BenchmarkLeaderboardPage,
     BenchmarkLeaderboardSettings,
@@ -536,29 +537,34 @@ async def list_benchmark_tasks(
 
 @router.get(
     "/{benchmark_id}/behind-forks",
-    response_model=list[BehindForkRead],
+    response_model=BehindForkPage,
     responses=_ERRORS,
     summary="Members the caller could update from their origin",
 )
 async def list_behind_forks(
-    benchmark_id: UUID, principal: CurrentUser, session: DbSession
-) -> list[BehindForkRead]:
-    """The caller's members whose origin has a newer accepted version they may run, in
-    member order: what Update all to latest version would update."""
+    benchmark_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    settings: ApiConfig,
+    limit: Annotated[int, Query(ge=1)] = 500,
+    cursor: Annotated[int | None, Query(ge=0, le=2**31 - 1)] = None,
+) -> BehindForkPage:
+    """One candidate page of the caller's members whose origin has a newer accepted
+    version they may run, in member order, with the next scanned ordinal."""
     try:
-        behind = await behind_forks(session, principal, benchmark_id)
+        behind, next_cursor = await behind_forks(
+            session,
+            principal,
+            benchmark_id,
+            limit=min(limit, settings.max_page_size),
+            cursor=cursor,
+        )
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
-    return [
-        BehindForkRead(
-            task_id=task.task_id,
-            org=task.org,
-            name=task.name,
-            from_version=from_version,
-            to_version=to_version,
-        )
-        for task, from_version, to_version in behind
-    ]
+    return BehindForkPage(
+        items=[BehindForkRead(**asdict(fork)) for fork in behind],
+        next_cursor=next_cursor,
+    )
 
 
 @router.get(
