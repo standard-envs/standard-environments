@@ -2,7 +2,7 @@
 refuses a keyed run, or the row still holds a reward no longer everyone's."""
 
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pytest
@@ -606,6 +606,32 @@ async def test_a_run_that_only_loses_a_key_floors_its_old_key_holders(
     await _answer_asks(session)
 
     assert str(job.job_id) in await _floors(session, NON_OWNER)
+
+
+def _zero_ms(at: datetime) -> float:
+    """*at* as zero-cache's `timestampToFpMillis` carries it: whole milliseconds plus
+    the leftover microseconds, so the replica's `computedAt` keeps sub-ms time."""
+    micros = (at - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(microseconds=1)
+    return float(micros // 1000) + float(micros % 1000 * 1000) * 1e-6
+
+
+async def test_a_floor_admits_its_own_row_and_no_row_from_earlier_in_its_millisecond(
+    session, users
+) -> None:
+    """The floor matches the rewritten row's `computedAt` to the microsecond, so a
+    replica row written a microsecond earlier, inside the same millisecond, fails it."""
+    job, trial, _task = await _public_run(session)
+    trial.owner_only = True
+    await session.flush()
+
+    await _answer_asks(session)
+
+    computed = await session.scalar(
+        sa.select(RunListRow.computed_at).where(RunListRow.job_id == job.job_id)
+    )
+    floor = (await _floors(session, NON_OWNER))[str(job.job_id)]
+    assert floor == _zero_ms(computed)
+    assert floor > _zero_ms(computed - timedelta(microseconds=1))
 
 
 async def test_a_pass_that_narrows_nothing_leaves_no_floor(session, users) -> None:

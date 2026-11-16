@@ -16,15 +16,15 @@ const job = (n: number) => `abcdef00-0000-4000-8000-${String(n).padStart(12, '0'
 /** The task runs 1 and 2 belong to, the dataset run 3 is keyed to and the custom benchmark run 4 is keyed to, each as stored (lower case). */
 const TASK = 'fedcba00-0000-4000-8000-000000000001', DATASET = 'fedcba00-0000-4000-8000-000000000002', BENCHMARK = 'fedcba00-0000-4000-8000-000000000003';
 
-/** An in-memory replica of the two run tables under the schema's own names, holding RUNS and their keys, the *running* ones in flight. */
-function replica(running: number[] = []): QueryDelegate {
+/** An in-memory replica of the two run tables under the schema's own names, holding RUNS and their keys, the *running* ones in flight, each row computed at *computed* (else 0). */
+function replica(running: number[] = [], computed: Record<number, number> = {}): QueryDelegate {
   const db = new Database(silent, ':memory:');
   db.exec(`CREATE TABLE "runList" ("jobId" TEXT PRIMARY KEY, "row" TEXT, "submittedBy" TEXT, "submittedAt" REAL, "status" TEXT, "statusRank" REAL,
     "hasReward" INTEGER, "bestReward" REAL, "taskId" TEXT, "grouped" INTEGER, "graded" INTEGER, "purged" INTEGER, "computedAt" REAL)`);
   db.exec('CREATE TABLE "runListKeys" ("jobId" TEXT, "key" TEXT, PRIMARY KEY ("jobId", "key"))');
   for (const [n, reward] of RUNS) {
-    db.prepare(`INSERT INTO "runList" VALUES (?, '{}', NULL, ?, ?, 2, ?, ?, ?, 0, 0, 0, 0)`)
-      .run(job(n), 1000 + n, running.includes(n) ? 'running' : 'succeeded', reward === null ? 0 : 1, reward, n <= 2 ? TASK : null);
+    db.prepare(`INSERT INTO "runList" VALUES (?, '{}', NULL, ?, ?, 2, ?, ?, ?, 0, 0, 0, ?)`)
+      .run(job(n), 1000 + n, running.includes(n) ? 'running' : 'succeeded', reward === null ? 0 : 1, reward, n <= 2 ? TASK : null, computed[n] ?? 0);
     for (const key of ['audience:public', ...(n === 3 ? [`dataset:${DATASET}`] : []), ...(n === 4 ? [`cb:${BENCHMARK}`] : [])]) {
       db.prepare('INSERT INTO "runListKeys" VALUES (?, ?)').run(job(n), key);
     }
@@ -94,6 +94,18 @@ test('a run whose replica row is older than its floor leaves every runs query un
     assert.deepEqual((await listed(delegate, {}, floored(at))).map(r => r.id), shown.map(job), `list, floor ${at}`);
     assert.deepEqual(await active(delegate, floored(at)), shown.map(job), `active, floor ${at}`);
     assert.deepEqual(await byIds(delegate, [1, 2, 3].map(job), floored(at)), shown.filter(n => n <= 3).map(job).sort(), `byIds, floor ${at}`);
+  }
+});
+
+/** Floors from separate passes carry their own times, so each run is held to its own floor, to the sub-millisecond. */
+test('two runs floored at different times each pass or fail only against their own floor', async () => {
+  const delegate = replica([1, 2, 3, 4, 5], {1: 1000.25, 2: 2000.5});
+  const floored = (one: number, two: number) => ({...ctx, runFloors: [{id: job(1), at: one}, {id: job(2), at: two}]});
+  for (const [one, two, shown] of [[1000.25, 2000.75, [5, 4, 3, 1]], [1000.5, 2000.5, [5, 4, 3, 2]], [1000, 2000, [5, 4, 3, 2, 1]], [2000.5, 1000.25, [5, 4, 3, 2]]] as const) {
+    const context = floored(one, two);
+    assert.deepEqual((await listed(delegate, {}, context)).map(r => r.id), shown.map(job), `list, floors ${one} and ${two}`);
+    assert.deepEqual(await active(delegate, context), shown.map(job), `active, floors ${one} and ${two}`);
+    assert.deepEqual(await byIds(delegate, [1, 2].map(job), context), shown.filter(n => n <= 2).map(job).sort(), `byIds, floors ${one} and ${two}`);
   }
 });
 

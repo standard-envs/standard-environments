@@ -1,10 +1,10 @@
 """Zero's permission endpoint: which resources and stored pages a viewer may read now,
 decided by the application's own read policies and written nowhere."""
 
-import math
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 from uuid import UUID
 
@@ -189,6 +189,13 @@ class SyncAuthorizationRequest(BaseModel):
     # allows no cap without a dated incident, and a Zero request names at most 100
     # queries (`wireRequest`, handler.ts), so the list is bounded before it arrives.
     run_lists: list[RunListSelection] = Field(default_factory=list)
+
+
+def zero_millis(at: datetime) -> float:
+    """*at* as zero-cache's `timestampToFpMillis` turns a timestamptz into `computedAt`:
+    whole milliseconds plus the leftover microseconds, in the same float arithmetic."""
+    micros = (at - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(microseconds=1)
+    return float(micros // 1000) + float(micros % 1000 * 1000) * 1e-6
 
 
 def signing_key(settings: ApiSettings) -> str:
@@ -502,9 +509,9 @@ async def authorize(
     if body.run_lists:
         answer["run_keys"] = run_keys
         live = [r.id for r in run_resources if r.kind == "run_extra"]
-        # Whole milliseconds, never above Zero's own `computedAt` for the same instant.
+        # Equal to Zero's `computedAt` for the same instant, and above any earlier one.
         answer["run_floors"] = [
-            {"id": str(job_id), "at": math.floor(at.timestamp() * 1000)}
+            {"id": str(job_id), "at": zero_millis(at)}
             for job_id, at in await session.execute(run_floors(run_keys, live))
         ]
     return answer
