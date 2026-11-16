@@ -179,10 +179,14 @@ survive the restart; activities in flight retry after their heartbeat timeout.
   reconcile loop; terminating it stops every housekeeping sweep and the dispatcher's 30 s
   nudge until the next worker start signal-with-starts it again. A single sweep is turned off
   by its setting, since `schedules.housekeeping` is the registry the loop runs.
-- An `analyze-rebuild-<kind>-<owner>` run whose workflow tasks keep timing out (`TemporalReportedProblems`
-  shows `WorkflowTaskTimedOut`, no pending activity) cannot replay its history and never recovers.
-  Terminate it with `-r <run id>`, since cancel needs a workflow task; board marks stay in Postgres
-  and the next ask starts a fresh run that opens with a pass (2026-11-16, #2007).
+- An `analyze-rebuild-<kind>-<owner>` run whose workflow tasks still time out once the worker's
+  load has settled cannot replay its history and never recovers. `TemporalReportedProblems` then
+  shows `WorkflowTaskTimedOut` with no pending activity, while other runs complete their workflow
+  tasks. Timeouts in the replay burst after a worker restart clear on their own
+  ([worker loop runbook](worker-loop.md)). Terminate the stuck run with
+  `temporal workflow terminate -w <workflow id> -r <run id>`, since cancel needs a workflow task.
+  Board marks stay in Postgres, and the next ask starts a fresh run that opens with a pass
+  (2026-11-16, #2007).
 
 ## Loss recovery
 
