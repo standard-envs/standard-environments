@@ -22,7 +22,7 @@ from ge_api.services import (
     leaderboard_model_groups,
     leaderboard_model_refresh,
 )
-from ge_api.services.analyze_parts import DEFINITION, marks_of
+from ge_api.services.analyze_parts import DEFINITION, RebuildPass, marks_of
 from ge_api.services.analyze_rebuild import REBUILD_KEY
 from ge_api.testing import (
     build_setup,
@@ -117,7 +117,8 @@ async def test_model_definition_edit_replaces_only_its_prepared_page(session, us
 async def test_failed_model_refresh_keeps_mark_without_workflow_spin(
     session, users, monkeypatch
 ):
-    """A failed refresh remains recoverable without endless immediate passes."""
+    """A failed refresh asks for no immediate pass and reports the failure, so the
+    workflow's wait runs the setup again."""
     benchmark, tasks = await _benchmark(session, 1)
     settings, _ = await _settings(session, benchmark, tasks)
 
@@ -126,9 +127,9 @@ async def test_failed_model_refresh_keeps_mark_without_workflow_spin(
         raise RuntimeError("read failed")
 
     monkeypatch.setattr(leaderboard_model_refresh, "store_model_group_settings", fail)
-    assert not await leaderboard_model_refresh.rebuild_model_group_settings(
+    assert await leaderboard_model_refresh.rebuild_model_group_settings(
         worker_sessions(session), "benchmark", benchmark.benchmark_id
-    )
+    ) == RebuildPass(failed=True)
     assert (await _current(session, settings)).dirty
 
 
@@ -136,7 +137,7 @@ async def test_a_failed_stamp_is_logged_and_leaves_the_setup_for_the_next_pass(
     session, users, monkeypatch
 ):
     """A build whose stamp fails counts as a failed build: the pass ends without
-    raising and the setup stays dirty."""
+    raising, reports the failure, and the setup stays dirty."""
     benchmark, tasks = await _benchmark(session, 1)
     settings, _ = await _settings(session, benchmark, tasks)
 
@@ -145,9 +146,10 @@ async def test_a_failed_stamp_is_logged_and_leaves_the_setup_for_the_next_pass(
         raise RuntimeError("stamp failed")
 
     monkeypatch.setattr(leaderboard_model_refresh, "_stamp_built", fail)
-    await leaderboard_model_refresh.rebuild_model_group_settings(
+    rebuilt = await leaderboard_model_refresh.rebuild_model_group_settings(
         worker_sessions(session), "benchmark", benchmark.benchmark_id
     )
+    assert rebuilt.failed
     assert (await _current(session, settings)).dirty
 
 

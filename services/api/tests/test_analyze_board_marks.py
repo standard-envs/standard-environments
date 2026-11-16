@@ -18,6 +18,7 @@ from test_analyze_board import _boards, _scored
 from test_custom_benchmark_rounds_api import FINISHED, OWNER, _benchmark, _trial
 from test_watched_groups import _slot
 
+from ge_api.db import background
 from ge_api.db.tables import (
     AnalyzeBoardPart,
     AnalyzeGroupStats,
@@ -291,7 +292,7 @@ async def test_a_score_landing_before_the_hold_keeps_its_mark_owed(session, user
     value, changes = await _stored_mark(session, board)
     assert value == {"why": "score"}
     assert changes == [["org", "a", ["d1"]], ["org", "b", ["d2"]]]
-    assert await analyze_parts.owes_a_pass(session, [board])
+    assert await analyze_stats.marked_owners(session, [board], owed=True)
 
 
 async def test_a_definition_mark_is_never_weakened_to_a_data_mark(session, users):
@@ -619,29 +620,51 @@ async def test_a_job_in_no_run_never_asks_past_the_gap(session, users):
     assert RUN_FINISHED_KEY not in info
 
 
-async def test_a_failed_start_leaves_the_mark_for_the_next_read(
+def _starter_down_for(tried: list[tuple], failures: int):
+    """A starter that records each call and fails the first *failures* of them, as an
+    unreachable Temporal does."""
+
+    async def start(kind, owner, run_finished):
+        """Record the start; fail while Temporal is still down."""
+        tried.append((kind, owner, run_finished))
+        if len(tried) <= failures:
+            raise RuntimeError("temporal is down")
+
+    return start
+
+
+async def test_a_failed_start_keeps_the_mark_and_is_retried_until_it_succeeds(
     isolated_engine, monkeypatch
 ):
-    """The ask is lost, the mark is not, and the next read asks again."""
-    tried: list[tuple[str, object, bool]] = []
-
-    async def down(kind, owner, run_finished):
-        """Temporal is unreachable."""
-        tried.append((kind, owner, run_finished))
-        raise RuntimeError("temporal is down")
-
-    monkeypatch.setattr(analyze_rebuild, "_starter", down)
+    """The commit's start fails, the mark stays, and the process tries the start again
+    after its wait; an owner whose start succeeded is started once."""
+    tried: list[tuple] = []
+    monkeypatch.setattr(analyze_rebuild, "_starter", _starter_down_for(tried, 1))
+    monkeypatch.setattr(background, "FIRST_RETRY_WAIT", 0.0)
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
-    board, owner = uuid4(), ("benchmark", uuid4())
+    board, owner, other = uuid4(), ("benchmark", uuid4()), ("dataset", uuid4())
+    first, second = sorted([owner, other])
     async with factory() as session:
         await analyze_parts.mark_boards(session, [board])
-        request_rebuilds(session, [owner], run_finished=True)
+        request_rebuilds(session, [owner, other], run_finished=True)
         await session.commit()
-    await asyncio.sleep(0)
-    await asyncio.sleep(0)
-    assert tried == [(*owner, True)]
     async with factory() as session:
         assert board in await analyze_parts.marks_of(session, [board])
+    await background.drain_beside()
+    assert tried == [(*first, True), (*second, True), (*first, True)]
+
+
+async def test_two_failed_starts_for_one_owner_leave_one_retry(monkeypatch):
+    """Each failed start of an owner would otherwise add a retry of its own, and a run
+    of failures would pile them up; the second failure finds the first's retry."""
+    tried: list[tuple] = []
+    monkeypatch.setattr(analyze_rebuild, "_starter", _starter_down_for(tried, 2))
+    monkeypatch.setattr(background, "FIRST_RETRY_WAIT", 0.0)
+    owner = ("benchmark", uuid4())
+    analyze_rebuild.start_rebuilds([owner])
+    analyze_rebuild.start_rebuilds([owner])
+    await background.drain_beside()
+    assert len(tried) == 3
 
 
 async def test_a_pass_over_an_unchanged_board_writes_nothing(session, users):
@@ -890,34 +913,36 @@ async def test_a_held_boards_status_says_a_run_is_in_progress_and_asks_no_rebuil
     session, users, monkeypatch
 ):
     """A score mark reads as a run in progress, for a viewer Zero does not serve too,
-    and once a pass has held it starts no other: the next score or run's end does."""
+    and the read starts no rebuild, owed or held: the commit that marked it asked."""
     benchmark, stored = await _board(session)
     principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
-    asked: list[object] = []
-    monkeypatch.setattr(analyze_stats, "start_rebuilds", asked.append)
+    asked: list[tuple] = []
+    monkeypatch.setattr(analyze_rebuild, "_starter", _starter_down_for(asked, 0))
     read = analyze_stats.read_group_status
     scored = [("org", "a", ["d1"])]
     await analyze_parts.mark_boards(
         session, [stored.board_id], analyze_parts.SCORE, scored
     )
-    # No pass has held it yet, so the read asks: a lost ask is recovered here.
     status = await read(session, principal, benchmark, stored.group_id, None)
     assert (status["run_in_progress"], status["scores_updating"]) == (True, True)
-    assert len(asked) == 1
     [(digest, _)] = (await analyze_parts.marks_of(session, [stored.board_id])).values()
     await analyze_parts.hold_mark(session, stored.board_id, digest)
-    asked.clear()
     status = await read(session, principal, benchmark, stored.group_id, None)
     assert (status["run_in_progress"], status["scores_updating"]) == (True, True)
+    await background.drain_beside()
     assert asked == []
-    # The next score makes the mark owed again.
+    owed = analyze_stats.marked_owners
+    assert await owed(session, [stored.board_id], owed=True) == set()
+    # The next score makes the mark owed again, for its writer's ask, not the read's.
     await analyze_parts.mark_boards(
         session, [stored.board_id], analyze_parts.SCORE, scored
     )
+    assert await owed(session, [stored.board_id], owed=True) == {
+        ("benchmark", benchmark.benchmark_id)
+    }
     await read(session, principal, benchmark, stored.group_id, None)
-    assert len(asked) == 1
-    asked.clear()
     await analyze_parts.mark_boards(session, [stored.board_id])
     status = await read(session, principal, benchmark, stored.group_id, None)
     assert status["run_in_progress"] is False
-    assert len(asked) == 1
+    await background.drain_beside()
+    assert asked == []

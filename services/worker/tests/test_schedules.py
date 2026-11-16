@@ -859,3 +859,12 @@ async def test_the_listing_wake_runs_only_where_this_deployment_lists(
         wake.assert_awaited_once_with(service._sessionmaker)
     else:
         wake.assert_not_awaited()
+
+
+def test_no_row_re_asks_analyze_rebuilds_on_a_timer() -> None:
+    """The writes that mark a board ask for its rebuild in their commit, a failed start
+    retries and each process start runs one pass, so no row asks on a clock."""
+    rows = {row.schedule_id: row for row in housekeeping(WorkerSettings())}
+
+    assert "analyze-rebuild-ask" not in rows
+    assert "ask_for_analyze_rebuilds" not in {row.method for row in rows.values()}

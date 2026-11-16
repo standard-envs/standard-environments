@@ -165,11 +165,11 @@ async def test_a_revision_or_a_missing_page_reads_live(client, session, users):
 
 
 async def test_a_freshly_saved_group_answers_building_until_its_pass_runs(
-    client, session, users, monkeypatch
+    client, session, users
 ):
     """KD2: a group saved moments ago (its marked placeholder only) reads no evidence
-    and answers Building, asking its owner's pass; the next read is stored."""
-    from ge_api.services import stored_leaderboard
+    and answers Building, asking nothing: the save's commit asked its owner's pass."""
+    from ge_api.services.analyze_rebuild import REBUILD_KEY
     from ge_api.services.analyze_stats import mark_saved_groups, rebuild_benchmark
 
     benchmark, group_id, _runs = await _saved(client, session)
@@ -183,20 +183,14 @@ async def test_a_freshly_saved_group_answers_building_until_its_pass_runs(
         r for r in await _rows(session, benchmark) if str(r.group_id) == group_id
     ]
     assert placeholder.partition_id == "" and not placeholder.is_default
-    asked: list[tuple[str, UUID]] = []
-    monkeypatch.setattr(
-        stored_leaderboard,
-        "request_rebuilds",
-        lambda _session, owners: asked.extend(owners),
-        raising=False,
-    )
+    session.sync_session.info.pop(REBUILD_KEY, None)
     with statement_log(session) as statements:
         response = await _read(client, benchmark, group_id=group_id)
     assert response.status_code == 200, response.text
     assert not [s for s in statements if EVIDENCE in s]
     assert response.json()["building"] is True
     assert response.json()["items"] == []
-    assert asked == [("benchmark", benchmark.benchmark_id)]
+    assert not session.sync_session.info.get(REBUILD_KEY)
     await rebuild_benchmark(worker_sessions(session), benchmark.benchmark_id)
     built = (await _read(client, benchmark, group_id=group_id)).json()
     assert built["building"] is False
@@ -204,29 +198,23 @@ async def test_a_freshly_saved_group_answers_building_until_its_pass_runs(
 
 
 async def test_a_group_its_rebuild_left_no_row_reads_live_and_asks_nothing(
-    client, session, users, monkeypatch
+    client, session, users
 ):
     """A rebuild drops every row of a group whose tasks or runs became unavailable, so
     no row reads live (an unavailable group's actionable 404), never Building."""
-    from ge_api.services import stored_leaderboard
+    from ge_api.services.analyze_rebuild import REBUILD_KEY
 
     benchmark, group_id, _runs = await _saved(client, session)
     await session.execute(
         sa.delete(AnalyzeGroupStats).where(AnalyzeGroupStats.group_id == group_id)
     )
-    asked: list[tuple[str, UUID]] = []
-    monkeypatch.setattr(
-        stored_leaderboard,
-        "request_rebuilds",
-        lambda _session, owners: asked.extend(owners),
-        raising=False,
-    )
+    session.sync_session.info.pop(REBUILD_KEY, None)
     with statement_log(session) as statements:
         response = await _read(client, benchmark, group_id=group_id)
     assert response.status_code == 200, response.text
     assert [s for s in statements if EVIDENCE in s]
     assert response.json()["building"] is False
-    assert asked == []
+    assert not session.sync_session.info.get(REBUILD_KEY)
 
 
 async def test_start_up_pass_stores_pages_for_boards_stored_before_pages(
@@ -649,16 +637,22 @@ async def test_stored_groups_summary_equals_live_read_groups(
     assert hidden.json() == expected.model_dump(mode="json")
 
 
-async def test_a_held_boards_groups_summary_asks_for_no_rebuild(
+async def test_a_groups_summary_asks_for_no_rebuild_held_or_owed(
     client, session, users, monkeypatch
 ):
-    """A summary whose boards a pass has held for a run is served and asks for nothing;
-    the next score makes its read ask again."""
-    asked = []
-    monkeypatch.setattr(
-        "ge_api.services.stored_leaderboard.start_rebuilds", asked.append
-    )
+    """A summary read asks for nothing whether its boards are held for a run or owe a
+    pass: the mark is the demand, and the commit that set it asked."""
+    from ge_api.services import analyze_rebuild
+
+    asked: list[tuple[str, UUID]] = []
+
+    async def starter(kind, owner_id, _run_finished) -> None:
+        """Record the start instead of calling Temporal."""
+        asked.append((kind, owner_id))
+
     benchmark, _group_id, _runs = await _saved(client, session)
+    await asyncio.sleep(0)
+    monkeypatch.setattr(analyze_rebuild, "_starter", starter)
     boards = [row.board_id for row in await _rows(session, benchmark)]
     scored = [("org", "a", ["d1"])]
     mark = analyze_parts.mark_boards
@@ -668,13 +662,15 @@ async def test_a_held_boards_groups_summary_asks_for_no_rebuild(
     await session.flush()
     session.info["score_projector"] = False
     url = f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/groups/summary"
+    session.sync_session.info.pop(analyze_rebuild.REBUILD_KEY, None)
     response = await client.get(url, headers=as_user(OWNER))
     assert response.status_code == 200, response.text
-    assert asked == []
     await mark(session, boards, analyze_parts.SCORE, scored)
     await session.flush()
     await client.get(url, headers=as_user(OWNER))
-    assert asked == [[("benchmark", benchmark.benchmark_id)]]
+    await asyncio.sleep(0)
+    assert asked == []
+    assert not session.sync_session.info.get(analyze_rebuild.REBUILD_KEY)
 
 
 async def test_backfill_marks_boards_stored_before_orders_and_the_rebuild_fills_them(
@@ -927,16 +923,27 @@ async def test_a_page_stored_without_in_progress_times_is_rebuilt_with_them(
 
 
 async def test_a_board_stored_without_unfinished_rows_is_rebuilt_with_them(
-    client, session, users
+    client, session, users, monkeypatch
 ):
     """The score worker's start marks only a stored board whose rows predate the
-    `unfinished` field, once, and the board's rebuild stores the field."""
+    `unfinished` field, once, asks its owner's rebuild in that commit, and the board's
+    rebuild stores the field."""
+    from ge_api.db.background import drain_beside
+    from ge_api.services import analyze_rebuild
     from ge_api.services.analyze_stats import mark_pages_missing_row_fields
 
     benchmark, _group_id, _runs = await _saved(client, session)
     sessions = worker_sessions(session)
     stored = next(r for r in await _rows(session, benchmark) if r.is_default)
     assert all("unfinished" in row for row in stored.page["items"])
+    await drain_beside()
+    asked: list[tuple[str, UUID]] = []
+
+    async def starter(kind, owner_id, _run_finished) -> None:
+        """Record the start instead of calling Temporal."""
+        asked.append((kind, owner_id))
+
+    monkeypatch.setattr(analyze_rebuild, "_starter", starter)
     assert await mark_pages_missing_row_fields(sessions) == 0
     old = deepcopy(stored.page)
     for row in old["items"] + old["incomplete"]:
@@ -945,6 +952,8 @@ async def test_a_board_stored_without_unfinished_rows_is_rebuilt_with_them(
     await session.flush()
     assert await mark_pages_missing_row_fields(sessions) == 1
     assert (await marks_of(session, [stored.board_id]))[stored.board_id][1] == "data"
+    await drain_beside()
+    assert asked == [("benchmark", benchmark.benchmark_id)]
     await rebuild_all_marked(sessions)
     rebuilt = next(r for r in await _rows(session, benchmark) if r.is_default)
     assert all("unfinished" in row for row in rebuilt.page["items"])

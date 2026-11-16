@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 
 from temporalio import workflow
@@ -21,21 +21,26 @@ REBUILD_GAP = timedelta(seconds=30)
 GAPPED_PASSES = "analyze-rebuild-gap"
 #: Patch id prefix; each pass appends its number (see `_handed_over`).
 SUGGESTED_HAND_OVER = "analyze-rebuild-suggested-hand-over"
+#: Gates the wait after a failed pass, so a run begun before it replays its old path.
+FAILED_PASS_WAIT = "analyze-rebuild-failed-pass-wait"
 
 
 @dataclass(frozen=True)
 class AnalyzeRebuildInput:
-    """Whose boards to rebuild: the owner's kind (benchmark, dataset) and id."""
+    """Whose boards to rebuild: the owner's kind (benchmark, dataset) and id, and the
+    passes failed in a row, kept across continue-as-new so the wait still doubles."""
 
     kind: str
     owner_id: str
     heartbeat_seconds: float = 120.0
+    failed_passes: int = 0
 
 
 @workflow.defn(name="AnalyzeBoardRebuildWorkflow")
 class AnalyzeBoardRebuildWorkflow:
     """Keyed by owner, so an ask while one runs joins it for one pass more after the
-    gap; a failed board keeps its mark, and a run's last job skips what gap is left."""
+    gap; a failed pass runs again after a doubling wait, and a run's last job skips the
+    gap."""
 
     def __init__(self) -> None:
         """No ask has arrived yet."""
@@ -64,11 +69,21 @@ class AnalyzeBoardRebuildWorkflow:
                 lambda: self.run_finished, timeout=REBUILD_GAP
             )
 
+    async def _wait_after_failure(self, failed: int) -> None:
+        """Wait `REBUILD_GAP`, doubled for each earlier failed pass in a row, before the
+        pass runs again; an ask ends the wait at once."""
+        with suppress(TimeoutError):
+            await workflow.wait_condition(
+                lambda: self.asked, timeout=REBUILD_GAP * 2 ** (failed - 1)
+            )
+
     @workflow.run
     async def run(self, request: AnalyzeRebuildInput) -> None:
-        """Rebuild the owner's marked boards until a pass and its gap saw no mark and no
-        ask."""
+        """Run passes over the owner's marked boards until one does not fail and no mark
+        or ask arrives during it or its gap."""
         gapped = workflow.patched(GAPPED_PASSES)
+        retried = workflow.patched(FAILED_PASS_WAIT)
+        failed = request.failed_passes
         for passes in range(PASSES_PER_EXECUTION):
             # The next execution opens with a pass, which answers any ask pending here.
             # A suggestion on a fresh run's first task cannot loop with no pass:
@@ -91,15 +106,23 @@ class AnalyzeBoardRebuildWorkflow:
                     result_type=bool,
                 )
             except ActivityError:
+                # A failed step or three failed tries left a mark owed: wait, rerun.
+                if retried:
+                    failed += 1
+                    await self._wait_after_failure(failed)
+                    continue
                 # A failed workflow reads no more signals: answer an ask first.
                 if self.asked:
                     continue
                 raise
+            failed = 0
             if gapped:
                 await self._wait_out_the_gap()
             if not (again or self.asked):
                 return
-        workflow.continue_as_new(request)
+        workflow.continue_as_new(
+            replace(request, failed_passes=failed) if retried else request
+        )
 
 
 __all__ = [

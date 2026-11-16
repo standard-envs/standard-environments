@@ -107,7 +107,7 @@ from ge_api.routers import (
 from ge_api.routers import (
     studio_control as studio_control_router,
 )
-from ge_api.services.analyze_rebuild import set_rebuild_starter
+from ge_api.services.analyze_rebuild import ask_owed_beside, set_rebuild_starter
 from ge_api.services.api_keys import ApiKeyRepository
 from ge_api.services.authoring import (
     AuthoringActionRefused,
@@ -354,6 +354,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         set_score_drain_starter(
             TemporalDatasetWorkflowClient(core_settings.job_temporal).start_score_drain
         )
+        # Start each owner whose rebuild start a dead process lost.
+        ask_owed_beside(app.state.sessionmaker)
         logger.info(
             "started environment=%s storage=%s identity=%s runner=%s",
             core_settings.environment_name,

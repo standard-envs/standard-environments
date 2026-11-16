@@ -5589,8 +5589,8 @@ async def _refresh_asked_listings() -> None:
     for owner in sorted(_asked_passes):
         try:
             with timed_pass("benchmark", owner) as tally:
-                again = await rebuild_owner(get_sessionmaker(), "benchmark", owner)
-                tally.counts["again"] = int(again)
+                rebuilt = await rebuild_owner(get_sessionmaker(), "benchmark", owner)
+                tally.counts["again"] = int(rebuilt.again)
                 with pass_lap("listing"):
                     await refresh_listed(get_sessionmaker(), owner)
         except Exception as exc:  # noqa: BLE001 -- the command's own commits stand

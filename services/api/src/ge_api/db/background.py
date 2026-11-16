@@ -4,21 +4,40 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine, Hashable
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
-_running: set[asyncio.Task[None]] = set()
+#: Seconds before a failed start's first retry; each retry after it waits twice as long.
+FIRST_RETRY_WAIT = 1.0
+
+_running: set[asyncio.Task[object]] = set()
+_retrying: set[Hashable] = set()
 
 
 def run_beside(start: Callable[[], Awaitable[None]], what: str) -> None:
     """Run *start* in the background; with no running loop it is skipped, and a failure
     is logged, since each caller's row stays for its next ask."""
+    _beside(_run(start, what))
+
+
+def retry_beside(
+    start: Callable[[], Awaitable[None]], what: str, key: Hashable
+) -> None:
+    """`run_beside`, trying a failed *start* again after a wait that doubles until it
+    succeeds or the process exits; one retry per *key* is in flight at a time."""
+    _beside(_retry(start, what, key))
+
+
+def _beside(work: Coroutine[Any, Any, object]) -> None:
+    """Run *work* as a tracked task, or close it unrun with no running loop."""
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
+        work.close()
         return
-    task = loop.create_task(_run(start, what))
+    task = loop.create_task(work)
     _running.add(task)
     task.add_done_callback(_running.discard)
 
@@ -34,9 +53,31 @@ async def drain_beside() -> None:
     await asyncio.gather(*_running, return_exceptions=True)
 
 
-async def _run(start: Callable[[], Awaitable[None]], what: str) -> None:
-    """Await *start*, keeping its failure out of the writer."""
+async def _run(start: Callable[[], Awaitable[None]], what: str) -> bool:
+    """Await *start*, keeping its failure out of the writer; True when it succeeded."""
     try:
         await start()
     except Exception as exc:  # noqa: BLE001 -- the caller's row stays for the next ask
         logger.warning("%s failed: %s: %s", what, type(exc).__name__, exc)
+        return False
+    return True
+
+
+async def _retry(
+    start: Callable[[], Awaitable[None]], what: str, key: Hashable
+) -> None:
+    """Await *start*, and after a failure keep trying on a doubling wait, unless a retry
+    for *key* is already waiting, since that retry makes the same start."""
+    if await _run(start, what) or key in _retrying:
+        return
+    _retrying.add(key)
+    wait = FIRST_RETRY_WAIT
+    try:
+        while True:
+            # polling-allowed: retry _retry failure-only backoff after a failed start
+            await asyncio.sleep(wait)
+            if await _run(start, f"{what} retry after {wait:g} s"):
+                return
+            wait *= 2
+    finally:
+        _retrying.discard(key)

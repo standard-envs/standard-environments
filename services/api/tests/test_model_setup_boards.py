@@ -292,12 +292,15 @@ async def test_a_job_scored_under_a_model_groups_data_mark_reaches_its_board(
     await _score_one_more(session, benchmark, run, tasks[1], "model-a", rebuild=False)
     [(_, why)] = (await analyze_parts.marks_of(session, [board])).values()
     assert why == "data"
-    assert await rebuild_owner(sessions, "benchmark", owner)
+    assert (await rebuild_owner(sessions, "benchmark", owner)).again
     [(_, why)] = (await analyze_parts.marks_of(session, [board])).values()
     assert why == "score"
     built = await analyze_parts.read_document(session, board)
     with statement_log(session) as statements:
-        assert not await rebuild_owner(sessions, "benchmark", owner)
+        assert (
+            await rebuild_owner(sessions, "benchmark", owner)
+            == analyze_parts.RebuildPass()
+        )
     # The run is still going, so the pass holds the board's statistics.
     assert not [s for s in statements if "FROM cells a JOIN cells b" in s]
     # The board keeps its score mark for the page; the setup itself is built.
@@ -618,35 +621,42 @@ async def test_a_setup_whose_build_stores_no_page_reads_live_and_stays_unmarked(
     assert await stored_setup(session, context.row) is None
 
 
-async def test_a_never_built_setup_answers_building_and_asks_its_rebuild(
-    session, users, monkeypatch
+@pytest.mark.parametrize(
+    ("audience", "table"),
+    [("benchmark", AnalyzeModelStats), ("public", AnalyzeDatasetModelStats)],
+)
+async def test_a_never_built_setup_answers_building_and_the_backfill_marks_it(
+    session, users, monkeypatch, audience, table
 ):
-    """KD2: a setup with no stored page scores nothing; its page says Building and asks
-    the owner's pass, whose stored page then answers."""
-    from ge_api.services import analyze_rebuild
+    """KD2: a setup with no stored page scores nothing and its GET writes nothing: it
+    says Building, and the score worker's start-up backfill marks and asks for it."""
+    from ge_api.services.analyze_rebuild import REBUILD_KEY
 
-    _, context = await _setup(session, "benchmark")
-    await session.execute(
-        sa.delete(AnalyzeModelStats).where(
-            AnalyzeModelStats.settings_id == context.row.id
-        )
-    )
+    _, context = await _setup(session, audience)
+    await session.execute(sa.delete(table).where(table.settings_id == context.row.id))
     context.row.computed_at = None
     await session.flush()
-    asked: list[tuple[str, object]] = []
-    monkeypatch.setattr(
-        analyze_rebuild, "request_rebuilds", lambda _s, owners: asked.extend(owners)
-    )
+    assert not context.row.dirty
 
     async def scores_nothing(*_args, **_kwargs):
         """Fail the read if it scores evidence live."""
         raise AssertionError("a Building read scored evidence")
 
     monkeypatch.setattr(groups, "score_samples", scores_nothing)
-    page = await groups.model_group_page(session, context)
+    session.sync_session.info.pop(REBUILD_KEY, None)
+    with statement_log(session) as statements:
+        page = await groups.model_group_page(session, context)
     assert page.building and page.items == [] and page.total == 0
     assert page.benchmark_id == context.owner.owner_id
-    assert asked == [("benchmark", context.owner.owner_id)]
+    writes = ("INSERT", "UPDATE", "DELETE")
+    assert not [s for s in statements if s.lstrip().upper().startswith(writes)]
+    assert not session.sync_session.info.get(REBUILD_KEY)
+    await session.refresh(context.row)
+    assert not context.row.dirty
+
+    assert await backfill_model_setups(worker_sessions(session)) == 1
+    await session.refresh(context.row)
+    assert context.row.dirty
 
 
 async def test_a_standard_group_save_leaves_dataset_model_setups_unmarked(
@@ -818,10 +828,13 @@ async def test_scores_gathered_under_a_setups_stronger_mark_get_its_next_pass(
     scored = [(task.org, task.name, [])]
     await mark_setups(session, kind, [setup], analyze_parts.SCORE, scored)
     sessions = worker_sessions(session)
-    assert await rebuild_model_group_settings(sessions, kind, owner)
+    assert (await rebuild_model_group_settings(sessions, kind, owner)).again
     marks = await analyze_parts.marks_of(session, [stored.board_id])
     assert [why for _, why in marks.values()] == ["score"]
-    assert not await rebuild_model_group_settings(sessions, kind, owner)
+    assert (
+        await rebuild_model_group_settings(sessions, kind, owner)
+        == analyze_parts.RebuildPass()
+    )
     assert await analyze_parts.marks_of(session, [stored.board_id]) == {}
     await session.refresh(context.row)
     assert not context.row.dirty
@@ -864,7 +877,7 @@ async def test_a_job_marks_a_setup_without_waiting_for_its_build(
             await asyncio.wait_for(job.commit(), timeout=3)
     finally:
         release.set()
-    assert await building
+    assert (await building).again
     async with factory() as after:
         row = await after.get(LeaderboardModelSettings, setup.id)
         assert row.dirty and row.computed_at is not None
@@ -898,11 +911,14 @@ async def test_a_setup_changed_while_its_build_runs_stays_dirty(
 
     monkeypatch.setattr(refresh, "store_model_group_settings", changed_meanwhile)
     sessions = worker_sessions(session)
-    assert await rebuild_model_group_settings(sessions, "benchmark", owner)
+    assert (await rebuild_model_group_settings(sessions, "benchmark", owner)).again
     await session.refresh(context.row)
     assert context.row.dirty and context.row.computed_at is not None
     monkeypatch.setattr(refresh, "store_model_group_settings", store)
-    assert not await rebuild_model_group_settings(sessions, "benchmark", owner)
+    assert (
+        await rebuild_model_group_settings(sessions, "benchmark", owner)
+        == analyze_parts.RebuildPass()
+    )
     await session.refresh(context.row)
     assert not context.row.dirty
     assert await analyze_parts.marks_of(session, [stored.board_id]) == {}

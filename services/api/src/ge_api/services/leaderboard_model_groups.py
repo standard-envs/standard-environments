@@ -741,13 +741,11 @@ async def model_group_page(
         if stored is not None:
             return stored
         if context.row is not None and context.groups:
-            from ge_api.services.analyze_rebuild import request_rebuilds
-            from ge_api.services.leaderboard_model_refresh import mark_setups
-
             kind = setup_kind(context.row)
             table = SETUP_KINDS[kind].table
-            # A cold read marks a setup never built, as Standard's read does; one whose
-            # build stored nothing (no owner or revision) reads live until marked.
+            # A setup never built answers Building and writes nothing: its save marked
+            # it, or the score worker's start-up backfill did. One whose build stored
+            # nothing (no owner or revision) reads live until a change marks it.
             built = await session.scalar(
                 sa.select(table.page.is_not(None)).where(
                     table.settings_id == context.row.id
@@ -757,21 +755,16 @@ async def model_group_page(
             # needs a hand edit: no app path sets `is_active` or lifts a tombstone, and
             # production has no inactive owner (2026-11-02). A later data or definition
             # change marks the setup and rebuilds it.
-            unbuilt = not built and context.row.computed_at is None
-            if unbuilt and not context.row.dirty:
-                await mark_setups(session, kind, [context.row.id])
-            if context.row.dirty or unbuilt:
-                request_rebuilds(session, [(kind, context.owner.owner_id)])
-                if not built:
-                    return building_page(
-                        LeaderboardModelPage,
-                        (kind, context.owner.owner_id),
-                        "missing",
-                        benchmark_id=context.owner.owner_id,
-                        ignore_task_versions=True,
-                        limit=limit,
-                        offset=offset,
-                    )
+            if not built and (context.row.dirty or context.row.computed_at is None):
+                return building_page(
+                    LeaderboardModelPage,
+                    (kind, context.owner.owner_id),
+                    "missing",
+                    benchmark_id=context.owner.owner_id,
+                    ignore_task_versions=True,
+                    limit=limit,
+                    offset=offset,
+                )
             if not built:
                 reads_live((kind, context.owner.owner_id), "unstored")
     elif body is not None:

@@ -108,9 +108,10 @@ A REST read serves the stored page when the reader may read everything it covers
 (`leaderboard_model_groups.reads_stored_setup`): on a benchmark by Standard's rule
 (`viewer_may_read_stored_page`), on a dataset every covered trial and every covered task
 (`viewer_sees_every_task`). Otherwise it scores live. While a definition mark is on the
-board, or when a read finds no page and asks for the rebuild (the setup was never built,
-marking it as Standard's read does, or is already marked), it answers Building and scores
-nothing (2026-11-07). One whose build stored nothing (no active owner, or a saved task its
+board, or when a read finds no page for a setup that is marked or was never built (its save
+or the score worker's start-up backfill marked it), it answers Building and scores nothing
+(2026-11-07), and since 2026-11-16 it writes and asks nothing: before then it marked a
+never-built setup itself and asked for the rebuild. One whose build stored nothing (no active owner, or a saved task its
 owner cannot see) reads live and unmarked until a change marks it. Previews do neither. A reader who cannot see one of the saved tasks gets
 409 before the stored page is consulted.
 
@@ -220,8 +221,9 @@ the commit (see "Marks and the rebuild"). The writers:
   an `owner_only` trial holds a trial, so the flip marks. A search with `rg` found no
   post-creation writer of `trials.owner_only` or `RunGroup.owner_only` (not exhaustive).
 - **A rebuild fails.** `rebuild_benchmark` and `rebuild_dataset` commit each board apart;
-  a board that fails keeps its mark (and the other boards clear theirs), so the next read
-  or permission pass asks again. A mark clears only if its digest is the one the rebuild
+  a board that fails keeps its mark (and the other boards clear theirs), and the pass
+  reports the failure, so its workflow runs the pass again after a wait ("A pass that
+  fails", below); before 2026-11-16 the next read or permission pass asked again. A mark clears only if its digest is the one the rebuild
   saw, so a `data` or `definition` mark set during the rebuild survives and runs one more
   pass; scores gathered under it stay as a `score` mark (the mark's own section, below). A
   pass reads marks before definitions, so a mark it saw has its group in the list it builds.
@@ -334,7 +336,7 @@ already holds, carrying no content, so it shows only that some page of that owne
 Analyze's row list shows the same message for a Building page, and its model rows re-read on
 the same subject (`useBuildingWake`); Task QA refuses a Building selection with 409 "This
 Analyze group is still building; select evidence once rows appear". A data mark keeps
-the page, shown as updating, and asks for the rebuild. On 2026-11-06, 363 published datasets
+the page, shown as updating; the write that set the mark asked for the rebuild. On 2026-11-06, 363 published datasets
 held 186,495 members with none non-public, so no reader sees a wider page than the stored
 one. The start-up pass marks each built board with no page once; the two dataset boards in
 production then get theirs from one rebuild each. Since 2026-11-06 Zero carries this table's
@@ -952,10 +954,11 @@ lane, because the hold reads job status only.
 The held board's score mark is not cleared by the pass that held it (`analyze_parts.HELD`),
 so the notice stays up between scores; a model setup is still stamped built. That pass
 writes `held` on the mark (`analyze_parts.hold_mark`, only if the digest is the one it saw),
-and a reader's asks leave such a mark out (`OWED`): the Zero permission pass, which runs
-every 5 seconds per open page, the stored-page reads and the status read ask no pass for
-a held board, where before each ask rebuilt its page again. The next score takes `held`
-off (`mark_boards`), so its pass is owed and asked for as any other. The hold also cuts
+and a process's start pass leaves such a mark out (`OWED`); until 2026-11-16 the reads
+that asked (the Zero permission pass, every 5 seconds per open page, the stored-page reads
+and the status read) left it out too, where before each ask rebuilt its page again. The
+next score takes `held` off (`mark_boards`) and asks in its commit, so its pass is owed as
+any other. The hold also cuts
 the mark's `changes` to one entry per task family with no digests (2026-11-13): a hold
 reads only the families, and a held mark lives as long as its run, so kept whole the
 list grew with every score and was rewritten at each one. A pass that runs for
@@ -978,8 +981,7 @@ build clears the mark while the refetch it starts still holds the old `run_in_pr
 which would otherwise keep the notice up through the build, or after it if that refetch
 fails. The field says only that a run on
 some board task is unsettled; it names no run, owner or task. The status read
-asks for no rebuild once a pass has held the board (a score mark no pass
-has held yet is asked for, which recovers a lost start); a watched group's launch waits on a score mark where
+asks for no rebuild; a watched group's launch waits on a score mark where
 any other mark fails it.
 
 From 2026-11-12 to 2026-11-13 a score mark took a light build instead (`_light_document`,
@@ -1039,16 +1041,21 @@ and clear.
 
 A job end that marks a board asks for its owner's rebuild after the commit (`drain`,
 `request_rebuilds`), so a board moves with nobody viewing it, and a job with no trial asks
-nothing. A REST read (`/analyze`, `/analyze/status`, the stored leaderboard page and its
-groups summary) that sees a mark, once the viewer's read rule has passed, and the Zero
-permission pass (`/sync/authorize`) for each marked board it allows, start one too
-(`start_marked`, `request_rebuilds`) and answer at once with what is stored, and skip a board a
-pass has already held for a run (below). The mark, and for a model setup its `LeaderboardModelSettings.dirty`, is the durable demand: each is written in the
-change's own commit, and only the start after it can be lost. The worker's housekeeping loop
-(`analyze-rebuild-ask`, every 5 minutes, 2026-11-14) starts every owner that still
-owes a pass (`ask_owed_rebuilds`, `marked_owners(owed=True)`): one holding a board mark, or one
-with a dirty `LeaderboardModelSettings` row and no mark (a setup a build has not yet cleared), so a lost start is retried whether
-or not anyone is viewing the board; before it, only a reader's REST read or Zero re-check retried one. The start is `AnalyzeBoardRebuildWorkflow` on the control queue, id
+nothing. Only a write asks (2026-11-16): a REST read (`/analyze`, `/analyze/status`, the
+model-groups page, the stored leaderboard page and its groups summary) and the Zero
+permission pass (`/sync/authorize`) answer at once with what is stored and start nothing.
+The mark, and for a model setup its `LeaderboardModelSettings.dirty`, is the durable demand:
+each is written in the change's own commit, and only the start after it can be lost. A
+start that fails is logged and tried again by the same process after 1 s, then after twice
+the last wait until it succeeds or the process exits, one retry per owner at a time
+(`retry_beside`). A start lost with its process is made by the next process's start pass:
+the API, the job worker, the score worker and the dataset orchestrator each run
+`ask_owed_rebuilds` once beside their start, after the start-up score projection where one
+runs, which starts every owner that still owes a pass (`marked_owners(owed=True)`): one
+holding a board mark, or one with a dirty `LeaderboardModelSettings` row and no mark (a
+setup a build has not yet cleared). The CLI, a short process, runs no start pass. From
+2026-11-14 to 2026-11-16 the worker's housekeeping loop ran that pass every 5 minutes
+(`analyze-rebuild-ask`), and every read above asked as well. The start is `AnalyzeBoardRebuildWorkflow` on the control queue, id
 `analyze-rebuild-{kind}-{owner}` with `USE_EXISTING` and an `ask` signal, so any number of asks
 share one run. The first ask runs at once. After each pass the run stays open for `REBUILD_GAP`
 (30 s), so the asks of a run's job ends share the next pass, and a mark or an ask that arrived
@@ -1065,9 +1072,22 @@ hands it to the watched-groups ask. Passes for one owner never overlap: 207 prod
 in about 100 s there, and a median owner's in under 60 s.
 
 The pass heartbeats, so a worker killed mid-pass frees the owner's run on its
-heartbeat timeout instead of holding every later ask for the 30-minute limit. A start that fails is logged and never fails the read; the mark stays for the
-next ask. The permission pass still writes nothing to Postgres and takes no writer lock; it
-may start that idempotent workflow. A watched group's finished run asks for the same workflow
+heartbeat timeout instead of holding every later ask for the 30-minute limit. A start that
+fails is logged and never fails its write's commit; the mark stays, and the process tries
+the start again (above). The permission pass writes nothing to Postgres, takes no writer
+lock and starts no workflow.
+
+A pass that fails waits and runs again (2026-11-16). A pass in which a board or a model
+setup failed keeps those marks and reports it with a non-retryable
+`AnalyzeRebuildStepFailed`, raised after the listing refresh, and a pass that runs out of
+its three attempts fails the same way. The run then waits 30 s (`REBUILD_GAP`) before the
+next pass, twice as long after each failed pass in a row with no ceiling; a clean pass
+resets the wait, an ask ends it at once, and the count rides through continue-as-new
+(`failed_passes`, behind the `analyze-rebuild-failed-pass-wait` patch). Each failed pass
+logs the step's own warning and Temporal's `Completing activity as failed` at WARNING,
+which no alert policy matches. A run open across that deploy keeps the old path until it
+ends or continues as new: a failed step now fails that run where it used to end it
+cleanly, and its marks stay owed until the next write asks or the next process start. A watched group's finished run asks for the same workflow
 from `drain`, and a pass with no new mark then runs `launch_watched_groups` ("Watched groups").
 A benchmark's pass ends by refreshing its public listing, if it has one, in its own transaction,
 even when `launch_watched_groups` raised, and a failed refresh raises for the pass's retry

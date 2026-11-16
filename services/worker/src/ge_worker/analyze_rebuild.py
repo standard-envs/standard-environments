@@ -7,6 +7,7 @@ from typing import Any
 from uuid import UUID
 
 from temporalio import activity
+from temporalio.exceptions import ApplicationError
 
 from ge_api.services.analyze_rebuild import rebuild_owner
 from ge_api.services.pass_timing import pass_lap, timed_pass
@@ -17,8 +18,8 @@ from ge_worker.workflows.analyze_rebuild import AnalyzeRebuildInput
 
 class AnalyzeRebuildActivities:
     """One pass over an owner's boards; each board commits apart, and one that fails
-    keeps its mark, so only a watched group's failed check or a listing's failed
-    refresh raises, for a retry."""
+    keeps its mark and fails the pass once the rest are done, so the workflow waits and
+    runs it again."""
 
     def __init__(
         self,
@@ -32,14 +33,15 @@ class AnalyzeRebuildActivities:
 
     @activity.defn(name="analyze_rebuild_pass")
     async def rebuild(self, request: AnalyzeRebuildInput) -> bool:
-        """Rebuild the owner's marked boards; True when a mark arrived meanwhile."""
+        """Rebuild the owner's marked boards; True when a mark arrived meanwhile. A
+        failed step raises a non-retryable error; the workflow waits and reruns it."""
         owner = UUID(request.owner_id)
         with timed_pass(request.kind, owner) as tally:
             async with heartbeating():
-                again = await rebuild_owner(self.sessions, request.kind, owner)
-                tally.counts["again"] = int(again)
+                rebuilt = await rebuild_owner(self.sessions, request.kind, owner)
+                tally.counts["again"] = int(rebuilt.again)
                 try:
-                    if not again and self.launch_watched is not None:
+                    if not rebuilt.again and self.launch_watched is not None:
                         with pass_lap("watched"):
                             await self.launch_watched(request.kind, owner)
                 finally:
@@ -49,7 +51,13 @@ class AnalyzeRebuildActivities:
                     if request.kind == "benchmark":
                         with pass_lap("listing"):
                             await refresh_listed(self.sessions, owner)
-                return again
+                if rebuilt.failed:
+                    raise ApplicationError(
+                        "a rebuild step failed and kept its marks",
+                        type="AnalyzeRebuildStepFailed",
+                        non_retryable=True,
+                    )
+                return rebuilt.again
 
     def all(self) -> list[Callable[..., Any]]:
         """Every activity this class registers."""

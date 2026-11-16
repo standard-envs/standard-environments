@@ -6,6 +6,7 @@ from __future__ import annotations
 from uuid import uuid4
 
 import ge_api.cli as api_cli
+from ge_api.services.analyze_parts import RebuildPass
 from ge_api.services.analyze_rebuild import start_rebuilds
 
 
@@ -20,9 +21,9 @@ async def test_a_command_that_asks_for_a_pass_refreshes_the_listing(
         start_rebuilds([("benchmark", owner), ("dataset", uuid4())])
         return 0
 
-    async def rebuild(_sessions, _kind, _owner_id) -> bool:
+    async def rebuild(_sessions, _kind, _owner_id) -> RebuildPass:
         """No board is marked."""
-        return False
+        return RebuildPass()
 
     async def refresh(_sessions, benchmark_id) -> None:
         """Record the refresh."""
@@ -52,10 +53,10 @@ async def test_a_command_pass_rebuilds_the_boards_before_the_listing(
         start_rebuilds([("benchmark", owner)])
         return 0
 
-    async def rebuild(_sessions, kind, owner_id) -> bool:
+    async def rebuild(_sessions, kind, owner_id) -> RebuildPass:
         """Record the board rebuild."""
         calls.append(("rebuild", kind, owner_id))
-        return False
+        return RebuildPass()
 
     async def refresh(_sessions, benchmark_id) -> None:
         """Record the refresh."""

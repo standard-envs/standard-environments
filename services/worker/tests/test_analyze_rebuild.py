@@ -17,18 +17,20 @@ from temporalio import activity, workflow
 from temporalio.client import (
     Client,
     WorkflowExecutionStatus,
-    WorkflowFailureError,
     WorkflowHistory,
 )
 from temporalio.common import WorkflowIDConflictPolicy
+from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
 from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
 from ge_api.services import pass_timing
+from ge_api.services.analyze_parts import RebuildPass
 from ge_worker import analyze_rebuild
 from ge_worker.workflows import analyze_rebuild as rebuild_workflow
 from ge_worker.workflows.analyze_rebuild import (
     PASSES_PER_EXECUTION,
+    REBUILD_GAP,
     AnalyzeBoardRebuildWorkflow,
     AnalyzeRebuildInput,
 )
@@ -40,15 +42,20 @@ SUGGEST_AT = 40
 HAND_OVER_AT = 10
 
 
+#: A scripted answer: the pass reports a failed step, as the real activity does.
+STEP_FAILED = None
+
+
 class Passes:
     """A stand-in `analyze_rebuild_pass` that answers from a script."""
 
-    def __init__(self, answers: list[bool], failures: int = 0) -> None:
+    def __init__(self, answers: list[bool | None], failures: int = 0) -> None:
         """Break *failures* attempts, then answer from *answers*, then False."""
         self.answers = list(answers)
         self.failures = failures
         self.calls: list[AnalyzeRebuildInput] = []
         self.runs: list[str | None] = []
+        self.started: list[float] = []
         self.heartbeat_timeouts: list[timedelta | None] = []
         self.gate = asyncio.Event()
         self.gate.set()
@@ -59,13 +66,23 @@ class Passes:
         """Record the pass, wait for the gate, and answer the next scripted value."""
         self.calls.append(request)
         self.runs.append(activity.info().workflow_run_id)
+        self.started.append(activity.info().started_time.timestamp())
         self.arrived.set()
         self.heartbeat_timeouts.append(activity.info().heartbeat_timeout)
         await self.gate.wait()
         if self.failures:
             self.failures -= 1
             raise RuntimeError("the pass broke")
-        return self.answers.pop(0) if self.answers else False
+        answer = self.answers.pop(0) if self.answers else False
+        if answer is STEP_FAILED:
+            raise ApplicationError("a rebuild step failed", non_retryable=True)
+        return answer
+
+    def waits(self) -> list[float]:
+        """Seconds between one pass's start and the next, on the workflow's clock."""
+        return [
+            round(b - a) for a, b in zip(self.started, self.started[1:], strict=False)
+        ]
 
 
 @asynccontextmanager
@@ -251,7 +268,7 @@ async def test_a_run_past_the_suggestion_before_the_change_still_replays() -> No
 
 
 async def test_an_ask_during_a_pass_that_runs_out_of_tries_runs_one_more() -> None:
-    """A failed workflow reads no more signals, so it answers the ask before failing."""
+    """The ask ends the wait after the failed pass, and the next pass answers it."""
     passes = Passes([False], failures=3)
     passes.gate.clear()
     async with _running(passes) as client:
@@ -266,14 +283,76 @@ async def test_an_ask_during_a_pass_that_runs_out_of_tries_runs_one_more() -> No
     assert len(passes.calls) == 4
 
 
-async def test_a_pass_that_runs_out_of_tries_with_no_ask_fails_the_workflow() -> None:
-    """With nothing waiting, the failure shows, and a mark stays for the next event."""
+async def test_a_pass_that_runs_out_of_tries_with_no_ask_waits_and_runs_again() -> None:
+    """With nothing waiting, the run does not fail with a mark owed: it waits the gap
+    and passes again, and that clean pass ends it."""
     passes = Passes([], failures=3)
     async with _running(passes) as client:
-        handle = await _start(client, str(uuid4()))
-        with pytest.raises(WorkflowFailureError):
-            await handle.result()
-    assert len(passes.calls) == 3
+        await (await _start(client, str(uuid4()))).result()
+    assert len(passes.calls) == 4
+    assert passes.waits()[2] == REBUILD_GAP.total_seconds()
+
+
+async def test_a_pass_whose_step_failed_waits_and_runs_again() -> None:
+    """A pass that rebuilt the rest but kept a failed board's mark does not end the run;
+    the pass after the wait rebuilds it, and that clean pass ends the run."""
+    passes = Passes([STEP_FAILED, False])
+    async with _running(passes) as client:
+        await (await _start(client, str(uuid4()))).result()
+    assert len(passes.calls) == 2
+    assert passes.waits() == [REBUILD_GAP.total_seconds()]
+
+
+async def test_the_wait_doubles_per_failed_pass_and_resets_after_a_clean_one() -> None:
+    """30 s, then 60 s; a clean pass that found a mark waits the gap; the failure after
+    it waits 30 s again, not 120 s."""
+    passes = Passes([STEP_FAILED, STEP_FAILED, True, STEP_FAILED, False])
+    async with _running(passes) as client:
+        await (await _start(client, str(uuid4()))).result()
+    assert passes.waits() == [30, 60, 30, 30]
+
+
+async def test_an_ask_ends_the_wait_after_a_failed_pass_at_once() -> None:
+    """No time skips here, so only the ask can start the second pass inside 10 s."""
+    passes = Passes([STEP_FAILED, False])
+    async with _running(passes) as client:
+        owner = str(uuid4())
+        handle = await _start(client, owner)
+        await _passes_reach(passes, 1)
+        await asyncio.sleep(0.2)
+        assert len(passes.calls) == 1
+        await _start(client, owner)
+        await _passes_reach(passes, 2)
+        await handle.result()
+    assert len(passes.calls) == 2
+
+
+async def test_the_failed_passes_in_a_row_survive_a_continue_as_new(
+    monkeypatch,
+) -> None:
+    """A run that hands over mid-failure keeps its count, so the next wait doubles on
+    from where the last run stopped."""
+    monkeypatch.setattr(rebuild_workflow, "PASSES_PER_EXECUTION", 2)
+    passes = Passes([STEP_FAILED, STEP_FAILED, STEP_FAILED, False])
+    async with (
+        await WorkflowEnvironment.start_time_skipping() as env,
+        _worker(env.client, passes),
+    ):
+        handle = await _start(env.client, str(uuid4()))
+        await handle.result(follow_runs=True)
+    assert len(set(passes.runs)) == 2
+    assert [call.failed_passes for call in passes.calls] == [0, 0, 2, 2]
+    assert passes.waits() == [30, 60, 120]
+
+
+async def test_a_run_that_failed_before_the_change_replays() -> None:
+    """A run open at deploy whose pass ran out of tries (recorded on the code before
+    the failed-pass wait) replays the failure it took, with no timer."""
+    recorded = (
+        Path(__file__).parent / "data" / "analyze_rebuild_failed_pass_history.json"
+    )
+    history = WorkflowHistory.from_json("analyze-rebuild", recorded.read_text())
+    await Replayer(workflows=[AnalyzeBoardRebuildWorkflow]).replay_workflow(history)
 
 
 async def test_different_owners_run_apart() -> None:
@@ -415,9 +494,9 @@ async def test_a_quiet_pass_ends_on_the_watched_group_check(
     """A pass that found no new mark checks the owner's watched groups; one that did
     leaves that to the pass after it."""
 
-    async def rebuilt(*_args) -> bool:
+    async def rebuilt(*_args) -> RebuildPass:
         """Answer whether a mark arrived."""
-        return again
+        return RebuildPass(again=again)
 
     calls: list[tuple] = []
 
@@ -439,10 +518,10 @@ async def test_a_quiet_pass_ends_on_the_watched_group_check(
 async def test_a_pass_heartbeats_while_it_rebuilds(monkeypatch) -> None:
     """The real activity beats while the owner's boards rebuild."""
 
-    async def rebuilt(*_args) -> bool:
+    async def rebuilt(*_args) -> RebuildPass:
         """Yield once, so the beat runs, and find no new mark."""
         await asyncio.sleep(0)
-        return False
+        return RebuildPass()
 
     monkeypatch.setattr(analyze_rebuild, "rebuild_owner", rebuilt)
     monkeypatch.setattr(analyze_rebuild, "refresh_listed", _no_listing)
@@ -463,10 +542,10 @@ async def test_a_benchmark_pass_refreshes_its_listing_after_its_boards(
     """The public documents follow the app's boards, and only a benchmark has any."""
     owner, order, sessions = uuid4(), [], object()
 
-    async def rebuild(*_args) -> bool:
+    async def rebuild(*_args) -> RebuildPass:
         """Record the boards' rebuild."""
         order.append("boards")
-        return False
+        return RebuildPass()
 
     async def refresh(given, benchmark_id) -> None:
         """Record the refresh and what it was given."""
@@ -488,9 +567,9 @@ async def test_a_failed_listing_refresh_still_checks_the_watched_groups(
     """The refresh raises for the pass's retry, and a run the check owes has started."""
     owner, checked = uuid4(), []
 
-    async def rebuild(*_args) -> bool:
+    async def rebuild(*_args) -> RebuildPass:
         """Finish with no mark left."""
-        return False
+        return RebuildPass()
 
     async def refresh(*_args) -> None:
         """Fail as a broken read would."""
@@ -516,9 +595,9 @@ async def test_a_failed_watched_check_still_refreshes_the_listing(monkeypatch) -
     has refreshed first, so retries that run out leave no stale page behind."""
     owner, refreshed = uuid4(), []
 
-    async def rebuild(*_args) -> bool:
+    async def rebuild(*_args) -> RebuildPass:
         """Finish with no mark left."""
-        return False
+        return RebuildPass()
 
     async def refresh(_sessions, refreshed_owner) -> None:
         """Record the refresh."""
@@ -559,9 +638,9 @@ async def test_the_activity_adds_its_watched_and_listing_phases_to_the_line(
     now = [0.0]
     monkeypatch.setattr(pass_timing, "time", SimpleNamespace(monotonic=lambda: now[0]))
 
-    async def rebuild(*_args) -> bool:
+    async def rebuild(*_args) -> RebuildPass:
         """Finish with no mark left."""
-        return False
+        return RebuildPass()
 
     async def watched(*_args) -> None:
         """Spend one second on the check."""
@@ -599,9 +678,9 @@ async def test_a_pass_that_finds_a_new_mark_logs_again_and_skips_the_watched_che
     """The line says a mark arrived (again=1), and the check it leaves to the next
     pass shows no time."""
 
-    async def rebuild(*_args) -> bool:
+    async def rebuild(*_args) -> RebuildPass:
         """Report a mark that arrived meanwhile."""
-        return True
+        return RebuildPass(again=True)
 
     async def watched(*_args) -> None:
         """Fail the test if the check runs."""
@@ -616,3 +695,34 @@ async def test_a_pass_that_finds_a_new_mark_logs_again_and_skips_the_watched_che
 
     fields = _the_pass(caplog)
     assert (fields["again"], fields["watched_ms"]) == (1, 0)
+
+
+async def test_a_pass_whose_step_failed_fails_once_the_rest_is_done(
+    monkeypatch,
+) -> None:
+    """A failed step keeps its marks and fails the pass with no retry of its own, after
+    the watched check and the listing refresh, so the workflow's wait runs it again."""
+    owner, done = uuid4(), []
+
+    async def rebuild(*_args) -> RebuildPass:
+        """Rebuild the rest while one board's step fails."""
+        return RebuildPass(failed=True)
+
+    async def refresh(_sessions, refreshed_owner) -> None:
+        """Record the refresh."""
+        done.append(("listing", refreshed_owner))
+
+    async def watched(kind, watched_owner) -> None:
+        """Record the check."""
+        done.append((kind, watched_owner))
+
+    monkeypatch.setattr(analyze_rebuild, "rebuild_owner", rebuild)
+    monkeypatch.setattr(analyze_rebuild, "refresh_listed", refresh)
+    activities = analyze_rebuild.AnalyzeRebuildActivities(object(), watched)
+    with pytest.raises(ApplicationError) as failed:
+        await ActivityEnvironment().run(
+            activities.rebuild,
+            AnalyzeRebuildInput(kind="benchmark", owner_id=str(owner)),
+        )
+    assert failed.value.non_retryable
+    assert done == [("benchmark", owner), ("listing", owner)]

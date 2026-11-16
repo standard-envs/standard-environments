@@ -17,7 +17,8 @@ RESTART_SAFE = RetryPolicy(
 #: One attempt; each activity on it gives its reason in `RESTART_EXEMPT` (a second paid
 #: execution, the job's own recovery, or the next scheduled sweep).
 ONE_ATTEMPT = RetryPolicy(maximum_attempts=1)
-#: Three attempts for passes and reads whose failure the next run or ask repairs.
+#: Three attempts for passes and reads whose failure the next run, the next ask or the
+#: workflow's own wait after a failed pass repairs.
 THREE_ATTEMPTS = RetryPolicy(maximum_attempts=3)
 
 #: Activities on a capped policy, each with why losing an attempt to a restart is safe.
@@ -35,7 +36,8 @@ RESTART_EXEMPT: dict[str, str] = {
     ),
     "housekeeping": "the next scheduled run of the same sweep is the retry",
     "analyze_rebuild_pass": (
-        "a board that fails keeps its rebuild mark, and the next ask runs it again"
+        "a board that fails keeps its rebuild mark, and the workflow runs the pass "
+        "again after a wait that doubles"
     ),
     "score_drain_pass": (
         "a failed family keeps its queued row, and the next score change asks for "

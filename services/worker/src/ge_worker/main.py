@@ -34,7 +34,7 @@ from ge_api.db.session import (
 )
 from ge_api.db.tables import Analysis
 from ge_api.plugin_inputs import run_reads
-from ge_api.services.analyze_rebuild import set_rebuild_starter
+from ge_api.services.analyze_rebuild import ask_owed_beside, set_rebuild_starter
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.plugin_events import launch_event
 from ge_api.services.repo_sources import github_app_config
@@ -440,6 +440,9 @@ async def serve(settings: WorkerSettings) -> None:
                 if "scores" in queues
                 else None
             )
+            # Once the projection above ends, start each owner whose rebuild
+            # start a dead process lost.
+            ask_owed_beside(sessionmaker, score_leftovers)
             # A local supervisor's exit wakes its job's workflow (KTD7).
             service.watch_supervisors(asyncio.get_running_loop(), activities.wake)
             # One pass per start: a deploy that moved the runner contract starts its
@@ -579,6 +582,9 @@ async def serve_scores(
         logger.info("score worker starting queue=%s", queue)
         async with _score_worker(client, queue, settings, sessionmaker):
             leftovers = asyncio.create_task(project_queued(sessionmaker))
+            # Once the projection above ends, start each owner whose rebuild
+            # start a dead process lost.
+            ask_owed_beside(sessionmaker, leftovers)
             await stop.wait()
             leftovers.cancel()
             finished = await asyncio.gather(leftovers, return_exceptions=True)

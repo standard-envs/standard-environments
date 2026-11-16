@@ -1,0 +1,70 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-04-asks-from-writes"
+  at: "2026-11-16T20:12:24Z"
+  kind: reread
+  status: pass
+  method: "Read every passage on rebuild asks, the analyze-rebuild-ask row, failed passes and the start pass against analyze_rebuild.py, db/background.py, analyze_stats.py, stored_leaderboard.py, sync_reads.py, leaderboard_model_groups.py, ge_worker/workflows/analyze_rebuild.py, ge_worker/analyze_rebuild.py and the four process entry points; searched each whole note for analyze-rebuild-ask, ask_owed_rebuilds, start_marked, read asks and /sync/authorize asks; the rest of each note was not re-read."
+  details: "Only writes ask for an Analyze rebuild: reads and /sync/authorize ask nothing, the 5-minute analyze-rebuild-ask row is gone, a failed start is retried in its process on a doubling wait, each long-running process runs one start pass, and a failed pass waits 30 s doubling before the next (failed_passes, analyze-rebuild-failed-pass-wait patch)."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-04-asks-from-writes"
+  at: "2026-11-16T20:12:24Z"
+  kind: reread
+  status: pass
+  method: "Read every passage on rebuild asks, the analyze-rebuild-ask row, failed passes and the start pass against analyze_rebuild.py, db/background.py, analyze_stats.py, stored_leaderboard.py, sync_reads.py, leaderboard_model_groups.py, ge_worker/workflows/analyze_rebuild.py, ge_worker/analyze_rebuild.py and the four process entry points; searched each whole note for analyze-rebuild-ask, ask_owed_rebuilds, start_marked, read asks and /sync/authorize asks; the rest of each note was not re-read."
+  details: "Only writes ask for an Analyze rebuild: reads and /sync/authorize ask nothing, the 5-minute analyze-rebuild-ask row is gone, a failed start is retried in its process on a doubling wait, each long-running process runs one start pass, and a failed pass waits 30 s doubling before the next (failed_passes, analyze-rebuild-failed-pass-wait patch)."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-04-asks-from-writes"
+  at: "2026-11-16T20:12:24Z"
+  kind: reread
+  status: pass
+  method: "Read every passage on rebuild asks, the analyze-rebuild-ask row, failed passes and the start pass against analyze_rebuild.py, db/background.py, analyze_stats.py, stored_leaderboard.py, sync_reads.py, leaderboard_model_groups.py, ge_worker/workflows/analyze_rebuild.py, ge_worker/analyze_rebuild.py and the four process entry points; searched each whole note for analyze-rebuild-ask, ask_owed_rebuilds, start_marked, read asks and /sync/authorize asks; the rest of each note was not re-read."
+  details: "Only writes ask for an Analyze rebuild: reads and /sync/authorize ask nothing, the 5-minute analyze-rebuild-ask row is gone, a failed start is retried in its process on a doubling wait, each long-running process runs one start pass, and a failed pass waits 30 s doubling before the next (failed_passes, analyze-rebuild-failed-pass-wait patch)."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/eq-04-asks-from-writes"
+  at: "2026-11-16T20:12:24Z"
+  kind: reread
+  status: pass
+  method: "Read every passage on rebuild asks, the analyze-rebuild-ask row, failed passes and the start pass against analyze_rebuild.py, db/background.py, analyze_stats.py, stored_leaderboard.py, sync_reads.py, leaderboard_model_groups.py, ge_worker/workflows/analyze_rebuild.py, ge_worker/analyze_rebuild.py and the four process entry points; searched each whole note for analyze-rebuild-ask, ask_owed_rebuilds, start_marked, read asks and /sync/authorize asks; the rest of each note was not re-read."
+  details: "Only writes ask for an Analyze rebuild: reads and /sync/authorize ask nothing, the 5-minute analyze-rebuild-ask row is gone, a failed start is retried in its process on a doubling wait, each long-running process runs one start pass, and a failed pass waits 30 s doubling before the next (failed_passes, analyze-rebuild-failed-pass-wait patch)."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/eq-04-asks-from-writes"
+  at: "2026-11-16T20:12:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a note or CLAUDE.md it depends on changed. Searched each for analyze-rebuild, rebuild, ask_owed, start_marked, sync/authorize asks, rule 11, shared recovery, housekeeping and durable demand: pre-push-reviews names Code rule 11 only for the polling-allowed marker form, which is unchanged; capacity-model and campaigns mention rebuilds and a sweep unrelated to asks; the other three have no match. None of the six was re-read."
+  details: "No text in these notes describes the Analyze rebuild asks, the analyze-rebuild-ask row or the rule 11 clause this PR changed."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/eq-04-asks-from-writes"
+  at: "2026-11-16T20:12:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a note or CLAUDE.md it depends on changed. Searched each for analyze-rebuild, rebuild, ask_owed, start_marked, sync/authorize asks, rule 11, shared recovery, housekeeping and durable demand: pre-push-reviews names Code rule 11 only for the polling-allowed marker form, which is unchanged; capacity-model and campaigns mention rebuilds and a sweep unrelated to asks; the other three have no match. None of the six was re-read."
+  details: "No text in these notes describes the Analyze rebuild asks, the analyze-rebuild-ask row or the rule 11 clause this PR changed."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-04-asks-from-writes"
+  at: "2026-11-16T20:12:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a note or CLAUDE.md it depends on changed. Searched each for analyze-rebuild, rebuild, ask_owed, start_marked, sync/authorize asks, rule 11, shared recovery, housekeeping and durable demand: pre-push-reviews names Code rule 11 only for the polling-allowed marker form, which is unchanged; capacity-model and campaigns mention rebuilds and a sweep unrelated to asks; the other three have no match. None of the six was re-read."
+  details: "No text in these notes describes the Analyze rebuild asks, the analyze-rebuild-ask row or the rule 11 clause this PR changed."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/eq-04-asks-from-writes"
+  at: "2026-11-16T20:12:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a note or CLAUDE.md it depends on changed. Searched each for analyze-rebuild, rebuild, ask_owed, start_marked, sync/authorize asks, rule 11, shared recovery, housekeeping and durable demand: pre-push-reviews names Code rule 11 only for the polling-allowed marker form, which is unchanged; capacity-model and campaigns mention rebuilds and a sweep unrelated to asks; the other three have no match. None of the six was re-read."
+  details: "No text in these notes describes the Analyze rebuild asks, the analyze-rebuild-ask row or the rule 11 clause this PR changed."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/eq-04-asks-from-writes"
+  at: "2026-11-16T20:12:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a note or CLAUDE.md it depends on changed. Searched each for analyze-rebuild, rebuild, ask_owed, start_marked, sync/authorize asks, rule 11, shared recovery, housekeeping and durable demand: pre-push-reviews names Code rule 11 only for the polling-allowed marker form, which is unchanged; capacity-model and campaigns mention rebuilds and a sweep unrelated to asks; the other three have no match. None of the six was re-read."
+  details: "No text in these notes describes the Analyze rebuild asks, the analyze-rebuild-ask row or the rule 11 clause this PR changed."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/eq-04-asks-from-writes"
+  at: "2026-11-16T20:12:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a note or CLAUDE.md it depends on changed. Searched each for analyze-rebuild, rebuild, ask_owed, start_marked, sync/authorize asks, rule 11, shared recovery, housekeeping and durable demand: pre-push-reviews names Code rule 11 only for the polling-allowed marker form, which is unchanged; capacity-model and campaigns mention rebuilds and a sweep unrelated to asks; the other three have no match. None of the six was re-read."
+  details: "No text in these notes describes the Analyze rebuild asks, the analyze-rebuild-ask row or the rule 11 clause this PR changed."
