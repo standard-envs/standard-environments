@@ -26,3 +26,10 @@
   status: pass
   method: "Read the sentence on REST answering while the replica is not connected (run list rows paragraph, line 226) against useZeroRows in zero-reads.tsx (rows shown stay through a disconnect, Q1) and the Q1 test in zero-reads.test.tsx. The rest of the note was not read."
   details: "States that REST answers while the replica is not connected only when it has delivered no rows for the view."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/reland-4-runs-page-zero"
+  at: "2026-11-16T11:14:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the run-list paragraph and the 'When Zero gives the Runs page no answer' table and its Tests line against web/src/lib/zero-reads.tsx (useZeroReplica :246, useZeroRows :286/:292), web/src/app/(app)/runs/runs-table.tsx and web/src/data/runs-hooks.ts; the rest of the note was not re-read this round."
+  details: "A mounted replica that is offline or cannot connect now reads REST for a page not yet shown (waitOffline removed); a search keeps its REST pages while a replica is mounted; the revoked-window REST fallback is tested; main's selectionQuery sentence kept in the merged paragraph."
