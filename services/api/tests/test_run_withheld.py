@@ -540,20 +540,72 @@ async def test_a_revocation_landing_mid_pass_still_floors_the_row_it_narrowed(
     await session.flush()
     store = stored.store_runs
 
-    async def revoke_then_store(worker, job_ids) -> int:
+    async def revoke_then_store(worker, job_ids, at=None) -> int:
         """Turn the trial owner-only between the pass's first reads and its write."""
         await worker.execute(
             sa.update(Trial)
             .where(Trial.trial_id == trial.trial_id)
             .values(owner_only=True)
         )
-        return await store(worker, job_ids)
+        return await store(worker, job_ids, at)
 
     monkeypatch.setattr(stored, "store_runs", revoke_then_store)
     await _answer_asks(session)
 
     floor = (await _floors(session, NON_OWNER))[str(job.job_id)]
     assert floor <= await _computed_ms(session, job.job_id)
+
+
+async def _floor_at(session, job_id: UUID) -> datetime:
+    """The latest floor stored for *job_id*, under any key."""
+    return await session.scalar(
+        sa.select(sa.func.max(RunListFloor.floor_at)).where(
+            RunListFloor.job_id == job_id
+        )
+    )
+
+
+async def test_a_run_narrowed_again_gets_a_floor_past_the_row_it_reopened_with(
+    session, users
+) -> None:
+    """Narrow, widen, narrow again: the second floor passes the widened row's time, so
+    a replica still holding that row cannot serve it, and the last row meets it."""
+    job, trial, _task = await _public_run(session)
+    trial.owner_only = True
+    await session.flush()
+    await _answer_asks(session)
+    trial.owner_only = False
+    await session.flush()
+    await _answer_asks(session)
+    widened = await session.scalar(
+        sa.select(RunListRow.computed_at).where(RunListRow.job_id == job.job_id)
+    )
+    trial.owner_only = True
+    await session.flush()
+
+    await _answer_asks(session)
+
+    floor = await _floor_at(session, job.job_id)
+    assert floor > widened
+    assert floor <= await session.scalar(
+        sa.select(RunListRow.computed_at).where(RunListRow.job_id == job.job_id)
+    )
+
+
+async def test_a_run_that_only_loses_a_key_floors_its_old_key_holders(
+    session, users
+) -> None:
+    """An owner-only run's row holds no reward everyone reads; making its task private
+    still drops `audience:public`, so a reader who held it is given a floor."""
+    job, _trial, task = await _public_run(session, owner_only=True)
+    await _answer_asks(session)
+    await session.execute(sa.delete(RunListFloor))
+    task.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+
+    await _answer_asks(session)
+
+    assert str(job.job_id) in await _floors(session, NON_OWNER)
 
 
 async def test_a_pass_that_narrows_nothing_leaves_no_floor(session, users) -> None:

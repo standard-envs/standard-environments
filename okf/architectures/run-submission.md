@@ -3470,9 +3470,14 @@ writes `run_list_floors` (revision `3f1d6b9a2c47`): `_store_with_floors` in `run
 reads what each asked run's stored row shows (`_shown`: its keys other than the filter keys
 `FILTER_KEYS`, the trial rewards in its row and parts, and any preference) before and after
 `store_runs`. A run whose rewritten row stopped showing any of them is floored under every key
-its old row held, at the commit's `now()`; comparing the rows the pass itself wrote floors a
-revocation that commits mid-pass
-(`test_a_revocation_landing_mid_pass_still_floors_the_row_it_narrowed`). A floor never reaches a reader who held none of those keys
+its old row held; comparing the rows the pass itself wrote floors a revocation that commits
+mid-pass (`test_a_revocation_landing_mid_pass_still_floors_the_row_it_narrowed`). The floor
+and the rewritten row's `computed_at` share one `clock_timestamp()` read after the pass takes
+its lock, never the transaction's `now()`, which a pass that waited on the lock would date
+before the rows the last holder committed
+(`test_a_run_narrowed_again_gets_a_floor_past_the_row_it_reopened_with`). A run that only
+loses a key is floored too (`test_a_run_that_only_loses_a_key_floors_its_old_key_holders`).
+A floor never reaches a reader who held none of those keys
 (`test_a_floor_reaches_no_reader_who_held_no_key_of_the_old_row`), and a pass that narrows
 nothing writes none (`test_a_pass_that_narrows_nothing_leaves_no_floor`). Zero's side of the
 rule is in `okf/architectures/zero-display-sync.md`.

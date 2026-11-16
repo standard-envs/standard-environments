@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Collection, Iterable, Mapping, Sequence
+from datetime import datetime
 from typing import Any, NamedTuple
 from uuid import UUID
 
@@ -798,9 +799,11 @@ async def calculate_runs(
     return calculated
 
 
-async def store_runs(session: AsyncSession, job_ids: Collection[UUID]) -> int:
-    """Write each asked run's row and keys when its digest moved, and drop the row of
-    a run no longer listed; returns how many rows were written."""
+async def store_runs(
+    session: AsyncSession, job_ids: Collection[UUID], at: datetime | None = None
+) -> int:
+    """Write each asked run's row and keys when its digest moved, stamped *at* (else the
+    transaction's `now()`), and drop an unlisted run's row; returns the rows written."""
     calculated = await calculate_runs(session, job_ids)
     stored = await session.execute(
         sa.select(RunListRow.job_id, RunListRow.digest).where(
@@ -823,6 +826,8 @@ async def store_runs(session: AsyncSession, job_ids: Collection[UUID]) -> int:
         if current.get(job_id) == digest:
             continue
         written.append({"job_id": job_id, **values, "digest": digest, "shape": SHAPE})
+        if at is not None:
+            written[-1]["computed_at"] = at
         keys.extend({"job_id": job_id, "key": key} for key in held)
         parts.extend(
             {"job_id": job_id, "part": part, "key": key, "body": body}
@@ -840,7 +845,7 @@ async def store_runs(session: AsyncSession, job_ids: Collection[UUID]) -> int:
                     for name in written[0]
                     if name != "job_id"
                 },
-                "computed_at": sa.func.now(),
+                "computed_at": sa.func.now() if at is None else at,
             },
         ),
         written,
@@ -886,11 +891,14 @@ async def _shown(
 async def _store_with_floors(session: AsyncSession, job_ids: Collection[UUID]) -> None:
     """Store the runs, flooring each whose rewritten row stopped showing a key, reward
     or preference its old row showed, under every key that old row held."""
+    # Read after `_answer`'s lock, not `now()`: a pass that waited on the lock must not
+    # stamp its rows and floors before the rows the lock's last holder committed.
+    at = await session.scalar(sa.select(sa.func.clock_timestamp()))
     before = await _shown(session, job_ids)
-    await store_runs(session, job_ids)
+    await store_runs(session, job_ids, at)
     after = await _shown(session, job_ids)
     floors = [
-        {"job_id": job_id, "key": value}
+        {"job_id": job_id, "key": value, "floor_at": at}
         for job_id, old in before.items()
         if old - after.get(job_id, set())
         for kind, value in old
@@ -901,7 +909,7 @@ async def _store_with_floors(session: AsyncSession, job_ids: Collection[UUID]) -
         await session.execute(
             statement.on_conflict_do_update(
                 index_elements=[RunListFloor.job_id, RunListFloor.key],
-                set_={"floor_at": sa.func.now()},
+                set_={"floor_at": statement.excluded.floor_at},
             ),
             floors,
         )

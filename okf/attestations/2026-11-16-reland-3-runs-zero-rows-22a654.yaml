@@ -119,3 +119,53 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Mid-pass floor fix (2026-11-16): named only as dependencies of run-submission.md and zero-display-sync.md; searched each body for _shown, narrowed_row, run_floors and floor, finding only worker-loop's stored run row consumer paragraph, which names the pass and stands; not re-read in full."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T03:06:44Z"
+  kind: reread
+  status: pass
+  method: "Read both floor paragraphs against _store_with_floors (clock_timestamp after the lock, passed to store_runs and the floor upsert) and the three new floor tests."
+  details: "Floors and rewritten rows now share one clock read taken after the pass's lock, not the transaction's now(); key-loss-only and repeat-narrowing tests named."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T03:06:44Z"
+  kind: reread
+  status: pass
+  method: "Read both floor paragraphs against _store_with_floors (clock_timestamp after the lock, passed to store_runs and the floor upsert) and the three new floor tests."
+  details: "Floors and rewritten rows now share one clock read taken after the pass's lock, not the transaction's now(); key-loss-only and repeat-narrowing tests named."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T03:06:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Floor clock fix (2026-11-16): named only as dependencies; searched each body for floor, computed_at, clock_timestamp and now(), finding nothing about the floor pass beyond worker-loop's consumer paragraph, which stands; not re-read in full."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T03:06:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Floor clock fix (2026-11-16): named only as dependencies; searched each body for floor, computed_at, clock_timestamp and now(), finding nothing about the floor pass beyond worker-loop's consumer paragraph, which stands; not re-read in full."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T03:06:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Floor clock fix (2026-11-16): named only as dependencies; searched each body for floor, computed_at, clock_timestamp and now(), finding nothing about the floor pass beyond worker-loop's consumer paragraph, which stands; not re-read in full."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T03:06:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Floor clock fix (2026-11-16): named only as dependencies; searched each body for floor, computed_at, clock_timestamp and now(), finding nothing about the floor pass beyond worker-loop's consumer paragraph, which stands; not re-read in full."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T03:06:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Floor clock fix (2026-11-16): named only as dependencies; searched each body for floor, computed_at, clock_timestamp and now(), finding nothing about the floor pass beyond worker-loop's consumer paragraph, which stands; not re-read in full."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T03:06:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Floor clock fix (2026-11-16): named only as dependencies; searched each body for floor, computed_at, clock_timestamp and now(), finding nothing about the floor pass beyond worker-loop's consumer paragraph, which stands; not re-read in full."

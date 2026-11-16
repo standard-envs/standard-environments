@@ -697,7 +697,7 @@ async def test_an_ask_committed_during_a_pass_outlives_it_and_the_next_answers_i
     await session.flush()
     store = stored.store_runs
 
-    async def asked_meanwhile(db, job_ids):
+    async def asked_meanwhile(db, job_ids, at=None):
         """Commit a write that asks for the other run, then store the asked runs."""
         async with factory() as other, other.begin():
             await other.execute(
@@ -705,7 +705,7 @@ async def test_an_ask_committed_during_a_pass_outlives_it_and_the_next_answers_i
                 .where(JobSubmission.job_id == second.job_id)
                 .values(status=RunStatus.RUNNING, finished_at=None)
             )
-        return await store(db, job_ids)
+        return await store(db, job_ids, at)
 
     monkeypatch.setattr(stored, "store_runs", asked_meanwhile)
     assert await stored.drain_run_asks(factory) == (True, False)
@@ -737,10 +737,10 @@ async def test_a_pass_answers_the_queue_in_batches_of_runs_oldest_ask_first(
     store = stored.store_runs
     batches: list[set[UUID]] = []
 
-    async def recorded(db, job_ids):
+    async def recorded(db, job_ids, at=None):
         """Note each batch the pass stores, then store it."""
         batches.append(set(job_ids))
-        return await store(db, job_ids)
+        return await store(db, job_ids, at)
 
     monkeypatch.setattr(stored, "store_runs", recorded)
     monkeypatch.setattr(stored, "RUN_BATCH", 2, raising=False)
