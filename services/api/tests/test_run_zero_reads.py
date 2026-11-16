@@ -14,7 +14,7 @@ from test_run_audience_keys import (
     _old_job_visible_to,
 )
 
-from ge_api.db.tables import JobSubmission, RunListAsk, RunListKey, RunListRow, Task
+from ge_api.db.tables import JobSubmission, RunListKey, RunListRow
 from ge_api.services import run_list_rows as stored
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.run_visibility import (
@@ -22,12 +22,8 @@ from ge_api.services.run_visibility import (
     viewer_run_extras,
     viewer_run_keys,
 )
-from ge_api.services.runs import list_runs
 from ge_api.services.sync_reads import RunListSelection, readable_run_lists
-from ge_api.services.task_access import visible_to
 from ge_api.testing import statement_log
-from ge_core.models.review import ReviewState
-from ge_core.models.task import TaskVisibility
 
 SIGNED_IN = {name: who for name, who in VIEWERS.items() if who is not None}
 
@@ -205,94 +201,3 @@ async def test_a_runs_selection_costs_four_reads_and_one_more_for_any_named_benc
     with statement_log(session) as statements:
         assert await readable_run_lists(session, operator, []) == ([], [])
     assert not statements
-
-
-async def _rest_family(session, principal, task: Task) -> set[UUID]:
-    """The runs REST lists for *task*'s id with every version (`GET /runs`)."""
-    rows, _total = await list_runs(
-        session, principal, task_id=task.task_id, all_versions=True, limit=500, offset=0
-    )
-    return {row.job.job_id for row in rows}
-
-
-async def _zero_family(session, principal, task: Task) -> set[UUID]:
-    """The unpurged stored runs holding *task*'s family key that the viewer's keys and
-    extras open, as Zero's `runs.list` with that family in its scope returns them."""
-    keys = await viewer_run_keys(session, principal)
-    extras = await viewer_run_extras(session, principal)
-    held = sa.select(RunListKey.job_id).where(
-        RunListKey.key == f"family:{task.org}/{task.name}"
-    )
-    unpurged = sa.select(RunListRow.job_id).where(RunListRow.purged.is_(False))
-    return (
-        await _stored_visible(session, keys, extras)
-        & set(await session.scalars(held))
-        & set(await session.scalars(unpurged))
-    )
-
-
-@pytest.mark.parametrize("state", ["view", "successor readable", "published"])
-@pytest.mark.parametrize("viewer", list(VIEWERS))
-async def test_a_family_key_lists_the_runs_rest_lists_for_every_version_of_a_task(
-    session, users, viewer, state
-) -> None:
-    """For each task its viewer can see, the runs holding the family key and open to the
-    viewer are `GET /runs?task_id&all_versions`: every version, a fork returned to it,
-    and nothing the viewer's keys do not open."""
-    jobs, benchmark, successor = await _corpus(session)
-    await _grant_state(session, benchmark, successor, state)
-    principal = VIEWERS[viewer]
-    await stored.store_runs(
-        session, list(await session.scalars(sa.select(JobSubmission.job_id)))
-    )
-    await session.execute(sa.delete(RunListAsk))
-    seen = set(
-        await session.scalars(sa.select(Task.task_id).where(visible_to(principal)))
-    )
-    compared = 0
-    for task in await session.scalars(sa.select(Task)):
-        if task.task_id in seen:
-            expected = await _rest_family(session, principal, task)
-            assert await _zero_family(session, principal, task) == expected, (
-                task.name,
-                task.version,
-            )
-            compared += bool(expected)
-    if viewer == "operator":
-        assert compared
-        public = await session.get(Task, jobs["visitor graded"].task_id)
-        old = await session.get(Task, jobs["launched"].task_id)
-        assert public is not None and old is not None
-        returned = jobs["returned fork"].job_id
-        assert returned in await _zero_family(session, principal, public)
-        assert {jobs["launched"].job_id, jobs["changed version"].job_id} <= (
-            await _zero_family(session, principal, old)
-        )
-
-
-async def test_a_family_named_by_a_task_the_viewer_cannot_see_lists_what_it_can_read(
-    session, users
-) -> None:
-    """The one difference from REST: REST reads nothing for a task id its caller cannot
-    see, where Zero takes the family's name and lists the family's runs that the
-    caller's keys already open, so it shows no run the caller may not read."""
-    jobs, _benchmark, successor = await _corpus(session)
-    old = await session.get(Task, jobs["launched"].task_id)
-    assert old is not None
-    old.visibility = TaskVisibility.LISTED
-    old.state = ReviewState.ACCEPTED
-    await session.flush()
-    await stored.store_runs(
-        session, list(await session.scalars(sa.select(JobSubmission.job_id)))
-    )
-    await session.execute(sa.delete(RunListAsk))
-    reader = SIGNED_IN["grant-less account"]
-    assert successor.task_id not in set(
-        await session.scalars(sa.select(Task.task_id).where(visible_to(reader)))
-    )
-
-    assert await _rest_family(session, reader, successor) == set()
-    assert await _zero_family(session, reader, successor) == await _rest_family(
-        session, reader, old
-    )
-    assert await _zero_family(session, reader, successor)

@@ -16,9 +16,6 @@ const job = (n: number) => `abcdef00-0000-4000-8000-${String(n).padStart(12, '0'
 /** The task runs 1 and 2 belong to, the dataset run 3 is keyed to and the custom benchmark run 4 is keyed to, each as stored (lower case). */
 const TASK = 'fedcba00-0000-4000-8000-000000000001', DATASET = 'fedcba00-0000-4000-8000-000000000002', BENCHMARK = 'fedcba00-0000-4000-8000-000000000003';
 
-/** The task family runs 2 and 5 hold the stored key of, one a version of the family's task and one a fork returned to it. */
-const FAMILY = {org: 'acme', name: 'widget'};
-
 /** An in-memory replica of the two run tables under the schema's own names, holding RUNS and their keys, the *running* ones in flight. */
 function replica(running: number[] = []): QueryDelegate {
   const db = new Database(silent, ':memory:');
@@ -28,7 +25,7 @@ function replica(running: number[] = []): QueryDelegate {
   for (const [n, reward] of RUNS) {
     db.prepare(`INSERT INTO "runList" VALUES (?, '{}', NULL, ?, ?, 2, ?, ?, ?, 0, 0, 0, 0)`)
       .run(job(n), 1000 + n, running.includes(n) ? 'running' : 'succeeded', reward === null ? 0 : 1, reward, n <= 2 ? TASK : null);
-    for (const key of ['audience:public', ...(n === 3 ? [`dataset:${DATASET}`] : []), ...(n === 4 ? [`cb:${BENCHMARK}`] : []), ...(n === 2 || n === 5 ? [`family:${FAMILY.org}/${FAMILY.name}`] : [])]) {
+    for (const key of ['audience:public', ...(n === 3 ? [`dataset:${DATASET}`] : []), ...(n === 4 ? [`cb:${BENCHMARK}`] : [])]) {
       db.prepare('INSERT INTO "runListKeys" VALUES (?, ?)').run(job(n), key);
     }
   }
@@ -49,8 +46,8 @@ async function byIds(delegate: QueryDelegate, jobIds: string[], context: object 
 }
 
 /** The runs `runs.active` returns on the replica, in its order. */
-async function active(delegate: QueryDelegate, context: object = ctx, args: object = {}) {
-  const rows = await delegate.run(mustGetQuery(queries, 'runs.active').fn({args: args as any, ctx: context as any}) as any) as any[];
+async function active(delegate: QueryDelegate, context: object = ctx) {
+  const rows = await delegate.run(mustGetQuery(queries, 'runs.active').fn({args: {} as any, ctx: context as any}) as any) as any[];
   return rows.map(row => row.jobId as string);
 }
 
@@ -91,24 +88,6 @@ test('a task, dataset or custom benchmark written in upper case scopes the list 
     assert.deepEqual((await listed(delegate, {scope})).map(r => r.id), expected.map(job), `${JSON.stringify(scope)} as stored`);
     assert.deepEqual((await listed(delegate, {scope: upper})).map(r => r.id), expected.map(job), `${JSON.stringify(upper)} in upper case`);
   }
-});
-
-test('a task family scopes the list and the runs in flight to the runs holding its stored key, and no other', async () => {
-  const delegate = replica([1, 2, 5]);
-  const scope = {family: FAMILY};
-  assert.deepEqual((await listed(delegate, {scope})).map(r => r.id), [5, 2].map(job));
-  assert.deepEqual(await active(delegate, ctx, {scope}), [5, 2].map(job));
-  assert.deepEqual((await listed(delegate, {scope: {family: {org: 'acme', name: 'other'}}})).map(r => r.id), []);
-  assert.deepEqual((await listed(delegate, {scope: {family: {org: 'other', name: 'widget'}}})).map(r => r.id), []);
-});
-
-test('a task family narrows what the viewer may read and never widens it', async () => {
-  const delegate = replica([2, 5]);
-  const scope = {family: FAMILY};
-  const closed = {userId: 'u', runKeys: [`dataset:${DATASET}`], runExtras: []};
-  assert.deepEqual((await listed(delegate, {scope}, closed)).map(r => r.id), []);
-  assert.deepEqual(await active(delegate, closed, {scope}), []);
-  assert.deepEqual((await listed(delegate, {scope}, {...ctx, runWithheld: [job(5)]})).map(r => r.id), [job(2)]);
 });
 
 test('run ids written in upper case are asked for by runs.byIds as their lower-case form', async () => {

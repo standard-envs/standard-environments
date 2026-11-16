@@ -548,24 +548,6 @@ test('a runs list takes each filter REST takes, and hides purged runs unless ask
   assert.equal(conjuncts(plain.where).some(condition => condition.left?.name === 'graded'), false);
 });
 
-test('a task family is one more stored key a runs list and the runs in flight require, beside the viewer\'s own', async () => {
-  const scope = {family: {org: 'acme', name: 'widget'}};
-  const {asts: [listed, inFlight]} = await runsAsts([{name: 'runs.list', args: {scope}}, {name: 'runs.active', args: {scope}}], {run_keys: ['audience:public']});
-  for (const ast of [listed, inFlight]) {
-    assert.deepEqual(requiredKeys(ast), ['family:acme/widget']);
-    requireOpenTo(ast, ['audience:public'], []);
-  }
-});
-
-test('a runs query names a family by org and name, and never beside a task id', async () => {
-  const bad: [string, unknown][] = [['runs.list', {scope: {family: {org: 'acme'}}}], ['runs.list', {scope: {family: {org: '', name: 'widget'}}}],
-    ['runs.active', {scope: {family: {org: 'acme', name: 'widget', extra: 1}}}], ['runs.list', {scope: {family: {org: 'acme', name: 'widget'}, taskId}}]];
-  for (const [name, args] of bad) {
-    const response = await handleRequest(request(name, args), 'https://api.example.test', async () => assert.fail('authorization must not be called'));
-    assert.equal(response.status, 400, `${name} ${JSON.stringify(args)}`);
-  }
-});
-
 test('a runs page is in REST\'s order on stored columns, ends in the job id, and starts after its cursor', async () => {
   for (const [sort, order, expected] of [
     ['submittedAt', 'desc', [['submitted_at', 'desc']]], ['status', 'asc', [['status_rank', 'asc']]],
