@@ -1,0 +1,14 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/1989-share-listener-close"
+  at: "2026-11-16T11:12:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Worker cancellation paragraph (the sentences on closing a listener) against TaskShareAuthorizationListener.close(): the per-channel UNLISTEN try, the CancelledError branch that terminates and re-raises, and the Exception branch that logs and terminates. The rest of the note was not re-read."
+  details: "The Worker cancellation paragraph now says a cancelled cleanup also terminates the connection and the cancellation reaches the caller, and that both close() warnings carry the exception type and message, no traceback."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/1989-share-listener-close"
+  at: "2026-11-16T11:12:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because live-events.md changed. Searched the body for listener, unlisten, LISTEN, shutdown, warning, task_share, TaskShare, terminate and cancel; the two hits (a cancelled read keeping its slot, a stream closing on completion or cancellation) make no claim about the task-share listener's close. Not otherwise re-read."
+  details: "Attestation only: live-events.md gained wording on the listener's close warnings and cancelled cleanup; this note's claims stand."

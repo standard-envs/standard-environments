@@ -119,14 +119,26 @@ async def test_a_healthy_listener_connection_is_left_open(link):
         await listener.close()
 
 
-class _RefusingConnection:
-    """A connection that refuses UNLISTEN, as the Cloud SQL connector refuses cancel."""
+class _ScriptedConnection:
+    """A connection whose UNLISTEN and close each return, raise or hang; the default
+    raise is the error the Cloud SQL connector gives on UNLISTEN."""
 
-    def __init__(self) -> None:
-        """Start open, with no channel left and nothing closed or terminated."""
+    def __init__(self, unlisten: str = "raise", close: str = "ok") -> None:
+        """Start open; `unlisten` and `close` pick "ok", "raise" or "hang"."""
         self.closed = False
         self.terminated = False
         self.unlisten_attempts: list[str] = []
+        self.hanging = asyncio.Event()
+        self._modes = {"unlisten": unlisten, "close": close}
+
+    async def _behave(self, call: str, message: str) -> None:
+        """Act out the mode chosen for `call`: return, raise, or wait for a cancel."""
+        mode = self._modes[call]
+        if mode == "raise":
+            raise ConnectionError(message)
+        if mode == "hang":
+            self.hanging.set()
+            await asyncio.Event().wait()
 
     def is_closed(self) -> bool:
         """Whether the connection was closed or terminated."""
@@ -142,12 +154,13 @@ class _RefusingConnection:
         """Accept the supervisor's termination callback removal."""
 
     async def remove_listener(self, channel, callback) -> None:
-        """Refuse every UNLISTEN with the error the connector raises."""
+        """Record the attempt, then act out the unlisten mode."""
         self.unlisten_attempts.append(channel)
-        raise ConnectionError("unexpected connection_lost() call")
+        await self._behave("unlisten", "unexpected connection_lost() call")
 
     async def close(self) -> None:
-        """Close the connection."""
+        """Act out the close mode, and mark the connection closed once it returns."""
+        await self._behave("close", "close handshake failed")
         self.closed = True
 
     def terminate(self) -> None:
@@ -155,17 +168,14 @@ class _RefusingConnection:
         self.terminated = True
 
 
-async def test_a_refused_unlisten_does_not_escape_close(monkeypatch, caplog):
-    """A channel that refuses to be left is logged and the connection still ends, so
-    close() returns and the listener is closed."""
-    connection = _RefusingConnection()
+async def _started_listener(monkeypatch, connection):
+    """Start a two-channel listener whose connect hands back `connection`."""
 
     async def connect(*_args, **_kwargs):
-        """Hand back the refusing connection."""
+        """Hand back the stub connection."""
         return connection
 
     monkeypatch.setattr(invalidation, "connect_one", connect)
-    caplog.set_level("WARNING", logger=invalidation.logger.name)
     listener = invalidation.TaskShareAuthorizationListener(
         "postgresql://unused",
         channels={
@@ -175,6 +185,15 @@ async def test_a_refused_unlisten_does_not_escape_close(monkeypatch, caplog):
     )
     await listener.start()
     assert listener.connected
+    return listener
+
+
+async def test_a_refused_unlisten_does_not_escape_close(monkeypatch, caplog):
+    """A channel that refuses to be left is logged and the connection still ends, so
+    close() returns and the listener is closed."""
+    connection = _ScriptedConnection()
+    caplog.set_level("WARNING", logger=invalidation.logger.name)
+    listener = await _started_listener(monkeypatch, connection)
 
     await listener.close()
 
@@ -186,8 +205,62 @@ async def test_a_refused_unlisten_does_not_escape_close(monkeypatch, caplog):
         "ge_task_share_invalidation",
     ]
     warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+    refusal = "ConnectionError: unexpected connection_lost() call"
     assert [r.getMessage() for r in warnings] == [
-        "PostgreSQL listener could not leave channel ge_live_changes",
-        "PostgreSQL listener could not leave channel ge_task_share_invalidation",
+        f"PostgreSQL listener could not leave channel ge_live_changes: {refusal}",
+        "PostgreSQL listener could not leave channel "
+        f"ge_task_share_invalidation: {refusal}",
     ]
     assert all(r.exc_info is None for r in warnings)
+
+
+async def test_a_failed_close_terminates_the_connection_and_is_logged(
+    monkeypatch, caplog
+):
+    """When connection.close() raises, close() logs it, terminates the connection and
+    returns with the listener closed."""
+    connection = _ScriptedConnection(unlisten="ok", close="raise")
+    caplog.set_level("WARNING", logger=invalidation.logger.name)
+    listener = await _started_listener(monkeypatch, connection)
+
+    await listener.close()
+
+    assert listener.closed
+    assert not listener.connected
+    assert connection.terminated
+    assert not connection.closed
+    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert [r.getMessage() for r in warnings] == [
+        "PostgreSQL listener could not close its connection: "
+        "ConnectionError: close handshake failed"
+    ]
+    assert all(r.exc_info is None for r in warnings)
+
+
+# A close() that never ends after the cancel would hang, so the timeout fails it.
+@pytest.mark.timeout(10, method="signal", func_only=True)
+@pytest.mark.parametrize(
+    "modes",
+    [{"unlisten": "hang"}, {"unlisten": "ok", "close": "hang"}],
+    ids=["during-unlisten", "during-close"],
+)
+async def test_a_cancelled_close_terminates_the_connection_and_reraises(
+    monkeypatch, modes
+):
+    """Cancelling close() mid-cleanup terminates the connection and the cancellation
+    reaches the caller."""
+    connection = _ScriptedConnection(**modes)
+    listener = await _started_listener(monkeypatch, connection)
+
+    closing = asyncio.create_task(listener.close())
+    await asyncio.wait_for(connection.hanging.wait(), 5)
+    # Review finding shown invalid: one except clause serves a cancel at any channel,
+    # and async with frees the connection lock on it.
+    closing.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await closing
+
+    assert listener.closed
+    assert not listener.connected
+    assert connection.terminated
+    assert not connection.closed

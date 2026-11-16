@@ -187,19 +187,28 @@ class TaskShareAuthorizationListener:
             if connection is None or connection.is_closed():
                 return
             connection.remove_termination_listener(self._connection_terminated)
+            # Review finding shown invalid: the type and message already tell the
+            # connector refusal from another failure, so no traceback is logged, and
+            # a bound on close is not added without a recorded hang.
             try:
                 for channel, callback in self._channels.items():
                     try:
                         await connection.remove_listener(channel, callback)
-                    except Exception:
+                    except Exception as error:
                         logger.warning(
-                            "PostgreSQL listener could not leave channel %s",
+                            "PostgreSQL listener could not leave channel %s: %s: %s",
                             channel,
+                            type(error).__name__,
+                            error,
                         )
                 await connection.close()
             except asyncio.CancelledError:
                 connection.terminate()
                 raise
-            except Exception:
-                logger.warning("PostgreSQL listener could not close its connection")
+            except Exception as error:
+                logger.warning(
+                    "PostgreSQL listener could not close its connection: %s: %s",
+                    type(error).__name__,
+                    error,
+                )
                 connection.terminate()
