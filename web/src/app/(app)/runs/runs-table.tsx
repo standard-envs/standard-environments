@@ -38,18 +38,8 @@ import { PreferenceVotesRow } from "@/components/preference-votes";
 import { soleTrialId } from "@/lib/human-preference";
 import { RunDeleteMenu } from "@/components/run-delete";
 
-/**
- * Every run in one table — searchable, filterable, sortable (principal item
- * 6, 2026-08-27).
- *
- * Every control is a *server* parameter. The client owns the widgets and
- * nothing else, because a client-side filter over one page would leave the
- * pages around it unfiltered, and a sort that only reordered the current
- * page would silently claim to have ranked the whole set.
- *
- * `scope` is the caller's fixed narrowing — the benchmark tab passes its own
- * dataset — and the controls can never widen past it: it is merged last.
- */
+/** Every run in one table, searchable, filterable and sortable (principal item 6, 2026-08-27), each control a server parameter since a filter
+ *  or sort over one page would misstate the others; `scope` is the caller's fixed narrowing, merged last so no control widens past it. */
 
 const PAGE_SIZE = RUN_PAGE_SIZE;
 
