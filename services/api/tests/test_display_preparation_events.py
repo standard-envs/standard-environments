@@ -405,7 +405,8 @@ async def test_committed_scheduling_updates_notify_and_rollback_does_not(queue, 
 async def test_failed_database_operation_retries_without_a_new_notification(
     queue, monkeypatch
 ):
-    """A failed query uses bounded backoff while the notification listener stays up."""
+    """A failed query keeps doubling its backoff, with no ceiling, while the
+    notification listener stays up."""
     await enqueue(queue)
     original = preparation.prepare_one_display
     original_wait = preparation._wait_for_display_change
@@ -432,7 +433,62 @@ async def test_failed_database_operation_retries_without_a_new_notification(
     start(queue)
     await asyncio.wait_for(queue.worked.wait(), 3)
     assert attempts >= 8
-    assert delays == [1, 2, 4, 8, 16, 30, 30]
+    assert delays == [1, 2, 4, 8, 16, 32, 64]
+
+
+async def test_a_failed_retry_delay_doubles_with_no_ceiling(queue, monkeypatch):
+    """A request on its tenth attempt waits 2**10 s, not a capped 300 (Code rule 12)."""
+    monkeypatch.setattr(preparation, "MAX_ATTEMPTS", 12)
+    task_id, request_id = await enqueue(queue)
+    async with queue.factory() as session:
+        await session.execute(
+            sa.update(Task)
+            .where(Task.task_id == task_id)
+            .values(archive_digest="sha256:" + "a" * 64)
+        )
+        # The task update resets the request, so its attempts are set after it.
+        await session.execute(
+            sa.update(DisplayProjectionJob)
+            .where(DisplayProjectionJob.job_id == request_id)
+            .values(attempts=9)
+        )
+        await session.commit()
+    preparation._produce_projection.side_effect = OSError("storage unavailable")
+    start(queue)
+    await asyncio.wait_for(queue.worked.wait(), 2)
+    queue.worked.clear()
+    await asyncio.wait_for(queue.idle.wait(), 2)
+    assert 2**10 - 5 < queue.delay <= 2**10
+
+
+async def test_the_reconcile_wakes_the_consumer_only_while_a_request_is_due(queue):
+    """The `display-preparation-asks` pass sends the queue's notice for a due request,
+    so work a long failure backoff left drains within one reconcile period."""
+
+    async def quiet() -> bool:
+        """Whether the pass sent no notice, once any the setup committed is drained."""
+        await asyncio.sleep(0.2)
+        return queue.notices.empty()
+
+    async def settle() -> None:
+        """Drain the notices a setup write committed."""
+        await asyncio.wait_for(queue.notices.get(), 2)
+        await asyncio.sleep(0.2)
+        while not queue.notices.empty():
+            queue.notices.get_nowait()
+
+    assert await preparation.wake_for_due_display_jobs(queue.factory) is False
+    assert await quiet()
+    await enqueue(queue, delay=3600)
+    await settle()
+    await enqueue(queue, attempts=preparation.MAX_ATTEMPTS)
+    await settle()
+    assert await preparation.wake_for_due_display_jobs(queue.factory) is False
+    assert await quiet()
+    await enqueue(queue, attempts=preparation.MAX_ATTEMPTS, lease=True)
+    await settle()
+    assert await preparation.wake_for_due_display_jobs(queue.factory) is True
+    await asyncio.wait_for(queue.notices.get(), 2)
 
 
 async def test_failed_preparation_retries_at_its_persisted_deadline(queue):

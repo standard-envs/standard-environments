@@ -28,10 +28,11 @@ from ge_api.services.user_cli_models import (
     ListingClaim,
     claim_listings,
     drop_credential_listings,
+    listings_waiting,
     next_listing_delay,
     record_listing,
 )
-from ge_api.services.worker_wakes import worker_wakes
+from ge_api.services.worker_wakes import QUEUE_CHANNEL, worker_wakes
 from ge_core.cli_listing import (
     ListingKind,
     ListingResult,
@@ -54,7 +55,13 @@ from ge_core.ports.secrets import SecretNotFound, SecretStore
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["LISTING_LEASE", "ListingDeps", "run_listing_consumer", "run_listing_sweep"]
+__all__ = [
+    "LISTING_LEASE",
+    "ListingDeps",
+    "run_listing_consumer",
+    "run_listing_sweep",
+    "wake_for_waiting_listings",
+]
 
 LISTING_QUEUE_SUBJECT = "queue:cli-model-listing"
 #: SQLSTATE of a NOWAIT read that found its row locked by another transaction.
@@ -112,6 +119,18 @@ async def _wait_for_listing_change(
         await asyncio.gather(*waits, return_exceptions=True)
 
 
+async def wake_for_waiting_listings(sessions: async_sessionmaker[AsyncSession]) -> bool:
+    """The reconcile's `cli-listing-asks` pass: send the consumer's notice when a
+    request has no live lease, so one a long failure backoff left drains in a period."""
+    async with sessions() as session, session.begin():
+        if not await listings_waiting(session):
+            return False
+        await session.execute(
+            sa.select(sa.func.pg_notify(QUEUE_CHANNEL, LISTING_QUEUE_SUBJECT))
+        )
+    return True
+
+
 async def run_listing_consumer(
     sessions: async_sessionmaker[AsyncSession],
     list_pending: Callable[[], Awaitable[int]],
@@ -138,7 +157,7 @@ async def run_listing_consumer(
                         logger.warning("cli listing queue row locked; retrying")
                     else:
                         logger.exception("cli listing queue unavailable")
-                    delay, backoff = backoff, min(30.0, backoff * 2)
+                    delay, backoff = backoff, backoff * 2
             await _wait_for_listing_change(changed, stop, delay)
 
 

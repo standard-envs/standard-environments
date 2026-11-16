@@ -6,14 +6,16 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import (
@@ -24,6 +26,7 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.db.tables.identity import ApiKey, Identity, IdentityDeletion
+from ge_api.services import se_key_access
 from ge_api.services.credentials import register_credential
 from ge_api.services.se_key_access import (
     drain_sync_asks,
@@ -31,7 +34,8 @@ from ge_api.services.se_key_access import (
     settle_record_switch,
     settle_saved_key,
 )
-from ge_api.testing import as_user
+from ge_api.services.worker_wakes import QUEUE_CHANNEL, WorkerWakes
+from ge_api.testing import as_user, worker_sessions
 from ge_core.adapters.litellm_proxy import LiteLlmProxyError
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.models.credential import CredentialKind, CredentialProvider
@@ -1203,3 +1207,107 @@ async def test_a_switch_the_gateway_could_not_take_waits_for_the_retry(
     gateway.failing.clear()
     await _drain(session, gateway, api_app)
     assert gateway.named("record_switch") == [("record_switch", OWNER, False)]
+
+
+@contextmanager
+def _notified(session) -> Iterator[list[tuple]]:
+    """The parameters of each `pg_notify` the session's engine sends in the block."""
+    sent: list[tuple] = []
+
+    def _record(_conn, _cursor, statement, parameters, *_args) -> None:
+        """Keep the parameters of a notify."""
+        if "pg_notify" in statement:
+            sent.append(tuple(parameters))
+
+    engine = session.bind.sync_engine
+    event.listen(engine, "before_cursor_execute", _record)
+    try:
+        yield sent
+    finally:
+        event.remove(engine, "before_cursor_execute", _record)
+
+
+def _live_wakes(monkeypatch) -> WorkerWakes:
+    """Give the sync consumer a wake registry that reports its listener as up."""
+    wakes = WorkerWakes()
+    wakes.resync()
+    monkeypatch.setattr(se_key_access, "worker_wakes", wakes)
+    return wakes
+
+
+async def test_a_failing_pass_keeps_doubling_its_wait_with_no_ceiling(
+    monkeypatch,
+) -> None:
+    """A pass that keeps failing waits 1, 2, 4 ... s with no ceiling (Code rule 12)."""
+    _live_wakes(monkeypatch)
+    stop = asyncio.Event()
+    waited: list[float | None] = []
+
+    async def wait(_changed, _stop, delay) -> None:
+        """Record the wait instead of sleeping it; stop after seven."""
+        waited.append(delay)
+        if len(waited) == 7:
+            stop.set()
+
+    monkeypatch.setattr(se_key_access, "wait_for_change", wait)
+    monkeypatch.setattr(
+        se_key_access, "drain_sync_asks", AsyncMock(return_value=(True, True))
+    )
+    await asyncio.wait_for(
+        se_key_access.run_gateway_sync(
+            object(), object(), object(), stop, byok_enabled=True
+        ),
+        2,
+    )
+    assert waited == [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0]
+
+
+async def test_a_notice_ends_the_wait_a_failed_pass_rests_in(monkeypatch) -> None:
+    """A notice cuts a long failure backoff short instead of leaving a committed ask
+    undrained until the backoff ends."""
+    wakes = _live_wakes(monkeypatch)
+    monkeypatch.setattr(se_key_access, "FIRST_BACKOFF_SECONDS", 60.0)
+    passes: asyncio.Queue[None] = asyncio.Queue()
+    outcomes = iter([(False, True), (False, False)])
+
+    async def drain(*_args, **_kwargs) -> tuple[bool, bool]:
+        """Note the pass and report its scripted outcome: failed, then idle."""
+        passes.put_nowait(None)
+        return next(outcomes)
+
+    monkeypatch.setattr(se_key_access, "drain_sync_asks", drain)
+    stop = asyncio.Event()
+    running = asyncio.create_task(
+        se_key_access.run_gateway_sync(
+            object(), object(), object(), stop, byok_enabled=True
+        )
+    )
+    try:
+        await asyncio.wait_for(passes.get(), 1)
+        await asyncio.sleep(0.05)
+        wakes.receive(None, 0, QUEUE_CHANNEL, se_key_access.SYNC_SUBJECT)
+        await asyncio.wait_for(passes.get(), 1)
+    finally:
+        stop.set()
+        await asyncio.wait_for(running, 1)
+
+
+async def test_the_reconcile_wakes_the_consumer_only_while_an_ask_waits(
+    session,
+) -> None:
+    """The `gateway-sync-asks` pass sends the consumer's notice for any waiting ask, so
+    asks a failing pass left drain within one reconcile period."""
+    sessions = worker_sessions(session)
+    with _notified(session) as sent:
+        assert await se_key_access.wake_for_waiting_syncs(sessions) is False
+    assert sent == []
+
+    session.add(
+        GatewaySyncAsk(
+            kind="se_key", subject="beast-prefix", gateway_id="https://gateway.test"
+        )
+    )
+    await session.flush()
+    with _notified(session) as sent:
+        assert await se_key_access.wake_for_waiting_syncs(sessions) is True
+    assert sent == [(QUEUE_CHANNEL, se_key_access.SYNC_SUBJECT)]

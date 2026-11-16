@@ -22,7 +22,11 @@ from test_cli_model_listing import (
 
 from ge_api.db.tables import User, UserCliModels
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
-from ge_api.services.user_cli_models import read_listing, request_listing
+from ge_api.services.user_cli_models import (
+    claim_listings,
+    read_listing,
+    request_listing,
+)
 from ge_api.services.worker_wakes import QUEUE_CHANNEL, WorkerWakes
 from ge_worker import cli_model_listing as listing
 
@@ -431,6 +435,53 @@ async def test_locked_ready_request_uses_failure_backoff_then_recovers(queue, lo
         await holder.rollback()
     await asyncio.wait_for(queue.completed.get(), 2)
     assert queue.cli.calls == ["antigravity-cli"]
+
+
+async def test_a_failing_pass_keeps_doubling_its_wait_with_no_ceiling(monkeypatch):
+    """A pass that keeps failing waits 1, 2, 4 ... s with no ceiling (Code rule 12);
+    requests a long wait leaves are the reconcile's `cli-listing-asks` row's to wake."""
+    wakes = WorkerWakes()
+    wakes.resync()
+    monkeypatch.setattr(listing, "worker_wakes", wakes)
+    stop = asyncio.Event()
+    waited: list[float | None] = []
+
+    async def wait(_changed, _stop, delay):
+        """Record the wait instead of sleeping it; stop after seven."""
+        waited.append(delay)
+        if len(waited) == 7:
+            stop.set()
+
+    monkeypatch.setattr(listing, "_wait_for_listing_change", wait)
+    failing = AsyncMock(side_effect=RuntimeError("queue gone"))
+    await asyncio.wait_for(listing.run_listing_consumer(object(), failing, stop), 2)
+    assert waited == [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0]
+
+
+async def test_the_reconcile_wakes_the_consumer_only_while_a_listing_waits(queue):
+    """The `cli-listing-asks` pass sends the queue's notice for a request under no
+    active lease, so one a long failure backoff left drains within one period."""
+
+    async def settle():
+        """Drain the notices a setup write committed."""
+        await asyncio.wait_for(queue.notices.get(), 2)
+        await asyncio.sleep(0.2)
+        while not queue.notices.empty():
+            queue.notices.get_nowait()
+
+    pending = queue.deps.sessions
+    assert await listing.wake_for_waiting_listings(pending) is False
+    await asyncio.sleep(0.2)
+    assert queue.notices.empty()
+    await enqueue(queue)
+    await settle()
+    async with pending() as session, session.begin():
+        await claim_listings(session, lease=timedelta(seconds=0.4), limit=1)
+    await settle()
+    assert await listing.wake_for_waiting_listings(pending) is False
+    await asyncio.sleep(0.5)
+    assert await listing.wake_for_waiting_listings(pending) is True
+    await asyncio.wait_for(queue.notices.get(), 2)
 
 
 def _queue_read_error(driver_error: Exception) -> sa.exc.DBAPIError:

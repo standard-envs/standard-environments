@@ -4,6 +4,7 @@ local server."""
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import shutil
 from collections.abc import AsyncIterator
@@ -825,3 +826,36 @@ async def test_lost_compute_usage_asks_are_woken_by_one_reconcile_row(
     assert await JobService.wake_compute_usage_asks(service) == 0  # type: ignore[arg-type]
     assert await JobService.wake_compute_usage_asks(service) == 1  # type: ignore[arg-type]
     wake.assert_awaited_with(service._sessionmaker)
+
+
+def test_each_queue_with_no_backoff_ceiling_has_one_reconcile_row() -> None:
+    """The display, CLI listing and gateway-sync consumers back off with no ceiling, so
+    each has a 5-minute reconcile row naming a `JobService` method that exists."""
+    rows = {row.schedule_id: row for row in housekeeping(WorkerSettings())}
+    for schedule_id, method in (
+        ("display-preparation-asks", "wake_display_preparation_asks"),
+        ("cli-listing-asks", "wake_cli_listing_asks"),
+        ("gateway-sync-asks", "wake_gateway_sync_asks"),
+    ):
+        assert rows[schedule_id].every == timedelta(minutes=5)
+        assert rows[schedule_id].method == method
+        assert inspect.iscoroutinefunction(getattr(JobService, method))
+
+
+@pytest.mark.parametrize("lists", [False, True])
+async def test_the_listing_wake_runs_only_where_this_deployment_lists(
+    monkeypatch, lists: bool
+) -> None:
+    """Only the main VM runs the listing consumer, so elsewhere no wake is sent."""
+    wake = AsyncMock(return_value=True)
+    monkeypatch.setattr(worker_service, "wake_for_waiting_listings", wake)
+    settings = SimpleNamespace(cli_model_listing_enabled=lists)
+    service = SimpleNamespace(
+        _sessionmaker=object(), _services=SimpleNamespace(settings=settings)
+    )
+
+    assert await JobService.wake_cli_listing_asks(service) == int(lists)  # type: ignore[arg-type]
+    if lists:
+        wake.assert_awaited_once_with(service._sessionmaker)
+    else:
+        wake.assert_not_awaited()

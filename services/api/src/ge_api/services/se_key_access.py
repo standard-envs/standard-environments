@@ -27,7 +27,7 @@ from ge_api.db.tables import (
 from ge_api.db.tables.identity import ApiKey
 from ge_api.services.credentials import credential_health
 from ge_api.services.identity import can_sign_in
-from ge_api.services.worker_wakes import wait_for_change, worker_wakes
+from ge_api.services.worker_wakes import QUEUE_CHANNEL, wait_for_change, worker_wakes
 from ge_core.models.credential import RUNNABLE_HEALTH, CredentialKind
 from ge_core.models.saved_key_routes import (
     saved_key_credential_name,
@@ -48,6 +48,7 @@ __all__ = [
     "settle_record_switch",
     "settle_saved_key",
     "stop_se_key",
+    "wake_for_waiting_syncs",
 ]
 
 logger = logging.getLogger(__name__)
@@ -56,7 +57,7 @@ logger = logging.getLogger(__name__)
 SYNC_SUBJECT = "queue:gateway-sync"
 #: Writes one settle makes while edits keep landing; each later edit has its own ask.
 SETTLE_ROUNDS = 3
-#: A failed pass's first retry waits this long, doubling to 30 s while it keeps failing.
+#: A failed pass's first retry waits this long, doubling while it keeps failing.
 FIRST_BACKOFF_SECONDS = 1.0
 
 
@@ -396,6 +397,16 @@ async def drain_sync_asks(
     return bool(asked), failed
 
 
+async def wake_for_waiting_syncs(sessions: async_sessionmaker[AsyncSession]) -> bool:
+    """The reconcile's `gateway-sync-asks` pass: send the consumer's notice when any
+    ask waits, so asks a failing pass left drain within one reconcile period."""
+    async with sessions() as session, session.begin():
+        if not await session.scalar(sa.select(sa.exists().select_from(GatewaySyncAsk))):
+            return False
+        await session.execute(sa.select(sa.func.pg_notify(QUEUE_CHANNEL, SYNC_SUBJECT)))
+    return True
+
+
 async def run_gateway_sync(
     sessions: async_sessionmaker[AsyncSession],
     lifecycle: GatewayRouteLifecycle,
@@ -417,16 +428,13 @@ async def run_gateway_sync(
                         sessions, lifecycle, store, byok_enabled=byok_enabled
                     )
                     if failed:
-                        rest, backoff = backoff, min(30.0, backoff * 2)
+                        rest, backoff = backoff, backoff * 2
                     else:
                         backoff = FIRST_BACKOFF_SECONDS
                         if worked:
                             continue
                 except Exception as exc:  # noqa: BLE001 -- retry a failed database operation
                     _log_pending("the queue", exc)
-                    rest, backoff = backoff, min(30.0, backoff * 2)
-            if rest is None:
-                await wait_for_change(changed, stop, None)
-            else:
-                with suppress(TimeoutError):
-                    await asyncio.wait_for(stop.wait(), rest)
+                    rest, backoff = backoff, backoff * 2
+            # polling-allowed: retry gateway-sync-asks a failed pass's backoff only
+            await wait_for_change(changed, stop, rest)

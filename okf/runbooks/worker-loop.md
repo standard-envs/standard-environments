@@ -428,8 +428,10 @@ listener reconnect, and runs at most `GE_WORKER_CLI_MODEL_LISTING_CONCURRENCY`
 (2) claims per pass through the existing writer. Committed inserts, deletions and
 `requested` changes wake it, including credential replacement, claims and results.
 An empty queue holds no database session or timer. Pending leases wake at their
-earliest actual expiry; database failures and row contention back off from one to
-30 seconds. Claims keep ten-minute leases, two attempts and existing credential
+earliest actual expiry; database failures and row contention back off from one second,
+doubling with no ceiling, until a notice ends the wait; the `cli-listing-asks` registry
+row sends it every 5 minutes while a request has no live lease. Claims keep
+ten-minute leases, two attempts and existing credential
 refresh and write fences. Startup removes the retired `cli-model-listing`
 Schedule; its activity method remains for old workflow histories. No stored-model
 TTL scan is added; the dispatcher's full-pass timer is gone (it waits for a wake or a stored deadline).
@@ -1282,8 +1284,10 @@ Every Batch, skill2env and Cloud Run attempt is written to the compute usage boo
 A worker serving the `control` queue also runs one serial display-preparation consumer.
 It leases `display_projection_jobs` for 300 seconds and stops with the worker. Source
 updates preserve a new queue generation while a lease is active, so the consumer
-cannot acknowledge content it did not prepare. Failures back off and stop after five
-attempts; the display retry endpoint can explicitly re-enqueue a failed projection.
+cannot acknowledge content it did not prepare. Failures back off, doubling with no
+ceiling, and stop after five attempts; the `display-preparation-asks` registry row wakes
+the consumer every 5 minutes while a request is due, and the display retry endpoint can
+explicitly re-enqueue a failed projection.
 
 `ge-ingest display-backfill --kind task|trial --limit 100` enqueues one UUID-ordered
 page and prints its next cursor; pass that UUID with `--after` for the next page.

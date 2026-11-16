@@ -25,6 +25,7 @@ __all__ = [
     "ListingClaim",
     "claim_listings",
     "drop_credential_listings",
+    "listings_waiting",
     "next_listing_delay",
     "read_listing",
     "record_listing",
@@ -204,6 +205,27 @@ async def record_listing(
     await session.flush()
 
 
+def _unleased_request(now: datetime) -> sa.TextClause:
+    """SQL true when a `candidate` row holds a request with no live lease at *now*."""
+    return sa.text("""EXISTS (
+        SELECT 1 FROM jsonb_array_elements(candidate.requested) request
+        WHERE (request->>'claimed_until')::timestamptz IS NULL
+        OR (request->>'claimed_until')::timestamptz <= :listing_now
+    )""").bindparams(sa.bindparam("listing_now", now, type_=sa.DateTime(timezone=True)))
+
+
+async def listings_waiting(session: AsyncSession) -> bool:
+    """Whether any request has no live lease, so a claim pass owes it a turn."""
+    candidate = aliased(UserCliModels, name="candidate")
+    waiting = (
+        sa.exists()
+        .select_from(candidate)
+        .where(candidate.requested != sa.text("'[]'::jsonb"))
+        .where(_unleased_request(await database_now(session)))
+    )
+    return bool(await session.scalar(sa.select(waiting)))
+
+
 async def claim_listings(
     session: AsyncSession,
     *,
@@ -227,15 +249,7 @@ async def claim_listings(
             .label("position"),
         )
         .where(candidate.requested != sa.text("'[]'::jsonb"))
-        .where(
-            sa.text("""EXISTS (
-                SELECT 1 FROM jsonb_array_elements(candidate.requested) request
-                WHERE (request->>'claimed_until')::timestamptz IS NULL
-                OR (request->>'claimed_until')::timestamptz <= :listing_now
-            )""").bindparams(
-                sa.bindparam("listing_now", now, type_=sa.DateTime(timezone=True))
-            )
-        )
+        .where(_unleased_request(now))
         .where(
             sa.text("""NOT EXISTS (
                 SELECT 1 FROM user_cli_models held,

@@ -593,9 +593,12 @@ before saving. Each batch leases at most one request per principal and waits for
 that principal's active leases to end before claiming another. Claimers lock the
 principal before taking a fresh eligibility snapshot. Empty queues wait
 for a notice, reconnect or shutdown; blocked requests wait for their principal's
-latest active lease expiry, and failed database operations back off.
+latest active lease expiry, and a failed database operation backs off from one second,
+doubling with no ceiling (Code rule 12), cut short by a notice. The reconcile's
+`cli-listing-asks` row (`wake_cli_listing_asks`, every 5 minutes, only where listings
+are enabled) sends that notice when a request has no live lease.
 The deadline session closes before waiting. Its `FOR UPDATE NOWAIT` turns a locked
-ready request into bounded failure recovery. A plain read would repeatedly schedule
+ready request into failure backoff. A plain read would repeatedly schedule
 zero delay; skipping the row would wait indefinitely after an unchanged unlock,
 which emits no notice.
 
@@ -606,7 +609,10 @@ key, an SE key or a person's call-record switch (`record_switch`, 2026-11-10), a
 row's insert sends the notice. A pass settles each asked
 subject once and deletes only the asks it read, so one committed meanwhile wakes the
 next pass; an empty table waits for a notice, reconnect or shutdown, and a failed
-subject keeps its asks and backs off from 1 s to 30 s. There is no timer otherwise.
+subject keeps its asks and backs off from 1 s, doubling with no ceiling (Code rule 12).
+A notice ends that wait, and the reconcile's `gateway-sync-asks` row
+(`wake_gateway_sync_asks`, every 5 minutes) sends it while any ask waits. There is no
+other timer.
 
 ## Browser: one EventSource, many queries
 
@@ -798,7 +804,10 @@ authorization and durable evidence rules.
    costs one read and never a timed re-read.
 5. `services/api/src/ge_api/services/display_preparation.py` drains the durable queue
    on startup and reconnect, then waits for committed queue changes or the earliest
-   retry or lease deadline. Database failures use bounded backoff.
+   retry or lease deadline. A failed database operation backs off from one second,
+   doubling with no ceiling, and a failed request's retry delay is `2**attempts`
+   seconds. The reconcile's `display-preparation-asks` row (`wake_display_preparation_asks`,
+   every 5 minutes) sends the queue's notice while a request is due.
 6. `services/worker/src/ge_worker/service.py` no longer returns a numeric look delay for
    pending runner-image state. A look that only a retry can end returns `HOLD_RETRY` and
    holds its row with no due time; image publication waits for its build's release
@@ -887,7 +896,7 @@ authorization and durable evidence rules.
   one recurring timer: it sleeps to each tick (the finest row, 10 s by default), starts the
   registry rows whose period it crossed as `HousekeepingWorkflow` children without
   awaiting them, and signals the dispatcher every 30 s. The registry
-  holds 15 unconditional rows and six that settings gate (`remote-lane-reconcile`,
+  holds 18 unconditional rows and six that settings gate (`remote-lane-reconcile`,
   `secret-gc` and `harness-release-sync` on by default, `usage-close` off, `workos-identity`
   when the WorkOS key and client id are set, `plugin-trigger-renew` when
   `plugin_trigger_project` is set). An owner that
