@@ -440,7 +440,7 @@ a section `BOARD_SECTIONS` names, holds a usage round without a field
 (`task_corr_marks`, which every statistics pass writes since the 2026-11-03 significance
 change), and asks its owner's rebuild, in one commit (`backfill_board_sections`). The
 control worker's own start, not this step, asks a pass, marking no board, of each public
-listing missing a part's digest or stored under an older shape of the public models
+listing missing a part's digest or stored under an older shape of the public models or figure precision
 (`ask_unsourced_listings`; `okf/datasets/custom-benchmarks.md`), so no older release's
 control worker still serving during a deployment can run that pass. On
 production (read-only, 2026-11-03) the statistics check matches 17 boards in 50 to 89 ms. It reads group and dataset boards (`analyze_group_stats`,
