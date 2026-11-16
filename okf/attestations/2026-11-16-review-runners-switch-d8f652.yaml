@@ -53,3 +53,17 @@
   status: pass
   method: "Re-read the TM-37 row against the two workflows' runs-on notes and review-runners.md: the new push-access sentence and the review trigger. The rest of the note was not re-read."
   details: "TM-37 states push access is the boundary for queueing many runner jobs, and points its review at the first-run open items."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/review-runners-switch"
+  at: "2026-11-16T14:33:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read the TM-37 row's two new sentences against the repository's live setting (gh api .../actions/permissions/fork-pr-workflows-private-repos returned run_workflows_from_fork_pull_requests false on 2026-11-16) and the note above runs-on in code-review.yml. The rest of the note was not re-read."
+  details: "TM-37 says the push-access boundary holds only while the fork pull request workflow setting stays off."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runners-switch"
+  at: "2026-11-16T14:33:43Z"
+  kind: reread
+  status: pass
+  method: "Re-read the lede sentence about fork pull requests against the same setting (read 2026-11-16) and TM-37's row. The rest of the note was not re-read."
+  details: "Says a fork's pull request queues no review job only while the fork workflow setting stays off."

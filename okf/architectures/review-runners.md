@@ -33,7 +33,7 @@ covers:
 
 # Review runners on GCP Batch
 
-A GitHub Actions job whose `runs-on` carries both `self-hosted` and `review` runs on a VM in our GCP project. The API starts one VM for each such job when GitHub queues it and deletes it when the job ends. The workflow file, its steps, its secrets and what it posts are GitHub's as before; only the machine is ours.
+A GitHub Actions job whose `runs-on` carries both `self-hosted` and `review` runs on a VM in our GCP project. The API starts one VM for each such job when GitHub queues it and deletes it when the job ends. The workflow file, its steps, its secrets and what it posts are GitHub's as before; only the machine is ours. A fork's pull request queues no such job only while the repository's setting for fork pull request workflows stays off ([TM-37](security-threat-model.md)).
 
 Both review workflows ask for these labels (2026-11-16): the `review` job of `code-review.yml`, which `code-review-base-change.yml` also calls, and of `open-code-review.yml`. Their steps, secrets and posts are unchanged; only `runs-on` moved off `ubuntu-latest`. Without the App installed on this repository, no delivery reaches the route and a `review` job waits for a runner until GitHub gives up on it; the first run on 2026-11-16 was served, so the install was in place.
 

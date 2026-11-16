@@ -31,8 +31,10 @@ jobs:
     # machine (the owner's ruling); the steps call nothing the image lacks but sudo, run only
     # when a host sysctl reads 1, which it does not on the Batch VM; and the launcher removes
     # the runner and VM of a job cancelled as its VM starts.
-    # Review finding shown invalid: push access is the boundary for queueing these jobs, as for
-    # the repository's secrets (TM-36, TM-37); a launcher limit would be a cap with no incident.
+    # Review findings shown invalid: push access is the boundary for queueing these jobs, as for
+    # the repository's secrets (TM-36, TM-37); a launcher limit would be a cap with no incident;
+    # and a fork's pull request runs no workflow in this private repository (the Actions
+    # setting is off), so it queues no such job (TM-37).
     runs-on: [self-hosted, review, "review-${{ github.run_id }}-${{ github.run_attempt }}"]
     timeout-minutes: 60
     steps:
