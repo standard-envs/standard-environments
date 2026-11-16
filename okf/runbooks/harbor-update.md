@@ -145,7 +145,7 @@ A pin move changes only the pin lines and `uv.lock`, which no Harbor test names.
 push hook runs these nine on any `uv.lock` change (`HARBOR_READERS` in
 `scripts/run_touched_tests.py`). Measured 2026-11-11 on two workers: 326 tests in
 22 s for the first five in ge-core (`test_harbor_pin_artifacts.py` adds under a second;
-`test_harbor_pin_refusals.py` ran 12 tests in 1.1 s on 2026-11-16, `test_error_policy.py` 62 in 0.2 s on 2026-11-14), 84 tests in 39 s for the roster.
+`test_harbor_pin_refusals.py` ran 12 tests in 1.3 s on 2026-11-16, `test_error_policy.py` 62 in 0.2 s on 2026-11-14), 84 tests in 39 s for the roster.
 
 | Test | What a red result means |
 |---|---|

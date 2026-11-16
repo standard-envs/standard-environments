@@ -28,13 +28,6 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because uv.lock changed. Read the lock diff against origin/main: ten lines, all the rev of harbor and harbor-rewardkit moving from fork commit 5c21e3b6 to efd01db7; no third-party package changed version. The note was not re-read."
-- note: "okf/architectures/harbor-fork-chain.md"
-  by: "claude/harbor-pin-efd01db7"
-  at: "2026-11-16T18:33:22Z"
-  kind: reread
-  status: pass
-  method: "Re-read the new 2026-11-16 section (pin 5c21e3b6 -> efd01db7) against git diff 5c21e3b6 efd01db7 in harbor-patches (one commit, efd01db7 = harbor-patches#99): error_policy.py (AGENT_REFUSED_TASK grade=False, ungraded_reward), verification.py (ungraded_verdict), single_step.py and multi_step.py (refusal recorded, verifier skipped, refused step ends the trial), regrade.py (_source_agent_exception, the 0 from the source record), trial.py (_record_refusal_behind_timeout), agents/base.py and claude_code.py (refused_in_logs, model_refusal_fallback) and installed/base.py (skip_asr removed). packages/rewardkit has no diff. Ran the new tests on efd01db7 (12 passed) and with harbor from 5c21e3b6 installed (3 failed)."
-  details: "New 2026-11-16 section for the pin move to efd01db7 (harbor-patches#99): refusals score 0 without the verifier, live, multi-step and in regrade; Claude Code's model_refusal_fallback event is a refusal, also behind a timeout; the two new pin tests; what changes for GE and what is not verified."
 - note: "okf/architectures/harbor-harness-matrix.md"
   by: "claude/harbor-pin-efd01db7"
   at: "2026-11-16T18:33:23Z"
@@ -42,10 +35,17 @@
   status: pass
   method: "Re-read the Harbor 0.25 pin section's first paragraph and its closing wheel sentence against packages/ge-core/pyproject.toml and uv.lock (pin efd01db7), harbor-patches git log 5c21e3b6..efd01db7 (one commit) and git diff --stat 5c21e3b6 efd01db7 -- packages/rewardkit (no diff, so the vendored wheel's standing is unchanged). The rest of the note was not re-read."
   details: "Pin line moves to efd01db7 and lists harbor-patches#99; the earlier-pins list gains 5c21e3b6; the wheel sentence says judges.py changed at 5c21e3b6 and is the same at efd01db7."
-- note: "okf/runbooks/harbor-update.md"
+- note: "okf/architectures/harbor-fork-chain.md"
   by: "claude/harbor-pin-efd01db7"
-  at: "2026-11-16T18:33:24Z"
+  at: "2026-11-16T18:37:45Z"
   kind: reread
   status: pass
-  method: "Re-read the paragraph on the Harbor readers and the test_harbor_pin_refusals.py row of the table under it against that module (12 cases now: the 9 from harbor-patches#98 plus a refusal's 0 and a Claude Code timeout after a refusal, two cases). Ran the module on efd01db7 (12 passed in 1.04 s). The rest of the note was not re-read."
-  details: "The test_harbor_pin_refusals.py row names the two harbor-patches#99 rules and its timing is 12 tests in 1.1 s on 2026-11-16."
+  method: "Re-read the new 2026-11-16 section (pin 5c21e3b6 -> efd01db7) against git diff 5c21e3b6 efd01db7 in harbor-patches (one commit, efd01db7 = harbor-patches#99): error_policy.py (AGENT_REFUSED_TASK grade=False, ungraded_reward), verification.py (ungraded_verdict), single_step.py and multi_step.py (refusal recorded, verifier skipped, refused step ends the trial), regrade.py (_source_agent_exception, the 0 from the source record), trial.py (_record_refusal_behind_timeout), agents/base.py and claude_code.py (refused_in_logs, model_refusal_fallback) and installed/base.py (the skip_asr guard on model_refusal_fallback without model_refusal_no_fallback removed). The old pin's behavior was checked in its source: AgentSafetyRefusalError subclasses ApiError and NonZeroAgentExitCodeError, which GRADED_AGENT_ERRORS records and grades. packages/rewardkit has no diff. Ran the new test on efd01db7 (3 passed) and with harbor from 5c21e3b6 installed (both refusal cases failed, graded 1 and recorded as AgentTimeoutError; the control passed)."
+  details: "New 2026-11-16 section for the pin move to efd01db7 (harbor-patches#99): refusals score 0 without the verifier, live, multi-step and in regrade, where before they were graded; Claude Code's model_refusal_fallback event is a refusal, also behind a timeout; the new lifecycle pin test and its red result; what changes for GE and what is not verified."
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/harbor-pin-efd01db7"
+  at: "2026-11-16T18:37:46Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraph on the Harbor readers and the test_harbor_pin_refusals.py row of the table under it against that module (12 cases now: the 9 from harbor-patches#98 plus the three cases of test_the_pinned_harbor_scores_a_refusal_0_without_its_verifier). Ran the module on efd01db7 (12 passed in 1.3 s). The rest of the note was not re-read."
+  details: "The test_harbor_pin_refusals.py row names the two harbor-patches#99 rules and its timing is 12 tests in 1.3 s on 2026-11-16."

@@ -6,10 +6,11 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -268,51 +269,82 @@ _FALLBACK_EVENT = {
 }
 
 
-def test_the_pinned_harbor_scores_a_refusal_0_in_place_of_its_verifier() -> None:
-    """Harbor records a 0 primary reward for a refused task without grading it, and
-    still sends a timeout to the verifier."""
-    from harbor.agents.installed.base import AgentSafetyRefusalError
-    from harbor.models.trial.result import ExceptionInfo
-    from harbor.trial.errors import AgentTimeoutError
-    from harbor.trial.verification import ungraded_verdict
+def _single_step_trial(tmp_path: Path, error: Exception) -> Any:
+    """A single-step trial whose agent phase raises *error*, with a real Claude Code
+    agent reading `tmp_path` and a stub verifier that would award 1."""
+    from harbor.agents.installed.claude_code import ClaudeCode
+    from harbor.models.verifier.result import VerifierResult
+    from harbor.trial.single_step import SingleStepTrial
 
-    refused = ungraded_verdict(
-        ExceptionInfo.from_exception(AgentSafetyRefusalError("refused"))
+    # Review finding shown invalid (no real Trial): Harbor's own trial tests build one
+    # this way too, since a real one needs a task dir, an environment and a config;
+    # these are the attributes `_run_agent` and `_run_verifier` read on efd01db7.
+    trial = object.__new__(SingleStepTrial)
+    trial.config = SimpleNamespace(verifier=SimpleNamespace(disable=False))
+    trial.task = SimpleNamespace(
+        instruction="solve the task",
+        config=SimpleNamespace(
+            agent=SimpleNamespace(user=None), verifier=SimpleNamespace(user=None)
+        ),
     )
-    timed_out = ungraded_verdict(
-        ExceptionInfo.from_exception(AgentTimeoutError("timed out"))
+    trial._result = SimpleNamespace(
+        verifier=None, verifier_result=None, exception_info=None
     )
-
-    assert refused is not None and refused.rewards == {"reward": 0}
-    assert timed_out is None
+    trial.paths = SimpleNamespace(
+        artifacts_dir=tmp_path, exception_message_path=tmp_path / "exception.txt"
+    )
+    trial.logger = MagicMock()
+    trial._agent_timeout_sec = 60.0
+    trial._verifier_timeout_sec = 45.0
+    trial._load_trajectory = None
+    trial._now = MagicMock(return_value=datetime.now(UTC))
+    trial._emit = AsyncMock()
+    trial._sync_agent_output = AsyncMock()
+    trial._run_agent_phase = AsyncMock(side_effect=error)
+    trial._run_separate_verifier = AsyncMock(
+        return_value=VerifierResult(rewards={"reward": 1})
+    )
+    trial._run_shared_verifier = AsyncMock()
+    trial.agent = ClaudeCode(logs_dir=tmp_path)
+    return trial
 
 
 @pytest.mark.parametrize(
-    ("events", "recorded"),
+    ("raised", "events", "recorded", "reward"),
     [
-        ([_FALLBACK_EVENT], "AgentSafetyRefusalError"),
-        ([{"type": "assistant"}], "AgentTimeoutError"),
+        ("AgentSafetyRefusalError", [], "AgentSafetyRefusalError", 0),
+        ("AgentTimeoutError", [_FALLBACK_EVENT], "AgentSafetyRefusalError", 0),
+        ("AgentTimeoutError", [{"type": "assistant"}], "AgentTimeoutError", 1),
     ],
 )
-def test_the_pinned_harbor_records_a_claude_code_timeout_after_a_refusal_as_it(
-    tmp_path: Path, events: list[dict[str, Any]], recorded: str
+async def test_the_pinned_harbor_scores_a_refusal_0_without_its_verifier(
+    tmp_path: Path,
+    raised: str,
+    events: list[dict[str, Any]],
+    recorded: str,
+    reward: int,
 ) -> None:
-    """Harbor records a Claude Code run that timed out after the model refused as the
-    refusal, from the synced `claude-code.txt`; one with no refusal stays a timeout."""
-    from harbor.agents.installed.claude_code import ClaudeCode
-    from harbor.models.trial.result import ExceptionInfo
+    """A refusal, or a timeout whose synced Claude Code stream shows one, is recorded
+    as a refusal and scores 0 unverified; a plain timeout still goes to the verifier."""
+    from harbor.agents.installed.base import AgentSafetyRefusalError
+    from harbor.models.task.verifier_mode import VerifierEnvironmentMode
     from harbor.trial.errors import AgentTimeoutError
-    from harbor.trial.trial import Trial
 
+    errors = {
+        "AgentSafetyRefusalError": AgentSafetyRefusalError,
+        "AgentTimeoutError": AgentTimeoutError,
+    }
     stream = "".join(json.dumps(event) + "\n" for event in events)
     (tmp_path / "claude-code.txt").write_text(stream)
-    target = SimpleNamespace(
-        exception_info=ExceptionInfo.from_exception(AgentTimeoutError("timed out"))
-    )
+    trial = _single_step_trial(tmp_path, errors[raised](raised))
 
-    Trial._record_refusal_behind_timeout(
-        SimpleNamespace(agent=ClaudeCode(logs_dir=tmp_path)),
-        target,
-    )
+    with patch(
+        "harbor.trial.single_step.resolve_task_verifier_mode",
+        return_value=VerifierEnvironmentMode.SEPARATE,
+    ):
+        await trial._run_agent()
+        await trial._run_verifier()
 
-    assert target.exception_info.exception_type == recorded
+    assert trial.result.exception_info.exception_type == recorded
+    assert trial.result.verifier_result.rewards == {"reward": reward}
+    assert trial._run_separate_verifier.await_count == (1 if reward else 0)
