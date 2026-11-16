@@ -10,6 +10,7 @@ import {
   fetchRuns,
   fetchRunTrialSummaries,
   FINISHED_RUN_STATUSES,
+  runActiveRefusal,
   runActiveZeroArgs,
   runFromZeroRow,
   runListZeroArgs,
@@ -734,8 +735,20 @@ describe("runActiveZeroArgs", () => {
     ["a search", { q: "gpt" }],
     ["a page size", { limit: 10 }],
     ["an offset", { offset: 10 }],
+    ["a cursor", { cursor: "00000000-0000-4000-8000-000000000009" }],
   ])("leaves %s to REST", (_name, query) => {
     expect(runActiveZeroArgs(query)).toBeUndefined();
+  });
+});
+
+describe("runActiveRefusal", () => {
+  it("refuses a cursor while a replica is mounted, as it refuses an offset", () => {
+    expect(runActiveRefusal({ cursor: "00000000-0000-4000-8000-000000000009" }, true)).toBeInstanceOf(Error);
+    expect(runActiveRefusal({ offset: 10 }, true)).toBeInstanceOf(Error);
+  });
+
+  it("reads a cursor from REST when no replica is mounted", () => {
+    expect(runActiveRefusal({ cursor: "00000000-0000-4000-8000-000000000009" }, false)).toBeUndefined();
   });
 });
 

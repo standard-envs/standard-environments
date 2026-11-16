@@ -72,3 +72,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Dependency only: named because a source it covers changed (live-events, run-submission, zero-display-sync, routers runs.py, services runs.py, runs-client.ts, runs-hooks.ts). Searched for runs/active, cursor, next_cursor, offset, read_runs and list_runs: every match sits in an unrelated sentence (text offsets, analysis next_offset, a CLI or WorkOS cursor, a dated dataset offset, or run-list visibility and filter lines this change does not alter). Not read: the rest of each note."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/eq-09c-2004-findings"
+  at: "2026-11-16T22:14:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the GET /runs/active refusal row (line 248) against web/src/data/runs-client.ts (pagesInFlight, runActiveRefusal, runActiveZeroArgs: a limit, an offset or a cursor is refused with a replica mounted) and web/src/data/runs-hooks.ts (useActiveRuns: refusal returns ACTIVE_PAGED with no data; with no replica the query goes to fetchActiveRuns, which reads one page for a cursor). Not read: the other table rows, the rest of the note, and the Zero query definitions beyond runActiveZeroArgs."
+  details: "Row 248 now names a cursor with an in-flight limit or offset as refused while a replica is mounted, matching runActiveRefusal and runActiveZeroArgs after the cursor fix."

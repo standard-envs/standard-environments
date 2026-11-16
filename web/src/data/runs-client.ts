@@ -670,10 +670,15 @@ export function runListZeroArgs(query: RunQuery, start?: ZeroRunCursor): ZeroRun
   return args;
 }
 
-/** What `runs.active` takes for a RunQuery, the fields `/runs/active` reads; undefined where the replica takes no such query (a search, a page size or an offset). */
+/** Whether the query reads one page of the runs in flight: a page size, an offset or a cursor, none of which the replica lists. */
+function pagesInFlight(query: RunQuery): boolean {
+  return query.limit !== undefined || Boolean(query.offset) || query.cursor !== undefined;
+}
+
+/** What `runs.active` takes for a RunQuery, the fields `/runs/active` reads; undefined where the replica takes no such query (a search, a page size, an offset or a cursor). */
 export function runActiveZeroArgs(query: RunQuery): ZeroRunActiveArgs | undefined {
   const scope = zeroScope(query);
-  if (!scope || query.q || query.limit !== undefined || query.offset) return undefined;
+  if (!scope || query.q || pagesInFlight(query)) return undefined;
   return query.submittedBy ? { scope, submittedBy: query.submittedBy } : { scope };
 }
 
@@ -698,10 +703,10 @@ export function runListRefusal(query: RunQuery, start: ZeroRunCursor | null | un
   return query.offset && start === undefined ? LIST_PAGE_START : undefined;
 }
 
-/** Why the page asks nothing for an in-flight query: both benchmarks, or, with a replica to list its scope, a page size or an offset. */
+/** Why the page asks nothing for an in-flight query: both benchmarks, or, with a replica to list its scope, a page size, an offset or a cursor. */
 export function runActiveRefusal(query: RunQuery, replica: boolean): Error | undefined {
   if (query.dataset && query.customBenchmark) return BOTH_BENCHMARKS;
-  return replica && zeroScope(query) && !query.q && (query.limit !== undefined || query.offset) ? ACTIVE_PAGED : undefined;
+  return replica && zeroScope(query) && !query.q && pagesInFlight(query) ? ACTIVE_PAGED : undefined;
 }
 
 /** The filters `GET /runs` reads, as the server reads them. */
@@ -831,7 +836,7 @@ export function fetchActiveRuns(
     cursor: query.cursor,
   };
   // A limit, an offset or a cursor each reads one page; the caller continues from that page's nextCursor.
-  if (query.limit !== undefined || query.offset || query.cursor !== undefined) {
+  if (pagesInFlight(query)) {
     return runsPage(`/runs/active?${runQueryString(active)}`, signal, true);
   }
   return everyActiveRun(active, signal);
