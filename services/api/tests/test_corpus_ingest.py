@@ -49,6 +49,7 @@ from ge_api.db.tables import (
     Dataset,
     EnvironmentImage,
     Job,
+    JobServingProvider,
     JobSubmission,
     Listing,
     Model,
@@ -2162,3 +2163,159 @@ async def test_ingest_does_not_clobber_a_reconcile_written_value_when_the_total_
 
     await session.refresh(attribution)
     assert attribution.n_cache_write_tokens == 42
+
+
+def _direct_port_counts(trial_dir: Path, served_by_calls: dict[str, int]) -> None:
+    """Make one trial a direct-lane port's result whose metadata counts providers."""
+    result_path = trial_dir / "result.json"
+    document = json.loads(result_path.read_text())
+    document["agent_info"] = {
+        "name": "atlas",
+        "version": "1.0.0",
+        "model_info": {"name": "deepseek/deepseek-v4-flash", "provider": "openrouter"},
+    }
+    # `Usage.populate_context` writes this key beside the port's own metadata.
+    document["agent_result"]["metadata"] = {
+        "port_identity": "atlas-direct-harbor",
+        "served_by_calls": served_by_calls,
+    }
+    result_path.write_text(json.dumps(document))
+
+
+def _multi_step_counts(trial_dir: Path, steps: list[dict[str, int] | None]) -> None:
+    """Reshape a direct port's result as Harbor writes a multi-step trial: each step
+    that ran an agent keeps its own context, and `None` marks a skipped step."""
+    _direct_port_counts(trial_dir, {})
+    result_path = trial_dir / "result.json"
+    document = json.loads(result_path.read_text())
+    context = document["agent_result"]
+    document["agent_result"] = None
+    document["step_results"] = [
+        {
+            "step_name": f"step_{index}",
+            "agent_skipped": counts is None,
+            "agent_result": None
+            if counts is None
+            else {
+                **context,
+                "metadata": {**context["metadata"], "served_by_calls": counts},
+            },
+        }
+        for index, counts in enumerate(steps)
+    ]
+    result_path.write_text(json.dumps(document))
+
+
+async def _serving_rows(session) -> list[tuple[object, ...]]:
+    """Every serving-provider row as (model, provider, calls, prompt tokens)."""
+    rows = await session.execute(
+        sa.select(
+            JobServingProvider.model,
+            JobServingProvider.provider,
+            JobServingProvider.calls,
+            JobServingProvider.prompt_tokens,
+        )
+        .order_by(JobServingProvider.provider)
+        .execution_options(populate_existing=True)
+    )
+    return [tuple(row) for row in rows]
+
+
+async def test_ingest_records_served_by_calls_from_a_direct_port(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A direct port's per-provider counts land as calls-only rows for its job."""
+    job_dir = write_job(tmp_path / "direct")
+    trial_dir = write_trial(
+        job_dir,
+        trial_name="atlas__a",
+        task_name="atlas",
+        task_digest="sha256:" + "e" * 64,
+    )
+    _direct_port_counts(trial_dir, {"Wafer": 2, "DeepInfra": 1})
+
+    await ingest_job(session, bundle_storage, ADMIN, job_dir)
+
+    model = "openrouter/deepseek/deepseek-v4-flash"
+    assert await _serving_rows(session) == [
+        (model, "DeepInfra", 1, None),
+        (model, "Wafer", 2, None),
+    ]
+
+
+async def test_ingest_replay_does_not_double_count_serving_providers(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A replay writes the same totals; a trial that lands later is added once."""
+    job_dir = write_job(tmp_path / "replay", finished=False, n_running=1)
+    first = write_trial(
+        job_dir,
+        trial_name="atlas__a",
+        task_name="atlas",
+        task_digest="sha256:" + "e" * 64,
+    )
+    _direct_port_counts(first, {"Wafer": 2})
+    model = "openrouter/deepseek/deepseek-v4-flash"
+
+    await ingest_job(session, bundle_storage, ADMIN, job_dir)
+    await ingest_job(session, bundle_storage, ADMIN, job_dir)
+    assert await _serving_rows(session) == [(model, "Wafer", 2, None)]
+
+    later = write_trial(
+        job_dir,
+        trial_name="atlas__b",
+        task_name="atlas",
+        task_digest="sha256:" + "e" * 64,
+    )
+    _direct_port_counts(later, {"Wafer": 3})
+    write_job(job_dir, finished=True, n_running=0)
+    await ingest_job(session, bundle_storage, ADMIN, job_dir)
+
+    assert await _serving_rows(session) == [(model, "Wafer", 5, None)]
+
+
+async def test_ingest_records_each_agent_steps_counts_of_a_multi_step_trial(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A multi-step trial counts on its steps' contexts; a skipped step adds none."""
+    job_dir = write_job(tmp_path / "steps")
+    trial_dir = write_trial(
+        job_dir,
+        trial_name="atlas__a",
+        task_name="atlas",
+        task_digest="sha256:" + "e" * 64,
+    )
+    _multi_step_counts(trial_dir, [{"Wafer": 2}, None, {"Wafer": 1, "DeepInfra": 3}])
+
+    await ingest_job(session, bundle_storage, ADMIN, job_dir)
+
+    model = "openrouter/deepseek/deepseek-v4-flash"
+    assert await _serving_rows(session) == [
+        (model, "DeepInfra", 3, None),
+        (model, "Wafer", 3, None),
+    ]
+
+
+async def test_a_receiptless_reimport_with_changed_counts_keeps_only_the_new_set(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A re-import that replaces a trial's counts drops providers it no longer names."""
+    job_dir = write_job(tmp_path / "changed")
+    trial_dir = write_trial(
+        job_dir,
+        trial_name="atlas__a",
+        task_name="atlas",
+        task_digest="sha256:" + "e" * 64,
+    )
+    model = "openrouter/deepseek/deepseek-v4-flash"
+    _direct_port_counts(trial_dir, {"Wafer": 2})
+    await ingest_job(session, bundle_storage, ADMIN, job_dir)
+    assert await _serving_rows(session) == [(model, "Wafer", 2, None)]
+
+    _direct_port_counts(trial_dir, {"DeepInfra": 2})
+    await ingest_job(session, bundle_storage, ADMIN, job_dir)
+    assert await _serving_rows(session) == [(model, "DeepInfra", 2, None)]
+
+    _direct_port_counts(trial_dir, {})
+    await ingest_job(session, bundle_storage, ADMIN, job_dir)
+    assert await _serving_rows(session) == []

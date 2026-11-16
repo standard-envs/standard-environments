@@ -15,6 +15,8 @@ WRITE_TOTAL_KEYS = (
     "total_cache_write_input_tokens",
     "total_cache_creation_input_tokens",
 )
+#: Calls per serving provider a client counted, as `{provider: calls}`.
+SERVED_BY_CALLS_KEY = "served_by_calls"
 
 METRIC_FIELDS = (
     ("total_prompt_tokens", "prompt_tokens"),
@@ -38,6 +40,19 @@ def metric_number(value: object, *, count: bool = False) -> int | float | None:
     except OverflowError:
         return None
     return value
+
+
+def served_by_calls(value: object) -> dict[str, int] | None:
+    """A `{provider: calls}` mapping, or None if any name or count is unusable."""
+    if not isinstance(value, Mapping):
+        return None
+    counts: dict[str, int] = {}
+    for provider, calls in value.items():
+        count = metric_number(calls, count=True)
+        if not isinstance(provider, str) or not provider or count is None:
+            return None
+        counts[provider] = int(count)
+    return counts
 
 
 def metric_sum(

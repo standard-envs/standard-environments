@@ -200,3 +200,30 @@ def test_checked_cache_writes_is_none_when_any_trajectory_is_silent() -> None:
     summary = _retained_summary(_terminus_document(2000), _terminus_document(None))
 
     assert checked_cache_writes(summary, n_input=10000, n_cache=0) is None
+
+
+def test_served_by_calls_reads_a_provider_count_mapping() -> None:
+    """A mapping of provider names to call counts reads back as written."""
+    from ge_core.harbor.trajectory_metrics import served_by_calls
+
+    assert served_by_calls({"Wafer": 2, "DeepInfra": 0}) == {"Wafer": 2, "DeepInfra": 0}
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        None,
+        ["Wafer"],
+        {"": 1},
+        {"Wafer": -1},
+        {"Wafer": True},
+        {"Wafer": 1.5},
+        {"Wafer": "2"},
+        {"Wafer": 2, "DeepInfra": None},
+    ],
+)
+def test_served_by_calls_refuses_a_malformed_mapping(invalid: object) -> None:
+    """One bad name or count makes the whole mapping unusable, not partly counted."""
+    from ge_core.harbor.trajectory_metrics import served_by_calls
+
+    assert served_by_calls(invalid) is None
