@@ -72,9 +72,7 @@ export function useCustomBenchmark(devUserId: string, benchmarkId: string, readE
   const { refetch } = query;
   useEffect(() => {
     if (!Number.isFinite(readEpoch)) return;
-    // Review finding shown invalid: refetch() alone joins a read in flight while no data is loaded (TanStack
-    // Query v5), and that read began before this boundary, so it is cancelled first. The page test "ignores a
-    // late pre-revocation detail response and waits for fresh REST authority" fails without it.
+    // A read in flight began before this boundary, and refetch() joins it while no data is loaded, so cancel it first.
     if (readEpoch > readAt.current) {
       void queryClient.cancelQueries({ queryKey: customBenchmarkKeys.detail(devUserId, benchmarkId), exact: true }).then(() => refetch());
     }

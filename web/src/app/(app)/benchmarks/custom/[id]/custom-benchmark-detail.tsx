@@ -250,8 +250,7 @@ function CustomBenchmarkDetailView({
     adminChange(() => setBenchmarkListed(benchmarkId, listed), listed ? "Listing failed" : "Unlisting failed");
 
   // A re-read keeps the data on screen, so hidden tabs keep unsaved work; only a refusal drops it.
-  // Review finding shown invalid: the ticket hides the page on evidence (a 403 or 404 or a new user), so any other
-  // failed re-read keeps it with Retry; "keeps the page and offers a retry when the re-read fails without a refusal" pins it.
+  // Any other failed re-read keeps the page with Retry, since a blip must not discard unsaved work.
   const refused = benchmark.error instanceof CustomBenchmarkRequestError && (benchmark.error.status === 403 || benchmark.error.status === 404);
   const data = refused ? undefined : benchmark.data;
   const hasPrompts = data?.hasPrompts === true;

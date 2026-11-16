@@ -950,6 +950,8 @@ it("changes nothing on screen when the re-read answers 200", async () => {
   const opened = await openLeaderboardOverUnsavedWork();
   await withdrawStoredRow(opened);
   await act(async () => {});
+  // Both snapshots come from one render, so only a DOM change the re-read causes can fail this; a hand-picked
+  // list of elements could miss one.
   const before = document.body.innerHTML;
   await resolveHeldRead(opened);
   expect(document.body.innerHTML).toBe(before);
