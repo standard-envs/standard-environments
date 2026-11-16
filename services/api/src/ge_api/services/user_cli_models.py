@@ -25,6 +25,7 @@ __all__ = [
     "ListingClaim",
     "claim_listings",
     "drop_credential_listings",
+    "listings_waiting",
     "next_listing_delay",
     "read_listing",
     "record_listing",
@@ -204,6 +205,37 @@ async def record_listing(
     await session.flush()
 
 
+def _claimable(candidate: type[UserCliModels], now: datetime) -> sa.ColumnElement[bool]:
+    """A `candidate` row holding an unleased request, for a principal with no active
+    listing lease at *now*: what one claim can lease."""
+    stamp = sa.bindparam("listing_now", now, type_=sa.DateTime(timezone=True))
+    return sa.and_(
+        candidate.requested != sa.text("'[]'::jsonb"),
+        sa.text("""EXISTS (
+            SELECT 1 FROM jsonb_array_elements(candidate.requested) request
+            WHERE (request->>'claimed_until')::timestamptz IS NULL
+            OR (request->>'claimed_until')::timestamptz <= :listing_now
+        )""").bindparams(stamp),
+        sa.text("""NOT EXISTS (
+            SELECT 1 FROM user_cli_models held,
+            LATERAL jsonb_array_elements(held.requested) active
+            WHERE held.user_id = candidate.user_id
+            AND (active->>'claimed_until')::timestamptz > :listing_now
+        )""").bindparams(stamp),
+    )
+
+
+async def listings_waiting(session: AsyncSession) -> bool:
+    """Whether a claim pass has a request to lease, so it owes that request a turn."""
+    candidate = aliased(UserCliModels, name="candidate")
+    waiting = (
+        sa.exists()
+        .select_from(candidate)
+        .where(_claimable(candidate, await database_now(session)))
+    )
+    return bool(await session.scalar(sa.select(waiting)))
+
+
 async def claim_listings(
     session: AsyncSession,
     *,
@@ -226,26 +258,7 @@ async def claim_listings(
             )
             .label("position"),
         )
-        .where(candidate.requested != sa.text("'[]'::jsonb"))
-        .where(
-            sa.text("""EXISTS (
-                SELECT 1 FROM jsonb_array_elements(candidate.requested) request
-                WHERE (request->>'claimed_until')::timestamptz IS NULL
-                OR (request->>'claimed_until')::timestamptz <= :listing_now
-            )""").bindparams(
-                sa.bindparam("listing_now", now, type_=sa.DateTime(timezone=True))
-            )
-        )
-        .where(
-            sa.text("""NOT EXISTS (
-                SELECT 1 FROM user_cli_models held,
-                LATERAL jsonb_array_elements(held.requested) active
-                WHERE held.user_id = candidate.user_id
-                AND (active->>'claimed_until')::timestamptz > :listing_now
-            )""").bindparams(
-                sa.bindparam("listing_now", now, type_=sa.DateTime(timezone=True))
-            )
-        )
+        .where(_claimable(candidate, now))
         .subquery()
     )
     # Lock principals before a fresh snapshot; the ranked query can go stale.

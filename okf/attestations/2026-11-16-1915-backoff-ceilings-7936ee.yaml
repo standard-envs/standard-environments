@@ -1,0 +1,140 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/1915-backoff-ceilings"
+  at: "2026-11-16T18:54:31Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI listing consumer paragraph, the gateway-sync consumer paragraph, display preparation item 5 and the schedules.py registry bullet against display_preparation.py (run_display_preparation, the retry delay, wake_for_due_display_jobs), cli_model_listing.py (run_listing_consumer, wake_for_waiting_listings), se_key_access.py (run_gateway_sync, wake_for_waiting_syncs) and housekeeping() in schedules.py, counting 18 unconditional rows by switching every gate off. Did not re-read the rest of the note."
+  details: "No 30 s ceiling remains: the display, CLI listing and gateway-sync consumers back off from one second with no ceiling and a failed display request retries 2**attempts seconds later. The display-preparation-asks, cli-listing-asks and gateway-sync-asks rows send each queue's notice every 5 minutes, and the registry holds 18 unconditional rows."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/1915-backoff-ceilings"
+  at: "2026-11-16T18:54:33Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on the consumer's subscription, deadline read and backoff against prepare_one_display, _next_display_delay, run_display_preparation and wake_for_due_display_jobs in display_preparation.py. Did not re-read the rest of the note."
+  details: "Failed database operations back off from one second with no ceiling, a failed request retries 2**attempts seconds later (at most five attempts), and the display-preparation-asks row sends the queue's notice every 5 minutes while a request is due."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/1915-backoff-ceilings"
+  at: "2026-11-16T18:54:34Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI listing consumer paragraph and the Prepared display queue section against cli_model_listing.py, display_preparation.py and schedules.py. Left the run group summary and stored run row paragraphs, whose 30 s caps live in services/ask_consumer.py, unread and unchanged."
+  details: "CLI listing and display failures back off with no ceiling, and the cli-listing-asks and display-preparation-asks registry rows wake their consumers every 5 minutes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/1915-backoff-ceilings"
+  at: "2026-11-16T18:54:36Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI listing consumer paragraph against run_listing_consumer and wake_for_waiting_listings in cli_model_listing.py and the cli-listing-asks row in schedules.py. Did not re-read the rest of the note."
+  details: "CLI listing failures back off from one second with no ceiling, and the cli-listing-asks registry row wakes the consumer every 5 minutes while a request has no live lease."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/1915-backoff-ceilings"
+  at: "2026-11-16T18:54:37Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences of decision 3 on the consumer's waits and backoff against run_listing_consumer and the cli-listing-asks row. Did not re-read the rest of the ADR."
+  details: "Failed queue operations back off from one second with no ceiling and the cli-listing-asks reconcile row wakes the consumer every 5 minutes."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/1915-backoff-ceilings"
+  at: "2026-11-16T18:54:38Z"
+  kind: reread
+  status: pass
+  method: "Read the Edits and stops paragraph's sentences on run_gateway_sync against run_gateway_sync and wake_for_waiting_syncs in se_key_access.py. Did not re-read the rest of the note."
+  details: "A failed gateway-sync pass backs off from one second with no ceiling until a notice, or the gateway-sync-asks row every 5 minutes, ends the wait."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/1915-backoff-ceilings"
+  at: "2026-11-16T18:54:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for backoff, 30 s, thirty, display preparation, cli listing, gateway sync, unconditional, reconcile, registry, schedules.py, live-events, queue: and no ceiling. Its only live-events.md hit is the resource line and its only registry hit is the npm registry. Did not read the rest of the note."
+  details: "None of the changed claims appears in it."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/1915-backoff-ceilings"
+  at: "2026-11-16T18:54:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for backoff, 30 s, thirty, display preparation, cli listing, gateway sync, unconditional, reconcile, registry, schedules.py, temporal-orchestration, queue: and no ceiling. Its only temporal-orchestration.md hit is the resource line and its only registry hits are Artifact Registry and a registry check in a 2026-10-30 retry note. Did not read the rest of the note."
+  details: "None of the changed claims appears in it."
+- note: "okf/architectures/live-events.md"
+  by: "claude/1915-backoff-ceilings"
+  at: "2026-11-16T19:14:54Z"
+  kind: reread
+  status: pass
+  method: "Read the listing wake sentence against _claimable, listings_waiting and claim_listings in user_cli_models.py and wake_for_waiting_listings in cli_model_listing.py after the wake took the claim's own predicate. Did not re-read the rest of the note."
+  details: "The CLI listing wake sends its notice when a claim could lease a request: one no live lease covers whose principal holds no live lease, the claim's own predicate."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/1915-backoff-ceilings"
+  at: "2026-11-16T19:14:56Z"
+  kind: reread
+  status: pass
+  method: "Read the listing wake sentence against _claimable, listings_waiting and claim_listings in user_cli_models.py and wake_for_waiting_listings in cli_model_listing.py after the wake took the claim's own predicate. Did not re-read the rest of the note."
+  details: "The cli-listing-asks row wakes the consumer while a claim could lease a request, not while any request lacks a lease."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/1915-backoff-ceilings"
+  at: "2026-11-16T19:14:57Z"
+  kind: reread
+  status: pass
+  method: "Read the listing wake sentence against _claimable, listings_waiting and claim_listings in user_cli_models.py and wake_for_waiting_listings in cli_model_listing.py after the wake took the claim's own predicate. Did not re-read the rest of the note."
+  details: "The cli-listing-asks row wakes the consumer while a claim could lease a request."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/1915-backoff-ceilings"
+  at: "2026-11-16T19:14:59Z"
+  kind: reread
+  status: pass
+  method: "Read the listing wake sentence against _claimable, listings_waiting and claim_listings in user_cli_models.py and wake_for_waiting_listings in cli_model_listing.py after the wake took the claim's own predicate. Did not re-read the rest of the note."
+  details: "The cli-listing-asks row wakes the consumer while a claim could lease a request."
+- note: "okf/architectures/live-events.md"
+  by: "claude/1915-backoff-ceilings"
+  at: "2026-11-16T22:27:45Z"
+  kind: reread
+  status: pass
+  method: "Read the gateway-sync consumer paragraph of live-events.md and the Edits and stops sentences of platform-gateway.md against run_gateway_sync, wake_for_waiting_syncs and SYNC_RECONCILE_SUBJECT in se_key_access.py, the base's notice-deaf failure wait, and the display, listing and compute-usage consumers' notice-sensitive waits. Did not re-read the rest of either note."
+  details: "A gateway-sync failure backoff ignores ask notices and ends only on the reconcile's own notice (queue:gateway-sync-reconcile); an idle consumer wakes on either."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/1915-backoff-ceilings"
+  at: "2026-11-16T22:27:45Z"
+  kind: reread
+  status: pass
+  method: "Read the gateway-sync consumer paragraph of live-events.md and the Edits and stops sentences of platform-gateway.md against run_gateway_sync, wake_for_waiting_syncs and SYNC_RECONCILE_SUBJECT in se_key_access.py, the base's notice-deaf failure wait, and the display, listing and compute-usage consumers' notice-sensitive waits. Did not re-read the rest of either note."
+  details: "A gateway-sync failure backoff ignores ask notices and ends only on the reconcile's own notice (queue:gateway-sync-reconcile); an idle consumer wakes on either."
+- note: "okf/architectures/live-events.md"
+  by: "claude/1915-backoff-ceilings"
+  at: "2026-11-16T22:57:28Z"
+  kind: reread
+  status: pass
+  method: "Read the reworded cli-listing-asks sentence in each note against _claimable, listings_waiting and claim_listings in user_cli_models.py and wake_for_waiting_listings in cli_model_listing.py. Did not re-read the rest of each note."
+  details: "The cli-listing-asks row wakes the consumer while an unleased request belongs to a principal with no active listing lease, which is the claim's own predicate; only the wording changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/1915-backoff-ceilings"
+  at: "2026-11-16T22:57:28Z"
+  kind: reread
+  status: pass
+  method: "Read the reworded cli-listing-asks sentence in each note against _claimable, listings_waiting and claim_listings in user_cli_models.py and wake_for_waiting_listings in cli_model_listing.py. Did not re-read the rest of each note."
+  details: "The cli-listing-asks row wakes the consumer while an unleased request belongs to a principal with no active listing lease, which is the claim's own predicate; only the wording changed."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/1915-backoff-ceilings"
+  at: "2026-11-16T22:57:28Z"
+  kind: reread
+  status: pass
+  method: "Read the reworded cli-listing-asks sentence in each note against _claimable, listings_waiting and claim_listings in user_cli_models.py and wake_for_waiting_listings in cli_model_listing.py. Did not re-read the rest of each note."
+  details: "The cli-listing-asks row wakes the consumer while an unleased request belongs to a principal with no active listing lease, which is the claim's own predicate; only the wording changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/1915-backoff-ceilings"
+  at: "2026-11-16T22:57:28Z"
+  kind: reread
+  status: pass
+  method: "Read the reworded cli-listing-asks sentence in each note against _claimable, listings_waiting and claim_listings in user_cli_models.py and wake_for_waiting_listings in cli_model_listing.py. Did not re-read the rest of each note."
+  details: "The cli-listing-asks row wakes the consumer while an unleased request belongs to a principal with no active listing lease, which is the claim's own predicate; only the wording changed."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/1915-backoff-ceilings"
+  at: "2026-11-16T22:57:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: live-events.md, which this note depends on, had one sentence reworded about the cli-listing-asks wake. Searched this note for cli-listing-asks, listing lease, reconcile, wake and claim; the only match is 'unpublishing a page wakes readers' (docs pages), not a queue wake. Did not read the note in full."
+  details: "None of the reworded claims appears in them."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/1915-backoff-ceilings"
+  at: "2026-11-16T22:57:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: temporal-orchestration.md, which this note depends on, had one sentence reworded about the cli-listing-asks wake. Searched this note for cli-listing-asks, listing lease, reconcile, wake and claim; the only match is 'the worker's one probe at claim' (a retry's registry check), not the CLI listing queue. Did not read the note in full."
+  details: "None of the reworded claims appears in them."

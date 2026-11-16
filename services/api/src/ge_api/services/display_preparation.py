@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -34,7 +34,7 @@ from ge_api.services.trial_display import (
     enqueue_display,
     save_trial_display,
 )
-from ge_api.services.worker_wakes import wait_for_change, worker_wakes
+from ge_api.services.worker_wakes import LIVE_CHANNEL, wait_for_change, worker_wakes
 from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 
@@ -143,6 +143,17 @@ async def _record_failure(
             )
 
 
+def _claimable(now: datetime | sa.ColumnElement[datetime]) -> sa.ColumnElement[bool]:
+    """Requests due at *now* with attempts left or a lease left to recover."""
+    return sa.and_(
+        DisplayProjectionJob.available_at <= now,
+        sa.or_(
+            DisplayProjectionJob.attempts < MAX_ATTEMPTS,
+            DisplayProjectionJob.lease_id.is_not(None),
+        ),
+    )
+
+
 async def prepare_one_display(
     factory: async_sessionmaker[AsyncSession],
     storage: ObjectStorage,
@@ -156,13 +167,7 @@ async def prepare_one_display(
         assert now is not None
         request = await session.scalar(
             sa.select(DisplayProjectionJob)
-            .where(
-                DisplayProjectionJob.available_at <= now,
-                sa.or_(
-                    DisplayProjectionJob.attempts < MAX_ATTEMPTS,
-                    DisplayProjectionJob.lease_id.is_not(None),
-                ),
-            )
+            .where(_claimable(now))
             .order_by(DisplayProjectionJob.available_at, DisplayProjectionJob.job_id)
             .with_for_update(skip_locked=True)
             .limit(1)
@@ -256,9 +261,7 @@ async def prepare_one_display(
             request.attempts = 0
             request.lease_id = None
         elif failed:
-            request.available_at = now + timedelta(
-                seconds=min(300, 2**request.attempts)
-            )
+            request.available_at = now + timedelta(seconds=2**request.attempts)
             request.error = "preparation_failed"
             request.lease_id = None
         else:
@@ -297,6 +300,19 @@ async def _next_display_delay(
 _wait_for_display_change = wait_for_change
 
 
+async def wake_for_due_display_jobs(factory: async_sessionmaker[AsyncSession]) -> bool:
+    """The reconcile's `display-preparation-asks` pass: when a request is due, send the
+    queue's notice so a request delayed by a long backoff is picked up in a period."""
+    async with factory() as session, session.begin():
+        due = sa.exists().where(_claimable(sa.func.clock_timestamp()))
+        if not await session.scalar(sa.select(due)):
+            return False
+        await session.execute(
+            sa.select(sa.func.pg_notify(LIVE_CHANNEL, DISPLAY_QUEUE_SUBJECT))
+        )
+    return True
+
+
 async def run_display_preparation(
     factory: async_sessionmaker[AsyncSession],
     storage: ObjectStorage,
@@ -306,6 +322,8 @@ async def run_display_preparation(
     original_storage: ObjectStorage | None = None,
 ) -> None:
     """Consume one request at a time; expired leases recover after process failure."""
+    # Review: "the failure wait grows without bound" was shown invalid: a notice or the
+    # `display-preparation-asks` row ends it, and a pass that works resets it.
     backoff = 1.0
     with worker_wakes.subscription([DISPLAY_QUEUE_SUBJECT]) as changed:
         while not stop.is_set():
@@ -322,5 +340,5 @@ async def run_display_preparation(
                     backoff = 1.0
                 except Exception:  # noqa: BLE001 -- retry a failed database operation
                     logger.exception("display preparation queue unavailable")
-                    delay, backoff = backoff, min(30.0, backoff * 2)
+                    delay, backoff = backoff, backoff * 2
             await _wait_for_display_change(changed, stop, delay)

@@ -548,7 +548,9 @@ pending requests at startup and after listener reconnect, and calls the existing
 commit; this covers credential replacement, lease claims and completed results.
 The consumer waits without holding a database session. An empty queue has no timer;
 a pending lease sets one timer for its actual earliest expiry. Failed database
-operations, including a locked ready row, back off from one to 30 seconds.
+operations, including a locked ready row, back off from one second, doubling with no
+ceiling; the `cli-listing-asks` registry row wakes the consumer every 5 minutes while an
+unleased request belongs to a principal with no active listing lease.
 Claims select eligible JSON requests before the row limit, retain `SKIP LOCKED`,
 ten-minute leases and the two-attempt timeout, and keep the existing credential
 refresh, revocation, secret-rotation and last-good-list rules. No stored-list TTL

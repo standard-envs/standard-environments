@@ -1101,7 +1101,9 @@ called never leaves the vault.
 (`saved_key`); an SE key's revoke, its owner's deactivation or identity deletion, or its
 `se_key_access` row being deleted (`se_key`, carrying the prefix and gateway so a cascade can still stop it). The
 worker's `run_gateway_sync` wakes on `queue:gateway-sync`, settles each subject once and deletes the
-asks it read; a failure keeps them and backs off from 1 s to 30 s. A saved key with no
+asks it read; a failure keeps them and backs off from 1 s, doubling with no ceiling. A new ask
+does not cut that wait short; the `gateway-sync-asks` reconcile row's own notice (every 5 minutes
+while an ask waits) ends it. A saved key with no
 `gateway_key_credentials` row on this gateway needs nothing. Otherwise the settle writes its current
 state (a rename blanks the old name and commits the new one before the value lands under it, so a
 rename that fails halfway is finished by the next, and a settle overtaken by another blanks the name
