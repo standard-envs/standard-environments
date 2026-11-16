@@ -1,7 +1,7 @@
 import { benchmarkFetch } from "@/lib/benchmark-cache/client";
 import { z } from "zod";
 
-import type { ForkUpdatePlan } from "@/contracts";
+import type { BehindFork, ForkUpdatePlan, TaskState } from "@/contracts";
 import { API_BASE_URL } from "@/lib/api-base";
 
 import { requestErrorDetail, taskReadWireSchema } from "./client";
@@ -569,19 +569,90 @@ export async function fetchForkUpdatePlan(
 }
 
 /** Saves the fork's next version from origin `toVersion`, keeping the named conflicts'
- *  fork copies; returns the new version's id and number. */
+ *  fork copies; returns the new version's id, number and review state. */
 export async function updateFork(
   forkTaskId: string,
   toVersion: number,
   keepFork: readonly string[],
-): Promise<{ readonly id: string; readonly version: number }> {
-  const wire = z.object({ task_id: z.string(), version: z.number().int() }).parse(
-    await fetchCustomBenchmarkJson(`/forks/${encodeURIComponent(forkTaskId)}/update`, {
-      method: "POST",
-      body: JSON.stringify({ to_version: toVersion, keep_fork: keepFork }),
-    }),
+): Promise<{ readonly id: string; readonly version: number; readonly state: TaskState }> {
+  const wire = z
+    .object({ task_id: z.string(), version: z.number().int(), state: taskReadWireSchema.shape.state })
+    .parse(
+      await fetchCustomBenchmarkJson(`/forks/${encodeURIComponent(forkTaskId)}/update`, {
+        method: "POST",
+        body: JSON.stringify({ to_version: toVersion, keep_fork: keepFork }),
+      }),
+    );
+  return { id: wire.task_id, version: wire.version, state: wire.state };
+}
+
+const behindForkWireSchema = z.object({
+  task_id: z.string(),
+  org: z.string(),
+  name: z.string(),
+  from_version: z.number().int().positive(),
+  to_version: z.number().int().positive(),
+});
+
+const behindForkPageWireSchema = z.object({
+  revision: z.iso.datetime({ offset: true }),
+  items: z.array(behindForkWireSchema),
+  next_cursor: z.number().int().nonnegative().max(2 ** 31 - 1).nullable(),
+});
+
+/** Whether the caller has any benchmark member eligible for an origin update. */
+export async function fetchBehindForksSummary(benchmarkId: string, signal?: AbortSignal): Promise<boolean> {
+  const result = z.object({ has_updates: z.boolean() }).parse(
+    await fetchCustomBenchmarkJson(`/custom-benchmarks/${encodeURIComponent(benchmarkId)}/behind-forks/summary`, { signal }),
   );
-  return { id: wire.task_id, version: wire.version };
+  return result.has_updates;
+}
+
+/** The caller's members an update would bring to their origin's newest accepted version. */
+export async function fetchBehindForks(
+  benchmarkId: string,
+  signal?: AbortSignal,
+): Promise<readonly BehindFork[]> {
+  const members: BehindFork[] = [];
+  const seen = new Set<string>();
+  let revision: string | undefined;
+  let cursor: number | undefined;
+  for (;;) {
+    signal?.throwIfAborted();
+    const params = new URLSearchParams({ limit: "500" });
+    if (cursor !== undefined) params.set("cursor", String(cursor));
+    const page = behindForkPageWireSchema.parse(
+      await fetchCustomBenchmarkJson(
+        `/custom-benchmarks/${encodeURIComponent(benchmarkId)}/behind-forks?${params}`,
+        { signal },
+      ),
+    );
+    signal?.throwIfAborted();
+    if (revision !== undefined && revision !== page.revision) {
+      members.length = 0;
+      seen.clear();
+      revision = undefined;
+      cursor = undefined;
+      continue;
+    }
+    revision = page.revision;
+    for (const row of page.items) {
+      if (seen.has(row.task_id)) throw new Error("Duplicate behind-fork task id");
+      seen.add(row.task_id);
+      members.push({
+        taskId: row.task_id,
+        org: row.org,
+        name: row.name,
+        fromVersion: row.from_version,
+        toVersion: row.to_version,
+      });
+    }
+    if (page.next_cursor === null) return members;
+    if (cursor !== undefined && page.next_cursor <= cursor) {
+      throw new Error("Behind-forks cursor did not advance");
+    }
+    cursor = page.next_cursor;
+  }
 }
 
 export interface ForkProgress {

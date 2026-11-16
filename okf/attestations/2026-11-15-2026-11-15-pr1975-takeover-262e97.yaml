@@ -1,0 +1,7 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/pr1975-takeover"
+  at: "2026-11-15T22:25:00Z"
+  kind: reread
+  status: pass
+  method: "Read the bulk fork update section against UpdateAllDialog preview refusals, saved TaskState, sequential save and refreshAfterUpdate. Reviewed focused dialog, client and benchmark-row test results; other sections were not reverified."
+  details: "Preview refusals invalidate the affected task workspace immediately, including dialogs where no member can be saved; the save loop retains its single global refresh."

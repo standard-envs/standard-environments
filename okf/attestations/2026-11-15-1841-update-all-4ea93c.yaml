@@ -1,0 +1,110 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1841-update-all"
+  at: "2026-11-15T19:31:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the three #1841 paragraphs (fork origin, Update, Update all) against services/fork_updates.py (behind_forks, plan_update, apply_update), services/task_reads.py (fork_origins, attach_fork_origin), routers/custom_benchmarks.py (list_behind_forks), web components/fork-update.tsx and custom-benchmark-detail.tsx; the rest of the note was not re-read."
+  details: "Added the third-slice paragraph (behind-forks route, header and row menu items, UpdateAllDialog, refresh incl. run groups); the first slice names fork_origins; the second says TaskSetTable rows show only the chip."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/1841-update-all"
+  at: "2026-11-15T19:31:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read the task page header passage and the TaskSetTable fork-row passage against web/src/components/task-set-table.tsx and app/(app)/tasks/[id]/workbench.tsx; the rest of the note was not re-read."
+  details: "TaskSetTable rows no longer draw ForkUpdateButton; the task page header keeps the one Update button outside a menu."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/1841-update-all"
+  at: "2026-11-15T19:31:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md changed. Searched both for behind-forks, fork_origin, fork_updates, repoint_members and Use latest version; only analyze-board.md:202 (repoint_members changes no board) matched, and Update all moves members through that same repoint_members. Neither note was re-read in full."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/1841-update-all"
+  at: "2026-11-15T19:31:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md changed. Searched both for behind-forks, fork_origin, fork_updates, repoint_members and Use latest version; only analyze-board.md:202 (repoint_members changes no board) matched, and Update all moves members through that same repoint_members. Neither note was re-read in full."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1841-update-all"
+  at: "2026-11-15T19:31:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because openapi.json gained GET /custom-benchmarks/{benchmark_id}/behind-forks and BehindForkRead. Searched each for behind-forks, fork_origin, fork_updates, /forks/{, ForkUpdate, repoint_members and newer_version: run-submission.md's Use latest version and stored newer_version_task_ids passages are unchanged by a read route; workos-auth-foundation.md's 'Reads under /custom-benchmarks take CurrentUser' covers the new route, which takes CurrentUser. The notes were not re-read in full."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/1841-update-all"
+  at: "2026-11-15T19:31:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because openapi.json gained GET /custom-benchmarks/{benchmark_id}/behind-forks and BehindForkRead. Searched each for behind-forks, fork_origin, fork_updates, /forks/{, ForkUpdate, repoint_members and newer_version: run-submission.md's Use latest version and stored newer_version_task_ids passages are unchanged by a read route; workos-auth-foundation.md's 'Reads under /custom-benchmarks take CurrentUser' covers the new route, which takes CurrentUser. The notes were not re-read in full."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/1841-update-all"
+  at: "2026-11-15T19:31:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because openapi.json gained GET /custom-benchmarks/{benchmark_id}/behind-forks and BehindForkRead. Searched each for behind-forks, fork_origin, fork_updates, /forks/{, ForkUpdate, repoint_members and newer_version: run-submission.md's Use latest version and stored newer_version_task_ids passages are unchanged by a read route; workos-auth-foundation.md's 'Reads under /custom-benchmarks take CurrentUser' covers the new route, which takes CurrentUser. The notes were not re-read in full."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/1841-update-all"
+  at: "2026-11-15T19:31:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because openapi.json gained GET /custom-benchmarks/{benchmark_id}/behind-forks and BehindForkRead. Searched each for behind-forks, fork_origin, fork_updates, /forks/{, ForkUpdate, repoint_members and newer_version: run-submission.md's Use latest version and stored newer_version_task_ids passages are unchanged by a read route; workos-auth-foundation.md's 'Reads under /custom-benchmarks take CurrentUser' covers the new route, which takes CurrentUser. The notes were not re-read in full."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/1841-update-all"
+  at: "2026-11-15T19:31:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because openapi.json gained GET /custom-benchmarks/{benchmark_id}/behind-forks and BehindForkRead. Searched each for behind-forks, fork_origin, fork_updates, /forks/{, ForkUpdate, repoint_members and newer_version: run-submission.md's Use latest version and stored newer_version_task_ids passages are unchanged by a read route; workos-auth-foundation.md's 'Reads under /custom-benchmarks take CurrentUser' covers the new route, which takes CurrentUser. The notes were not re-read in full."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/1841-update-all"
+  at: "2026-11-15T19:31:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because openapi.json gained GET /custom-benchmarks/{benchmark_id}/behind-forks and BehindForkRead. Searched each for behind-forks, fork_origin, fork_updates, /forks/{, ForkUpdate, repoint_members and newer_version: run-submission.md's Use latest version and stored newer_version_task_ids passages are unchanged by a read route; workos-auth-foundation.md's 'Reads under /custom-benchmarks take CurrentUser' covers the new route, which takes CurrentUser. The notes were not re-read in full."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1841-update-all"
+  at: "2026-11-15T19:31:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because docs_seed/tasks.json and custom-benchmarks.json gained paragraphs. Searched it for block ids, targets and seed rules; the new blocks use fresh ids and bind no target, so no seed or target rule changes. test_docs_seed.py passed (38). Not re-read in full."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1841-update-all"
+  at: "2026-11-15T19:43:46Z"
+  kind: reread
+  status: pass
+  method: "Re-read the third-slice (Update all) paragraph against web components/fork-update.tsx (refreshAfterUpdate, UpdateAllDialog.updateAll) and custom-benchmark-detail.tsx (header Update all item, MemberTable row item and its dirty order); the rest of the note was not re-read."
+  details: "Review fixes: refreshAfterUpdate also rereads each saved or refused member's task page and is shared by both dialogs; the row item needs the caller's own benchmark; both items are disabled while an unsaved order is held, as Archive is."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/1841-update-all"
+  at: "2026-11-15T20:19:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the TaskSetTable row passage and the task page header sentence in ui-lab-consoles.md, and the Update button sentence in custom-benchmarks.md, against task-set-table.tsx (updateInRowMenu, the inline ForkUpdateButton), custom-benchmark-detail.tsx (updateInRowMenu={editable}, the row menu item's conditions) and their tests. Did not re-read the notes' other sections."
+  details: "One Update control per row: the row menu item where a TaskSetTable row has a menu (custom benchmark Tasks tab while editable), the inline Update to vM button where it has none."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1841-update-all"
+  at: "2026-11-15T20:19:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the TaskSetTable row passage and the task page header sentence in ui-lab-consoles.md, and the Update button sentence in custom-benchmarks.md, against task-set-table.tsx (updateInRowMenu, the inline ForkUpdateButton), custom-benchmark-detail.tsx (updateInRowMenu={editable}, the row menu item's conditions) and their tests. Did not re-read the notes' other sections."
+  details: "One Update control per row: the row menu item where a TaskSetTable row has a menu (custom benchmark Tasks tab while editable), the inline Update to vM button where it has none."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/1841-update-all"
+  at: "2026-11-15T20:58:16Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Re-read the One Update control per row passage against custom-benchmark-detail.tsx updateInMenu (editable, canWrite, owner) used for both updateInRowMenu and the row menu item, and the shared-editor test in custom-benchmark-detail.update.test.tsx."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1841-update-all"
+  at: "2026-11-15T20:58:17Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Re-read the Update button placement and UpdateAllDialog passages against custom-benchmark-detail.tsx updateInMenu and fork-update.tsx targets map (row arrow shows the preview's toVersion), with their vitests."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1841-update-all"
+  at: "2026-11-15T21:04:11Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Re-read the Update all refresh sentence against fork-update.tsx refreshAfterUpdate, which now also invalidates run-group-retry-state (data/run-groups-hooks.ts key), asserted in fork-update.test.tsx."

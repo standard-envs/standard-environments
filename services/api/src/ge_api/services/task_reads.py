@@ -1,6 +1,6 @@
 """Task API responses: taxonomy, run readiness and fork origin, attached in batches."""
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -163,21 +163,13 @@ async def attach_source_benchmark(
             read.source_benchmark = nearest.get(read.forked_from_digest)
 
 
-async def attach_fork_origin(
-    session: AsyncSession, principal: Principal, reads: Sequence[TaskRead]
-) -> None:
-    """Set each fork's `fork_origin` in one query from the newest accepted version the
-    reader may open; `can_update` also needs the owner to run it, as forking does."""
-    parents = {read.forked_from_digest for read in reads if read.forked_from_digest}
-    if not parents:
-        return
-    # Kept out of `attach_source_benchmark`'s walk, which is the same for every reader,
-    # because this query filters by the reader. A line is `(org, name)`: no write
-    # renames a task, ingest numbers and supersedes versions on that pair, and a
-    # trigger keeps `forked_from_digest` immutable (review, 2026-11-14).
+def fork_origins_query(principal: Principal, parents: sa.Select) -> sa.Select:
+    """Project visible origins with their newest accepted and runnable versions."""
+    # Origin visibility depends on the reader; a line's immutable identity is
+    # (org, name), and the fork-parent digest remains fixed for each version.
     origin = (
         sa.select(Task.digest, Task.org, Task.name, Task.version)
-        .where(Task.digest == sa.any_(text_array(parents)), visible_to(principal))
+        .where(Task.digest.in_(parents), visible_to(principal))
         .cte("fork_origin")
     )
     newer = (
@@ -199,15 +191,37 @@ async def attach_fork_origin(
         .group_by(origin.c.digest)
         .subquery()
     )
+    return sa.select(
+        origin.c.digest, origin.c.version, newer.c.latest, newer.c.runnable
+    ).outerjoin(newer, newer.c.digest == origin.c.digest)
+
+
+async def fork_origins(
+    session: AsyncSession, principal: Principal, parents: Collection[str]
+) -> dict[str, tuple[int, int | None, bool]]:
+    """Visible origins and whether the newest accepted version is runnable; one query,
+    none for no parents."""
+    if not parents:
+        return {}
     rows = await session.execute(
-        sa.select(
-            origin.c.digest, origin.c.version, newer.c.latest, newer.c.runnable
-        ).outerjoin(newer, newer.c.digest == origin.c.digest)
+        fork_origins_query(principal, sa.select(sa.func.unnest(text_array(parents))))
     )
-    found = {
+    return {
         digest: (version, latest, latest is not None and runnable == latest)
         for digest, version, latest, runnable in rows.tuples()
     }
+
+
+async def attach_fork_origin(
+    session: AsyncSession, principal: Principal, reads: Sequence[TaskRead]
+) -> None:
+    """Set each fork's `fork_origin` from `fork_origins`; `can_update` also needs the
+    reader to own the fork's newest version."""
+    found = await fork_origins(
+        session,
+        principal,
+        {read.forked_from_digest for read in reads if read.forked_from_digest},
+    )
     for read in reads:
         if read.forked_from_digest is None or read.forked_from_digest not in found:
             continue
@@ -251,6 +265,8 @@ __all__ = [
     "attach_run_readiness",
     "attach_source_benchmark",
     "attach_task_taxonomy",
+    "fork_origins",
+    "fork_origins_query",
     "task_read",
     "task_reads",
 ]

@@ -118,6 +118,7 @@ export function TaskSetTable<Row extends { task: CorpusTask }>({
   scrollContained = false,
   rowProps,
   people,
+  updateInRowMenu = false,
 }: {
   rows: readonly Row[];
   selection?: TaskSetSelection;
@@ -133,6 +134,8 @@ export function TaskSetTable<Row extends { task: CorpusTask }>({
   rowProps?: (row: Row, part: "row" | "expansion", expanded: boolean) => HTMLAttributes<HTMLTableRowElement>;
   /** Names for the orgs the rows show, so a personal org reads as its person; absent until known. */
   people?: ReadonlyMap<string, PersonName>;
+  /** True when each row's "…" menu holds Update to latest version, so no row shows the inline Update. */
+  updateInRowMenu?: boolean;
 }) {
   const header = selection?.header;
   const span = leadingColumns.length + columns.length + 2;
@@ -221,7 +224,7 @@ export function TaskSetTable<Row extends { task: CorpusTask }>({
                         ) : null}
                       </div>
                     </RowLink>
-                    <ForkUpdateButton taskId={task.id} origin={task.forkOrigin} />
+                    {updateInRowMenu ? null : <ForkUpdateButton taskId={task.id} origin={task.forkOrigin} />}
                   </div>
                 </td>
                 {columns.map((column) => (

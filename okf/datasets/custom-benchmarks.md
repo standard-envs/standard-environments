@@ -1064,9 +1064,10 @@ launcher's task list and the Task QA task list show runs or tasks to pick, not a
 A draft card and the draft workbench show a draft, which is not a task read. The public benchmark
 page has no Update action for a visitor. `fork_origin.can_update` is true only for the fork's owner
 (`contributor_id`), on a version nobody has superseded, when the newest accepted version is also
-`runnable_to` the reader; the same query takes `max(version)` under both rules. The web reads a
-missing `can_update` as false, so a task read from an API one release behind still parses. Update
-all and the off/notify/auto setting are later slices of #1841.
+`runnable_to` the reader; the same query takes `max(version)` under both rules. That query is
+`task_reads.fork_origins`, which `attach_fork_origin` and Update all's list (third slice, below)
+both call. The web reads a missing `can_update` as false, so a task read from an API one release
+behind still parses. The off/notify/auto setting is a later slice of #1841.
 
 A fork's owner can update it to the origin's newer version (#1841, second slice,
 2026-11-15). `GET /forks/{id}/update` previews and
@@ -1117,7 +1118,10 @@ the merged digest exactly ("already has exactly this content"), since `tasks.dig
 change the origin made, or when the origin returns to bytes an earlier fork version holds); the fork
 is superseded; the fork is current or not a fork. `test_fork_update.py` covers each rule. The Update
 button (`components/fork-update.tsx`) sits beside the chip in the task page header and in every
-`TaskSetTable` row, outside the row link. It fetches the preview when its dialog opens, fetches it
+`TaskSetTable` row except where the row menu offers the update (the Tasks tab of a custom benchmark
+the caller owns and may edit, `updateInRowMenu`, the item's own condition); there the menu's item
+opens the same dialog instead (third slice, below), so a row never shows both, and a shared editor
+keeps the inline button. It fetches the preview when its dialog opens, fetches it
 again after a refused save (keeping only kept conflicts the new preview still offers, and refreshing
 the page's chip and the benchmark rows, as a save does), and closes and opens the new version's task page
 after the save. Close and Escape cannot dismiss it while the save is pending, so success still
@@ -1126,6 +1130,54 @@ path for assistive technology. A refusal stays shown above the list, even when t
 fails to load. The dialog renders on
 `document.body`: inside the task page header, whose backdrop blur contains fixed children, its
 overlay took the header's size and covered "Keep my copy".
+
+A benchmark's owner can update every behind fork in it at once (#1841, third slice, 2026-11-15).
+`GET /custom-benchmarks/{id}/behind-forks` (`fork_updates.behind_forks`) lists, in member order,
+each member whose chip would say `can_update`, as `{items, next_cursor, revision}`; each item holds
+`{task_id, org, name, from_version, to_version}`. The page query gives 404 for a benchmark
+the caller cannot see. A page projects only the caller's unsuperseded fork identifiers, names and origin digests,
+then asks `fork_origins` for that page's origin digests. `limit` follows the shared list maximum
+(500 by default), and `cursor` continues after the last scanned member ordinal. An empty items
+list can still have a next cursor when those origins are current or cannot be run. The client
+follows cursors until null, including empty pages, and restarts from the beginning if the benchmark
+revision changes. Each page reads its revision and candidate rows in one SQL snapshot, including an empty
+last page; the revision is the benchmark update timestamp, which membership writes advance under their
+existing lock. Stable-revision duplicate task IDs are refused before opening the dialog. Cancelling the
+list read stops further pages. This bounds each request before
+origin enrichment and avoids full task/membership objects (`test_fork_origin.py`). The header's menu
+(`RowMenu label="Benchmark actions"`) shows "Update all to latest version" only when the benchmark is
+the caller's, `editable` (live, and unpublished unless the caller is an admin), and
+`GET /custom-benchmarks/{id}/behind-forks/summary` returns `{has_updates: true}`. The summary uses
+the same member and origin eligibility rules and returns one SQL existence result, without collecting
+the complete member list. It is read on every tab under those conditions only; a failed summary shows
+an error with Retry while keeping the benchmark available. Opening the action fetches a fresh complete
+list before previewing members, with Close to cancel and Retry after a failed collection. An empty
+summary leaves out the action. `UpdateAllDialog` (`components/fork-update.tsx`, on `document.body`)
+keeps the list it opened with. It displays up to 500 members per page in a scrollable list, with
+Previous and Next for longer lists. It previews every member and saves every ready member in the
+opened list, including offscreen rows. Progress is indexed by member with stable row snapshots and incremental
+checking/ready totals; each change notifies only its row and any changed action totals, without
+copying or scanning the accumulated state. The dialog previews each member in turn through `GET /forks/{id}/update`; a
+row shows its conflict count, with the paths on hover, or the preview's refusal, and from then
+on its arrow names the preview's `to_version`, the one the save sends, even if the origin moved past
+the listed one. "Update all" then
+posts each previewed member in turn with `keep_fork` empty, so the origin's copy wins every
+conflict, and each row shows its new version and state or its refusal; one refusal does not stop
+the rest. Each request starts when the previous one answers, with no timer or concurrency setting,
+and closing during preview aborts the current read and stops the remaining previews. Closing during
+a save stops after the save in flight. A refused preview invalidates that member's
+stored task workspace immediately, even if no member can be saved, so returning to the task rereads
+its update status. One refresh after the save loop (`refreshAfterUpdate`, which the single dialog's
+save also calls) rereads each attempted member's task page, the task lists, the benchmark's queries
+(members and the behind list), the run groups, and each group's
+retry state (`run-group-retry-state`), whose Use latest version
+(`run_group_retries.newer_version_task_ids`) then offers the moved members' new versions on
+a run that failed them. A behind row's menu on the Tasks tab ("Update to latest version", rows whose
+`fork_origin.can_update` is true on a benchmark the caller owns and may edit, the header item's
+conditions) opens the single-fork dialog with `onSaved`, which closes it and stays on the benchmark
+instead of opening the new version. While the Tasks tab holds an unsaved order both items are
+disabled with "(save or discard the order first)", as Archive is: a new version would leave the
+order holding the old id, which Save order would post back.
 
 - **Benchmark tasks**: the rows come from the shared `TaskSetTable` (see
   `okf/architectures/ui-lab-consoles.md`); every row has Fork, and "Fork selected (n)" sits with the

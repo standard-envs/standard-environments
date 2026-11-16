@@ -1,0 +1,7 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/pr1975-revision"
+  at: "2026-11-16T01:29:33Z"
+  kind: reread
+  status: pass
+  method: "Read the origin eligibility and bulk-update passages against the page revision query, shared origin query, summary route, client restart/deduplication, lazy loader and guide. Scoped frontend 217 tests, refusal-continuation mutation proof, and guide publishing pass; backend results recorded separately. Other benchmark flows and browser layout were not reverified."
+  details: "Adds atomic revision-aware pagination and duplicate rejection, scalar availability summary, fresh collection only on dialog open, cancellable loading and retry, and continuation-after-refusal coverage."

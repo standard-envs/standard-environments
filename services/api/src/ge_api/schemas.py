@@ -2735,6 +2735,31 @@ class ForkUpdatePlanRead(BaseModel):
     files: list[ForkUpdateFileRead]
 
 
+class BehindForkRead(BaseModel):
+    """A benchmark member the reader owns that an Update would move from its origin
+    version to the origin's newest accepted one."""
+
+    task_id: UUID
+    org: str
+    name: str
+    from_version: int
+    to_version: int
+
+
+class BehindForkPage(BaseModel):
+    """Behind members from one candidate page, its next ordinal and revision."""
+
+    items: list[BehindForkRead]
+    next_cursor: int | None
+    revision: datetime
+
+
+class BehindForkSummary(BaseModel):
+    """Whether the reader owns an updateable member of a benchmark."""
+
+    has_updates: bool
+
+
 class ForkUpdateRequest(BaseModel):
     """The origin version the owner was shown, and conflicts whose fork copy stays."""
 

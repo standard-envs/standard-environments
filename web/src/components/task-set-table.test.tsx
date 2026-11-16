@@ -138,6 +138,20 @@ describe("TaskSetTable", () => {
     expect(within(sharedRow).queryByRole("button", { name: /Update to/ })).toBeNull();
   });
 
+  it("leaves Update to the row's menu where the page draws one, keeping the chip", () => {
+    render(
+      <TaskSetTable
+        rows={[{ task: { ...task(1), forkOrigin: { version: 1, latestVersion: 3, canUpdate: true } } }]}
+        columns={[]}
+        actions={() => null}
+        updateInRowMenu
+      />,
+    );
+    const [, ownRow] = screen.getAllByRole("row");
+    expect(within(ownRow).getByText(/behind origin/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Update to/ })).toBeNull();
+  });
+
   it("reads a personal org as the person, keeps the raw org/name on hover, and leaves other orgs as written", () => {
     const personal = { ...task(1), org: "dev-contributor" };
     render(

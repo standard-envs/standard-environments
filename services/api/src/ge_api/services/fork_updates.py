@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -21,7 +22,7 @@ from ge_api.db.tables import (
     TaskDraft,
     TaskEnvironmentImage,
 )
-from ge_api.services.benchmark_access import lock_in_id_order
+from ge_api.services.benchmark_access import benchmark_access, lock_in_id_order
 from ge_api.services.bundles import (
     BundleError,
     PreparedBundle,
@@ -32,7 +33,11 @@ from ge_api.services.bundles import (
     parse_bundle_off_loop,
 )
 from ge_api.services.controlled_taxonomy import inherit_task_taxonomy
-from ge_api.services.custom_benchmarks import repoint_members
+from ge_api.services.custom_benchmarks import (
+    CustomBenchmarkNotFound,
+    member_rows_query,
+    repoint_members,
+)
 from ge_api.services.forks import ForkRefused, fork_state, renamed_task_toml
 from ge_api.services.task_access import (
     benchmark_grant,
@@ -41,6 +46,7 @@ from ge_api.services.task_access import (
     visible_to,
 )
 from ge_api.services.task_images import inherit_image_bindings
+from ge_api.services.task_reads import fork_origins, fork_origins_query
 from ge_core.bundle import (
     CorruptBundleObject,
     LegacyTarballBundle,
@@ -372,6 +378,108 @@ async def _merge(
         ),
         origin_toml=named[target.task_id],
     )
+
+
+@dataclass(frozen=True, slots=True)
+class BehindFork:
+    """An owned member and the origin versions an update would move between."""
+
+    task_id: UUID
+    org: str
+    name: str
+    from_version: int
+    to_version: int
+
+
+def _fork_candidates(benchmark_id: UUID, principal: Principal) -> sa.Select:
+    """Project current owned fork members without loading task or membership objects."""
+    return (
+        member_rows_query(benchmark_id, principal)
+        .with_only_columns(
+            CustomBenchmarkTask.ordinal,
+            Task.task_id,
+            Task.org,
+            Task.name,
+            Task.forked_from_digest,
+        )
+        .where(
+            Task.contributor_id == principal.user_id,
+            Task.forked_from_digest.is_not(None),
+            Task.superseded_by_task_id.is_(None),
+        )
+    )
+
+
+async def behind_forks(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark_id: UUID,
+    *,
+    limit: int,
+    cursor: int | None = None,
+) -> tuple[list[BehindFork], int | None, datetime]:
+    """Scan one candidate page with its benchmark revision in the same SQL snapshot;
+    current or unrunnable origins still advance the ordinal cursor."""
+    query = _fork_candidates(benchmark_id, principal).limit(limit + 1)
+    if cursor is not None:
+        query = query.where(CustomBenchmarkTask.ordinal > cursor)
+    candidates = query.cte("fork_candidates")
+    result = await session.execute(
+        sa.select(CustomBenchmark.updated_at, candidates)
+        .select_from(CustomBenchmark)
+        .outerjoin(candidates, sa.true())
+        .where(
+            CustomBenchmark.benchmark_id == benchmark_id,
+            benchmark_access(principal),
+        )
+        .order_by(candidates.c.ordinal)
+    )
+    rows = result.tuples().all()
+    if not rows:
+        raise CustomBenchmarkNotFound(f"no custom benchmark {benchmark_id}")
+    revision = rows[0][0]
+    projected = [row[1:] for row in rows if row[1] is not None]
+    members = projected[:limit]
+    next_cursor = members[-1][0] if len(projected) > limit else None
+    found = await fork_origins(
+        session, principal, {parent or "" for _, _, _, _, parent in members}
+    )
+    behind: list[BehindFork] = []
+    for _, task_id, org, name, parent in members:
+        version, latest, runnable = found.get(parent or "", (0, None, False))
+        if runnable and latest is not None:
+            behind.append(BehindFork(task_id, org, name, version, latest))
+    return behind, next_cursor, revision
+
+
+async def has_behind_forks(
+    session: AsyncSession, principal: Principal, benchmark_id: UUID
+) -> bool:
+    """Answer whether any owned member can update, with one SQL boolean and no list."""
+    candidates = (
+        _fork_candidates(benchmark_id, principal).order_by(None).cte("fork_candidates")
+    )
+    origins = fork_origins_query(
+        principal, sa.select(candidates.c.forked_from_digest)
+    ).subquery()
+    has_updates = await session.scalar(
+        sa.select(
+            sa.select(1)
+            .select_from(origins)
+            .where(
+                origins.c.latest.is_not(None), origins.c.latest == origins.c.runnable
+            )
+            .exists()
+        )
+        .select_from(CustomBenchmark)
+        .where(
+            CustomBenchmark.benchmark_id == benchmark_id,
+            benchmark_access(principal),
+        )
+    )
+    if has_updates is None:
+        raise CustomBenchmarkNotFound(f"no custom benchmark {benchmark_id}")
+    return has_updates
 
 
 async def plan_update(
