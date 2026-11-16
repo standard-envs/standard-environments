@@ -23,7 +23,13 @@ jobs:
     concurrency:
       group: open-code-review-${{ github.event.pull_request.number }}
       cancel-in-progress: true
-    runs-on: ubuntu-latest
+    # A one-job runner on GCP Batch (okf/architectures/review-runners.md); the run label keeps
+    # it to this run.
+    # Review findings shown invalid: an Off card still starts one VM, as it started one hosted
+    # machine (the owner's ruling); the steps call nothing the image lacks but sudo, run only
+    # when a host sysctl reads 1 (not on the Batch VM), and Go, which the action installs; and
+    # the launcher removes the runner and VM of a job cancelled as its VM starts.
+    runs-on: [self-hosted, review, "review-${{ github.run_id }}-${{ github.run_attempt }}"]
     timeout-minutes: 60
     steps:
       # The order client, the runner rows and the command table are this PR's own copies, as

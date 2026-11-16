@@ -295,7 +295,7 @@ got=${RUNNER_TEMP:-$HOME/.cache/code-review-ci}/agy && mkdir -p "$got"
 curl -fsSL --retry 5 --retry-delay 2 -o "$got/agy.tar.gz" "https://github.com/google-antigravity/antigravity-cli/releases/download/1.4.2/$asset.tar.gz"
 echo "$sum  $got/agy.tar.gz" | sha256sum -c -
 tar -xzf "$got/agy.tar.gz" -C "$got" antigravity
-sudo -n install -m 755 "$got/antigravity" /usr/local/bin/agy
+install -m 755 "$got/antigravity" "$(npm config get prefix)/bin/agy"
 """
 
 [agy-ci.env]

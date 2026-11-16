@@ -1,0 +1,69 @@
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runners-switch"
+  at: "2026-11-16T12:57:57Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against .github/workflows/code-review.yml, open-code-review.yml and code-review-base-change.yml after the runs-on change, LABELS and review_job in services/api/src/ge_api/services/review_runners.py (the runner takes the job's own labels, so the per-run label binds one runner to one run), and the new test in cli/tests/test_repo_tooling.py. The Off-card sentence was read against code-review-plugin.md's card-step description and the open-code-review.yml card step. Turning it on and off were not run against GitHub, and the image, VM and settings sections were not re-read against their code."
+  details: "Both review workflows ask for the runners; steps 1 to 4 of Turning it on are done and step 5 is last; adds Turning it off, the called-workflow label note and the Off-card VM statement."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/review-runners-switch"
+  at: "2026-11-16T12:57:59Z"
+  kind: reread
+  status: pass
+  method: "Read the two new Where it runs bullets and the How a pull request is reviewed (CI) and Open Code Review sections against code-review.yml, open-code-review.yml and the card step (Off sets off=true and ends the job green). The grader, eval and team sections were not re-read."
+  details: "Adds where each review workflow runs (the GCP Batch runners) and that an Off card still starts one VM per pull request."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/review-runners-switch"
+  at: "2026-11-16T12:58:00Z"
+  kind: reread
+  status: pass
+  method: "Read TM-37 against the two workflows' runs-on lines and review-runners.md; the two edited phrases (the 'no workflow asks yet' clause and the review trigger) only. The rest of the note was not re-read."
+  details: "TM-37 now says both review workflows run on the runners from 2026-11-16 and names the review trigger."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/review-runners-switch"
+  at: "2026-11-16T12:58:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because security-threat-model.md, which it depends on, changed one row about review runners. Searched it for review runner, review-runner, TM-37, self-hosted, code-review.yml and ubuntu-latest and found none. Not read otherwise."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/review-runners-switch"
+  at: "2026-11-16T13:05:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Runner rows bullet's new sentence against runners.toml (codex-ci, codex-ci-key and claude-ci install with npm install -g, agy-ci copies into the npm prefix bin) and test_no_runner_rows_install_calls_sudo. Ran agy-ci's install text in the pushed review-runner image as the runner user: agy 1.4.2 landed in /opt/node/bin. Rest of the note not re-read."
+  details: "Rows' install never calls sudo; agy goes to npm's global bin directory."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runners-switch"
+  at: "2026-11-16T13:05:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read the image paragraph's new sentence against images/review-runner/Dockerfile (no sudo, /opt/node owned by runner), runners.toml's agy-ci row and the container run of its install text (/opt/node/bin/agy, 1.4.2). Rest of the note not re-read."
+  details: "No runner row's install calls sudo; agy-ci copies into /opt/node/bin here."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runners-switch"
+  at: "2026-11-16T13:58:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the lede, Turning it on and the new First run on GitHub section against the facts the lead took from GitHub and Batch for runs 43878389992 and 43878390026; none of them was checked by me against GitHub, Batch or their logs. The Flow, answers, image, VM and settings sections were not re-read."
+  details: "Records the first real run: what it showed and what is still unproven; steps 1 to 5 of Turning it on done."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/review-runners-switch"
+  at: "2026-11-16T13:58:55Z"
+  kind: reread
+  status: pass
+  method: "Re-read the TM-37 row against the two workflows' runs-on notes and review-runners.md: the new push-access sentence and the review trigger. The rest of the note was not re-read."
+  details: "TM-37 states push access is the boundary for queueing many runner jobs, and points its review at the first-run open items."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/review-runners-switch"
+  at: "2026-11-16T14:33:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read the TM-37 row's two new sentences against the repository's live setting (gh api .../actions/permissions/fork-pr-workflows-private-repos returned run_workflows_from_fork_pull_requests false on 2026-11-16) and the note above runs-on in code-review.yml. The rest of the note was not re-read."
+  details: "TM-37 says the push-access boundary holds only while the fork pull request workflow setting stays off."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runners-switch"
+  at: "2026-11-16T14:33:43Z"
+  kind: reread
+  status: pass
+  method: "Re-read the lede sentence about fork pull requests against the same setting (read 2026-11-16) and TM-37's row. The rest of the note was not re-read."
+  details: "Says a fork's pull request queues no review job only while the fork workflow setting stays off."
