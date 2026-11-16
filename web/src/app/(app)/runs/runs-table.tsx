@@ -20,6 +20,7 @@ import {
   passes,
   RUN_PAGE_SIZE,
   RUN_STATUSES,
+  runListZeroArgs,
   type Run,
   type RunQuery,
   type RunSort,
@@ -134,8 +135,7 @@ export function RunsTable({
   const [sort, setSort] = useState<RunSort>("submitted_at");
   const [order, setOrder] = useState<RunSortOrder>("desc");
   const [starts, setStarts] = useState<readonly RunPageStart[]>(FIRST_PAGE);
-  // A replica cannot continue a page REST gave, which has no cursor row: one that mounts returns the table to the first page.
-  if (useZeroReplica() && starts.includes(null)) setStarts(FIRST_PAGE);
+  const replica = useZeroReplica();
   const offset = starts.length * PAGE_SIZE;
   const viewportRef = useRef<HTMLDivElement>(null);
 
@@ -156,7 +156,7 @@ export function RunsTable({
     });
   }
 
-  const runs = useRuns(devUserId, {
+  const query: RunQuery = {
     ...(search ? { q: search } : {}),
     ...(status ? { status } : {}),
     ...(since ? { since } : {}),
@@ -166,7 +166,10 @@ export function RunsTable({
     offset,
     limit: PAGE_SIZE,
     ...scope,
-  }, { start: starts.at(-1) });
+  };
+  // A replica cannot continue a page REST gave for a query it lists, which has no cursor row: one that mounts returns it to the first page.
+  if (replica && starts.includes(null) && runListZeroArgs({ ...query, offset: 0 })) setStarts(FIRST_PAGE);
+  const runs = useRuns(devUserId, query, { start: starts.at(-1) });
   const cancellation = useCancelRun();
   const agentRetry = useRetryAgentRun();
 

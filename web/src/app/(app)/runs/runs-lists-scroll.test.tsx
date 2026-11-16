@@ -180,6 +180,18 @@ it("returns to the first page when a replica mounts after a page REST gave", () 
   replica.mounted = false;
 });
 
+/** A search is a query no replica lists, so its REST pages have no cursor and a mounted replica must not send it back to page one. */
+it("pages a search past its first page while a replica is mounted", () => {
+  replica.mounted = true;
+  answerWindowOfFifty(false, 120);
+  render(<RunsTable devUserId="viewer" {...MINE} />);
+  fireEvent.change(screen.getByLabelText("Search"), { target: { value: "gpt" } });
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  expect(screen.getByText("51–100")).toBeInTheDocument();
+  expect(hooks.useRuns).toHaveBeenLastCalledWith("viewer", expect.objectContaining({ q: "gpt", offset: 50 }), { start: null });
+  replica.mounted = false;
+});
+
 /** Every narrowing returns to the first page and drops the starts walked so far. */
 it.each([
   ["a search", () => fireEvent.change(screen.getByLabelText("Search"), { target: { value: "gpt" } })],
