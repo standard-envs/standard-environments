@@ -69,7 +69,7 @@ from ge_api.services.jobs import (
     shipped_regrade_root,
     submit_task_job,
 )
-from ge_api.services.platform_spend import PLATFORM_SPEND_REFUSAL
+from ge_api.services.owner_key_spend import OWNER_KEYS_SPEND_REFUSAL
 from ge_api.services.run_outputs import (
     LOCAL_SHIP_PHASE,
     record_shipped,
@@ -1073,7 +1073,7 @@ async def test_launch_enqueues_and_returns_job_id(
     assert read_back.json()["trial_ids"] == []
 
 
-async def test_a_launch_refused_platform_spend_reads_no_catalog(
+async def test_a_launch_refused_owner_key_spend_reads_no_catalog(
     client, api_app, session, task, tmp_path, monkeypatch
 ) -> None:
     """Codex security review (PR 1100): a user refused platform spend never waits on the
@@ -1107,7 +1107,7 @@ async def test_a_launch_refused_platform_spend_reads_no_catalog(
     )
 
     assert response.status_code == 409, response.text
-    assert response.json()["detail"] == PLATFORM_SPEND_REFUSAL
+    assert response.json()["detail"] == OWNER_KEYS_SPEND_REFUSAL
     assert asked == []
 
 
@@ -5631,11 +5631,10 @@ async def test_a_regrade_to_a_gateway_judge_refuses_a_judge_credential(
 async def test_a_regrade_judge_route_refuses_a_byok_funded_source(session) -> None:
     """Review I3 (445): one key carries one funding source; a platform-funded
     judge route is never minted beside a user-funded run (425 Codex rule)."""
-    from types import SimpleNamespace
-
     from ge_api.services.jobs import JobSubmissionRefused, _regrade_judge_route
 
-    byok_source = SimpleNamespace(
+    byok_source = JobGatewayRoute(
+        credential_id=uuid4(),
         funding_route="byo_api_key",
         provider=CredentialProvider.DEEPSEEK,
     )
@@ -5645,7 +5644,7 @@ async def test_a_regrade_judge_route_refuses_a_byok_funded_source(session) -> No
     ):
         await _regrade_judge_route(
             session,
-            byok_source,  # type: ignore[arg-type]
+            byok_source,
             _RecordingGatewayRouteLifecycle(),
             uuid4(),
             user_id="dev-contributor",
@@ -10590,7 +10589,7 @@ async def test_a_non_owner_cannot_regrade_onto_a_platform_billed_judge(
     )
 
     assert response.status_code == 409, response.text
-    assert response.json()["detail"] == PLATFORM_SPEND_REFUSAL
+    assert response.json()["detail"] == OWNER_KEYS_SPEND_REFUSAL
     after = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
     assert after == before
 
@@ -10633,13 +10632,13 @@ async def test_a_non_owner_cannot_regrade_keeping_a_platform_billed_judge(
     )
 
     assert response.status_code == 409, response.text
-    assert response.json()["detail"] == PLATFORM_SPEND_REFUSAL
+    assert response.json()["detail"] == OWNER_KEYS_SPEND_REFUSAL
     after = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
     assert after == before
 
 
 @pytest.mark.parametrize("local_oidc", [False, True])
-async def test_a_non_owner_cannot_retry_a_platform_funded_agent_attempt(
+async def test_a_non_owner_cannot_retry_an_owner_keys_agent_attempt(
     client, api_app, session, task, tmp_path, local_oidc
 ) -> None:
     """Review P1, second path: an agent retry clones the source's platform route."""
@@ -10676,7 +10675,7 @@ async def test_a_non_owner_cannot_retry_a_platform_funded_agent_attempt(
     )
 
     assert retried.status_code == 409, retried.text
-    assert retried.json()["detail"] == PLATFORM_SPEND_REFUSAL
+    assert retried.json()["detail"] == OWNER_KEYS_SPEND_REFUSAL
 
 
 async def test_a_regrade_of_a_docker_trial_is_refused_off_the_allowed_lanes(

@@ -708,8 +708,8 @@ export interface ListingWait {
   readonly stalled: boolean;
 }
 
+/** One gateway route; it runs on a saved key of the caller's exactly when it names a credential. */
 export interface AgentModelRoute {
-  readonly fundingRoute: "platform" | "byo_api_key";
   readonly provider?: CredentialProvider;
   readonly credentialId?: string;
   readonly credentialLabel?: string;
@@ -1018,7 +1018,7 @@ export type ComparisonGateRunErrorCode =
   | "spend_refused"
   | "credential_conflict"
   | "gate_run_refused"
-  | "platform_revalidation_unavailable"
+  | "owner_keys_revalidation_unavailable"
   | "lane_refused"
   | "stale_revision"
   | "unknown";

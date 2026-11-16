@@ -75,7 +75,7 @@ launches only inside a Task QA chat, so Task QA's switch (Admins only until save
 own (Everyone until saved). The Credentials guide's lead links Who pays instead of saying compute is metered,
 and the CLI guide's Set up says `se` is not published and runs from a checkout with the Python `cli/pyproject.toml`
 declares. `test_docs_seed.py` checks these against code: the cost rows against `LANES`' `meters_compute`, each
-payer row of the attempt table, the quoted refusals (`PLATFORM_SPEND_REFUSAL`, `OWNERS_JUDGE_REASON`, the roster
+payer row of the attempt table, the quoted refusals (`OWNER_KEYS_SPEND_REFUSAL`, `OWNERS_JUDGE_REASON`, the roster
 reason and `NO_OWN_CREDENTIAL`), the labels `compute-usage.tsx` and `compute-usage-client.ts` draw, the Python
 floor and both switch defaults against `plugin_launch`.
 `validate-and-push` states what stops `se push` (a structure failure or a flagged credential stops

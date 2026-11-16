@@ -716,6 +716,7 @@
         "type": "object"
       },
       "AgentModelRouteRead": {
+        "description": "One agent model route, on the owner's keys or one of the caller's own.",
         "properties": {
           "catalog": {
             "$ref": "#/components/schemas/AgentModelCatalogRead"
@@ -13089,7 +13090,7 @@
         "description": "Which credential provenance a requested gate run may use.",
         "enum": [
           "auto",
-          "platform_required"
+          "owner_keys_required"
         ],
         "title": "GateCredentialPolicy",
         "type": "string"

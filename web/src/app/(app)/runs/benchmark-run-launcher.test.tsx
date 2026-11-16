@@ -515,7 +515,6 @@ describe("BenchmarkRunLauncher", () => {
           ...rosterEntry(),
           modelRoutes: [
             {
-              fundingRoute: "byo_api_key",
               provider: "cheaperinference",
               credentialId: CREDENTIAL_ID,
               credentialLabel: "Personal CI",

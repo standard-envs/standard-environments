@@ -104,7 +104,7 @@ Implemented:
 - KMS-wrapped secret store: `packages/ge-core/src/ge_core/adapters/kms_secrets.py`.
 - Run-group retries keep the original credential binding and refuse when it is unusable: `reresolve_for_retry` and `CredentialUnusable` in `services/api/src/ge_api/services/credentials.py`.
 - Per-request credential replacement on a single-job retry: `AgentRetryRequest.credential_id` and `judge_credential_id` in `services/api/src/ge_api/schemas.py`, applied by `retry_agent_job` in `services/api/src/ge_api/services/jobs.py`.
-- Platform or BYO funding route per agent: `funding_route` in `services/api/src/ge_api/services/agents.py`.
+- The owner's keys or a caller's own key per agent route: a route is the caller's own key exactly when it names a credential (`JobGatewayRoute.is_byok` on the API, `isByokRoute` on the web). The `funding_route` column (CHECK `funding_route_coherent`) and `AgentModelRouteRead.funding_route` in `services/api/src/ge_api/services/agents.py` are still written and sent, and a clone copies the source's value, but no decision reads it; a later release drops the column, the CHECK and the field (#1581).
 - Credential use is recorded by the worker: `record_credential_use` in `services/worker/src/ge_worker/plugin_runs.py` and `task_qa.py`.
 
 Planned, not in the code (no matching symbol found on 2026-11-02): the replacement receipt and its ten-minute preview (D06, section 7), the fresh-authentication check with a five-minute window on credential actions (ID-04), and credential-version or consent evidence tables (section 5).
@@ -626,9 +626,9 @@ they must not be chosen silently by the implementer.
 
 ## Dev role and owner-only actions (2026-09-25)
 
-The `dev` role (migration 470a1b2c3d4e) carries the owner's admin reach: `Principal.is_admin` is true for `admin` and `dev`. `Principal.is_owner` is true for `admin` alone and gates three things: platform-funded launches and retries (except local `dev_header` fixtures), invitations, and role changes (`deps.Owner`). Local OIDC logins require the owner for platform spend. People moves accounts only between `contributor` and `dev`; it refuses the owner's own row, `lab` accounts and a deleted identity. Each dev registers their own provider credentials; no route returns another user's secret.
+The `dev` role (migration 470a1b2c3d4e) carries the owner's admin reach: `Principal.is_admin` is true for `admin` and `dev`. `Principal.is_owner` is true for `admin` alone and gates three things: launches and retries on the owner's keys (except local `dev_header` fixtures), invitations, and role changes (`deps.Owner`). Local OIDC logins require the owner to spend the owner's keys. People moves accounts only between `contributor` and `dev`; it refuses the owner's own row, `lab` accounts and a deleted identity. Each dev registers their own provider credentials; no route returns another user's secret.
 
-Unless a local `dev_header` fixture is in use (`may_spend_platform`), a non-owner operator-retries only run groups they launched: replacements run on the group submitter's credentials, so a dev's admin reach never spends another user's keys.
+Unless a local `dev_header` fixture is in use (`may_spend_owner_keys`), a non-owner operator-retries only run groups they launched: replacements run on the group submitter's credentials, so a dev's admin reach never spends another user's keys.
 
 ## Skill2Env integration (2026-10-01)
 

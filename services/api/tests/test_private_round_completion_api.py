@@ -932,7 +932,7 @@ async def test_each_source_is_funded_by_the_kinds_its_own_cli_takes(
         platform,
         harness_version="0.155.0",
         digest=NEWER_DIGEST,
-        credential_source=CredentialSource.PLATFORM,
+        credential_source=CredentialSource.OWNER_KEYS,
     )
     for job, harness, day in (
         (codex_key, "codex", 1),

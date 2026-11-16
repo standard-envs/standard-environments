@@ -12,7 +12,7 @@ timestamp: "2026-10-12T11:52:40.940240+00:00"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/ports/identity.py"
-  - "services/api/src/ge_api/services/platform_spend.py"
+  - "services/api/src/ge_api/services/owner_key_spend.py"
   - "services/api/src/ge_api/services/user_roles.py"
   - "services/api/src/ge_api/routers/people.py"
   - "services/api/src/ge_api/services/workos_invitations.py"
@@ -69,11 +69,12 @@ an operator-level friend must not be able to spend them.
    GitHub are enabled on the WorkOS hosted page and sign-up is off, so only an
    invitation creates an account. GE's `/auth/sign-in` is a plain page that says
    so and continues to `/auth/start`, the PKCE handoff. GE still owns every role.
-2. **A `dev` role has the owner's admin reach but cannot spend the owner's platform keys.**
+2. **A `dev` role has the owner's admin reach but cannot spend the owner's keys.**
    `Principal.is_admin` is true for `admin` and `dev`; `Principal.is_owner` is
-   true for `admin` only. Launching or retrying a platform-funded run needs
+   true for `admin` only. Launching or retrying a run on the owner's keys needs
    `is_owner`, except for local `dev_header` fixtures; local OIDC has no exemption
-   (`services/platform_spend.py`). Invitations and role changes always need
+   (`services/owner_key_spend.py`, `may_spend_owner_keys`; renamed from
+   `platform_spend.py` and `may_spend_platform` in #1581). Invitations and role changes always need
    `is_owner` (`deps.Owner`).
    People in Settings sends, resends and revokes WorkOS invitations and moves
    accounts only between `contributor` and `dev`. Since 2026-10-07 People lists each

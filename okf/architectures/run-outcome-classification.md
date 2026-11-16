@@ -2003,7 +2003,7 @@ Harbor analysis admission uses the configured token/rate estimate and stores it 
 
 Analysis report downloads commit lazy Markdown retention and release the database session before streaming bytes. Wrapper retries reuse the saved CAS task reference without reading source artifacts; local retries rematerialize the bundle while remote retries keep the CAS reference.
 
-Analysis readiness resolves the same caller-specific previous target as launch, including its harness, model, route, and credential provenance. Platform-funded readiness applies the caller's platform-spend authorization; BYOK and self-hosted routes keep their existing funding rules on every lane.
+Analysis readiness resolves the same caller-specific previous target as launch, including its harness, model, route, and credential provenance. Readiness on the owner's keys applies the caller's `may_spend_owner_keys` authorization (a route is the caller's own key exactly when `route.is_byok`, that is when it names a credential); BYOK and self-hosted routes keep their existing funding rules on every lane.
 
 Harbor analysis history pages return attempt metadata and report availability without loading or transmitting report bodies; the selected attempt still serves its report separately. This applies to local and hosted attempts. Credential repair uses the readiness preselection unless the caller explicitly chooses another key. Analysis-result traces accept the retained `analysis-report` artifact kind.
 

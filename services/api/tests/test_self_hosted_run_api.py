@@ -498,12 +498,12 @@ _ENTRY = "sh-1a2b3c4d-qwen-qwen3.8-27b"
 def test_only_a_route_served_wholly_by_self_hosted_entries_spends_no_platform_key(
     model: str, entry: str | None, judge: str | None, funded: bool
 ) -> None:
-    from ge_api.services.platform_spend import platform_funded
+    from ge_api.services.owner_key_spend import spends_owner_keys
 
     route = JobGatewayRoute(model=model, deployment_alias=entry, judge_model=judge)
 
-    assert platform_funded("platform", route.entry_model, route.judge_model) is funded
-    assert platform_funded("byo_api_key", route.entry_model, route.judge_model) is False
+    assert spends_owner_keys(False, route.entry_model, route.judge_model) is funded
+    assert spends_owner_keys(True, route.entry_model, route.judge_model) is False
 
 
 @pytest.mark.parametrize(
@@ -1646,7 +1646,7 @@ async def _self_hosted_grading_source(
         task_name=task.name,
         task_digest=task.digest,
         agent_name="goose",
-        credential_source=CredentialSource.PLATFORM,
+        credential_source=CredentialSource.OWNER_KEYS,
         exception_type="VerifierTimeoutError",
         harbor_payload={"agent_result": {"completed": True}},
         submitted_by="dev-contributor",

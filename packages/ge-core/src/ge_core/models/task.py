@@ -285,7 +285,14 @@ class GateCredentialPolicy(StrEnum):
     """Which credential provenance a requested gate run may use."""
 
     AUTO = "auto"
-    PLATFORM_REQUIRED = "platform_required"
+    OWNER_KEYS_REQUIRED = "owner_keys_required"
+
+    @classmethod
+    def _missing_(cls, value: object) -> GateCredentialPolicy | None:
+        """Accept `platform_required`, the old spelling, while older clients send it.
+
+        The OpenAPI enum lists only `owner_keys_required`."""
+        return cls.OWNER_KEYS_REQUIRED if value == "platform_required" else None
 
 
 #: What each rung must score for the task to be well-formed. A task where a

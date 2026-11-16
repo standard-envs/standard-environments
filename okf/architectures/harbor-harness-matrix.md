@@ -705,7 +705,7 @@ renders them generically and retires `model_effort`.
 
 The picker and both route dropdowns stop saying "Platform LiteLLM": LiteLLM is
 orchestration, so a route reads `<Provider> · owner's key` (since 2026-11-14,
-#1581; it read `<Provider> · platform key`; `platformRouteLabel`),
+#1581; it read `<Provider> · platform key`; `ownerKeysRouteLabel`, was `platformRouteLabel`),
 `<Provider> · <credential label>` (`byokRouteLabel`) or
 the self-hosted server's kind and endpoint label (`selfHostedSourceLabel`). The
 provider is the `provider` field the API stamps on every gateway catalog row

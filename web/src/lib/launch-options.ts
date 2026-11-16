@@ -5,6 +5,7 @@ import type {
   LaunchOptionValue,
   RunTargetSelection,
 } from "@/contracts";
+import { isByokRoute } from "@/lib/harness-routing";
 
 /** The launch option a run's reasoning level rides on (`reasoning_effort_kwarg`). */
 export const EFFORT_OPTION = "reasoning_effort";
@@ -153,7 +154,7 @@ export function pickedCatalogModel(
   const route = target.credentialId
     ? agent.modelRoutes?.find(
         (candidate) =>
-          candidate.fundingRoute === "byo_api_key" && candidate.credentialId === target.credentialId,
+          isByokRoute(candidate) && candidate.credentialId === target.credentialId,
       )
     : undefined;
   return find(route?.catalog.models) ?? find(agent.gatewayModels?.models);

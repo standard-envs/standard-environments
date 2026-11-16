@@ -1111,7 +1111,7 @@ async def create_draft_gate_run(
             "draft changed since it was read; reload before gating",
             current_revision_id=visible.current_revision_id,
         )
-    if body.credential_policy is GateCredentialPolicy.PLATFORM_REQUIRED:
+    if body.credential_policy is GateCredentialPolicy.OWNER_KEYS_REQUIRED:
         raise AuthoringActionRefused(
             "revalidation on the owner's keys is unavailable; no gate run was queued",
             code="platform_revalidation_unavailable",

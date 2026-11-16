@@ -604,7 +604,7 @@ async def create_gate_run(
 
     if (
         body is not None
-        and body.credential_policy is GateCredentialPolicy.PLATFORM_REQUIRED
+        and body.credential_policy is GateCredentialPolicy.OWNER_KEYS_REQUIRED
     ):
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

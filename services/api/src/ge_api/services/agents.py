@@ -491,7 +491,7 @@ async def list_agent_roster(
     self_hosted_catalog: ModelCatalog | None = None,
     cheaperinference_byok_enabled: bool = False,
     harness_version_window: int | None = None,
-    platform_funded_routes: bool = True,
+    owner_keys_routes: bool = True,
     only: str | None = None,
     include_models: bool = True,
     harness_version: str | None = None,
@@ -509,7 +509,7 @@ async def list_agent_roster(
     if plugin_picks:
         # A plugin runs on the caller's own sign-in or API key: a platform-funded or
         # self-hosted route has no credential, and a pick without one is never saved.
-        platform_funded_routes, self_hosted_catalog = False, None
+        owner_keys_routes, self_hosted_catalog = False, None
     credentials = await list_credentials(session, user_id=user_id)
     catalog_by_credential_path = {
         (catalog.provider, catalog.kind): catalog for catalog in model_catalogs
@@ -712,9 +712,7 @@ async def list_agent_roster(
         )
         alternate_gateway_proof = native_credential_path and gateway_model is not None
         gateway_proven = (
-            platform_gateway_available
-            and retained_gateway_proof
-            and platform_funded_routes
+            platform_gateway_available and retained_gateway_proof and owner_keys_routes
         )
         gateway_models: AgentModelCatalogRead | None = None
         model_routes: list[AgentModelRouteRead] = []
@@ -725,7 +723,7 @@ async def list_agent_roster(
         )
         # Live OpenRouter discovery and operator-funded DB registrations
         # share the same proven LiteLLM transport; only the owner sees them.
-        if gateway_routes and platform_funded_routes:
+        if gateway_routes and owner_keys_routes:
             assert gateway_model is not None
             gateway_models = _platform_gateway_catalog(
                 platform_openrouter_catalog, platform_gateway_models
@@ -766,7 +764,7 @@ async def list_agent_roster(
             reason = None
             assert gateway_models is not None
             model_catalog = gateway_models
-        elif retained_gateway_proof and not platform_funded_routes:
+        elif retained_gateway_proof and not owner_keys_routes:
             reason = "This harness runs only on the owner's own key."
         elif retained_gateway_proof:
             reason = (
@@ -901,7 +899,7 @@ async def list_agent_roster(
 
         # The verdict list and a key this read left unlisted count by the key alone;
         # a listed key counts only when it lists models (#1784).
-        key_routed = any(route.funding_route == "byo_api_key" for route in model_routes)
+        key_routed = any(route.credential_id is not None for route in model_routes)
         if plugin_keys and state is AgentAvailability.UNAVAILABLE:
             if key_routed or not include_models:
                 state = AgentAvailability.AVAILABLE
