@@ -1440,11 +1440,9 @@ async def test_a_slow_cold_listing_still_lists_within_the_client_timeout() -> No
     assert [model.provider_model_id for model in listed] == ["cheaperinference/slow"]
 
 
-async def test_a_stalled_identity_token_fails_a_cold_listing_in_time(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A token fetch that never returns fails a cold listing, and its wait is bounded by
-    exactly the client's configured timeout."""
+def _record_timeouts(monkeypatch: pytest.MonkeyPatch) -> list[float | None]:
+    """The delay of every `asyncio.timeout` the test then enters, each still applied;
+    `asyncio.wait_for` calls its own copy, so a test's hang guard is not recorded."""
     real_timeout = asyncio.timeout
     bounds: list[float | None] = []
 
@@ -1454,16 +1452,24 @@ async def test_a_stalled_identity_token_fails_a_cold_listing_in_time(
         return real_timeout(delay)
 
     monkeypatch.setattr(asyncio, "timeout", recording_timeout)
+    return bounds
+
+
+async def test_a_stalled_identity_token_fails_a_gateway_request_in_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A token fetch that never returns fails the request, and its wait is bounded by
+    exactly the client's configured timeout."""
+    bounds = _record_timeouts(monkeypatch)
 
     async def stalled() -> str:
         """A token fetch that never returns."""
         return await asyncio.get_running_loop().create_future()
 
     async def respond(_request: httpx.Request) -> httpx.Response:
-        """Answer with no rows; a bounded token wait never gets here."""
-        return httpx.Response(200, json={"data": []})
+        """Answer at once; a bounded token wait never gets here."""
+        return httpx.Response(200, json={"status": "healthy"})
 
-    provider = PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
         client = LiteLlmProxyClient(
             base_url="https://gateway.test",
@@ -1474,9 +1480,82 @@ async def test_a_stalled_identity_token_fails_a_cold_listing_in_time(
         )
         # The 5 s bound only keeps an unbounded token wait from hanging the suite.
         with pytest.raises(LiteLlmProxyError, match="identity token was unavailable"):
-            await asyncio.wait_for(client.platform_models(provider), timeout=5)
+            await asyncio.wait_for(
+                client._request("GET", "/health/readiness"), timeout=5
+            )
 
     assert bounds == [0.2]
+
+
+async def test_a_drip_fed_cold_listing_fails_within_the_client_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A `/model/info` that never finishes fails a cold listing under exactly the
+    client's timeout, and the next read gets that failure cached, with no request."""
+    bounds = _record_timeouts(monkeypatch)
+    requests = 0
+
+    async def respond(_request: httpx.Request) -> httpx.Response:
+        """Never finish, as a gateway dripping bytes past httpx's per-read timeout."""
+        nonlocal requests
+        requests += 1
+        return await asyncio.get_running_loop().create_future()
+
+    provider = PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test",
+            master_key="sk-master",
+            http=http,
+            timeout_seconds=0.2,
+        )
+        for _ in range(2):
+            # The 5 s bound only keeps an unbounded load from hanging the suite.
+            with pytest.raises(LiteLlmProxyError, match="platform catalog timed out"):
+                await asyncio.wait_for(client.platform_models(provider), timeout=5)
+
+    assert (bounds, requests) == ([0.2], 1)
+
+
+async def test_a_drip_fed_refresh_ends_within_the_client_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A background refresh whose `/model/info` never finishes ends under exactly the
+    client's timeout, and reads keep the last listing."""
+    from ge_core.adapters import litellm_proxy as module
+
+    clock = [1000.0]
+    monkeypatch.setattr(module, "monotonic", lambda: clock[0])
+    bounds = _record_timeouts(monkeypatch)
+    requests = 0
+
+    async def respond(_request: httpx.Request) -> httpx.Response:
+        """List at once, then never finish the refresh's listing."""
+        nonlocal requests
+        requests += 1
+        if requests > 1:
+            return await asyncio.get_running_loop().create_future()
+        return httpx.Response(200, json={"data": [_platform_row("kept")]})
+
+    provider = PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test",
+            master_key="sk-master",
+            http=http,
+            timeout_seconds=0.2,
+        )
+        first = await client.platform_models(provider)
+        clock[0] += module._PLATFORM_CATALOG_CACHE_SECONDS + 1
+        served = await client.platform_models(provider)
+        # The 5 s bound only keeps an unbounded refresh from hanging the suite.
+        await asyncio.wait_for(
+            asyncio.gather(*client._platform_refreshes.values()), timeout=5
+        )
+        after = await client.platform_models(provider)
+
+    assert (bounds, requests) == ([0.2, 0.2], 2)
+    assert served == first and after == first
 
 
 async def test_a_held_listing_expires_prices_that_aged_during_an_outage(

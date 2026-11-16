@@ -598,11 +598,16 @@ class LiteLlmProxyClient:
                     str(cached_error[1]), status_code=cached_error[1].status_code
                 )
             try:
-                # Review finding shown invalid: concurrent cold reads wait on this lock
-                # up to the client timeout only before a process first lists the
-                # provider, and a failure is cached 30 s; no recorded incident calls
-                # for a shorter cap (Code rule 12).
+                # The load holds this lock for at most one client timeout, and a
+                # timeout is cached for 30 s like any other failure.
                 models = await self._load_platform_models(provider)
+            except TimeoutError:
+                error = LiteLlmProxyError("LiteLLM platform catalog timed out")
+                self._platform_model_error_cache[provider.id] = (
+                    monotonic() + _PLATFORM_CATALOG_CACHE_SECONDS,
+                    error,
+                )
+                raise error from None
             except LiteLlmProxyError as error:
                 self._platform_model_error_cache[provider.id] = (
                     monotonic() + _PLATFORM_CATALOG_CACHE_SECONDS,
@@ -688,8 +693,12 @@ class LiteLlmProxyClient:
     async def _load_platform_models(
         self, provider: PlatformGatewayProvider
     ) -> tuple[CatalogModel, ...]:
+        """One provider's gateway rows as catalog models, fetched within one client
+        timeout, since httpx times each read alone and a drip-fed answer never ends."""
+        async with asyncio.timeout(self._timeout):
+            rows = await self._platform_model_rows(provider)
         models: list[CatalogModel] = []
-        for row in await self._platform_model_rows(provider):
+        for row in rows:
             alias = row.get("model_name")
             info = row.get("model_info")
             if not isinstance(alias, str) or not isinstance(info, Mapping):
