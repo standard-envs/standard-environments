@@ -192,10 +192,12 @@ class SyncAuthorizationRequest(BaseModel):
 
 
 def zero_millis(at: datetime) -> float:
-    """*at* as zero-cache's `timestampToFpMillis` turns a timestamptz into `computedAt`:
-    whole milliseconds plus the leftover microseconds, in the same float arithmetic."""
+    """The lower of zero-cache's two `computedAt` decodings of *at*: text replication's
+    `timestampToFpMillis` and initial copy's binary `decodeTimestamp`, an ulp apart."""
     micros = (at - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(microseconds=1)
-    return float(micros // 1000) + float(micros % 1000 * 1000) * 1e-6
+    text = float(micros // 1000) + float(micros % 1000 * 1000) * 1e-6
+    since_2000 = micros - 946_684_800_000_000
+    return min(text, float(since_2000) / 1e3 + 946_684_800_000.0)
 
 
 def signing_key(settings: ApiSettings) -> str:
@@ -509,7 +511,7 @@ async def authorize(
     if body.run_lists:
         answer["run_keys"] = run_keys
         live = [r.id for r in run_resources if r.kind == "run_extra"]
-        # Equal to Zero's `computedAt` for the same instant, and above any earlier one.
+        # At most Zero's `computedAt` for the same instant, and above any earlier one.
         answer["run_floors"] = [
             {"id": str(job_id), "at": zero_millis(at)}
             for job_id, at in await session.execute(run_floors(run_keys, live))

@@ -302,3 +302,22 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Floor-module move (2026-11-16): named only as dependents of run-submission.md and zero-display-sync.md; searched each for run_list_floors, _shown and store_with_floors, finding none; not re-read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:59:27Z"
+  kind: reread
+  status: pass
+  method: "Read the floor-precision sentence against sync_reads.zero_millis and zero-cache 1.11.3 types/pg.js timestampToFpMillis and db/pg-copy-binary.js decodeTimestamp; held by the 20,000-microsecond sweep test."
+  details: "Floors now take the lower of Zero's text and binary decodings."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:59:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Binary-decoding floor fix (2026-11-16): named only as dependents of zero-display-sync.md; searched each for zero_millis, decodeTimestamp and computedAt, finding none; not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:59:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Binary-decoding floor fix (2026-11-16): named only as dependents of zero-display-sync.md; searched each for zero_millis, decodeTimestamp and computedAt, finding none; not re-read."

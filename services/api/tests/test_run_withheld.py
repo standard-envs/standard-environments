@@ -40,6 +40,7 @@ from ge_api.services.sync_reads import (
     SyncAuthorizationRequest,
     authorize,
     readable_run_lists,
+    zero_millis,
 )
 from ge_api.testing import worker_sessions
 from ge_core.models.review import ReviewState
@@ -626,10 +627,29 @@ def _zero_ms(at: datetime) -> float:
     return float(micros // 1000) + float(micros % 1000 * 1000) * 1e-6
 
 
+def _zero_binary_ms(at: datetime) -> float:
+    """*at* as zero-cache's binary-COPY `decodeTimestamp` carries it on initial sync:
+    microseconds since 2000-01-01 divided by 1e3, plus that epoch in milliseconds."""
+    micros = (at - datetime(2000, 1, 1, tzinfo=UTC)) // timedelta(microseconds=1)
+    return float(micros) / 1e3 + 946_684_800_000.0
+
+
+def test_a_floor_is_met_by_either_zero_decoding_and_by_no_earlier_microsecond() -> None:
+    """A replica row may arrive by text replication or binary initial copy, which can
+    round an instant an ulp apart; its floor admits both and neither of the prior µs."""
+    start = datetime(2026, 11, 16, 4, 53, tzinfo=UTC)
+    for step in range(20_000):
+        at = start + timedelta(microseconds=step)
+        floor, earlier = zero_millis(at), at - timedelta(microseconds=1)
+        assert floor <= _zero_ms(at), at
+        assert floor <= _zero_binary_ms(at), at
+        assert floor > max(_zero_ms(earlier), _zero_binary_ms(earlier)), at
+
+
 async def test_a_floor_admits_its_own_row_and_no_row_from_earlier_in_its_millisecond(
     session, users
 ) -> None:
-    """The floor matches the rewritten row's `computedAt` to the microsecond, so a
+    """The floor meets the rewritten row's `computedAt` to the microsecond, so a
     replica row written a microsecond earlier, inside the same millisecond, fails it."""
     job, trial, _task = await _public_run(session)
     trial.owner_only = True
@@ -641,7 +661,7 @@ async def test_a_floor_admits_its_own_row_and_no_row_from_earlier_in_its_millise
         sa.select(RunListRow.computed_at).where(RunListRow.job_id == job.job_id)
     )
     floor = (await _floors(session, NON_OWNER))[str(job.job_id)]
-    assert floor == _zero_ms(computed)
+    assert floor <= min(_zero_ms(computed), _zero_binary_ms(computed))
     assert floor > _zero_ms(computed - timedelta(microseconds=1))
 
 
