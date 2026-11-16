@@ -12,7 +12,12 @@ import pytest
 from ge_api.db.tables import JobGatewayRoute, JobSubmission
 from ge_api.routers.judges import OWNERS_JUDGE_REASON
 from ge_api.services import round_completion
-from ge_api.services.docs_content import block_map, inline_text, walk_blocks
+from ge_api.services.docs_content import (
+    block_map,
+    inline_text,
+    validate_blocks,
+    walk_blocks,
+)
 from ge_api.services.docs_seed import load_seed_guides
 from ge_api.services.owner_key_spend import OWNER_KEYS_SPEND_REFUSAL
 from ge_api.services.plugin_runs import NO_OWN_CREDENTIAL
@@ -110,14 +115,22 @@ def test_the_roles_table_says_only_the_owner_runs_on_the_owners_keys() -> None:
 
 
 def _roles_guide(admin: list[str], dev: str) -> dict[str, Any]:
-    """A minimal guide whose roles table has a `dev` row and an `admin` row, the admin
-    cell drawn as one text run per item."""
+    """A guide in the shape production stores, whose roles table has a `dev` row and an
+    `admin` row, the admin cell drawn as one text run per item."""
 
     def row(*cells: list[str]) -> dict[str, Any]:
         """One table row holding a cell for each list of text runs."""
+        props = {"colspan": 1, "rowspan": 1, "backgroundColor": "default"}
+        props |= {"textColor": "default", "textAlignment": "left"}
         return {
             "cells": [
-                {"content": [{"type": "text", "text": t, "styles": {}} for t in runs]}
+                {
+                    "type": "tableCell",
+                    "content": [
+                        {"type": "text", "text": t, "styles": {}} for t in runs
+                    ],
+                    "props": props,
+                }
                 for runs in cells
             ]
         }
@@ -127,9 +140,18 @@ def _roles_guide(admin: list[str], dev: str) -> dict[str, Any]:
         row(["dev"], ["People you invite"], [dev]),
         row(["admin"], ["The owner"], admin),
     ]
-    return {
-        "blocks": [{"id": "getting-started-roles-table", "content": {"rows": rows}}]
+    table: dict[str, Any] = {
+        "id": "getting-started-roles-table",
+        "type": "table",
+        "props": {},
+        "content": {
+            "type": "tableContent",
+            "columnWidths": [None, None, None],
+            "headerRows": 1,
+            "rows": rows,
+        },
     }
+    return {"blocks": validate_blocks([table])}
 
 
 _CLAUSE = "Only the owner runs on the owner's keys"
