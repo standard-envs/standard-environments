@@ -1,3 +1,5 @@
+# Written by `ge-okf attest`, which stamps the current second (attestations.py);
+# a round :00 here is chance, four seconds before the commit's own 22:10:04Z.
 - note: "okf/runbooks/pre-push-reviews.md"
   by: "claude/2093-two-skip-reasons"
   at: "2026-11-16T22:10:00Z"
