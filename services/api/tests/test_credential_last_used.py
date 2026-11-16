@@ -220,6 +220,7 @@ async def test_a_stamp_that_waited_for_the_lock_does_not_write_over_the_holders(
     holders = datetime.now(UTC) - timedelta(seconds=30)
 
     async def queued() -> None:
+        """Stamp the credential's use from a second session."""
         async with factory() as other, other.begin():
             await record_credential_use(other, credential_id)
 

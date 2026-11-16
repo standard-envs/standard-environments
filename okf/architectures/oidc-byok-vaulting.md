@@ -166,8 +166,8 @@ since a different login may see different models. The PATCH handler commits and 
 the replaced blob, as the endpoint edit does; a failed delete is logged and left
 for the `collect_orphaned_secrets` sweep. A launch whose read raced that delete follows the row in
 `resolve_for_run` (up to three replacements) and applies the health gate to each. A launch stamps the row's
-`last_used_at` at most once per five minutes (`LAST_USED_WINDOW`): it writes only when the stored time is missing or older,
-so only the first stamp of a window can wait behind a launch holding the row. Provider and kind cannot be
+`last_used_at` at most once per five minutes (`LAST_USED_WINDOW`): it writes only when the stored time is missing or older.
+A stamp whose committed time is recent skips the row lock, and one whose committed time is due can wait behind a launch holding the row. Provider and kind cannot be
 edited. A revoked row refuses a new secret; a label-only rename of it is allowed,
 as the rename endpoint always allowed it. The settings Edit button is behind the
 vault module's `allowEdit` flag, which the settings layout turns on. Both vault
