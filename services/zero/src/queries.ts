@@ -231,6 +231,8 @@ export const queries = defineQueries({
       return pagedRuns(visibleRuns(rows, ctx), args);
     }),
     // Every run in flight, newest first: the in-progress strip's whole content and its count.
+    // Review (#2004), shown invalid: a bound here would be a cap, since the strip has no next page, and Code rule 12 admits none
+    // without a measured or experienced incident; none is recorded, so every visible run in flight is read (`handler.test.ts`).
     active: defineQuery(runActiveArgs, ({args, ctx}) => {
       const rows = scopedRuns(zql.runList.where('status', 'IN', ['pending', 'running']).where('purged', false), args.scope, ctx);
       return visibleRuns(args.submittedBy ? rows.where('submittedBy', args.submittedBy) : rows, ctx).orderBy('submittedAt', 'desc').orderBy('jobId', 'desc');

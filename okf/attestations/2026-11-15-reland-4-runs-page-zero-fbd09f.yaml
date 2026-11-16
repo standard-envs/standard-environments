@@ -1,0 +1,49 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/reland-4-zero-only"
+  at: "2026-11-15T23:55:37Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on run list rows (line 226) from its REST-answers sentence to the end against runs-hooks.ts (useRuns, useActiveRuns: refusal, viaRest), runs-client.ts (runListRefusal, runActiveRefusal, zeroScope) and zero-reads.tsx (useZeroRows waitOffline, useZeroReplica) and their tests. The rest of the note was not read."
+  details: "Rewrote when REST answers: only with no replica mounted or for a query Zero cannot list; a mounted replica is waited for; both benchmark filters, another page size, a page with no cursor and an in-flight limit or offset are refused."
+- note: "okf/architectures/live-events.md"
+  by: "claude/reland-4-zero-only"
+  at: "2026-11-15T23:55:49Z"
+  kind: reread
+  status: pass
+  method: "Read the closing sentence of the paragraph on what a list holds while the replica answers against runs-hooks.ts (viaRest in useRuns and useActiveRuns, the useLiveSubjects calls) and zero-reads.tsx (waitOffline). The rest of the note was not read."
+  details: "A mounted replica that is not connected makes no read and holds no subscription; REST keeps its subjects only where no replica is mounted or the query is one Zero cannot list."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/reland-4-zero-only"
+  at: "2026-11-15T23:55:51Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences on the useZeroRows options and the three run readers against ZeroRowsOptions, useZeroRows, useZeroRunList and useZeroActiveRuns in zero-reads.tsx and the waitOffline tests in zero-reads.test.tsx. The rest of the note was not read."
+  details: "Names waitOffline as a fourth option, used by the list and in-flight reads, not by the search's byIds read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/reland-4-zero-only"
+  at: "2026-11-16T00:05:03Z"
+  kind: reread
+  status: pass
+  method: "Read the run list rows paragraph (line 226): the sentences on the page's Retry and preference, Zero's missing count, the withheld rule's REST count, and the replaced paragraph segment on the total, against runs-hooks.ts (useRuns, withViewerRetry, useRunWindow), runs-table.tsx (label, Next) and their tests. The rest of the note, including the REST-answers sentences, was not re-read in this pass."
+  details: "No total: label is the range on screen, Next from a 51st row; Retry from the row's submitter and the signed-in viewer's id with the click as the check; the row's public preference shows, a known gap for the viewer's own."
+- note: "okf/architectures/live-events.md"
+  by: "claude/reland-4-zero-only"
+  at: "2026-11-16T00:05:05Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on what a list holds while the replica answers (the sentence on the count's subscription and viewer reads) against runs-hooks.ts (useRuns: useLiveSubjects calls) and its tests. The rest of the note was not read."
+  details: "A window holds no run-event subscription: it reads no count and no viewer read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/reland-4-zero-only"
+  at: "2026-11-16T00:22:35Z"
+  kind: reread
+  status: pass
+  method: "Read the new section 'When Zero gives the Runs page no answer' and the 'What the Runs page still reads over REST' table against zero-reads.tsx (provider effect, catch, skewed, invalidate, starting, useZeroReplica, useZeroRows revocation and waitOffline branches), runs-hooks.ts (useRuns, useActiveRuns, viaRest, runsOfRows), runs-client.ts (zeroScope, runListZeroArgs, the refusals, the two REST URLs), and opened each cited file:line. The rest of the note was not read."
+  details: "Lists each case in which the Runs page waits or reads REST at the branch tip, and every REST read it still makes."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/reland-4-zero-only"
+  at: "2026-11-16T00:38:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sentence added to the run list rows paragraph (rows held from another query give no next) against useRunWindow and the held-rows test in runs-hooks.ts and runs-hooks.test.tsx, and the table row for a page REST gave (a replica that mounts returns the table to the first page) against runs-table.tsx and its test in runs-lists-scroll.test.tsx. Did not re-read the rest of the note."
+  details: "Held rows of another query hold no next; a replica mounting over a REST page returns the table to the first page."

@@ -828,7 +828,7 @@ describe("RunsSurface table", () => {
 
     renderRuns();
 
-    expect(await screen.findByText("1–50 of 100")).toBeInTheDocument();
+    expect(await screen.findByText("1–50")).toBeInTheDocument();
     const viewport = screen.getByRole("region", { name: "all runs" });
     expect(
       within(viewport).getByRole("link", {
@@ -847,7 +847,7 @@ describe("RunsSurface table", () => {
         name: "apex-agents/world131-ib-001",
       }),
     ).toBeInTheDocument();
-    expect(screen.getByText("1–50 of 100")).toBeInTheDocument();
+    expect(screen.getByText("1–50")).toBeInTheDocument();
     expect(viewport.scrollTop).toBe(180);
 
     resolveNextPage(archivePage(50));
@@ -858,7 +858,7 @@ describe("RunsSurface table", () => {
       }),
     ).toBeInTheDocument();
     await waitFor(() =>
-      expect(screen.getByText("51–100 of 100")).toBeInTheDocument(),
+      expect(screen.getByText("51–100")).toBeInTheDocument(),
     );
     expect(viewport.scrollTop).toBe(0);
     expect(
@@ -874,7 +874,7 @@ describe("RunsSurface table", () => {
     ).toBeDisabled();
   });
 
-  it("prints the real window against the server's own total", async () => {
+  it("prints the real window and no total", async () => {
     vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({
       items: [run()],
       total: 500,
@@ -884,7 +884,7 @@ describe("RunsSurface table", () => {
 
     renderRuns();
 
-    expect(await screen.findByText("1–1 of 500")).toBeInTheDocument();
+    expect(await screen.findByText("1–1")).toBeInTheDocument();
   });
 
   it("names the endpoint while the runs router is undeployed", async () => {
