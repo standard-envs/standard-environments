@@ -1,22 +1,31 @@
-// The Analysis section of one benchmark's results as one tile: a chip per domain and capability pair, tasks by domain as a
-// ring, and each model's mean score on the picked pair as bars. Every value goes in as text or escaped markup.
+// The Analysis section of one benchmark's results as one tile: a Domain / Capability switch, a chip per term of that axis,
+// its tasks as a ring, and each model's mean score on the picked term as bars. Every value goes in as text or escaped markup.
 import { watchFrame } from "../data-table.ts";
+import { aboutInfo } from "./about.ts";
 import { button, el, redraw } from "./dom.ts";
-import type { LeaderboardRow } from "./leaderboard.ts";
+import type { LeaderboardRow, PublicByTaskPart, PublicMeasureRow } from "./leaderboard.ts";
 
 interface AnalysisTerm { label: string; definition: string; }
 interface AnalysisMean { mean: number; scored: number; }
-interface AnalysisPair { domain: string; capability: string; tasks: number; means: (AnalysisMean | null)[]; }
+/** One term of an axis: its tasks and, once the writer scores them, each model's mean on them, null under five tasks. */
+interface AnalysisSector { key: string; tasks: number; thin?: boolean; means?: (AnalysisMean | null)[]; }
 interface AnalysisModel { model: string; harness: string; reasoning: string; unfinished: boolean; }
 // The worker's `PublicAnalysis` writes this part and the tests' fixture is one it built, so this shape is the stored one.
+// The tile picks one axis at a time, so it leaves the part's `pairs` field unread and the type leaves it out.
 /** The `analysis` part as `PublicAnalysis` in `public_benchmark_schemas.py` writes it; `means[i]` belongs to `models[i]`. */
 export interface PublicAnalysis {
   terms: { domain: Record<string, AnalysisTerm>; capability: Record<string, AnalysisTerm> };
-  domains: { key: string; tasks: number }[];
+  domains: AnalysisSector[];
+  capabilities?: AnalysisSector[];
   unlabelled: number;
-  pairs: AnalysisPair[];
   models: AnalysisModel[];
 }
+/** The axis the tile breaks tasks down by. */
+type Axis = "domain" | "capability";
+/** The switch's two buttons, Domain first since the tile opens on it. */
+const AXES: { axis: Axis; name: string }[] = [{ axis: "domain", name: "Domain" }, { axis: "capability", name: "Capability" }];
+/** *analysis*'s terms on *axis*, most tasks first as the writer lists them; a part written before capabilities has none. */
+const sectorsOf = (analysis: PublicAnalysis, axis: Axis) => (axis === "domain" ? analysis.domains : analysis.capabilities ?? []);
 
 /** The calls the section makes on a live chart. */
 interface Chart {
@@ -28,8 +37,6 @@ interface Chart {
   dispatchAction(action: object): void;
   /** Free the chart and its canvas. */
   dispose(): void;
-  /** The canvas px of *value* in the series *finder* names. */
-  convertToPixel(finder: { seriesIndex: number }, value: number[]): number[];
 }
 
 /** What `analysis-charts.ts` exports: ECharts' `init`, with only the pie, bar and hover card registered. */
@@ -42,15 +49,18 @@ export const loadECharts: ChartLoader = () => import("./analysis-charts.ts");
 /** The charts See more opens under the tile, drawn into their host: told each new set of leaderboard rows, and to redraw
  *  when the theme switches. */
 export interface MoreView {
-  /** Take the leaderboard's *rows* and the *tile*'s groups, whose colours they keep, and redraw. */
-  set(rows: LeaderboardRow[], tile: PublicAnalysis["models"]): void;
+  /** Take the leaderboard's *rows*, the *tile*'s groups, whose colours they keep, the measures part's rows and the last
+   *  `bytask` part received, and redraw. */
+  set(rows: LeaderboardRow[], tile: PublicAnalysis["models"], measured?: PublicMeasureRow[], byTask?: ByTask): void;
   /** Draw again, as when the theme switches. */
   redraw(): void;
 }
+/** The last `bytask` part received: the measure it was asked for, and the part, null when the listing has none. */
+export type ByTask = { measure: string; part: PublicByTaskPart | null } | null;
 /** What `analysis-more.ts` exports. */
 export interface MoreModule {
-  /** Build See more's tiles in *host* of *doc*, drawing with *charts*. */
-  mountMore(doc: Document, host: HTMLElement, charts: ChartModule): MoreView;
+  /** Build See more's tiles in *host* of *doc*, drawing with *charts*; By task calls *ask* with the measure it shows. */
+  mountMore(doc: Document, host: HTMLElement, charts: ChartModule, ask?: (measure: string) => void): MoreView;
 }
 /** Loads See more's charts on its first opening. */
 export type MoreLoader = () => Promise<MoreModule>;
@@ -71,9 +81,8 @@ const SECOND_STEPS = {
   light: ["#184276", "#812c04", "#006745", "#956a25", "#b10463", "#005200", "#8d85ff", "#ac011a"],
   dark: ["#92c1fd", "#feb094", "#20f3ad", "#8a5d17", "#fc8caf", "#3cc637", "#6a49de", "#a24c4b"],
 };
-/** The order the second steps take slots nine to sixteen, so neighbouring slices on a ring of up to twelve, the taxonomy's
- *  domain count, stay at least ΔE 15 apart, and 8.4 under simulated colour blindness, in each theme. */
-const STEP_ORDER = [0, 1, 3, 4, 2, 5, 6, 7];
+/** The order the second steps take slots nine to sixteen: the app's `SECTOR_STEP_ORDER`, held equal by the tile's tests. */
+const STEP_ORDER = [1, 3, 4, 5, 0, 2, 6, 7];
 /** The sector hues under 3:1 against the tile, by place; a bar in one is outlined in its second step, which holds 3:1. */
 const FAINT_HUES = { light: [2, 3, 4], dark: [] as number[] };
 // The row's sizes are layout sizes that limit no data: bars past the frame scroll inside it, and the ring holds every slice.
@@ -145,8 +154,6 @@ type Layout = ReturnType<typeof analysisLayout>;
 const luminance = (hex: string) => [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16) / 255)
   .map(c => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
 
-/** A pair's key in the chips and the pick. */
-const pairKey = (pair: { domain: string; capability: string }) => `${pair.domain}|${pair.capability}`;
 /** *count* tasks in words. */
 const tasksText = (count: number) => `${count} ${count === 1 ? "task" : "tasks"}`;
 /** A share as the app shows one: one place under 10%, none above. */
@@ -250,12 +257,10 @@ export const card = (title: string, text: string, figures: string) =>
 export const stillMotion = (doc: Document) => doc.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
 
 /** A term's label on *axis*; the writer words every key it lists. */
-const labelOf = (analysis: PublicAnalysis, axis: "domain" | "capability", key: string) => analysis.terms[axis][key].label;
-/** A pair's name: its domain and capability labels. */
-const pairName = (analysis: PublicAnalysis, pair: AnalysisPair) => `${labelOf(analysis, "domain", pair.domain)} · ${labelOf(analysis, "capability", pair.capability)}`;
-/** Each model with an entry on *pair*, best mean first; a model with no entry has no bar. */
-const scores = (analysis: PublicAnalysis, pair: AnalysisPair) => analysis.models
-  .flatMap((model, index) => (pair.means[index] ? [{ ...model, ...pair.means[index]!, index }] : []))
+const labelOf = (analysis: PublicAnalysis, axis: Axis, key: string) => analysis.terms[axis][key].label;
+/** Each model with a mean on *sector*, best first; a model with none has no bar. */
+const scores = (analysis: PublicAnalysis, sector: AnalysisSector) => analysis.models
+  .flatMap((model, index) => (sector.means?.[index] ? [{ ...model, ...sector.means[index]!, index }] : []))
   .sort((a, b) => b.mean - a.mean);
 
 /** A table named *label* in *doc* with *heads* over one row per model group, its name heading its *cells*: a chart's text
@@ -273,28 +278,29 @@ export function modelTable(doc: Document, label: string, heads: string[],
   return table;
 }
 
-/** *pair*'s scores as a table in *doc*: the bars' text for a screen reader, and shown in their place when the charts fail. */
-const scoreRows = (doc: Document, analysis: PublicAnalysis, pair: AnalysisPair) =>
-  modelTable(doc, `Mean score by model on ${pairName(analysis, pair)}`, ["Model", "Mean score", "Scored tasks"],
-    scores(analysis, pair).map(/** *row* with its mean and scored tasks as cells. */ row => ({ ...row, cells: [row.mean.toFixed(2), `${row.scored} of ${pair.tasks}`] })));
+/** *shown*'s scores as a table in *doc*: the bars' text for a screen reader, and shown in their place when the charts fail. */
+const scoreRows = (doc: Document, shown: Shown) =>
+  modelTable(doc, shown.label, ["Model", "Mean score", "Scored tasks"],
+    shown.rows.map(/** *row* with its mean and scored tasks as cells. */ row => ({ ...row, cells: [row.mean.toFixed(2), `${row.scored} of ${shown.tasks}`] })));
 
-/** One slice of the ring: a domain, its tasks and its colour. */
+/** One slice of the ring: a term, its tasks and its colour. */
 interface Slice { name: string; value: number; key: string; itemStyle: object; label: { color: string }; }
 
-/** The ring, *size* px square: one slice per domain sized by its tasks, the picked pair's domain *pick* outlined, each
- *  slice with room printing its share, and a hover or tap card naming the domain with its definition, tasks and share. */
-function pieOption(analysis: PublicAnalysis, t: Tokens, pick: string | null, size: number, animate: boolean) {
-  const sum = analysis.domains.reduce((count, domain) => count + domain.tasks, 0);
+/** The ring, *size* px square: one slice per term of *axis* sized by its tasks, the picked term *pick* outlined, each
+ *  slice with room printing its share, and a hover or tap card naming the term with its definition, tasks and share. */
+function pieOption(analysis: PublicAnalysis, axis: Axis, t: Tokens, pick: string | null, size: number, animate: boolean) {
+  const sectors = sectorsOf(analysis, axis);
+  const sum = sectors.reduce((count, sector) => count + sector.tasks, 0);
   /** *tasks* as a share of the ring. */
   const share = (tasks: number) => percent(sum ? tasks / sum : 0);
-  const data = analysis.domains.map((domain, index): Slice => {
+  const data = sectors.map((sector, index): Slice => {
     // The pick is drawn as the slice's own outline, so it stays while another slice is hovered.
-    const outline = domain.key === pick ? { borderColor: t.fg, borderWidth: 3 } : {};
+    const outline = sector.key === pick ? { borderColor: t.fg, borderWidth: 3 } : {};
     const color = solid(index, t);
     // The share takes the theme's darkest or lightest token, whichever reads better on its slice.
     const [darker, lighter] = t.dark ? [t.bg, t.fg] : [t.fg, t.raised];
     const ink = luminance(color) > DARK_INK_ABOVE ? darker : lighter;
-    return { name: labelOf(analysis, "domain", domain.key), value: domain.tasks, key: domain.key, itemStyle: { color, ...outline }, label: { color: ink } };
+    return { name: labelOf(analysis, axis, sector.key), value: sector.tasks, key: sector.key, itemStyle: { color, ...outline }, label: { color: ink } };
   });
   // The angle a share's width spans on the ring's middle circle, as the app's ring works it out.
   const middle = (size / 2) * (RING_RADIUS[0] + RING_RADIUS[1]) / 200;
@@ -303,12 +309,12 @@ function pieOption(analysis: PublicAnalysis, t: Tokens, pick: string | null, siz
     tooltip: {
       ...tipFrame(t), show: true, trigger: "item", triggerOn: "mousemove|click",
       formatter: (point: { data: Slice }) => {
-        const term = analysis.terms.domain[point.data.key];
+        const term = analysis.terms[axis][point.data.key];
         return card(term.label, term.definition, `${tasksText(point.data.value)} · ${share(point.data.value)}`);
       },
     },
     series: [{
-      type: "pie", id: "domains", radius: RING_RADIUS.map(radius => `${radius}%`), center: ["50%", "50%"], startAngle: 90, cursor: "default",
+      type: "pie", id: "sectors", radius: RING_RADIUS.map(radius => `${radius}%`), center: ["50%", "50%"], startAngle: 90, cursor: "default",
       minShowLabelAngle: (RING_LABEL_PX / middle) * (180 / Math.PI), labelLayout: { hideOverlap: true },
       label: { show: true, position: "inside", fontFamily: t.font, fontSize: 11, fontWeight: 600, formatter: (point: { data: Slice }) => share(point.data.value) },
       labelLine: { show: false }, itemStyle: { borderColor: t.raised, borderWidth: 2 }, emphasis: { scale: true, scaleSize: 5 }, data,
@@ -392,30 +398,71 @@ export function barOption(rows: BarRow[], t: Tokens, size: { bar: number; left: 
   };
 }
 
-/** *pair*'s bars: one per model with an entry, best mean first, each in its row's colour, on a 0 to 1 axis while every
- *  mean is a 0 to 1 score. */
-function meanOption(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens, { size, animate }: { size: Layout; animate: boolean }) {
+/** What the picked chip draws: the bars' table name, the tasks a score is out of, and each scored group, best first, with its
+ *  mean, its scored tasks and its tile colour slot. */
+interface Shown { label: string; tasks: number; thin?: boolean; rows: { model: string; harness: string; reasoning: string; mean: number; scored: number; slot: number }[] }
+
+/** The groups with a mean on *sector* of *axis*, best first, each in its tile colour. */
+function sectorShown(analysis: PublicAnalysis, axis: Axis, sector: AnalysisSector): Shown {
   const slots = rowSlots(analysis.models);
-  const rows = scores(analysis, pair).map(/** *row* as a bar: its mean, its tile colour and its hover figures. */ (row): BarRow => ({
-    ...row, value: row.mean, slot: slots.get(row.index)!,
-    figures: `Mean score ${row.mean.toFixed(2)} · ${row.scored} of ${tasksText(pair.tasks)} scored`,
+  return { label: `Mean score by model on ${labelOf(analysis, axis, sector.key)}`, tasks: sector.tasks, thin: sector.thin,
+    rows: scores(analysis, sector).map(/** *row* with its tile colour slot. */ row => ({ ...row, slot: slots.get(row.index)! })) };
+}
+
+/** The All chip: each leaderboard row with a mean score, the one the leaderboard prints, best first, in the colour its tile
+ *  group wears, scored on its covered tasks of the benchmark's. */
+function allShown(analysis: PublicAnalysis, board: LeaderboardRow[]): Shown {
+  // All ranks as the leaderboard does, so it reads the rows' own means and covered tasks; every row's task_count is
+  // the benchmark's (`_public_row`), and a rows change redraws All in `set`.
+  const slots = slotsBeside(analysis.models, board);
+  return { label: "Mean score by model", tasks: board[0]?.task_count ?? 0,
+    rows: board.flatMap(/** Row *index* as a bar, or none without a mean score. */ (row, index) => (row.mean_score === null ? [] : [{
+      model: row.model, harness: row.harness, reasoning: row.reasoning, mean: row.mean_score, scored: row.covered_tasks, slot: slots.get(index)!,
+    }])).sort(/** Best first. */ (a, b) => b.mean - a.mean) };
+}
+
+/** *shown*'s bars: one per scored group, best mean first, each in its row's colour, on a 0 to 1 axis while every mean is a
+ *  0 to 1 score. */
+function meanOption(shown: Shown, t: Tokens, { size, animate }: { size: Layout; animate: boolean }) {
+  const rows = shown.rows.map(/** *row* as a bar: its mean, its tile colour and its hover figures. */ (row): BarRow => ({
+    ...row, value: row.mean, figures: `Mean score ${row.mean.toFixed(2)} · ${row.scored} of ${tasksText(shown.tasks)} scored`,
   }));
   // A 0 to 1 score keeps its axis from 0 to 1 with a gridline every 0.25. Any other score leaves both ends to the
   // chart, whose axis still holds 0, so a negative bar stays on the plot.
   const bounded = rows.every(/** Whether *row*'s mean lies from 0 to 1. */ row => row.value >= 0 && row.value <= 1);
-  return barOption(rows, t, size, {
+  const option = barOption(rows, t, size, {
     animate, print: /** *value* to two places. */ value => value.toFixed(2), axis: bounded ? { min: 0, max: 1, interval: 0.25 } : {},
   });
+  // A thin term's values print muted, as the app greys a thin sector's row.
+  if (shown.thin) option.series[0].label.color = t.muted;
+  return option;
 }
 
 
+/** A down chevron in the page's one icon stroke, hidden from screen readers. */
+function chevron(doc: Document): SVGSVGElement {
+  const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  const path = doc.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", "M4 6l4 4 4-4");
+  svg.append(path);
+  return svg;
+}
+
 /** The section, hidden until an `analysis` part arrives, with `set` taking each new one and the leaderboard's rows. */
-export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: MoreLoader = loadMoreCharts) {
+export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: MoreLoader = loadMoreCharts,
+  askByTask: (measure: string) => void = () => {}) {
   let data: PublicAnalysis | null = null;
+  let byTask: ByTask = null;
+  let axis: Axis = "domain";
+  // The picked term on `axis`, or null for All.
   let picked: string | null = null;
   let shown: string | null = null;
   let board: LeaderboardRow[] = [];
+  let measuredRows: PublicMeasureRow[] = [];
   let shownBoard: string | null = null;
+  let shownMeasured: string | null = null;
   let more: MoreView | null = null;
   let opening = false;
   let reopened = false;
@@ -429,9 +476,11 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
   // The domain table reads the ring's figures, so the ring is hidden from screen readers.
   const pieFrame = el(doc, "div", "pieFrame", pieBox, el(doc, "div", "pieTotal", total, el(doc, "span", "", "labelled tasks")));
   pieFrame.setAttribute("aria-hidden", "true");
+  const switcher = el(doc, "div", "pairChips axisSwitch");
+  switcher.setAttribute("role", "group");
+  switcher.setAttribute("aria-label", "Tasks by");
   const chips = el(doc, "div", "pairChips");
   chips.setAttribute("role", "group");
-  chips.setAttribute("aria-label", "Domain and capability");
   const noPairs = el(doc, "div", "");
   const barBox = el(doc, "div", "barChart");
   barBox.setAttribute("aria-hidden", "true");
@@ -441,10 +490,17 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
   const scoreTable = el(doc, "div", "srOnly");
   const domainTable = el(doc, "div", "srOnly");
 
-  /** The part's pairs, biggest first, ties in the writer's order. */
-  const ordered = (analysis: PublicAnalysis) => [...analysis.pairs].sort((a, b) => b.tasks - a.tasks);
-  /** The picked pair among *listed*: the reader's, else the biggest. */
-  const pairOf = (listed: AnalysisPair[]) => listed.find(pair => pairKey(pair) === picked) ?? listed[0];
+  /** Every term on the shown axis, most tasks first, ties in the writer's order. */
+  const ordered = (analysis: PublicAnalysis) => [...sectorsOf(analysis, axis)].sort((a, b) => b.tasks - a.tasks);
+  /** What the tile shows from *analysis*: the axis's chips, the picked term (none for All, or for a pick a rebuild
+   *  dropped), and the bars that chip draws; an axis with no scored term draws no chip and no bars. */
+  const showing = (analysis: PublicAnalysis) => {
+    // A part written before capabilities has only the domain axis, so a reader on Capability is moved back to Domain.
+    if (!sectorsOf(analysis, axis).length) axis = "domain";
+    const listed = ordered(analysis);
+    const sector = listed.find(/** Whether *each* is the reader's pick. */ each => each.key === picked);
+    return { listed, sector, shown: listed.length ? (sector ? sectorShown(analysis, axis, sector) : allShown(analysis, board)) : null };
+  };
   const row = el(doc, "div", "analysisRow", pieFrame, el(doc, "div", "barColumn", noPairs, barFrame, scoreTable));
   // The gap `analysisLayout` subtracts is the one the row draws, so the columns always fit the row.
   row.style.columnGap = `${ROW_GAP}px`;
@@ -453,25 +509,34 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
   const moreHost = el(doc, "div", "analysisMore");
   moreHost.id = "analysisMore";
   moreHost.hidden = true;
-  const moreButton = button(doc, "pageButton moreButton", "See more", /** Open or close See more. */ () => toggleMore());
+  // One control under the tiles: closed it sits under the tile, open under the last chart, its chevron turned by CSS.
+  const moreLabel = el(doc, "span", "", "See more");
+  const moreButton = button(doc, "moreButton", "", /** Open or close See more. */ () => toggleMore());
+  moreButton.replaceChildren(moreLabel, chevron(doc));
   moreButton.setAttribute("aria-expanded", "false");
   moreButton.setAttribute("aria-controls", moreHost.id);
+  // The tile's (i) is the app composition card's, whose key is reward.
+  const heading = aboutInfo(doc);
+  heading.show("reward", "Mean reward");
   const section = el(doc, "section", "analysisSection",
-    el(doc, "h2", "", "Analysis"),
-    el(doc, "div", "analysisTile", chips, row, domainTable), moreButton, moreHost);
+    el(doc, "h2", "", "Analysis", heading.node),
+    el(doc, "div", "analysisTile", switcher, chips, row, domainTable), moreHost, moreButton);
   section.hidden = true;
 
   /** Show See more's host *open* or closed, its button saying which. */
   function showMore(open: boolean): void {
     moreHost.hidden = !open;
-    moreButton.textContent = open ? "See less" : "See more";
+    moreLabel.textContent = open ? "See less" : "See more";
     moreButton.setAttribute("aria-expanded", String(open));
   }
 
   /** Open or close See more, loading its charts the first time it opens and redrawing them on each later opening. */
   function toggleMore(): void {
     const open = Boolean(moreHost.hidden);
+    // Closing from the bottom pulls the button up past the charts; the page scrolls with it, so it stays in view.
+    const before = moreButton.getBoundingClientRect().top;
     showMore(open);
+    if (!open) doc.defaultView!.scrollBy({ top: moreButton.getBoundingClientRect().top - before, behavior: "instant" });
     if (open && !more) void openMore();
     else if (open) more?.redraw();
   }
@@ -487,58 +552,72 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
     reopened = false;
     try {
       const [module, echarts] = await Promise.all([loadMore(), loadCharts()]);
-      more = module.mountMore(doc, moreHost, echarts);
+      more = module.mountMore(doc, moreHost, echarts, askByTask);
     } catch (error) {
       console.error("The Analysis section cannot open its further charts", error);
       moreHost.replaceChildren();
     } finally {
       opening = false;
     }
-    if (more) return more.set(board, data?.models ?? []);
+    if (more) return more.set(board, data?.models ?? [], measuredRows, byTask);
     if (reopened && !moreHost.hidden) return openMore();
     showMore(false);
   }
 
-  /** The domains as a table: the ring's text for a screen reader, and shown in its place when the charts fail. */
-  function domainRows(analysis: PublicAnalysis, sum: number): HTMLTableElement {
-    const body = analysis.domains.map(domain => {
-      const term = analysis.terms.domain[domain.key];
+  /** The terms of the shown axis as a table: the ring's text for a screen reader, and shown in its place when the charts fail. */
+  function sectorRows(analysis: PublicAnalysis, sum: number): HTMLTableElement {
+    const name = AXES.find(each => each.axis === axis)!.name;
+    const body = sectorsOf(analysis, axis).map(sector => {
+      const term = analysis.terms[axis][sector.key];
       const head = el(doc, "th", "", term.label, el(doc, "span", "srOnly", term.definition));
       head.setAttribute("scope", "row");
-      return el(doc, "tr", "", head, el(doc, "td", "num", String(domain.tasks)), el(doc, "td", "num", percent(sum ? domain.tasks / sum : 0)));
+      return el(doc, "tr", "", head, el(doc, "td", "num", String(sector.tasks)), el(doc, "td", "num", percent(sum ? sector.tasks / sum : 0)));
     });
-    const table = el(doc, "table", "domainTable", el(doc, "thead", "", el(doc, "tr", "", ...["Domain", "Tasks", "Share"].map(text => {
-      const cell = el(doc, "th", text === "Domain" ? "" : "num", text);
+    const table = el(doc, "table", "domainTable", el(doc, "thead", "", el(doc, "tr", "", ...[name, "Tasks", "Share"].map(text => {
+      const cell = el(doc, "th", text === name ? "" : "num", text);
       cell.setAttribute("scope", "col");
       return cell;
     }))), el(doc, "tbody", "", ...body));
-    table.setAttribute("aria-label", "Tasks by domain");
+    table.setAttribute("aria-label", `Tasks by ${name.toLowerCase()}`);
     return table;
   }
 
-  /** Draw the section from the current part: its chips and tables now, its charts once they have loaded. */
+  /** Draw the section from the current part: its switch, chips and tables now, its charts once they have loaded. */
   function render(): void {
     if (!data) return;
     const analysis = data;
-    const sum = analysis.domains.reduce((count, domain) => count + domain.tasks, 0);
-    const listed = ordered(analysis);
-    const pair = pairOf(listed);
-    // What is on screen becomes the pick, so an update that reorders or resizes pairs leaves it in place.
-    picked = pair ? pairKey(pair) : picked;
-    const scored = pair ? scores(analysis, pair).length > 0 : false;
+    const { listed, sector, shown } = showing(analysis);
+    const sum = sectorsOf(analysis, axis).reduce((count, each) => count + each.tasks, 0);
+    // What is on screen becomes the pick, so an update that reorders or resizes terms leaves it in place.
+    picked = sector?.key ?? null;
+    const scored = Boolean(shown?.rows.length);
     total.textContent = String(sum);
-    redraw(domainTable, domainRows(analysis, sum));
-    redraw(chips, ...listed.map(each => {
-      const name = pairName(analysis, each);
-      const chip = button(doc, "pairChip", name, () => { picked = pairKey(each); render(); });
-      chip.append(" ", el(doc, "span", "pairCount", String(each.tasks)));
-      chip.setAttribute("aria-label", `${name}, ${tasksText(each.tasks)}`);
-      chip.setAttribute("aria-pressed", String(each === pair));
-      chip.dataset.focus = `pair:${pairKey(each)}`;
-      // The ring's card opens only under a pointer, so a chip reached by keyboard opens its domain's card instead.
-      const slice = analysis.domains.findIndex(domain => domain.key === each.domain);
+    redraw(domainTable, sectorRows(analysis, sum));
+    // The switch shows only when the part has both axes; switching returns the chips to All.
+    const axes = AXES.filter(each => sectorsOf(analysis, each.axis).length > 0);
+    redraw(switcher, ...(axes.length > 1 ? axes : []).map(each => {
+      const choice = button(doc, "pairChip", each.name, () => { axis = each.axis; picked = null; render(); });
+      choice.setAttribute("aria-pressed", String(each.axis === axis));
+      choice.dataset.focus = `axis:${each.axis}`;
+      return choice;
+    }));
+    switcher.hidden = axes.length < 2;
+    chips.setAttribute("aria-label", AXES.find(each => each.axis === axis)!.name);
+    // All comes first, its count the benchmark's tasks once the leaderboard has come, then the axis's terms; All is no
+    // term, so it has no slice of its own.
+    const all = { key: null, name: "All", tasks: board[0]?.task_count, thin: false };
+    const options = listed.length ? [all, ...listed.map(/** *each* as a chip. */ each =>
+      ({ key: each.key as string | null, name: labelOf(analysis, axis, each.key), tasks: each.tasks, thin: Boolean(each.thin) }))] : [];
+    redraw(chips, ...options.map(each => {
+      const chip = button(doc, each.thin ? "pairChip thin" : "pairChip", each.name, () => { picked = each.key; render(); });
+      if (each.tasks !== undefined) chip.append(" ", el(doc, "span", "pairCount", String(each.tasks)));
+      chip.setAttribute("aria-label", each.tasks === undefined ? each.name : `${each.name}, ${tasksText(each.tasks)}`);
+      chip.setAttribute("aria-pressed", String(each.key === picked));
+      chip.dataset.focus = `term:${axis}:${each.key ?? "all"}`;
+      // The ring's card opens only under a pointer, so a chip reached by keyboard opens its term's card instead.
+      const slice = sectorsOf(analysis, axis).findIndex(/** Whether *term* is this chip's. */ term => term.key === each.key);
       chip.addEventListener("focus", () => {
-        if (!charts || !chip.matches(":focus-visible")) return;
+        if (!charts || slice < 0 || !chip.matches(":focus-visible")) return;
         // A card on a ring off the screen cannot be read, so the ring comes into view first.
         const ring = pieFrame.getBoundingClientRect();
         if (ring.top < 0 || ring.bottom > doc.defaultView!.innerHeight) pieFrame.scrollIntoView({ block: "nearest" });
@@ -547,8 +626,7 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
       chip.addEventListener("blur", () => charts?.pie.dispatchAction({ type: "hideTip" }));
       return chip;
     }));
-    const empty = pair && !scored
-      ? `No model has a score on ${labelOf(analysis, "capability", pair.capability)} in ${labelOf(analysis, "domain", pair.domain)} yet.` : null;
+    const empty = shown && !scored ? "No model has a score yet." : null;
     noPairs.replaceChildren(...(empty ? [el(doc, "p", "noPairs", empty)] : []));
     // Charts that cannot load or start leave the domains and scores as visible tables and the empty ring hidden.
     pieFrame.hidden = failed;
@@ -556,57 +634,57 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
     barFrame.hidden = barBox.hidden;
     domainTable.className = failed ? "domainTableWrap" : "srOnly";
     scoreTable.className = failed ? "scoreTable" : "srOnly";
-    scoreTable.replaceChildren(...(pair && scored ? [scoreRows(doc, analysis, pair)] : []));
+    scoreTable.replaceChildren(...(shown && scored ? [scoreRows(doc, shown)] : []));
     // The row is laid out before the charts start, so ECharts never starts on a zero-height box.
-    paint(analysis, pair, place(analysis, pair));
+    paint(analysis, sector, shown, place(shown));
   }
 
-  /** Draw the ring at *layout*'s size and *pair*'s bars, once the charts have loaded. */
-  function paint(analysis: PublicAnalysis, pair: AnalysisPair | undefined, layout: ReturnType<typeof place>): void {
+  /** Draw the ring at *layout*'s size with *sector* outlined, and *shown*'s bars, once the charts have loaded. */
+  function paint(analysis: PublicAnalysis, sector: AnalysisSector | undefined, shown: Shown | null, layout: ReturnType<typeof place>): void {
     if (!charts) return;
     const t = tokens(section);
     charts.pie.resize();
-    charts.pie.setOption(pieOption(analysis, t, pair?.domain ?? null, layout.ring, !stillMotion(doc)));
-    if (pair && scores(analysis, pair).length) drawBar(analysis, pair, t, layout);
+    charts.pie.setOption(pieOption(analysis, axis, t, sector?.key ?? null, layout.ring, !stillMotion(doc)));
+    if (shown?.rows.length) drawBar(shown, t, layout);
   }
 
-  /** Lay the row out for *pair*'s bars, or the notice in their place: the bars frame's column, the ring's size and offset,
+  /** Lay the row out for *shown*'s bars, or the notice in their place: the bars frame's column, the ring's size and offset,
    *  and the bar box a slot per bar wide and as tall as `analysisLayout` makes the column. */
-  function place(analysis: PublicAnalysis, pair: AnalysisPair | undefined) {
-    const rows = pair ? scores(analysis, pair) : [];
+  function place(shown: Shown | null) {
+    const rows = shown?.rows ?? [];
     const longest = rows.length ? longestName(rows, tokens(section).font, pen) : 0;
     const layout = analysisLayout(row.clientWidth || ROW_UNMEASURED, rows.length, { notice: noPairs.childElementCount > 0, longest });
     // Failed charts leave only the tables, which take the row's whole width.
     row.style.gridTemplateColumns = layout.stacked || failed ? "minmax(0, 1fr)" : `minmax(0, 1fr) ${layout.frameWidth}px`;
     pieFrame.style.width = `${layout.ring}px`;
     pieFrame.style.marginTop = `${layout.ringTop}px`;
-    if (pair) {
+    if (shown) {
       barBox.style.width = `${layout.barsWidth}px`;
       barBox.style.height = `${layout.height}px`;
     }
     return layout;
   }
 
-  /** Draw *pair*'s bars in the bar chart at *layout*'s bar width. */
-  function drawBar(analysis: PublicAnalysis, pair: AnalysisPair, t: Tokens, layout: Layout): void {
+  /** Draw *shown*'s bars in the bar chart at *layout*'s bar width. */
+  function drawBar(shown: Shown, t: Tokens, layout: Layout): void {
     // A frame that scrolls takes keyboard focus so its arrows scroll it, and a focus stop needs a name. The chart inside
     // stays hidden from screen readers because the scores table, named the same, already reads them every score.
     if (layout.scrolls) {
       barFrame.tabIndex = 0;
       barFrame.setAttribute("role", "group");
-      barFrame.setAttribute("aria-label", `Mean score by model on ${pairName(analysis, pair)}`);
+      barFrame.setAttribute("aria-label", shown.label);
     } else {
       for (const name of ["tabindex", "role", "aria-label"]) barFrame.removeAttribute(name);
     }
     charts!.bar.resize();
-    charts!.bar.setOption(meanOption(analysis, pair, t, { size: layout, animate: !stillMotion(doc) }), true);
+    charts!.bar.setOption(meanOption(shown, t, { size: layout, animate: !stillMotion(doc) }), true);
   }
 
   /** Lay the row out again at its new width and fit both charts to it. */
   function fit(): void {
     if (!data) return;
-    const pair = pairOf(ordered(data));
-    paint(data, pair, place(data, pair));
+    const { sector, shown } = showing(data);
+    paint(data, sector, shown, place(shown));
   }
 
   /** Load the chart module and draw the charts into the section, once. */
@@ -668,11 +746,26 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
     section,
     /** Take the listing's `analysis` part, or none, and its leaderboard *rows* for See more; a part the section cannot
      *  draw hides it and leaves the rest of the page drawn. */
-    set(part: PublicAnalysis | null, rows: LeaderboardRow[]): void {
+    set(part: PublicAnalysis | null, rows: LeaderboardRow[], measured: PublicMeasureRow[] = []): void {
       // Zero may hand over a fresh copy of an unchanged part, so its text, not its identity, tells whether to
       // redraw and ask again; the part is a few KB.
       const text = JSON.stringify(part);
-      if (text !== shown) {
+      // The rows are held before the tile draws, since All's bars are drawn from them.
+      const rowsText = JSON.stringify([rows, part?.models ?? []]);
+      const rowsChanged = rowsText !== shownBoard;
+      if (rowsChanged) {
+        shownBoard = rowsText;
+        board = rows;
+      }
+      // The measures part's rows draw only in See more, so their change leaves the tile alone.
+      const measuredText = JSON.stringify(measured);
+      const measuredChanged = measuredText !== shownMeasured;
+      if (measuredChanged) {
+        shownMeasured = measuredText;
+        measuredRows = measured;
+      }
+      // A rows-only change redraws All's bars under the same guard as a new part.
+      if (text !== shown || rowsChanged) {
         shown = text;
         try {
           // A part whose tasks all lack a domain label has no slice to draw, so the section stays absent.
@@ -688,14 +781,14 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
         section.hidden = !data;
         if (data) askCharts();
       }
-      // See more redraws in place only when its rows' or the tile's groups' text changes, as the tile does for its part;
+      // See more redraws in place only when its rows', the tile's groups' or the measures rows' text changes, as the tile does for its part;
       // it runs after the section's visibility is set, so a hidden section's charts draw nothing.
-      const rowsText = JSON.stringify([rows, part?.models ?? []]);
-      if (rowsText !== shownBoard) {
-        shownBoard = rowsText;
-        board = rows;
-        more?.set(board, part?.models ?? []);
-      }
+      if (rowsChanged || measuredChanged) more?.set(board, part?.models ?? [], measuredRows, byTask);
+    },
+    /** Take the `bytask` part of *measure*, null when the listing has none, and redraw See more; the tile never reads it. */
+    setByTask(measure: string, part: PublicByTaskPart | null): void {
+      byTask = { measure, part };
+      more?.set(board, data?.models ?? [], measuredRows, byTask);
     },
   };
 }

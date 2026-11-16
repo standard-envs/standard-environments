@@ -104,7 +104,7 @@ function planCap(plan: CompletionPlan): string {
   return typeof run?.max_concurrency === "number" ? String(run.max_concurrency) : "";
 }
 
-/** The credential the plan's agent runs on, or "" for platform funding. */
+/** The credential the plan's agent runs on, or "" for the owner's keys. */
 // Review finding shown invalid: the server names a credential exactly when it offers
 // choices (`_agent_credential`), so "" never sits beside a select it would mislabel.
 function planCredential(plan: CompletionPlan): string {
@@ -119,7 +119,7 @@ function planSelfHosted(plan: CompletionPlan): boolean {
 }
 
 /** Whether a plan spends the owner's keys: a gateway run naming no credential, on no self-hosted model. */
-function planOnPlatform(plan: CompletionPlan): boolean {
+function planOnOwnerKeys(plan: CompletionPlan): boolean {
   const run = plan.requests[0]?.run as Record<string, unknown> | undefined;
   return run?.gateway === "litellm" && !run.credential_id && !planSelfHosted(plan);
 }
@@ -416,7 +416,7 @@ function CompleteRoundAction({
           {` (${shown.harness} ${shown.harnessVersion}, ${effortLabel(shown)})`}
           {converting || (plan !== null && planSelfHosted(plan))
             ? "."
-            : plan !== null && planOnPlatform(plan) ? " on the owner's keys." : " on your own credential."}
+            : plan !== null && planOnOwnerKeys(plan) ? " on the owner's keys." : " on your own credential."}
         </p>
         <dl aria-label="Round model (locked)" className="grid gap-1 text-faint">
           <dt className="font-mono text-[10.5px]">model · locked</dt>
@@ -687,7 +687,7 @@ function ConvertRound({
         ? "Every missing task only needs a regrade, so complete this round instead."
         : planSelfHosted(plan)
           ? CONVERT_SELF_HOSTED
-          : planOnPlatform(plan)
+          : planOnOwnerKeys(plan)
             ? CONVERT_OWN_ROUTE
             : null;
   const countRefusal =

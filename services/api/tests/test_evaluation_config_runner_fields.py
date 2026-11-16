@@ -294,7 +294,7 @@ def test_a_routed_self_hosted_trial_resolves_through_evaluation_config(
     document = evaluation_config(
         payload,
         judge_env=_CLAUDE_JUDGE,
-        credential_source=CredentialSource.PLATFORM,
+        credential_source=CredentialSource.OWNER_KEYS,
         resolved_model_name=model,
         model_quantization="UD-Q4_K_XL",
         model_parameters={

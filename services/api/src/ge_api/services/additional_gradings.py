@@ -262,7 +262,7 @@ async def add_judge_to_run_group(
                     blended_usd_per_million_tokens=(
                         regrade.blended_usd_per_million_tokens
                     ),
-                    may_spend_platform=regrade.may_spend_platform,
+                    may_spend_owner_keys=regrade.may_spend_owner_keys,
                     lane_refusal=regrade.lane_refusal,
                     purpose=ADDITIONAL_GRADING,
                 )

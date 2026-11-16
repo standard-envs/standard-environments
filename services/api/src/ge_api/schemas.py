@@ -243,6 +243,8 @@ class ForkOriginRead(BaseModel):
     version: int
     #: Null when the reader can open no newer accepted version, so the fork is current.
     latest_version: int | None = None
+    #: The reader owns the fork's newest version and may run the newer origin version.
+    can_update: bool = False
 
 
 class TaskRead(ORMModel):
@@ -652,11 +654,11 @@ class GateRunRequest(BaseModel):
 
     @model_validator(mode="after")
     def platform_policy_excludes_byo_credentials(self) -> GateRunRequest:
-        if self.credential_policy is GateCredentialPolicy.PLATFORM_REQUIRED and (
+        if self.credential_policy is GateCredentialPolicy.OWNER_KEYS_REQUIRED and (
             self.credential_id is not None or self.judge_credential_id is not None
         ):
             raise ValueError(
-                "platform_required cannot be combined with BYO credential ids"
+                "owner_keys_required cannot be combined with BYO credential ids"
             )
         return self
 
@@ -2717,6 +2719,56 @@ class ForkResult(BaseModel):
     benchmark: CustomBenchmarkRead | None
 
 
+class ForkUpdateFileRead(BaseModel):
+    """One file the update changes: the origin's change, the owner's own edit kept, or
+    a conflict, where both changed it and the origin's copy wins unless kept."""
+
+    path: str
+    source: Literal["origin", "fork", "conflict"]
+
+
+class ForkUpdatePlanRead(BaseModel):
+    """What updating a fork from its origin version to the newer accepted one does."""
+
+    from_version: int
+    to_version: int
+    files: list[ForkUpdateFileRead]
+
+
+class BehindForkRead(BaseModel):
+    """A benchmark member the reader owns that an Update would move from its origin
+    version to the origin's newest accepted one."""
+
+    task_id: UUID
+    org: str
+    name: str
+    from_version: int
+    to_version: int
+
+
+class BehindForkPage(BaseModel):
+    """Behind members from one candidate page, its next ordinal and revision."""
+
+    items: list[BehindForkRead]
+    next_cursor: int | None
+    revision: datetime
+
+
+class BehindForkSummary(BaseModel):
+    """Whether the reader owns an updateable member of a benchmark."""
+
+    has_updates: bool
+
+
+class ForkUpdateRequest(BaseModel):
+    """The origin version the owner was shown, and conflicts whose fork copy stays."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    to_version: int = Field(ge=1)
+    keep_fork: list[str] = Field(default_factory=list)
+
+
 class ForkRunReturnRead(ORMModel):
     """A fork whose runs count on the Library task it was forked from."""
 
@@ -3999,6 +4051,10 @@ class AgentRosterRead(BaseModel):
 
 
 class AgentModelRouteRead(BaseModel):
+    """One agent model route, on the owner's keys or one of the caller's own."""
+
+    # Kept for clients that still read it: both producers set it beside
+    # `credential_id`, and nothing here decides on it.
     funding_route: Literal["platform", "byo_api_key"]
     provider: CredentialProvider | None = None
     credential_id: UUID | None = None

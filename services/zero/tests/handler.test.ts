@@ -3,7 +3,7 @@ import test from 'node:test';
 import {isDeepStrictEqual} from 'node:util';
 import {MAX_REQUEST_BYTES} from '../src/body.ts';
 import {handleRequest} from '../src/handler.ts';
-import {pageKey, queries} from '../src/queries.ts';
+import {pageKey, queries, runByIdsArgs, selectionQuery} from '../src/queries.ts';
 
 const taskId = '00000000-0000-4000-8000-000000000001';
 const deniedId = '00000000-0000-4000-8000-000000000002';
@@ -125,6 +125,10 @@ test('client ASTs and unknown query names cannot reach authorization', async () 
   const response = await handleRequest(request('arbitrary.sql', {sql: 'select * from users'}),
     'https://api.example.test', fetcher);
   assert.equal(response.status, 400);
+  assert.equal(calls, 0);
+  for (const inherited of ['toString', 'constructor', '__proto__', 'hasOwnProperty']) {
+    assert.equal((await handleRequest(request(inherited, {}), 'https://api.example.test', fetcher)).status, 400, inherited);
+  }
   assert.equal(calls, 0);
   const anonymous = await handleRequest(request('tasks.display', {taskId}, ''), 'https://api.example.test', fetcher);
   assert.equal(anonymous.status, 401);
@@ -446,6 +450,172 @@ test('a source list naming both sources, or neither, is refused before authoriza
   }
 });
 
+const benchmarkId = '00000000-0000-4000-8000-0000000000b1';
+const runCursor = {jobId: deniedId, submittedAt: 5, statusRank: 1, hasReward: true, bestReward: 0.5};
+type RunAST = QueryAST & {orderBy?: [string, string][]; limit?: number; start?: {row: Record<string, unknown>; exclusive: boolean}};
+
+/** Transform runs queries as Zero posts them, the endpoint answering as given, and keep what it was asked. */
+async function runsAsts(asked: {name: string; args: unknown}[],
+  answer: {allowed?: {kind: string; id: string}[]; run_keys?: string[]; omitKeys?: boolean; run_floors?: {id: string; at: number}[]} = {}) {
+  const calls: unknown[] = [];
+  const response = await handleRequest(new Request('http://localhost/query', {method: 'POST', headers: {Authorization: 'Bearer scoped-token'},
+    body: JSON.stringify(['transform', asked.map(({name, args}, i) => ({id: `q${i}`, name, args: [args]}))])}), 'https://api.example.test',
+  async (_input, init) => {
+    calls.push(JSON.parse(String(init?.body)));
+    return Response.json({user_id: 'verified-account', allowed: answer.allowed ?? [], pages: [],
+      ...(answer.omitKeys ? {} : {run_keys: answer.run_keys ?? []}), ...(answer.run_floors ? {run_floors: answer.run_floors} : {})});
+  });
+  assert.equal(response.status, 200);
+  return {calls, asts: (await response.json()).queries.map((query: {ast: RunAST}) => query.ast) as RunAST[]};
+}
+
+/** The key values a runs query requires one by one (dataset, benchmark, agent), each its own EXISTS on the keys. */
+const requiredKeys = (ast: QueryAST): unknown[] => conjuncts(ast.where).filter(condition => condition.type === 'correlatedSubquery'
+  && condition.related?.subquery.table === 'run_list_keys').map(condition => (condition.related!.subquery.where as Predicate).right?.value);
+
+/** Require the one `or` that opens a run to the viewer's keys or to a live share in its extras, and its withheld runs left out of both. */
+function requireOpenTo(ast: QueryAST, keys: string[], extras: string[], withheld: string[] = []): void {
+  const open = conjuncts(ast.where).find(condition => condition.type === 'or');
+  assert.ok(open, `${ast.table} must be open only to the viewer's keys or extras`);
+  const detached: QueryAST = {table: ast.table, where: {type: 'and', conditions: open.conditions}};
+  requireScalar(detached, 'job_id', 'IN', extras);
+  requireScalar(requireExists(detached, 'run_list_keys', ['job_id'], ['job_id']), 'key', 'IN', keys);
+  requireScalar(ast, 'job_id', 'NOT IN', withheld);
+}
+
+/** One endpoint round trip per batch, so a page's three runs queries cost one authorization. */
+test('a batch of runs queries makes one authorization call, naming each custom benchmark once', async () => {
+  const {calls, asts} = await runsAsts([{name: 'runs.list', args: {scope: {customBenchmarkId: benchmarkId}}},
+    {name: 'runs.active', args: {scope: {customBenchmarkId: benchmarkId.toUpperCase()}}}, {name: 'runs.byIds', args: {jobIds: [taskId]}}]);
+  assert.equal(asts.length, 3);
+  assert.deepEqual(calls, [{resources: [], run_lists: [{customBenchmarkId: benchmarkId}, {}]}]);
+});
+
+/** `tsc` holds each extractor to its own schema's output, so a lost scope is a compile error, not an empty grant. */
+test('a selection extractor that reads a field its schema lacks does not compile', () => {
+  // @ts-expect-error A by-id ask has no scope, so a scope-reading extractor cannot pair with its schema.
+  const mismatched = selectionQuery(runByIdsArgs, 'run_lists', ({scope}: {scope: {customBenchmarkId?: string}}) => scope);
+  assert.equal(typeof mismatched.select, 'function');
+});
+
+/** The endpoint's answer is the whole grant: no runs query opens a row by anything else. */
+test('a runs query is open to the keys and live shares the endpoint answered, less its withheld runs, and nothing else', async () => {
+  const keys = ['audience:public', 'user:verified-account', `bench:${benchmarkId}`];
+  const {asts} = await runsAsts([{name: 'runs.list', args: {}}, {name: 'runs.active', args: {}}, {name: 'runs.byIds', args: {jobIds: [taskId]}}],
+    {allowed: [{kind: 'run_extra', id: deniedId}, {kind: 'run_benchmark_filter', id: benchmarkId}, {kind: 'run_withheld', id: taskId}], run_keys: keys});
+  for (const ast of asts) {
+    assert.equal(ast.table, 'run_list_rows');
+    requireOpenTo(ast, keys, [deniedId], [taskId]);
+  }
+});
+
+/** A malformed answer fails closed in the query's shape; `run-paging.test.ts` runs the same case on rows. */
+test('an endpoint answer with no run keys opens no run, so a missing field cannot widen a runs query', async () => {
+  const {asts} = await runsAsts([{name: 'runs.list', args: {}}, {name: 'runs.active', args: {}}, {name: 'runs.byIds', args: {jobIds: [taskId]}}],
+    {omitKeys: true});
+  for (const ast of asts) requireOpenTo(ast, [], []);
+});
+
+/** The endpoint's floors reach every runs query as a bound on the row's `computedAt`; with none the query holds no such bound. */
+test('each run floor the endpoint answers bounds its run by computedAt in every runs query', async () => {
+  const asked = [{name: 'runs.list', args: {}}, {name: 'runs.active', args: {}}, {name: 'runs.byIds', args: {jobIds: [taskId]}}];
+  const {asts} = await runsAsts(asked, {run_keys: ['audience:public'], run_floors: [{id: taskId, at: 1700000000000}]});
+  const bound = JSON.stringify({type: 'simple', op: '>=', left: {type: 'column', name: 'computed_at'}, right: {type: 'literal', value: 1700000000000}});
+  for (const ast of asts) assert.ok(JSON.stringify(ast.where).includes(bound), `${ast.table} must bound computed_at by the floor`);
+  const {asts: none} = await runsAsts(asked, {run_keys: ['audience:public']});
+  for (const ast of none) assert.ok(!JSON.stringify(ast.where).includes('computed_at'), `${ast.table} holds no floor`);
+});
+
+/** A benchmark scope narrows only by a grant the endpoint gave, never by the caller's say-so. */
+test('a custom benchmark the endpoint did not grant selects nothing, and a granted one filters by its key', async () => {
+  const scope = {customBenchmarkId: benchmarkId, grouped: false, taskId: deniedId};
+  for (const granted of [false, true]) {
+    const {asts} = await runsAsts([{name: 'runs.list', args: {scope}}, {name: 'runs.active', args: {scope}}],
+      {allowed: granted ? [{kind: 'run_benchmark_filter', id: benchmarkId}] : [], run_keys: ['audience:public']});
+    for (const ast of asts) {
+      assert.deepEqual(requiredKeys(ast), granted ? [`cb:${benchmarkId}`] : []);
+      if (!granted) requireScalar(ast, 'job_id', 'IN', []);
+      requireScalar(ast, 'task_id', '=', deniedId);
+      requireScalar(ast, 'grouped', '=', false);
+    }
+  }
+  const {asts: [dataset]} = await runsAsts([{name: 'runs.list', args: {scope: {datasetId: taskId}}}], {run_keys: ['audience:public']});
+  assert.deepEqual(requiredKeys(dataset), [`dataset:${taskId}`]);
+});
+
+/** The client holds no keys, so its own evaluation must not drop rows the server already authorized. */
+test('a client evaluating without the server keys keeps the rows the server synced', async () => {
+  const {mustGetQuery} = await import('@rocicorp/zero');
+  const {handleQueryRequest} = await import('@rocicorp/zero/server');
+  const {schema} = await import('../src/schema.ts');
+  const result = await handleQueryRequest({schema, userID: 'verified-account', query: new URLSearchParams(),
+    body: ['transform', [{id: 'q1', name: 'runs.list', args: [{scope: {customBenchmarkId: benchmarkId}}]}]],
+    handler: (name, args) => mustGetQuery(queries, name).fn({args, ctx: {userId: 'verified-account'}})});
+  const ast = (result as unknown as {queries: {ast: QueryAST}[]}).queries[0].ast;
+  assert.equal(conjuncts(ast.where).some(condition => condition.type === 'or'), false);
+  assert.deepEqual(requiredKeys(ast), [`cb:${benchmarkId}`]);
+});
+
+/** Filter parity with `GET /runs`, so a page reads the same runs over either path. */
+test('a runs list takes each filter REST takes, and hides purged runs unless asked', async () => {
+  const {asts} = await runsAsts([{name: 'runs.list', args: {statuses: ['failed', 'running'], since: 1000, submittedBy: 'someone', agent: 'codex', gradedOnly: true}},
+    {name: 'runs.list', args: {includePurged: true}}, {name: 'runs.list', args: {}}]);
+  const [filtered, withPurged, plain] = asts;
+  requireScalar(filtered, 'status', 'IN', ['failed', 'running']);
+  requireScalar(filtered, 'submitted_at', '>=', 1000);
+  requireScalar(filtered, 'submitted_by', '=', 'someone');
+  requireScalar(filtered, 'graded', '=', true);
+  requireScalar(filtered, 'purged', '=', false);
+  assert.deepEqual(requiredKeys(filtered), ['agent:codex']);
+  assert.equal(conjuncts(withPurged.where).some(condition => condition.left?.name === 'purged'), false);
+  assert.equal(conjuncts(plain.where).some(condition => condition.left?.name === 'graded'), false);
+});
+
+/** Order parity with REST, and a total order, so cursor pages neither skip nor repeat a run. */
+test('a runs page is in REST\'s order on stored columns, ends in the job id, and starts after its cursor', async () => {
+  for (const [sort, order, expected] of [
+    ['submittedAt', 'desc', [['submitted_at', 'desc']]], ['status', 'asc', [['status_rank', 'asc']]],
+    ['reward', 'desc', [['has_reward', 'desc'], ['best_reward', 'desc']]], ['reward', 'asc', [['has_reward', 'desc'], ['best_reward', 'asc']]]] as const) {
+    const {asts: [first, next]} = await runsAsts([{name: 'runs.list', args: {sort, order}}, {name: 'runs.list', args: {sort, order, start: runCursor}}]);
+    assert.deepEqual(first.orderBy, [...expected, ['job_id', 'desc']]);
+    assert.equal(first.limit, 51);
+    assert.equal(first.start, undefined);
+    assert.deepEqual(next.start, {row: {job_id: deniedId, submitted_at: 5, status_rank: 1, has_reward: true, best_reward: 0.5}, exclusive: true});
+  }
+});
+
+/** The in-flight strip shows every live run, so it takes no page size. */
+test('the runs in flight are every pending or running run, newest first, with no limit', async () => {
+  const {asts: [active]} = await runsAsts([{name: 'runs.active', args: {submittedBy: 'someone'}}]);
+  requireScalar(active, 'status', 'IN', ['pending', 'running']);
+  requireScalar(active, 'purged', '=', false);
+  requireScalar(active, 'submitted_by', '=', 'someone');
+  assert.deepEqual(active.orderBy, [['submitted_at', 'desc'], ['job_id', 'desc']]);
+  assert.equal(active.limit, undefined);
+});
+
+/** Code rule 12: no cap without a recorded incident, so no id or value a caller names is cut. */
+test('runs queries hold no size bound of their own: every id and every value a caller names is read', async () => {
+  const {asts: [byIds, listed]} = await runsAsts([{name: 'runs.byIds', args: {jobIds: Array.from({length: 150}, () => taskId)}},
+    {name: 'runs.list', args: {submittedBy: 's'.repeat(300), agent: 'a'.repeat(300)}}]);
+  assert.equal(byIds.limit, undefined);
+  assert.deepEqual(requiredKeys(listed), [`agent:${'a'.repeat(300)}`]);
+  requireScalar(listed, 'submitted_by', '=', 's'.repeat(300));
+});
+
+/** A malformed query never reaches the endpoint, so it can neither widen a grant nor spend a call. */
+test('runs queries outside the expected shape are refused before authorization', async () => {
+  const bad: [string, unknown][] = [['runs.list', {sort: 'name'}], ['runs.list', {scope: {datasetId: 'x'}}], ['runs.list', {unknown: 1}],
+    ['runs.list', {scope: {datasetId: taskId, customBenchmarkId: deniedId}}], ['runs.active', {scope: {datasetId: taskId, customBenchmarkId: deniedId}}],
+    ['runs.list', {start: {jobId: taskId}}], ['runs.list', {statuses: []}], ['runs.active', {scope: {family: 'org/name'}}],
+    ['runs.list', {scope: {family: 'org/name'}}],
+    ['runs.byIds', {jobIds: []}], ['runs.byIds', {jobIds: ['x']}]];
+  for (const [name, args] of bad) {
+    const response = await handleRequest(request(name, args), 'https://api.example.test', async () => assert.fail('authorization must not be called'));
+    assert.equal(response.status, 400, `${name} ${JSON.stringify(args)}`);
+  }
+});
+
 /** A fetch that fails the test if anything calls it. */
 const noCall: typeof fetch = async () => assert.fail('a signed-out request must never reach the API');
 const SIGNED_OUT = '';
@@ -482,6 +652,21 @@ test('a signed-out request reads one listing\'s page and no runs', async () => {
   assert.equal(ast.table, 'public_benchmark_parts');
   requireScalar(ast, 'listing_id', '=', listing);
   requireScalar(ast, 'part', 'NOT LIKE', 'runs:%');
+  requireScalar(ast, 'part', 'NOT LIKE', 'bytask:%');
+});
+
+test('a signed-out request reads one measure\'s per-task part of one listing', async () => {
+  const ast = await publicAst('publicBenchmark.bytask', {listing, measure: 'cost_usd'});
+  assert.equal(ast.table, 'public_benchmark_parts');
+  requireScalar(ast, 'listing_id', '=', listing);
+  requireScalar(ast, 'part', '=', 'bytask:cost_usd');
+});
+
+test('a per-task measure outside the expected shape is refused', async () => {
+  for (const args of [{}, {listing}, {measure: 'reward'}, {listing: 'x', measure: 'reward'}, {listing, measure: ''}, {listing, measure: '%'}, {listing, measure: 'runs:0'}, {listing, measure: 'Reward'}, {listing, measure: 1}, {listing, measure: 'reward', extra: true}]) {
+    const response = await handleRequest(request('publicBenchmark.bytask', args, SIGNED_OUT), 'http://authorize', noCall);
+    assert.equal(response.status, 400, JSON.stringify(args));
+  }
 });
 
 test('a signed-out answer names no user, matching a connection that gave none', async () => {
@@ -496,7 +681,7 @@ test('a signed-out request reads one chunk of one listing\'s runs', async () => 
 });
 
 test('every public query reads only the public table', async () => {
-  for (const [name, args] of [['publicBenchmark.cards', undefined], ['publicBenchmark.page', {listing}], ['publicBenchmark.runs', {listing, chunk: 0}]] as const) {
+  for (const [name, args] of [['publicBenchmark.cards', undefined], ['publicBenchmark.page', {listing}], ['publicBenchmark.runs', {listing, chunk: 0}], ['publicBenchmark.bytask', {listing, measure: 'reward'}]] as const) {
     const text = JSON.stringify(await publicAst(name, args));
     assert.deepEqual([...text.matchAll(/"table":"([^"]+)"/g)].map(match => match[1]), ['public_benchmark_parts']);
   }

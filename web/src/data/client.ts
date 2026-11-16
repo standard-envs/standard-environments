@@ -470,10 +470,11 @@ const agentRosterWireSchema = agentVerdictWireSchema.extend({
   model_catalog: agentModelCatalogWireSchema,
   gateway_models: agentModelCatalogWireSchema.nullable().optional(),
   self_hosted_models: agentModelCatalogWireSchema.nullable().optional(),
+  // `funding_route` still arrives and is ignored: a route is on the caller's own key
+  // exactly when it names a credential.
   model_routes: z
     .array(
       z.object({
-        funding_route: z.enum(["platform", "byo_api_key"]),
         provider: credentialProviderWireSchema.nullable().optional(),
         credential_id: z.string().uuid().nullable().optional(),
         credential_label: z.string().min(1).nullable().optional(),
@@ -550,13 +551,17 @@ const runReadinessWireSchema = z.object({
 export const forkOriginWireSchema = z.object({
   version: z.number().int().positive(),
   latest_version: z.number().int().positive().nullable(),
+  // Defaulted so an API one release behind, which sends none, still parses.
+  can_update: z.boolean().default(false),
 });
 
 /** Maps a task read's `fork_origin`; null when the API sends none. */
 export function forkOriginFromWire(
   wire: z.infer<typeof forkOriginWireSchema> | null | undefined,
 ): ForkOrigin | null {
-  return wire ? { version: wire.version, latestVersion: wire.latest_version } : null;
+  return wire
+    ? { version: wire.version, latestVersion: wire.latest_version, canUpdate: wire.can_update }
+    : null;
 }
 
 /**
@@ -1356,7 +1361,6 @@ function agentRosterEntryFromWire(
     ...(agent.model_routes.length > 0
       ? {
           modelRoutes: agent.model_routes.map((route) => ({
-            fundingRoute: route.funding_route,
             ...(route.provider ? { provider: route.provider } : {}),
             ...(route.credential_id ? { credentialId: route.credential_id } : {}),
             ...(route.credential_label ? { credentialLabel: route.credential_label } : {}),

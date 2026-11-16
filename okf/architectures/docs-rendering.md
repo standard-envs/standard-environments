@@ -164,7 +164,8 @@ and `trial-analyze` (the SE analyze control, drawn once the run has finished, on
 guide of its own, so a reveal elsewhere opens `/runs` with a notice. A custom benchmark's tab strip carries
 `custom-benchmark-tabs` on `/benchmarks/custom/<id>` and not on the `/benchmarks/custom` list, where a reveal
 opens `/tasks` with a notice. `docs-context.test.tsx` checks that every row is bound in the guide its `slug`
-names, as well as the hosts of the new rows (issue #1658, first slice).
+names, as well as the hosts of the new rows (issue #1658, first slice). It and the check that every
+binding a guide holds names a registered key read the checked-in guides through one `seededGuides` helper.
 Choosing another guide through selection or browser history, or leaving the
 destination route family, cancels the pending reveal. The initial route transition, the target's
 fallback page (`/runs` for the trial rows and `/tasks` for the custom benchmark tabs, neither in its host family)

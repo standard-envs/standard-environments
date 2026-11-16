@@ -1,7 +1,7 @@
 import type { CustomSeriesRenderItemAPI, CustomSeriesRenderItemParams } from "echarts";
 import type { BoardJudge } from "@/data/analyze-board";
 import { allEqual, bad, failedBy, fmt, fp, gapN, meta, pIs, rawP, say, setName, signed, whatWhy, type Model } from "./board-model";
-import { alpha, darkest, inkOn, isDark, PALETTE, SECTOR_HUES, SECTOR_SECOND_STEPS, type Theme } from "./board-theme";
+import { alpha, PALETTE, type Theme } from "./board-theme";
 
 /** A chart option; the library's own type is too narrow for custom series callbacks. */
 export type Option = Record<string, unknown>;
@@ -17,7 +17,7 @@ export interface View { m: Model; lineup: string[]; colorOf: (id: string) => str
 /** Whether run group *id* is in the lineup, which draws it heavier and labelled; colour alone does not say so. */
 const hot = (v: View, id: string) => v.lineup.includes(id);
 
-interface Params {
+export interface Params {
   dataIndex: number; data: unknown; value: unknown; seriesName?: string; seriesType?: string; seriesId?: string;
   marker?: string; axisValue?: string; componentType?: string;
 }
@@ -43,7 +43,7 @@ const one = (v: View) => v.lineup.length === 1;
 export const scopeIds = (v: View, scope: string) => (scope === "lineup" ? [...v.lineup] : [...v.m.ids]);
 
 /** Options every chart shares: animation, text and the tooltip frame. */
-function base(v: View): Option {
+export function base(v: View): Option {
   return {
     animationDuration: 300, animationDurationUpdate: 300, textStyle: { fontFamily: v.T.font, color: v.T.ink, fontSize: 12 },
     tooltip: {
@@ -54,9 +54,9 @@ function base(v: View): Option {
   };
 }
 /** The shared tooltip frame with a chart's own settings on top. */
-const tooltip = (v: View, extra: Option) => ({ ...(base(v).tooltip as Option), ...extra });
+export const tooltip = (v: View, extra: Option) => ({ ...(base(v).tooltip as Option), ...extra });
 /** A chart that only says why it has nothing to draw. */
-const empty = (v: View, text: string, h = 160): Built => {
+export const empty = (v: View, text: string, h = 160): Built => {
   const said = say(v.m, text);
   return { h, empty: said, opt: { ...base(v), graphic: { type: "text", left: "center", top: "middle", style: { text: said, fill: v.T.muted, fontSize: 13, fontFamily: v.T.font, width: 520, overflow: "break", align: "center" } } } };
 };
@@ -918,76 +918,4 @@ export function lengthBias(v: View): Built {
     tooltip: tooltip(v, { formatter: (p: Params) => { const [x, y] = p.data as number[]; return `${p.seriesName ? `<b>${esc(p.seriesName)}</b><br>` : ""}Output tokens ${fmt("tokens", x)} · reward ${fmt("fraction", y)}` + tipNote(v, "length_bias"); } }),
     series: [...byGroup].map(([c, data]) => ({ type: "scatter", name: c ? v.m.label[c] ?? c : "", symbolSize: 6,
       itemStyle: { color: alpha((c && v.colorOf(c)) || "#3fa7d6", 0.6) }, data })) } };
-}
-
-/** One taxonomy axis of a board's sector section. */
-export type SectorAxis = NonNullable<View["m"]["d"]["sectors"]>["axes"][number];
-/** About the width in pixels of a share label such as "26%" at the ring's 11 px type; a slice's arc shorter than it hides its label. */
-const RING_LABEL_PX = 28;
-/** The ring's hole and outer edge as percentages of half its box; the labels sit midway between them. */
-const RING_RADIUS = [56, 88] as const;
-
-/** One slice of a sector ring: the sector, its primary tasks, its solid colour, and its registry definition. */
-export interface SectorSlice { key: string; name: string; tasks: number; color: string; definition?: string }
-
-/** Every sector of one axis as a ring slice in `axis.terms`' stored order (`analyze_sectors` writes most tasks first), then the
-    unlabelled tasks in grey; each takes its registry definition from *definitions*, keyed `axis|key`, for the hover card. */
-// Review finding (the guide's "largest first" may not hold) does not hold: `analyze_sectors` sorts every board's terms by
-// task count, and the ring reads them unfiltered by the lineup.
-export function sectorSlices(v: View, axis: SectorAxis, definitions?: ReadonlyMap<string, string>): SectorSlice[] {
-  const theme = isDark(v.T) ? "dark" : "light";
-  // Colour by place, not by sector: the hues pass only as neighbours in this order (palette checker, 2026-11-06), and the
-  // second steps cover the 16 capabilities, the taxonomy's largest ring axis; a longer axis would repeat them by place.
-  const colours = [...SECTOR_HUES[theme], ...SECTOR_SECOND_STEPS[theme]];
-  return [
-    ...axis.terms.map((t, i) => ({ key: t.key, name: t.label, tasks: t.tasks,
-      color: colours[i % colours.length], definition: definitions?.get(`${axis.axis}|${t.key}`) })),
-    ...(axis.unlabelled ? [{ key: "", name: "No label", tasks: axis.unlabelled, color: v.T.grey }] : []),
-  ];
-}
-
-/** A ring of what one axis is made of, *size* pixels square: each sector a slice sized by its primary tasks, coloured by
-    `sectorSlices` with its share on it, and a hover card naming the sector with its definition, tasks and share. */
-export function sectorPie(v: View, axis: SectorAxis, size: number, definitions?: ReadonlyMap<string, string>): Built {
-  const slices = sectorSlices(v, axis, definitions);
-  const total = slices.reduce((sum, s) => sum + s.tasks, 0);
-  if (!total) return empty(v, "No task on this axis carries a label.", size);
-  /** *n* tasks as a percentage of the axis's tasks. */
-  const share = (n: number) => fmt("percent", n / total);
-  // Each share takes whichever of the text colour and the darker of the page and panel reads better on its slice, as
-  // the landing ring does; the dark page is darker than its panel, the light page lighter.
-  const data = slices.map((s) => ({ name: s.name, value: s.tasks, definition: s.definition, itemStyle: { color: s.color },
-    label: { color: inkOn(s.color, [darkest([v.T.panel, v.T.bg]), v.T.ink], v.T.panel) } }));
-  /** A slice's hover card: the sector, what it means, then its tasks and share. */
-  const card = (p: Params) => {
-    const d = p.data as (typeof data)[number];
-    const meaning = d.definition ? `<div style="color:${v.T.muted};margin:-2px 0 6px">${esc(d.definition)}</div>` : "";
-    return `<div style="font-weight:600;margin-bottom:6px">${esc(d.name)}</div>${meaning}` + ([["Tasks", String(d.value)], ["Share", share(d.value)]] as const).map(([k, x]) =>
-      `<div style="display:flex;justify-content:space-between;gap:18px"><span style="color:${v.T.muted}">${esc(k)}</span><span style="font-family:${v.T.mono}">${esc(x)}</span></div>`).join("");
-  };
-  // The angle a label's width spans on the ring's middle circle; ECharts hides the label of any slice narrower than it.
-  const middle = (size / 2) * (RING_RADIUS[0] + RING_RADIUS[1]) / 200;
-  return { h: size, opt: { ...base(v), tooltip: tooltip(v, { formatter: card }),
-    series: [{ type: "pie", radius: RING_RADIUS.map((r) => `${r}%`), center: ["50%", "50%"], startAngle: 90,
-      minShowLabelAngle: (RING_LABEL_PX / middle) * (180 / Math.PI), labelLayout: { hideOverlap: true },
-      label: { show: true, position: "inside", formatter: (p: { value: number }) => share(p.value), fontSize: 11, fontWeight: 600 },
-      labelLine: { show: false }, itemStyle: { borderColor: v.T.panel, borderWidth: 2 }, emphasis: { scale: true, scaleSize: 6 }, data }] } };
-}
-
-/** One domain and capability pair of five or more tasks, with each run group's mean reward over its tasks. */
-export type SectorPair = NonNullable<View["m"]["d"]["sectors"]>["cross"][number];
-
-/** A pair's mean reward per run group in *scope* (the lineup or all) as upright bars sized by *fit*, leaving out a run group
-    with no cell; a cell averages the pair's tasks its run group was scored on, and hover gives that count. */
-export function pairScores(v: View, pair: SectorPair, scope: string, fit: (n: number, chars: number[]) => RowFit): Built {
-  const rows = scopeIds(v, scope).flatMap((id) => {
-    const cell = pair.cells.find((c) => c.config === id);
-    if (!cell) return [];
-    // A board built before cells carried `n_tasks` draws the bar without a count. Review findings do not hold: `shortOf`
-    // counts the board's tasks, not the pair's; and like every `scopeIds` card, All names a run group with no value only
-    // when it is in the lineup (`ranked`'s `missing`).
-    const n = cell.n_tasks;
-    return [{ config: id, value: cell.mean, extra: n === undefined ? undefined : [["Scored tasks", `${n} of ${pair.tasks}`]] as [string, string][] }];
-  });
-  return ranked(v, rows, "reward", { upright: fit });
 }

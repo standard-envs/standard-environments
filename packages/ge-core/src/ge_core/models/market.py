@@ -234,8 +234,9 @@ class CredentialSource(StrEnum):
     default is the safe answer rather than the common one.
     """
 
-    #: Our LiteLLM key. We metered both spend and compute.
-    PLATFORM = "platform"
+    #: The owner's keys on our LiteLLM gateway. We meter both spend and compute. The
+    #: stored and wire label stays "platform"; renaming it needs a migration.
+    OWNER_KEYS = "platform"
     #: The contributor's OAuth token -- a subscription they already pay for.
     #: The primary BYO path (R24). We meter compute only.
     BYO_OAUTH = "byo_oauth"
@@ -278,7 +279,7 @@ class CredentialSource(StrEnum):
 #: which is exactly how it was applied.
 DELIVERY_ELIGIBLE_CREDENTIAL_SOURCES = frozenset(
     {
-        CredentialSource.PLATFORM,
+        CredentialSource.OWNER_KEYS,
         CredentialSource.BYO_OAUTH,
         CredentialSource.BYO_API_KEY,
     }

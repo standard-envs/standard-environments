@@ -86,8 +86,9 @@ class _Handler(BaseHTTPRequestHandler):
             chunks.append(self.rfile.read(size))
             if len(chunks[-1]) != size or self.rfile.readline() not in (b"\r\n", b"\n"):
                 raise ValueError("a chunk that is not as long as its size")
-        while self.rfile.readline() not in (b"\r\n", b"\n", b""):
-            pass  # trailers, which no fake reads
+        while (trailer := self.rfile.readline()) not in (b"\r\n", b"\n"):  # trailers, which no fake reads
+            if not trailer:
+                raise ValueError("a body that ends inside its trailers")
         return b"".join(chunks)
 
     def _serve(self) -> None:

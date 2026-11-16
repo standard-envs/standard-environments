@@ -75,9 +75,9 @@ from ge_api.services.jobs import (
     replacement_images,
     retry_grading_job,
 )
-from ge_api.services.platform_spend import (
-    PLATFORM_SPEND_REFUSAL,
-    group_spends_platform,
+from ge_api.services.owner_key_spend import (
+    OWNER_KEYS_SPEND_REFUSAL,
+    group_spends_owner_keys,
 )
 from ge_api.services.regrade import (
     RegradeEligibilityUnavailable,
@@ -663,7 +663,7 @@ class GradingRegrade:
     storage: ObjectStorage
     estimated_tokens_per_trial: int
     blended_usd_per_million_tokens: float
-    may_spend_platform: bool
+    may_spend_owner_keys: bool
     lane_refusal: Callable[[str], str | None]
 
 
@@ -1567,7 +1567,7 @@ def _clone_gateway_route(
         return None
     if lifecycle is None or lifecycle.gateway_id != source.gateway_id:
         raise RunGroupRefused("retry replacement gateway route is unavailable")
-    if source.funding_route == "byo_api_key":
+    if source.is_byok:
         name = provider_display_name(source.provider) if source.provider else "BYOK"
         raise RunGroupRefused(
             f"{name} BYOK retries require a fresh model admission; submit a new run"
@@ -1874,7 +1874,7 @@ async def _trial_regrade_job(
             gateway_route_lifecycle=gateway_route_lifecycle,
             estimated_tokens_per_trial=regrade.estimated_tokens_per_trial,
             blended_usd_per_million_tokens=regrade.blended_usd_per_million_tokens,
-            may_spend_platform=regrade.may_spend_platform,
+            may_spend_owner_keys=regrade.may_spend_owner_keys,
             lane_refusal=regrade.lane_refusal,
         )
     except (
@@ -2312,7 +2312,7 @@ async def retry_run_group_failures(
     max_replacements: int,
     now: datetime,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
-    may_spend_platform: bool = True,
+    may_spend_owner_keys: bool = True,
     lane_refusal: Callable[[str], str | None] = lambda lane: None,
     regrade: GradingRegrade | None = None,
     job_ids: frozenset[UUID] | None = None,
@@ -2329,7 +2329,7 @@ async def retry_run_group_failures(
             max_replacements=max_replacements,
             now=now,
             gateway_route_lifecycle=gateway_route_lifecycle,
-            may_spend_platform=may_spend_platform,
+            may_spend_owner_keys=may_spend_owner_keys,
             lane_refusal=lane_refusal,
             regrade=regrade,
             job_ids=job_ids,
@@ -2354,7 +2354,7 @@ async def _retry_run_group_failures(
     max_replacements: int,
     now: datetime,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
-    may_spend_platform: bool = True,
+    may_spend_owner_keys: bool = True,
     lane_refusal: Callable[[str], str | None] = lambda lane: None,
     regrade: GradingRegrade | None = None,
     job_ids: frozenset[UUID] | None = None,
@@ -2390,11 +2390,11 @@ async def _retry_run_group_failures(
     group = await _locked_run_group(session, group_id)
     if not can_read_run_group(group, principal):
         raise RunGroupNotFound(f"no run group {group_id}")
-    if not may_spend_platform and await group_spends_platform(session, group_id):
-        raise RunGroupRefused(PLATFORM_SPEND_REFUSAL)
+    if not may_spend_owner_keys and await group_spends_owner_keys(session, group_id):
+        raise RunGroupRefused(OWNER_KEYS_SPEND_REFUSAL)
     # Replacements run on the submitter's credentials; outside `local` only the
     # owner may spend someone else's.
-    if not may_spend_platform and group.submitted_by != principal.user_id:
+    if not may_spend_owner_keys and group.submitted_by != principal.user_id:
         raise RunGroupRefused(
             "only the owner retries a run group someone else launched"
         )
@@ -2667,7 +2667,7 @@ async def retry_run_group_job(
     meter: CostMeter,
     principal: Principal,
     gateway_route_lifecycle: GatewayRouteLifecycle | None,
-    may_spend_platform: bool,
+    may_spend_owner_keys: bool,
     lane_refusal: Callable[[str], str | None],
 ) -> JobSubmission:
     """Rerun one run-group job through its slots (a failed job's slots, or a succeeded
@@ -2725,7 +2725,7 @@ async def retry_run_group_job(
             max_replacements=256,
             now=datetime.now(UTC),
             gateway_route_lifecycle=gateway_route_lifecycle,
-            may_spend_platform=may_spend_platform,
+            may_spend_owner_keys=may_spend_owner_keys,
             lane_refusal=lane_refusal,
             job_ids=frozenset({source.job_id}),
         )

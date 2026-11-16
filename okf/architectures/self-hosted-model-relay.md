@@ -423,8 +423,8 @@ rows are never rewritten.
   values, keys, URLs and exports keep it whole. Code that needs the
   entry reads `JobGatewayRoute.entry_model` (`coalesce(deployment_alias, model)`),
   which also resolves a route admitted before the change, whose model is the alias.
-  Whether a route is self-hosted is decided from that entry too (platform spend, the
-  run page, round completion), so one rule covers both shapes.
+  Whether a route is self-hosted is decided from that entry too (the owner-keys spend
+  rule, the run page, round completion), so one rule covers both shapes.
 - Since 2026-10-06 the route's frozen context length sets when the agent compacts; the
   length itself is never sent. When the
   launch's compaction switch is on (the default), the agent's registry row states a

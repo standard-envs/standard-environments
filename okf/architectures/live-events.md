@@ -297,6 +297,19 @@ consumer waits on that notice alone and retries only a failed pass, on a backoff
 doubles with no ceiling. The shared reconcile's `compute-usage-asks` row is the recovery: every
 5 minutes it sends the notice when any ask waits. Nothing on the page subscribes to it.
 
+A stored run row works the same way (revision `577af28f5169`, 2026-11-14). Each table in
+`services/run_list_rows.py` `ASK_TABLES` appends to `run_list_asks` in the writer's commit,
+once per run per commit, and that insert sends `queue:run-list` to the worker's
+`run_list_rows` consumer. A run write the calculator reads, such as a status change, so sends
+`queue:run-list` on the live channel beside the run's page subjects. A row's own write sends
+page subjects too (revision `8c3e5a17d924`, 2026-11-15): the `live_change_write` trigger on
+`run_list_rows` fires per row on an insert, a delete, or an update that names `digest`, and
+sends `job_stage:<job>` and, unless the submitter is NULL, `user_runs:<submitter>`. The pass
+writes the row after the run's own commit has already told pages, so a page that re-read on
+that commit hears again when the stored values land. An update that does not name `digest`
+sends nothing; the pass's upsert always names it, so a rewrite with the same digest sends
+too (Postgres's `UPDATE OF` rule, read from the migration and not tested).
+
 | Kind | Key | Who may hear it |
 |---|---|---|
 | `job`, `trial`, `run_group` | row id | the `sync_reads` read rule of the same name |
@@ -534,8 +547,10 @@ tab retries any subscription whose last read failed.
 
 Each worker process that serves job activities adds `ge_live_changes` to its own
 `TaskShareAuthorizationListener` after schema admission. Startup cleanup closes a
-created listener and releases the instance lock. `WorkerWakes` routes subjects without
-the SSE heartbeat. Image composition subscribes to the job and its owner's subjects before
+created listener and releases the instance lock. Closing a listener leaves each channel
+in turn; a channel whose UNLISTEN is refused is logged as WARNING, and the connection
+still closes (terminated if its close fails), so shutdown no longer ends in
+`worker crashed`. `WorkerWakes` routes subjects without the SSE heartbeat. Image composition subscribes to the job and its owner's subjects before
 reading cancellation and `User.is_active`, then closes the read session before waiting.
 A `job_submissions.cancel_requested_at` commit sends `job:<id>`; migration
 `20261105_worker_user_wakes` sends `user:<id>` when `users.is_active` changes.

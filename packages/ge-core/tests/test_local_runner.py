@@ -2278,7 +2278,7 @@ def test_a_platform_run_is_unchanged(tmp_path: Path) -> None:
     assert "OPENAI_API_KEY" not in child_env
     assert agent_env["OPENAI_API_KEY"] == "sk-litellm-virtual"
     assert verifier_env["OPENAI_API_KEY"] == "sk-litellm-virtual"
-    assert spec.credential_source is CredentialSource.PLATFORM
+    assert spec.credential_source is CredentialSource.OWNER_KEYS
 
 
 def test_a_codex_blob_lands_as_an_owner_only_file(tmp_path: Path) -> None:

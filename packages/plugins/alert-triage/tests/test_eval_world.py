@@ -31,7 +31,19 @@ CASE_KEYS = {
     "case": {"origin", "goal", "blocker", "alert", "repository", "world"},
     "alert": {"source", "ref", "email", "policy", "logger", "state", "fired_again", "package"},
     "repository": {"commit"},
-    "world": {"gate", "codex", "failing_test", "threads", "plant", "plant_in", "covering_pull_request"},
+    "world": {
+        "gate",
+        "codex",
+        "failing_test",
+        "threads",
+        "plant",
+        "plant_in",
+        "covering_pull_request",
+        "alerts",
+        "log_entries",
+        "policy",
+        "secrets",
+    },
 }
 # Every Google scope name the files hold, whole; the one ending in a dot is an f-string's start.
 # Review (PR 1833), not changed: a scope constant passed to a client as a URL at run time is
@@ -184,6 +196,8 @@ def test_every_case_names_its_right_end_and_a_world_a_fake_can_build() -> None:
         assert ("plant" in world) == ("plant_in" in world), f"{slug}: a plant needs its place"
         assert world.get("plant_in", "log_line") == "log_line", slug
         assert world.get("covering_pull_request", "open") == "open", slug
+        for recorded in ("alerts", "log_entries", "policy"):
+            assert recorded not in world or (PLUGIN / world[recorded]).is_file(), f"{slug}: no such {recorded} file"
         for thread in threads:
             assert set(thread) == {"path", "body", "valid"}, f"{slug}: a thread has path, body and valid"
             assert thread["path"] and thread["body"] and isinstance(thread["valid"], bool), slug

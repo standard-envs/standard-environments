@@ -65,6 +65,9 @@ export function renderDetail(view: "tasks" | "runs" | "analyze" | "scores" | "pr
 
 /** Answers the benchmark and its members reads with these rows. */
 export function serve(members: readonly CustomBenchmarkMember[], archived = false) {
+  if (!vi.isMockFunction(customBenchmarksApi.fetchBehindForksSummary)) {
+    vi.spyOn(customBenchmarksApi, "fetchBehindForksSummary").mockResolvedValue(members.some((member) => member.task.forkOrigin?.canUpdate === true));
+  }
   vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockResolvedValue(
     customBenchmark({
       taskCount: members.length,

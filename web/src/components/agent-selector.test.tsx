@@ -119,7 +119,6 @@ describe("AgentSelector", () => {
       },
       modelRoutes: [
         {
-          fundingRoute: "byo_api_key",
           provider: "cheaperinference",
           credentialId: OTHER_CREDENTIAL_ID,
           gateway: "litellm",
@@ -192,7 +191,6 @@ describe("AgentSelector", () => {
       gatewayModels: undefined,
       modelRoutes: [
         {
-          fundingRoute: "byo_api_key",
           provider: "deepseek",
           credentialId: OTHER_CREDENTIAL_ID,
           gateway: "litellm",
@@ -237,7 +235,6 @@ describe("AgentSelector", () => {
       gatewayModels: undefined,
       modelRoutes: [
         {
-          fundingRoute: "byo_api_key",
           provider: "deepseek",
           credentialId: OTHER_CREDENTIAL_ID,
           gateway: "litellm",
@@ -300,7 +297,6 @@ describe("AgentSelector", () => {
       },
       modelRoutes: [
         {
-          fundingRoute: "byo_api_key",
           provider: "openrouter",
           credentialId: OTHER_CREDENTIAL_ID,
           gateway: "litellm",
@@ -352,7 +348,6 @@ describe("AgentSelector", () => {
       },
       modelRoutes: [
         {
-          fundingRoute: "byo_api_key",
           provider: "cheaperinference",
           credentialId: OTHER_CREDENTIAL_ID,
           gateway: "litellm",
@@ -365,12 +360,12 @@ describe("AgentSelector", () => {
         },
       ],
     };
-    const platformTarget: RunTargetSelection = {
+    const ownerKeysTarget: RunTargetSelection = {
       harness: "goose",
       providerModelId,
       gateway: "litellm",
     };
-    const view = renderSelector([routed], [platformTarget]);
+    const view = renderSelector([routed], [ownerKeysTarget]);
 
     expect(screen.getByRole("status", { name: "" })).toHaveTextContent(
       "The cached catalog expired before it could refresh.",
@@ -402,7 +397,6 @@ describe("AgentSelector", () => {
       modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh", models: [] },
       modelRoutes: [
         {
-          fundingRoute: "byo_api_key",
           provider: "cheaperinference",
           credentialId: OTHER_CREDENTIAL_ID,
           credentialLabel: "Personal CI",
@@ -459,7 +453,6 @@ describe("AgentSelector", () => {
       modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh", models: [] },
       modelRoutes: [
         {
-          fundingRoute: "byo_api_key",
           provider: "cheaperinference",
           credentialId: OTHER_CREDENTIAL_ID,
           credentialLabel: "Personal CI",
@@ -518,7 +511,6 @@ describe("AgentSelector", () => {
         modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh", models: [] },
         modelRoutes: [
           {
-            fundingRoute: "byo_api_key",
             provider: "cheaperinference",
             credentialId: OTHER_CREDENTIAL_ID,
             credentialLabel: "Personal CI",
@@ -592,7 +584,6 @@ describe("AgentSelector", () => {
         modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh", models: [] },
         modelRoutes: [
           {
-            fundingRoute: "byo_api_key",
             provider: "cheaperinference",
             credentialId: OTHER_CREDENTIAL_ID,
             credentialLabel: "Personal CI",
@@ -654,7 +645,6 @@ describe("AgentSelector", () => {
   it("publishes each credential's listing as it settles instead of behind the slowest one (Codex r7)", async () => {
     const providerModelId = "cheaperinference/acme-model";
     const route = {
-      fundingRoute: "byo_api_key" as const,
       provider: "cheaperinference",
       gateway: "litellm" as const,
       catalog: { state: "gateway_proven" as const, choices: [providerModelId], freshness: "fresh" as const },
@@ -718,7 +708,6 @@ describe("AgentSelector", () => {
   it("asks the selected target's own credential first, then the agent's others (Codex r8)", async () => {
     const providerModelId = "cheaperinference/acme-model";
     const route = {
-      fundingRoute: "byo_api_key" as const,
       provider: "cheaperinference",
       gateway: "litellm" as const,
       catalog: { state: "gateway_proven" as const, choices: [providerModelId], freshness: "fresh" as const },
@@ -772,7 +761,6 @@ describe("AgentSelector", () => {
         modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh", models: [] },
         modelRoutes: [
           {
-            fundingRoute: "byo_api_key",
             provider: "cheaperinference",
             credentialId: OTHER_CREDENTIAL_ID,
             credentialLabel: "Personal CI",
@@ -831,7 +819,6 @@ describe("AgentSelector", () => {
         modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh", models: [] },
         modelRoutes: [
           {
-            fundingRoute: "byo_api_key",
             provider: "cheaperinference",
             credentialId: OTHER_CREDENTIAL_ID,
             credentialLabel: "Personal CI",
@@ -902,7 +889,6 @@ describe("AgentSelector", () => {
         modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh", models: [] },
         modelRoutes: [
           {
-            fundingRoute: "byo_api_key",
             provider: "cheaperinference",
             credentialId: OTHER_CREDENTIAL_ID,
             credentialLabel: "Personal CI",
@@ -970,7 +956,6 @@ describe("AgentSelector", () => {
       gatewayModels: { state: "gateway_proven", choices: [rosterModel], freshness: "fresh", models: [] },
       modelRoutes: [
         {
-          fundingRoute: "byo_api_key",
           provider: "cheaperinference",
           credentialId: OTHER_CREDENTIAL_ID,
           credentialLabel: "Personal CI",
@@ -979,7 +964,7 @@ describe("AgentSelector", () => {
         },
       ],
     };
-    const platformTarget: RunTargetSelection = {
+    const ownerKeysTarget: RunTargetSelection = {
       harness: "goose",
       providerModelId: rosterModel,
       gateway: "litellm",
@@ -1001,7 +986,7 @@ describe("AgentSelector", () => {
     render(
       <AgentSelector
         {...selectorRoster([routed])}
-        targets={[platformTarget]}
+        targets={[ownerKeysTarget]}
         onTargetsChange={onTargetsChange}
         loadCredentialModels={loadCredentialModels}
       />,
@@ -1035,7 +1020,6 @@ describe("AgentSelector", () => {
       gatewayModels: { state: "gateway_proven", choices: [rosterModel], freshness: "fresh", models: [] },
       modelRoutes: [
         {
-          fundingRoute: "byo_api_key",
           provider: "cheaperinference",
           credentialId: OTHER_CREDENTIAL_ID,
           credentialLabel: "Personal CI",
@@ -1086,7 +1070,6 @@ describe("AgentSelector", () => {
         modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh", models: [] },
         modelRoutes: [
           {
-            fundingRoute: "byo_api_key",
             provider: "cheaperinference",
             credentialId: OTHER_CREDENTIAL_ID,
             credentialLabel: "Personal CI",
@@ -1163,7 +1146,6 @@ describe("AgentSelector", () => {
         modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh", models: [] },
         modelRoutes: [
           {
-            fundingRoute: "byo_api_key",
             provider: "cheaperinference",
             credentialId: OTHER_CREDENTIAL_ID,
             credentialLabel: "Personal CI",
@@ -1290,7 +1272,7 @@ describe("AgentSelector", () => {
       within(route).getByRole("option", { name: "OpenRouter · owner's key" }),
     ).toBeVisible();
 
-    await user.selectOptions(route, "platform:openrouter");
+    await user.selectOptions(route, "owner_keys:openrouter");
 
     expect(onTargetsChange).toHaveBeenCalledWith([
       {
@@ -1427,7 +1409,7 @@ describe("AgentSelector", () => {
     view.rerender(
       <AgentSelector {...selectorRoster([agent])} targets={[picked]} onTargetsChange={onTargetsChange} devUserId="dev-contributor" />,
     );
-    await user.selectOptions(screen.getByRole("combobox", { name: "aider route" }), "platform:openrouter");
+    await user.selectOptions(screen.getByRole("combobox", { name: "aider route" }), "owner_keys:openrouter");
     // The gateway cannot vouch for a page-absent id: the platform route takes its proven smoke model.
     expect(onTargetsChange).toHaveBeenLastCalledWith([
       { harness: "aider", providerModelId: "vendor/free", gateway: "litellm" },
@@ -1471,7 +1453,7 @@ describe("AgentSelector", () => {
 
     await user.selectOptions(
       screen.getByRole("combobox", { name: "claude-code route" }),
-      "platform:openrouter",
+      "owner_keys:openrouter",
     );
     const gatewayTarget = { harness: "claude-code", providerModelId: gateway, gateway: "litellm" as const };
     expect(onTargetsChange).toHaveBeenLastCalledWith([gatewayTarget]);
@@ -1757,7 +1739,6 @@ describe("AgentSelector", () => {
     const providerModelId = "cheaperinference/acme/model";
     const upstream = model(providerModelId);
     const byokRoute = {
-      fundingRoute: "byo_api_key" as const,
       provider: "cheaperinference" as const,
       credentialId: CREDENTIAL_ID,
       gateway: "litellm" as const,
@@ -2490,7 +2471,7 @@ describe("native route credential choice", () => {
 
     await user.selectOptions(
       screen.getByRole("combobox", { name: "aider route" }),
-      "platform:openrouter",
+      "owner_keys:openrouter",
     );
     expect(onChange).toHaveBeenLastCalledWith([
       { harness: "aider", providerModelId: gatewayModel, gateway: "litellm" },
@@ -3199,7 +3180,6 @@ describe("AgentSelector with several usable credentials and no default (2026-09-
     },
     modelRoutes: [
       {
-        fundingRoute: "byo_api_key",
         provider: "cheaperinference",
         credentialId: CHEAPER_ID,
         credentialLabel: "main key",
@@ -3648,7 +3628,7 @@ describe("Studio load form (studio-load layer 2)", () => {
   it("lists every source in the route dropdown and filters the picker to the chosen one (Dave, 2026-09-16)", async () => {
     const user = userEvent.setup();
     const onTargetsChange = vi.fn();
-    const viaPlatform = "qwen/qwen3-coder";
+    const viaOwnerKeys = "qwen/qwen3-coder";
     const viaCheaper = "cheaperinference/gpt-4.1-nano";
     const agent: AgentRosterEntry = {
       ...studioAgent(),
@@ -3661,7 +3641,7 @@ describe("Studio load form (studio-load layer 2)", () => {
         choices: [],
         freshness: "fresh",
         models: [
-          model(viaPlatform),
+          model(viaOwnerKeys),
           {
             ...model(viaCheaper),
             provider: "cheaperinference",
@@ -3673,7 +3653,7 @@ describe("Studio load form (studio-load layer 2)", () => {
     render(
       <AgentSelector
         {...selectorRoster([agent])}
-        targets={[{ harness: "goose", providerModelId: viaPlatform, gateway: "litellm" }]}
+        targets={[{ harness: "goose", providerModelId: viaOwnerKeys, gateway: "litellm" }]}
         onTargetsChange={onTargetsChange}
         endpoints={[{ ...studioEndpoint(null), serverKind: "unsloth_studio" }]}
       />,
@@ -3687,16 +3667,16 @@ describe("Studio load form (studio-load layer 2)", () => {
       "OpenRouter · owner's key",
       "Unsloth Studio · studio box",
     ]);
-    expect(route).toHaveValue("platform:openrouter");
+    expect(route).toHaveValue("owner_keys:openrouter");
     const results = screen.getByRole("listbox", { name: "goose model results" });
     expect(
       route.compareDocumentPosition(results) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(
       within(results).getAllByRole("option").map((option) => option.textContent),
-    ).toEqual([expect.stringContaining(viaPlatform)]);
+    ).toEqual([expect.stringContaining(viaOwnerKeys)]);
 
-    await user.selectOptions(route, "platform:cheaperinference");
+    await user.selectOptions(route, "owner_keys:cheaperinference");
     expect(onTargetsChange).toHaveBeenLastCalledWith([
       { harness: "goose", providerModelId: viaCheaper, gateway: "litellm" },
     ]);
@@ -3755,7 +3735,6 @@ describe("Studio load form (studio-load layer 2)", () => {
   it("tells two same-labelled keys apart in the route dropdown (Codex P2, PR 413 r10)", () => {
     const THIRD = "c0ffee00-0000-4000-8000-000000000003";
     const route = (credentialId: string) => ({
-      fundingRoute: "byo_api_key" as const,
       provider: "cheaperinference" as const,
       credentialId,
       credentialLabel: "main key",
@@ -3791,7 +3770,7 @@ describe("Studio load form (studio-load layer 2)", () => {
       />,
     );
     expect(screen.getByRole("combobox", { name: "goose route" })).toHaveValue(
-      "platform:openrouter",
+      "owner_keys:openrouter",
     );
   });
 
@@ -3810,7 +3789,7 @@ describe("Studio load form (studio-load layer 2)", () => {
     );
     await user.selectOptions(
       screen.getByRole("combobox", { name: "aider route" }),
-      "platform:cheaperinference",
+      "owner_keys:cheaperinference",
     );
     expect(onTargetsChange).toHaveBeenLastCalledWith([
       { harness: "aider", providerModelId: "cheaperinference/gpt-4.1-nano", gateway: "litellm" },

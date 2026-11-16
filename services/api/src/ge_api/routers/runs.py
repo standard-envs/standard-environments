@@ -28,12 +28,14 @@ order is total and pagination cannot drop or repeat a row.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 from weakref import WeakValueDictionary
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.deps import ApiConfig, CurrentUser, DbSession, OptionalUser
@@ -96,11 +98,38 @@ async def _require_custom_benchmark_scope(
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
 
-@router.get("", response_model=Page[RunRead], summary="Search runs")
-async def list_runs_route(
-    principal: OptionalUser,
-    session: DbSession,
-    settings: ApiConfig,
+@dataclass(frozen=True, slots=True)
+class RunFilters:
+    """What narrows a list of runs, as `list_runs` takes it."""
+
+    statuses: Sequence[RunStatus] | None = None
+    task_id: UUID | None = None
+    all_versions: bool = False
+    dataset_id: UUID | None = None
+    custom_benchmark_id: UUID | None = None
+    grouped: bool | None = None
+    graded_only: bool = False
+    agent: str | None = None
+    submitted_by: str | None = None
+    q: str | None = None
+    since: datetime | None = None
+    include_purged: bool = False
+
+
+async def _checked_filters(
+    session: AsyncSession, principal: Principal | None, filters: RunFilters
+) -> RunFilters:
+    """*filters* once the custom-benchmark scope is proved, with purged runs listed only
+    to a signed-in caller."""
+    await _require_custom_benchmark_scope(
+        session, principal, filters.dataset_id, filters.custom_benchmark_id
+    )
+    return replace(
+        filters, include_purged=filters.include_purged and principal is not None
+    )
+
+
+def run_filters(
     status: Annotated[
         list[RunStatus] | None,
         Query(
@@ -145,6 +174,34 @@ async def list_runs_route(
     include_purged: Annotated[
         bool, Query(description="Also list runs whose files an admin purged")
     ] = False,
+) -> RunFilters:
+    """The filters `GET /runs` takes, declared here once and read as run reads take
+    them."""
+    return RunFilters(
+        statuses=status,
+        task_id=task_id,
+        all_versions=all_versions,
+        dataset_id=dataset,
+        custom_benchmark_id=custom_benchmark,
+        grouped=grouped,
+        graded_only=graded_only,
+        agent=agent,
+        submitted_by=submitted_by,
+        q=q,
+        since=since,
+        include_purged=include_purged,
+    )
+
+
+RunFilterQuery = Annotated[RunFilters, Depends(run_filters)]
+
+
+@router.get("", response_model=Page[RunRead], summary="Search runs")
+async def list_runs_route(
+    principal: OptionalUser,
+    session: DbSession,
+    settings: ApiConfig,
+    filters: RunFilterQuery,
     sort: Annotated[RunSort, Query()] = RunSort.SUBMITTED_AT,
     order: Annotated[SortOrder, Query()] = SortOrder.DESC,
     limit: Annotated[int, Query(ge=1)] = 50,
@@ -185,22 +242,11 @@ async def list_runs_route(
     the platform's own bookkeeping is a bug with a query parameter for a cause.
     """
     limit = min(limit, settings.max_page_size)
-    await _require_custom_benchmark_scope(session, principal, dataset, custom_benchmark)
+    filters = await _checked_filters(session, principal, filters)
     rows, total = await list_runs(
         session,
         principal,
-        statuses=status,
-        task_id=task_id,
-        all_versions=all_versions,
-        dataset_id=dataset,
-        custom_benchmark_id=custom_benchmark,
-        grouped=grouped,
-        graded_only=graded_only,
-        agent=agent,
-        submitted_by=submitted_by,
-        q=q,
-        since=since,
-        include_purged=include_purged and principal is not None,
+        **asdict(filters),
         sort=sort,
         order=order,
         limit=limit,

@@ -76,6 +76,7 @@ from ge_api.routers import (
     prompt_workspaces,
     repo_sources,
     review,
+    review_runners,
     rounds,
     run_group_reruns,
     run_groups,
@@ -744,6 +745,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(relay_plugin_router.router)
     app.include_router(internal_gateway_router.router)
     app.include_router(workos_webhook.router)
+    app.include_router(review_runners.router)
     app.include_router(plugin_slack.router)
     app.include_router(plugin_sign_in.router)
     app.include_router(plugin_sources.router)

@@ -20,6 +20,9 @@
      "cost_estimated": false,
      "cost_per_round": 0.5,
      "tokens_per_round": 2400.0,
+     "input_tokens_per_round": 1800.0,
+     "cached_tokens_per_round": 400.0,
+     "output_tokens_per_round": 600.0,
      "completion_seconds_per_round": 120.0
     }
    ],

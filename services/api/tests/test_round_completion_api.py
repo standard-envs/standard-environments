@@ -763,7 +763,7 @@ async def _newest_source_on(
 
 @pytest.mark.parametrize(
     "newest_route",
-    [CredentialSource.BYO_OAUTH, CredentialSource.PLATFORM],
+    [CredentialSource.BYO_OAUTH, CredentialSource.OWNER_KEYS],
     ids=["sign-in", "platform"],
 )
 async def test_completion_replays_the_source_on_a_route_the_caller_holds(
@@ -804,7 +804,7 @@ async def test_a_sign_in_completes_from_the_key_source_ahead_of_a_platform_one(
         client, session, fake_catalogs, count=3
     )
     sign_in = await _own_sign_in(session, OTHER, label="other_sign_in")
-    await _newest_source_on(session, children[1], CredentialSource.PLATFORM, None)
+    await _newest_source_on(session, children[1], CredentialSource.OWNER_KEYS, None)
     missing = str(children[2].task_id)
     session.expire_all()  # the children's loaded `credentials` predate the binding
 
@@ -827,7 +827,7 @@ async def test_completion_funds_an_own_key_gateway_round_with_the_callers_key(
         client, session, fake_catalogs, count=3
     )
     source, newer, missing = children
-    await _newest_source_on(session, newer, CredentialSource.PLATFORM, None)
+    await _newest_source_on(session, newer, CredentialSource.OWNER_KEYS, None)
     keys = [
         UserCredential(
             user_id=owner,
@@ -1290,7 +1290,7 @@ async def test_completion_replays_a_gateway_round_as_the_launcher_states_it(
         session,
         children[0],
         harness_version="0.155.0",
-        credential_source=CredentialSource.PLATFORM,
+        credential_source=CredentialSource.OWNER_KEYS,
     )
     dataset_id = UUID(request("unused")["dataset_id"])
 
@@ -1362,7 +1362,7 @@ async def test_completion_replays_compaction_as_the_rounds_run_applied_it(
         session,
         children[0],
         harness_version="0.155.0",
-        credential_source=CredentialSource.PLATFORM,
+        credential_source=CredentialSource.OWNER_KEYS,
     )
     dataset_id = UUID(request("unused")["dataset_id"])
 

@@ -1,0 +1,7 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/pr1975-main-feedback"
+  at: "2026-11-15T23:51:18Z"
+  kind: reread
+  status: pass
+  method: "Reread the bulk-update and row-menu section against the eligible-owner behind-list error/retry rendering, shared Retry button, preview-abort guard, refreshAfterUpdate benchmark prefix and existing unsaved-order conditions. Reviewed focused red/green and mutation evidence, the main-merge parity record and combined surface results; other sections were not reverified."
+  details: "Failed update checks show Retry without hiding loaded benchmark data. Closing during preview aborts the read and prevents later previews, including a just-completed read racing with Close; the benchmark refresh contract is covered."

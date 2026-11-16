@@ -204,9 +204,9 @@ read by vault material and token patterns. Copies made before then keep the rule
 above until their runs are purged; the weekly `secret-gc` Schedule reclaims
 unreferenced material.
 
-## Platform-funded retries are the owner's (2026-09-25)
+## Retries on the owner's keys are the owner's (2026-09-25)
 
-`retry_run_group_failures` takes `may_spend_platform` for the acting principal and raises `RunGroupRefused` after the group authorization check when the group spends the platform gateway. A clone keeps the original submitter, so the check cannot rely on the submitter.
+`retry_run_group_failures` takes `may_spend_owner_keys` for the acting principal (`may_spend_platform` until #1581) and raises `RunGroupRefused` after the group authorization check when the group spends the owner's keys. A clone keeps the original submitter, so the check cannot rely on the submitter.
 
 ## Custom benchmark source (2026-09-30)
 

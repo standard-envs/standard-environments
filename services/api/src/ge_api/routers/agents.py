@@ -33,7 +33,7 @@ from ge_api.services.model_catalogs import (
     ListingVersionRefused,
     single_provider_catalog,
 )
-from ge_api.services.platform_spend import may_spend_platform
+from ge_api.services.owner_key_spend import may_spend_owner_keys
 from ge_api.services.roster_payload import dedupe_roster_models
 from ge_core.adapters.litellm_proxy import LiteLlmProxyError
 from ge_core.adapters.model_catalogs import rank_and_filter_models
@@ -156,7 +156,7 @@ async def list_agents(
                 if services.settings.harness_versions_enabled
                 else None
             ),
-            platform_funded_routes=may_spend_platform(principal, services.settings),
+            owner_keys_routes=may_spend_owner_keys(principal, services.settings),
             only=agent,
             include_models=not defer_models,
             harness_version=version,

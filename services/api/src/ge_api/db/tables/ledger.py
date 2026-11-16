@@ -180,7 +180,7 @@ class CostAttribution(Base):
 
 
 class JobServingProvider(Base):
-    """Settled gateway calls for one job, model and serving provider."""
+    """Calls and tokens for one job, model and serving provider; null is unmeasured."""
 
     __tablename__ = "job_serving_providers"
     __table_args__ = (
@@ -206,7 +206,8 @@ class JobServingProvider(Base):
     model: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     provider: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     calls: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
-    prompt_tokens: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    #: Null when a direct-lane client counted the calls, since it measures no tokens.
+    prompt_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
     cached_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
     cache_write_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
     recorded_at: Mapped[datetime] = created_at()

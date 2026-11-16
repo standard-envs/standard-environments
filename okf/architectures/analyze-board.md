@@ -602,6 +602,23 @@ The board build adds three sections to the document, and the status read adds on
   both builds the task versions each saved group admits. The refresh holds the part by the
   same `run_going_on` rule that holds this board, so a run does no public sector work until
   it ends ("The public site's listing" in `okf/datasets/custom-benchmarks.md`).
+
+  The public `measures` part (2026-11-15) carries the `configs` rows and usage `rounds` of the
+  measures in `public_benchmarks.MEASURED`, over the same stranger pool: the listing pass takes
+  `page_selection` once and hands it to both `public_sectors` and
+  `analyze_stats.public_measures`, and `_document` and `public_measures` share `_binds`. It
+  copies those rows from the setup's stored board (`_stored_measures`) when the board has no mark
+  and each stranger row's configuration counts the same trials there, and otherwise reads
+  `KEYED_MEASURES`: one statement over `KEYED_BASE` returning the cells and the `CONFIGS`
+  aggregate (`_AGG`) as two JSON arrays, so the trials are read once. `KEYED_BASE` binds `:keys`
+  and limits each `RAW` branch and `SPANS`' `mixed` to them; a
+  judge branch runs only when a `judge:` key is bound. The board's own reads fill those slots
+  with nothing, so `BASE`, `CELLS`, `CONFIGS` and every other filled query, `analyze_cells.STORED`
+  included, read byte for byte as before (`test_the_boards_own_queries_read_byte_for_byte_as_before`
+  pins their digests). On RandomBench (production, read-only, 2026-11-15) the keyed read returned
+  35,018 cells against 118,043 unkeyed, in 4.5 to 6.4 s against 10.9 to 16.7 s, with the part
+  equal both ways on three passes. A row is shown under `analyze_cells.public_keys`, the
+  `config_keys` prefix rule over a sha256 of the same input, never under its config key.
 - **`stats.length_bias`** now ranks only trials a judge graded (`analyze_queries.JUDGED`: a
   trial with a scored criterion of a judge kind). Each point carries its configuration.
 - **`stats.judging`**, added per viewer by the status read (`analyze_judging.board_judging`),
@@ -1031,7 +1048,9 @@ or not anyone is viewing the board; before it, only a reader's REST read or Zero
 `analyze-rebuild-{kind}-{owner}` with `USE_EXISTING` and an `ask` signal, so any number of asks
 share one run. The first ask runs at once. After each pass the run stays open for `REBUILD_GAP`
 (30 s), so the asks of a run's job ends share the next pass, and a mark or an ask that arrived
-by then runs it. A job whose commit leaves its run with nothing going says so (`runs_ended`),
+by then runs it. Each ask is one history event and adds no pass, so the run continues as new
+when Temporal suggests it (checked before each pass) or after `PASSES_PER_EXECUTION` (100)
+passes, and the next run opens with the pass an ask pending then owes. A job whose commit leaves its run with nothing going says so (`runs_ended`),
 and that ask ends the gap at once; a job in no run never skips it. The read takes the
 per-run advisory lock (`watched-run:<run>`) the watched-groups check takes, held to the
 end of the job's commit: a job's own commit projects it, so without the lock two last
@@ -1264,11 +1283,11 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   counted in the balanced score. For a viewer who cannot see one of a sector's tasks, a
   sector of fewer than three tasks keeps its count and loses its figures
   (`analyze_stats._trim_hidden_sectors`), since a mean over so few would reveal that task.
-- **"What the benchmark is made of" is one card: pair chips, then a row of the ring beside the
-  pair's bars (2026-11-14; a table beside a ring, and a separate scores card, until then).** Its
+- **"What the benchmark is made of" is one card: an axis switch and term chips, then a row of the ring beside the
+  picked term's bars (2026-11-14, pair chips until 2026-11-15; a table beside a ring, and a separate scores card, before).** Its
   title is its only text about its figures: the card registry's `why` is optional and the frame
-  draws no empty `sub` line, so this card has neither. The chips use `chip(on, tight)`, with less
-  padding than the board's other chips. One function sizes the row, `board-charts.rowFit(n,
+  draws no empty `sub` line, so this card has neither. The chips use `chip(on, { tight, muted })`, with less
+  padding than the board's other chips; `muted` keeps a thin term's chip text grey, pressed or not. One function sizes the row, `board-charts.rowFit(n,
   width, ringed)` (2026-11-14, the owner's fourth round: bars against the right edge, a ring
   that grows into the space they leave, room for 20 run groups). `SectorMix` measures the
   row's width with a `ResizeObserver` before paint and lays it out from the fit: ring and
@@ -1282,18 +1301,17 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   space left of the bars, at most the row's 472 px height (`UPRIGHT_HEIGHT`), centred in
   that space; stacked, it is the row's width or 472 px. On RandomBench at a 1440 px page (a 1374 px
   row, measured 2026-11-14) its 12 run groups get 64 px slots and a 472 px ring, 15 a 321 px ring, and 20 fit unscrolled
-  at 49 px slots with the ring at 294 px, the names' lean taking it under 320. The Axis switch sits in the ring's hole under the
-  task total, so the ring takes the row's whole height (it sat above a 440 px ring until
-  then). The
-  chips are its one control: a pick redraws the bars and lights the pair's slice in the ring,
-  its domain on Domain and its capability on Capability (`board-sectors.pairSlice`, handed to
-  `EChart`'s `highlight`). Nothing in the ring is a click target. The ring shows only on an
-  axis with primaries (domain and capability), where each task counts once; the Axis switch
-  offers only those axes, and a board with none keeps the chips and bars without a ring. The
-  sector table, its "thin" flag, the card naming one sector under the ring and the slice pick
-  are gone. Every sector is a slice, plus a grey "No label" slice for unlabelled tasks, so the
-  slices sum to the board's tasks (`board-charts.sectorSlices`), and that total sits in the
-  ring's middle. `board-charts.sectorPie(v, axis, size, definitions)` draws the ring from 56%
+  at 49 px slots with the ring at 294 px, the names' lean taking it under 320. The Axis switch, Domain first and pressed on open, sits
+  above the chips, outside the ring (in the ring's hole from 2026-11-14 to 2026-11-15). The switch and
+  chips are its controls: a pick redraws the bars and lights the term's slice in the ring
+  (`axis.terms.indexOf(term)`, handed to `EChart`'s `highlight`); a switch of axis returns the chips to All, and a
+  pick left on one axis is gone when the switch comes back to it. Nothing in the ring is a click target. The ring shows
+  only on an axis with primaries (domain and capability), where each task counts once; the Axis switch offers only those
+  with terms (`ringAxes`), and the card is not shown (`sec-mix`'s `show`) on a board with none, since it has no
+  chip to draw without a ring axis. The sector table, the card naming one sector under the ring and the slice pick
+  are gone; a thin term's bar values print in the muted colour (`termScores`), as its grid row is greyed. Every sector is a slice, plus a grey "No label" slice for unlabelled tasks, so the
+  slices sum to the board's tasks (`board-sector-charts.sectorSlices`), and that total sits in the
+  ring's middle. `board-sector-charts.sectorPie(v, axis, size, definitions)` draws the ring from 56%
   to 88% of its radius, starting at 90 degrees, `size` pixels square, the `ring` `rowFit`
   gives `SectorRing`. Each slice carries its share as an inside label, printed in whichever
   of the theme's text colour and the darker of its page (`--bg`, `Theme.bg`) and panel colours
@@ -1312,12 +1330,15 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   (2026-11-14); nothing visible changes. Slices run largest first and each takes one solid
   colour by place: `SECTOR_HUES`, the charting skill's eight hues in light and dark, then
   `SECTOR_SECOND_STEPS`, a second step of each hue (the landing lane's `SECOND_STEPS`), so the taxonomy's 16
-  capabilities (its largest ring axis) all differ; a longer axis would repeat them in order.
+  capabilities (its largest ring axis) all differ; a longer axis would repeat them in order. The steps come in
+  `SECTOR_STEP_ORDER` (1, 3, 4, 5, 0, 2, 6, 7; 2026-11-15), the landing's `STEP_ORDER` too, which keeps neighbouring
+  slices, the last beside the first, ΔE 15 apart and 8 under simulated colour blindness, in both themes, on every ring
+  of 9 to 16 slices but 15; none of the 40,320 orders holds 15 as well.
   The stripes from the ninth slice on, and the label outline that kept shares legible over
   them, are gone (2026-11-14). The hues pass the palette checker only as neighbours in that order, so a
   sector's colour follows its place, not the sector, and can differ between boards. The ring
   keeps its own chart hub, so its hover highlights no run group elsewhere; `EChart` no longer
-  takes `onHover`. Every sector name on the Sector tab (the pair chips, the run group grid,
+  takes `onHover`. Every sector name on the Sector tab (the term chips, the run group grid,
   the strong and weak list and the order table) shows the term's one-line registry definition on hover
   (2026-11-06, one `SectorName` helper). The definitions come from the taxonomy endpoint the
   benchmark form uses (`GET /custom-benchmarks/taxonomy`, `useTaxonomyRegistry`); if that
@@ -1331,16 +1352,21 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   Since 2026-11-14 `analyze_sectors` writes neither count on a term, and `LABELS` no longer
   reads a label's confidence. The web schema names neither, and zod strips unknown keys, so
   a board stored before then, which carries them, parses as a rebuilt one does.
-  The pair bars replaced the "Capability inside each domain" switch and its table.
-- **The composition card draws one pair's scores as bars (2026-11-13; its own "Scores by
+  The term bars (pair bars from 2026-11-13 to 2026-11-15) replaced the "Capability inside each domain" switch and its table.
+- **The composition card draws one term's scores as bars (2026-11-13, a pair's until 2026-11-15; its own "Scores by
   domain and capability" card until 2026-11-14).** The bars sit beside the ring (under it on a phone) on every board
-  kind whose Sector section passes the gate. The card has one chip per `cross` pair, in `cross` order (largest first). A chip names the domain and
-  capability, gives the pair's task count and shows both registry definitions on hover
+  kind whose Sector section passes the gate. The card has one chip per term of the switched axis that some run group has a reward cell on, most tasks first as
+  `analyze_sectors` writes them (one per `cross` pair until 2026-11-15; `cross` is still written and parsed, but no
+  card reads it). A chip gives the term's task count and shows its registry definition on hover
   (`SectorName`). A term's name is the board axis's label, else the taxonomy registry's
-  (`useDefinitions("label")`), since a board can pass the gate with pairs while under half
-  its tasks carry an axis, which then is not offered. The largest pair is selected first. The pick is the card's own state, so a
-  lineup or pass-line change keeps it, and a pick a rebuild drops falls back to the first.
-  `board-charts.pairScores` builds the bars: each run group's pair mean goes through
+  (`useDefinitions("label")`). An All chip comes before the terms and is selected first (2026-11-15,
+  the owner's ask to see who leads overall); it counts the board's tasks (`sectors.gate.tasks`) and lights no slice. The pick
+  is the card's own state, so a lineup or pass-line change keeps it, and a pick a rebuild drops falls back to All. An axis
+  with no scored term shows no chip, All included, and draws the ring alone. `board-sector-charts.overallScores` builds All's bars from each run group's
+  `m.row("reward", id)`, the Outcome card's figure, through the same `ranked(..., { upright: fit })`; a bar's hover gives
+  its "Scored tasks" as the run group's task count out of the board's.
+  `board-sector-charts.termScores` builds the bars: each run group's reward cell on the term (its `cells` row with that
+  `term` and key `reward`) goes through
   `ranked(v, rows, "reward", { upright: fit })`, where `fit(n, chars)` is the card's `rowFit` for the
   `n` bars drawn and their names' lengths, and comes back on `Built.fit`, so colours (`colorOf`, by the run group's
   place on the board, grey only for an id not on it), labels, lineup marks and cross-card
@@ -1358,8 +1384,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   line and the 10 px margin). A leaning name reaches left of its bar by about sin 20 degrees of its length, so `rowFit`
   takes each name's length, left to right, and widens the bars by `lean`, what the first names reach past the plot's
   8 px side; the slots stay as they were and beside the ring the room comes out of the ring's, which can go under its
-  320 px least size by that much, down to `RING_FLOOR`, 280 px (2026-11-14): the Axis labels' text needs a 270 px ring
-  to stay inside the hole (measured on RandomBench; the chips' borders touch the slices under 304). A lean that would take
+  320 px least size by that much, down to `RING_FLOOR`, 280 px (2026-11-14, when the Axis labels sat in the hole and needed a 270 px ring
+  to stay inside it) (measured on RandomBench; the chips' borders touch the slices under 304). A lean that would take
   the ring lower stacks the row as on a phone: `rowFit` lays it out again stacked, with slots from the whole row, the bars
   at its width and scrolling when they need more, and the ring the row's width up to 472 px. The grid starts `lean` px in and drops `containLabel` for ECharts 6's
   `outerBoundsMode: "auto"`, which keeps the names inside the canvas (so never under the ring or past the card) and
@@ -1372,25 +1398,27 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   wrap to 80; beside the ring, against the card's right edge, it opens left of the pointer, and stacked and centred on a
   phone it centres on the bars. Scrolling bars keep the confined card, which their frame still cuts when it is wider. `upright` changes only `ranked`'s bar
   series; its log and interval charts draw dots sideways as before. The card has the board's All / Lineup switch (`scope: true`) and follows
-  the lineup until it is pressed, so `pairScores` takes the run groups from `scopeIds` as
-  the ranked cards do. A run group with no cell for the pair has no bar, and a lineup member
+  the lineup until it is pressed, so `termScores` takes the run groups from `scopeIds` as
+  the ranked cards do. A run group with no cell for the term has no bar, and a lineup member
   without one is named under the chart. An empty chart in place of the bars (an empty Lineup) flexes beside the ring
   and, since 2026-11-14, takes the row's width when stacked, as the ring's column does; its wrapper had been 0 px wide
   on a phone, so the notice never drew. Beside the ring in a row under about 1,032 px (472 + 40 + the notice's 520 px
   text width) that notice is still clipped. A bar prints its value alone, even over fewer of the
-  pair's tasks than the chip's count, and every bar's hover card has a Scored tasks line, "n of N". `n_tasks` counts reward cells, which come only from scored
+  term's tasks than the chip's count, and every bar's hover card has a Scored tasks line, "n of N". `n_tasks` counts reward cells, which come only from scored
   attempts, so a task the run group ran and only failed is outside it; the wording says
   scored, not ran, for that reason. A board stored before cells carried `n_tasks` draws its
-  bars with no Scored tasks line. Each chip's accessible name is "Domain · Capability, N tasks", so the
-  count never runs into the capability, and its description is both terms' registry
-  definitions (`aria-describedby` on a hidden sibling): a button's children are
+  bars with no Scored tasks line. Each chip's accessible name is "Term, N tasks", so the
+  count never runs into the name, and its description is the term's registry
+  definition (`aria-describedby` on a hidden sibling): a button's children are
   presentational, so the nested `SectorName` titles never reach a screen reader there.
   `BoardCard` hands every `table` card a `draw` function that renders a built chart with the
-  key and notes a chart card gets, and this card draws its bars through it. With no pair of five tasks
-  the card says so in place of the chips and still draws the ring. The Sector section carries
+  key and notes a chart card gets, and this card draws its bars through it. With no scored term on
+  the axis the card draws the ring alone, with no chip and no line. The Sector section carries
   `data-docs-target="analyze-sectors"`, the anchor for the Analyze guide's Sectors section. Every other
   board section carries `data-docs-target="analyze-<id>"` the same way (a required `docsTarget` on its `SECTORS` entry in
   `board-cards.tsx`), each bound to its own heading in that guide, which uses the name the board gives the section.
+  A test mounts the stored board and checks that each `SECTORS` entry draws a section with `id="analyze-<id>"`,
+  its `data-docs-target` and `tabindex="-1"`.
 
 - **A failed attempt changes only the failure figures.** The leaderboard samples graded
   attempts, so the board adds each counted configuration's errored attempts (the failed

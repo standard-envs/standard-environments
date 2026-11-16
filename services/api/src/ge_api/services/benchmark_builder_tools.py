@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from ge_api.custom_benchmark_limits import FORK_BATCH_LIMIT
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     CustomBenchmark,
     CustomBenchmarkTask,
@@ -503,6 +504,31 @@ class BuilderTools:
         )
         return {row.task_id: row for row in rows}
 
+    async def _unedited(self, task_ids: Iterable[UUID]) -> set[UUID]:
+        """Members holding only their origin's files: each version has its own lineage
+        (an Update moves it, a save or push copies it), and none came from a draft."""
+        line = aliased(Task)
+        rows = await self.db.scalars(
+            sa.select(Task.task_id)
+            .join(
+                line,
+                sa.and_(
+                    line.org == Task.org,
+                    line.name == Task.name,
+                    line.version <= Task.version,
+                ),
+            )
+            .where(Task.task_id == sa.any_(uuid_array(task_ids)))
+            .group_by(Task.task_id, Task.version)
+            .having(
+                # Missing versions cannot prove the line was never edited; count all
+                # versions so incomplete history stays ineligible.
+                sa.func.count(sa.distinct(line.forked_from_digest)) == Task.version,
+                sa.func.count(line.source_draft_revision_id) == 0,
+            )
+        )
+        return set(rows)
+
     async def _names(self, task_ids: Iterable[str]) -> dict[str, str]:
         """Display names for tasks a refusal mentions."""
         ids = [UUID(task_id) for task_id in task_ids]
@@ -746,10 +772,11 @@ class BuilderTools:
         # An edited fork is no longer the task a pick names, so a pick forks that task
         # again, unless the list keeps the edit and it stands in for the task.
         kept = {UUID(item["task_id"]) for item in listing.experiment["keep"]}
+        unedited = await self._unedited(live)
         made = {
             row.forked_from_digest: task_id
             for task_id, row in live.items()
-            if row.version == 1 or task_id in kept
+            if task_id in unedited or task_id in kept
         }
         missing = []
         for pick in listing.changes:

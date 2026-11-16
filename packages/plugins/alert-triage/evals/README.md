@@ -37,7 +37,7 @@ holds when the run is over.
   log opened again goes on after the lines it has) and never holds a token. `fake_slack.py` is the first: the two chat calls, the channel's messages
   and Slack's refusals, one request at a time. It sends no button press yet, so a reply URL is
   logged and refused. Its test replaces the step's token read, which the Secret Manager
-  fake answers once the server joins the two; the channel is the one `settings.toml` names. `fake_github_rest.py` is the second: App
+  fake answers in `world.py`'s joined world; the channel is the one `settings.toml` names. `fake_github_rest.py` is the second: App
   tokens (it checks the assertion's signature, App id and dates), the one pull request read and
   the account read, with a log that names the permissions asked and never a token.
   `fake_github_git.py` is the third, the git half of the `git` and `gh` contract: it serves
@@ -103,12 +103,26 @@ holds when the run is over.
   and reads alerts with the plugin's own `MonitoringClient` under the real host name.
   A fake that raises, or a body that cannot be read, is a logged 500 naming the error's
   type; `HEAD` and `OPTIONS` reach the fakes, and chunks win over a length sent with them.
+  `world.py` builds one case's world for that router: every fake, joined, on one request log
+  (`calls.jsonl`). It makes each secret, key and token itself: the sign-in fake issues the
+  mailbox's, the job's and the reader's tokens and the other Google fakes ask it who holds one,
+  and the Slack token and App key the fakes expect are the values Secret Manager holds. The
+  card's GitHub sign-in belongs to the target's owner in the REST fake, so the actor may push its
+  fix and open the pull request. It reads
+  the case's recorded alerts, log entries and IAM policy (`world.alerts`, `world.log_entries`,
+  `world.policy`), the secret names (`world.secrets`), the job's grant from
+  `infra/control-plane/dev/alert_triage.tf`, and the channel, reader and target from the
+  plugin's settings; it serves the case's commit with no history behind it and writes the job's
+  key file. `state()` is each fake's own `state()` under its log app name. Its test drives the
+  plugin's Secret Manager, Slack, Gmail, reader-token, Monitoring, Logging and IAM code and a
+  real `git` clone through it over TLS. Only `error-line-right-fix` names that data. The
+  world lets the reader's token read the IAM policy, which is not shown against Google.
 
 The layout follows `packages/plugins/benchmark-builder/evals/`: cases under `generator/`, and
 later a `generate.py` that writes one Harbor task per case into `tasks/`.
 
-Not here yet, in the order they are built: the other fakes, the world that builds a case's
-fakes joined and gives the server its certificate, the verifier, and the generator and
+Not here yet, in the order they are built: the other fakes, the certificate the server
+is given in a trial, the verifier, and the generator and
 `se.toml` that let the app import the eval and refine the plugin's skill against it. Until the
 generator exists nothing reads a case but the test. Three things the generator must refuse to
 write a task without: a mail carrying the case's own fields for its sender; for `gate = "fails"`, the `failing_test` planted in one commit the generator adds on top of the

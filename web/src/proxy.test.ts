@@ -90,6 +90,11 @@ describe("proxy matcher", () => {
     expect(unstable_doesMiddlewareMatch({ config, url })).toBe(matched);
   });
 
+  it.each([["/api/github/review-runners", false], ["/api/github/review-runnersx", true], ["/api/github/review-runners/more", true], ["/api/github/other", true]] as const)("exempts only the review runners' relay, which GitHub reaches with a signature and no session: %s", async (url, matched) => {
+    const { config } = await import("./proxy");
+    expect(unstable_doesMiddlewareMatch({ config, url })).toBe(matched);
+  });
+
   it.each([["/api/internal/gateway/saved-keys", false], ["/api/internal/gateway/saved-keysx", true], ["/api/internal/gateway/other", true]] as const)("exempts only LiteLLM's first-use relay, which brings its own token and no session: %s", async (url, matched) => {
     const { config } = await import("./proxy");
     expect(unstable_doesMiddlewareMatch({ config, url })).toBe(matched);

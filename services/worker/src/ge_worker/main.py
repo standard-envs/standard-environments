@@ -321,6 +321,7 @@ async def serve(settings: WorkerSettings) -> None:
     from ge_api.services.compute_usage_stored import compute_usage_stored
     from ge_api.services.display_preparation import run_display_preparation
     from ge_api.services.run_group_summaries import run_group_summaries
+    from ge_api.services.run_list_rows import run_list_rows
     from ge_api.services.score_projection import project_queued
     from ge_api.services.se_key_access import run_gateway_sync
     from ge_api.services.trace_metrics import refresh_stale_metrics
@@ -368,6 +369,13 @@ async def serve(settings: WorkerSettings) -> None:
             )
             usage = (
                 asyncio.create_task(compute_usage_stored(sessionmaker, stop))
+                if "control" in queues
+                else None
+            )
+            # No reader yet by design: stacked pull requests add them, and the rows
+            # must be built and current before any reader serves from them.
+            run_rows = (
+                asyncio.create_task(run_list_rows(sessionmaker, stop))
                 if "control" in queues
                 else None
             )
@@ -480,6 +488,7 @@ async def serve(settings: WorkerSettings) -> None:
                     ("cli listing", listings),
                     ("run group summary", summaries),
                     ("compute usage", usage),
+                    ("run list rows", run_rows),
                     ("gateway sync", gateway_sync),
                 )
                 if task is not None

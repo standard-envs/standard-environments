@@ -155,7 +155,7 @@ class JobSpec(BaseModel):
         if self.gateway_credential_source is not None:
             return self.gateway_credential_source
         if self.gateway_runtime or self.litellm_key:
-            return CredentialSource.PLATFORM
+            return CredentialSource.OWNER_KEYS
         if self.judge_credential is not None:
             return self.judge_credential.source
         if self.judge_gateway_runtime is not None:

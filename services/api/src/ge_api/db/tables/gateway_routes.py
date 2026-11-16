@@ -200,6 +200,18 @@ class JobGatewayRoute(Base):
         """The same choice in SQL, for joins against an endpoint model's alias."""
         return sa.func.coalesce(cls.deployment_alias, cls.model)
 
+    @hybrid_property
+    def is_byok(self) -> bool:
+        """Whether the route runs on a caller's own key: it names a credential, and
+        the owner's keys name none (the `funding_route` column only restates this)."""
+        return self.credential_id is not None
+
+    @is_byok.inplace.expression
+    @classmethod
+    def _is_byok_expression(cls) -> sa.ColumnElement[bool]:
+        """The same fact in SQL, for selects that must not read `funding_route`."""
+        return cls.credential_id.is_not(None)
+
     @property
     def model_sampling(self) -> SamplingValues | None:
         """The sampling frozen at submission; None when the model had none set."""

@@ -692,11 +692,14 @@ it("hydrates a cached board with a browser-only collapsed preference without a r
   }
 });
 
-it("draws the pair bars inside the composition card through the board's own chart, a pair chip switching them, and anchors the Sector section for the docs", async () => {
+it("draws the term bars inside the composition card through the board's own chart, a term chip switching them, and anchors the Sector section for the docs", async () => {
   const [a, b] = stored.configurations.map((c) => c.key);
   /** A domain sector as the build stores it. */
   const term = (key: string, tasks: number) => ({ key, label: key.toUpperCase(), tasks, thin: false, task_keys: [] });
-  const axis = (name: string) => ({ axis: name, primaries: true, unlabelled: 0, overall_order: [a, b], terms: [term("s1", 20), term("s2", 10), term("s3", 6)], cells: [], marks: [], ranks: [], balanced: [] });
+  /** A reward cell as the build stores it. */
+  const cell = (config: string, key: string, mean: number, n: number) => ({ config, term: key, key: "reward", mean, n_tasks: n, sd: 0.1 });
+  const cells = [cell(a, "s1", 0.9, 20), cell(a, "s2", 0.4, 10), cell(b, "s2", 0.7, 10)];
+  const axis = (name: string) => ({ axis: name, primaries: true, unlabelled: 0, overall_order: [a, b], terms: [term("s1", 20), term("s2", 10), term("s3", 6)], cells, marks: [], ranks: [], balanced: [] });
   const sectors = { gate: { ok: true, tasks: 36, labelled: 36, sectors: 3, min_tasks: 30, min_sectors: 3, thin: 5 }, axes: [axis("domain"), axis("capability")],
     cross: [{ domain: "s1", capability: "s1", tasks: 8, cells: [{ config: a, mean: 0.9, n_tasks: 8 }] },
       { domain: "s2", capability: "s1", tasks: 6, cells: [{ config: a, mean: 0.4, n_tasks: 6 }, { config: b, mean: 0.7, n_tasks: 6 }] }] };
@@ -712,8 +715,11 @@ it("draws the pair bars inside the composition card through the board's own char
   const card = heading.closest("article")!;
   // The board's chart takes the card's title; the ring beside it names its axis.
   expect(within(card).getByRole("img", { name: "What the benchmark is made of, by domain" })).toBeTruthy();
+  // All opens on every run group's overall reward; the largest term holds one run group's cell.
+  expect(within(card).getByRole("img", { name: "What the benchmark is made of" }).getAttribute("data-rows")).toBe("2");
+  fireEvent.click(within(card).getByRole("button", { name: "S1, 20 tasks" }));
   expect(within(card).getByRole("img", { name: "What the benchmark is made of" }).getAttribute("data-rows")).toBe("1");
-  fireEvent.click(within(card).getByRole("button", { name: /^S2 · S1/ }));
+  fireEvent.click(within(card).getByRole("button", { name: "S2, 10 tasks" }));
   expect(within(card).getByRole("img", { name: "What the benchmark is made of" }).getAttribute("data-rows")).toBe("2");
   // The card's title is its only text about its figures: the frame draws no empty sub line and no why line.
   expect(within(card).queryByText(/Mean reward per run group/)).toBeNull();
@@ -739,6 +745,18 @@ it("keeps the Sector section, and its docs anchor, on a board stored before sect
   const section = await sectorSection();
   expect(section.getAttribute("data-docs-target")).toBe("analyze-sectors");
   expect(within(section).getByText("This board was stored before sectors; it is rebuilt with them.")).toBeTruthy();
+});
+
+it("draws every board section with its id, docs anchor and focus stop", /** The stored board draws each SECTORS entry, so a section that loses its anchor fails here; a card gated on data it lacks needs that data in serve(). */ async () => {
+  serve();
+  mount([row(A), row(B)]);
+  await screen.findByRole("heading", { name: "Outcome and quality" });
+  for (const s of SECTORS) {
+    const section = (await screen.findByRole("heading", { level: 2, name: s.name })).closest("section")!;
+    expect(section.id, s.id).toBe(`analyze-${s.id}`);
+    expect(section.getAttribute("data-docs-target"), s.id).toBe(s.docsTarget);
+    expect(section.getAttribute("tabindex"), s.id).toBe("-1");
+  }
 });
 
 it("anchors every board section for the docs, each bound to a heading of the Analyze guide that carries its name", /** The SECTORS entries, the registry rows and the guide headings must agree, so none can drift. */ () => {

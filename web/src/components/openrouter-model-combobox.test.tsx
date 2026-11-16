@@ -77,7 +77,6 @@ describe("OpenRouterModelCombobox", () => {
           },
           modelRoutes: [
             {
-              fundingRoute: "byo_api_key",
               provider: "cheaperinference",
               credentialId,
               credentialLabel: "Personal CI",
@@ -139,7 +138,6 @@ describe("OpenRouterModelCombobox", () => {
       credentialProvider: undefined,
       modelRoutes: [
         {
-          fundingRoute: "byo_api_key",
           provider: "cheaperinference",
           credentialId,
           credentialLabel: "Personal CI",
@@ -197,7 +195,6 @@ describe("OpenRouterModelCombobox", () => {
           credentialProvider: undefined,
           modelRoutes: [
             {
-              fundingRoute: "byo_api_key",
               provider: "cheaperinference",
               credentialId,
               credentialLabel: "Personal CI",
@@ -246,7 +243,6 @@ describe("OpenRouterModelCombobox", () => {
           credentialProvider: undefined,
           modelRoutes: [
             {
-              fundingRoute: "byo_api_key",
               provider: "cheaperinference",
               credentialId: "9a9e3327-38ae-451e-a486-cebc7ce60ff5",
               gateway: "litellm",
@@ -683,7 +679,7 @@ describe("OpenRouterModelCombobox", () => {
     expect(onSelect).toHaveBeenCalledWith(
       expect.objectContaining({
         providerModelId: "inclusionai/ling-3.0-flash-sante:free",
-        routes: ["platform"],
+        routes: ["owner_keys"],
       }),
     );
   });
@@ -767,8 +763,8 @@ describe("OpenRouterModelCombobox", () => {
     );
 
     await waitFor(() => expect(searchModels).toHaveBeenCalled());
-    const platformRow = await screen.findByRole("option", { name: /ling-3\.0-flash-sante/ });
-    await waitFor(() => expect(platformRow).toBeDisabled());
+    const ownerKeysRow = await screen.findByRole("option", { name: /ling-3\.0-flash-sante/ });
+    await waitFor(() => expect(ownerKeysRow).toBeDisabled());
     expect(screen.getByRole("option", { name: /claude-sonnet-5/ })).not.toBeDisabled();
   });
 
@@ -805,7 +801,7 @@ describe("OpenRouterModelCombobox", () => {
     expect(onSelect).toHaveBeenCalledWith(
       expect.objectContaining({
         providerModelId: "inclusionai/ling-3.0-flash-sante:free",
-        routes: ["direct", "platform"],
+        routes: ["direct", "owner_keys"],
       }),
     );
   });
@@ -1678,7 +1674,6 @@ describe("source groups (principal, 2026-09-16)", () => {
       },
       modelRoutes: [
         {
-          fundingRoute: "byo_api_key",
           provider: "cheaperinference",
           credentialId: CREDENTIAL_ID,
           credentialLabel: "Personal CI",
@@ -2338,7 +2333,6 @@ describe("source groups (principal, 2026-09-16)", () => {
     const first = "11111111-1111-4111-8111-111111111111";
     const second = "22222222-2222-4222-8222-222222222222";
     const route = (credentialId: string, ids: readonly string[]) => ({
-      fundingRoute: "byo_api_key" as const,
       provider: "cheaperinference",
       credentialId,
       credentialLabel: "main key",

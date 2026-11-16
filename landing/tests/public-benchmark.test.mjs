@@ -652,12 +652,14 @@ test("a task name holding markup renders as text", () => {
   assert.match(root.textContent, /<img src=x/);
 });
 
-test("nothing on the page names a group or opens further", () => {
+test("nothing on the page names a group or opens further, but the (i) cards, which carry the app's words", () => {
   const { root, view } = page();
   view.setParts(parts(), true);
   click(root, "Show all graded runs");
   view.setRuns(0, FIRST_RUNS());
-  assert.doesNotMatch(root.textContent, /model group/i);
+  const shown = root.cloneNode(true);
+  for (const card of shown.querySelectorAll(".aboutCard")) card.remove();
+  assert.doesNotMatch(shown.textContent, /model group/i);
   assert.equal(heads(root).includes("Group"), false);
   for (const banned of ["Details", "Queued", "Group"]) assert.equal(heads(root).includes(banned), false);
   assert.deepEqual([...root.querySelectorAll("a")].map(link => link.getAttribute("href")), ["/benchmarks/"]);
@@ -687,7 +689,7 @@ test("with no listing named the page opens the list, reading only the cards", ()
   const { document } = parseHTML("<!doctype html><html><body><main></main></body></html>");
   const root = document.querySelector("main");
   const { FakeZero, made } = fakeZero();
-  startPublicBenchmark(root, "https://zero.example", null, FakeZero);
+  startPublicBenchmark(root, "https://zero.example", null, { Client: FakeZero });
   const [zero] = made;
   assert.equal(zero.views.length, 1);
   zero.onState({ name: "connected" });
@@ -703,7 +705,7 @@ test("the socket carries no credentials, keeps nothing, and a drop never falls b
   const root = document.querySelector("main");
   const { FakeZero, made } = fakeZero();
   const fetched = t.mock.method(globalThis, "fetch", async () => assert.fail("results never travel over fetch"));
-  startPublicBenchmark(root, "https://zero.example", LISTING, FakeZero);
+  startPublicBenchmark(root, "https://zero.example", LISTING, { Client: FakeZero });
   const [zero] = made;
   /** Click the button with this label. */
   const press = label => [...root.querySelectorAll("button")].find(node => node.textContent === label).click();
@@ -726,4 +728,121 @@ test("the socket carries no credentials, keeps nothing, and a drop never falls b
   assert.doesNotMatch(root.textContent, /Loading graded runs/);
   press("Hide all graded runs");
   assert.equal(runs.destroyed, true);
+});
+
+test("By task's measure is read through one bytask view at a time, asked once per measure", /** Fails if a switch keeps the last view, a measure is asked twice, or an empty result hands over nothing. */ async () => {
+  const { document } = parseHTML("<!doctype html><html><body><main></main></body></html>");
+  const root = document.querySelector("main");
+  const { FakeZero, made } = fakeZero();
+  const held = { ask: null, sets: [] };
+  /** A chart that draws nothing. */
+  const chart = { setOption() {}, resize() {}, dispatchAction() {}, dispose() {} };
+  /** A chart module whose every chart is the quiet one. */
+  const loadCharts = async () => ({ init: /** The quiet chart. */ () => chart });
+  /** A See more module that keeps the ask it is given and every `bytask` part handed to it. */
+  const loadMore = async () => ({
+    mountMore: /** Keep *ask*. */ (doc, host, charts, ask) => {
+      held.ask = ask;
+      return { set: /** Keep *byTask*. */ (rows, tile, measured, byTask) => held.sets.push(byTask), redraw() {} };
+    },
+  });
+  startPublicBenchmark(root, "https://zero.example", LISTING, { Client: FakeZero, loadCharts, loadMore });
+  const [zero] = made;
+  const analysis = JSON.parse(readFileSync(new URL("./fixtures/public-analysis-part.json", import.meta.url), "utf8"));
+  zero.views[0].fire([...parts(), { listingId: LISTING, part: "analysis", digest: "d", content: analysis }, MEASURES], "complete");
+  await new Promise(resolve => setTimeout(resolve, 0));
+  root.querySelector(".moreButton").click();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  held.ask("input_tokens");
+  const first = zero.views.at(-1);
+  assert.deepEqual(first.query.args, { listing: LISTING, measure: "input_tokens" });
+  held.ask("input_tokens");
+  assert.equal(zero.views.at(-1), first, "the same measure is not asked again");
+  const part = { groups: ["g0"], tasks: [{ org: "acme", name: "wide", means: [1], n: [1] }] };
+  first.fire([{ listingId: LISTING, part: "bytask:input_tokens", digest: "b", content: part }], "complete");
+  assert.deepEqual(held.sets.at(-1), { measure: "input_tokens", part });
+  held.ask("output_tokens");
+  assert.equal(first.destroyed, true, "the last measure's view goes");
+  const second = zero.views.at(-1);
+  assert.deepEqual(second.query.args, { listing: LISTING, measure: "output_tokens" });
+  second.fire([], "complete");
+  assert.deepEqual(held.sets.at(-1), { measure: "output_tokens", part: null }, "a listing with no part for the measure hands over none");
+});
+
+/** A `measures` part with no rows, as a writer that knows measures stores it. */
+const MEASURES = { listingId: LISTING, part: "measures", digest: "m", content: { rows: [] } };
+/** A `bytask` part for *measure* holding one task. */
+const byTaskRow = measure => ({ listingId: LISTING, part: `bytask:${measure}`, digest: "b", content: { groups: ["g0"], tasks: [{ org: "acme", name: "wide", means: [1], n: [1] }] } });
+
+/** A results page whose page query first returns *rows* as *result*, with See more open; it keeps every `bytask` part
+ *  the page hands By task and the ask See more was given. */
+async function byTaskPage(rows, result = "complete") {
+  const { document } = parseHTML("<!doctype html><html><body><main></main></body></html>");
+  const root = document.querySelector("main");
+  const { FakeZero, made } = fakeZero();
+  const held = { ask: null, sets: [] };
+  /** A chart that draws nothing. */
+  const chart = { setOption() {}, resize() {}, dispatchAction() {}, dispose() {} };
+  /** A See more module that keeps its ask and every `bytask` part handed to it. */
+  const loadMore = async () => ({
+    mountMore: /** Keep *ask*. */ (doc, host, charts, ask) => {
+      held.ask = ask;
+      return { set: /** Keep *byTask*. */ (rows, tile, measured, byTask) => held.sets.push(byTask), redraw() {} };
+    },
+  });
+  startPublicBenchmark(root, "https://zero.example", LISTING, { Client: FakeZero, loadCharts: async () => ({ init: () => chart }), loadMore });
+  const [zero] = made;
+  const analysis = JSON.parse(readFileSync(new URL("./fixtures/public-analysis-part.json", import.meta.url), "utf8"));
+  const page = [...parts(), { listingId: LISTING, part: "analysis", digest: "d", content: analysis }];
+  zero.views[0].fire([...page, ...rows], result);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  root.querySelector(".moreButton").click();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  /** The `bytask` views the page made. */
+  const asked = () => zero.views.filter(view => view.query.args.measure !== undefined);
+  return { zero, held, page, asked };
+}
+
+test("an old Zero, whose page query returns the bytask parts, feeds By task from them and is never sent the bytask query", /** Fails if the client asks a server that does not know the query. */ async () => {
+  const { held, asked } = await byTaskPage([MEASURES, byTaskRow("input_tokens"), byTaskRow("output_tokens")]);
+  held.ask("input_tokens");
+  assert.deepEqual(held.sets.at(-1), { measure: "input_tokens", part: byTaskRow("input_tokens").content });
+  held.ask("output_tokens");
+  assert.deepEqual(held.sets.at(-1), { measure: "output_tokens", part: byTaskRow("output_tokens").content });
+  assert.equal(asked().length, 0);
+});
+
+test("a new Zero, whose complete page holds measures and no bytask part, is sent the bytask query once per picked measure", /** Fails if the query is not sent, or sent twice for one measure. */ async () => {
+  const { held, asked } = await byTaskPage([MEASURES]);
+  held.ask("input_tokens");
+  held.ask("input_tokens");
+  assert.deepEqual(asked().map(view => view.query.args.measure), ["input_tokens"]);
+  held.ask("output_tokens");
+  assert.deepEqual(asked().map(view => view.query.args.measure), ["input_tokens", "output_tokens"]);
+});
+
+test("a page with no measures part, an old API, asks nothing for By task", /** Fails if the client asks for a part no writer stores. */ async () => {
+  const { held, asked } = await byTaskPage([]);
+  held.ask("input_tokens");
+  assert.equal(asked().length, 0);
+  assert.equal(held.sets.filter(Boolean).length, 0);
+});
+
+test("a partial page decides nothing: the query waits for the complete result, and goes if that result still has no bytask part", /** Fails if a partial first paint sends the query. */ async () => {
+  const { zero, held, page, asked } = await byTaskPage([MEASURES], "unknown");
+  held.ask("input_tokens");
+  assert.equal(asked().length, 0);
+  zero.views[0].fire([...page, MEASURES], "complete");
+  assert.deepEqual(asked().map(view => view.query.args.measure), ["input_tokens"]);
+});
+
+test("a partial old-Zero page holding another measure's bytask part waits, then hands the measure's part or none, and never sends the query", /** Fails if partial rows are read as the measure's absence, or the client asks a server that does not know the query. */ async () => {
+  const { zero, held, page, asked } = await byTaskPage([MEASURES, byTaskRow("output_tokens")], "unknown");
+  held.ask("input_tokens");
+  assert.equal(held.sets.some(/** Whether *set* is Input tokens'. */ set => set?.measure === "input_tokens"), false, "a partial page decides nothing");
+  zero.views[0].fire([...page, MEASURES, byTaskRow("output_tokens"), byTaskRow("input_tokens")], "unknown");
+  assert.deepEqual(held.sets.at(-1), { measure: "input_tokens", part: byTaskRow("input_tokens").content }, "the part, once a page holds it");
+  zero.views[0].fire([...page, MEASURES, byTaskRow("output_tokens")], "complete");
+  assert.deepEqual(held.sets.at(-1), { measure: "input_tokens", part: null }, "none, only once the page is complete without it");
+  assert.equal(asked().length, 0);
 });

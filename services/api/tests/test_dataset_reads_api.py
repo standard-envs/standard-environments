@@ -294,8 +294,8 @@ async def _score(
     cost_usd: float | None = None,
     include_runtime: bool = False,
     judge_model: str = "task_default",
-    judge_source: CredentialSource = CredentialSource.PLATFORM,
-    route: CredentialSource = CredentialSource.PLATFORM,
+    judge_source: CredentialSource = CredentialSource.OWNER_KEYS,
+    route: CredentialSource = CredentialSource.OWNER_KEYS,
 ) -> Trial:
     """Record one graded trial of `job` on `task`; `route` is the agent's credential
     route, kept on the stored document and left out of the round's digest."""
@@ -1804,7 +1804,7 @@ async def test_one_judge_on_two_credential_routes_is_listed_once(
             judge_source=(
                 CredentialSource.BYO_API_KEY
                 if index == 0
-                else CredentialSource.PLATFORM
+                else CredentialSource.OWNER_KEYS
             ),
         )
 

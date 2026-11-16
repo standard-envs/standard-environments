@@ -1,6 +1,6 @@
 """Task API responses: taxonomy, run readiness and fork origin, attached in batches."""
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -17,7 +17,7 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import ForkOriginRead, TaskRead, TaskTaxonomyAssignmentRead
 from ge_api.services.run_admission import run_readiness
-from ge_api.services.task_access import visible_to
+from ge_api.services.task_access import runnable_to, visible_to
 from ge_core.models.review import ReviewState
 from ge_core.ports.identity import Principal
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
@@ -163,25 +163,21 @@ async def attach_source_benchmark(
             read.source_benchmark = nearest.get(read.forked_from_digest)
 
 
-async def attach_fork_origin(
-    session: AsyncSession, principal: Principal, reads: Sequence[TaskRead]
-) -> None:
-    """Set each fork's `fork_origin` in one query, using the task pages' read rule so no
-    version the reader cannot open is named. Only accepted versions count as newer."""
-    parents = {read.forked_from_digest for read in reads if read.forked_from_digest}
-    if not parents:
-        return
-    # Kept out of `attach_source_benchmark`'s walk, which is the same for every reader,
-    # because this query filters by the reader. A line is `(org, name)`: no write
-    # renames a task, ingest numbers and supersedes versions on that pair, and a
-    # trigger keeps `forked_from_digest` immutable (review, 2026-11-14).
+def fork_origins_query(principal: Principal, parents: sa.Select) -> sa.Select:
+    """Project visible origins with their newest accepted and runnable versions."""
+    # Origin visibility depends on the reader; a line's immutable identity is
+    # (org, name), and the fork-parent digest remains fixed for each version.
     origin = (
         sa.select(Task.digest, Task.org, Task.name, Task.version)
-        .where(Task.digest == sa.any_(text_array(parents)), visible_to(principal))
+        .where(Task.digest.in_(parents), visible_to(principal))
         .cte("fork_origin")
     )
     newer = (
-        sa.select(origin.c.digest, sa.func.max(Task.version).label("latest"))
+        sa.select(
+            origin.c.digest,
+            sa.func.max(Task.version).label("latest"),
+            sa.func.max(Task.version).filter(runnable_to(principal)).label("runnable"),
+        )
         .select_from(origin)
         .join(
             Task,
@@ -195,18 +191,48 @@ async def attach_fork_origin(
         .group_by(origin.c.digest)
         .subquery()
     )
+    return sa.select(
+        origin.c.digest, origin.c.version, newer.c.latest, newer.c.runnable
+    ).outerjoin(newer, newer.c.digest == origin.c.digest)
+
+
+async def fork_origins(
+    session: AsyncSession, principal: Principal, parents: Collection[str]
+) -> dict[str, tuple[int, int | None, bool]]:
+    """Visible origins and whether the newest accepted version is runnable; one query,
+    none for no parents."""
+    if not parents:
+        return {}
     rows = await session.execute(
-        sa.select(origin.c.digest, origin.c.version, newer.c.latest).outerjoin(
-            newer, newer.c.digest == origin.c.digest
-        )
+        fork_origins_query(principal, sa.select(sa.func.unnest(text_array(parents))))
     )
-    found = {
-        digest: ForkOriginRead(version=version, latest_version=latest)
-        for digest, version, latest in rows.tuples()
+    return {
+        digest: (version, latest, latest is not None and runnable == latest)
+        for digest, version, latest, runnable in rows.tuples()
     }
+
+
+async def attach_fork_origin(
+    session: AsyncSession, principal: Principal, reads: Sequence[TaskRead]
+) -> None:
+    """Set each fork's `fork_origin` from `fork_origins`; `can_update` also needs the
+    reader to own the fork's newest version."""
+    found = await fork_origins(
+        session,
+        principal,
+        {read.forked_from_digest for read in reads if read.forked_from_digest},
+    )
     for read in reads:
-        if read.forked_from_digest is not None:
-            read.fork_origin = found.get(read.forked_from_digest)
+        if read.forked_from_digest is None or read.forked_from_digest not in found:
+            continue
+        version, latest, copyable = found[read.forked_from_digest]
+        read.fork_origin = ForkOriginRead(
+            version=version,
+            latest_version=latest,
+            can_update=copyable
+            and read.contributor_id == principal.user_id
+            and read.superseded_by_task_id is None,
+        )
 
 
 async def task_reads(
@@ -239,6 +265,8 @@ __all__ = [
     "attach_run_readiness",
     "attach_source_benchmark",
     "attach_task_taxonomy",
+    "fork_origins",
+    "fork_origins_query",
     "task_read",
     "task_reads",
 ]

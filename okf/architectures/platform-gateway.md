@@ -47,6 +47,7 @@ sources:
   - resource: "services/api/src/ge_api/services/job_serving_providers.py"
   - resource: "services/api/src/ge_api/db/tables/ledger.py"
   - resource: "services/api/migrations/versions/20261107_job_serving_providers.py"
+  - resource: "services/api/migrations/versions/20261114_serving_provider_calls_only.py"
 verified:
   - by: "claude/docker-auto-publish"
     at: "2026-10-12T17:00:00Z"
@@ -623,9 +624,9 @@ not depend on metadata. Local authentication behavior remains unchanged.
 
 ## Owner-only platform spend (invite friends, 2026-09-25)
 
-Only the owner (role `admin`) may launch or retry a run the platform gateway funds, except for local `dev_header` fixtures. Local OIDC logins require the owner. `services/platform_spend.py` holds the rule: `may_spend_platform` requires `is_owner` or both `settings.is_local_environment` and the `dev_header` identity backend, and `platform_funded` counts the `platform` funding route unless every model on it is served by a self-hosted entry (the route's `entry_model` and its judge are both self-hosted aliases, whichever shape the route has). `submit_task_job` and `retry_run_group_failures` refuse everyone else with `PLATFORM_SPEND_REFUSAL`; the retry checks the acting principal because a clone keeps the original submitter. The agent roster omits the platform model route for a non-owner and says why, and the judge picker lists no platform-billed judges for them. Devs and contributors launch with their own provider credentials. The keys are the owner's own, so since 2026-11-14 (#1581) the refusal, the judge reason ("This judge is billed to the owner's own key."), the roster reason ("This harness runs only on the owner's own key.") and the route badge ("<Provider> · owner's key") all say that, on every lane; the `platform` route name and `PLATFORM_SPEND_REFUSAL` stay as identifiers until the rename.
+Only the owner (role `admin`) may launch or retry a run the platform gateway funds, except for local `dev_header` fixtures. Local OIDC logins require the owner. `services/owner_key_spend.py` holds the rule: `may_spend_owner_keys` requires `is_owner` or both `settings.is_local_environment` and the `dev_header` identity backend, and `spends_owner_keys` counts a route unless it is a caller's own key or every model on it is served by a self-hosted entry (the route's `entry_model` and its judge are both self-hosted aliases, whichever shape the route has). A route is a caller's own key exactly when it names a credential (`JobGatewayRoute.is_byok`); the `funding_route` column only restates that. `submit_task_job` and `retry_run_group_failures` refuse everyone else with `OWNER_KEYS_SPEND_REFUSAL`; the retry checks the acting principal because a clone keeps the original submitter. The agent roster omits the owner's-keys model route for a non-owner and says why, and the judge picker lists no judges billed to the owner's keys for them. Devs and contributors launch with their own provider credentials. The keys are the owner's own, so since 2026-11-14 (#1581) the refusal, the judge reason ("This judge is billed to the owner's own key."), the roster reason ("This harness runs only on the owner's own key.") and the route badge ("<Provider> · owner's key") all say that, on every lane. #1581 renamed the identifiers (`platform_spend.py`, `may_spend_platform`, `platform_funded`, `PLATFORM_SPEND_REFUSAL`) in code; the stored and wire values stay `platform` this release, and a later release drops `funding_route` and flips the names the API sends.
 
-Agent retries and regrades take the same gate. `_retry_gateway_route` refuses a non-owner a cloned platform-funded route, and `_regrade_judge_route` refuses a switch to a platform-billed judge, and `_regrade_source_judge_route` refuses a kept one (2026-10-10), so `POST /jobs/{id}/retry-agent` and `POST /trials/{id}/retry-grading` answer 409 `PLATFORM_SPEND_REFUSAL`.
+Agent retries and regrades take the same gate. `_retry_gateway_route` refuses a non-owner a cloned route on the owner's keys, and `_regrade_judge_route` refuses a switch to a judge billed to them, and `_regrade_source_judge_route` refuses a kept one (2026-10-10), so `POST /jobs/{id}/retry-agent` and `POST /trials/{id}/retry-grading` answer 409 `OWNER_KEYS_SPEND_REFUSAL`.
 
 ## Self-hosted deployment sampling (2026-10-04)
 
@@ -990,7 +991,41 @@ per group, keyed by job, model and provider, in the same transaction as the
 rest of the settle. A replay writes those totals again and does not add them.
 Deleting the job deletes the rows. `cache_share_by_provider` reads the calls,
 tokens and cache-read share. There is no UI, no backfill and no
-`provider.order`. Runs that bypass the gateway are not in this table.
+`provider.order`.
+
+Direct-lane ports (2026-11-14, #1610) call LiteLLM from the runner, so their
+calls skip the gateway. Atlas, APEX-SWE, the Archipelago family, EnterpriseBench
+and EnterpriseOps all share one tally, `Usage` in `benchmark_agents/model.py`.
+It counts each reply's `provider` and writes `{provider: calls}` into the
+trial's `agent_result.metadata.served_by_calls`. A reply that names no provider
+is not counted, the same as a spend row with no `served_by`. Archipelago
+Singleshot is the one port that streams, and LiteLLM's stream wrapper drops
+OpenRouter's `provider` from every chunk and from `stream_chunk_builder`'s reply,
+so its trials record no providers (#1894). `test_litellm_openrouter_provider.py`
+checks the non-streamed path against an OpenRouter-shaped local server. Every ingest
+(`ingest_job_result`, which the worker, corpus import and CLI import all call)
+then runs `record_trial_serving_providers`. It sums the job's stored trials into
+calls-only rows, which hold calls and no tokens, through the same upsert as the
+gateway path. The model is the trial's `provider/name`, `calls` is set, and the
+three token columns are null. Migration `5d2e8b7c1f43` made `prompt_tokens`
+nullable for this. Harbor leaves a multi-step trial's top-level `agent_result`
+null, so its counts come from the steps that ran an agent
+(`step_results[i].agent_result`, picked by `STEPS_WITH_AGENT_JSONPATH`). Each
+ingest deletes the job's calls-only rows and writes the sum over every stored
+trial in the same transaction. A replay writes the same totals, a trial that
+lands later is added once, and a corpus re-import with no receipt, which
+replaces a trial's payload, leaves only the new counts. A job with a
+`job_gateway_routes` row is skipped, because the gateway log already counts its
+calls under the gateway's model name.
+
+On a conflict, a row with token counts wins. A calls-only row is inserted for a
+new key and replaces another calls-only row. It never changes a row that has
+token counts, so that row's calls and tokens still describe the same calls. A
+gateway row replaces a calls-only row. `cache_share_by_provider` reports a
+prompt-token total, like a cache count, only when every row in the group has
+one. Harbor's own LiteLLM client on a bring-your-own OpenRouter key (terminus-2
+and the other fork agents) still drops the provider, so those runs have no row
+until the Harbor fork reads it (#1610's later slices).
 
 Whether a model caches, and whether marking helps, is measured with the
 [prompt-cache probe](../runbooks/prompt-cache-probe.md). It is one manual command

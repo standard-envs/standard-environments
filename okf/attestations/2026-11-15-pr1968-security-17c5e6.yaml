@@ -1,0 +1,7 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/pr1968-security"
+  at: "2026-11-15T23:22:18Z"
+  kind: reread
+  status: pass
+  method: "Reread the fork-update merge and save paragraphs against the iterative component tree and missing-parent completion helper. Verified independent output parity across 500 merge and 500 parent-completion scenarios; reviewed before/after CPU measurements and focused fork-update test evidence. Other note sections and whole-request latency were not reverified."
+  details: "Preview classification reuses one iterative component tree; saves add each missing parent directory once, removing repeated ancestor reconstruction on deeply nested manifests."
