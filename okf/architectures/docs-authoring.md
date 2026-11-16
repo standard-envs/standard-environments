@@ -80,7 +80,7 @@ reason and `NO_OWN_CREDENTIAL`), the labels `compute-usage.tsx` and `compute-usa
 floor and both switch defaults against `plugin_launch`.
 `validate-and-push` states what stops `se push` (a structure failure or a flagged credential stops
 it; a missing `[ge]` profile or canary only prints a note), how `--allow` globs clear a checked file,
-and that `--repo` says after the upload whether that GitHub repository is connected (`repo-sources.md`);
+and that `--repo` says after the upload whether that GitHub repository is connected, even when a `--trust` receipt is then refused, and which URLs it takes (`repo-sources.md`);
 the `cli` guide's options table lists `--repo` beside `--trust` and `--allow`.
 The API keys guide's Call models section (`settings-api-keys-call-models`) gives the gateway
 address, header, model and level, one `curl` per protocol and each refusal. Its examples name
