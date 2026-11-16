@@ -70,7 +70,7 @@ No other package changed in either lock.
 Dependencies rule 2 asks for 14 days.
 The npm registry dates `next` 16.4.5 to 2026-11-03 18:01Z, and the other eleven packages the locks add to between 17:49Z and 17:56Z.
 On 2026-11-16 each is 13.2 days old, so all twelve are about a day short; the 14-day mark is 2026-11-17 at roughly 18:01Z.
-The principal asked for the bump on 2026-11-16 after being told it was a day under the floor.
+The principal asked for the bump on 2026-11-16 after being told it was a day under the floor, and confirmed the same day that this is their approval of the exception, although no Aikido issue sits behind it.
 
 `web/pnpm-workspace.yaml` gains a `minimumReleaseAgeExclude` list of exactly those twelve versions, and `ramp-up/pnpm-workspace.yaml` replaces its 16.4.1 entries with the same twelve.
 `minimumReleaseAge` stays `20160`.
