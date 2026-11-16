@@ -7,6 +7,7 @@ import time
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import asyncpg
 import pytest
@@ -458,30 +459,56 @@ async def test_a_failing_pass_keeps_doubling_its_wait_with_no_ceiling(monkeypatc
     assert waited == [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0]
 
 
+async def settle(queue):
+    """Drain the notices a setup write committed."""
+    await asyncio.wait_for(queue.notices.get(), 2)
+    await asyncio.sleep(0.2)
+    while not queue.notices.empty():
+        queue.notices.get_nowait()
+
+
 async def test_the_reconcile_wakes_the_consumer_only_while_a_listing_waits(queue):
-    """The `cli-listing-asks` pass sends the queue's notice for a request under no
-    active lease, so one a long failure backoff left drains within one period."""
-
-    async def settle():
-        """Drain the notices a setup write committed."""
-        await asyncio.wait_for(queue.notices.get(), 2)
-        await asyncio.sleep(0.2)
-        while not queue.notices.empty():
-            queue.notices.get_nowait()
-
+    """The `cli-listing-asks` pass sends the queue's notice for a request a claim could
+    lease, so one a long failure backoff left drains within one period."""
     pending = queue.deps.sessions
     assert await listing.wake_for_waiting_listings(pending) is False
     await asyncio.sleep(0.2)
     assert queue.notices.empty()
     await enqueue(queue)
-    await settle()
+    await settle(queue)
     async with pending() as session, session.begin():
-        await claim_listings(session, lease=timedelta(seconds=0.4), limit=1)
-    await settle()
+        await claim_listings(session, lease=timedelta(seconds=1.5), limit=1)
+    await settle(queue)
     assert await listing.wake_for_waiting_listings(pending) is False
-    await asyncio.sleep(0.5)
+    await asyncio.sleep(1.5)
     assert await listing.wake_for_waiting_listings(pending) is True
-    await asyncio.wait_for(queue.notices.get(), 2)
+    notice = await asyncio.wait_for(queue.notices.get(), 2)
+    assert notice == listing.LISTING_QUEUE_SUBJECT
+
+
+async def test_the_reconcile_leaves_a_request_its_principal_holds_to_the_lease(queue):
+    """A request queued behind another of its principal's live lease is not claimable,
+    so the pass sends no notice for it until that lease ends."""
+    pending = queue.deps.sessions
+    await enqueue(queue)
+    async with pending() as session, session.begin():
+        await request_listing(
+            session,
+            user_id="lister",
+            harness="codex",
+            credential_id=uuid4(),
+            version="0.159.3",
+        )
+    await settle(queue)
+    async with pending() as session, session.begin():
+        claims = await claim_listings(session, lease=timedelta(seconds=1.5), limit=2)
+    assert len(claims) == 1
+    await settle(queue)
+    assert await listing.wake_for_waiting_listings(pending) is False
+    await asyncio.sleep(1.5)
+    assert await listing.wake_for_waiting_listings(pending) is True
+    notice = await asyncio.wait_for(queue.notices.get(), 2)
+    assert notice == listing.LISTING_QUEUE_SUBJECT
 
 
 def _queue_read_error(driver_error: Exception) -> sa.exc.DBAPIError:

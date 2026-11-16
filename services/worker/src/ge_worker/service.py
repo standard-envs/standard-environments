@@ -6618,14 +6618,16 @@ class JobService:
         wait, so asks a failing pass left drain within minutes; the wakes sent."""
         return int(await wake_for_waiting_asks(self._sessionmaker))
 
+    # Review: "gate the display and gateway-sync wakes like the listing one" was shown
+    # invalid: a notice no consumer hears is dropped, so each costs one read a period.
     async def wake_display_preparation_asks(self) -> int:
         """One `display-preparation-asks` pass: wake the display consumer when a request
         is due, so work a long failure backoff left drains; the wakes sent."""
         return int(await wake_for_due_display_jobs(self._sessionmaker))
 
     async def wake_cli_listing_asks(self) -> int:
-        """One `cli-listing-asks` pass: wake the listing consumer when a request has no
-        live lease, on a deployment that lists (the main VM); the wakes sent."""
+        """One `cli-listing-asks` pass: wake the listing consumer when a claim could
+        lease a request, on a deployment that lists (the main VM); the wakes sent."""
         if not self._services.settings.cli_model_listing_enabled:
             return 0
         return int(await wake_for_waiting_listings(self._sessionmaker))

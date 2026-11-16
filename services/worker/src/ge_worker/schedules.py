@@ -66,7 +66,8 @@ def housekeeping(
         Sweep("analyze-rebuild-ask", timedelta(minutes=5), "ask_for_analyze_rebuilds"),
         # The one timer over compute usage asks: its consumer's backoff has no ceiling.
         Sweep("compute-usage-asks", timedelta(minutes=5), "wake_compute_usage_asks"),
-        # The same one timer for the display, CLI listing and gateway-sync queues.
+        # Review: "three more timers" was shown invalid: the display, CLI listing and
+        # gateway-sync rows join the one reconcile loop, as `compute-usage-asks` did.
         Sweep(
             "display-preparation-asks",
             timedelta(minutes=5),

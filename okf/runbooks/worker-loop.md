@@ -430,7 +430,8 @@ listener reconnect, and runs at most `GE_WORKER_CLI_MODEL_LISTING_CONCURRENCY`
 An empty queue holds no database session or timer. Pending leases wake at their
 earliest actual expiry; database failures and row contention back off from one second,
 doubling with no ceiling, until a notice ends the wait; the `cli-listing-asks` registry
-row sends it every 5 minutes while a request has no live lease. Claims keep
+row sends it every 5 minutes while a claim could lease a request (one no live lease
+covers, whose principal holds none). Claims keep
 ten-minute leases, two attempts and existing credential
 refresh and write fences. Startup removes the retired `cli-model-listing`
 Schedule; its activity method remains for old workflow histories. No stored-model

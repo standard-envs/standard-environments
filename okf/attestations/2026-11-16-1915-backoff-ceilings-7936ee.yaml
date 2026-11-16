@@ -54,3 +54,31 @@
   status: unknown
   method: "Dependency-only: Searched the note for backoff, 30 s, thirty, display preparation, cli listing, gateway sync, unconditional, reconcile, registry, schedules.py, temporal-orchestration, queue: and no ceiling. Its only temporal-orchestration.md hit is the resource line and its only registry hits are Artifact Registry and a registry check in a 2026-10-30 retry note. Did not read the rest of the note."
   details: "None of the changed claims appears in it."
+- note: "okf/architectures/live-events.md"
+  by: "claude/1915-backoff-ceilings"
+  at: "2026-11-16T19:14:54Z"
+  kind: reread
+  status: pass
+  method: "Read the listing wake sentence against _claimable, listings_waiting and claim_listings in user_cli_models.py and wake_for_waiting_listings in cli_model_listing.py after the wake took the claim's own predicate. Did not re-read the rest of the note."
+  details: "The CLI listing wake sends its notice when a claim could lease a request: one no live lease covers whose principal holds no live lease, the claim's own predicate."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/1915-backoff-ceilings"
+  at: "2026-11-16T19:14:56Z"
+  kind: reread
+  status: pass
+  method: "Read the listing wake sentence against _claimable, listings_waiting and claim_listings in user_cli_models.py and wake_for_waiting_listings in cli_model_listing.py after the wake took the claim's own predicate. Did not re-read the rest of the note."
+  details: "The cli-listing-asks row wakes the consumer while a claim could lease a request, not while any request lacks a lease."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/1915-backoff-ceilings"
+  at: "2026-11-16T19:14:57Z"
+  kind: reread
+  status: pass
+  method: "Read the listing wake sentence against _claimable, listings_waiting and claim_listings in user_cli_models.py and wake_for_waiting_listings in cli_model_listing.py after the wake took the claim's own predicate. Did not re-read the rest of the note."
+  details: "The cli-listing-asks row wakes the consumer while a claim could lease a request."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/1915-backoff-ceilings"
+  at: "2026-11-16T19:14:59Z"
+  kind: reread
+  status: pass
+  method: "Read the listing wake sentence against _claimable, listings_waiting and claim_listings in user_cli_models.py and wake_for_waiting_listings in cli_model_listing.py after the wake took the claim's own predicate. Did not re-read the rest of the note."
+  details: "The cli-listing-asks row wakes the consumer while a claim could lease a request."

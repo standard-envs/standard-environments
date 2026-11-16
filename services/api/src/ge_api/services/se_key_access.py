@@ -417,6 +417,8 @@ async def run_gateway_sync(
 ) -> None:
     """Serve each ask as it commits; asks outstanding at start or after a reconnect
     are drained with no new event, and a failure backs off before its retry."""
+    # Review: "a notice ends the backoff early" was shown invalid: the reconcile row
+    # drains a long backoff's asks only through a notice, as in the other consumers.
     backoff = FIRST_BACKOFF_SECONDS
     with worker_wakes.subscription([SYNC_SUBJECT]) as changed:
         while not stop.is_set():

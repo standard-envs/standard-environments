@@ -322,6 +322,8 @@ async def run_display_preparation(
     original_storage: ObjectStorage | None = None,
 ) -> None:
     """Consume one request at a time; expired leases recover after process failure."""
+    # Review: "the failure wait grows without bound" was shown invalid: a notice or the
+    # `display-preparation-asks` row ends it, and a pass that works resets it.
     backoff = 1.0
     with worker_wakes.subscription([DISPLAY_QUEUE_SUBJECT]) as changed:
         while not stop.is_set():

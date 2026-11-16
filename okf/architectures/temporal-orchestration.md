@@ -550,7 +550,7 @@ The consumer waits without holding a database session. An empty queue has no tim
 a pending lease sets one timer for its actual earliest expiry. Failed database
 operations, including a locked ready row, back off from one second, doubling with no
 ceiling; the `cli-listing-asks` registry row wakes the consumer every 5 minutes while a
-request has no live lease.
+claim could lease a request (one no live lease covers, whose principal holds none).
 Claims select eligible JSON requests before the row limit, retain `SKIP LOCKED`,
 ten-minute leases and the two-attempt timeout, and keep the existing credential
 refresh, revocation, secret-rotation and last-good-list rules. No stored-list TTL

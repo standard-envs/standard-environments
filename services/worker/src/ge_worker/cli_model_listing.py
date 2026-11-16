@@ -120,8 +120,8 @@ async def _wait_for_listing_change(
 
 
 async def wake_for_waiting_listings(sessions: async_sessionmaker[AsyncSession]) -> bool:
-    """The reconcile's `cli-listing-asks` pass: send the consumer's notice when a
-    request has no live lease, so one a long failure backoff left drains in a period."""
+    """The reconcile's `cli-listing-asks` pass: send the consumer's notice when a claim
+    could lease a request, so one a long failure backoff left drains in a period."""
     async with sessions() as session, session.begin():
         if not await listings_waiting(session):
             return False
