@@ -55,6 +55,16 @@ async def drain_beside() -> None:
     await asyncio.gather(*_running, return_exceptions=True)
 
 
+async def stop_beside() -> None:
+    """Cancel this loop's background starts and wait for them, before a process disposes
+    its engine; each caller's row keeps the work for its next ask or start pass."""
+    loop = asyncio.get_running_loop()
+    tasks = [task for task in _running if task.get_loop() is loop]
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
 async def _run(start: Callable[[], Awaitable[None]], what: str) -> bool:
     """Await *start*, keeping its failure out of the writer; True when it succeeded."""
     try:

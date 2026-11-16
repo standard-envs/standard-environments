@@ -31,6 +31,7 @@ from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from ge_api.authoring_schemas import AuthoringErrorCode, AuthoringErrorRead
+from ge_api.db.background import stop_beside
 from ge_api.db.session import (
     dispose_engine,
     get_sessionmaker,
@@ -376,6 +377,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         set_dispatcher_waker(None)
         set_rebuild_starter(None)
         set_score_drain_starter(None)
+        # The start pass and every background start end before the engine does.
+        await stop_beside()
         await cancel_live_report(live_tasks)
         await cancel_platform_catalog_warm(warm_tasks)
         try:

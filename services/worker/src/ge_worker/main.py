@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from temporalio.client import Client
 from temporalio.worker import Worker
 
+from ge_api.db.background import stop_beside
 from ge_api.db.session import (
     dispose_engine,
     get_sessionmaker,
@@ -542,6 +543,8 @@ async def serve(settings: WorkerSettings) -> None:
         if not listener.closed:
             await listener.close()
         await service.close()
+        # The start pass and every background start end before the engine does.
+        await stop_beside()
         await dispose_engine()
         if lease is not None:
             await lease.release()
@@ -595,6 +598,7 @@ async def serve_scores(
                 )
     finally:
         set_rebuild_starter(None)
+        await stop_beside()
         await dispose_engine()
         logger.info("score worker stopped")
 

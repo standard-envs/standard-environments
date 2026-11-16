@@ -1053,7 +1053,10 @@ the API, the job worker, the score worker and the dataset orchestrator each run
 `ask_owed_rebuilds` once beside their start, after the start-up score projection where one
 runs, which starts every owner that still owes a pass (`marked_owners(owed=True)`): one
 holding a board mark, or one with a dirty `LeaderboardModelSettings` row and no mark (a
-setup a build has not yet cleared). The CLI, a short process, runs no start pass. From
+setup a build has not yet cleared). At shutdown each of those processes cancels its start
+pass and every start still running or waiting to retry, then disposes its engine
+(`stop_beside`); the marks keep that work for the next process's start pass. The CLI, a
+short process, runs no start pass and waits for its starts instead (`drain_beside`). From
 2026-11-14 to 2026-11-16 the worker's housekeeping loop ran that pass every 5 minutes
 (`analyze-rebuild-ask`), and every read above asked as well. The start is `AnalyzeBoardRebuildWorkflow` on the control queue, id
 `analyze-rebuild-{kind}-{owner}` with `USE_EXISTING` and an `ask` signal, so any number of asks

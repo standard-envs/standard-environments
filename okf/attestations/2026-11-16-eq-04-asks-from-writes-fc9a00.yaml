@@ -68,3 +68,10 @@
   status: unknown
   method: "Dependency-only: Named only because a note or CLAUDE.md it depends on changed. Searched each for analyze-rebuild, rebuild, ask_owed, start_marked, sync/authorize asks, rule 11, shared recovery, housekeeping and durable demand: pre-push-reviews names Code rule 11 only for the polling-allowed marker form, which is unchanged; capacity-model and campaigns mention rebuilds and a sweep unrelated to asks; the other three have no match. None of the six was re-read."
   details: "No text in these notes describes the Analyze rebuild asks, the analyze-rebuild-ask row or the rule 11 clause this PR changed."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-04-asks-from-writes"
+  at: "2026-11-16T22:47:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start-pass paragraph against stop_beside and drain_beside in db/background.py and the shutdown blocks of the API lifespan, worker serve and serve_scores, and the orchestrator run()."
+  details: "Each long-running process cancels its start pass and background starts before disposing its engine (stop_beside); the CLI waits for its starts (drain_beside)."
