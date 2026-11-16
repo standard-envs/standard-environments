@@ -1081,7 +1081,9 @@ A pass that fails waits and runs again (2026-11-16). A pass in which a board or 
 setup failed keeps those marks and reports it with a non-retryable
 `AnalyzeRebuildStepFailed`, raised after the listing refresh, and a pass that runs out of
 its three attempts fails the same way. The run then waits 30 s (`REBUILD_GAP`) before the
-next pass, twice as long after each failed pass in a row with no ceiling; a clean pass
+next pass, twice as long after each failed pass in a row with no ceiling (past the longest
+timer Temporal holds, a protobuf Duration, which 35 failures in a row pass, it waits for
+an ask alone); a clean pass
 resets the wait, an ask ends it at once, and the count rides through continue-as-new
 (`failed_passes`, behind the `analyze-rebuild-failed-pass-wait` patch). Each failed pass
 logs the step's own warning and Temporal's `Completing activity as failed` at WARNING,

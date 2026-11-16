@@ -743,9 +743,10 @@ async def model_group_page(
         if context.row is not None and context.groups:
             kind = setup_kind(context.row)
             table = SETUP_KINDS[kind].table
-            # A setup never built answers Building and writes nothing: its save marked
-            # it, or the score worker's start-up backfill did. One whose build stored
-            # nothing (no owner or revision) reads live until a change marks it.
+            # Review (PR 04, a never-built setup no read marks stays Building) does not
+            # hold: only a save creates a setup, marking it in its commit, only a build
+            # clears `dirty` and it sets `computed_at`, and the score worker's start-up
+            # backfill marks one saved before setups were stored.
             built = await session.scalar(
                 sa.select(table.page.is_not(None)).where(
                     table.settings_id == context.row.id

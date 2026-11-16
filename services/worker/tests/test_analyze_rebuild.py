@@ -327,6 +327,27 @@ async def test_an_ask_ends_the_wait_after_a_failed_pass_at_once() -> None:
     assert len(passes.calls) == 2
 
 
+@pytest.mark.parametrize("failed_passes", [42, 100])
+async def test_a_wait_past_the_longest_timer_waits_for_an_ask(failed_passes) -> None:
+    """A doubled wait past what a timer and a `timedelta` hold (42 failures in a row is
+    the first) waits for an ask alone, and the ask runs the next pass."""
+    passes = Passes([STEP_FAILED, False])
+    async with _running(passes) as client:
+        owner = str(uuid4())
+        handle = await client.start_workflow(
+            "AnalyzeBoardRebuildWorkflow",
+            {"kind": "benchmark", "owner_id": owner, "failed_passes": failed_passes},
+            id=f"analyze-rebuild-benchmark-{owner}",
+            task_queue=QUEUE,
+            start_signal="ask",
+        )
+        await _passes_reach(passes, 1)
+        await _start(client, owner)
+        await _passes_reach(passes, 2)
+        await handle.result()
+    assert [call.failed_passes for call in passes.calls] == [failed_passes] * 2
+
+
 async def test_the_failed_passes_in_a_row_survive_a_continue_as_new(
     monkeypatch,
 ) -> None:

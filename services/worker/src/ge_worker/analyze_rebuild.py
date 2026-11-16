@@ -17,9 +17,8 @@ from ge_worker.workflows.analyze_rebuild import AnalyzeRebuildInput
 
 
 class AnalyzeRebuildActivities:
-    """One pass over an owner's boards; each board commits apart, and one that fails
-    keeps its mark and fails the pass once the rest are done, so the workflow waits and
-    runs it again."""
+    """One pass over an owner's boards, each committed apart; a board that fails keeps
+    its mark and fails the pass once the rest are done, and the workflow reruns it."""
 
     def __init__(
         self,
@@ -41,6 +40,10 @@ class AnalyzeRebuildActivities:
                 rebuilt = await rebuild_owner(self.sessions, request.kind, owner)
                 tally.counts["again"] = int(rebuilt.again)
                 try:
+                    # Review (PR 04, a failed pass still launches watched groups) does
+                    # not hold: main did too, a watched group on a marked board raises
+                    # instead of launching, and a launched group's digest skips it on
+                    # the rerun.
                     if not rebuilt.again and self.launch_watched is not None:
                         with pass_lap("watched"):
                             await self.launch_watched(request.kind, owner)

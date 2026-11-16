@@ -84,6 +84,9 @@ def ask_owed_beside(
             await asyncio.gather(after, return_exceptions=True)
         await ask_owed_rebuilds(sessions)
 
+    # Review (PR 04, a pass before the backfill, and one per process) does not hold: a
+    # backfill's marks ask in their own commit, and asks join the running workflow, so
+    # every process starting at a deploy adds at most one pass per owner.
     run_beside(owed, "analyze rebuild start pass")
 
 

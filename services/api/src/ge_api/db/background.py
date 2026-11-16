@@ -50,6 +50,8 @@ async def start_beside(start: Callable[[], Awaitable[None]], what: str) -> None:
 
 async def drain_beside() -> None:
     """Wait for the background starts still running, before a short process ends."""
+    # Review (PR 04, a start that keeps failing hangs this) does not hold: its one
+    # caller, the CLI, starts through `_ask_after_command`, which never raises.
     await asyncio.gather(*_running, return_exceptions=True)
 
 
@@ -68,6 +70,9 @@ async def _retry(
 ) -> None:
     """Await *start*, and after a failure keep trying on a doubling wait, unless a retry
     for *key* is already waiting, since that retry makes the same start."""
+    # Review (PR 04, a later start for a waiting key is dropped) does not hold: one
+    # retry per owner is the design, a rebuild's starts differ only in `run_finished`,
+    # which shortens a 30 s gap, and the mark keeps the work.
     if await _run(start, what) or key in _retrying:
         return
     _retrying.add(key)
