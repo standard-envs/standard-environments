@@ -236,11 +236,14 @@ re-copies the replica. Locally nothing restarts it, so run `mise run dev:zero` a
 until then pages read REST.
 
 zero-cache listens on every interface, so other hosts on the machine's network can reach
-its Zero and change-streamer ports. Zero 1.11.3 binds `host: "::"` in `HttpService`
+its Zero and change-streamer ports. Zero 1.11.5 binds `host: "::"` in `HttpService`
 (`out/zero-cache/src/services/http-service.js`), and its configuration has no setting
 that changes it (read 2026-11-16). The query server binds loopback only.
-What a host on the network could read from the change-streamer port was not tested; keep
-Zero stopped on a network you do not trust.
+On 1.11.5 the change-streamer refuses a connection that lacks its secret; `dev:zero` sets
+none, so zero-cache generates one at start (GHSA-5mv3-647j-j599; #2107 shows an
+unauthenticated WebSocket closed with `1002 unauthorized`). What a host on the network
+could do with the Zero port itself was not tested; keep Zero stopped on a network you do
+not trust.
 
 **Stop** it with one TERM to the script, from the checkout root, never its process group:
 

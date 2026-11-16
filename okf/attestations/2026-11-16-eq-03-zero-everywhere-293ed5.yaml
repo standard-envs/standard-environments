@@ -89,3 +89,17 @@
   status: pass
   method: "Reread the Zero stop paragraph against run_until_stopped and launch_zero in scripts/dev_zero.py, then started and stopped Zero once on web 3093"
   details: "PR #2089 review round 3 (2026-11-16): npm ci and the start script run in turn under one TERM handler, so a TERM during the first start's install stops it and Zero never starts, and a failed install ends the start with its code; both now stated."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "claude/eq-03-zero-everywhere"
+  at: "2026-11-16T23:15:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read after rebasing onto main 398015455, which carries #2107 (Zero 1.11.5): the network paragraph against 1.11.5's out/zero-cache/src/services/http-service.js (line 48 still binds host '::') and its zero-config.js (no bind-host setting), scripts/dev_zero.py (sets ZERO_CHANGE_STREAMER_PORT and no ZERO_CHANGE_STREAMER_SECRET, so 1.11.5 generates one) and #2107's refused unauthenticated change-streamer probe. The Zero port itself was not probed from another host."
+  details: "Names Zero 1.11.5 for the bind; the change-streamer now refuses a connection without its secret (GHSA-5mv3-647j-j599); only the Zero port stays untested from the network."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/eq-03-zero-everywhere"
+  at: "2026-11-16T23:15:55Z"
+  kind: reread
+  status: pass
+  method: "Re-read the rebase's conflict resolution: this PR's 'Which stacks run Zero' paragraph is unchanged and now sits before main's pin line, which names Zero 1.11.5 (#2107); this PR never edited the pin line (identical to the old base's)."
+  details: "Rebased onto main 398015455; no text change from this PR beyond its own paragraph."
