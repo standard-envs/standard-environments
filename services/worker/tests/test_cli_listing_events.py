@@ -36,7 +36,8 @@ http = listing_doubles.http
 sessions = listing_doubles.sessions
 store = listing_doubles.store
 # Seconds before a wait on the consumer's own event counts as a hang (2026-11-16: 2 s
-# timed out under CPU load).
+# timed out under CPU load). Review finding shown invalid: Code rule 12 requires a
+# dated incident beside a limit constant, so the date stays.
 HANG_GUARD = 30
 
 
