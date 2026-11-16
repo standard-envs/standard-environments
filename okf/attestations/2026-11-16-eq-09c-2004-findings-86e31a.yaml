@@ -79,3 +79,10 @@
   status: pass
   method: "Re-read the GET /runs/active refusal row (line 248) against web/src/data/runs-client.ts (pagesInFlight, runActiveRefusal, runActiveZeroArgs: a limit, an offset or a cursor is refused with a replica mounted) and web/src/data/runs-hooks.ts (useActiveRuns: refusal returns ACTIVE_PAGED with no data; with no replica the query goes to fetchActiveRuns, which reads one page for a cursor). Not read: the other table rows, the rest of the note, and the Zero query definitions beyond runActiveZeroArgs."
   details: "Row 248 now names a cursor with an in-flight limit or offset as refused while a replica is mounted, matching runActiveRefusal and runActiveZeroArgs after the cursor fix."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/eq-09c-2004-findings"
+  at: "2026-11-16T22:49:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the GET /runs/active table row (line 257) against web/src/data/runs-client.ts (fetchActiveRuns at line 827, which sends a cursor query through activeQueryString to /runs/active and pages by next_cursor through everyActiveRun at line 852) and web/src/data/runs-hooks.ts (the fetchActiveRuns call in the queryFn at line 313). Not read: the other table rows, the rest of the note, and runQueryString beyond its callers."
+  details: "The GET /runs/active row's fetchActiveRuns line moves from 809 to 827. The cursor now reaches /runs/active through activeQueryString, so GET /runs no longer carries it."

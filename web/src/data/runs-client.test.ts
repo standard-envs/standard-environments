@@ -601,6 +601,16 @@ describe("fetchActiveRuns", () => {
   });
 });
 
+describe("fetchRuns", () => {
+  it("does not send a cursor, which GET /runs does not read", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([])));
+
+    await fetchRuns({ cursor: "00000000-0000-4000-8000-000000000009" });
+
+    expect(new URLSearchParams(lastRequestUrl().split("?")[1]).has("cursor")).toBe(false);
+  });
+});
+
 describe("runQueryString", () => {
   it("asks for every version only beside a task", () => {
     const params = new URLSearchParams(runQueryString({ taskId: TASK_ID, allVersions: true }));

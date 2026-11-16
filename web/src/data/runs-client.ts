@@ -479,7 +479,7 @@ export interface RunQuery {
   readonly order?: RunSortOrder;
   readonly limit?: number;
   readonly offset?: number;
-  /** The `next_cursor` the page before gave: the page starts after the run it names. */
+  /** The `next_cursor` the page before gave: the page starts after the run it names. Only `/runs/active` reads it. */
   readonly cursor?: string;
 }
 
@@ -737,6 +737,12 @@ export function runQueryString(query: RunQuery): string {
   if (query.order) params.set(RUN_PARAM.order, query.order);
   params.set(RUN_PARAM.limit, String(Math.min(query.limit ?? RUN_PAGE_SIZE, MAX_RUN_PAGE)));
   params.set(RUN_PARAM.offset, String(query.offset ?? 0));
+  return params.toString();
+}
+
+/** The `/runs/active` query: the filters both routes read, plus the cursor only that route reads. */
+function activeQueryString(query: RunQuery): string {
+  const params = new URLSearchParams(runQueryString(query));
   if (query.cursor) params.set(RUN_PARAM.cursor, query.cursor);
   return params.toString();
 }
@@ -837,7 +843,7 @@ export function fetchActiveRuns(
   };
   // A limit, an offset or a cursor each reads one page; the caller continues from that page's nextCursor.
   if (pagesInFlight(query)) {
-    return runsPage(`/runs/active?${runQueryString(active)}`, signal, true);
+    return runsPage(`/runs/active?${activeQueryString(active)}`, signal, true);
   }
   return everyActiveRun(active, signal);
 }
@@ -853,7 +859,7 @@ async function everyActiveRun(active: RunQuery, signal?: AbortSignal): Promise<R
   // starts strictly after it), so a repeated cursor needs a server defect; an abort reaches the fetch through `signal`.
   let cursor: string | undefined;
   for (;;) {
-    const page = await runsPage(`/runs/active?${runQueryString({ ...active, limit: MAX_RUN_PAGE, cursor })}`, signal, true);
+    const page = await runsPage(`/runs/active?${activeQueryString({ ...active, limit: MAX_RUN_PAGE, cursor })}`, signal, true);
     if (!page) return undefined;
     for (const run of page.items) {
       if (seen.has(run.jobId)) continue;
