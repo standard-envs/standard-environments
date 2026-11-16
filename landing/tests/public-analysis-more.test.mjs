@@ -707,6 +707,17 @@ test("By task's switch asks for the next measure's part, shows no empty notice b
   assert.deepEqual(values(chart.last.series[0].data), Array.from({ length: 10 }, /** 1000 up by ten. */ (_, index) => 1000 + 10 * index));
 });
 
+test("By task keeps the bars of a part handed over while its own draw is asking for it", /** Fails if the draw that asked paints on from the rows it began with and clears the bars the part's arrival drew. */ async () => {
+  const { root, view, charts, more } = await opened();
+  view.setByTask("input_tokens", byTaskPart(TASKS));
+  // A part already held, as an old Zero's page or a cached query gives it, arrives before the asking draw returns.
+  more.asks.push = /** Hand the part over at once. */ measure => { view.setByTask(measure, byTaskPart(TASKS)); return more.asks.length; };
+  measure(root, "Output tokens", BY_TASK).click();
+  assert.equal(tile(root, BY_TASK).querySelector(".barFrame").hidden, false, "the bars show");
+  assert.equal(tile(root, BY_TASK).querySelector(".noPairs"), null);
+  assert.deepEqual(values(barsOf(root, charts, BY_TASK).last.series[0].data), [100, 200, 300, 500, 600, 700, 800, 900, 1000]);
+});
+
 test("By task's search narrows the tasks listed, and the bars follow its first match", /** Fails if the search stops filtering by label or keeps a pick it hides. */ async () => {
   const { root, view, charts, window } = await opened();
   view.setByTask("input_tokens", byTaskPart(TASKS));
