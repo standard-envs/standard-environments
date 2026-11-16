@@ -343,6 +343,8 @@ def held_table_migration(database_url, tmp_path, monkeypatch):
             """env.py's retry loop, with each pause ending the reader."""
             original(upgrade, sleep=end_the_reader, **kwargs)
 
+        # Review finding shown invalid: Alembic execs env.py afresh on every command
+        # (`load_module_py`), so its import reads this patch each time.
         monkeypatch.setattr(
             migration_retry, "upgrade_until_applied", upgrade_until_applied
         )
@@ -4716,6 +4718,8 @@ def test_anthropic_gateway_protocol_downgrade_refuses_and_preserves_route(
                 )
                 == "anthropic_compatible"
             )
+        # Review finding shown invalid: new revisions land above head and applied ones
+        # never change, so the refusing stamp and these objects stay fixed.
         # c3a71f9d2e58 (the first step) and 154g1a2b3c4d (the last above the refusal)
         # were downgraded and committed before 152b1c2d3e4f refused.
         version, documents = _version_and_columns(engine, "task_metadata_documents")

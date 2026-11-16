@@ -26,3 +26,24 @@
   status: pass
   method: "Re-read only the paragraph on migration tests that refuse a downgrade, against services/api/migrations/env.py (transaction_per_migration=True) and the refused-downgrade tests in services/api/tests/test_migrations.py. Did not re-read the rest of the note."
   details: "The paragraph said a later refusal rolls back the revision stamp; it now says a refusal rolls back only the refusing revision's open transaction, so DDL it already autocommitted and every revision above it stay changed."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/1976-per-revision-migration-tx"
+  at: "2026-11-16T22:59:46Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the paragraph on Alembic comparing the publication fingerprint before each commit, against ge_api/db/zero_publication.py publication_notifications (the commit listener, skipped in AUTOCOMMIT) and services/api/migrations/env.py (transaction_per_migration=True, the listener registered before replay_only_from_a_stamp). Did not re-read the rest of the note."
+  details: "Each revision now commits on its own, so the paragraph says every revision's commit, as well as the commit before an autocommit block, delivers its notification even if a later migration operation fails. zero_publication.py gained only a comment."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/1976-per-revision-migration-tx"
+  at: "2026-11-16T23:00:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed. Searched both bodies for alembic, autocommit, migration run/transaction/operation, transaction_per, fingerprint, publication notification and 'before each': campaigns.md has none; zero-comparison-2026-10-20.md mentions only SQL statement fingerprints in traces, unrelated. Neither states when migrations commit or notify. Not otherwise re-read."
+  details: "Attestation only: zero-display-sync.md now says every revision's commit delivers its own publication notification; nothing these notes state changes."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/1976-per-revision-migration-tx"
+  at: "2026-11-16T23:00:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed. Searched both bodies for alembic, autocommit, migration run/transaction/operation, transaction_per, fingerprint, publication notification and 'before each': campaigns.md has none; zero-comparison-2026-10-20.md mentions only SQL statement fingerprints in traces, unrelated. Neither states when migrations commit or notify. Not otherwise re-read."
+  details: "Attestation only: zero-display-sync.md now says every revision's commit delivers its own publication notification; nothing these notes state changes."

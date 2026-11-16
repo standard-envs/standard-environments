@@ -99,6 +99,8 @@ def replay_only_from_a_stamp(connection: Connection) -> Iterator[Callable[..., N
         nonlocal stamped, closing
         closing, stamped = stamped, False
 
+    # Review finding shown invalid: the statement that loses a lock fires this before
+    # it runs, so the reset needs no statement from the `begin` listener.
     def confirm_commit(*_args: object) -> None:
         """A statement after the COMMIT means the COMMIT itself succeeded."""
         nonlocal closing, unstamped
@@ -128,7 +130,7 @@ def upgrade_until_applied(
 ) -> None:
     """Run `upgrade`, starting it again each time it loses a lock to live traffic.
 
-    A lost attempt rolled back whole and `holder` names its likely winner; others fail.
+    A lost attempt resumes after its last stamp; `holder` names its winner. Others fail.
     """
     attempt = 1
     # No attempt limit: a deadlock needs live traffic to collide at that moment, every
