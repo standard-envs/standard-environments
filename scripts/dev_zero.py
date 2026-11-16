@@ -61,6 +61,9 @@ class ServerFacts:
 def zero_ports(web_port: int | None) -> tuple[int, int, int]:
     """Zero, its change streamer and its query server for the stack on *web_port*;
     stacks whose web ports are at least 3 apart share none."""
+    # Review note (2026-11-16): no range check. The launcher's `queryServerPort` refuses a
+    # query port past 65535 before it spawns anything, a positive PORT cannot go below
+    # 1849, and a used port fails zero-cache's bind with EADDRINUSE naming it.
     base = ZERO_PORT + (web_port or DEFAULT_PORT) - DEFAULT_PORT
     return base, base + 1, base + 2
 
