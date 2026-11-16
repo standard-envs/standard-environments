@@ -725,7 +725,7 @@ async def test_the_authorize_answer_floors_a_run_its_reader_reaches_by_live_shar
     trial.owner_only = True
     await session.flush()
     await _answer_asks(session)
-    latest = _zero_ms(await _floor_at(session, job.job_id))
+    latest = zero_millis(await _floor_at(session, job.job_id))
     assert latest > keyed
     assert (await _floors(session, NON_OWNER))[str(job.job_id)] == keyed
 
