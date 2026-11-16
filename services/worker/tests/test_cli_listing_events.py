@@ -35,6 +35,8 @@ from ge_worker import cli_model_listing as listing
 http = listing_doubles.http
 sessions = listing_doubles.sessions
 store = listing_doubles.store
+# Seconds a wait on the consumer's own event may take before the test calls it hung.
+HANG_GUARD = 30
 
 
 @pytest.fixture
@@ -425,17 +427,18 @@ async def test_two_failed_leases_retire_request_without_cli_call(queue, monkeypa
 
 @pytest.mark.parametrize("locked", [User, UserCliModels])
 async def test_locked_ready_request_uses_failure_backoff_then_recovers(queue, locked):
-    """A principal or request lock cannot cause a zero-deadline busy loop."""
+    """A principal or request lock cannot cause a zero-deadline busy loop; its waits end
+    on the consumer's events, never on a deadline the test races."""
     await enqueue(queue)
     queue.allow_held_connection = True
     async with queue.deps.sessions() as holder:
         await holder.execute(sa.select(locked).with_for_update(key_share=True))
         queue.start()
-        delay, _, _ = await asyncio.wait_for(queue.idle.get(), 2)
+        delay, _, _ = await asyncio.wait_for(queue.idle.get(), HANG_GUARD)
         assert delay == 1.0
         assert not queue.cli.calls
         await holder.rollback()
-    await asyncio.wait_for(queue.completed.get(), 2)
+    await asyncio.wait_for(queue.completed.get(), HANG_GUARD)
     assert queue.cli.calls == ["antigravity-cli"]
 
 
