@@ -1,0 +1,28 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/1942-fork-origin-guards"
+  at: "2026-11-16T12:03:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because datasets/custom-benchmarks.md changed. Searched for fork_origin, origin version, forked_from and GET /tasks/{id}: no matches. Not re-read otherwise."
+  details: "custom-benchmarks.md gained one sentence: a fork names its origin version in any review state. This note states nothing about fork origins."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/1942-fork-origin-guards"
+  at: "2026-11-16T12:03:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because datasets/custom-benchmarks.md changed. Searched for fork_origin, origin version and forked_from: its only match is the built-pick rule (forked_from_digest equals the member's digest), which this diff does not change. Not re-read otherwise."
+  details: "custom-benchmarks.md gained one sentence: a fork names its origin version in any review state."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/1942-fork-origin-guards"
+  at: "2026-11-16T12:03:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because routers/tasks.py changed. The change cuts a date from get_task's comment; no code changed. Searched for get_task, GET /tasks/{ and fork_origin: matches cover API keys and the task tree/file routes only. Not re-read otherwise."
+  details: "Comment-only change in routers/tasks.py: removed '(review, 2026-11-14)' from get_task's fork-origin note."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/1942-fork-origin-guards"
+  at: "2026-11-16T12:03:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because routers/tasks.py changed. The change cuts a date from get_task's comment; no code changed. Searched for fork_origin, GET /tasks/{id} and forked_from: its fork_origin.can_update and latest_version passages still hold. Not re-read otherwise."
+  details: "Comment-only change in routers/tasks.py: removed '(review, 2026-11-14)' from get_task's fork-origin note."
