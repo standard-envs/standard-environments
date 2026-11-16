@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import os
-from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -22,19 +21,20 @@ def skip_reason(report: pytest.TestReport | pytest.CollectReport) -> str:
 
 
 class SkipRecord:
-    """Counts each skipped test's file and reason as its report arrives and writes them
-    when the session ends, which `--no-summary` and an `rss_budget` exit do not stop."""
+    """Appends a line for each skipped test as its report arrives, so a lane that is
+    killed, ends over its share or silences the summary keeps what it reported."""
 
     def __init__(self, path: Path) -> None:
-        """Start an empty record for the file at *path*."""
+        """Start the record at *path*."""
         self.path = path
-        self.skipped: Counter[tuple[str, str]] = Counter()
 
     def count(self, report: pytest.TestReport | pytest.CollectReport) -> None:
-        """Count *report* when it skipped; an expected failure is not a skip.
+        """Append *report* when it skipped; an expected failure is not a skip.
         The file is the test's own, where `-rs` names the helper that called `skip`."""
         if report.skipped and not hasattr(report, "wasxfail"):
-            self.skipped[(report.nodeid.partition("::")[0], skip_reason(report))] += 1
+            row = [report.nodeid.partition("::")[0], skip_reason(report)]
+            with self.path.open("a") as record:
+                record.write(json.dumps(row) + "\n")
 
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
         """Count a test that skipped in its setup or its body."""
@@ -43,13 +43,6 @@ class SkipRecord:
     def pytest_collectreport(self, report: pytest.CollectReport) -> None:
         """Count a file skipped whole, as `importorskip` skips it."""
         self.count(report)
-
-    def pytest_sessionfinish(self) -> None:
-        """Write the rows in one rename, so a lane killed here leaves no half record."""
-        rows = [[file, reason, n] for (file, reason), n in sorted(self.skipped.items())]
-        partial = self.path.with_suffix(".partial")
-        partial.write_text(json.dumps(rows))
-        partial.replace(self.path)
 
 
 def pytest_configure(config: pytest.Config) -> None:

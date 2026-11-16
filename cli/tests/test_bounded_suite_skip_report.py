@@ -205,3 +205,29 @@ def test_a_chunk_run_again_a_file_at_a_time_names_each_skip_once(
     code = bounded_suite.run(planned, budget, [], cwd=tmp_path)
     assert code == bounded_suite.OVER_BUDGET
     assert "bounded-suite: 1 skipped (not run), by file:" in capsys.readouterr().out
+
+
+def test_a_lane_killed_after_a_skip_still_names_the_skip(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The memory guard kills a lane with SIGKILL, so what it had reported to the
+    record by then is all the run can name."""
+    killed = _skips("node missing") + (
+        "\n\ndef test_killed():\n    import os, signal\n"
+        "    os.kill(os.getpid(), signal.SIGKILL)\n"
+    )
+    assert _run(tmp_path, {"test_a.py": killed}) == 128 + 9
+    assert "bounded-suite: skipped 1 in test_a.py: node missing" in (
+        capsys.readouterr().out
+    )
+
+
+def test_a_failing_test_beside_a_skip_still_names_the_skip(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A run that fails exits 1 as it did, and its recap still lists the skip."""
+    both = _skips("node missing") + "\n\ndef test_fails():\n    assert False\n"
+    assert _run(tmp_path, {"test_a.py": both}) == 1
+    out = capsys.readouterr().out
+    assert "bounded-suite: skipped 1 in test_a.py: node missing" in out
+    assert "bounded-suite: 1 skipped (not run), by file:" in out

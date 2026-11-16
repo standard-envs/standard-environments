@@ -20,6 +20,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -576,6 +577,13 @@ def _meaning(code: int) -> str:
     return "pytest could not run it"
 
 
+def skip_rows(record: Path) -> list[tuple[str, str, int]]:
+    """The (file, reason, count) rows of the lines a lane's `skip_report` appended."""
+    lines = record.read_text().splitlines()
+    counts = Counter((file, reason) for file, reason in map(json.loads, lines))
+    return [(file, reason, count) for (file, reason), count in counts.items()]
+
+
 def skip_recap(skipped: list[tuple[str, str, int]]) -> list[str]:
     """The record that ends a run: how many tests skipped, then a line for each file
     and reason."""
@@ -689,8 +697,8 @@ def run(
                 sys.stdout.write(text)
                 sys.stdout.flush()
                 again = code == OVER_BUDGET and len(chunk) > 1
-                if not again and (rows := log.with_suffix(".skips")).exists():
-                    skipped += [(f, r, n) for f, r, n in json.loads(rows.read_text())]
+                if not again and (record := log.with_suffix(".skips")).exists():
+                    skipped += skip_rows(record)
                 if on_chunk_exit is not None:
                     on_chunk_exit(chunk, code)
                 if again:
