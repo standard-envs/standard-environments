@@ -905,9 +905,10 @@ class LiteLlmProxyClient:
         headers = {"Authorization": f"Bearer {self._master_key}"}
         if self._identity_token_provider is not None:
             try:
-                headers["X-Serverless-Authorization"] = (
-                    f"Bearer {await self._identity_token_provider()}"
-                )
+                # The token fetch is one more network step, held to the client timeout.
+                async with asyncio.timeout(self._timeout):
+                    token = await self._identity_token_provider()
+                headers["X-Serverless-Authorization"] = f"Bearer {token}"
             except Exception as exc:  # noqa: BLE001 -- scrubbed cause only; raw chain dropped (Codex P1)
                 cause = shape_scrub(f"{type(exc).__name__}: {exc}")[:300]
                 raise LiteLlmProxyError(

@@ -1440,6 +1440,32 @@ async def test_a_slow_cold_listing_still_lists_within_the_client_timeout() -> No
     assert [model.provider_model_id for model in listed] == ["cheaperinference/slow"]
 
 
+async def test_a_stalled_identity_token_fails_a_cold_listing_in_time() -> None:
+    """A token fetch that never returns fails a cold listing once the client's timeout
+    passes, as a stalled HTTP call would."""
+
+    async def stalled() -> str:
+        """A token fetch that never returns."""
+        return await asyncio.get_running_loop().create_future()
+
+    async def respond(_request: httpx.Request) -> httpx.Response:
+        """Answer with no rows; a bounded token wait never gets here."""
+        return httpx.Response(200, json={"data": []})
+
+    provider = PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test",
+            master_key="sk-master",
+            http=http,
+            timeout_seconds=0.2,
+            identity_token_provider=stalled,
+        )
+        # The 5 s bound only keeps an unbounded token wait from hanging the suite.
+        with pytest.raises(LiteLlmProxyError, match="identity token was unavailable"):
+            await asyncio.wait_for(client.platform_models(provider), timeout=5)
+
+
 async def test_a_held_listing_expires_prices_that_aged_during_an_outage(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
