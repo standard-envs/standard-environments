@@ -1,0 +1,39 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/1983-serving-provider-followups"
+  at: "2026-11-16T12:37:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Serving provider passage (calls-only rows and conflict paragraphs) against record_trial_serving_providers in services/api/src/ge_api/services/job_serving_providers.py, metric_number and MAX_METRIC_COUNT in ge_core/harbor/trajectory_metrics.py and test_a_trial_count_total_past_bigint_is_dropped; and the direct-lane cache-marker paragraph (GE_PROMPT_CACHE_MODELS) against LocalHarborRunner and scoped_model_kwargs after PROMPT_CACHE_MODELS_ENV moved to benchmark_agents/port_keys.py. Did not re-read the rest of the note."
+  details: "Added that a model and provider whose summed calls pass MAX_METRIC_COUNT get no calls-only row while the job's other rows are written, gateway rows unaffected. Removed the clause tying the bring-your-own-key limit to later work. The cache-marker paragraph names the constant, not its module, so it stands unchanged."
+- note: "okf/agents/README.md"
+  by: "claude/1983-serving-provider-followups"
+  at: "2026-11-16T12:37:11Z"
+  kind: reread
+  status: pass
+  method: "Re-read the registry paragraph (twelve bindings, maintained import paths, the runner image contract over each declared source closure, the retained proofs) against CUSTOM_AGENT_BINDINGS in harbor/custom_agents.py and _apply_gateway_smoke_proofs in harbor/harness_registry.py. Did not re-read the per-policy rows or the sampling paragraph."
+  details: "Replaced 'authorize the current source hashes' with what the proofs do: each names the source hash it ran on and is matched on harness and protocol, so it holds after later source edits such as this PR's."
+- note: "okf/agents/qualification-2026-09-10.md"
+  by: "claude/1983-serving-provider-followups"
+  at: "2026-11-16T12:37:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because files under its packages/ge-core/tests/test_*port*.py glob changed: a new tally test in test_direct_port_model.py, the new test_direct_port_source_closure.py, and an import-path change in test_archipelago_responses_port.py. Searched the note for enterprisebench, source hash, closure and PROMPT_CACHE; its records are historical trial results and none rests on those tests. Not otherwise re-read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/1983-serving-provider-followups"
+  at: "2026-11-16T12:37:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because packages/ge-core/tests/test_local_runner.py is in its covers list; that file's only change is importing PROMPT_CACHE_MODELS_ENV from ge_core.benchmark_agents.port_keys instead of ge_core.models.provider_upstreams. Searched the note for PROMPT_CACHE, provider_upstreams and port_keys and found no claim on them. Not otherwise re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/1983-serving-provider-followups"
+  at: "2026-11-16T12:37:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because packages/ge-core/tests/test_local_runner.py is in its covers list; that file's only change is importing PROMPT_CACHE_MODELS_ENV from ge_core.benchmark_agents.port_keys instead of ge_core.models.provider_upstreams. Searched the note for PROMPT_CACHE, provider_upstreams and port_keys and found no claim on them. Not otherwise re-read."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/1983-serving-provider-followups"
+  at: "2026-11-16T13:15:55Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Direct benchmark policies section against custom_agent_source_paths and _COMMON_SOURCE_PATHS in ge_core/harbor/source_identity.py, benchmark_agents/port_keys.py and its importers, the enterprisebench-react binding, _apply_gateway_smoke_proofs, and test_direct_port_source_closure.py, whose _module_file now resolves the bare ge_core root to __init__.py. For the parent-package sentence, loaded each of the twelve ports in a fresh interpreter and scanned the 43 unhashed ge_core modules that ran: none has a top-level statement beyond imports, definitions, docstrings and name bindings; adding 'from ge_core.harbor import main_score' and 'import ge_core.models' to exec_env.py failed all twelve closure cases, and adding 'from ge_core import Settings' to archipelago_loop.py passed all twelve before the root fix and failed the two bindings that hash it after. Did not re-read the other sections."
+  details: "Added that parent package __init__.py files stay unhashed and why (they load only definitions; a port using their names imports them from the package, which the test flags, the root ge_core package included), beside the closure rule, the port_keys.py move, apex_swe_model.py in enterprisebench-react's closure, and proofs matching on harness and protocol."

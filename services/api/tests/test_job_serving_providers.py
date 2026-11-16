@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from argparse import Namespace
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from alembic import command
+from alembic.config import Config
 
 from ge_api.db.tables import (
     Job,
@@ -20,6 +23,8 @@ from ge_api.services.job_serving_providers import (
     record_job_serving_providers,
     record_trial_serving_providers,
 )
+from ge_api.testing import API_ROOT, temporary_migrated_database
+from ge_core.harbor.trajectory_metrics import MAX_METRIC_COUNT
 from ge_core.models.market import CredentialSource
 from ge_core.ports.gateway_route import GatewayUsage, ProviderUsage
 from ge_core.ports.runner import RunStatus
@@ -36,6 +41,58 @@ def test_the_serving_provider_migration_follows_the_head_and_cascades() -> None:
     assert "job_serving_providers" in text
     assert 'ondelete="CASCADE"' in text
     assert '"job_submissions.job_id"' in text
+
+
+def test_the_calls_only_downgrade_keeps_measured_rows(database_url: str) -> None:
+    """Downgrading past the calls-only migration deletes only rows with null prompt
+    tokens; a measured row survives unchanged and prompt_tokens is required again."""
+    with temporary_migrated_database(database_url, purpose="calls-only") as url:
+        sync_url = url.replace("+asyncpg", "+psycopg")
+        config = Config(str(API_ROOT / "alembic.ini"))
+        config.set_main_option("script_location", str(API_ROOT / "migrations"))
+        config.cmd_opts = Namespace(x=[f"url={sync_url}"])
+        engine = sa.create_engine(sync_url)
+        job_id = uuid4()
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_submissions (job_id, status, harbor_job_config) "
+                    "VALUES (:job_id, 'succeeded', '{}'::jsonb)"
+                ),
+                {"job_id": job_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_serving_providers (job_id, model, provider, "
+                    "calls, prompt_tokens, cached_tokens, cache_write_tokens) VALUES "
+                    "(:job_id, :model, 'Wafer', 2, 10000, 9600, 0), "
+                    "(:job_id, :model, 'DeepInfra', 3, NULL, NULL, NULL)"
+                ),
+                {"job_id": job_id, "model": MODEL},
+            )
+
+        # Review finding shown invalid: later migrations' downgrades run here, as in the
+        # taxonomy and round-trip tests, and a broken one fails those too. The target is
+        # the calls-only migration's parent, so a later head cannot absorb the step.
+        command.downgrade(config, "8c3e5a17d924")
+        with engine.connect() as connection:
+            rows = connection.execute(
+                sa.text(
+                    "SELECT provider, calls, prompt_tokens, cached_tokens, "
+                    "cache_write_tokens FROM job_serving_providers"
+                )
+            ).all()
+            nullable = connection.scalar(
+                sa.text(
+                    "SELECT is_nullable FROM information_schema.columns WHERE "
+                    "table_name = 'job_serving_providers' "
+                    "AND column_name = 'prompt_tokens'"
+                )
+            )
+        engine.dispose()
+
+        assert [tuple(row) for row in rows] == [("Wafer", 2, 10000, 9600, 0)]
+        assert nullable == "NO"
 
 
 def _usage(*providers: ProviderUsage) -> GatewayUsage:
@@ -317,6 +374,45 @@ async def test_trial_counts_replay_does_not_double_count(session, users) -> None
     stored = await _rows(session, job.job_id)
 
     assert [_tokens(row) for row in stored] == [(2, None, None, None)]
+
+
+async def test_a_trial_count_total_past_bigint_is_dropped(session, users) -> None:
+    """Two counts at the per-trial cap sum past the column's range: that total is
+    dropped and the job's other totals are stored."""
+    job = await _job(session)
+    session.add_all(
+        [
+            _direct_trial(job.job_id, {"Wafer": MAX_METRIC_COUNT, "DeepInfra": 1}),
+            _direct_trial(job.job_id, {"Wafer": 1}),
+        ]
+    )
+    await session.flush()
+
+    await record_trial_serving_providers(session, job.job_id)
+    stored = await _rows(session, job.job_id)
+
+    assert [(row.provider, _tokens(row)) for row in stored] == [
+        ("DeepInfra", (1, None, None, None))
+    ]
+
+
+async def test_a_trial_count_total_at_the_bigint_max_is_kept(session, users) -> None:
+    """Counts summing to exactly the column's largest value are stored."""
+    job = await _job(session)
+    session.add_all(
+        [
+            _direct_trial(job.job_id, {"Wafer": MAX_METRIC_COUNT - 1}),
+            _direct_trial(job.job_id, {"Wafer": 1}),
+        ]
+    )
+    await session.flush()
+
+    await record_trial_serving_providers(session, job.job_id)
+    stored = await _rows(session, job.job_id)
+
+    assert [(row.provider, _tokens(row)) for row in stored] == [
+        ("Wafer", (MAX_METRIC_COUNT, None, None, None))
+    ]
 
 
 async def test_a_calls_only_row_keeps_gateway_measured_tokens(session, users) -> None:
