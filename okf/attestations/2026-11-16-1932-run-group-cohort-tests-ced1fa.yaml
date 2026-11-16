@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/1932-run-group-cohort-tests"
+  at: "2026-11-16T11:07:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both test files for the two pre-change digest emulations the ADR names; both pop() pairs (custom_benchmark_id, compaction) stay in test_run_groups_api.py. The rest of the ADR was not re-read."
+  details: "The run-group cohort tests moved from test_run_groups_api.py into test_run_groups_cohort_api.py; the digest emulations did not move."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/1932-run-group-cohort-tests"
+  at: "2026-11-16T11:07:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for cohort, receipt-cohort and run-group passages; it lists test_run_groups_api.py as a source only, with no passage on the moved cohort tests. The rest of the note was not re-read."
+  details: "The run-group cohort tests moved from test_run_groups_api.py into test_run_groups_cohort_api.py."

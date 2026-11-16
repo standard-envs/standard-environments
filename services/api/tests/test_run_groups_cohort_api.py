@@ -36,6 +36,69 @@ from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
 
+async def _private_benchmark(
+    session,
+    tasks,
+    *,
+    owner: str,
+    name: str,
+    contributor: str | None = None,
+    shared_with: str | None = None,
+) -> str:
+    """Commit a custom benchmark of private `tasks` owned by `owner`, editable by
+    `shared_with` when given, and return its id."""
+    benchmark = CustomBenchmark(
+        owner_id=owner,
+        name=name,
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add(benchmark)
+    await session.flush()
+    for ordinal, task in enumerate(tasks):
+        task.visibility = TaskVisibility.PRIVATE
+        if contributor is not None:
+            task.contributor_id = contributor
+        session.add(
+            CustomBenchmarkTask(
+                benchmark_id=benchmark.benchmark_id,
+                ordinal=ordinal,
+                task_id=task.task_id,
+                task_digest=task.digest,
+            )
+        )
+    if shared_with is not None:
+        session.add(
+            CustomBenchmarkShare(
+                benchmark_id=benchmark.benchmark_id,
+                user_id=shared_with,
+                granted_by=owner,
+                can_edit=True,
+            )
+        )
+    await session.commit()
+    return str(benchmark.benchmark_id)
+
+
+async def _finished_groups(
+    client, session, benchmark_id: str, tasks, submitters, *, key: str
+) -> dict[str, str]:
+    """Launch and finish one group per submitter on the custom benchmark, and
+    return each submitter's group id."""
+    groups = {}
+    for submitter in submitters:
+        body = _request(UUID(benchmark_id), tasks, key=f"{key}-{submitter}")
+        body["custom_benchmark_id"] = body.pop("dataset_id")
+        launched = await client.post(
+            "/run-groups", json=body, headers=as_user(submitter)
+        )
+        assert launched.status_code == 202, launched.text
+        await _finish_with_receipt_evidence(session, launched.json(), tasks)
+        groups[submitter] = launched.json()["group_id"]
+    return groups
+
+
 async def test_receipt_eligible_groups_pool_across_attributed_users(
     client, session, users
 ) -> None:
@@ -118,6 +181,8 @@ async def test_receipt_eligible_groups_pool_across_attributed_users(
         ]
 
 
+# Review finding shown invalid: the docstring names no ticket because comments and
+# docstrings here carry no issue references; the commit history keeps the link.
 @pytest.mark.parametrize("closing", ["unpublish", "revoke"])
 async def test_a_closed_benchmarks_cohort_keeps_only_groups_the_viewer_reads(
     client, session, users, closing
@@ -125,52 +190,22 @@ async def test_a_closed_benchmarks_cohort_keeps_only_groups_the_viewer_reads(
     """A cohort opened from either account's group holds the viewer's own groups;
     a closed benchmark drops the other account's from it and from the group list."""
     _, tasks = await _benchmark(session, count=1)
-    benchmark = CustomBenchmark(
-        owner_id="dev-admin",
+    benchmark_id = await _private_benchmark(
+        session,
+        tasks,
+        owner="dev-admin",
         name="Community cohort",
-        domain_keys=["software_computing"],
-        capability_keys=["coding_software_maintenance"],
-        taxonomy_version="v1",
+        shared_with=USER if closing == "revoke" else None,
     )
-    session.add(benchmark)
-    await session.flush()
-    for ordinal, task in enumerate(tasks):
-        task.visibility = TaskVisibility.PRIVATE
-        session.add(
-            CustomBenchmarkTask(
-                benchmark_id=benchmark.benchmark_id,
-                ordinal=ordinal,
-                task_id=task.task_id,
-                task_digest=task.digest,
-            )
-        )
-    if closing == "revoke":
-        session.add(
-            CustomBenchmarkShare(
-                benchmark_id=benchmark.benchmark_id,
-                user_id=USER,
-                granted_by="dev-admin",
-                can_edit=True,
-            )
-        )
-    await session.commit()
-    benchmark_id = str(benchmark.benchmark_id)
     if closing == "unpublish":
         published = await client.post(
             f"/custom-benchmarks/{benchmark_id}/publish", headers=as_user("dev-admin")
         )
         assert published.status_code == 200, published.text
-    groups = {}
-    for submitter in (USER, "dev-admin"):
-        body = _request(benchmark.benchmark_id, tasks, key=f"cohort-{submitter}")
-        body["custom_benchmark_id"] = body.pop("dataset_id")
-        launched = await client.post(
-            "/run-groups", json=body, headers=as_user(submitter)
-        )
-        assert launched.status_code == 202, launched.text
-        await _finish_with_receipt_evidence(session, launched.json(), tasks)
-        groups[submitter] = launched.json()
-    mine, theirs = groups[USER]["group_id"], groups["dev-admin"]["group_id"]
+    groups = await _finished_groups(
+        client, session, benchmark_id, tasks, (USER, "dev-admin"), key="cohort"
+    )
+    mine, theirs = groups[USER], groups["dev-admin"]
     cohort = f"/run-groups/{mine}/cohort"
 
     shared = await client.get(cohort, headers=as_user(USER))
@@ -217,52 +252,25 @@ async def test_a_closed_benchmarks_cohort_keeps_only_groups_the_viewer_reads(
     assert gone.status_code == 404, gone.text
 
 
+# Review finding shown invalid: load_owned loads any custom benchmark for an admin,
+# so an admin is never denied the benchmark itself and there is no denial to show.
 async def test_an_admins_custom_benchmark_cohort_keeps_every_group_after_a_revoke(
     client, session, users
 ) -> None:
     """An admin with no ownership or share still reads every account's groups in
     a private custom benchmark's cohort after another account's share is revoked."""
     _, tasks = await _benchmark(session, count=1)
-    benchmark = CustomBenchmark(
-        owner_id=USER,
+    benchmark_id = await _private_benchmark(
+        session,
+        tasks,
+        owner=USER,
         name="Private cohort",
-        domain_keys=["software_computing"],
-        capability_keys=["coding_software_maintenance"],
-        taxonomy_version="v1",
+        contributor=USER,
+        shared_with="dev-reviewer",
     )
-    session.add(benchmark)
-    await session.flush()
-    for ordinal, task in enumerate(tasks):
-        task.visibility = TaskVisibility.PRIVATE
-        task.contributor_id = USER
-        session.add(
-            CustomBenchmarkTask(
-                benchmark_id=benchmark.benchmark_id,
-                ordinal=ordinal,
-                task_id=task.task_id,
-                task_digest=task.digest,
-            )
-        )
-    session.add(
-        CustomBenchmarkShare(
-            benchmark_id=benchmark.benchmark_id,
-            user_id="dev-reviewer",
-            granted_by=USER,
-            can_edit=True,
-        )
+    groups = await _finished_groups(
+        client, session, benchmark_id, tasks, (USER, "dev-reviewer"), key="admin"
     )
-    await session.commit()
-    benchmark_id = str(benchmark.benchmark_id)
-    groups = {}
-    for submitter in (USER, "dev-reviewer"):
-        body = _request(benchmark.benchmark_id, tasks, key=f"admin-{submitter}")
-        body["custom_benchmark_id"] = body.pop("dataset_id")
-        launched = await client.post(
-            "/run-groups", json=body, headers=as_user(submitter)
-        )
-        assert launched.status_code == 202, launched.text
-        await _finish_with_receipt_evidence(session, launched.json(), tasks)
-        groups[submitter] = launched.json()["group_id"]
     revoked = await client.delete(
         f"/custom-benchmarks/{benchmark_id}/shares/dev-reviewer",
         headers=as_user(USER),
