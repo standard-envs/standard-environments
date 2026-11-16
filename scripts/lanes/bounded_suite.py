@@ -7,6 +7,7 @@ from __future__ import annotations
 import contextlib
 import ctypes
 import functools
+import json
 import os
 import platform
 import select
@@ -25,7 +26,7 @@ from pathlib import Path
 
 if __package__ != "scripts.lanes":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scripts.lanes.lane_plugin.lane_share import OVER_BUDGET, SHARE, SKIP_MARK
+from scripts.lanes.lane_plugin.lane_share import OVER_BUDGET, SHARE, SKIP_FILE
 from scripts.suite_lock import (
     CloneLease,
     acquire_slots,
@@ -575,17 +576,15 @@ def _meaning(code: int) -> str:
     return "pytest could not run it"
 
 
-def skip_lines(log: str) -> list[str]:
-    """The lines a chunk's `skip_report` plugin printed into *log*."""
-    return [line for line in log.splitlines() if line.startswith(SKIP_MARK)]
-
-
-def skip_recap(lines: list[str]) -> list[str]:
+def skip_recap(skipped: list[tuple[str, str, int]]) -> list[str]:
     """The record that ends a run: how many tests skipped, then a line for each file
     and reason."""
-    total = sum(int(line.removeprefix(SKIP_MARK).split()[0]) for line in lines)
-    by_file = sorted(lines, key=lambda line: line.partition(" in ")[2])
-    return [f"bounded-suite: {total} skipped (not run), by file:", *by_file]
+    lines = [
+        f"bounded-suite: skipped {count} in {file}: {reason}"
+        for file, reason, count in sorted(skipped)
+    ]
+    total = sum(count for _, _, count in skipped)
+    return [f"bounded-suite: {total} skipped (not run), by file:", *lines]
 
 
 # Workers, slot_fds and holders stay three arguments. Both callers pass one
@@ -620,7 +619,7 @@ def run(
     codes: set[int] = set()
     fatal = started = 0
     completed: list[int] = []
-    skipped: list[str] = []
+    skipped: list[tuple[str, str, int]] = []
     over: set[int] = set()
     stop = threading.Event()
     if share := environment.get(SHARE):
@@ -663,7 +662,8 @@ def run(
                             stdout=log.open("wb"),
                             stderr=subprocess.STDOUT,
                             env=environment
-                            | {"PYTEST_XDIST_WORKER": f"gw{lane}", "PYTHONPATH": path},
+                            | {"PYTEST_XDIST_WORKER": f"gw{lane}", "PYTHONPATH": path}
+                            | {SKIP_FILE: str(log.with_suffix(".skips"))},
                             start_new_session=True,
                             pass_fds=slot_fds,
                         )
@@ -688,8 +688,8 @@ def run(
                 text = log.read_text(errors="replace")
                 sys.stdout.write(text)
                 sys.stdout.flush()
-                if code in CONTINUE:
-                    skipped += skip_lines(text)
+                if code in CONTINUE and (rows := log.with_suffix(".skips")).exists():
+                    skipped += [(f, r, n) for f, r, n in json.loads(rows.read_text())]
                 if on_chunk_exit is not None:
                     on_chunk_exit(chunk, code)
                 if code == OVER_BUDGET and len(chunk) > 1:

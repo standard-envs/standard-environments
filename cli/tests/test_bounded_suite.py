@@ -815,6 +815,50 @@ def test_every_lane_names_the_skips_it_saw(
     )
 
 
+def test_a_skip_whose_report_is_not_the_usual_tuple_is_still_named(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A hook may leave a skipped report's text as a plain string; naming it must not
+    turn the run into an internal error."""
+    hook = (
+        "import pytest\n\n\n@pytest.hookimpl(hookwrapper=True)\n"
+        "def pytest_runtest_makereport(item, call):\n"
+        "    report = (yield).get_result()\n"
+        "    if report.skipped:\n        report.longrepr = 'plain reason'\n"
+    )
+    _write(
+        tmp_path,
+        {
+            "pyproject.toml": "[tool.pytest.ini_options]\n",
+            "conftest.py": hook,
+            "test_tool.py": _skips("ignored"),
+        },
+    )
+    budget = bounded_suite.Budget("t", 1, 512, 1)
+    planned = [[str(tmp_path / "test_tool.py")]]
+    assert bounded_suite.run(planned, budget, [], cwd=tmp_path) == 0
+    assert "bounded-suite: skipped 1 in test_tool.py: plain reason" in (
+        capsys.readouterr().out
+    )
+
+
+def test_a_test_printing_a_skip_line_is_not_counted_as_a_skip(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A failing test's output reaches the log, as a nested run's record does; only the
+    skips the lane's own plugin reports count."""
+    noisy = (
+        "def test_noisy():\n"
+        "    print('bounded-suite: skipped 9 in ghost.py: not skipped')\n"
+        "    print('bounded-suite: skipped-x')\n"
+        "    assert False\n"
+    )
+    assert _run(tmp_path, {"test_noisy.py": noisy}) == 1
+    out = capsys.readouterr().out
+    assert "in ghost.py: not skipped" in out
+    assert "skipped (not run)" not in out
+
+
 def test_a_run_with_nothing_skipped_prints_no_skip_record(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

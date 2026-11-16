@@ -5,5 +5,5 @@ the plugins' folder brings nothing of the runner's checkout into a lane."""
 SHARE = "GE_TEST_RSS_BUDGET_MB"
 #: The exit status of a pytest process that went over its share.
 OVER_BUDGET = 75
-#: What each line of the `skip_report` plugin starts with, and the runner's recap reads.
-SKIP_MARK = "bounded-suite: skipped"
+#: The file a lane's `skip_report` writes its skipped tests to, which the runner reads.
+SKIP_FILE = "GE_TEST_SKIPS_FILE"
