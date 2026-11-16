@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/eq/09b-followup-bundle-bytes"
+  at: "2026-11-16T23:00:44Z"
+  kind: reread
+  status: pass
+  method: "Read the Zero content-tag paragraph against content_version and alpine_package_digest in scripts/build_hosted_image.py, and the Deploy row's prune sentences against list_versions and later_than in scripts/prune_hosted_images.py; only those two passages were re-read."
+  details: "The tag now hashes the ca-certificates-bundle file the base image's own apk fetch --stdout reads, so a bundle republished under the same version changes it; the Deploy row gained the 6.5 ms per-fork figure moved from the prune's descends review note."
