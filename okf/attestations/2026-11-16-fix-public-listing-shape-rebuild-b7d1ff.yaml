@@ -1,0 +1,7 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-public-listing-shape-rebuild"
+  at: "2026-11-16T03:48:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for custom-benchmarks, public-page, Benchmarks page and public listing; it describes how guides are authored and seeded, not this guide's content. Not otherwise re-read."
+  details: "Named only because the custom-benchmarks guide gained one sentence on the Analysis tile's rebuild after a release."
