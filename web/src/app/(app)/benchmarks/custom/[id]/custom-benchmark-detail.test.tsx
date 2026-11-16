@@ -2208,4 +2208,5 @@ it("anchors its tab strip for the docs, so a click on any tab follows to the Tab
 
   expect(tablist).toHaveAttribute("data-docs-target", "custom-benchmark-tabs");
   expect(tablist).toHaveAttribute("tabindex", "-1");
+  expect(within(tablist).getByRole("tab", { name: "Analyze" })).toHaveAttribute("data-docs-view", "analyze");
 });

@@ -1417,7 +1417,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   `data-docs-target="analyze-sectors"`, the anchor for the Analyze guide's Sectors section. Every other
   board section carries `data-docs-target="analyze-<id>"` the same way (a required `docsTarget` on its `SECTORS` entry in
   `board-cards.tsx`), each bound to its own heading in that guide, which uses the name the board gives the section.
-  A test mounts the stored board and checks that each `SECTORS` entry draws a section with `id="analyze-<id>"`,
+  Their `DOCS_TARGETS` rows carry `view: "analyze"`, so revealing one from another tab clicks the page's Analyze tab
+  (`okf/architectures/docs-rendering.md`). A test mounts the stored board and checks that each `SECTORS` entry draws a section with `id="analyze-<id>"`,
   its `data-docs-target` and `tabindex="-1"`.
 
 - **A failed attempt changes only the failure figures.** The leaderboard samples graded

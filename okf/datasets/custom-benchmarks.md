@@ -1020,7 +1020,8 @@ draw the same board over their community pool (2026-10-27), with the lineup in i
 
 The private benchmark detail header shows its name and privacy badge without a subtitle.
 Its tab strip (`role="tablist"`, "Benchmark views") carries `data-docs-target="custom-benchmark-tabs"`, the anchor
-for the Custom benchmarks guide's Tabs section; the public benchmark page's strip does not.
+for the Custom benchmarks guide's Tabs section; the public benchmark page's strip carries
+`data-docs-target="benchmark-tabs"`, the anchor for the Benchmarks guide's Tabs section.
 A draggable divider above the tabs resizes the metadata and repository details while
 keeping that header visible. Arrow keys resize it; Expand workspace hides the details,
 Show details restores them, and Reset layout clears the height saved for this user and
@@ -1291,7 +1292,8 @@ order holding the old id, which Save order would post back.
   `?view=` (`components/view-tab.tsx`). Each page's views are listed once, in `lib/benchmark-views.ts`,
   which the server route and the client both read. A plain click switches in place and only rewrites the URL,
   with no router navigation, since Next reloads the page when the server answers from another build.
-  A middle, modified or right click opens the view in a new browser tab. When a Zero reconnect or a
+  A middle, modified or right click opens the view in a new browser tab. Each tab carries `data-docs-view`, which
+  the docs reader clicks to open the view that shows a section it reveals (`okf/architectures/docs-rendering.md`). When a Zero reconnect or a
   withdrawn stored row moves Leaderboard's or Analyze's access boundary, the page shows "Checking
   access…" and keeps Tasks, Prompts and Task QA mounted but hidden until the benchmark re-read
   answers; the actions, fields, notes and repository panel wait too, and a refused re-read removes them. The benchmark launcher keeps its picks (targets, rounds,

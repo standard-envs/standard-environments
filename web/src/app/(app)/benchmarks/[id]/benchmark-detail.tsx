@@ -423,6 +423,8 @@ function BenchmarkDetailForDataset({
       <div
         role="tablist"
         aria-label="Benchmark views"
+        data-docs-target="benchmark-tabs"
+        tabIndex={-1}
         className="flex items-center gap-1 border-b border-border-soft bg-panel/55 px-4 py-2 backdrop-blur"
       >
         {(

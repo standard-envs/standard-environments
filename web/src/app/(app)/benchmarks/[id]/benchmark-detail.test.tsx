@@ -2046,6 +2046,20 @@ describe("BenchmarkDetail runs tab", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("anchors its tab strip for the docs, so a click on any tab follows to the benchmark Tabs guide section", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
+      corpusPage(0, 1),
+    );
+
+    renderDetail(APEX_AGENTS_ID);
+
+    const tablist = await screen.findByRole("tablist", { name: "Benchmark views" });
+    expect(tablist).toHaveAttribute("data-docs-target", "benchmark-tabs");
+    expect(tablist).toHaveAttribute("tabindex", "-1");
+    expect(within(tablist).getByRole("tab", { name: "Analyze" })).toHaveAttribute("data-docs-view", "analyze");
+  });
+
   it("opens the Runs surface directly from a durable receipt URL", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(

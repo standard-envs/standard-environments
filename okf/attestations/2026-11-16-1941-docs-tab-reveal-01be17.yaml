@@ -1,0 +1,46 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/1941-docs-tab-reveal"
+  at: "2026-11-16T11:13:15Z"
+  kind: reread
+  status: pass
+  method: "Read the Following app context sentences this change adds or edits (the Analyze tab click, the view field and data-docs-view, the benchmark-tabs strip and its /benchmarks fallback) against inactiveToggle in web/src/lib/docs-context.tsx, the view and benchmark-tabs rows in web/src/lib/docs-targets.ts, ViewTab in web/src/components/view-tab.tsx and web/src/lib/docs-context.tab-reveal.test.tsx. The rest of the note was not re-read."
+  details: "A reveal whose anchor is not mounted clicks the unselected tab for the row's view; the nine Analyze rows and task-qa carry a view; the catalog benchmark strip carries benchmark-tabs."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1941-docs-tab-reveal"
+  at: "2026-11-16T11:13:17Z"
+  kind: reread
+  status: pass
+  method: "Read the two sentences this change edits (the Where it shows tab strip sentence and the view-tab sentence) against benchmark-detail.tsx and custom-benchmark-detail.tsx (the tablist anchors) and view-tab.tsx (data-docs-view). The rest of the note was not re-read."
+  details: "The catalog benchmark page's strip now carries data-docs-target benchmark-tabs; each view tab carries data-docs-view."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/1941-docs-tab-reveal"
+  at: "2026-11-16T11:13:18Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence this change adds beside the Sector section's anchor against the analyze rows in web/src/lib/docs-targets.ts, SECTORS in web/src/components/analyze-board/board-cards.tsx and the reveal tests in web/src/lib/docs-context.tab-reveal.test.tsx. The rest of the note was not re-read."
+  details: "The section rows carry view analyze, so a reveal from another tab clicks the page's Analyze tab."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1941-docs-tab-reveal"
+  at: "2026-11-16T11:13:19Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence this change edits against the Tabs heading, its table and the benchmark-tabs binding in services/api/src/ge_api/docs_seed/benchmarks.json, with test_docs_seed.py and test_docs_seed_content.py passing. The rest of the note was not re-read."
+  details: "The Benchmarks guide's Tabs heading under Open a benchmark is bound to the catalog page's tab strip."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/1941-docs-tab-reveal"
+  at: "2026-11-16T11:13:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because okf/datasets/custom-benchmarks.md changed. Searched the note for tablist, tab strip, data-docs, ViewTab, view-tab, docs-target, benchmark-tabs and Analyze tab and found none; the rest of the note was not read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1941-docs-tab-reveal"
+  at: "2026-11-16T11:13:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because web/src/app/(app)/benchmarks/[id]/benchmark-detail.tsx changed (a tab strip anchor). Searched the note for tablist, tab strip, data-docs, ViewTab, view-tab, docs-target, benchmark-tabs and Analyze tab and found none; the rest of the note was not read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/1941-docs-tab-reveal"
+  at: "2026-11-16T11:14:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because okf/architectures/analyze-board.md changed (one sentence about the Analyze section rows' view field). Searched the note for tablist, tab strip, data-docs, ViewTab, view-tab, docs-target, benchmark-tabs, Analyze tab, analyze-sectors and SECTORS and found none; the rest of the note was not read."

@@ -19,6 +19,8 @@ covers:
   - "web/src/components/docs/docs-default-guide.test.tsx"
   - "web/src/lib/docs-context.tsx"
   - "web/src/lib/docs-context.test.tsx"
+  - "web/src/lib/docs-context.tab-reveal.test.tsx"
+  - "web/src/components/view-tab.tsx"
   - "web/src/lib/docs-targets.ts"
   - "web/src/lib/router-transitions.ts"
   - "web/src/instrumentation-client.ts"
@@ -155,20 +157,26 @@ back to the benchmark library, remains pending through the Community list, and
 appears on custom benchmark details. Other benchmark route families cancel it. Selecting its tab can follow that context.
 The Analyze board's Sector section carries `analyze-sectors` (the `/benchmarks` route family, bound to the
 Analyze guide's Sectors section). Where that section is not on screen, a reveal shows the target's notice, opens
-the benchmark library when the viewer is outside the benchmark routes, and stays pending until the section mounts.
+the benchmark library when the viewer is outside the benchmark routes, clicks the page's Analyze tab when another tab
+is selected, and stays pending until the section mounts.
 Each of the board's other eight sections has its own row the same way (`analyze-cost`, `analyze-time`,
 `analyze-outcome`, `analyze-reliability`, `analyze-significance`, `analyze-behaviour`, `analyze-judge` and
-`analyze-tasks`). A trial page carries `trial-transcript` (its transcript pane), `trial-grades` (its grades pane)
+`analyze-tasks`). Those nine rows and `task-qa` carry a `view` (`analyze`, `qa`), the `?view=` tab that shows them.
+`ViewTab` draws `data-docs-view` and `aria-selected` on every tab of the custom and catalog benchmark pages, and a
+reveal whose anchor is not mounted clicks the unselected tab for the row's `view`; following ignores that click. A
+button carrying the target's own `data-docs-follow-target` and `aria-pressed`, as the Harnesses Library and My harnesses
+buttons do, is clicked the same way. A trial page carries `trial-transcript` (its transcript pane), `trial-grades` (its grades pane)
 and `trial-analyze` (the SE analyze control, drawn once the run has finished, on the control's own span, which
 `empty:hidden` hides while it draws nothing, so a reveal shows the notice then) on `/trials`, which has no
 guide of its own, so a reveal elsewhere opens `/runs` with a notice. A custom benchmark's tab strip carries
 `custom-benchmark-tabs` on `/benchmarks/custom/<id>` and not on the `/benchmarks/custom` list, where a reveal
-opens `/tasks` with a notice. `docs-context.test.tsx` checks that every row is bound in the guide its `slug`
+opens `/tasks` with a notice. A catalog benchmark's strip carries `benchmark-tabs` on `/benchmarks/<id>` and not on
+`/benchmarks` or the `/benchmarks/custom` routes, where a reveal opens `/benchmarks` with a notice. `docs-context.test.tsx` checks that every row is bound in the guide its `slug`
 names, as well as the hosts of the new rows (issue #1658, first slice). It and the check that every
 binding a guide holds names a registered key read the checked-in guides through one `seededGuides` helper.
 Choosing another guide through selection or browser history, or leaving the
 destination route family, cancels the pending reveal. The initial route transition, the target's
-fallback page (`/runs` for the trial rows and `/tasks` for the custom benchmark tabs, neither in its host family)
+fallback page (`/runs` for the trial rows, `/tasks` for the custom benchmark tabs and `/benchmarks` for the catalog benchmark tabs, none in its host family)
 and navigation within that family keep it pending. On narrow screens an explicit reveal closes the reader, while automatic
 following keeps it open. Pending guidance remains visible when the dock is closed,
 including after the viewport widens. Manual selections
