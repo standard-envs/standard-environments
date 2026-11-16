@@ -281,6 +281,9 @@ def start(
             print(setup_message(statements, facts), flush=True)
             return 1
         bootstrap(upstream)
+        # Review note (2026-11-16): a second start in the same checkout fails within
+        # seconds on its query port (EADDRINUSE); a live run left the first Zero's slot,
+        # replica files and ports untouched, so starts take no lock.
         return launch(zero_env)
     except Refused as refusal:
         print(f"dev zero: {refusal}", flush=True)

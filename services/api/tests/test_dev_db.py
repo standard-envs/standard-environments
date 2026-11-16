@@ -7,9 +7,12 @@ import sys
 from pathlib import Path
 
 import pytest
+from sqlalchemy.dialects.postgresql import insert
 
+from ge_api.db.tables import User, UserCapability
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_core.adapters.dev_identity import DEFAULT_FIXTURES
+from ge_core.ports.identity import Capability, Role
 
 
 def _load_dev_db():
@@ -41,6 +44,42 @@ async def test_every_dev_identity_is_a_user_row_after_seeding(session) -> None:
             expected.capabilities,
             expected.display_name,
         )
+
+
+async def test_a_reseed_keeps_an_existing_identitys_edits(session) -> None:
+    """Review finding (2026-11-16): a dev user edited after seeding keeps its role,
+    name and extra grant on the next seed, while missing identities are added."""
+    dev_db = _load_dev_db()
+    edited = DEFAULT_FIXTURES[0]
+    assert (edited.role, edited.capabilities) == (Role.CONTRIBUTOR, frozenset())
+    await session.execute(
+        insert(User)
+        .values(user_id=edited.user_id, role=Role.LAB, display_name="Edited")
+        .on_conflict_do_update(
+            index_elements=[User.user_id],
+            set_={"role": Role.LAB, "display_name": "Edited"},
+        )
+    )
+    await session.execute(
+        insert(UserCapability)
+        .values(user_id=edited.user_id, capability=Capability.CAN_REVIEW)
+        .on_conflict_do_nothing()
+    )
+
+    await dev_db.seed_identities(session)
+
+    found = await DatabasePrincipalRepository.read_principal(session, edited.user_id)
+    assert found is not None
+    assert (found.role, found.capabilities, found.display_name) == (
+        Role.LAB,
+        frozenset({Capability.CAN_REVIEW}),
+        "Edited",
+    )
+    for expected in DEFAULT_FIXTURES[1:]:
+        added = await DatabasePrincipalRepository.read_principal(
+            session, expected.user_id
+        )
+        assert added is not None, expected.user_id
 
 
 @pytest.mark.parametrize(

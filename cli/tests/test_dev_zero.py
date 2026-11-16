@@ -362,27 +362,49 @@ def test_a_term_during_the_install_stops_it_and_never_starts_zero(
                 os.kill(int(child), signal.SIGKILL)
 
 
-class _Connection:
-    """Stands in for asyncpg's connection, answering whether the publication exists
-    and keeping the SQL it was given."""
+UPSTREAM = "postgresql://ge:ge@localhost:5432/ge_test_eq_03"
 
-    def __init__(self, exists: bool) -> None:
-        """Answer *exists* to the publication check."""
+
+class _Connection:
+    """Stands in for asyncpg's connection: answers the publication check and the slot
+    query, and keeps the queries and statements it was given."""
+
+    def __init__(
+        self, *, exists: bool = False, slots: list[dict] | None = None
+    ) -> None:
+        """Answer *exists* to the publication check and *slots* to the slot query."""
         self.exists = exists
-        self.executed: list[str] = []
+        self.slots = slots or []
+        self.queries: list[str] = []
+        self.executed: list[tuple[object, ...]] = []
         self.closed = False
 
     async def fetchval(self, *_: object) -> bool:
         """Whether the publication exists."""
         return self.exists
 
-    async def execute(self, sql: str) -> None:
-        """Keep *sql*."""
-        self.executed.append(sql)
+    async def fetch(self, query: str) -> list[dict]:
+        """Keep *query* and answer the slots."""
+        self.queries.append(query)
+        return self.slots
+
+    async def execute(self, *statement: object) -> None:
+        """Keep the statement and its arguments."""
+        self.executed.append(statement)
 
     async def close(self) -> None:
         """Note that the connection was closed."""
         self.closed = True
+
+
+def _connecting(monkeypatch: pytest.MonkeyPatch, dev_zero, connection: _Connection):
+    """Make every asyncpg connection *dev_zero* opens the stand-in."""
+
+    async def connect(_: str) -> _Connection:
+        """Hand out the stand-in."""
+        return connection
+
+    monkeypatch.setattr(dev_zero.asyncpg, "connect", connect)
 
 
 @pytest.mark.parametrize("exists", [False, True], ids=["absent", "existing"])
@@ -392,24 +414,67 @@ def test_the_publication_is_created_only_where_absent_and_alters_no_role(
     """Review finding (2026-11-16): nothing ran `_bootstrap` itself, so a start that
     skipped the SQL, or ran it on every start, still passed."""
     dev_zero = _load_dev_zero()
-    connection = _Connection(exists)
+    connection = _Connection(exists=exists)
+    _connecting(monkeypatch, dev_zero, connection)
 
-    async def connect(_: str) -> _Connection:
-        """Hand out the stand-in."""
-        return connection
-
-    monkeypatch.setattr(dev_zero.asyncpg, "connect", connect)
-
-    dev_zero.bootstrap_publication("postgresql://ge:ge@localhost:5432/ge_test_eq_03")
+    dev_zero.bootstrap_publication(UPSTREAM)
 
     assert connection.closed
     if exists:
         assert connection.executed == []
         return
-    [sql] = connection.executed
+    [(sql,)] = connection.executed
+    assert isinstance(sql, str)
     assert "CREATE PUBLICATION" in sql
     assert 'ON DATABASE "ge_test_eq_03"' in sql
     assert "ALTER ROLE" not in sql
+
+
+def test_drop_drops_every_idle_logical_slot_of_this_database_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review finding (2026-11-16): nothing ran `_drop_slots` itself; its query keeps
+    to this database's logical slots, and it drops each one found."""
+    dev_zero = _load_dev_zero()
+    idle = [{"slot_name": "ge_display_0_a", "active": False}]
+    connection = _Connection(
+        slots=[*idle, {"slot_name": "ge_display_0_b", "active": False}]
+    )
+    _connecting(monkeypatch, dev_zero, connection)
+
+    dropped = dev_zero.drop_replication_slots(UPSTREAM)
+
+    assert dropped == ["ge_display_0_a", "ge_display_0_b"]
+    [query] = connection.queries
+    assert "database = current_database()" in query
+    assert "slot_type = 'logical'" in query
+    assert [statement[1:] for statement in connection.executed] == [
+        ("ge_display_0_a",),
+        ("ge_display_0_b",),
+    ]
+    assert all("pg_drop_replication_slot" in str(s[0]) for s in connection.executed)
+    assert connection.closed
+
+
+def test_drop_drops_nothing_while_any_slot_is_in_use(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review finding (2026-11-16): one active slot stops the drop before any slot is
+    dropped, so another replication consumer is never cut off."""
+    dev_zero = _load_dev_zero()
+    connection = _Connection(
+        slots=[
+            {"slot_name": "ge_display_0_a", "active": False},
+            {"slot_name": "ge_display_0_b", "active": True},
+        ]
+    )
+    _connecting(monkeypatch, dev_zero, connection)
+
+    with pytest.raises(dev_zero.Refused, match="slot ge_display_0_b is in use"):
+        dev_zero.drop_replication_slots(UPSTREAM)
+
+    assert connection.executed == []
+    assert connection.closed
 
 
 #: Loads the script by path and runs CHILD under it, as `launch_zero` runs the launcher.
