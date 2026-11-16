@@ -5,10 +5,11 @@ description: "How a queued review job on GitHub gets its own one-job Actions run
 resource: "services/api/src/ge_api/services/review_runners.py"
 status: draft
 tags: [code-review, github-actions, gcp-batch, security]
-timestamp: "2026-11-16T12:00:00Z"
+timestamp: "2026-11-16T18:35:00Z"
 sources:
   - resource: "services/api/src/ge_api/services/review_runners.py"
   - resource: "services/api/src/ge_api/routers/review_runners.py"
+  - resource: "services/api/src/ge_api/main.py"
   - resource: "web/src/app/api/github/review-runners/route.ts"
   - resource: "images/review-runner/Dockerfile"
   - resource: "images/review-runner/entrypoint.sh"
@@ -48,7 +49,7 @@ A review card set to Off in Settings, Plugins is read inside the job, so an Off 
 5. Batch starts a VM, the container's entrypoint starts the runner with that configuration, the runner takes its job, runs it and exits, and Batch deletes the VM.
 6. For `completed`, `retire` deletes the Batch job of the runner that ran the job. A job that left the queue without a runner (a newer push cancelled it) has its unused runner removed from GitHub first, then its Batch job deleted. A runner GitHub lists as `busy`, or refuses to delete with 422, keeps its VM.
 
-The route keeps no state and reads nothing on a timer. Each delivery gets one installation token, scoped to the delivery's repository with `administration: write` and `actions: read`.
+The route keeps no state and reads nothing on a timer; the API's one read of GitHub on its own is the redelivery after a start ([below](#a-delivery-lost-while-the-api-restarts)). Each delivery gets one installation token, scoped to the delivery's repository with `administration: write` and `actions: read`.
 
 ## One runner, one job
 
@@ -77,9 +78,24 @@ Without the third label the runners form a pool. A runner left over from a cance
 | `completed` with both labels | 200 | The runner's Batch job is deleted |
 | Another event, another action, or other labels | 200 | None |
 
-If Batch refuses the job, the runner is removed from GitHub and the delivery fails with 500. If that removal fails too, the API logs `review runner <name> has no VM and stays registered` and the delivery still reports Batch's error. A redelivery of that event then finds the runner's name taken with no Batch job, fails with 500 and starts nothing, because the API cannot tell that leftover from a launch another delivery is still making. A Batch job that can no longer run this job (it failed, was cancelled, succeeded on another job, or is being cancelled or deleted) fails the redelivery the same way, since nothing will run it, and only re-running the job helps there. For a missing Batch job the way out is to re-run the job (a new job gets a new runner) or remove the runner in the repository's settings and redeliver. GitHub does not send a failed delivery again, so that job waits until someone re-runs it or redelivers the event from the App's Advanced page.
+If Batch refuses the job, the runner is removed from GitHub and the delivery fails with 500. If that removal fails too, the API logs `review runner <name> has no VM and stays registered` and the delivery still reports Batch's error. A redelivery of that event then finds the runner's name taken with no Batch job, fails with 500 and starts nothing, because the API cannot tell that leftover from a launch another delivery is still making. A Batch job that can no longer run this job (it failed, was cancelled, succeeded on another job, or is being cancelled or deleted) fails the redelivery the same way, since nothing will run it, and only re-running the job helps there. For a missing Batch job the way out is to re-run the job (a new job gets a new runner) or remove the runner in the repository's settings and redeliver. GitHub does not send a failed delivery again, so that job waits until the next API start asks for it ([below](#a-delivery-lost-while-the-api-restarts)), someone re-runs it, or someone redelivers the event from the App's Advanced page.
 
 The route does its work before it answers, so GitHub's delivery log shows whether a runner started. The web relay and GitHub both stop waiting after 10 seconds; a start slower than that is logged by GitHub as failed even when the VM does start.
+
+## A delivery lost while the API restarts
+
+GitHub waits 10 seconds for an answer and never sends a failed delivery again. A release restarts the API, and a delivery that arrives during it can time out. On 2026-11-16 two did, each recorded by GitHub as `status_code` 500 after 10 s with an empty response, 25 to 30 seconds after a Deploy run ended. The one at 18:05:17 UTC was an `in_progress` for another workflow's job and harmless. The one at 18:11:05 UTC was the `completed` for review job 133498955175, and it left Batch job `review-runner-133498955175` `SUCCEEDED` and undeleted until GitHub was asked to redeliver it (`POST /app/hook/deliveries/{delivery_id}/attempts` with the App's token, answered 202; the redelivery was answered 200 and the Batch job was gone). A lost `queued` would leave its job waiting for a runner that never comes.
+
+So each API start asks GitHub to redeliver what it lost, from the lifespan in `main.py` through `redeliver_after_start`, only while the five settings below are all set (the route's own condition for not answering 404):
+
+1. It waits once for 15 seconds (`REDELIVERY_DELAY_SECONDS`), which is longer than GitHub's 10, so a delivery still timing out as the process started is already recorded as failed. This is a one-shot wait; nothing repeats.
+2. It lists the App's deliveries newest first (`GET /app/hook/deliveries` with the App's token, 100 a page, the next page's cursor from the `Link` header) and stops at the first one older than the launcher's 65-minute VM limit (`MAX_RUN_SECONDS`), since a restart loses only the deliveries of its own last minutes.
+3. Each `workflow_job` delivery in that span whose `guid` has no 2xx attempt is redelivered once, oldest first, so a lost `queued` goes out before the `completed` after it. A redelivery shares its original's `guid`, so one that succeeded closes both. Any answer but 2xx, a timeout included, counts as failed. Payloads are not read: a failed delivery for a job without the review labels is redelivered too, and the route answers it 200 and starts nothing.
+4. If GitHub cannot be reached or refuses, the task logs `review runner deliveries lost to this start not redelivered` and ends; startup is never held or failed by it.
+
+The API runs one uvicorn process in one container (`infra/main-vm/compose.yaml`, `ge_api.serve`, no worker count), and a release starts its new container beside the old one and removes the old one once the new listens ([main VM](../runbooks/main-vm.md)). So a release runs this once and a container restart runs it again; a second run is harmless because the route answers a replay with 200 and starts nothing. A delivery the route itself failed on within those 65 minutes (a 500 in the table above) is asked for again too, and fails the same way until its cause is gone.
+
+It does not cover a delivery lost while the API stays up, or one older than 65 minutes; for those the way out is the App's Advanced page.
 
 The route serves every repository the App is installed on, and the App is installed on this repository alone. The one-job configuration is in the Batch job's plain environment until the job is deleted, readable by project members who can read Batch jobs: Batch's secret variables name Secret Manager versions, and the VM's account reads no secret.
 

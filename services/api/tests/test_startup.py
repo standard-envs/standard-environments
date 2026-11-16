@@ -1,5 +1,6 @@
 """The HTTP control plane does not require the optional execution binary."""
 
+import asyncio
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -137,6 +138,41 @@ async def test_api_only_process_starts_without_harbor(
         # Do not leak a Settings object pointing at tmp_path into a later test
         # when collection order or randomization changes.
         get_settings.cache_clear()
+
+
+async def test_lifespan_starts_the_review_runner_redelivery_once_and_stops_it(
+    monkeypatch,
+) -> None:
+    started: list[asyncio.Task[None]] = []
+
+    class Listener:
+        connected = False
+
+        def __init__(self, *_args, **_kwargs) -> None:
+            return None
+
+        async def start(self) -> None:
+            return None
+
+        async def close(self) -> None:
+            return None
+
+    async def wait_forever() -> None:
+        await asyncio.Event().wait()
+
+    def schedule(_api, _batch) -> list[asyncio.Task[None]]:
+        started.append(asyncio.create_task(wait_forever()))
+        return list(started)
+
+    monkeypatch.setattr(main_module, "TaskShareAuthorizationListener", Listener)
+    monkeypatch.setattr(main_module.review_runners, "schedule_redelivery", schedule)
+    app = create_app(ApiSettings())
+
+    async with lifespan(app):
+        assert len(started) == 1
+        assert not started[0].done()
+
+    assert started[0].cancelled()
 
 
 async def test_lifespan_disposes_engine_when_listener_close_fails(monkeypatch) -> None:

@@ -1,0 +1,35 @@
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runners-redeliver"
+  at: "2026-11-16T18:35:51Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against review_runners.py, routers/review_runners.py, main.py's lifespan, infra/main-vm/compose.yaml, serve.py and ge-release.sh; the new section's endpoint paths, fields, 15 s wait, 65-minute window, guid rule and one-process-per-container claim match them and GitHub's REST docs for app webhook deliveries. The runner image, VM and first-run sections were not re-read."
+  details: "Lost deliveries (2026-11-16): a new section on redelivering failed workflow_job deliveries at API start, with the two timed-out deliveries measured that day; two sentences now point to it."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/review-runners-redeliver"
+  at: "2026-11-16T18:35:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/main.py changed; the note was not re-read. Searched it for lifespan, schedule_live_report, warm_tasks, review runner and redeliver and found no passage about the lifespan's background tasks."
+  details: "Lost deliveries (2026-11-16): main.py's lifespan starts one more background task (review runner redelivery) and cancels it on exit; this note's text did not change."
+- note: "okf/architectures/live-events.md"
+  by: "claude/review-runners-redeliver"
+  at: "2026-11-16T18:35:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/main.py changed; the note was not re-read. Searched it for lifespan, schedule_live_report, warm_tasks, review runner and redeliver and found no passage about the lifespan's background tasks."
+  details: "Lost deliveries (2026-11-16): main.py's lifespan starts one more background task (review runner redelivery) and cancels it on exit; this note's text did not change."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/review-runners-redeliver"
+  at: "2026-11-16T18:35:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/main.py changed; the note was not re-read. Searched it for lifespan, schedule_live_report, warm_tasks, review runner and redeliver and found no passage about the lifespan's background tasks."
+  details: "Lost deliveries (2026-11-16): main.py's lifespan starts one more background task (review runner redelivery) and cancels it on exit; this note's text did not change."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/review-runners-redeliver"
+  at: "2026-11-16T18:35:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/main.py changed; the note was not re-read. Searched it for lifespan, schedule_live_report, warm_tasks, review runner and redeliver and found no passage about the lifespan's background tasks."
+  details: "Lost deliveries (2026-11-16): main.py's lifespan starts one more background task (review runner redelivery) and cancels it on exit; this note's text did not change."

@@ -3,6 +3,7 @@ the job's end deletes it; a replay finds its runner and VM and starts nothing.""
 
 from __future__ import annotations
 
+import asyncio
 from typing import cast
 
 import httpx
@@ -17,10 +18,12 @@ from ge_api.services.review_runners import (
     Runners,
     RunnerShape,
     launch,
+    redeliver_after_start,
     retire,
     review_job,
     signature_matches,
 )
+from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import gcp_worker_credentials
 from ge_core.config import GcpBatchSettings
 from ge_core.gcp_batch.client import GoogleBatchClient
@@ -58,6 +61,20 @@ def _shape(api: ApiConfig, batch: GcpBatchSettings) -> RunnerShape | None:
     )
 
 
+def _configured(
+    api: ApiSettings, batch: GcpBatchSettings
+) -> tuple[str, str, int, RunnerShape] | None:
+    """The webhook secret, App key, App id and runner shape; None while any is unset."""
+    secret, key = (
+        _value(api.review_runners_webhook_secret),
+        _value(api.review_runners_private_key),
+    )
+    shape = _shape(api, batch)
+    if not (secret and key and api.review_runners_app_id and shape):
+        return None
+    return secret, key, api.review_runners_app_id, shape
+
+
 async def _handle(
     job: ReviewJob, runners: Runners, jobs: Jobs, shape: RunnerShape
 ) -> bool:
@@ -73,13 +90,10 @@ async def review_runner_webhook(
     request: Request, api: ApiConfig, services: CoreServices
 ) -> Response:
     """Verify a GitHub delivery, then start or retire the runner of the job it names."""
-    secret, key = (
-        _value(api.review_runners_webhook_secret),
-        _value(api.review_runners_private_key),
-    )
-    shape = _shape(api, services.settings.gcpbatch)
-    if not (secret and key and api.review_runners_app_id and shape):
+    configured = _configured(api, services.settings.gcpbatch)
+    if configured is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+    secret, key, app_id, shape = configured
     body = await request.body()
     header = request.headers.get("x-hub-signature-256", "")
     if not signature_matches(secret, header, body):
@@ -105,10 +119,28 @@ async def review_runner_webhook(
         )
         try:
             async with httpx.AsyncClient(timeout=30) as client:
-                github = GithubRunners(api.review_runners_app_id, key, client)
+                github = GithubRunners(app_id, key, client)
                 launched = await _handle(job, github, batch, shape)
         finally:
             await batch.close()
     return Response(
         status_code=status.HTTP_202_ACCEPTED if launched else status.HTTP_200_OK
     )
+
+
+async def _redeliver_after_start(app_id: int, key: str) -> None:
+    """Redeliver what this start lost, through the App's own GitHub client."""
+    async with httpx.AsyncClient(timeout=30) as client:
+        await redeliver_after_start(GithubRunners(app_id, key, client))
+
+
+def schedule_redelivery(
+    api: ApiSettings, batch: GcpBatchSettings
+) -> list[asyncio.Task[None]]:
+    """The background task that redelivers what this API start lost, once; none while
+    the route would answer 404."""
+    configured = _configured(api, batch)
+    if configured is None:
+        return []
+    _, key, app_id, _ = configured
+    return [asyncio.create_task(_redeliver_after_start(app_id, key))]

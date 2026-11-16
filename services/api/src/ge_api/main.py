@@ -278,6 +278,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     original_artifact_storage = None
     warm_tasks = []
     live_tasks = []
+    redelivery_tasks = []
     site_counts: SiteCountsPublisher | None = None
     catalog_search: CatalogSearchHolder | None = None
     listener = None
@@ -368,6 +369,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             app.state.sessionmaker,
             warm_tasks,
         )
+        # GitHub never retries a delivery this restart lost, so ask for it once.
+        redelivery_tasks = review_runners.schedule_redelivery(
+            api_settings, core_settings.gcpbatch
+        )
         yield
     finally:
         cpu_line.set()
@@ -375,6 +380,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         set_rebuild_starter(None)
         set_score_drain_starter(None)
         await cancel_live_report(live_tasks)
+        await cancel_live_report(redelivery_tasks)
         await cancel_platform_catalog_warm(warm_tasks)
         try:
             if listener is not None:

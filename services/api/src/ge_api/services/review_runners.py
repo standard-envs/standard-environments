@@ -3,12 +3,16 @@ The route (`routers/review_runners.py`) verifies the delivery; no state is kept.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
 import logging
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, Protocol
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 
@@ -19,7 +23,7 @@ from ge_core.gcp_batch.client import (
     BatchJobRequest,
     BatchJobView,
 )
-from ge_core.github_app import API, HEADERS, GithubAppConfig, app_jwt
+from ge_core.github_app import API, HEADERS, PAGE_SIZE, GithubAppConfig, app_jwt
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +36,9 @@ RUNNER_PREFIX = "review-runner-"
 # job (Code rule 11), set from the workflows' `timeout-minutes: 60`; it caps no size,
 # count, length or rate.
 MAX_RUN_SECONDS = 65 * 60
+# One-shot wait (Code rule 11), a little past GitHub's 10 s delivery timeout, so a
+# delivery still timing out as the API starts is already recorded as failed.
+REDELIVERY_DELAY_SECONDS = 15
 #: The first three unconfine what a review agent's sandbox needs and add no capability;
 #: with no sudo in the image, `no-new-privileges` keeps the job out of root's procfs.
 CONTAINER_OPTIONS = (
@@ -148,6 +155,20 @@ class Jobs(Protocol):
         ...
 
 
+class Deliveries(Protocol):
+    """GitHub's record of the App's webhook deliveries, and its redelivery call."""
+
+    async def deliveries(
+        self, cursor: str | None
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        """One page of deliveries, newest first, and the next page's cursor."""
+        ...
+
+    async def redeliver(self, delivery_id: int) -> None:
+        """Ask GitHub to send the delivery again."""
+        ...
+
+
 class GithubRunners:
     """The runners' own GitHub App, which may administer the repository it is on."""
 
@@ -164,12 +185,16 @@ class GithubRunners:
         self._client = client
         self._token: str | None = None
 
+    def _app_headers(self) -> dict[str, str]:
+        """Headers carrying the App's own short-lived token."""
+        return {**HEADERS, "Authorization": f"Bearer {app_jwt(self._config)}"}
+
     async def _headers(self, job: ReviewJob) -> dict[str, str]:
         """Headers carrying an hour's token for the job's repository alone."""
         if self._token is None:
             response = await self._client.post(
                 f"{API}/app/installations/{job.installation_id}/access_tokens",
-                headers={**HEADERS, "Authorization": f"Bearer {app_jwt(self._config)}"},
+                headers=self._app_headers(),
                 json={
                     "repositories": [job.repository.partition("/")[2]],
                     "permissions": {"administration": "write", "actions": "read"},
@@ -187,6 +212,27 @@ class GithubRunners:
         )
         response.raise_for_status()
         return str(response.json()["status"])
+
+    async def deliveries(
+        self, cursor: str | None
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        """One page of the App's deliveries, newest first, and the next cursor."""
+        params = {"per_page": PAGE_SIZE} | ({"cursor": cursor} if cursor else {})
+        response = await self._client.get(
+            f"{API}/app/hook/deliveries", headers=self._app_headers(), params=params
+        )
+        response.raise_for_status()
+        link = response.links.get("next", {}).get("url")
+        next_cursor = parse_qs(urlsplit(link).query)["cursor"][0] if link else None
+        return response.json(), next_cursor
+
+    async def redeliver(self, delivery_id: int) -> None:
+        """Ask GitHub to send the delivery again."""
+        response = await self._client.post(
+            f"{API}/app/hook/deliveries/{delivery_id}/attempts",
+            headers=self._app_headers(),
+        )
+        response.raise_for_status()
 
     async def still_queued(self, job: ReviewJob) -> bool:
         """Whether GitHub still has the job waiting, so a late delivery starts none."""
@@ -358,3 +404,47 @@ async def retire(
     else:
         return
     await jobs.delete_job(shape.job_name(runner))
+
+
+async def _recent(github: Deliveries, since: datetime) -> AsyncIterator[dict[str, Any]]:
+    """The App's deliveries newest first, ending at the first one before `since`."""
+    cursor = None
+    while True:
+        page, cursor = await github.deliveries(cursor)
+        for item in page:
+            if datetime.fromisoformat(item["delivered_at"]) < since:
+                return
+            yield item
+        if cursor is None:
+            return
+
+
+async def redeliver_lost(github: Deliveries, now: datetime) -> int:
+    """Ask for each `workflow_job` delivery of the last `MAX_RUN_SECONDS` that failed
+    with no success under its guid, oldest first; how many were asked."""
+    answered: set[str] = set()
+    failed: dict[str, int] = {}
+    async for item in _recent(github, now - timedelta(seconds=MAX_RUN_SECONDS)):
+        if item["event"] != "workflow_job":
+            continue
+        if 200 <= item["status_code"] < 300:
+            answered.add(item["guid"])
+        else:
+            failed.setdefault(item["guid"], item["id"])
+    lost = [i for guid, i in failed.items() if guid not in answered]
+    for delivery_id in reversed(lost):
+        await github.redeliver(delivery_id)
+    return len(lost)
+
+
+async def redeliver_after_start(
+    github: Deliveries, delay: float = REDELIVERY_DELAY_SECONDS
+) -> None:
+    """Once, after `delay`, redeliver what this start lost; GitHub failing is logged."""
+    await asyncio.sleep(delay)
+    try:
+        asked = await redeliver_lost(github, datetime.now(UTC))
+    except Exception:
+        logger.exception("review runner deliveries lost to this start not redelivered")
+        return
+    logger.info("review runner deliveries redelivered after start: %d", asked)

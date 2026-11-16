@@ -3,12 +3,15 @@ nothing else starts any; deliveries have GitHub's `workflow_job` shape and signa
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
+import logging
 import subprocess
 import typing
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -19,14 +22,19 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from pydantic import SecretStr
 
+from ge_api.routers.review_runners import schedule_redelivery
 from ge_api.services.review_runners import (
     CONTAINER_OPTIONS,
+    MAX_RUN_SECONDS,
+    REDELIVERY_DELAY_SECONDS,
     GithubRunners,
     ReviewJob,
     RunnerExists,
     RunnerShape,
     RunnerWithoutVm,
     launch,
+    redeliver_after_start,
+    redeliver_lost,
     retire,
     signature_matches,
 )
@@ -804,3 +812,311 @@ async def test_an_unused_runner_is_removed_by_its_own_name(
     ] == deletes
     listing = next(r for r in github.seen if r.url.path.endswith("/actions/runners"))
     assert dict(listing.url.params) == {"name": "review-runner-4242"}
+
+
+NOW = datetime(2026, 11, 16, 18, 20, tzinfo=UTC)
+
+
+def hook_delivery(
+    delivery_id: int,
+    *,
+    minutes_ago: float = 2,
+    status_code: int = 500,
+    event: str = "workflow_job",
+    guid: str | None = None,
+    redelivery: bool = False,
+) -> dict[str, Any]:
+    """One entry of GitHub's `GET /app/hook/deliveries`, as the REST docs list it."""
+    delivered = NOW - timedelta(minutes=minutes_ago)
+    return {
+        "id": delivery_id,
+        "guid": guid or f"guid-{delivery_id}",
+        "delivered_at": delivered.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "redelivery": redelivery,
+        "duration": 10.01 if status_code != 200 else 0.4,
+        "status": "OK"
+        if status_code == 200
+        else f"Invalid HTTP Response: {status_code}",
+        "status_code": status_code,
+        "event": event,
+        "action": "completed",
+        "installation_id": 77,
+        "repository_id": 1,
+        "throttled_at": None,
+    }
+
+
+class FakeDeliveries:
+    """GitHub's delivery record: newest-first pages, and each redelivery asked for."""
+
+    def __init__(
+        self, *pages: list[dict[str, Any]], error: Exception | None = None
+    ) -> None:
+        """*pages* are served in order by cursor; *error* fails every listing."""
+        self.pages = list(pages)
+        self.error = error
+        self.requested: list[str | None] = []
+        self.redelivered: list[int] = []
+
+    async def deliveries(
+        self, cursor: str | None
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        """Serve the page this cursor names, and the cursor of the one after it."""
+        self.requested.append(cursor)
+        if self.error is not None:
+            raise self.error
+        index = int(cursor or 0)
+        more = str(index + 1) if index + 1 < len(self.pages) else None
+        return self.pages[index], more
+
+    async def redeliver(self, delivery_id: int) -> None:
+        """Record the delivery GitHub was asked to send again."""
+        self.redelivered.append(delivery_id)
+
+
+async def test_a_failed_delivery_inside_the_window_is_redelivered_once() -> None:
+    """The lost `completed` of 2026-11-16: a 500 after 10 s, two minutes back."""
+    github = FakeDeliveries([hook_delivery(7, minutes_ago=2)])
+
+    asked = await redeliver_lost(github, NOW)
+
+    assert github.redelivered == [7]
+    assert asked == 1
+
+
+@pytest.mark.parametrize("status_code", [500, 503, 0, 302])
+async def test_any_answer_but_a_2xx_counts_as_lost(status_code: int) -> None:
+    """A timeout, a relay's 503 or a redirect away from the route handled nothing."""
+    github = FakeDeliveries([hook_delivery(7, status_code=status_code)])
+
+    await redeliver_lost(github, NOW)
+
+    assert github.redelivered == [7]
+
+
+@pytest.mark.parametrize("status_code", [200, 202])
+async def test_a_delivery_the_route_answered_is_left_alone(status_code: int) -> None:
+    """The route answers 202 for a runner it started and 200 for the rest."""
+    github = FakeDeliveries([hook_delivery(7, status_code=status_code)])
+
+    assert await redeliver_lost(github, NOW) == 0
+    assert github.redelivered == []
+
+
+async def test_a_delivery_whose_redelivery_succeeded_is_not_sent_again() -> None:
+    """A redelivery shares its original's guid, so the guid's 200 closes both."""
+    github = FakeDeliveries(
+        [
+            hook_delivery(9, minutes_ago=1, status_code=200, guid="g", redelivery=True),
+            hook_delivery(7, minutes_ago=3, guid="g"),
+        ]
+    )
+
+    await redeliver_lost(github, NOW)
+
+    assert github.redelivered == []
+
+
+async def test_a_delivery_whose_redelivery_failed_too_is_asked_for_once() -> None:
+    """Two failed attempts of one guid are one lost delivery, not two."""
+    github = FakeDeliveries(
+        [
+            hook_delivery(9, minutes_ago=1, guid="g", redelivery=True),
+            hook_delivery(7, minutes_ago=3, guid="g"),
+        ]
+    )
+
+    await redeliver_lost(github, NOW)
+
+    assert github.redelivered == [9]
+
+
+async def test_a_failed_delivery_of_another_event_is_left_alone() -> None:
+    """Only `workflow_job` reaches the route; a failed `push` or `ping` is not ours."""
+    github = FakeDeliveries(
+        [
+            hook_delivery(7, event="push"),
+            hook_delivery(8, event="ping"),
+        ]
+    )
+
+    assert await redeliver_lost(github, NOW) == 0
+    assert github.redelivered == []
+
+
+async def test_a_delivery_older_than_a_vm_may_live_stops_the_paging() -> None:
+    """Inside the launcher's 65 minutes is lost to this start; older, and later pages
+    are never asked for."""
+    inside = MAX_RUN_SECONDS / 60 - 1
+    github = FakeDeliveries(
+        [
+            hook_delivery(7, minutes_ago=inside),
+            hook_delivery(8, minutes_ago=inside + 2),
+        ],
+        [hook_delivery(9, minutes_ago=inside + 3)],
+    )
+
+    await redeliver_lost(github, NOW)
+
+    assert github.redelivered == [7]
+    assert github.requested == [None]
+
+
+async def test_the_listing_is_followed_by_cursor_until_the_window_ends() -> None:
+    """A failed delivery on the second page is found; the oldest is asked for first,
+    so a lost `queued` goes out before the `completed` that followed it."""
+    github = FakeDeliveries(
+        [hook_delivery(8, minutes_ago=1)],
+        [hook_delivery(7, minutes_ago=5), hook_delivery(6, minutes_ago=200)],
+        [hook_delivery(5, minutes_ago=300)],
+    )
+
+    await redeliver_lost(github, NOW)
+
+    assert github.requested == [None, "1"]
+    assert github.redelivered == [7, 8]
+
+
+async def test_github_being_unreachable_does_not_raise_out_of_the_startup_task(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The task logs the failure and ends; startup never sees it."""
+    github = FakeDeliveries(error=httpx.ConnectError("no route to api.github.com"))
+
+    with caplog.at_level(logging.ERROR):
+        await redeliver_after_start(github, delay=0)
+
+    assert github.requested == [None]
+    assert "not redelivered" in caplog.text
+
+
+async def test_the_startup_task_waits_past_githubs_timeout_before_asking(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One wait, longer than GitHub's 10 s, and only then the listing."""
+    events: list[str] = []
+    github = FakeDeliveries([hook_delivery(7)])
+    listing = github.deliveries
+
+    async def sleep(seconds: float) -> None:
+        events.append(f"sleep {seconds}")
+
+    async def recorded(cursor: str | None) -> Any:
+        events.append("list")
+        return await listing(cursor)
+
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    monkeypatch.setattr(github, "deliveries", recorded)
+
+    await redeliver_after_start(github)
+
+    assert REDELIVERY_DELAY_SECONDS > 10
+    assert events == [f"sleep {REDELIVERY_DELAY_SECONDS}", "list"]
+    assert github.redelivered == [7]
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        None,
+        "review_runners_app_id",
+        "review_runners_private_key",
+        "review_runners_webhook_secret",
+        "review_runners_image",
+        "review_runners_service_account",
+    ],
+)
+async def test_the_startup_task_exists_only_where_the_route_answers(
+    api_app, missing: str | None
+) -> None:
+    """The route's own condition: with any setting unset nothing is scheduled, so
+    nothing is asked of GitHub."""
+    wire(api_app, unset=missing)
+    api = api_app.state.api_settings
+    batch = api_app.state.services.settings.gcpbatch
+
+    tasks = schedule_redelivery(api, batch)
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+    assert len(tasks) == (1 if missing is None else 0)
+
+
+class GitHubHooks:
+    """GitHub's App webhook delivery API, as a mock transport."""
+
+    def __init__(self, *, redeliver_status: int = 202) -> None:
+        """*redeliver_status* is what a redelivery request is answered with."""
+        self.redeliver_status = redeliver_status
+        self.seen: list[httpx.Request] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        """Answer the listing, linking its second page, and redeliveries."""
+        self.seen.append(request)
+        if request.method == "POST":
+            return httpx.Response(self.redeliver_status, json={})
+        if request.url.params.get("cursor") == "v1_2":
+            return httpx.Response(200, json=[hook_delivery(5)])
+        link = (
+            "<https://api.github.com/app/hook/deliveries"
+            '?per_page=100&cursor=v1_2>; rel="next"'
+        )
+        return httpx.Response(
+            200, json=[hook_delivery(7), hook_delivery(6)], headers={"Link": link}
+        )
+
+
+async def test_the_app_lists_its_deliveries_with_its_own_token_and_follows_the_cursor(
+    app_key,
+) -> None:
+    """An App JWT (not an installation token), 100 a page, the cursor from `Link`."""
+    pem, public = app_key
+    github = GitHubHooks()
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(github)) as client:
+        hooks = GithubRunners(5772031, pem, client)
+        first, cursor = await hooks.deliveries(None)
+        second, last = await hooks.deliveries(cursor)
+
+    assert [d["id"] for d in first] == [7, 6] and cursor == "v1_2"
+    assert [d["id"] for d in second] == [5] and last is None
+    page_one, page_two = github.seen
+    assert page_one.url.path == "/app/hook/deliveries"
+    assert dict(page_one.url.params) == {"per_page": "100"}
+    assert dict(page_two.url.params) == {"per_page": "100", "cursor": "v1_2"}
+    claims = jwt.decode(
+        page_one.headers["authorization"].removeprefix("Bearer "),
+        public,
+        algorithms=["RS256"],
+    )
+    assert claims["iss"] == "5772031"
+
+
+async def test_the_app_asks_github_to_redeliver_by_delivery_id(app_key) -> None:
+    """`POST /app/hook/deliveries/{id}/attempts` with the App's JWT, answered 202."""
+    pem, public = app_key
+    github = GitHubHooks()
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(github)) as client:
+        await GithubRunners(5772031, pem, client).redeliver(4242)
+
+    [request] = github.seen
+    assert request.method == "POST"
+    assert request.url.path == "/app/hook/deliveries/4242/attempts"
+    claims = jwt.decode(
+        request.headers["authorization"].removeprefix("Bearer "),
+        public,
+        algorithms=["RS256"],
+    )
+    assert claims["iss"] == "5772031"
+
+
+async def test_a_redelivery_github_refuses_is_an_error(app_key) -> None:
+    """A 422 (GitHub's spam guard or an expired delivery) is raised, not swallowed."""
+    pem, _ = app_key
+    github = GitHubHooks(redeliver_status=422)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(github)) as client:
+        with pytest.raises(httpx.HTTPStatusError):
+            await GithubRunners(5772031, pem, client).redeliver(4242)
