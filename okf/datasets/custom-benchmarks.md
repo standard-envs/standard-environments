@@ -596,7 +596,7 @@ first: the first five read the `leaderboard` part's `cost_per_round`, `tokens_pe
 `cached_tokens_per_round` and `output_tokens_per_round`, and Reasoning tokens reads the `measures` part's
 `reasoning_tokens` round total. Ranked's nine buttons, in the app card's order (Input, Output, Cached, Reasoning, Cache
 write and Uncached input tokens, Thinking share, Cache hit rate, Cost), and Wall time per trial each draw the `measures`
-part's stored `median` per trial for that key, the shares as percentages and wall time as the app prints a duration.
+part's stored `median` for that key (the median of the group's task means, not of its trials), the shares as percentages and wall time as the app prints a duration.
 Score per $100 is a group's `mean_score` over its `cost_per_round`, times 100. By task has Ranked's nine buttons and
 reads one `bytask:<key>` part at a time through the `publicBenchmark.bytask` query (`client.ts` keeps one view, drops
 the last measure's on a switch, and never asks twice for the same measure; the `page` query skips `bytask:%`). It asks

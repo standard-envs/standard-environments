@@ -1,0 +1,38 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/pagefix-follow-1947"
+  at: "2026-11-16T00:51:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read the public listing section's analysis-means, measures and bytask paragraphs and the See more paragraph against public_benchmarks._figure, _FINE, _DIGITS, _SHAPE_DIGEST, _measures and _by_task, analyze_queries._AGG and analysis-more.ts's Ranked, Wall time and By task reads. Other sections were not re-read."
+  details: "Figures keep four decimals and a positive one under 0.0001 keeps six significant digits; the rule is hashed into _SHAPE_DIGEST; Ranked and Wall time draw the median of the group's task means."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/pagefix-follow-1947"
+  at: "2026-11-16T00:51:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraph on ask_unsourced_listings (shape-gated pass) and the public measures paragraph against public_benchmarks._SHAPE_DIGEST, refresh_listing's moved check and analyze_stats.public_measures. Other sections were not re-read."
+  details: "A public listing is also asked when stored under an older figure precision, since the precision is hashed into _SHAPE_DIGEST."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/pagefix-follow-1947"
+  at: "2026-11-16T00:51:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the landing deploy paragraph, public benchmark and See more mentions; the landing changes here are an Escape listener in about.ts and a redraw in analysis-more.ts, neither of which the deploy paragraph describes. The rest of the note was not read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/pagefix-follow-1947"
+  at: "2026-11-16T00:51:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for rounding, median, public listing and docs_seed mentions and found none; it is named only because custom-benchmarks.md changed. The rest of the note was not read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/pagefix-follow-1947"
+  at: "2026-11-16T00:51:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the docs_seed paths and test_docs_seed.py; the change rewords three sentences of the custom-benchmarks guide and adds no block, target or media. The rest of the note was not read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/pagefix-follow-1947"
+  at: "2026-11-16T00:52:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for public_benchmarks, rounding, shape digest and ask_unsourced_listings mentions; named only because analyze-board.md changed by one clause. The rest of the note was not read."
