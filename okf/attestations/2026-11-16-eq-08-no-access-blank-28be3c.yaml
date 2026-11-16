@@ -47,3 +47,17 @@
   status: pass
   method: "Read the changed sentence (a 401, 403 or 404 from the detail read, the browser cache's accessFailure, or a change of user takes the page away) against accessFailure and the query-cache error handler in web/src/lib/benchmark-cache/provider.tsx, which clear data for any custom-benchmarks key on those three statuses, and against refused in custom-benchmark-detail.tsx, which now calls accessFailure; the page test 'removes the page's content when the re-read is refused with 401' fails before the change and passes after. The rest of the note was not re-read."
   details: "Review round 3: the paragraph said only 403 or 404 drop the page, but the cache provider already drops it on 401 too."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/eq-08-no-access-blank"
+  at: "2026-11-16T21:21:05Z"
+  kind: reread
+  status: pass
+  method: "Read the browser benchmark cache paragraphs (Authorization failures through the missing private benchmark sentence) against accessFailure, missingBenchmarkOf and the query-cache error handler in web/src/lib/benchmark-cache/provider.tsx and the new provider test 'purges the whole benchmark in every tab after its own detail read returns 404', which fails before the change. The rest of this note was not re-read."
+  details: "Review round 4: the benchmark's own detail read (a three-part key, persisted) did not name the missing benchmark, so its 404 purged only that query. The sentence now lists the detail read beside the members and editor reads."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/eq-08-no-access-blank"
+  at: "2026-11-16T21:21:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for benchmark cache, BenchmarkCacheProvider, accessFailure, 404, purge and run-outcome-classification: its only link to the changed note is the reward contract in the first section, and this PR changed only the browser cache paragraph of that note. The rest of the note was not read."
+  details: "Named only because run-outcome-classification.md changed (review round 4); the changed sentence is about the benchmark browser cache, not rewards."

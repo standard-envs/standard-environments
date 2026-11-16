@@ -2178,7 +2178,7 @@ Authorization purges and identity changes clear every in-memory benchmark query,
 including members, rounds and editor settings. Access-failure handling remains active
 when workers or Web Locks are absent or cache startup fails.
 Access failures from uncached benchmark reads also purge saved results; a missing
-private benchmark reported by its members or editor read clears that benchmark across tabs.
+private benchmark reported by its detail, members or editor read clears that benchmark across tabs.
 
 Benchmark invalidation requests clear stored reads and notify other tabs, including
 keys absent from memory. Dedicated workers without IndexedDB advance their local

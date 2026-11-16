@@ -1,4 +1,4 @@
-import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -20,6 +20,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
   focusManager.setFocused(undefined);
+  onlineManager.setOnline(true);
 });
 
 // Code review, PR 576: a registry cached forever kept a pre-deploy form sending
@@ -117,8 +118,7 @@ function mountDetail(epoch: number) {
   return { read, hook };
 }
 
-// Code review, PR 08: a hook that mounted on an infinite epoch took it as the last boundary read, so the first
-// finite boundary after the replica came back was never read again.
+// A mount on an infinite epoch is not a boundary read, so the first finite boundary after it still reads.
 it("reads the benchmark again at the first finite boundary after mounting on an infinite one", async () => {
   const { read, hook } = mountDetail(Infinity);
   await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
@@ -126,8 +126,7 @@ it("reads the benchmark again at the first finite boundary after mounting on an 
   await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
 });
 
-// Code review, PR 08: with the enabled gate gone, a return to a stale tab still read the benchmark over REST
-// while the replica was away.
+// While the replica is away, a stale benchmark is not read over REST when the window regains focus.
 it("re-reads a stale benchmark when the window regains focus, but not while the replica is away", async () => {
   const { read, hook } = mountDetail(5);
   await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
@@ -137,6 +136,21 @@ it("re-reads a stale benchmark when the window regains focus, but not while the 
   await act(async () => {
     focusManager.setFocused(false);
     focusManager.setFocused(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+// Nor when the browser reconnects, which TanStack Query treats as its own trigger beside focus.
+it("re-reads a stale benchmark when the browser reconnects, but not while the replica is away", async () => {
+  const { read, hook } = mountDetail(5);
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+  await act(async () => { onlineManager.setOnline(false); onlineManager.setOnline(true); });
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  hook.rerender({ at: Infinity });
+  await act(async () => {
+    onlineManager.setOnline(false);
+    onlineManager.setOnline(true);
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
   expect(read).toHaveBeenCalledTimes(2);
