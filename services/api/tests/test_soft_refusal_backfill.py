@@ -239,3 +239,34 @@ async def test_a_stored_soft_refusal_scores_0_under_the_requested_model(
     again = await backfill_soft_refusals(session, resolve)
     assert again.repaired == []
     assert again.failed_trial_ids == []
+
+
+async def test_the_soft_refusal_pass_refuses_any_other_pass_flag(monkeypatch) -> None:
+    """Review (66810c89b): every other `include_*` pass flag stops the run, a later one
+    too, so none is dropped silently; red before, the check named three flags."""
+    from argparse import Namespace
+
+    from ge_api import cli
+
+    ran: list[bool] = []
+
+    async def backfill(*_args, **_kwargs):
+        """Record that the pass ran."""
+        ran.append(True)
+        raise AssertionError("the pass ran beside another pass flag")
+
+    monkeypatch.setattr(cli, "backfill_soft_refusals", backfill)
+    args = Namespace(
+        include_soft_refusals=True,
+        include_score_reasons=False,
+        include_graded_timeouts=False,
+        include_grader_refusals=False,
+        include_later_pass=True,
+        job_id=None,
+        limit=None,
+        after=None,
+        dry_run=True,
+    )
+
+    assert await cli._run_soft_refusal_backfill(args) == 2
+    assert ran == []

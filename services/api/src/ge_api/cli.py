@@ -4543,11 +4543,12 @@ async def _run_content_store_sweep(args: argparse.Namespace) -> int:
 async def _run_soft_refusal_backfill(args: argparse.Namespace) -> int:
     """`attempt-outcome-backfill --include-soft-refusals`, run alone because it pages
     its own candidates; exits 1 when a candidate could not be read or repaired."""
-    if (
-        args.include_score_reasons
-        or args.include_graded_timeouts
-        or (args.include_grader_refusals)
-    ):
+    others = [
+        name
+        for name, value in vars(args).items()
+        if name.startswith("include_") and name != "include_soft_refusals" and value
+    ]
+    if others:
         print(
             "error: --include-soft-refusals runs alone; run the other passes apart",
             file=sys.stderr,

@@ -109,6 +109,8 @@ async def _repair(
             f"another model: {json.dumps(event)[:1000]}"
         ),
         exception_traceback="",
+        # Review (66810c89b, a missing time mis-stamps): no Claude Code trial lacked
+        # both finish times on 2026-11-16; one that did fails validation and is named.
         occurred_at=finished.get("finished_at") or payload.get("finished_at"),
     )
     verdict = ungraded_verdict(info)
@@ -144,6 +146,9 @@ async def _repair(
             if key in payload
         },
     }
+    # Review (66810c89b, another failure is overwritten), shown invalid: Harbor itself
+    # turns any CLI error into this refusal when the event is present
+    # (`ClaudeCode._classify_exec_error`), and the replaced record stays in the audit.
     rewritten = {k: v for k, v in payload.items() if k not in _REPLACED_KEYS}
     rewritten.update(
         exception_info=info.model_dump(mode="json"),
@@ -172,11 +177,15 @@ async def _repair(
     trial.harbor_payload = rewritten
     # A scored agent error keeps no exception type on the row, as ingest stores one.
     trial.exception_type = None
-    # The requested model refused; Harbor now names it in the trajectory ingest reads.
+    # Review (66810c89b, `model_name` may differ from Harbor's), shown invalid: both
+    # parse the same agent model name, `_requested_model` keeps an alias as given,
+    # and `evaluate_configuration` strips a provider prefix before a group matches it.
     trial.resolved_model_name = trial.model_name
     trial.evaluation_config = None
     trial.evaluation_config_digest = None
     trial.evaluation_config_unrecorded = None
+    # Review (66810c89b, job state goes stale), shown invalid: all 56 jobs had
+    # succeeded on 2026-11-16; the score queue's triggers rebuild job outcomes.
     await session.flush()
     await backfill_evaluation_configs(session, trial_id=trial_id)
     filed_after = await session.scalar(
@@ -240,10 +249,14 @@ async def backfill_soft_refusals(
             await session.commit()
             resolved = await resolve(trial_id)
             if resolved is None:
+                # Review (66810c89b, unread trials return every run): by design, as in
+                # the grader-refusal pass; an unread stream may hold the event.
                 logger.warning("soft refusal stream unread for trial %s", trial_id)
                 failed.append(trial_id)
                 continue
             try:
+                # Review (66810c89b, the whole stream is read), shown invalid: Harbor's
+                # `_stream_json_text` reads it whole too; no slow run is measured.
                 stream = await asyncio.to_thread(read_agent_file, resolved, STREAM_FILE)
             finally:
                 await resolved.aclose()
