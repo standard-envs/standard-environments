@@ -16,10 +16,12 @@ from ge_api.db.tables import (
     JobSubmission,
     RunListAsk,
     RunListKey,
+    RunListPart,
     RunListRow,
     Task,
     Trial,
 )
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services import run_list_rows as stored
 from ge_api.services.run_visibility import (
     job_visible_to,
@@ -33,6 +35,8 @@ from ge_core.models.task import TaskVisibility
 NON_OWNER = VIEWERS["grant-less account"]
 #: `_graded_trial` submits as the benchmark owner.
 SUBMITTER = VIEWERS["benchmark owner"]
+GRANTEE = VIEWERS["benchmark grantee"]
+OPERATOR = VIEWERS["operator"]
 
 
 async def _answer_asks(session) -> None:
@@ -145,9 +149,45 @@ async def test_a_trial_turned_owner_only_withholds_the_row_from_non_owner_and_su
     so both are withheld it while the ask waits."""
     job, _trial = await _owner_only_after_store(session)
 
-    for principal in (NON_OWNER, SUBMITTER):
+    for principal in (NON_OWNER, SUBMITTER, OPERATOR):
         assert await _live(session, principal, job.job_id)
         assert await _withheld(session, principal) == {job.job_id}
+
+
+async def test_a_trial_turned_owner_only_withholds_a_share_part_holding_its_reward(
+    session, users
+) -> None:
+    """A private benchmark run's reward sits in its share part, not its row; turned
+    owner-only, the grantee still reaches the run by its share, so it is withheld."""
+    benchmark, tasks = await _benchmark(session, 1)
+    tasks[0].visibility = TaskVisibility.PRIVATE
+    session.add(
+        CustomBenchmarkShare(
+            benchmark_id=benchmark.benchmark_id,
+            user_id=GRANTEE.user_id,
+            granted_by=SUBMITTER.user_id,
+        )
+    )
+    group = await _group(session, benchmark, tasks)
+    job, trial = await _graded_trial(session, group, tasks[0])
+    await session.flush()
+    await _answer_asks(session)
+    shared = await session.scalar(
+        sa.select(RunListPart.body).where(
+            RunListPart.job_id == job.job_id,
+            RunListPart.key == f"bench:{benchmark.benchmark_id}",
+        )
+    )
+    assert await _rewards(session, job.job_id) == {}
+    assert str(trial.trial_id) in shared["trial_rewards"]
+    assert await _withheld(session, GRANTEE) == set()
+
+    trial.owner_only = True
+    await session.flush()
+
+    assert job.job_id in await _asked(session)
+    assert await _live(session, GRANTEE, job.job_id)
+    assert await _withheld(session, GRANTEE) == {job.job_id}
 
 
 async def test_the_consumers_pass_ends_the_withholding(session, users) -> None:

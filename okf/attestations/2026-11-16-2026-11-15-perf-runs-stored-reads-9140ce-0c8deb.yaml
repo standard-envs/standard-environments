@@ -56,3 +56,10 @@
   status: pass
   method: "Read the three paragraphs naming GET /runs (lines 214, 595 and 966) against routers/runs.py list_runs_route, run_filters and _checked_filters: the same twelve filters reach list_runs and include_purged is still honoured only for a signed-in caller. The note says nothing about the signed-in condition; that gap was already there. Did not re-read the rest of the note."
   details: "No text changed; the router now reads the GET /runs filters through run_filters, with the same behavior."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/reland-2-runs-stored-reads"
+  at: "2026-11-16T01:00:59Z"
+  kind: reread
+  status: pass
+  method: "Read the withheld_runs bullet list in 'The build record and the withheld runs' against services/run_visibility.py withheld_runs (the new stale_part clause beside hidden_reward and hidden_preference) and run_list_rows._readers (which part takes a trial's reward when owner_only or purged); test_run_withheld.py passes, 12 of 12, its new share-part test red before the clause. Did not re-read the rest of the note."
+  details: "withheld_runs also names a run one of whose parts still holds a reward _readers no longer gives that part (share or evidence part on an owner-only trial, share or submitter part on a purge), to every reader who reaches it."

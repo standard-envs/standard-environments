@@ -22,6 +22,7 @@ from ge_api.db.tables import (
     RunGroupJob,
     RunListAsk,
     RunListKey,
+    RunListPart,
     RunListRow,
     Task,
     TaskRunReturn,
@@ -458,6 +459,20 @@ def withheld_runs(
     # `run_list_rows._readers` is None, so the row holds the reward, only while this is.
     everyone_reads = sa.and_(public_task_trial_clause(), ~purged)
     hidden_reward = sa.exists().where(Trial.trial_id.in_(shown), ~everyone_reads)
+    # A part's reward is stale once `run_list_rows._readers` drops its part: share and
+    # evidence parts on an owner-only trial, share and submitter parts on a purge.
+    part = aliased(RunListPart, name="held_part")
+    held = sa.select(
+        sa.cast(sa.func.jsonb_object_keys(part.body["trial_rewards"]), sa.Uuid)
+    ).correlate(part)
+    stale_part = sa.exists().where(
+        part.job_id == RunListRow.job_id,
+        Trial.trial_id.in_(held),
+        sa.or_(
+            sa.and_(part.part != "submitter_part", Trial.owner_only),
+            sa.and_(part.part != "evidence_part", purged),
+        ),
+    )
     # A regrade's row holds its source run's preference while that trial is everyone's.
     regrade = aliased(Trial, name="regrade_trial")
     hidden_preference = sa.exists().where(
@@ -474,7 +489,7 @@ def withheld_runs(
         .where(
             sa.exists().where(RunListAsk.job_id == RunListRow.job_id),
             reached,
-            sa.or_(refused, hidden_reward, hidden_preference),
+            sa.or_(refused, hidden_reward, stale_part, hidden_preference),
         )
         .correlate(None)
     )

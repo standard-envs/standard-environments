@@ -3438,6 +3438,10 @@ of until the pass rewrites it and deletes the ask. A run is named when:
   or purged for a visitor);
 - its row still shows a trial's reward that not every reader reads (a trial turned owner-only,
   or the run purged), for every reader, the submitter and operators included;
+- one of its parts still holds a trial's reward that `_readers` no longer gives that part: a
+  share or evidence part once the trial is owner-only, a share or submitter part once the run
+  is purged. It is named to every reader who reaches the run, not only that part's key holders
+  (`test_a_trial_turned_owner_only_withholds_a_share_part_holding_its_reward`);
 - it is a regrade whose row holds a preference and the trial it regrades stopped being
   everyone's (`test_a_regrade_whose_source_turned_owner_only_is_withheld_with_its_preference`).
   The row takes its source run's preference while that trial is everyone's, and `withheld_runs`
