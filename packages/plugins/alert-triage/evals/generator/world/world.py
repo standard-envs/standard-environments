@@ -87,8 +87,9 @@ def _toml(path: Path) -> dict[str, Any]:
 def _project(policy: Mapping[str, Any], alerts: list[dict[str, Any]], case: Path) -> str:
     """The one project whose own roles (`projects/<id>/roles/<name>`) the recorded policy binds; any seeded
     alert must have been recorded there (`projects/<id>/alerts/<id>`)."""
-    # Review finding shown invalid: one project is no cap. The step is handed one project and each Google
-    # fake answers for one, so a policy or alerts naming two could not be served under the names they carry.
+    # Review findings shown invalid: one project is no cap, since the step and each Google fake serve one. It is not
+    # named in case.toml, since every case records one policy, an Aikido case records no alert, and a second copy
+    # there could disagree with the roles the IAM fake serves.
     named = {role.split("/")[1] for binding in policy["bindings"] if (role := binding["role"]).startswith("projects/")}
     if len(named) != 1:
         raise ValueError(f"{case.name}'s policy names {len(named)} projects by their own roles; a world serves one")
@@ -119,6 +120,8 @@ def _key_pair() -> tuple[str, str]:
 def inputs(case: Path) -> list[Path]:
     """Every file `build` reads for the case in folder `case` besides the world's own modules: the case, the recorded
     data it names, the plugin's settings, target row and senders, and Terraform's grant."""
+    if not (case / "case.toml").is_file():
+        return [case / "case.toml"]  # nothing else can be known without it, and `build` refuses it by name
     raw = _toml(case / "case.toml")
     recorded = [
         raw["alert"]["email"],

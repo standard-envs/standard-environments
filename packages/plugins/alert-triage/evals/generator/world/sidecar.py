@@ -1,15 +1,10 @@
 """The world's sidecar in a trial: `serve` builds one case's world from this layout, makes its authority and serves
-every fake on its real names; `state` is the collect hook that has the running world write `state.json`.
-
-    python sidecar.py serve --case <slug>
-    python sidecar.py state
-"""
+every fake on its real names; `state` is the collect hook that has the running world write `state.json`."""
 
 from __future__ import annotations
 
 import argparse
 import os
-import shutil
 import signal
 import sys
 import threading
@@ -30,9 +25,10 @@ OUT, TRUST, KEYS = Path("/var/world"), Path("/var/world-trust"), Path("/var/worl
 #: The fakes' HTTPS port, and the loopback port only the collect hook in this container can reach.
 PORT, CONTROL = 443, 8099
 STATE = "state.json"
-JOB_KEY = "job-key.json"
 
 
+# Review finding shown invalid: this router adds no stray lines to `calls.jsonl`. Only the collect hook
+# inside this container reaches loopback 8099, it sends `127.0.0.1`, and `finish.py` reads no `unknown_host` line.
 class StateWriter:
     """The control listener's one answer: write what every fake holds now to `state.json`."""
 
@@ -54,8 +50,9 @@ def _publish(made: Path, volume: Path, *, mode: int) -> None:
     """Put the one file `made` on `volume` under its own name; it lands whole, by a rename inside the volume."""
     volume.mkdir(parents=True, exist_ok=True)
     landing = volume / f".{made.name}"
-    shutil.copyfile(made, landing)
-    landing.chmod(mode)
+    # Created with its final mode, so no moment exists when a key is readable by group or other.
+    with os.fdopen(os.open(landing, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode), "wb") as written:
+        written.write(made.read_bytes())
     os.replace(landing, volume / made.name)
 
 
@@ -64,15 +61,20 @@ def start(args: argparse.Namespace) -> tuple[World, list[ThreadingHTTPServer]]:
     the authority's certificate, the file a caller waits for to know the world is ready."""
     args.out.mkdir(parents=True, exist_ok=True)
     world = build(CASES / args.case, args.out, SOURCE)
+    # Review finding shown invalid: the leaf's key does not reach the artifacts. `/var/world` is the world's own
+    # folder, and a task collects only `calls.jsonl` and `state.json` from it, by name.
     tls = args.out / "tls"
     tls.mkdir(mode=0o700, exist_ok=True)
     authority, context = certificate(tls, world.router.hosts)
+    # Review finding shown invalid: a failed second listener does not leave the first serving alone. `serve` runs
+    # each in a daemon thread, so the error raised here ends the process.
     servers = [
         serve(world.router, ("0.0.0.0", args.port), context),
         serve(Router(world.log, [StateWriter(world, args.out / STATE)]), ("127.0.0.1", args.control)),
     ]
+    args.keys.mkdir(mode=0o700, parents=True, exist_ok=True)
+    args.keys.chmod(0o700)  # a volume folder that exists already keeps its own mode through mkdir
     _publish(world.job_key, args.keys, mode=0o600)
-    args.keys.chmod(0o700)
     _publish(authority, args.trust, mode=0o644)
     return world, servers
 
@@ -81,6 +83,8 @@ def _serve(args: argparse.Namespace) -> int:
     """Start the world, say where it listens, and wait for SIGTERM or SIGINT; then stop both listeners."""
     try:
         world, servers = start(args)
+    # Review finding shown invalid: a missing case commit is no traceback. `shallow_copy` reads git's exit
+    # status and raises `ValueError`, which is refused here by name.
     except ValueError as error:
         print(f"world: {error}", file=sys.stderr)
         return 1

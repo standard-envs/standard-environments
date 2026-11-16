@@ -198,11 +198,13 @@ The layout follows `packages/plugins/benchmark-builder/evals/`: cases under `gen
 verifier under `generator/rubric/`, and later a `generate.py` that writes one Harbor task per
 case into `tasks/`.
 
-Not here yet, in the order they are built: the other fakes, the checks of the `no_change` and `needs_you` ends, and the generator and
-`se.toml` that let the app import the eval and refine the plugin's skill against it. Until the
-generator exists only the test and the verifier's `expected()` read a case; the generator is
-to write that as each task's `tests/expected.json`. Three things the generator must refuse to
-write a task without: a mail carrying the case's own fields for its sender; for `gate = "fails"`, the `failing_test` planted in one commit the generator adds on top of the
-case's commit, failing, and selected by the gate for the fix's diff (the case's `commit` stays the
-real one it was taken from, and the repository the world serves is that commit plus the planted one); for `fired_again`, a later alert of the
-same policy in the world's alert list.
+Not here yet, in the order they are built: the other fakes, the checks of the `no_change` and
+`needs_you` ends, and the generator and `se.toml` that let the app import the eval and refine
+the plugin's skill against it. Until the generator exists only the test and the verifier's
+`expected()` read a case; the generator is to write that as each task's `tests/expected.json`.
+Three things the generator must refuse to write a task without: a mail carrying the case's own
+fields for its sender; for `gate = "fails"`, the `failing_test` planted in one commit the
+generator adds on top of the case's commit, failing, and selected by the gate for the fix's
+diff (the case's `commit` stays the real one it was taken from, and the repository the world
+serves is that commit plus the planted one); for `fired_again`, a later alert of the same
+policy in the world's alert list.

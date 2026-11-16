@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import shutil
@@ -21,6 +22,7 @@ from at_support import PLUGIN, REPO_ROOT, WORLD, send_to_loopback, world_module
 from step_world import step_module
 
 world_builder = world_module("world")
+sidecar_module = world_module("sidecar")
 SignIn = world_module("fake_google_sign_in").GoogleSignIn
 SecretManager = world_module("fake_secret_manager").SecretManager
 store = step_module("intake.secret_store")
@@ -162,8 +164,9 @@ def test_the_state_command_fails_when_no_sidecar_answers(tmp_path):
         "packages/plugins/alert-triage/src/intake/senders.toml",
         "packages/plugins/alert-triage/tests/data/gmail/message-aikidio.json",
         "case-commit.git",
+        "packages/plugins/alert-triage/evals/generator/cases/dependency-bump/case.toml",
     ],
-    ids=["the grant", "the senders", "the mail", "the commit"],
+    ids=["the grant", "the senders", "the mail", "the commit", "the case"],
 )
 def test_a_layout_missing_what_the_world_reads_is_refused_by_name_and_publishes_nothing(tmp_path, gone):
     """The entrypoint exits naming the missing file before it serves, and no authority or key reaches a volume."""
@@ -176,4 +179,26 @@ def test_a_layout_missing_what_the_world_reads_is_refused_by_name_and_publishes_
     done = subprocess.run(argv, capture_output=True, text=True)
 
     assert done.returncode == 1 and gone in done.stderr, done.stderr
+    assert done.stderr.startswith("world: ") and "Traceback" not in done.stderr, done.stderr
     assert not trust.exists() and not keys.exists()
+
+
+def test_a_published_key_is_never_readable_by_others_even_when_setting_its_mode_fails(tmp_path, monkeypatch):
+    """The landing file has its final mode from its first byte, so a failed or skipped chmod cannot leave the
+    job's key open to group or other on the volume `main` mounts."""
+    made, volume = tmp_path / "job-key.json", tmp_path / "keys"
+    made.write_text("a private key")
+
+    def refuse(*args, **kwargs):
+        """Stand in for a chmod that fails."""
+        raise PermissionError("chmod refused")
+
+    monkeypatch.setattr(Path, "chmod", refuse)
+    monkeypatch.setattr(sidecar_module.os, "chmod", refuse)
+    with contextlib.suppress(PermissionError):  # refusing is fine; what matters is what it left behind
+        sidecar_module._publish(made, volume, mode=0o600)
+    left = [path for path in volume.rglob("*") if path.is_file()]
+
+    assert left and all(stat.S_IMODE(path.stat().st_mode) & 0o077 == 0 for path in left), [
+        oct(path.stat().st_mode) for path in left
+    ]
