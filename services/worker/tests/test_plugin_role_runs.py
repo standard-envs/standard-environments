@@ -4,12 +4,13 @@ minted, handed over and revoked on its own, and a plugin with one role is untouc
 from __future__ import annotations
 
 import dataclasses
+import json
 from pathlib import Path
 from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
-from test_cli_model_listing import SALT, _access_expiry
+from test_cli_model_listing import SALT, _access_expiry, _codex_auth
 from test_plugin_run_activities import (
     ADMIN,
     EXECUTION,
@@ -20,6 +21,7 @@ from test_plugin_run_activities import (
     _deps,
     _route_row,
     _seed,
+    launch_after_edit,
 )
 from test_plugin_run_activities import sessions as sessions
 from test_plugin_run_activities import store as store
@@ -213,6 +215,101 @@ async def test_each_role_launches_on_its_own_minted_key(
         ("writer", f"token-{writer}"),
     ]
     assert all(r.minted_at is not None for r in routes)
+
+
+def _signin(account: str) -> str:
+    """A sign-in for *account*, its refresh token named for it."""
+    auth = json.loads(_codex_auth(f"rt-{account}"))
+    auth["tokens"]["account_id"] = account
+    return json.dumps(auth)
+
+
+async def _seed_two_signin_roles(sessions, store) -> tuple[UUID, UUID]:  # noqa: ANN001
+    """As `_seed_two_roles`, with a different sign-in behind each role and no gateway
+    route; returns the run and the writer's credential."""
+    analysis_id = await _seed(
+        sessions,
+        store,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=_signin("acct-reader"),
+    )
+    async with sessions() as session, session.begin():
+        analysis = await session.get(Analysis, analysis_id)
+        writer = await register_credential(
+            session,
+            store,
+            user_id=ADMIN,
+            provider=CredentialProvider.OPENAI,
+            kind=CredentialKind.OAUTH_SUBSCRIPTION,
+            secret=_signin("acct-writer"),
+            salt=SALT,
+            label="writer",
+            expires_at=_access_expiry(_signin("acct-writer")),
+        )
+        settings = await session.get(PluginSettings, "run-analysis")
+        reader_id = analysis.credential_id
+        settings.agent = settings.model = settings.credential_id = None
+        pick = {
+            "agent": "codex",
+            "model": "openai/gpt-6-luna",
+            "picked_model": "gpt-6-luna",
+        }
+        session.add_all(
+            [
+                PluginRoleSettings(
+                    plugin="run-analysis",
+                    role="reader",
+                    agent_options={"reasoning_effort": "high"},
+                    credential_id=reader_id,
+                    **pick,
+                ),
+                PluginRoleSettings(
+                    plugin="run-analysis",
+                    role="writer",
+                    agent_options={"reasoning_effort": "high"},
+                    credential_id=writer.credential_id,
+                    **pick,
+                ),
+                AnalysisRolePick(
+                    analysis_id=analysis_id,
+                    role="writer",
+                    credential_id=writer.credential_id,
+                    **pick,
+                ),
+            ]
+        )
+    return analysis_id, writer.credential_id
+
+
+async def test_each_role_reads_its_own_sign_in_after_an_edit_replaces_one(
+    sessions, store, tmp_path, role_plugin, monkeypatch
+) -> None:
+    """Two roles on two sign-ins, one edited between the launch's transactions: each
+    role is handed its own credential's current secret, never the other role's."""
+    from ge_worker import plugin_runs
+
+    analysis_id, writer_id = await _seed_two_signin_roles(sessions, store)
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+
+    await launch_after_edit(
+        plugin_runs,
+        monkeypatch,
+        sessions,
+        store,
+        writer_id,
+        _signin("acct-writer-edited"),
+        lambda: activities.launch(str(analysis_id), SKILL),
+    )
+
+    handed = {
+        role: json.loads(secrets.versions[secret_id][0])["tokens"]["account_id"]
+        for role, secret_id in (
+            ("reader", f"ge-plugin-{analysis_id}"),
+            ("writer", f"ge-plugin-{analysis_id}-writer"),
+        )
+    }
+    assert handed == {"reader": "acct-reader", "writer": "acct-writer-edited"}
 
 
 async def test_a_finish_revokes_each_roles_key_and_deletes_each_roles_secret(

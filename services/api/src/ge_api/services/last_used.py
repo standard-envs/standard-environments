@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
 # Query Insights, 24 h to 15 Nov 2026 17:03 UTC: the credential stamp averaged 1.4 s,
-# nearly all lock wait; one write per window stops launches queuing on the row.
+# nearly all lock wait; a recent stamp skips the row lock, but a due one can still wait.
 LAST_USED_WINDOW = timedelta(minutes=5)
 
 

@@ -612,8 +612,15 @@ launched on a key it never admitted. OpenRouter submissions and model-route
 retries hold that lock through enqueue (`_hold_route_admission`), so an edit
 committed after admission is seen before the job row exists. A plugin-run or
 conversation launch takes the same lock shared before it reads the vault
-(`claim_credential_use`), so it waits for a revoke or edit in flight, not for another launch,
+(`claim_credentials_use`), so it waits for a revoke or edit in flight, not for another launch,
 then reads the credential's current `secret_ref` and health, as the launch's own check does.
+If an edit replaced a refreshable sign-in after the launch prepared it, the claim refreshes
+the replacement with the lead the launch's first transaction uses, so no role's CLI is handed
+a sign-in the first transaction would have refreshed (a plugin run hands the claim each distinct
+credential once, and every role that names it reads that credential's ref). The claim locks in
+one order for the whole run: every credential's admission scope and health gate in id order,
+then the refresh locks it needs, then the secret registry for the refreshes' publish, then the
+rows it stamps, as an edit and the sweep do, so two claims, an edit and a sweep cannot deadlock.
 
 ## Task secrets and the verifier handoff (2026-10-29)
 
