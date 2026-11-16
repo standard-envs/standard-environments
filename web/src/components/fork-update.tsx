@@ -2,18 +2,20 @@
 
 import { type QueryClient, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { memo, type ReactNode, type RefObject, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import type { BehindFork, ForkOrigin, ForkUpdatePlan, ForkUpdateSource, TaskState } from "@/contracts";
+import type { BehindFork, ForkOrigin, ForkUpdatePlan, ForkUpdateSource } from "@/contracts";
 import { fetchForkUpdatePlan, updateFork } from "@/data/custom-benchmarks-client";
 import { queryKeys } from "@/data/hooks";
 import { useIdentity } from "@/lib/identity";
 import { trapTab, useRestoreFocus } from "@/lib/modal-focus";
 import { taskPageHref } from "@/lib/task-links";
 import { useMountedRef } from "@/lib/use-mounted";
+
+import { createForkUpdateProgress, type ForkUpdateProgress, type MemberState } from "./fork-update-progress";
 
 const SOURCE_LABEL: Record<ForkUpdateSource, string> = {
   origin: "origin's change",
@@ -269,14 +271,9 @@ export function ForkUpdateDialog({
   );
 }
 
-/** One behind member's progress through Update all. */
-type MemberState =
-  | { readonly kind: "checking" }
-  | { readonly kind: "ready"; readonly toVersion: number; readonly conflicts: readonly string[] }
-  | { readonly kind: "refused"; readonly message: string }
-  | { readonly kind: "saving" }
-  | { readonly kind: "saved"; readonly version: number; readonly state: TaskState }
-  | { readonly kind: "failed"; readonly message: string };
+// At 500 members, previews rendered 250,500 rows and used ~3 s CPU (2026-11-16).
+// Display the shared 500-row page size; every member still previews and saves.
+const UPDATE_PROGRESS_PAGE_SIZE = 500;
 
 /** The message of a refused request. */
 function messageOf(error: unknown): string {
@@ -299,13 +296,10 @@ export function UpdateAllDialog({
   // The list as opened: the refresh at the end rereads the behind list, which must not
   // restart the previews.
   const [members] = useState(forks);
-  const [states, setStates] = useState<ReadonlyMap<string, MemberState>>(new Map());
-  // The origin version each preview found, which the row shows once the origin moved on.
-  const [targets, setTargets] = useState<ReadonlyMap<string, number>>(new Map());
+  const [progress] = useState(() => createForkUpdateProgress(members.length));
+  const [page, setPage] = useState(0);
   const [phase, setPhase] = useState<"preview" | "saving" | "done">("preview");
-  /** Records one member's new state. */
-  const mark = (taskId: string, state: MemberState) =>
-    setStates((current) => new Map(current).set(taskId, state));
+  const start = page * UPDATE_PROGRESS_PAGE_SIZE;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -316,9 +310,8 @@ export function UpdateAllDialog({
         try {
           const plan = await fetchForkUpdatePlan(fork.taskId, controller.signal);
           if (controller.signal.aborted) return;
-          setTargets((current) => new Map(current).set(fork.taskId, plan.toVersion));
           const conflicts = plan.files.filter((file) => file.source === "conflict");
-          mark(fork.taskId, {
+          progress.mark(fork.taskId, {
             kind: "ready",
             toVersion: plan.toVersion,
             conflicts: conflicts.map((file) => file.path),
@@ -328,41 +321,38 @@ export function UpdateAllDialog({
           void queryClient.invalidateQueries({
             queryKey: queryKeys.previewWorkspace(fork.taskId, identity.userId),
           });
-          mark(fork.taskId, { kind: "refused", message: messageOf(error) });
+          progress.mark(fork.taskId, { kind: "refused", message: messageOf(error) });
         }
       }
     })();
     return () => controller.abort();
-  }, [identity.userId, members, queryClient]);
+  }, [identity.userId, members, progress, queryClient]);
 
   useRestoreFocus();
   useEffect(() => {
     dialogRef.current?.focus();
   }, []);
 
-  const ready = members.flatMap((fork) => {
-    const state = states.get(fork.taskId);
-    return state?.kind === "ready" ? [{ fork, toVersion: state.toVersion }] : [];
-  });
-  const previewed = members.every((fork) => (states.get(fork.taskId)?.kind ?? "checking") !== "checking");
-
   /** Saves each ready member in turn; closing the dialog stops after the one in flight. */
   async function updateAll() {
     setPhase("saving");
     const tried: string[] = [];
-    for (const { fork, toVersion } of ready) {
+    for (const fork of members) {
+      const state = progress.get(fork.taskId).state;
+      if (state.kind !== "ready") continue;
+      const toVersion = state.toVersion;
       // Closing stops after the in-flight save; its result still refreshes, and reopening
       // lists the members still behind.
       if (!mounted.current) break;
-      mark(fork.taskId, { kind: "saving" });
+      progress.mark(fork.taskId, { kind: "saving" });
       tried.push(fork.taskId);
       try {
         // Bulk updates use the origin's copy because they have no per-file choice; a moved
         // target is refused and shown on its row.
         const saved = await updateFork(fork.taskId, toVersion, []);
-        mark(fork.taskId, { kind: "saved", version: saved.version, state: saved.state });
+        progress.mark(fork.taskId, { kind: "saved", version: saved.version, state: saved.state });
       } catch (error) {
-        mark(fork.taskId, { kind: "failed", message: messageOf(error) });
+        progress.mark(fork.taskId, { kind: "failed", message: messageOf(error) });
       }
     }
     refreshAfterUpdate(queryClient, identity.userId, tried);
@@ -378,27 +368,55 @@ export function UpdateAllDialog({
         <div className="flex-1" />
         <Button onClick={onClose}>Close</Button>
       </div>
-      <ul className="mb-3 grid gap-1.5">
-        {members.map((fork) => (
-          <li key={fork.taskId} className="flex flex-wrap items-center gap-2 text-[12.5px]">
-            <span className="font-mono">
-              {fork.org}/{fork.name}
-            </span>
-            <span className="font-mono text-[11px] text-faint">
-              v{fork.fromVersion} → v{targets.get(fork.taskId) ?? fork.toVersion}
-            </span>
-            <MemberStatus state={states.get(fork.taskId) ?? { kind: "checking" }} />
-          </li>
+      <ul className="mb-3 grid max-h-[50vh] gap-1.5 overflow-y-auto">
+        {members.slice(start, start + UPDATE_PROGRESS_PAGE_SIZE).map((fork) => (
+          <MemberProgressRow key={fork.taskId} fork={fork} progress={progress} />
         ))}
       </ul>
-      <Button
-        variant="primary"
-        disabled={phase !== "preview" || !previewed || ready.length === 0}
-        onClick={() => void updateAll()}
-      >
-        {phase === "saving" ? "Updating…" : phase === "done" ? "Updated" : "Update all"}
-      </Button>
+      {members.length > UPDATE_PROGRESS_PAGE_SIZE ? (
+        <div className="mb-3 flex items-center gap-2 font-mono text-[11px] text-muted">
+          <span>{start + 1}–{Math.min(start + UPDATE_PROGRESS_PAGE_SIZE, members.length)} of {members.length}</span>
+          <Button size="sm" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</Button>
+          <Button size="sm" disabled={start + UPDATE_PROGRESS_PAGE_SIZE >= members.length} onClick={() => setPage(page + 1)}>Next</Button>
+        </div>
+      ) : null}
+      <UpdateAllAction progress={progress} phase={phase} onUpdate={() => void updateAll()} />
     </Overlay>
+  );
+}
+
+/** Subscribes one displayed member without revisiting the other rows. */
+const MemberProgressRow = memo(function MemberProgressRow({ fork, progress }: {
+  fork: BehindFork;
+  progress: ForkUpdateProgress;
+}) {
+  /** Registers this displayed member's listener. */
+  const subscribe = useCallback((listener: () => void) => progress.subscribe(fork.taskId, listener), [fork.taskId, progress]);
+  /** Reads this member without rebuilding its snapshot. */
+  const getSnapshot = useCallback(() => progress.get(fork.taskId), [fork.taskId, progress]);
+  const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return (
+    <li className="flex flex-wrap items-center gap-2 text-[12.5px]">
+      <span className="font-mono">{fork.org}/{fork.name}</span>
+      <span className="font-mono text-[11px] text-faint">
+        v{fork.fromVersion} → v{snapshot.toVersion ?? fork.toVersion}
+      </span>
+      <MemberStatus state={snapshot.state} />
+    </li>
+  );
+});
+
+/** Updates only the action when preview eligibility changes. */
+function UpdateAllAction({ progress, phase, onUpdate }: {
+  progress: ForkUpdateProgress;
+  phase: "preview" | "saving" | "done";
+  onUpdate: () => void;
+}) {
+  const summary = useSyncExternalStore(progress.subscribeSummary, progress.getSummary, progress.getSummary);
+  return (
+    <Button variant="primary" disabled={phase !== "preview" || summary.checking !== 0 || summary.ready === 0} onClick={onUpdate}>
+      {phase === "saving" ? "Updating…" : phase === "done" ? "Updated" : "Update all"}
+    </Button>
   );
 }
 

@@ -1065,7 +1065,11 @@ empty: `repoint_members`'s conditions, so the members always move. The list is r
 under those conditions only. A failed list read shows an error with Retry on the eligible owner's
 page, keeping the loaded benchmark and members available; Retry rereads the list. A successful
 empty list still leaves out the bulk action. `UpdateAllDialog` (`components/fork-update.tsx`, on `document.body`)
-keeps the list it opened with and previews each member in turn through `GET /forks/{id}/update`; a
+keeps the list it opened with. It displays up to 500 members per page in a scrollable list, with
+Previous and Next for longer lists. It previews every member and saves every ready member in the
+opened list, including offscreen rows. Progress is indexed by member with stable row snapshots and incremental
+checking/ready totals; each change notifies only its row and any changed action totals, without
+copying or scanning the accumulated state. The dialog previews each member in turn through `GET /forks/{id}/update`; a
 row shows its conflict count, with the paths on hover, or the preview's refusal, and from then
 on its arrow names the preview's `to_version`, the one the save sends, even if the origin moved past
 the listed one. "Update all" then

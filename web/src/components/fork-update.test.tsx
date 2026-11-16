@@ -520,3 +520,73 @@ it("keeps the refusal shown when the reread plan fails to load", async () => {
   expect(await within(dialog).findByText("Could not load the update")).toBeVisible();
   expect(within(dialog).getByText(/Update failed: .*now 3, not 2/)).toBeVisible();
 });
+
+/** Gives each measured member a production-shaped UUID. */
+function progressForkId(index: number): string {
+  return `00000000-0000-4000-8000-${index.toString(16).padStart(12, "0")}`;
+}
+
+it("renders only the member whose preview changes", async () => {
+  let rowReads = 0;
+  const forks: BehindFork[] = Array.from({ length: 100 }, (_, index) => ({
+    taskId: progressForkId(index), name: `member-${index}`, fromVersion: 1, toVersion: 2,
+    /** Counts rendered labels without depending on React's scheduling. */
+    get org() { rowReads++; return "owner"; },
+  }));
+  const pending: ReturnType<typeof Promise.withResolvers<ForkUpdatePlan>>[] = [];
+  vi.spyOn(forkApi, "fetchForkUpdatePlan").mockImplementation(() => {
+    const answer = Promise.withResolvers<ForkUpdatePlan>();
+    pending.push(answer);
+    return answer.promise;
+  });
+  render(<UpdateAllDialog forks={forks} onClose={vi.fn()} />, { wrapper: providers });
+  for (let index = 0; index < forks.length; index++) {
+    expect(pending).toHaveLength(index + 1);
+    await act(async () => pending[index].resolve(CLEAN(1, 3)));
+  }
+  expect(screen.getByRole("button", { name: "Update all" })).toBeEnabled();
+  expect(rowReads).toBeLessThanOrEqual(forks.length * 2);
+});
+
+it("pages progress while previewing and saving every member, including offscreen members", async () => {
+  const forks: BehindFork[] = Array.from({ length: 501 }, (_, index) => ({
+    taskId: progressForkId(index), org: "owner", name: `member-${index}`, fromVersion: 1, toVersion: 2,
+  }));
+  const pending: ReturnType<typeof Promise.withResolvers<ForkUpdatePlan>>[] = [];
+  const preview = vi.spyOn(forkApi, "fetchForkUpdatePlan").mockImplementation(() => {
+    const answer = Promise.withResolvers<ForkUpdatePlan>();
+    pending.push(answer);
+    return answer.promise;
+  });
+  const lastSave = held<{ id: string; version: number; state: TaskState }>();
+  const update = vi.spyOn(forkApi, "updateFork").mockImplementation((taskId) =>
+    taskId === progressForkId(500) ? lastSave.promise : Promise.resolve({ id: taskId, version: 5, state: "accepted" }),
+  );
+  render(<UpdateAllDialog forks={forks} onClose={vi.fn()} />, { wrapper: providers });
+  const dialog = screen.getByRole("dialog", { name: "Update all to latest version" });
+  expect(within(dialog).getAllByRole("listitem")).toHaveLength(500);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+  expect(within(dialog).getByText("owner/member-500")).toBeVisible();
+  expect(within(dialog).getByText("checking…")).toBeVisible();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Previous" }));
+  for (let index = 0; index < forks.length; index++) {
+    await act(async () => pending[index].resolve(index === 500 ? { ...PLAN, toVersion: 4 } : CLEAN(1, 3)));
+  }
+  expect(preview.mock.calls.map(([taskId]) => taskId)).toEqual(forks.map((fork) => fork.taskId));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+  expect(within(dialog).getByText("v1 → v4")).toBeVisible();
+  expect(within(dialog).getByText("1 file both changed")).toBeVisible();
+  await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Update all" })));
+  expect(within(dialog).getByText("updating…")).toBeVisible();
+  expect(within(dialog).getByText("v1 → v4")).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "Previous" })).toBeEnabled();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Previous" }));
+  expect(within(dialog).getAllByText("updated to v5")).toHaveLength(500);
+  expect(within(dialog).getByRole("button", { name: "Next" })).toBeEnabled();
+  await act(async () => lastSave.resolve({ id: UPDATED, version: 6, state: "draft" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+  expect(within(dialog).getByText("updated to v6, a draft")).toBeVisible();
+  expect(within(dialog).getByText("v1 → v4")).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "Updated" })).toBeDisabled();
+  expect(update.mock.calls).toEqual(forks.map((fork, index) => [fork.taskId, index === 500 ? 4 : 3, []]));
+});
