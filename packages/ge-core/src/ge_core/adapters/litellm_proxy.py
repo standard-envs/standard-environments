@@ -902,6 +902,8 @@ class LiteLlmProxyClient:
         accept_missing_credential: bool = False,
         accept_saved_not_live: bool = False,
     ) -> httpx.Response:
+        """Token fetch, then request, each within the client timeout; a failure raises a
+        scrubbed `LiteLlmProxyError` unless an `accept_*` flag admits that response."""
         headers = {"Authorization": f"Bearer {self._master_key}"}
         if self._identity_token_provider is not None:
             try:
