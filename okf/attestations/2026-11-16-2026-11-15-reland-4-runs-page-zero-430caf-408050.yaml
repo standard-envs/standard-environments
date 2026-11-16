@@ -19,3 +19,10 @@
   status: pass
   method: "Read the page-stack reset in web/src/app/(app)/runs/runs-table.tsx and useRuns' start handling in web/src/data/runs-hooks.ts against the edited sentence; did not re-read the rest of the note."
   details: "Only a replica mounting resets a REST-paged stack; a mounted replica's REST fallback pages by offset."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/reland-4-runs-page-zero"
+  at: "2026-11-16T12:29:03Z"
+  kind: reread
+  status: pass
+  method: "Read the Next and Previous handlers in web/src/app/(app)/runs/runs-table.tsx and runs.list's cursor comparison in services/zero/src/queries.ts against the edited sentence; did not re-read the rest of the note."
+  details: "A run whose sort value passes a saved cursor lists on the later page at its new place; an unmoved run is never skipped."
