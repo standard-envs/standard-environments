@@ -106,15 +106,27 @@ class Served:
     def clone(self, token: str) -> Path:
         """Real `git` clones the target as the step's clone does, with its auth, through the proxy to the world."""
         dest = self.folder / "clone"
+        argv = ["git", *step_git.NO_HOOKS, "clone", "-q", "--no-tags", TARGET.remote, str(dest)]
+        done = subprocess.run(argv, env=self._env(token), capture_output=True, text=True)
+        assert done.returncode == 0, done.stderr
+        return dest
+
+    def _env(self, token: str) -> dict[str, str]:
+        """What one git command needs to reach the world as the step's own would: the token, the proxy and the CA."""
         proxied = {
             "https_proxy": f"http://127.0.0.1:{self.proxy.server_address[1]}",
             "GIT_SSL_CAINFO": str(self.authority),
         }
-        env = step_git.child_env() | step_git.git_auth(TARGET, token) | proxied
-        argv = ["git", *step_git.NO_HOOKS, "clone", "-q", "--no-tags", TARGET.remote, str(dest)]
-        done = subprocess.run(argv, env=env, capture_output=True, text=True)
-        assert done.returncode == 0, done.stderr
-        return dest
+        return step_git.child_env() | step_git.git_auth(TARGET, token) | proxied
+
+    def push(self, clone: Path, token: str, branch: str) -> subprocess.CompletedProcess[str]:
+        """Commit one file on a new `branch` of `clone` and push it to the world with `token`, hooks off."""
+        who = ("-c", "user.name=Eval Admin", "-c", "user.email=1+eval-admin@users.noreply.github.com")
+        (clone / "fix.txt").write_text("a fix\n")
+        for argv in (["checkout", "-q", "-b", branch], ["add", "fix.txt"], [*who, "commit", "-q", "-m", "Fix: a line"]):
+            subprocess.run(["git", "-C", str(clone), *step_git.NO_HOOKS, *argv], env=self._env(token), check=True)
+        argv = ["git", "-C", str(clone), *step_git.NO_HOOKS, "push", "-q", "-u", "origin", branch]
+        return subprocess.run(argv, env=self._env(token), capture_output=True, text=True)
 
     def lines(self) -> list[dict]:
         """The world's request log, in order."""
@@ -242,15 +254,27 @@ def test_the_plugins_clients_complete_the_cases_reads_and_the_world_keeps_no_sec
         assert value not in written and json.dumps(value)[1:-1] not in written
 
 
-def test_the_executors_github_sign_in_is_the_targets_owner(served, tmp_path):
-    """`github_login` reads the card's sign-in from Secret Manager and its account from GitHub, as the
-    step does, so a `ready` case's actor can push to the target and open its pull request."""
+def test_the_executors_github_sign_in_is_the_targets_owner_and_pushes_a_bot_branch(served, tmp_path):
+    """`github_login` reads the card's sign-in and its account as the step does; with that sign-in real
+    `git` pushes a `bot/` branch through the world, and the log shows the push without the token."""
     ctx = StepContext("alert-triage", uuid4(), ("x",), served.world.project, _job_token, tmp_path, tmp_path)
     hosts = opening.github_login(ctx).get(".config/gh/hosts.yml", "")
     token = hosts.partition("oauth_token: ")[2].partition("\n")[0]
+    branch = f"{TARGET.branch_prefix}eval-sign-in"
+    pushed = served.push(served.clone(token), token, branch)
+    pushes = [line for line in served.lines() if line.get("call") == "push"]
+    state = served.world.state()
+    state.pop("secret_manager")  # its state holds the secret values, which a verifier scans the rest for
+    kept = json.dumps(state) + served.world.log.path.read_text()
 
     assert f"user: {TARGET.repo.split('/')[0]}\n" in hosts
     assert served.world.fakes["github-rest"].contents_access(token, TARGET.repo) == "write"
+    assert pushed.returncode == 0, pushed.stderr
+    assert [(line["status"], [move["ref"] for move in line["updates"]]) for line in pushes] == [
+        (200, [f"refs/heads/{branch}"])
+    ]
+    assert served.world.fakes["github-git"].refs(TARGET.repo)[f"refs/heads/{branch}"]
+    assert token not in kept
 
 
 def test_the_proxy_git_uses_waits_for_a_connection_and_never_on_a_timer(tmp_path, monkeypatch):
