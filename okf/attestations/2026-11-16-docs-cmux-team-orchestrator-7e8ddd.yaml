@@ -1,0 +1,14 @@
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/docs-cmux-team-orchestrator"
+  at: "2026-11-16T19:38:15Z"
+  kind: reread
+  status: pass
+  method: "Read Implementation Protocol items 22 and the new item 23 against CLAUDE.md Agents rules 6 to 10 as changed on this branch; the rest of the note was not re-read."
+  details: "Item 23 restates the new CLAUDE.md Agents rules 8 and 9: one orchestrator hands a seat one spec at a time after a /clear, the seat waits for approval before code and before its PR, signs messages with --from and appends one line per step to the team's logbook.md."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/docs-cmux-team-orchestrator"
+  at: "2026-11-16T19:38:15Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on when --no-verify is allowed (the two sentences before and the new sentence) against CLAUDE.md Git rules 10 and 11 and the new Agents rule 10; the rest of the note was not re-read."
+  details: "One sentence added: a cmux team lane's hook gets 15 minutes, and a held lock, a longer run or a red test the change did not touch lets the lane push with --no-verify, naming what did not run or was red."

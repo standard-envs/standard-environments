@@ -270,7 +270,10 @@ filesystems while retaining old-name import readers.
 Push with `--no-verify` only when another session holds the gate lock or Git rule 10
 exempts the change (docs, rules files, prompt text), and name which in the PR body.
 A red test is never a reason to bypass, even one unrelated to the change: fix it, run
-the hook again, then push. Necessary language checks such as `tsc` may still
+the hook again, then push. A cmux team lane is the one exception (Agents rule 10,
+2026-11-16): its hook gets 15 minutes, and when the hook waits on its lock, runs longer,
+or is red on a test the change did not touch, the lane pushes with `--no-verify` and
+names what did not run or was red in the PR body and the team's logbook. Necessary language checks such as `tsc` may still
 require project context; state that scope separately from test selection. The hook
 runs its selection through its own `scripts/lanes/bounded_suite.py` on the gate budget,
 never `-n auto`: five-file chunks of one pytest process per lane, each lane within 1.5 GB (15 GB
