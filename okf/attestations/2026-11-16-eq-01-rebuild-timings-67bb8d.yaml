@@ -124,3 +124,17 @@
   status: pass
   method: "Re-read the two edited sentences of the pass's timing line section (the counter keyed by Count, and the script's guard naming the async drivers) against pass_timing.py PassTally.counts and scripts/time_board_rebuild.py local_dsn; the rest of the note was not re-read in this round."
   details: "Names the counter's key type and that the script accepts only postgresql+asyncpg and postgresql+psycopg URLs (review round 4)."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/eq-01-rebuild-timings"
+  at: "2026-11-16T22:22:06Z"
+  kind: reread
+  status: pass
+  method: "Read the Zero gate paragraph (the disposable local ge_test database, the suite lock and the pushed-checkout helper) and the covers entry for scripts/run_zero_tests.py against scripts/run_zero_tests.py after this change and scripts/local_test_database.py; behavior is unchanged, only where the URL check lives. The rest of the runbook was not re-read."
+  details: "Says the database URL check is is_local_test_database in scripts/local_test_database.py, shared with scripts/time_board_rebuild.py."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-01-rebuild-timings"
+  at: "2026-11-16T22:22:07Z"
+  kind: reread
+  status: pass
+  method: "Re-read the script sentence of the pass's timing line section against scripts/time_board_rebuild.py local_dsn and scripts/local_test_database.py; the rest of the note was not re-read in this round."
+  details: "local_dsn checks through the shared is_local_test_database, also used by the Zero node gate (review round 4)."

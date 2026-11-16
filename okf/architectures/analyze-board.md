@@ -1146,8 +1146,10 @@ swallowed and logged as before, so the pass's line shows the time the failed ste
 `scripts/time_board_rebuild.py` times a build of a 10 by 330 benchmark on a temporary local
 database and prints each case's line fields. It refuses any database URL that is not a local
 `ge_test*` one that names an async driver (`postgresql+asyncpg` or `postgresql+psycopg`, the
-two `create_async_engine` can open), as `local_dsn` checks and
-`cli/tests/test_time_board_rebuild.py` holds.
+two `create_async_engine` can open). `local_dsn` makes that check through
+`is_local_test_database` in `scripts/local_test_database.py`, the same function the Zero
+node gate (`scripts/run_zero_tests.py`) uses with its own scheme list, and
+`cli/tests/test_local_test_database.py` and `cli/tests/test_time_board_rebuild.py` hold it.
 
 ## Delivery through Zero
 

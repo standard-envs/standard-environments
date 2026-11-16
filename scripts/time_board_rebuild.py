@@ -6,13 +6,16 @@ import asyncio
 import logging
 import os
 import platform
-import re
 import sys
 from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 from uuid import UUID
+
+if __package__ != "scripts":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from scripts.local_test_database import is_local_test_database
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -21,6 +24,8 @@ if TYPE_CHECKING:
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DSN = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_board_timing"
+#: The timing runs `create_async_engine`, which opens only these drivers.
+ASYNC_SCHEMES = ("postgresql+asyncpg", "postgresql+psycopg")
 CONFIGURATIONS, TASKS, REPETITIONS = 10, 330, 5
 #: The logger of the pass line `ge_api.services.pass_timing` writes.
 LINE_LOGGER = "ge_api.services.pass_timing.rebuild"
@@ -42,14 +47,7 @@ class _Lines(logging.Handler):
 def local_dsn() -> str:
     """The test database to copy from; refuses any that is not a local `ge_test*`."""
     dsn = os.environ.get("GE_API_TEST_DATABASE_URL", DEFAULT_DSN)
-    parsed = urlsplit(dsn)
-    if (
-        parsed.scheme not in {"postgresql+asyncpg", "postgresql+psycopg"}
-        or parsed.hostname not in {"localhost", "127.0.0.1", "::1"}
-        or parsed.query
-        or parsed.fragment
-        or not re.fullmatch(r"/ge_test[a-z0-9_]*", parsed.path)
-    ):
+    if not is_local_test_database(dsn, ASYNC_SCHEMES):
         raise ValueError("board timing requires a local ge_test database")
     return dsn
 
