@@ -22,18 +22,20 @@ afterEach(cleanup);
 const ANALYZE_KEYS = DOCS_TARGETS.filter(/** Keep the Analyze board's section rows. */ (row) => row.slug === "analyze").map(/** Name the key. */ (row) => row.key);
 
 /** A benchmark page stand-in: the real tab links over views, with the anchor mounted only in one of them. */
-function Page({ anchor, mountedIn }: { anchor: DocsTargetKey; mountedIn: BenchmarkView }) {
+function Page({ anchor, mountedIn, tabs = true }: { anchor: DocsTargetKey; mountedIn: BenchmarkView; tabs?: boolean }) {
   const docs = useDocs();
   const [view, setView] = useState<BenchmarkView>("tasks");
   return (
     <>
       <button onClick={/** Reveal the anchor in the app. */ () => docs.showInApp(anchor)}>Reveal</button>
-      <div role="tablist">
-        {(["tasks", "analyze", "qa"] as const).map(/** Draw one tab. */ (id) => (
-          <ViewTab key={id} view={id} selected={view === id} onSelect={setView} docsFollowTarget={id === "qa" ? "task-qa" : undefined}>{id}</ViewTab>
-        ))}
-      </div>
-      {view === mountedIn ? <section data-docs-target={anchor} tabIndex={-1}>Mounted section</section> : null}
+      {tabs ? (
+        <div role="tablist">
+          {(["tasks", "analyze", "qa"] as const).map(/** Draw one tab. */ (id) => (
+            <ViewTab key={id} view={id} selected={view === id} onSelect={setView} docsFollowTarget={id === "qa" ? "task-qa" : undefined}>{id}</ViewTab>
+          ))}
+        </div>
+      ) : null}
+      {tabs && view === mountedIn ? <section data-docs-target={anchor} tabIndex={-1}>Mounted section</section> : null}
     </>
   );
 }
@@ -66,6 +68,16 @@ it("leaves the tabs alone when the section is already on screen", /** A mounted 
   await reveal();
   expect(screen.getByRole("tab", { name: "tasks" })).toHaveAttribute("aria-selected", "true");
   expect(screen.getByRole("tab", { name: "analyze" })).toHaveAttribute("aria-selected", "false");
+  expect(screen.getByText("Mounted section")).toHaveFocus();
+});
+
+it("waits on the library list and opens the Analyze tab once a benchmark page mounts", /** The list hosts the Analyze rows with no tab to click, so the reveal stays pending there. */ async () => {
+  navigation.pathname = "/benchmarks"; window.history.replaceState(null, "", "/benchmarks");
+  const view = render(<DocsProvider><Page anchor="analyze-cost" mountedIn="analyze" tabs={false} /></DocsProvider>);
+  await reveal();
+  navigation.pathname = "/benchmarks/b1"; window.history.pushState(null, "", "/benchmarks/b1");
+  await act(async () => { view.rerender(<DocsProvider><Page anchor="analyze-cost" mountedIn="analyze" /></DocsProvider>); });
+  expect(screen.getByRole("tab", { name: "analyze" })).toHaveAttribute("aria-selected", "true");
   expect(screen.getByText("Mounted section")).toHaveFocus();
 });
 

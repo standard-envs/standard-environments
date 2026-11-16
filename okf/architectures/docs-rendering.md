@@ -20,6 +20,7 @@ covers:
   - "web/src/lib/docs-context.tsx"
   - "web/src/lib/docs-context.test.tsx"
   - "web/src/lib/docs-context.tab-reveal.test.tsx"
+  - "web/src/lib/docs-reveal.test-support.tsx"
   - "web/src/components/view-tab.tsx"
   - "web/src/lib/docs-targets.ts"
   - "web/src/lib/router-transitions.ts"

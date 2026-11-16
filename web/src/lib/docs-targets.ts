@@ -59,6 +59,8 @@ export const DOCS_TARGETS = [
   { key: "settings-compute-usage", label: "Settings: Compute usage", href: "/settings?section=compute-usage", hostPaths: ["/settings"], slug: "settings-admin", audience: "owner" },
   { key: "settings-activity", label: "Settings: Activity", href: "/settings?section=activity", hostPaths: ["/settings"], slug: "settings-admin", audience: "owner" },
   { key: "task-qa", label: "Task QA conversation", href: "/benchmarks", hostExactPaths: ["/benchmarks"], hostPaths: ["/benchmarks/custom"], view: "qa", slug: "benchmarks", audience: "admin", contextNotice: "Choose a custom benchmark and open its Task QA conversation to see this control." },
+  // Review finding shown invalid: the library list hosts these rows on purpose; a reveal there waits with
+  // its notice and clicks the Analyze tab once the viewer opens a benchmark (docs-context.tab-reveal.test.tsx).
   { key: "analyze-sectors", label: "Analyze: Sectors", href: "/benchmarks", hostPaths: ["/benchmarks"], view: "analyze", slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Sector section." },
   // The analyze-* rows mirror SECTORS (board-cards.tsx) and stay literal: DocsTargetKey comes from this
   // array and SECTORS imports it, so deriving them here would be a cycle. analyze-board.test.tsx fails on drift.

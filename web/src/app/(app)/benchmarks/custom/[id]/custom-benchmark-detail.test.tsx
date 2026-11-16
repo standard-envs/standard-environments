@@ -94,6 +94,7 @@ import {
   serve,
 } from "./custom-benchmark-detail.test-support";
 import { emitChange } from "@/lib/live-events.test-support";
+import { revealInApp } from "@/lib/docs-reveal.test-support";
 
 /** A batch page as the server sends it when it has no totals to report. */
 const NO_RUN_TOTALS = { configurations: [], gradeCounts: {}, scoresUpdating: false, scoresStale: false } as const;
@@ -2209,4 +2210,16 @@ it("anchors its tab strip for the docs, so a click on any tab follows to the Tab
   expect(tablist).toHaveAttribute("data-docs-target", "custom-benchmark-tabs");
   expect(tablist).toHaveAttribute("tabindex", "-1");
   expect(within(tablist).getByRole("tab", { name: "Analyze" })).toHaveAttribute("data-docs-view", "analyze");
+});
+
+it("opens its Analyze tab when the docs reader reveals an Analyze section", async () => {
+  serve([member(1)]);
+  window.history.replaceState(null, "", `/benchmarks/custom/${BENCHMARK_ID}`);
+
+  renderDetail();
+  const analyze = await screen.findByRole("tab", { name: "Analyze" });
+  expect(analyze).toHaveAttribute("aria-selected", "false");
+  await revealInApp("analyze-sectors");
+
+  expect(analyze).toHaveAttribute("aria-selected", "true");
 });

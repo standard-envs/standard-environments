@@ -49,6 +49,8 @@ function isVisible(node: HTMLElement, ignoreWorkspaceInert = false): boolean {
 function inactiveToggle(key: string): HTMLElement | undefined {
   const target = DOCS_TARGETS.find(/** Find the registered documentation target. */ (item) => item.key === key);
   const selectors = [`[data-docs-follow-target="${key}"][aria-pressed="false"]`];
+  // Review finding shown invalid: only a benchmark page draws data-docs-view, and a tab for the row's view
+  // on any page is the one to open, so scoping the lookup to a strip would add nothing.
   if (target && "view" in target) selectors.push(`[data-docs-view="${target.view}"][aria-selected="false"]`);
   return Array.from(document.querySelectorAll<HTMLElement>(selectors.join(", "))).find(/** Find an inactive toggle in view. */ (item) => isVisible(item));
 }
