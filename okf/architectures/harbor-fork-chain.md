@@ -239,6 +239,10 @@ commits.
   called. A timeout with no fallback event is still verified; that case is the control. On
   `5c21e3b6` the two refusal cases fail (graded 1, and recorded as `AgentTimeoutError`) and the
   control passes. Multi-step trials and regrade are covered by the fork's own suite, not here.
+- It also gains `test_the_pinned_claude_code_raises_the_refusal_when_its_run_ends_after_one`,
+  which runs the installed `ClaudeCode.run` against an environment whose CLI prints the fallback
+  event and exits 0. The run raises `AgentSafetyRefusalError`, and without the event it ends
+  normally. On `5c21e3b6` the refusal case does not raise and the control passes.
 
 What changes for GE:
 

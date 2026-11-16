@@ -3,6 +3,7 @@ loses one of its rules fails at the pin move."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import subprocess
@@ -348,3 +349,37 @@ async def test_the_pinned_harbor_scores_a_refusal_0_without_its_verifier(
     assert trial.result.exception_info.exception_type == recorded
     assert trial.result.verifier_result.rewards == {"reward": reward}
     assert trial._run_separate_verifier.await_count == (1 if reward else 0)
+
+
+@pytest.mark.parametrize("refused", [True, False])
+async def test_the_pinned_claude_code_raises_the_refusal_when_its_run_ends_after_one(
+    tmp_path: Path, refused: bool
+) -> None:
+    """A Claude Code run that exits 0 after the fallback event raises the refusal the
+    trial scores 0; the same run without the event ends normally."""
+    from harbor.agents.installed.base import AgentSafetyRefusalError
+    from harbor.agents.installed.claude_code import ClaudeCode
+
+    events: list[dict[str, Any]] = [_FALLBACK_EVENT] if refused else []
+    events.append({"type": "result", "is_error": False, "total_cost_usd": 0.42})
+    stream = "".join(json.dumps(event) + "\n" for event in events)
+
+    async def run(command: str, **_: Any) -> SimpleNamespace:
+        """Every command exits 0, and the CLI prints the stream."""
+        stdout = stream if "claude --verbose" in command else ""
+        return SimpleNamespace(return_code=0, stdout=stdout, stderr="")
+
+    environment = AsyncMock()
+    environment.default_user = "agent"
+    environment.task_env_config.env = {}
+    environment.exec.side_effect = run
+    ending = (
+        pytest.raises(AgentSafetyRefusalError, match="model_refusal_fallback")
+        if refused
+        else contextlib.nullcontext()
+    )
+
+    with ending:
+        await ClaudeCode(logs_dir=tmp_path).run(
+            "solve the task", environment, AsyncMock()
+        )
