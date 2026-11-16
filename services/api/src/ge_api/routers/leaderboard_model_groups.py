@@ -137,8 +137,8 @@ async def _operation(
                     )
                 )
                 held = sa.select(LeaderboardModelSettings.id).where(owner.holds())
-                # No setup lock: a build stamps a setup built only for the definition it
-                # read, so a save never waits for one.
+                # No setup lock: a build stamps only the definition it read. Marking may
+                # still wait out a build's clear_mark-to-commit, with this row held.
                 await session.execute(held.with_for_update())
             context = await model_group_context(session, owner)
             # Review 4432548044: private callers fix compatible operation flags.

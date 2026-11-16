@@ -991,6 +991,9 @@ async def read_leaderboard_settings(
     )
     try:
         async with leaderboard_admission.admission(slot):
+            # Review finding (2026-11-16, a read torn without FOR SHARE) does not hold:
+            # `version` digests exactly what this response shows, and a save recomputes
+            # it under FOR UPDATE, so a save from a mixed view gets a conflict.
             benchmark = await load_owned(session, principal, benchmark_id, edit=False)
             return leaderboard_response(
                 await read_settings(
@@ -1161,6 +1164,8 @@ async def comparison_group_operation(
     )
     try:
         async with leaderboard_admission.admission(slot):
+            # Reads take no lock: `version` digests what a read shows and a save checks
+            # it under FOR UPDATE, as for settings; a preview saves nothing.
             benchmark = await load_owned(
                 session,
                 principal,

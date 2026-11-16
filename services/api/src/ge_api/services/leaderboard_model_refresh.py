@@ -240,6 +240,10 @@ async def rebuild_model_group_settings(
                 # each scoring commit marks: 419 s an hour waited there (2026-11-12).
                 with pass_lap("setup_wait"):
                     await lock_setup(session, settings_id)
+                # Review finding (2026-11-16, a save mixes definitions mid-build) is
+                # invalid: `model_group_context` reads the setup and its groups in one
+                # statement with populate_existing, so a build stores one definition and
+                # `stamp` below is that one's updated_at.
                 settings = await session.scalar(
                     sa.select(LeaderboardModelSettings).where(
                         LeaderboardModelSettings.id == settings_id, owned

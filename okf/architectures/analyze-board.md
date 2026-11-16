@@ -1029,9 +1029,12 @@ stores only dirty setups (`rebuild_model_group_settings` in `leaderboard_model_r
 Its builds take turns on the setup's advisory lock (`lock_setup`, `analyze-setup:<id>`) and
 never hold the setup's row. A save takes no setup lock (2026-11-16): it takes its owner's
 save lock and the row (`routers/leaderboard_model_groups.py`), writes the definition, marks
-the setup and returns, so it never waits for a build. Its board marks can wait on a build only
-between that build's `clear_mark` and its commit, a few statements later, and never for
-`store_model_group_settings`. Every scoring commit marks
+the setup and returns, so it never waits out a build's `store_model_group_settings`. Its
+board marks can wait on a build only between that build's `clear_mark` and its commit, a few
+statements later. The save holds the setup row meanwhile, so a scoring commit that marks it
+waits that same window. A build reads the setup and its groups in one statement
+(`model_group_context`, `populate_existing`) and stamps that statement's `updated_at`, so a
+save during a build leaves the setup dirty for the next pass. Every scoring commit marks
 that row, and while a build held it `FOR UPDATE` those commits waited for the build to end
 (production, 2026-11-12, 5:15 to 6:15 PM ET: 363 marks at a mean of 1,154 ms, 419 s of lock
 wait). The build stores the page and board without writing the row; after it commits,

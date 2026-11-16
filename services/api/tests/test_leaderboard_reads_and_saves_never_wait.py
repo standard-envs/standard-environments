@@ -3,12 +3,20 @@ takes no setup lock, so neither waits on a writer or a build holding one."""
 
 import asyncio
 import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 import pytest
 import sqlalchemy as sa
 from leaderboard_groups_support import comparison_document, seed_comparison_evidence
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from sqlalchemy.pool import NullPool
 from test_custom_benchmark_rounds_api import ADMIN, OWNER, _benchmark
 from test_leaderboard_model_consistency import _save as _save_setup
 from test_leaderboard_model_membership import _dataset
@@ -31,7 +39,6 @@ from ge_api.routers.custom_benchmarks import (
 )
 from ge_api.schemas import LeaderboardComparisonGroup, LeaderboardGroupsWrite
 from ge_api.services import leaderboard_model_groups as groups
-from ge_api.services import leaderboard_model_refresh as refresh
 from ge_api.services.custom_benchmarks import load_owned
 from ge_api.services.leaderboard_model_refresh import (
     mark_setups,
@@ -41,10 +48,23 @@ from ge_api.services.model_setup_tables import lock_setup, setup_kind
 from ge_core.ports.identity import Principal, Role
 
 PRINCIPAL = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
-#: Long enough for an unblocked request; one queued behind a held lock never answers.
-ANSWERS_WITHIN = 2
 #: Every kind of Model groups setup: a benchmark's, a public dataset's, a personal one.
 AUDIENCES = ["benchmark", "public", "custom"]
+
+
+@asynccontextmanager
+async def _impatient(engine: AsyncEngine) -> AsyncIterator[async_sessionmaker]:
+    """Sessions whose lock waits fail after 1 s: a request that queues on a lock raises,
+    however slow the machine, and one that takes none never does."""
+    impatient = create_async_engine(
+        engine.url,
+        poolclass=NullPool,
+        connect_args={"server_settings": {"lock_timeout": "1s"}},
+    )
+    try:
+        yield async_sessionmaker(impatient, expire_on_commit=False)
+    finally:
+        await impatient.dispose()
 
 
 async def _committed(
@@ -82,12 +102,14 @@ async def test_a_leaderboard_read_answers_while_a_writer_holds_the_benchmark_row
     """With a fork update or a save holding the benchmark row FOR UPDATE, each read that
     used to lock it FOR SHARE answers instead of queueing behind that writer."""
     factory, benchmark, groups = await _committed(isolated_engine)
-    async with factory() as writer, factory() as reader:
+    async with (
+        _impatient(isolated_engine) as impatient,
+        factory() as writer,
+        impatient() as reader,
+    ):
         await load_owned(writer, PRINCIPAL, benchmark.benchmark_id, for_update=True)
         try:
-            response = await asyncio.wait_for(
-                _read(read, benchmark, groups, reader), ANSWERS_WITHIN
-            )
+            response = await _read(read, benchmark, groups, reader)
         finally:
             await writer.rollback()
     assert response.status_code == 200
@@ -221,16 +243,18 @@ async def test_a_model_groups_save_returns_while_a_build_holds_the_setups_lock(
     isolated_engine: AsyncEngine, audience: str
 ) -> None:
     """A save writes the definition, marks the setup and returns while a build holds
-    the setup's lock, so it never waits for that build."""
+    the setup's lock, which only builds take."""
     factory, principal, row = await _built_setup(isolated_engine, audience)
     async with factory() as reader:
         body = await _renamed(reader, principal, row, audience, "Saved")
-    async with factory() as build, factory() as saver:
+    async with (
+        _impatient(isolated_engine) as impatient,
+        factory() as build,
+        impatient() as saver,
+    ):
         await lock_setup(build, row.id)
         try:
-            await asyncio.wait_for(
-                _save(saver, principal, row, audience, body), ANSWERS_WITHIN
-            )
+            await _save(saver, principal, row, audience, body)
         finally:
             await build.rollback()
     async with factory() as after:
@@ -254,27 +278,27 @@ async def test_a_save_during_a_build_leaves_the_setup_dirty_for_the_next_pass(
         body = await _renamed(seed, principal, row, audience, "Saved")
     built: list[list[str]] = []
     started, release = asyncio.Event(), asyncio.Event()
-    store = refresh.store_model_group_settings
+    read = groups.model_group_context
 
-    async def a_long_build(inner, settings):
-        """Record the definition this build read; the first build then runs until
-        released, holding the setup's lock."""
-        built.append(await _names(inner, settings.id))
+    async def a_long_build(session, owner):
+        """Record the definition a build read; the first build then holds it, and the
+        setup's lock, until released."""
+        context = await read(session, owner)
+        built.append(sorted(group.name for group in context.groups))
         if len(built) == 1:
             started.set()
             await release.wait()
-        await store(inner, settings)
+        return context
 
-    monkeypatch.setattr(refresh, "store_model_group_settings", a_long_build)
+    # Only a build reads through the module: the routes import the function by name.
+    monkeypatch.setattr(groups, "model_group_context", a_long_build)
     building = asyncio.create_task(
         rebuild_model_group_settings(factory, kind, owner_id)
     )
     try:
         await asyncio.wait_for(started.wait(), timeout=5)
-        async with factory() as saver:
-            await asyncio.wait_for(
-                _save(saver, principal, row, audience, body), ANSWERS_WITHIN
-            )
+        async with _impatient(isolated_engine) as impatient, impatient() as saver:
+            await _save(saver, principal, row, audience, body)
     finally:
         release.set()
     assert await building
