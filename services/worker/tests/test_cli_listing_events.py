@@ -35,7 +35,8 @@ from ge_worker import cli_model_listing as listing
 http = listing_doubles.http
 sessions = listing_doubles.sessions
 store = listing_doubles.store
-# Seconds a wait on the consumer's own event may take before the test calls it hung.
+# Seconds before a wait on the consumer's own event counts as a hang (2026-11-16: 2 s
+# timed out under CPU load).
 HANG_GUARD = 30
 
 
@@ -131,7 +132,7 @@ async def queue(isolated_engine, sessions, store, tmp_path, http, monkeypatch):
     finally:
         state.stop.set()
         if state.running is not None:
-            await asyncio.wait_for(state.running, 3)
+            await asyncio.wait_for(state.running, HANG_GUARD)
         await listener.close()
         sa.event.remove(isolated_engine.sync_engine, "before_cursor_execute", executed)
         sa.event.remove(isolated_engine.sync_engine, "checkout", checked_out)
@@ -154,7 +155,7 @@ async def enqueue(queue):
 async def idle(queue):
     """Wait through any queued wake until the consumer has an indefinite wait."""
     while True:
-        delay, token, changed = await asyncio.wait_for(queue.idle.get(), 2)
+        delay, token, changed = await asyncio.wait_for(queue.idle.get(), HANG_GUARD)
         await asyncio.sleep(0)
         if (
             delay is None
@@ -169,7 +170,7 @@ async def test_startup_drains_pre_subscription_requests(queue):
     """Durable requests committed before consumer registration still finish."""
     await enqueue(queue)
     queue.start()
-    await asyncio.wait_for(queue.completed.get(), 2)
+    await asyncio.wait_for(queue.completed.get(), HANG_GUARD)
     await idle(queue)
     async with queue.deps.sessions() as session:
         row = await read_listing(session, user_id="lister", harness="antigravity-cli")
@@ -257,7 +258,8 @@ async def test_request_commit_and_rollback_notifications(queue):
     assert queue.notices.empty()
     await enqueue(queue)
     assert (
-        await asyncio.wait_for(queue.notices.get(), 2) == listing.LISTING_QUEUE_SUBJECT
+        await asyncio.wait_for(queue.notices.get(), HANG_GUARD)
+        == listing.LISTING_QUEUE_SUBJECT
     )
     async with queue.deps.sessions() as session, session.begin():
         await session.execute(sa.update(UserCliModels).values(versions={"fixture": {}}))
@@ -265,12 +267,13 @@ async def test_request_commit_and_rollback_notifications(queue):
         await session.execute(
             sa.text("SELECT pg_notify('ge_worker_queues', 'barrier')")
         )
-    assert await asyncio.wait_for(queue.notices.get(), 2) == "barrier"
+    assert await asyncio.wait_for(queue.notices.get(), HANG_GUARD) == "barrier"
     assert queue.notices.empty()
     async with queue.deps.sessions() as session, session.begin():
         await session.execute(sa.delete(UserCliModels))
     assert (
-        await asyncio.wait_for(queue.notices.get(), 2) == listing.LISTING_QUEUE_SUBJECT
+        await asyncio.wait_for(queue.notices.get(), HANG_GUARD)
+        == listing.LISTING_QUEUE_SUBJECT
     )
 
 
@@ -278,14 +281,14 @@ async def test_existing_idle_row_request_update_wakes_and_claims(queue, monkeypa
     """A request on an existing idle row wakes the listener and is claimed."""
     await enqueue(queue)
     queue.start()
-    await asyncio.wait_for(queue.completed.get(), 2)
+    await asyncio.wait_for(queue.completed.get(), HANG_GUARD)
 
     # PostgreSQL delivers this committed marker after the earlier row notices.
     async with queue.deps.sessions() as session, session.begin():
         await session.execute(
             sa.text("SELECT pg_notify('ge_worker_queues', 'barrier')")
         )
-    while await asyncio.wait_for(queue.notices.get(), 2) != "barrier":
+    while await asyncio.wait_for(queue.notices.get(), HANG_GUARD) != "barrier":
         pass
     await idle(queue)
     assert queue.notices.empty()
@@ -307,14 +310,14 @@ async def test_existing_idle_row_request_update_wakes_and_claims(queue, monkeypa
     try:
         await enqueue(queue)
         assert (
-            await asyncio.wait_for(queue.notices.get(), 2)
+            await asyncio.wait_for(queue.notices.get(), HANG_GUARD)
             == listing.LISTING_QUEUE_SUBJECT
         )
-        claim = await asyncio.wait_for(claimed.get(), 2)
+        claim = await asyncio.wait_for(claimed.get(), HANG_GUARD)
         assert claim.credential_id == queue.credential
     finally:
         release.set()
-    await asyncio.wait_for(queue.completed.get(), 2)
+    await asyncio.wait_for(queue.completed.get(), HANG_GUARD)
 
 
 async def test_disconnect_waits_without_reads_and_reconnect_drains(queue, monkeypatch):
@@ -347,7 +350,7 @@ async def test_disconnect_waits_without_reads_and_reconnect_drains(queue, monkey
     assert queue.reads == reads
     assert not queue.cli.calls
     reconnect.set()
-    await asyncio.wait_for(queue.completed.get(), 2)
+    await asyncio.wait_for(queue.completed.get(), HANG_GUARD)
     assert queue.cli.calls == ["antigravity-cli"]
 
 
@@ -363,12 +366,12 @@ async def test_request_during_final_snapshot_is_not_lost(queue, monkeypatch):
         if not inserted:
             inserted = True
             await enqueue(queue)
-            await asyncio.wait_for(queue.notices.get(), 2)
+            await asyncio.wait_for(queue.notices.get(), HANG_GUARD)
         return delay
 
     monkeypatch.setattr(listing, "next_listing_delay", snapshot)
     queue.start()
-    await asyncio.wait_for(queue.completed.get(), 2)
+    await asyncio.wait_for(queue.completed.get(), HANG_GUARD)
     assert queue.cli.calls == ["antigravity-cli"]
 
 
@@ -376,7 +379,7 @@ async def test_duplicate_notices_cannot_duplicate_a_completed_listing(queue):
     """Repeated delivery changes no completed request or saved result."""
     await enqueue(queue)
     queue.start()
-    await asyncio.wait_for(queue.completed.get(), 2)
+    await asyncio.wait_for(queue.completed.get(), HANG_GUARD)
     await idle(queue)
     for _ in range(3):
         queue.wakes.receive(None, 0, QUEUE_CHANNEL, listing.LISTING_QUEUE_SUBJECT)
@@ -400,7 +403,7 @@ async def test_actual_lease_deadline_retries_without_another_write(queue, monkey
     monkeypatch.setattr(listing, "LISTING_LEASE", timedelta(seconds=0.2))
     await enqueue(queue)
     queue.start()
-    await asyncio.wait_for(queue.completed.get(), 2)
+    await asyncio.wait_for(queue.completed.get(), HANG_GUARD)
     await idle(queue)
     assert attempts == [1, 2]
     assert queue.cli.calls == ["antigravity-cli"]
@@ -459,13 +462,15 @@ async def test_a_failing_pass_keeps_doubling_its_wait_with_no_ceiling(monkeypatc
 
     monkeypatch.setattr(listing, "_wait_for_listing_change", wait)
     failing = AsyncMock(side_effect=RuntimeError("queue gone"))
-    await asyncio.wait_for(listing.run_listing_consumer(object(), failing, stop), 2)
+    await asyncio.wait_for(
+        listing.run_listing_consumer(object(), failing, stop), HANG_GUARD
+    )
     assert waited == [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0]
 
 
 async def settle(queue):
     """Drain the notices a setup write committed."""
-    await asyncio.wait_for(queue.notices.get(), 2)
+    await asyncio.wait_for(queue.notices.get(), HANG_GUARD)
     await asyncio.sleep(0.2)
     while not queue.notices.empty():
         queue.notices.get_nowait()
@@ -492,7 +497,7 @@ async def test_the_reconcile_wakes_the_consumer_only_while_a_listing_waits(queue
     await enqueue(queue)
     await settle(queue)
     assert await listing.wake_for_waiting_listings(pending) is True
-    notice = await asyncio.wait_for(queue.notices.get(), 2)
+    notice = await asyncio.wait_for(queue.notices.get(), HANG_GUARD)
     assert notice == listing.LISTING_QUEUE_SUBJECT
     async with pending() as session, session.begin():
         await claim_listings(session, lease=listing.LISTING_LEASE, limit=1)
@@ -501,7 +506,7 @@ async def test_the_reconcile_wakes_the_consumer_only_while_a_listing_waits(queue
     await expire_leases(pending)
     await settle(queue)
     assert await listing.wake_for_waiting_listings(pending) is True
-    notice = await asyncio.wait_for(queue.notices.get(), 2)
+    notice = await asyncio.wait_for(queue.notices.get(), HANG_GUARD)
     assert notice == listing.LISTING_QUEUE_SUBJECT
 
 
@@ -527,7 +532,7 @@ async def test_the_reconcile_leaves_a_request_its_principal_holds_to_the_lease(q
     await expire_leases(pending)
     await settle(queue)
     assert await listing.wake_for_waiting_listings(pending) is True
-    notice = await asyncio.wait_for(queue.notices.get(), 2)
+    notice = await asyncio.wait_for(queue.notices.get(), HANG_GUARD)
     assert notice == listing.LISTING_QUEUE_SUBJECT
 
 
