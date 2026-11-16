@@ -372,9 +372,8 @@ async def serve(settings: WorkerSettings) -> None:
                 if "control" in queues
                 else None
             )
-            # Review: "the projection has no production reader" was not taken: its
-            # readers are the pull requests stacked on this one, and the rows must be
-            # built and kept current before a reader may serve from them.
+            # No reader yet by design: stacked pull requests add them, and the rows
+            # must be built and current before any reader serves from them.
             run_rows = (
                 asyncio.create_task(run_list_rows(sessionmaker, stop))
                 if "control" in queues
