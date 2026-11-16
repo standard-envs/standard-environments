@@ -653,7 +653,7 @@ async def test_backfill_names_a_trial_stored_under_its_alias_by_its_endpoint_mod
         await session.flush()
         session.add(Job(job_id=job_id, n_total_trials=1))
         await session.flush()
-        trial = _trial(job_id=job_id, credential_source=CredentialSource.PLATFORM)
+        trial = _trial(job_id=job_id, credential_source=CredentialSource.OWNER_KEYS)
         trial.model_name = entry
         trial.harbor_payload = {
             "agent_info": {
@@ -768,7 +768,7 @@ async def test_backfill_checks_compaction_against_the_setting_the_job_froze(
         await session.flush()
         session.add(Job(job_id=job_id, n_total_trials=1))
         await session.flush()
-        trial = _trial(job_id=job_id, credential_source=CredentialSource.PLATFORM)
+        trial = _trial(job_id=job_id, credential_source=CredentialSource.OWNER_KEYS)
         trial.harbor_payload = _claude_compacting_payload(window)
         session.add(trial)
         trials.append(trial)
@@ -826,7 +826,7 @@ async def test_ingest_and_backfill_read_the_agent_jobs_frozen_compaction(
     session.add(Job(job_id=agent_job_id, n_total_trials=1))
     await session.flush()
     backfilled = _trial(
-        job_id=agent_job_id, credential_source=CredentialSource.PLATFORM
+        job_id=agent_job_id, credential_source=CredentialSource.OWNER_KEYS
     )
     backfilled.harbor_payload = _claude_compacting_payload("145200")
     session.add(backfilled)
@@ -853,7 +853,7 @@ async def test_ingest_and_backfill_read_the_agent_jobs_frozen_compaction(
         payload,
         job_id=ingest_job_id,
         submitted_by="dev-admin",
-        credential_source=CredentialSource.PLATFORM,
+        credential_source=CredentialSource.OWNER_KEYS,
     )
     # Read before the backfill runs, which would resolve a trial ingest left unresolved.
     expected = {"context_length": 128000, "compact_at": 115200}
@@ -918,7 +918,7 @@ async def test_live_ingest_names_a_self_hosted_trial_as_the_backfill_does(
     ingest_job_id = job_id
     if regrade is not None:
         session.add(Job(job_id=job_id, n_total_trials=1))
-        source = _trial(job_id=job_id, credential_source=CredentialSource.PLATFORM)
+        source = _trial(job_id=job_id, credential_source=CredentialSource.OWNER_KEYS)
         session.add(source)
         await session.flush()
         ingest_job_id = await _regrade_of(
@@ -969,7 +969,7 @@ async def test_live_ingest_names_a_self_hosted_trial_as_the_backfill_does(
         ingest_job_id,
         {"id": str(uuid4()), "trial_results": payloads},
         submitted_by="dev-admin",
-        credential_source=CredentialSource.PLATFORM,
+        credential_source=CredentialSource.OWNER_KEYS,
     )
 
     assert len(reads) == 1
@@ -1053,7 +1053,7 @@ async def test_backfill_gives_a_route_with_load_settings_the_write_time_configur
         await session.flush()
         session.add(Job(job_id=job_id, n_total_trials=1))
         await session.flush()
-        trial = _trial(job_id=job_id, credential_source=CredentialSource.PLATFORM)
+        trial = _trial(job_id=job_id, credential_source=CredentialSource.OWNER_KEYS)
         trial.model_name = alias
         trial.harbor_payload = {
             "agent_info": {

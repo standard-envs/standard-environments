@@ -10,8 +10,20 @@ from test_public_benchmarks import _listed, _parts, _refresh
 
 from ge_api.db.tables import PublicBenchmarkPart, TaskTaxonomyAssignment
 from ge_api.services import analyze_stats, public_benchmarks
-from ge_api.services.public_benchmarks import ANALYSIS, LEADERBOARD
+from ge_api.services.public_benchmarks import ANALYSIS, LEADERBOARD, MEASURES
 from ge_core.ports.runner import RunStatus
+
+
+async def _retag(session, task, term: str) -> None:
+    """Move *task*'s domain label to *term*, which moves the analysis part's source."""
+    await session.execute(
+        sa.update(TaskTaxonomyAssignment)
+        .where(
+            TaskTaxonomyAssignment.task_id == task.task_id,
+            TaskTaxonomyAssignment.axis == "domain",
+        )
+        .values(term_key=term)
+    )
 
 
 async def test_a_listing_on_an_older_shape_is_asked_once_and_gains_the_new_fields(
@@ -57,23 +69,16 @@ async def test_a_listing_on_an_older_shape_is_asked_once_and_gains_the_new_field
     assert await _refresh(session, listing) == 0
 
 
-async def test_a_listing_on_an_older_shape_mid_run_keeps_its_held_analysis(
+async def test_a_listing_on_an_older_shape_mid_run_rebuilds_its_analysis_then_holds_it(
     session, users, monkeypatch
 ):
-    """Mid-run, an older-shape listing's pass holds its analysis and records no shape;
-    a repeat ask writes nothing; the run's end rebuilds it and records the shape."""
+    """Mid-run, an older-shape listing's pass builds its analysis from the scores so far
+    and records the shape; a later change then holds the part until the run ends."""
     listing, benchmark, tasks = await _labelled(session)
     await _pass(session, listing, benchmark)
-    built, kept = await _parts(session, listing), listing.source_digests[ANALYSIS]
+    built = await _parts(session, listing)
     going = await _going_run(session, benchmark, tasks[0])
-    await session.execute(
-        sa.update(TaskTaxonomyAssignment)
-        .where(
-            TaskTaxonomyAssignment.task_id == tasks[0].task_id,
-            TaskTaxonomyAssignment.axis == "domain",
-        )
-        .values(term_key=DOMAINS[3])
-    )
+    await _retag(session, tasks[0], DOMAINS[3])
     listing.source_digests = {
         part: source
         for part, source in listing.source_digests.items()
@@ -81,25 +86,21 @@ async def test_a_listing_on_an_older_shape_mid_run_keeps_its_held_analysis(
     }
     await session.flush()
     await _pass(session, listing, benchmark)
-    held = await _parts(session, listing)
-    assert (held[ANALYSIS], listing.source_digests[ANALYSIS]) == (built[ANALYSIS], kept)
-    assert public_benchmarks.SHAPE not in listing.source_digests
-    digests = dict(listing.source_digests)
-    assert await _startup(session, monkeypatch) == {
-        ("benchmark", benchmark.benchmark_id)
-    }
-    assert await _refresh(session, listing) == 0
-    assert await _parts(session, listing) == held
-    assert listing.source_digests == digests
-    going.status = RunStatus.SUCCEEDED
-    await session.flush()
-    await _pass(session, listing, benchmark)
-    assert (await _parts(session, listing))[ANALYSIS] != built[ANALYSIS]
+    rebuilt, kept = await _parts(session, listing), listing.source_digests[ANALYSIS]
+    assert rebuilt[ANALYSIS] != built[ANALYSIS]
     assert listing.source_digests[public_benchmarks.SHAPE] == (
         public_benchmarks._SHAPE_DIGEST
     )
-    assert await _refresh(session, listing) == 0
     assert await _startup(session, monkeypatch) == set()
+    assert await _refresh(session, listing) == 0
+    await _retag(session, tasks[0], DOMAINS[2])
+    await _pass(session, listing, benchmark)
+    assert (await _parts(session, listing))[ANALYSIS] == rebuilt[ANALYSIS]
+    assert listing.source_digests[ANALYSIS] == kept
+    going.status = RunStatus.SUCCEEDED
+    await session.flush()
+    await _pass(session, listing, benchmark)
+    assert (await _parts(session, listing))[ANALYSIS] != rebuilt[ANALYSIS]
 
 
 @pytest.mark.parametrize(
@@ -141,9 +142,11 @@ async def test_a_listing_on_the_current_shape_is_never_asked(
     assert await _startup(session, monkeypatch) == set()
 
 
-async def test_an_unchanged_analysis_on_an_older_shape_waits_out_a_run(session, users):
-    """A shape change alone holds a built analysis while a run goes on: the stored part
-    waits for the run's end, whose pass rebuilds it and records the shape."""
+async def test_an_unchanged_analysis_on_an_older_shape_is_rebuilt_mid_run(
+    session, users
+):
+    """A shape change alone rebuilds a built analysis while a run goes on, so a field a
+    deployment added is stored at once and the shape is recorded."""
     listing, benchmark, tasks = await _labelled(session)
     going = await _going_run(session, benchmark, tasks[0])
     await _pass(session, listing, benchmark)
@@ -165,16 +168,12 @@ async def test_an_unchanged_analysis_on_an_older_shape_waits_out_a_run(session, 
     }
     await session.flush()
     await _pass(session, listing, benchmark)
-    assert (await _parts(session, listing))[ANALYSIS] == older
-    assert listing.source_digests[ANALYSIS] == kept
-    assert public_benchmarks.SHAPE not in listing.source_digests
-    going.status = RunStatus.SUCCEEDED
-    await session.flush()
-    await _pass(session, listing, benchmark)
     assert dropped in (await _parts(session, listing))[ANALYSIS]
+    assert listing.source_digests[ANALYSIS] == kept
     assert listing.source_digests[public_benchmarks.SHAPE] == (
         public_benchmarks._SHAPE_DIGEST
     )
+    assert going.status == RunStatus.RUNNING
 
 
 async def test_a_listing_with_no_analysis_part_builds_mid_run_on_an_older_shape(
@@ -193,22 +192,58 @@ async def test_a_listing_with_no_analysis_part_builds_mid_run_on_an_older_shape(
     )
 
 
-async def test_an_absent_analysis_on_an_older_shape_is_not_held_mid_run(session, users):
-    """The `none:` marker holds no part, and the same source builds none again, so a
-    mid-run older-shape pass keeps the marker and records the shape."""
+async def test_an_absent_analysis_and_no_measures_on_an_older_shape_record_it_mid_run(
+    session, users
+):
+    """With only the `none:` analysis marker and no `measures` part stored, nothing is
+    held: mid-run, an older-shape pass builds the parts and records the shape."""
+    listing, benchmark, tasks, _ = await _listed(session)
+    going = await _going_run(session, benchmark, tasks[0])
+    listing.source_digests = {public_benchmarks.SHAPE: "older-shape"}
+    await session.flush()
+    await _pass(session, listing, benchmark)
+    parts = await _parts(session, listing)
+    assert ANALYSIS not in parts
+    assert listing.source_digests[ANALYSIS].startswith(public_benchmarks._ABSENT)
+    assert MEASURES in parts
+    assert listing.source_digests[public_benchmarks.SHAPE] == (
+        public_benchmarks._SHAPE_DIGEST
+    )
+    assert going.status == RunStatus.RUNNING
+
+
+async def test_an_older_shape_measures_part_and_its_task_parts_rebuild_mid_run(
+    session, users
+):
+    """The `none:` marker is kept; the built `measures` part and a task part, stored
+    under an older shape, are rebuilt mid-run and the shape is recorded."""
     listing, benchmark, tasks, _ = await _listed(session)
     going = await _going_run(session, benchmark, tasks[0])
     await _pass(session, listing, benchmark)
     absent = listing.source_digests[ANALYSIS]
     assert absent.startswith(public_benchmarks._ABSENT)
+    built = await _parts(session, listing)
+    task_part = f"{public_benchmarks.BYTASK}:{next(iter(public_benchmarks.MEASURED))}"
+    for name in (MEASURES, task_part):
+        older = {k: v for k, v in built[name].items() if k != next(iter(built[name]))}
+        await session.execute(
+            sa.update(PublicBenchmarkPart)
+            .where(
+                PublicBenchmarkPart.listing_id == listing.listing_id,
+                PublicBenchmarkPart.part == name,
+            )
+            .values(content=older, digest="older-shape")
+        )
     listing.source_digests = {
         **listing.source_digests,
         public_benchmarks.SHAPE: "older-shape",
     }
     await session.flush()
     await _pass(session, listing, benchmark)
-    assert ANALYSIS not in await _parts(session, listing)
+    parts = await _parts(session, listing)
+    assert ANALYSIS not in parts
     assert listing.source_digests[ANALYSIS] == absent
+    assert (parts[MEASURES], parts[task_part]) == (built[MEASURES], built[task_part])
     assert listing.source_digests[public_benchmarks.SHAPE] == (
         public_benchmarks._SHAPE_DIGEST
     )

@@ -3,6 +3,7 @@ No draft, gate or review sits in between; review is for publication."""
 
 from __future__ import annotations
 
+from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, status
@@ -17,7 +18,15 @@ from ge_api.routers.custom_benchmarks import (
     benchmark_read,
     http_error,
 )
-from ge_api.schemas import ForkRequest, ForkResult, ForkRunReturnRead
+from ge_api.schemas import (
+    ForkRequest,
+    ForkResult,
+    ForkRunReturnRead,
+    ForkUpdateFileRead,
+    ForkUpdatePlanRead,
+    ForkUpdateRequest,
+    TaskRead,
+)
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     CustomBenchmarkInvalid,
@@ -30,10 +39,34 @@ from ge_api.services.fork_run_returns import (
     return_runs,
     undo_return,
 )
+from ge_api.services.fork_updates import (
+    ForkUpdateForbidden,
+    ForkUpdateInvalid,
+    ForkUpdateMissing,
+    ForkUpdateRefused,
+    apply_update,
+    plan_update,
+)
 from ge_api.services.forks import ForkRefused, ForkSourceMissing, fork_for_user
-from ge_api.services.task_reads import task_reads
+from ge_api.services.task_reads import task_read, task_reads
 
 router = APIRouter(prefix="/forks", tags=["forks"])
+
+_UPDATE_ERRORS: dict[int | str, dict[str, Any]] = {
+    403: {"description": "Only the fork's owner updates it"},
+    404: {"description": "No task the caller can open has this id"},
+    409: {"description": "The task has no update now, or this one cannot land"},
+}
+
+
+def _update_error(exc: Exception) -> HTTPException:
+    """The status each refusal of a fork update answers with."""
+    code = {
+        ForkUpdateMissing: status.HTTP_404_NOT_FOUND,
+        ForkUpdateForbidden: status.HTTP_403_FORBIDDEN,
+        ForkUpdateInvalid: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    }.get(type(exc), status.HTTP_409_CONFLICT)
+    return HTTPException(code, detail=str(exc))
 
 
 @router.post(
@@ -85,6 +118,73 @@ async def create_forks(
         forks=await task_reads(session, batch.forks, principal=principal),
         benchmark=(benchmark_read(detail, principal) if detail is not None else None),
     )
+
+
+@router.get(
+    "/{fork_task_id}/update",
+    response_model=ForkUpdatePlanRead,
+    responses=_UPDATE_ERRORS,
+    summary="Preview updating a fork to its origin's newer accepted version",
+)
+async def preview_fork_update(
+    fork_task_id: UUID, principal: Contributor, session: DbSession, storage: Storage
+) -> ForkUpdatePlanRead:
+    """Lists each file the update changes and who changed it; a conflict takes the
+    origin's copy unless the owner keeps theirs."""
+    try:
+        plan = await plan_update(session, storage, principal, fork_task_id)
+    except (
+        ForkUpdateMissing,
+        ForkUpdateForbidden,
+        ForkUpdateRefused,
+    ) as exc:
+        raise _update_error(exc) from exc
+    return ForkUpdatePlanRead(
+        from_version=plan.base.version,
+        to_version=plan.target.version,
+        files=[
+            ForkUpdateFileRead(path=path, source=source) for path, source in plan.files
+        ],
+    )
+
+
+@router.post(
+    "/{fork_task_id}/update",
+    response_model=TaskRead,
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        **_UPDATE_ERRORS,
+        422: {"description": "A kept file is not one both sides changed"},
+    },
+    summary="Update a fork to its origin's newer accepted version",
+)
+async def update_fork(
+    fork_task_id: UUID,
+    body: ForkUpdateRequest,
+    principal: Contributor,
+    session: DbSession,
+    storage: Storage,
+) -> TaskRead:
+    """Saves the fork's next version from the origin version the owner previewed;
+    its benchmarks move to it and runs on the old version stay there."""
+    try:
+        task = await apply_update(
+            session,
+            storage,
+            principal,
+            fork_task_id,
+            to_version=body.to_version,
+            keep_fork=body.keep_fork,
+        )
+    except (
+        ForkUpdateMissing,
+        ForkUpdateForbidden,
+        ForkUpdateRefused,
+        ForkUpdateInvalid,
+    ) as exc:
+        raise _update_error(exc) from exc
+    await session.commit()
+    return await task_read(session, task, principal=principal)
 
 
 @router.post(

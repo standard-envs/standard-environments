@@ -1,0 +1,65 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/reland-2-runs-stored-reads"
+  at: "2026-11-16T00:38:37Z"
+  kind: reread
+  status: pass
+  method: "Read the new section 'The build record and the withheld runs' and the changed 'Nothing reads these tables' sentence against services/run_list_rows.py (record_built_shape, _stale_runs, ask_for_stale_rows, drain_run_asks), services/run_visibility.py (withheld_runs with its reward and regrade-preference clauses) and the four tests in test_run_list_state.py and test_run_withheld.py; those two files pass (4 and 11). The lane sentence is read from the code (neither _stale_runs nor withheld_runs has a lane predicate) and is not tested per lane. Did not re-read the rest of the note."
+  details: "The REST routes GET /runs/count and GET /runs/viewer-reads are gone from the note; it now describes the build record, withheld_runs including the regrade preference clause, and the lanes the rule covers."
+- note: "okf/architectures/live-events.md"
+  by: "claude/reland-2-runs-stored-reads"
+  at: "2026-11-16T00:38:40Z"
+  kind: reread
+  status: pass
+  method: "Read the stored-run-row paragraph against migration 20261115_run_list_reads.py (live_change_run_list_rows and the live_change_write trigger) and the upsert in run_list_rows.store_runs, which names digest in its SET list. The claim that a rewrite with an unchanged digest still sends rests on Postgres's UPDATE OF rule and was not run. Did not re-read the rest of the note."
+  details: "The paragraph said an update that leaves digest alone sends nothing; it now says an update that does not name digest sends nothing and the pass's upsert always names it."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/reland-2-runs-stored-reads"
+  at: "2026-11-16T00:38:44Z"
+  kind: reread
+  status: pass
+  method: "Read the stored run row consumer paragraph against ask_for_stale_rows and drain_run_asks in services/run_list_rows.py, which now call record_built_shape; did not re-read serve_asks or the rest of the note."
+  details: "Added one sentence: the start ask and every pass, one with no asks too, record the build."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/reland-2-runs-stored-reads"
+  at: "2026-11-16T00:38:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through a dependency. Searched each note for runs/count, viewer-reads, run_list_reads, run_list_state, run_list_rows, run_list_asks, withheld_runs, record_built_shape, live_change_write, stored run row and the removed guide section; none matched. Did not read the rest of any of them."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/reland-2-runs-stored-reads"
+  at: "2026-11-16T00:38:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through a dependency. Searched each note for runs/count, viewer-reads, run_list_reads, run_list_state, run_list_rows, run_list_asks, withheld_runs, record_built_shape, live_change_write, stored run row and the removed guide section; none matched. Did not read the rest of any of them."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/reland-2-runs-stored-reads"
+  at: "2026-11-16T00:38:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through a dependency. Searched each note for runs/count, viewer-reads, run_list_reads, run_list_state, run_list_rows, run_list_asks, withheld_runs, record_built_shape, live_change_write, stored run row and the removed guide section; none matched. Did not read the rest of any of them."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/reland-2-runs-stored-reads"
+  at: "2026-11-16T00:38:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through a dependency. Searched each note for runs/count, viewer-reads, run_list_reads, run_list_state, run_list_rows, run_list_asks, withheld_runs, record_built_shape, live_change_write, stored run row and the removed guide section; none matched. Did not read the rest of any of them."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/reland-2-runs-stored-reads"
+  at: "2026-11-16T00:38:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through a dependency. Searched each note for runs/count, viewer-reads, run_list_reads, run_list_state, run_list_rows, run_list_asks, withheld_runs, record_built_shape, live_change_write, stored run row and the removed guide section; none matched. Did not read the rest of any of them."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/reland-2-runs-stored-reads"
+  at: "2026-11-16T00:41:29Z"
+  kind: reread
+  status: pass
+  method: "Read the three paragraphs naming GET /runs (lines 214, 595 and 966) against routers/runs.py list_runs_route, run_filters and _checked_filters: the same twelve filters reach list_runs and include_purged is still honoured only for a signed-in caller. The note says nothing about the signed-in condition; that gap was already there. Did not re-read the rest of the note."
+  details: "No text changed; the router now reads the GET /runs filters through run_filters, with the same behavior."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/reland-2-runs-stored-reads"
+  at: "2026-11-16T01:00:59Z"
+  kind: reread
+  status: pass
+  method: "Read the withheld_runs bullet list in 'The build record and the withheld runs' against services/run_visibility.py withheld_runs (the new stale_part clause beside hidden_reward and hidden_preference) and run_list_rows._readers (which part takes a trial's reward when owner_only or purged); test_run_withheld.py passes, 12 of 12, its new share-part test red before the clause. Did not re-read the rest of the note."
+  details: "withheld_runs also names a run one of whose parts still holds a reward _readers no longer gives that part (share or evidence part on an owner-only trial, share or submitter part on a purge), to every reader who reaches it."

@@ -457,6 +457,15 @@ cut short by a new notice. Asks a long wait leaves are woken by the reconcile's
 `compute-usage-asks` row (`wake_compute_usage_asks`, every 5 minutes), which sends the
 notice whenever any compute usage ask waits.
 
+The control worker also runs the stored run row consumer (`run_list_rows`,
+`okf/architectures/run-submission.md` "Stored run rows") beside it, in the same `consumers`
+map. It subscribes to `queue:run-list` and at its first pass asks once for every listed run
+with no stored row or a row of another shape. That ask and every pass, one with no asks too,
+record the build once no listed run is stale (`record_built_shape`). After a pass it waits for the next ask, and asks
+that arrive during a pass start one more at once; a pass with a failed run rests one to 30
+seconds, doubling. It and the run group summary consumer run the same loop, `serve_asks` in
+`services/ask_consumer.py`, each passing its own subject, start ask, pass and gap.
+
 A job held on an image publish has `wait_reason='image_publish'` and sits in
 the PREPARE phase. Each look (`job_prepare_wait`) reads the
 dataset's images workflow (`images_workflow_id(<org>)` of the task or draft,
@@ -1506,7 +1515,7 @@ registry turns these into `tool_errors`, `tool_error_rate`, `truncated_turns`,
 
 ## Stall watchdog (2026-10-18)
 
-`run()` in `ge_worker/main.py` wraps the worker in `ge_worker/watchdog.py`'s `LoopWatchdog`. A loop task stamps the time every tenth of `activity_heartbeat_seconds` (120 s by default), and a daemon thread checks the stamp. When the loop has been silent longer than that, the point at which Temporal already counts this process's activities lost, the thread logs CRITICAL `worker stalled: event loop silent for Ns`, writes every thread's stack to stderr with `faulthandler`, and exits 70. Compose's `restart: unless-stopped` starts a fresh worker, and the CRITICAL line reaches the production alert (`okf/runbooks/main-vm.md`, Alerts). The watchdog acts only on a silence that long: Temporal's `TMPRL1101` workflow deadlock (an activation not done within 2 s) arrives as an ERROR line instead, and the next section covers its usual cause. An exception escaping `main()` other than the fail-fast and restart faults is logged at CRITICAL as `worker crashed` before the process exits.
+`run()` in `ge_worker/main.py` wraps the worker in `ge_worker/watchdog.py`'s `LoopWatchdog`. A loop task stamps the time every tenth of `activity_heartbeat_seconds` (120 s by default), and a daemon thread checks the stamp. When the loop has been silent longer than that, the point at which Temporal already counts this process's activities lost, the thread logs CRITICAL `worker stalled: event loop silent for Ns`, writes every thread's stack to stderr with `faulthandler`, and exits 70. Compose's `restart: unless-stopped` starts a fresh worker, and the CRITICAL line reaches the production alert (`okf/runbooks/main-vm.md`, Alerts). The watchdog acts only on a silence that long: Temporal's `TMPRL1101` workflow deadlock (an activation not done within 2 s) arrives as an ERROR line instead, and the next section covers its usual cause. An exception escaping `main()` other than the fail-fast and restart faults is logged at CRITICAL as `worker crashed` before the process exits. A `worker crashed: unexpected connection_lost()` line right after a release is the listener's close path, where a channel's UNLISTEN failed during shutdown; that channel now logs WARNING and the connection still closes.
 
 `run()` also starts `ge_core.process_logging.start_cpu_line`, a daemon thread that logs the process's CPU share each minute for the dashboard's CPU by process chart ([dashboard](main-vm.md#dashboard)). Being a thread, it keeps reporting while the loop is stalled.
 

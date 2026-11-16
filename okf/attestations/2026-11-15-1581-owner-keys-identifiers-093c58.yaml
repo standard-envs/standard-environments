@@ -1,0 +1,182 @@
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/1581-owner-keys-identifiers"
+  at: "2026-11-15T16:24:36Z"
+  kind: reread
+  status: pass
+  method: "Read the Retries on the owner's keys section against retry_run_group_failures and _retry_run_group_failures in run_group_retries.py (parameter and the refusal through group_spends_owner_keys). The rest of the ADR was not re-read."
+  details: "The retry section names may_spend_owner_keys (it was may_spend_platform) and says a group spending the owner's keys is refused; no behaviour changed."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/1581-owner-keys-identifiers"
+  at: "2026-11-15T16:24:38Z"
+  kind: reread
+  status: pass
+  method: "Read decision 2 against Principal.is_owner usage in owner_key_spend.py (may_spend_owner_keys requires is_owner or a local dev_header fixture) and checked that the source path exists. The rest of the ADR was not re-read."
+  details: "Decision 2 and the sources list name owner_key_spend.py and may_spend_owner_keys (platform_spend.py and may_spend_platform before); the rule is unchanged."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/1581-owner-keys-identifiers"
+  at: "2026-11-15T16:24:39Z"
+  kind: reread
+  status: pass
+  method: "Read the owner-spend sentence in the OIDC section against may_spend_owner_keys (is_owner, or a local dev_header fixture) and checked both source paths exist. The setup steps were not re-read."
+  details: "The sources list names owner_key_spend.py and test_owner_key_spend.py, and one sentence says the owner's model keys; no setup step changed."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/1581-owner-keys-identifiers"
+  at: "2026-11-15T16:24:49Z"
+  kind: reread
+  status: pass
+  method: "Read the bullet at line 107 against JobGatewayRoute.is_byok (gateway_routes.py), the three clone copies of funding_route (jobs.py, run_group_retries.py), AgentModelRouteRead.funding_route (schemas.py) and the funding_route_coherent CHECK; read the Dev role section (lines 627-631) against may_spend_owner_keys. The rest of the note was not re-read."
+  details: "The funding-route bullet now says a route is the caller's own key when it names a credential and that funding_route is still written and sent but no decision reads it; the owner-only paragraphs name may_spend_owner_keys."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "claude/1581-owner-keys-identifiers"
+  at: "2026-11-15T16:24:51Z"
+  kind: reread
+  status: pass
+  method: "Read the account-suspension bullet (line 198) against may_spend_owner_keys and the retry refusal in run_group_retries.py; the rest of the note was not re-read."
+  details: "One bullet says execution never moves to the owner's keys (was a platform-funded key); wording only."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/1581-owner-keys-identifiers"
+  at: "2026-11-15T16:24:52Z"
+  kind: reread
+  status: pass
+  method: "Read the Platform routes are the owner's section (lines 557-561) against list_agent_roster in services/agents.py (owner_keys_routes at 494, 512, 715, 726, 767), routers/agents.py:149, test_agents_roster.py's parametrized owner_keys_routes test, and isByokRoute in harness-routing.ts. The rest of the note was not re-read."
+  details: "The owner-routes section names list_agent_roster(..., owner_keys_routes=False) (platform_funded_routes before), says the wire value stays platform, and that the web reads a route's own key from credential_id."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/1581-owner-keys-identifiers"
+  at: "2026-11-15T16:24:54Z"
+  kind: reread
+  status: pass
+  method: "Read lines 704-712 against ownerKeysRouteLabel in web/src/lib/harness-routing.ts and its callers in agent-selector.tsx. The rest of the note was not re-read."
+  details: "The provider-named routes section names ownerKeysRouteLabel (platformRouteLabel before); the label text is unchanged."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/1581-owner-keys-identifiers"
+  at: "2026-11-15T16:25:02Z"
+  kind: reread
+  status: pass
+  method: "Read the Owner-only platform spend section (lines 609-613) against owner_key_spend.py, submit_task_job and _retry_gateway_route, _regrade_judge_route and _regrade_source_judge_route in jobs.py, list_agent_roster's owner_keys_routes, and judges.py's OWNERS_JUDGE_REASON. The rest of the note was not re-read."
+  details: "The owner-only spend section names owner_key_spend.py, may_spend_owner_keys, spends_owner_keys and OWNER_KEYS_SPEND_REFUSAL, says a route is the caller's own key when it names a credential, and says stored and wire values stay platform this release."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/1581-owner-keys-identifiers"
+  at: "2026-11-15T16:25:03Z"
+  kind: reread
+  status: pass
+  method: "Read lines 3139-3145 and 3165-3171 against ownerKeysRouteLabel, owner_key_spend.py, CredentialSource.OWNER_KEYS (market.py), GateCredentialPolicy._missing_ (task.py), routers/tasks.py and authoring.py (the codes still sent), gateway_routes.py and the three funding_route copies. The rest of the note was not re-read."
+  details: "The route-label sentence names ownerKeysRouteLabel and the owner-funding section names the renamed identifiers, says what stays on the wire (platform, platform_revalidation_unavailable, required_credential_source) and what a later release drops (funding_route)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1581-owner-keys-identifiers"
+  at: "2026-11-15T16:25:05Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence at line 2006 against the readiness function in trial_analysis.py (may_spend_owner_keys parameter, route.is_byok, spends_owner_keys). The rest of the note was not re-read."
+  details: "The analysis-readiness sentence names may_spend_owner_keys and route.is_byok instead of platform-spend authorization; behaviour unchanged."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/1581-owner-keys-identifiers"
+  at: "2026-11-15T16:26:47Z"
+  kind: reread
+  status: pass
+  method: "Read that bullet against JobSpec.gateway_credential_source and the OWNER_KEYS branch in ge_core/ports/runner.py, and searched the body for platform_spend, may_spend_platform, funding_route and spend refusal (no other hit). The rest of the note was not re-read."
+  details: "The gateway-provenance bullet says a gateway job runs on the owner's keys (CredentialSource.OWNER_KEYS, stored as platform) or a user's own; it said platform- or user-funded."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/1581-owner-keys-identifiers"
+  at: "2026-11-15T16:26:48Z"
+  kind: reread
+  status: pass
+  method: "Read the entry_model bullet (ending at line 426) against spends_owner_keys in owner_key_spend.py, which tests the route's entry and judge aliases. The rest of the note was not re-read."
+  details: "One parenthesis says the owner-keys spend rule (it said platform spend); behaviour unchanged."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/1581-owner-keys-identifiers"
+  at: "2026-11-15T16:26:50Z"
+  kind: reread
+  status: pass
+  method: "Read the Dev role bullet (line 756) against may_spend_owner_keys and CredentialSource.OWNER_KEYS (value platform). The rest of the note was not re-read."
+  details: "No text changed: the Dev role bullet still says the dev cannot spend the owner's keys, the gateway's platform route, and the wire value stays platform."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/1581-owner-keys-identifiers"
+  at: "2026-11-15T16:26:51Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence at line 400 (every pipeline activity reloads the requester's role before using the taxonomy credential) against _context in dataset_activities.py, which now calls may_spend_owner_keys. The rest of the note was not re-read."
+  details: "No text changed: the activity-role sentence still holds."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/1581-owner-keys-identifiers"
+  at: "2026-11-15T16:27:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for platform_spend, may_spend_platform, platform_funded, PLATFORM_SPEND_REFUSAL, CredentialSource, platform_required, funding_route, fundingRoute, is_byok and platform key; campaigns.md's two hits already say the owner's keys. No note was re-read."
+  details: "Named only because run-submission.md or run-outcome-classification.md, which they depend on, changed wording about the owner's keys; nothing here changed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/1581-owner-keys-identifiers"
+  at: "2026-11-15T16:27:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for platform_spend, may_spend_platform, platform_funded, PLATFORM_SPEND_REFUSAL, CredentialSource, platform_required, funding_route, fundingRoute, is_byok and platform key; campaigns.md's two hits already say the owner's keys. No note was re-read."
+  details: "Named only because run-submission.md or run-outcome-classification.md, which they depend on, changed wording about the owner's keys; nothing here changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/1581-owner-keys-identifiers"
+  at: "2026-11-15T16:27:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for platform_spend, may_spend_platform, platform_funded, PLATFORM_SPEND_REFUSAL, CredentialSource, platform_required, funding_route, fundingRoute, is_byok and platform key; campaigns.md's two hits already say the owner's keys. No note was re-read."
+  details: "Named only because run-submission.md or run-outcome-classification.md, which they depend on, changed wording about the owner's keys; nothing here changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/1581-owner-keys-identifiers"
+  at: "2026-11-15T16:27:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for platform_spend, may_spend_platform, platform_funded, PLATFORM_SPEND_REFUSAL, CredentialSource, platform_required, funding_route, fundingRoute, is_byok and platform key; campaigns.md's two hits already say the owner's keys. No note was re-read."
+  details: "Named only because run-submission.md or run-outcome-classification.md, which they depend on, changed wording about the owner's keys; nothing here changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/1581-owner-keys-identifiers"
+  at: "2026-11-15T16:27:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for platform_spend, may_spend_platform, platform_funded, PLATFORM_SPEND_REFUSAL, CredentialSource, platform_required, funding_route, fundingRoute, is_byok and platform key; campaigns.md's two hits already say the owner's keys. No note was re-read."
+  details: "Named only because run-submission.md or run-outcome-classification.md, which they depend on, changed wording about the owner's keys; nothing here changed."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/1581-owner-keys-identifiers"
+  at: "2026-11-15T16:27:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for platform_spend, may_spend_platform, platform_funded, PLATFORM_SPEND_REFUSAL, CredentialSource, platform_required, funding_route, fundingRoute, is_byok and platform key; campaigns.md's two hits already say the owner's keys. No note was re-read."
+  details: "Named only because run-submission.md or run-outcome-classification.md, which they depend on, changed wording about the owner's keys; nothing here changed."
+- note: "okf/architectures/live-events.md"
+  by: "claude/1581-owner-keys-identifiers"
+  at: "2026-11-15T16:27:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the old and new identifiers (platform_spend, may_spend_platform, platform_funded, CredentialSource, funding_route, owner_keys) and for platform key, platform spend, owner's keys, is_owner and gateway route; no hit names a renamed identifier. No note was re-read."
+  details: "Named by the impact check because mapped sources changed (identifier renames only: ports/runner.py, test_local_runner.py, the dataset-pipelines, tasks and trials routers, dataset_activities.py, test_durability.py, round-completion.tsx, client.ts); nothing here changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/1581-owner-keys-identifiers"
+  at: "2026-11-15T16:27:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the old and new identifiers (platform_spend, may_spend_platform, platform_funded, CredentialSource, funding_route, owner_keys) and for platform key, platform spend, owner's keys, is_owner and gateway route; no hit names a renamed identifier. No note was re-read."
+  details: "Named by the impact check because mapped sources changed (identifier renames only: ports/runner.py, test_local_runner.py, the dataset-pipelines, tasks and trials routers, dataset_activities.py, test_durability.py, round-completion.tsx, client.ts); nothing here changed."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/1581-owner-keys-identifiers"
+  at: "2026-11-15T16:27:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the old and new identifiers (platform_spend, may_spend_platform, platform_funded, CredentialSource, funding_route, owner_keys) and for platform key, platform spend, owner's keys, is_owner and gateway route; no hit names a renamed identifier. No note was re-read."
+  details: "Named by the impact check because mapped sources changed (identifier renames only: ports/runner.py, test_local_runner.py, the dataset-pipelines, tasks and trials routers, dataset_activities.py, test_durability.py, round-completion.tsx, client.ts); nothing here changed."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "claude/1581-owner-keys-identifiers"
+  at: "2026-11-15T16:27:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the old and new identifiers (platform_spend, may_spend_platform, platform_funded, CredentialSource, funding_route, owner_keys) and for platform key, platform spend, owner's keys, is_owner and gateway route; no hit names a renamed identifier. No note was re-read."
+  details: "Named by the impact check because mapped sources changed (identifier renames only: ports/runner.py, test_local_runner.py, the dataset-pipelines, tasks and trials routers, dataset_activities.py, test_durability.py, round-completion.tsx, client.ts); nothing here changed."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "claude/1581-owner-keys-identifiers"
+  at: "2026-11-15T16:27:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the old and new identifiers (platform_spend, may_spend_platform, platform_funded, CredentialSource, funding_route, owner_keys) and for platform key, platform spend, owner's keys, is_owner and gateway route; no hit names a renamed identifier. No note was re-read."
+  details: "Named by the impact check because mapped sources changed (identifier renames only: ports/runner.py, test_local_runner.py, the dataset-pipelines, tasks and trials routers, dataset_activities.py, test_durability.py, round-completion.tsx, client.ts); nothing here changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1581-owner-keys-identifiers"
+  at: "2026-11-15T16:27:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the old and new identifiers (platform_spend, may_spend_platform, platform_funded, CredentialSource, funding_route, owner_keys) and for platform key, platform spend, owner's keys, is_owner and gateway route; no hit names a renamed identifier. No note was re-read."
+  details: "Named by the impact check because mapped sources changed (identifier renames only: ports/runner.py, test_local_runner.py, the dataset-pipelines, tasks and trials routers, dataset_activities.py, test_durability.py, round-completion.tsx, client.ts); nothing here changed."

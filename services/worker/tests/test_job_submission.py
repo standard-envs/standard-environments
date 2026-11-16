@@ -2110,7 +2110,7 @@ async def test_gateway_route_is_materialized_only_at_launch_and_released_termina
         runner.submissions[0].gateway_runtime.protocol
         is GatewayProtocol.OPENAI_COMPATIBLE
     )
-    assert job.credential_source is CredentialSource.PLATFORM
+    assert job.credential_source is CredentialSource.OWNER_KEYS
     assert job.litellm_key is None
     assert lifecycle.released == []
 
@@ -2126,7 +2126,7 @@ async def test_gateway_route_is_materialized_only_at_launch_and_released_termina
         sa.select(Trial).where(Trial.job_id == job.job_id)
     )
     assert stored_trial is not None
-    assert stored_trial.credential_source is CredentialSource.PLATFORM
+    assert stored_trial.credential_source is CredentialSource.OWNER_KEYS
 
 
 async def test_cancellation_after_gateway_preparation_prevents_runner_submit(

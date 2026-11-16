@@ -792,7 +792,7 @@ async def test_only_the_owner_starts_a_pipeline_when_identities_are_real(
     """Second review P1: classification spends the owner's taxonomy key."""
     from dataclasses import replace
 
-    from ge_api.services.platform_spend import PLATFORM_SPEND_REFUSAL
+    from ge_api.services.owner_key_spend import OWNER_KEYS_SPEND_REFUSAL
 
     await replace_catalog_snapshot(
         session,
@@ -820,6 +820,6 @@ async def test_only_the_owner_starts_a_pipeline_when_identities_are_real(
         headers={"X-Dev-User": users["admin"]},
     )
 
-    assert (dev.status_code, dev.json()["detail"]) == (403, PLATFORM_SPEND_REFUSAL)
+    assert (dev.status_code, dev.json()["detail"]) == (403, OWNER_KEYS_SPEND_REFUSAL)
     assert owner.status_code == 202, owner.text
     assert len(workflow.starts) == 1

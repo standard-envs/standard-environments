@@ -79,13 +79,13 @@ launches only inside a Task QA chat, so Task QA's switch (Admins only until save
 own (Everyone until saved). The Credentials guide's lead links Who pays instead of saying compute is metered,
 and the CLI guide's Set up says `se` is not published and runs from a checkout with the Python `cli/pyproject.toml`
 declares. `test_docs_seed_content.py` checks these against code: the cost rows against `LANES`' `meters_compute`, each
-payer row of the attempt table, the quoted refusals (`PLATFORM_SPEND_REFUSAL`, `OWNERS_JUDGE_REASON`, the roster
+payer row of the attempt table, the quoted refusals (`OWNER_KEYS_SPEND_REFUSAL`, `OWNERS_JUDGE_REASON`, the roster
 reason and `NO_OWN_CREDENTIAL`), the labels `compute-usage.tsx` and `compute-usage-client.ts` draw, the Python
 floor, the words "checkout" and "clone" and the commands `uv sync` and `uv run se doctor` in the CLI's Set up (`se` is
 a script in `cli/pyproject.toml`, `doctor` a command of its app), and both switch defaults against `plugin_launch`.
 `validate-and-push` states what stops `se push` (a structure failure or a flagged credential stops
 it; a missing `[ge]` profile or canary only prints a note), how `--allow` globs clear a checked file,
-and that `--repo` says after the upload whether that GitHub repository is connected (`repo-sources.md`);
+and that `--repo` says after the upload whether that GitHub repository is connected, even when a `--trust` receipt is then refused, and which URLs it takes (`repo-sources.md`);
 the `cli` guide's options table lists `--repo` beside `--trust` and `--allow`.
 The API keys guide's Call models section (`settings-api-keys-call-models`) gives the gateway
 address, header, model and level, one `curl` per protocol and each refusal. Its examples name

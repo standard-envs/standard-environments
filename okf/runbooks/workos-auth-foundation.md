@@ -476,7 +476,8 @@ The pending list follows WorkOS's `after` cursor, up to ten pages of 100, so old
 
 The custom benchmark routes use the existing principal dependencies. Reads under
 `/custom-benchmarks` take `CurrentUser` and are scoped to the owner (an admin
-excepted); creating, editing, archiving, reordering, `POST /forks` and
+excepted); creating, editing, archiving, reordering, `POST /forks`, both
+`/forks/{id}/update` routes (the `GET` preview included) and
 `POST /drafts/{id}/versions` take `Contributor`. `run-groups-client.ts` sends
 either `dataset_id` or `custom_benchmark_id` through the same bridge origin, and
 `openapi.json` carries the new routes. Identity, session and bridge behavior are unchanged.
@@ -527,3 +528,7 @@ Who may do what with draft reviews and public comments, and the code that enforc
 ## WorkOS webhook relay (2026-11-07)
 
 `/api/workos/webhook` (`web/src/app/api/workos/webhook/route.ts`) is left out of the AuthKit matcher in `web/src/proxy.ts` (the matcher test pins it), because WorkOS calls it with a signature and no session. It accepts POST only, refuses a body over the shared `MAX_BODY_BYTES` (256 KiB, `web/src/lib/request-limits.ts`, also used by `api/zero/authorize`) with 413 before the API sees any of it, and forwards the raw bytes and the `WorkOS-Signature` header, with no cookie or authorization, to the API's `/workos/webhook` (10 s deadline, redirects refused). It holds no secret, parses nothing and returns the API's status with an empty body, or 503 when the API is unreachable. The API verifies the signature, so a signed-in user's call through the bridge to that API route still needs WorkOS's signature to do anything. What the API does with a verified delivery is in [WorkOS identity lifecycle](workos-identity-lifecycle.md). `/api/slack/interactions` is left out the same way, for Slack's signed button presses (`okf/architectures/alert-triage.md`).
+
+## Review runners relay (2026-11-15)
+
+`/api/github/review-runners` (`web/src/app/api/github/review-runners/route.ts`) is the third route left out of the AuthKit matcher for a caller that signs its body and has no session (the matcher test pins it, and that only that exact path is exempt). It accepts POST only, refuses a body over `MAX_BODY_BYTES` with 413, and forwards the raw bytes with the `X-Hub-Signature-256` and `X-GitHub-Event` headers, and no cookie or authorization, to the API's `/github/review-runners` (10 s deadline, redirects refused). It holds no secret and returns the API's status with an empty body, or 503 when the API is unreachable. The API reads its settings from `GE_API_REVIEW_RUNNERS_*` (`settings.py`), where the key's one-line `\n` escapes are restored as the platform App's are. What a verified delivery does is in [review runners](../architectures/review-runners.md).

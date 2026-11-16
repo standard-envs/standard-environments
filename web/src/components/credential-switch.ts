@@ -14,6 +14,7 @@ import {
   agentUsesGatewayRoute,
   agentUsesOrderedRoute,
   firstSelectableNativeModel,
+  isByokRoute,
 } from "@/lib/harness-routing";
 import { cardRow, cardRowKey } from "@/lib/harness-versions";
 import { carryLaunchOptions } from "@/lib/launch-options";
@@ -280,7 +281,7 @@ export function useCredentialSwitch({
       }
       const listed = row.modelRoutes?.find(
         (candidate) =>
-          candidate.fundingRoute === "byo_api_key" &&
+          isByokRoute(candidate) &&
           candidate.credentialId === route.credentialId,
       );
       const listing = credentialListings.get(route.credentialId);

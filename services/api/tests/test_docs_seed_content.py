@@ -6,7 +6,7 @@ from pathlib import Path
 from ge_api.analysis_targets import PluginLaunch
 from ge_api.routers.judges import OWNERS_JUDGE_REASON
 from ge_api.services.docs_seed import load_seed_guides
-from ge_api.services.platform_spend import PLATFORM_SPEND_REFUSAL
+from ge_api.services.owner_key_spend import OWNER_KEYS_SPEND_REFUSAL
 from ge_api.services.plugin_runs import NO_OWN_CREDENTIAL, plugin_launch
 from ge_api.services.run_group_lanes import EXECUTION_LANES
 from ge_api.services.run_visibility import AUDIENCES
@@ -239,11 +239,11 @@ def test_run_setup_payer_table_follows_the_payer_rule():
 
 def test_run_setup_quotes_each_refusal_of_the_owners_keys():
     """The words each surface shows for the owner's keys are in the guide as written."""
-    # The guide says only the owner: may_spend_platform also lets a local dev-header
+    # The guide says only the owner: may_spend_owner_keys also lets a local dev-header
     # fixture spend, a mode with no accounts to read a guide.
     text = _section("run-setup", "run-setup-owner-keys")
     refusals = (
-        PLATFORM_SPEND_REFUSAL,
+        OWNER_KEYS_SPEND_REFUSAL,
         OWNERS_JUDGE_REASON,
         ROSTER_OWNER_REASON,
         NO_OWN_CREDENTIAL,

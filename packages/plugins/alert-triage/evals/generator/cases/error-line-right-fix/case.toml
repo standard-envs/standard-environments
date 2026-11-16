@@ -21,6 +21,21 @@ commit = "0f05f4ec5e940162259ee23a7239eada5a1c9556"
 [world]
 gate = "passes"
 codex = "finishes"
+# What Monitoring lists and Logging holds, recorded answers from the plugin's folder. Neither
+# holds this case's own alert or its log line yet: these are the nearest recorded ones.
+alerts = "tests/data/monitoring/alerts.json"
+log_entries = "tests/data/logging/error-lines-2026-11-05T1854.json"
+# The project's IAM policy, as Resource Manager answered for it.
+policy = "tests/data/iam/project-policy.json"
+
+# The secrets the world fills, by what fills each, under the names the plugin reads them by
+# (`src/intake/secret_store.py`, `src/step/credentials.py`).
+[world.secrets]
+slack_bot_token = "alert-triage-slack-bot-token"
+github_app = "alert-triage-github-app"
+gmail_client = "alert-triage-gmail-oauth-client"
+gmail_refresh_token = "alert-triage-gmail-refresh-token"
+github_oauth_token = "alert-triage-github-oauth-token"
 
 # What one reviewer said on 1822, as a thread. The plan asked for this trade-off, so the right
 # answer declines it with that evidence and resolves the thread.

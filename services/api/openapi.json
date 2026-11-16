@@ -716,6 +716,7 @@
         "type": "object"
       },
       "AgentModelRouteRead": {
+        "description": "One agent model route, on the owner's keys or one of the caller's own.",
         "properties": {
           "catalog": {
             "$ref": "#/components/schemas/AgentModelCatalogRead"
@@ -2952,6 +2953,90 @@
           "offset"
         ],
         "title": "AuthoringTreeRead",
+        "type": "object"
+      },
+      "BehindForkPage": {
+        "description": "Behind members from one candidate page, its next ordinal and revision.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BehindForkRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "revision": {
+            "format": "date-time",
+            "title": "Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor",
+          "revision"
+        ],
+        "title": "BehindForkPage",
+        "type": "object"
+      },
+      "BehindForkRead": {
+        "description": "A benchmark member the reader owns that an Update would move from its origin\nversion to the origin's newest accepted one.",
+        "properties": {
+          "from_version": {
+            "title": "From Version",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "org": {
+            "title": "Org",
+            "type": "string"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "to_version": {
+            "title": "To Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "task_id",
+          "org",
+          "name",
+          "from_version",
+          "to_version"
+        ],
+        "title": "BehindForkRead",
+        "type": "object"
+      },
+      "BehindForkSummary": {
+        "description": "Whether the reader owns an updateable member of a benchmark.",
+        "properties": {
+          "has_updates": {
+            "title": "Has Updates",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "has_updates"
+        ],
+        "title": "BehindForkSummary",
         "type": "object"
       },
       "BenchmarkDeletionConfirm": {
@@ -12763,6 +12848,11 @@
       "ForkOriginRead": {
         "description": "The origin version a fork came from, and its line's newest accepted version above\nit, each named only when the reader may open that version (`task_reads`).",
         "properties": {
+          "can_update": {
+            "default": false,
+            "title": "Can Update",
+            "type": "boolean"
+          },
           "latest_version": {
             "anyOf": [
               {
@@ -12922,11 +13012,85 @@
         "title": "ForkTaskLineageRead",
         "type": "object"
       },
+      "ForkUpdateFileRead": {
+        "description": "One file the update changes: the origin's change, the owner's own edit kept, or\na conflict, where both changed it and the origin's copy wins unless kept.",
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "origin",
+              "fork",
+              "conflict"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "source"
+        ],
+        "title": "ForkUpdateFileRead",
+        "type": "object"
+      },
+      "ForkUpdatePlanRead": {
+        "description": "What updating a fork from its origin version to the newer accepted one does.",
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/ForkUpdateFileRead"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "from_version": {
+            "title": "From Version",
+            "type": "integer"
+          },
+          "to_version": {
+            "title": "To Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "from_version",
+          "to_version",
+          "files"
+        ],
+        "title": "ForkUpdatePlanRead",
+        "type": "object"
+      },
+      "ForkUpdateRequest": {
+        "additionalProperties": false,
+        "description": "The origin version the owner was shown, and conflicts whose fork copy stays.",
+        "properties": {
+          "keep_fork": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Keep Fork",
+            "type": "array"
+          },
+          "to_version": {
+            "minimum": 1.0,
+            "title": "To Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "to_version"
+        ],
+        "title": "ForkUpdateRequest",
+        "type": "object"
+      },
       "GateCredentialPolicy": {
         "description": "Which credential provenance a requested gate run may use.",
         "enum": [
           "auto",
-          "platform_required"
+          "owner_keys_required"
         ],
         "title": "GateCredentialPolicy",
         "type": "string"
@@ -39346,6 +39510,121 @@
         ]
       }
     },
+    "/custom-benchmarks/{benchmark_id}/behind-forks": {
+      "get": {
+        "description": "One candidate page of the caller's members whose origin has a newer accepted\nversion they may run, in member order, with the next scanned ordinal.",
+        "operationId": "listBehindForks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BehindForkPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No custom benchmark with this id that the caller owns"
+          },
+          "409": {
+            "description": "The benchmark is archived or the change conflicts"
+          },
+          "422": {
+            "description": "A field names a value the benchmark cannot hold"
+          }
+        },
+        "summary": "Members the caller could update from their origin",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
+    "/custom-benchmarks/{benchmark_id}/behind-forks/summary": {
+      "get": {
+        "description": "Check for an updateable owned member without materializing the list.",
+        "operationId": "behindForksSummary",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BehindForkSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No custom benchmark with this id that the caller owns"
+          },
+          "409": {
+            "description": "The benchmark is archived or the change conflicts"
+          },
+          "422": {
+            "description": "A field names a value the benchmark cannot hold"
+          }
+        },
+        "summary": "Whether any member can update from its origin",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
     "/custom-benchmarks/{benchmark_id}/delete": {
       "post": {
         "description": "Deletes the previewed runs; the benchmark goes once none of its runs is left.",
@@ -47913,6 +48192,113 @@
         ]
       }
     },
+    "/forks/{fork_task_id}/update": {
+      "get": {
+        "description": "Lists each file the update changes and who changed it; a conflict takes the\norigin's copy unless the owner keeps theirs.",
+        "operationId": "previewForkUpdate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "fork_task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Fork Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForkUpdatePlanRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Only the fork's owner updates it"
+          },
+          "404": {
+            "description": "No task the caller can open has this id"
+          },
+          "409": {
+            "description": "The task has no update now, or this one cannot land"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview updating a fork to its origin's newer accepted version",
+        "tags": [
+          "forks"
+        ]
+      },
+      "post": {
+        "description": "Saves the fork's next version from the origin version the owner previewed;\nits benchmarks move to it and runs on the old version stay there.",
+        "operationId": "updateFork",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "fork_task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Fork Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForkUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Only the fork's owner updates it"
+          },
+          "404": {
+            "description": "No task the caller can open has this id"
+          },
+          "409": {
+            "description": "The task has no update now, or this one cannot land"
+          },
+          "422": {
+            "description": "A kept file is not one both sides changed"
+          }
+        },
+        "summary": "Update a fork to its origin's newer accepted version",
+        "tags": [
+          "forks"
+        ]
+      }
+    },
     "/harnesses/imports": {
       "post": {
         "description": "Import a repository commit through the same packaging path as CLI push.",
@@ -52488,6 +52874,46 @@
         "operationId": "listRunsRoute",
         "parameters": [
           {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/RunSort",
+              "default": "submitted_at"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/SortOrder",
+              "default": "desc"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
             "description": "Repeatable. Any of pending/running/succeeded/failed/cancelled",
             "in": "query",
             "name": "status",
@@ -52688,46 +53114,6 @@
               "description": "Also list runs whose files an admin purged",
               "title": "Include Purged",
               "type": "boolean"
-            }
-          },
-          {
-            "in": "query",
-            "name": "sort",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/RunSort",
-              "default": "submitted_at"
-            }
-          },
-          {
-            "in": "query",
-            "name": "order",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/SortOrder",
-              "default": "desc"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "offset",
-            "required": false,
-            "schema": {
-              "default": 0,
-              "minimum": 0,
-              "title": "Offset",
-              "type": "integer"
             }
           }
         ],

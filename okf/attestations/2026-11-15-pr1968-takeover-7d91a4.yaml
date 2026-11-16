@@ -1,0 +1,14 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/pr1968-takeover"
+  at: "2026-11-15T21:57:57Z"
+  kind: reread
+  status: pass
+  method: "Read the fork-update dialog and builder eligibility paragraphs against the pending-save dismissal guards, file-path checkbox labels, uuid_array member lookup and complete-history predicate. Reviewed focused dialog and builder regression results; remaining sections were not reverified."
+  details: "Fork updates hold Close and Escape while saving and name each conflict control. Member lookup uses one UUID array; missing history remains ineligible rather than assuming deleted edits never existed."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/pr1968-takeover"
+  at: "2026-11-15T21:57:57Z"
+  kind: reread
+  status: pass
+  method: "Read the fork-update dialog and builder eligibility paragraphs against the pending-save dismissal guards, file-path checkbox labels, uuid_array member lookup and complete-history predicate. Reviewed focused dialog and builder regression results; remaining sections were not reverified."
+  details: "Fork updates hold Close and Escape while saving and name each conflict control. Member lookup uses one UUID array; missing history remains ineligible rather than assuming deleted edits never existed."

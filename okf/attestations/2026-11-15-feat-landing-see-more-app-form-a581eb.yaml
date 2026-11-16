@@ -1,0 +1,136 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat/landing-see-more-app-form"
+  at: "2026-11-15T16:33:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because it watches landing/**. Searched it for See more, Per round, analysis-more and DESIGN.md: it covers only the se-landing Worker deploy (deploy-landing.yml), which this change leaves alone. Body not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/landing-see-more-app-form"
+  at: "2026-11-15T16:33:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because it depends on custom-benchmarks.md. Searched it for See more, Per round and the token fields: its references to custom-benchmarks.md are about the leaderboard read, exclusions and listings, none about See more's switch. Body not re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat/landing-see-more-app-form"
+  at: "2026-11-15T16:33:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because it depends on custom-benchmarks.md. Searched it for See more, Per round and tokens_per_round: no mention. Body not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/feat/landing-see-more-app-form"
+  at: "2026-11-15T16:33:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because it watches docs_seed/*.json. Only the text of one controls-table row in custom-benchmarks.json changed; no block type, id or seeding rule it describes. Body not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/landing-see-more-app-form"
+  at: "2026-11-15T16:33:56Z"
+  kind: reread
+  status: pass
+  method: "Read the switch sentence against analysis-more.ts MEASURES and the bar rows (value === null drops a row); the new tests in public-analysis-more.test.mjs failed before and pass after (landing 196/196). The rest of the note was not re-read."
+  details: "See more's Per round switch: Input tokens, Cached tokens and Output tokens added beside Cost and Total tokens, one MEASURES row each; a 0 draws a zero-height bar, a null leaves the group out."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/landing-see-more-app-form"
+  at: "2026-11-15T17:49:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read the See more paragraph against analysis-more.ts (PER_ROUND, RANKED, WALL, SCORE, barTile, mountMore) and the round/median readers; the new and rewritten tests in public-analysis-more.test.mjs pass (50/50) and each new test failed against a mutant of the code it guards. The rest of the note was not re-read."
+  details: "See more is now four bar tiles (Per round with Reasoning tokens, Ranked's nine medians, Wall time per trial, Score per $100) from the leaderboard and measures parts; the scatter text is gone."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat/landing-see-more-app-form"
+  at: "2026-11-15T17:49:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because it depends on custom-benchmarks.md, landing/** or docs_seed. Searched it for See more, Score against cost, scatter, measures part and analysis-more: no mention. Body not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/landing-see-more-app-form"
+  at: "2026-11-15T17:49:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because it depends on custom-benchmarks.md, landing/** or docs_seed. Searched it for See more, Score against cost, scatter, measures part and analysis-more: no mention. Body not re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat/landing-see-more-app-form"
+  at: "2026-11-15T17:49:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because it depends on custom-benchmarks.md, landing/** or docs_seed. Searched it for See more, Score against cost, scatter, measures part and analysis-more: no mention. Body not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/feat/landing-see-more-app-form"
+  at: "2026-11-15T17:49:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because it depends on custom-benchmarks.md, landing/** or docs_seed. Searched it for See more, Score against cost, scatter, measures part and analysis-more: no mention. Body not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/landing-see-more-app-form"
+  at: "2026-11-15T18:14:18Z"
+  kind: reread
+  status: pass
+  method: "Re-read the See more paragraph's By task sentences and hide rules against analysis-more.ts (taskPicker, barTile, mountMore) and client.ts showByTask; the new By task tests in public-analysis-more.test.mjs and the client test in public-benchmark.test.mjs each failed against a mutant of the code they guard, and landing passes 392/392 with the shim-free client.ts. The rest of the note was not re-read."
+  details: "See more is now five tiles: By task added, reading one bytask:<key> part at a time through publicBenchmark.bytask, picking a task by widest spread with a search box, joined to measures rows by group key; it stays hidden until its part arrives or when the listing has none."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/landing-see-more-app-form"
+  at: "2026-11-15T22:11:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read the public listing's Analysis paragraph and See more paragraph against analysis.ts render/showing (switch, chips, thin class, empty notice), about.ts aboutInfo and ABOUT, analysis-more.ts barTile, and client.ts askByTask; the new tests in public-analysis.test.mjs, public-analysis-more.test.mjs and public-benchmark.test.mjs failed against mutants of the code they guard and pass (landing 139/139, shim-free 51/51). The part-writer paragraphs (pr6's) were not re-read."
+  details: "Analysis tile: Domain / Capability switch, a chip per term of the switched axis with thin terms muted, the picked term's slice outlined, pairs unread; (i) cards on the heading and every See more tile; By task in a half row; By task's source follows the page result (release-order rule)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/landing-see-more-app-form"
+  at: "2026-11-15T22:11:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the What the benchmark is made of and composition-card bullets against board-sectors.tsx SectorMix and ringAxes, board-cards.tsx sec-mix show, board-charts.ts termScores and sectorSlices, board-theme.ts SECTOR_STEP_ORDER and board-ui.tsx chip; board-sectors.test.tsx, board-charts.test.ts and analyze-board.test.tsx pass (288/288) and the switch, termScores, lit slice, thin chip, pair line and card-show tests each failed against a mutant. The rest of the note was not re-read."
+  details: "Sector card: axis switch above the chips, a chip per scored term (cross unread), the term's slice lit, a pick reset on axis switch, thin terms muted, the card hidden without a ring axis, SECTOR_STEP_ORDER for slices 9-16."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat/landing-see-more-app-form"
+  at: "2026-11-15T22:11:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because it depends on analyze-board.md. Searched it for sector, pair, composition and analyze-board: its only link is the frontmatter resource; nothing about the sector card. Body not re-read."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat/landing-see-more-app-form"
+  at: "2026-11-15T22:11:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because it watches landing/**. Searched it for sector, pair, landing and analysis: it covers the se-landing Worker deploy only, which this change leaves alone. Body not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/feat/landing-see-more-app-form"
+  at: "2026-11-15T22:11:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because it watches docs_seed/*.json. Only paragraph text and three controls-table rows (same block shape) changed in analyze.json and custom-benchmarks.json; no block type, id rule or seeding rule it describes. test_docs_seed passes (31/31). Body not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/landing-see-more-app-form"
+  at: "2026-11-15T22:59:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read the By task and axis sentences against analysis-more.ts taskPicker (arrived, the cleared pick) and barTile paint (axis); the three new tests in public-analysis-more.test.mjs failed before and pass after (63/63). The rest of the note was not re-read."
+  details: "By task stays once a part arrived, a search with no match draws no bars, and a negative Score per $100 leaves the axis's low end to the chart."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-landing-see-more-app-form"
+  at: "2026-11-16T00:08:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read the composition-card and scores bullets naming sectorSlices, sectorPie, overallScores, termScores and chip against web/src/components/analyze-board/board-sector-charts.ts (the four builders moved there unchanged from board-charts.ts) and board-ui.tsx chip; did not re-read the rest of the note."
+  details: "The sector builders now live in board-sector-charts.ts and chip takes { tight, muted } by name; no behaviour changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-see-more-app-form"
+  at: "2026-11-16T00:08:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the See more paragraph's barTile sentence against analysis-more.ts barTile and its five calls; did not re-read the rest of the note."
+  details: "barTile takes picker and about as named options; no behaviour changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-see-more-app-form"
+  at: "2026-11-16T00:17:57Z"
+  kind: reread
+  status: pass
+  method: "Re-read the See more paragraph's (i) sentence against benchmarks.css .aboutCard and analyze-board.tsx Info's w-80 tooltip; did not re-read the rest of the note."
+  details: "The (i) card is 20rem wide, the app info card's w-80, in place of min(320px, 100%)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-see-more-app-form"
+  at: "2026-11-16T00:23:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the See more paragraph's (i) sentence against benchmarks.css .aboutCard (min(20rem, 100%)) and analyze-board.tsx Info's w-80; did not re-read the rest of the note."
+  details: "The (i) card keeps the app's 20rem width and is bounded by its tile, so a 320px screen does not scroll sideways."

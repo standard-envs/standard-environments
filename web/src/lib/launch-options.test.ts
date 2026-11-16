@@ -329,7 +329,6 @@ const claudeCode: AgentRosterEntry = {
   },
   modelRoutes: [
     {
-      fundingRoute: "byo_api_key",
       provider: "openrouter",
       credentialId: "cred-or",
       gateway: "litellm",

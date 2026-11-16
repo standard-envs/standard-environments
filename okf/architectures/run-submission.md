@@ -358,6 +358,11 @@ verified:
     method: "Per-user upload slots on overlays (2026-10-09): read the skill-overlay upload sentence against upload_skill_overlay's signature and test_upload_slots.py. The rest of the note was not re-read. Earlier: Skill overlays (2026-10-08): read the new section and the Shared CAS bullet against skill_overlays.py (service and router), jobs.task_job_config and prepare_task_job, gcp_batch.runner.run_phase and resolve_job_config, gcp_batch_runner's agent manifest, bundle.resolve_task_references, run_groups._canonical_run_intent, routers/run_groups comparison check, round_completion._replayed_launch, runs.skill_overlay_read and the web tables; the overlay tests in api, worker, ge-core, cli and web pass. The rest of the note was not re-read. Earlier: Owner trust (2026-10-08): read that paragraph against sandbox._require_generated_validation and owner_trust.owner_trusted_tasks; test_owner_trust.py's admission test fails without the union and passes with it. The rest of the note was not re-read. Earlier: Merge of main (#784) into round analyses (2026-10-08): checked the merged note holds both sides' sentences unchanged. Main: Rounds keyed by the model (2026-10-08): read that paragraph against evaluation_config.round_identity_digest, round_completion._replayed_launch's judge override and _regradable, and the retry-grading route the page posts to. The rest of the note was not re-read. Earlier: Round analyses (2026-10-08): searched the note for the schema head, leaderboard row fields, router registration and task tree reads the diff touches; it names none of them. Not re-read otherwise. Earlier: Completed round ids (2026-10-08): searched this note for the leaderboard row, table exports, schemas and router registration the diff touches; no claim here rests on them. Not re-read otherwise. Earlier: PR 766 dial-back (2026-10-07): read that paragraph against _refresh_lane_facts, _saved_settings_refusal and studio_admission_for_tick in studio_admission.py and verify_loaded_settings in studio_control.py; the rest of the note was not re-read. Earlier: PR 766 review (2026-10-07): read the saved-request admission paragraph against studio_admission._status_superseded, which now also compares reported load settings, and test_a_cached_status_from_before_a_settings_change_is_superseded; the rest of the body was not re-read. Earlier: PR 766 review round (2026-10-07): read that sentence against verify_loaded_settings in studio_control.py and _saved_settings_refusal in studio_admission.py; the rest of the note was not re-read. Earlier: Merge with main (2026-10-07): checked that the merged body holds both sides' sentences unchanged; neither side's passages were re-read against code in this merge. From main: Gateway pick past the page (2026-10-07): read the launch-gate section against targetIsCurrent, runTargetRefusal and useDelistedTargetConfirmation in run-setup.tsx, targetsUseGateway in data/run-setup.ts and agentOffersGatewayModel and gatewayPickPastPage in harness-routing.ts after the change. The rest of the note was not re-read. Earlier: User profiles (2026-10-07): read the new section against run-groups-table.tsx, person-name.tsx, person-names-hooks.ts and routers/identity.py, and the leaderboard sentence against dataset_leaderboard.contributor_label and services/profile.save_profile; schemas.py changed only PersonRead and schema_revision.py moved to head b7d3f9a1c6e2, which touches only users. The rest of the note was not re-read. Earlier: Regrade button (2026-10-07): read both bullets against _operator_regrade_candidates, _regrade_trial_id, _trial_regrade_job, _create_run_group_attempt_replacement, _operator_retry_request_digest, retry_grading_job and run-groups-table.tsx; the rest of the note was not re-read. Earlier: Run-group retry panel (2026-10-07): read those bullets against _operator_retry_candidates, read_run_group_operator_retry_state, retry_run_group_failures, _create_run_group_attempt_replacement, _agent_run_source, _refusal_text, decide_retry_schedule, revision f8b52d0a3c69 and run-groups-table.tsx; the rest of the note was not re-read. Earlier: Compute credential review fix (2026-10-07): read the jobs.py hunks (_named_judge_credential and its two call sites), then searched this note's body for judge credential, named credential and not runnable; the hits describe disclosure, the retry path and regrade, none the submission check. The rest of the note was not re-read. Earlier: Compute credential (2026-10-07): read the openapi.json hunk (one enum value), then searched this note for CredentialProvider, credential_provider, credential-options, huggingface and compute; nothing in it enumerates credential providers or describes that route. The rest of the note was not re-read. Its CheaperInference and DeepSeek passages are about user-funded model routes, which this diff does not touch. Earlier: Frozen entry must hold its values (2026-10-07): read the record paragraph of the Compaction switch section against evaluation_config._expected_compaction and _safe_retained_env; test_an_agent_the_job_froze_a_setting_for_must_hold_its_values and test_an_agent_switched_off_in_a_job_that_compacts_is_the_off_configuration cover both sides; the rest of the body was not re-read. Earlier: One-agent retry (2026-10-07): read the retry-clone bullet of the Compaction switch section against run_group_retries._keep_compaction_of, _build_frozen_replacement and _clone_gateway_route; test_a_retry_of_one_agent_keeps_only_that_agents_compaction covers an agent that is on, one that is off and one with no setting; the rest of the body was not re-read. Earlier: Frozen compaction check (2026-10-07): read the Compaction switch paragraph on what the record checks against evaluation_config._expected_compaction, evaluation_config_lineage.route_frozen_compaction and source_agent_quantization, results.py and evaluation_config_backfill.py; test_ingest_and_backfill_read_the_agent_jobs_frozen_compaction covers live ingest and backfill, plain and regrade; the rest of the body was not re-read. Earlier: Compaction switch (2026-10-07): read this note's compaction text against ge_core/harbor/compaction.py, the nine registry rows, jobs.py, local_runner.py, harbor_process.py and evaluation_config.py at this branch's head; the rest of the body was not re-read. Earlier: Scoped merge reconciliation: read the combined generated-task receipt and local-platform passages against sandbox admission, runnable_generated_tasks, pin_overlay and stage_local_images. Preserved both partial attestations without claiming a whole-note re-verification. Earlier main: Local image platform review round 1 (2026-10-06): read the platform paragraph against pinned_environment.pin_overlay and local_image_staging.platform_os_arch; the parametrized test for linux/arm64/v8, linux/aarch64 and linux/x86_64 failed before the change (3 failed, 33 passed) and passes after. Earlier: Local image platform review fixes (2026-10-06, the commit pushed after PR 738 merged): read the local-lane platform paragraph against pinned_environment.pin_overlay (the declared platform is compared whenever a platform is inferred, before the native check) and local_image_staging.stage_local_images (verification runs for a non-central image or when no platform was chosen); test_local_image_platform.py's two new tests fail on main's code and pass with the change. The rest of the body was not re-read. Earlier Skill2Env: Scoped private-creation correction: read only the changed creation, receipt and execution passages against engine.py, both phase runtimes, TaskPostChecker, the importer and sandbox admission. The affected Skill2Env core/API/worker suite passes 1,445 checks with two deselected; seven-source-file mypy and Ruff pass. A local existing-task packaging check preserves the python-dotenv task recipes and its 42-file project archive, without trial rewards. Fresh authoring and hosted creation remain pending. Earlier evidence: Scoped generated-task execution update: read only the Immutable source dependencies paragraph against sandbox._approved_sources and runtime_validated_tasks; standalone/group receipt and portfolio checks pass. Execution grants neither sharing approval nor public visibility. Earlier evidence: Self-hosted reasoning (2026-10-06): read that paragraph against tables/gateway_routes.py, the migration, endpoints.owned_alias_facts and sampling.sampling_drifted; the rest of the note was not re-read. Earlier: Self-hosted names (2026-10-06): read those three passages against jobs.py, gateway_routes_sql.py, migration d52e8fa3c171, studio_admission._ALIAS_MATCH and platform_spend.platform_funded; the rest of the note was not re-read. Earlier: Viewer time zone (2026-10-06): read only the stock-out sentence against run-groups-table.tsx stockoutLabel and lib/utils.ts formatViewerTime; the rest of the note was not re-read. Earlier: Round completion spend limit (2026-10-06): read the spend-limit section's last paragraph and the Complete this round sentence against round_completion.py and benchmarks-index.tsx; the rest of the note was not re-read. Earlier: Launch spend limit (2026-10-06): read the gateway-route paragraph, the concurrency-cap section and the new spend-limit section against RunGroupLaunchRequest, run_spend_cap_usd, submit_task_job, _fan_out_group, _create_run_group_attempt_replacement and benchmark-run-launcher.tsx; the rest of the note was not re-read. Earlier: Read the source paragraph against _snapshot_sources, write_batch and owner admission; traced purged remote phase rows through phase_output_digests before lane storage resolution. Earlier: PR 766 feedback: read changed Studio sections against nonblocking reservation, live verification, model identity and worker admission regressions; then as before: Studio settings (2026-10-07): searched this body for Studio, sampling, load_options, requested_load, ModelSettings and context length; read matching passages against the settings diff. Submission and harness notes updated below; other described request, roster and outcome contracts retain their shape. This is a scoped check, not a full re-verification. Earlier: Merge with main (2026-10-07): read the sentences each change added in the merged text against the merged code. From main: User profiles (2026-10-07): read the new section against run-groups-table.tsx, person-name.tsx, person-names-hooks.ts and routers/identity.py, and the leaderboard sentence against dataset_leaderboard.contributor_label and services/profile.save_profile; schemas.py changed only PersonRead and schema_revision.py moved to head b7d3f9a1c6e2, which touches only users. The rest of the note was not re-read. Earlier: Merge with main (2026-10-07): read the sentences each change added in the merged text against the merged code. From main: Regrade button (2026-10-07): read both bullets against _operator_regrade_candidates, _regrade_trial_id, _trial_regrade_job, _create_run_group_attempt_replacement, _operator_retry_request_digest, retry_grading_job and run-groups-table.tsx; the rest of the note was not re-read. Earlier: Merge with main (2026-10-07): read the sentences each change added in the merged text against the merged code. From main: Run-group retry panel (2026-10-07): read those bullets against _operator_retry_candidates, read_run_group_operator_retry_state, retry_run_group_failures, _create_run_group_attempt_replacement, _agent_run_source, _refusal_text, decide_retry_schedule, revision f8b52d0a3c69 and run-groups-table.tsx; the rest of the note was not re-read. Earlier: Merge with main (2026-10-07): read the sentences each change added in the merged text against the merged code. From main: Compute credential review fix (2026-10-07): read the jobs.py hunks (_named_judge_credential and its two call sites), then searched this note's body for judge credential, named credential and not runnable; the hits describe disclosure, the retry path and regrade, none the submission check. The rest of the note was not re-read. Earlier: Merge with main (2026-10-07): read the sentences each change added in the merged text against the merged code. From main: Frozen entry must hold its values (2026-10-07): read the record paragraph of the Compaction switch section against evaluation_config._expected_compaction and _safe_retained_env; test_an_agent_the_job_froze_a_setting_for_must_hold_its_values and test_an_agent_switched_off_in_a_job_that_compacts_is_the_off_configuration cover both sides; the rest of the body was not re-read. Earlier: Studio load settings (2026-10-07): read that paragraph against services/jobs.py (PlatformGatewayIntent, _platform_gateway_intent, the retry route copy, _regrade_judge_route), run_group_retries.py, run_groups._frozen_build, tables/gateway_routes.py, the f3b82d6a1c47 migration, routers/jobs.py and services/endpoints.self_hosted_route_refusal with test_self_hosted_run_api.py. The rest of the note was not re-read."
     status: pass
 covers:
+  - "services/api/src/ge_api/services/run_list_rows.py"
+  - "services/api/src/ge_api/db/tables/run_list_rows.py"
+  - "services/api/migrations/versions/20261114_run_list_rows.py"
+  - "services/api/migrations/versions/20261115_run_list_reads.py"
+  - "services/api/src/ge_api/services/run_visibility.py"
   - "services/api/src/ge_api/services/trial_records.py"
   - "services/api/src/ge_api/db/tables/trial_records.py"
   - "services/api/migrations/versions/20261101_trial_records.py"
@@ -2485,8 +2490,15 @@ still store them, and deleting the submission deletes the rows. A success
 that retries because the result file is missing commits those totals in
 their own transaction before that rollback. A missing spend read leaves
 stored rows. `cache_share_by_provider` reads
-the cache-read share. Past calls are not backfilled, and a run that never
-reached the gateway has no row.
+the cache-read share. Since 2026-11-14 (#1610, migration `5d2e8b7c1f43`), a job
+with no gateway route also gets calls-only rows from its direct-lane trials,
+with `calls` set and the token columns null. Each ingest deletes and rebuilds
+them from every stored trial's `served_by_calls`, read from each step that ran
+an agent when the trial has steps. They never
+replace a row with token counts (platform-gateway, "Serving provider"). Past
+calls are not backfilled. A run that never reached the gateway has no row if
+its client named no provider, if it streamed its replies (Archipelago Singleshot),
+or if it ran through Harbor's own LiteLLM client.
 
 The same submission freezes the model's sampling (2026-10-04):
 the fields of `SelfHostedAliasFacts.sampling` that the route's protocol carries
@@ -3170,7 +3182,7 @@ not scoped to a workspace answers HTTP 400 and reads `provider_unavailable`).
 ## Provider-named route picks — 2026-09-16 (PR 412)
 
 The workbench run-setup route and funding-route selects label the gateway route
-by the provider the owner's key funds (`platformRouteLabel`, "<Provider> · owner's key" since 2026-11-14, #1581) and a user-funded
+by the provider the owner's key funds (`ownerKeysRouteLabel`, was `platformRouteLabel`; "<Provider> · owner's key" since 2026-11-14, #1581) and a user-funded
 route by provider and credential (`byokRouteLabel`), both shared with the
 launcher's agent selector. The submitted intent (`gateway: "litellm"`,
 `credential_source`, `credential_id`) is unchanged; only the option text is.
@@ -3195,11 +3207,11 @@ The runs table labels a pinned target `harness@version` in both the row and its 
 
 ## Owner-only platform funding and the lane allowlist (2026-09-25)
 
-Only the owner (role `admin`) may launch or retry a run the platform gateway funds, except for local `dev_header` fixtures. Local OIDC logins require the owner. `services/platform_spend.py` holds the rule: `may_spend_platform` requires `is_owner` or both `settings.is_local_environment` and the `dev_header` identity backend, and `platform_funded` counts the `platform` funding route unless every model on it is served by a self-hosted entry (the route's `entry_model` and its judge are both self-hosted aliases, whichever shape the route has). `submit_task_job` and `retry_run_group_failures` refuse everyone else with `PLATFORM_SPEND_REFUSAL`; the retry checks the acting principal because a clone keeps the original submitter. The gateway's keys are the owner's own, not a separate funder, so since 2026-11-14 (#1581) every refusal and label a user reads says so on every lane: `PLATFORM_SPEND_REFUSAL` ("the model keys here are the owner's own; ..."), `OWNERS_JUDGE_REASON`, the judge conflict ("a <judge> judge is billed to the owner's key and cannot share a run on your own <key> key"), the `<Provider> · owner's key` route badge and the confirm sentence "on the owner's keys". The `platform` funding route, `CredentialSource.PLATFORM`, `Payer.PLATFORM` and the error codes keep their names until the rename that follows.
+Only the owner (role `admin`) may launch or retry a run the platform gateway funds, except for local `dev_header` fixtures. Local OIDC logins require the owner. `services/owner_key_spend.py` holds the rule: `may_spend_owner_keys` requires `is_owner` or both `settings.is_local_environment` and the `dev_header` identity backend, and `spends_owner_keys` counts a route unless it is a caller's own key (it names a credential: `JobGatewayRoute.is_byok`) or every model on it is served by a self-hosted entry (the route's `entry_model` and its judge are both self-hosted aliases, whichever shape the route has). `submit_task_job` and `retry_run_group_failures` refuse everyone else with `OWNER_KEYS_SPEND_REFUSAL`; the retry checks the acting principal because a clone keeps the original submitter. The gateway's keys are the owner's own, not a separate funder, so since 2026-11-14 (#1581) every refusal and label a user reads says so on every lane: `OWNER_KEYS_SPEND_REFUSAL` ("the model keys here are the owner's own; ..."), `OWNERS_JUDGE_REASON`, the judge conflict ("a <judge> judge is billed to the owner's key and cannot share a run on your own <key> key"), the `<Provider> · owner's key` route badge and the confirm sentence "on the owner's keys". #1581 also renamed the identifiers in code: `CredentialSource.PLATFORM` is `CredentialSource.OWNER_KEYS` and `GateCredentialPolicy.PLATFORM_REQUIRED` is `OWNER_KEYS_REQUIRED` (the API reads `platform_required` too this release). The stored and wire values stay `platform` and the API keeps sending the old codes (`platform_revalidation_unavailable`, `required_credential_source: "platform"`) while the web reads both spellings; the `funding_route` column is still written (a clone copies it) but no decision reads it, and a later release drops it and flips what the API sends. `Payer.PLATFORM` and the compute books keep their names until the platform-payer rename that follows.
 
 `RunnerSettings.allowed_lanes` (`GE_RUNNER__ALLOWED_LANES`, unset means every lane) names the lanes a deployment launches trials on; the hosted VM sets `["gcpbatch"]`. `RunnerSettings.lane_refusal` returns the reason every refusal uses, and refuses any lane that is no longer a `RunnerEnvironment` on every deployment. `POST /jobs` refuses after `resolve_sandbox` picks the lane. `POST /run-groups` refuses before any lane probe. Past the allowlist, both refuse on the lane's own live readiness (`run_group_lanes.remote_lane_reasons`, every non-Docker lane) before writing a job row. `lane_readiness` reports the lane not ready with the same reason, so the launch form shows it.
 
-Agent retries and regrades take the same gate. `_retry_gateway_route` refuses a non-owner a cloned platform-funded route, and `_regrade_judge_route` refuses a switch to a platform-billed judge, so `POST /jobs/{id}/retry-agent` and `POST /trials/{id}/retry-grading` answer 409 `PLATFORM_SPEND_REFUSAL`.
+Agent retries and regrades take the same gate. `_retry_gateway_route` refuses a non-owner a cloned route on the owner's keys, and `_regrade_judge_route` refuses a switch to a judge billed to them, so `POST /jobs/{id}/retry-agent` and `POST /trials/{id}/retry-grading` answer 409 `OWNER_KEYS_SPEND_REFUSAL`.
 
 The same retries, and run-group operator retries, ask `lane_refusal` about the lane they clone, and the Temporal dispatcher's start pass leaves a row on a lane the allowlist leaves out unowned (and Studio admission never claims it), so a docker job queued by any path never runs on a gcpbatch-only VM.
 
@@ -3293,6 +3305,163 @@ which has no server constant, ages them on its own clock; version 3 refilled the
 Measured read-only on production, 2026-11-06: the stockout ask took 47 ms on its worst row, and
 one group's calculation took a median 263 ms and at most 1.17 s, so filling all 383 groups takes
 about 100 s.
+
+## Stored run rows (2026-11-14)
+
+`run_list_rows` (`db/tables/run_list_rows.py` `RunListRow`, revision `577af28f5169`) holds one
+row per listed run (a Harbor run that adds no grade). `row` is the `RunRead` every viewer reads.
+The columns beside it are what the runs list filters and sorts on with no join: submitter
+(NULL once the submitting account is deleted), submit time, status and its rank, best reward,
+task, grouped, graded, purged, `live_check`, then the search fields twice: `search_fields`, the
+`text_search` fields as a `text[]` that the facts statement computes once, and `search_text`,
+those fields joined by newlines under a trigram index. `stored_text_search(q)` matches a run
+when the joined text holds `q` (the index narrows) and one field holds it, so a `q` spanning
+two fields matches nothing, as in `text_search`; the joined pattern ends in one more `%`, so a
+`q` ending in a lone backslash, which escapes the closing `%` for a field, never narrows it; a task title can hold a newline, so the joined
+text alone could not tell. Then a `digest`, the `shape` and `computed_at`. `run_list_keys`
+holds each run's keys: its audiences, its submitter (none when the submitter is NULL), its
+shares, and each value of a filter a scalar column cannot hold (`dataset:`, `cb:`, `family:`,
+`agent:`). No REST route reads these tables; REST still answers from its own queries, and
+its output is unchanged. The one reader in this layer is `withheld_runs` (below).
+
+`run_list_parts` holds what some viewers read on top of `row`, one row per key that unlocks it:
+
+- key `(job_id, part, key)`, cascading from the run's row, indexed on `(key, job_id)`;
+- `part` names a `PARTS` entry, and `key` is the one key whose holder reads the part;
+- `body` holds the `RunRead` fields it changes: its `trial_rewards` join the row's, and any
+  other field replaces the row's (`assemble_run`).
+
+Parts are rows, never columns, because a reader that filters rows (Zero) cannot hide a column
+from someone who may read the row. `PARTS` in `services/run_list_rows.py` is the registry:
+
+| Part | Key rule | Published |
+|---|---|---|
+| `row` | none; every reader | yes |
+| `share_part` | `bench:`, `bench_owner:`, or `live:<job>` | yes |
+| `submitter_part` | `user:<trial submitter>` | never, for now |
+| `owner_part` | `owner`, which no viewer holds; laid over when `viewer_owns` holds | never, for now |
+| `evidence_part` | `audience:evidence` | yes |
+
+Which part a trial's reward lands in follows `trial_visible_to` for the run (`_readers`). A
+public trial of an unpurged run goes in `row`. Otherwise its readers are: `audience:evidence`
+when the trial is not `owner_only` and the run allows evidence, which covers an admin reading
+a purged run; the run's share keys as well when the run is also unpurged; and `user:<trial
+submitter>` when the run is unpurged and either allows evidence or was submitted by that
+person. A `live:<job>` key is unlocked by a reader that runs `shared_job(viewer, job)`. A
+regrade's `human_preference` points at its source run's answer only in `row` when everyone reads
+the source trial; otherwise each reader key of the source trial gets the pointed answer in its
+part, written only where it differs from the run's own. `can_retry_agent` is never stored and
+the row keeps `False`. It turns on `runnable_to(viewer)` and on who holds the current draft
+revision, so a draft save would ask for every run its author has on the task. The server checks
+again at `POST /jobs/{job_id}/retry-agent` (`routers/jobs.py:558`, `retry_agent_job` in
+`services/jobs.py`: submitter at line 1488, `runnable_to` at line 1527).
+
+Asks follow the run-group design. Each `ASK_TABLES` row names a table, the SQL that finds the
+runs a written row reaches, and the columns the calculator reads there. An insert or a delete
+asks once per statement through a transition table. An update asks from each old or new row
+that has no twin, a row on the other side with the same key and read columns, since Postgres
+refuses `UPDATE OF` together with transition tables; a changed key asks for the run the row
+left and the run it joined, and a statement matching no row asks nothing. The key is the
+primary key, except for `custom_benchmark_tasks`: one UPDATE permutes its deferrable
+(benchmark, ordinal) key (`_rewrite_members`), so its twins match on (benchmark, task) and a
+reorder asks nothing while a repoint (`repoint_members`) asks for the old and the new task's
+runs (`TWIN_KEYS`; no other asked table's positions are ever rewritten). The runs reached are
+walked through retries, regrades and their sources, and the reward map's sources: dataset
+publications, pipeline runs and definitions, and fork ancestors through
+`tasks.forked_from_digest`. A task's runs (`_TASK_RUNS`, stated once and used by the family,
+fork, member and dataset seeds) are the submissions naming it and the runs whose trial names
+it, since the calculator reads a task through `Trial.task_id` and an imported Harbor run can
+have a trial naming a task while its submission names none. Each insert into `run_list_asks` carries
+`asked_in = pg_current_xact_id()` under `UNIQUE (job_id, asked_in)` with
+`ON CONFLICT DO NOTHING`, so a commit asks once per run, and it sends `queue:run-list`.
+Production's widest reach is 62 runs for one task family, 460 for one run group and 2,948 for
+one dataset's pinned tasks. The migration copies the registry as it stood (frozen SQL, asking
+for nothing), and `test_run_list_rows.py` fails when either copy changes alone. Its guard test
+records every column the calculator reads, `row` and parts alike, and fails on one no ask covers.
+
+The consumer `run_list_rows` runs under the worker's control queue. At start it asks, in one
+statement, for every listed run with no row or a row of another shape (the backfill). A pass
+reads every ask present and answers them in commits of `RUN_BATCH` (500) runs, oldest ask
+first; each commit takes advisory lock class 1526, recalculates its runs, rewrites a run only
+when its digest moved (the digest covers the parts), and deletes the asks it read for them. A
+commit that fails retries each of its runs alone, and a failed run keeps its asks with a 1 to
+30 s backoff. One commit over all 10,670 runs of the production copy took 38.8 s and 746 MB on
+an 8 GB worker VM (2026-11-15), about 70 KB a run, so a batch of 500 holds about 35 MB for
+about 2 s, however many runs a write such as a member removal asks for. Nothing is refused or
+left out: the pass goes on until every ask it read is answered. `SHAPE` digests the read
+model and `CALCULATION_VERSION`. Both this consumer and `run_group_summaries` run one loop,
+`serve_asks` in `services/ask_consumer.py`: start ask, drain, failure-only backoff, and an idle
+wait with no timer; only the summaries pass a gap after a pass that did work.
+
+The owner part sits under one key for every run because `viewer_owns` also admits an admin to a
+run that is not private, including one whose submitter was deleted, so the owner part cannot
+hang on the submitter's key. Such a run stores no `user:` key. Each pass walks the run lineage
+twice, once for `live_check` and once for the keys, in two statements that cannot share a walk
+(a shared `run_lineage()` still compiles into each); each walk starts only from jobs naming a
+parent, not from the asked runs.
+
+Where this differs from the plan: `owner_part` is a part row, not a column on `run_list_rows`;
+updates ask through statement triggers, not `UPDATE OF ... WHEN`; and the plan's source list
+lacked the reward map's tables, `trials.submitted_by` and `trial_rewards.value`, which the
+guard test found. Two cases differ from REST, each held by a test. REST's signed-out redirect to
+a regrade's source has no unpurged check on the source run, which a signed-in non-admin read
+has, so for a purged source REST shows a visitor the pointed answer and the stored row does not;
+copying it would show a visitor what a signed-in non-admin is refused
+(`test_the_stored_row_has_no_redirect_to_a_purged_source_for_a_visitor`). An admin who submitted
+an `owner_only` trial of a purged run gets no key for its reward, which REST shows them when the
+run allows evidence (`trial_evidence_allowed` admits a trial's own submitter); no key tells that
+admin from another submitter, whom REST refuses a purged run's trial. The same holds for any
+trial of a purged `owner_only` run that admin submitted, which only ownership opens
+(`test_an_admins_own_trial_read_only_by_ownership_has_no_key_once_purged`, both cases).
+
+Cost, measured on 2026-11-15 on a local copy of production (data to 2026-11-09, 10,670
+listed runs) with each rebuild rolled back, at a load average of 60 to 236, so single timings
+vary widely. One run alone, `store_runs` three times, median: a lone small run 0.86 s, a run in
+the copy's largest group (300 jobs) 0.71 s, a run in the 62-run family 0.15 s, each 26 to 30
+statements. The widest single write, one dataset's members, reaches 2,978 runs; one pass over
+them took a median 14.4 s (3.8 to 22.4 s, 1,078 statements). One pass over all 10,670 runs,
+the backfill, took 22.2 s once. Those figures are for one commit over all the runs; a pass now
+commits every 500, and only a failing batch's runs go alone, 1 to 7 minutes at those medians.
+
+### The build record and the withheld runs (2026-11-15)
+
+`run_list_state` (revision `8c3e5a17d924`) holds one row, the `shape` the rows were last built
+for and when. `record_built_shape` writes `SHAPE` in the commit that leaves no listed run
+without a row of that shape, which the start ask and every pass run, one that finds no ask
+too, so a failed write is retried
+(`test_a_build_record_that_failed_is_written_by_the_next_pass_with_no_asks`). A run listed
+later does not take the record back; its row waits for its ask like any write
+(`test_a_build_is_recorded_only_once_no_listed_run_lacks_a_current_row`). A deploy that changes
+`SHAPE` leaves the old record until every row is rebuilt
+(`test_a_marker_of_an_older_shape_is_replaced_by_the_next_finished_build`). No route reads the
+record in this layer.
+
+While a run's ask waits in `run_list_asks`, its stored keys, rewards and preference can be
+older than the live rule. `withheld_runs` (`services/run_visibility.py`) names, for a reader's
+keys and live shares, the asked runs the reader reaches but must not be served the stored row
+of until the pass rewrites it and deletes the ask. A run is named when:
+
+- it holds one of the reader's keys that `job_visible_to` now refuses (its task gone private,
+  or purged for a visitor);
+- its row still shows a trial's reward that not every reader reads (a trial turned owner-only,
+  or the run purged), for every reader, the submitter and operators included;
+- one of its parts still holds a trial's reward that `_readers` no longer gives that part: a
+  share or evidence part once the trial is owner-only, a share or submitter part once the run
+  is purged. It is named to every reader who reaches the run, not only that part's key holders
+  (`test_a_trial_turned_owner_only_withholds_a_share_part_holding_its_reward`);
+- it is a regrade whose row holds a preference and the trial it regrades stopped being
+  everyone's (`test_a_regrade_whose_source_turned_owner_only_is_withheld_with_its_preference`).
+  The row takes its source run's preference while that trial is everyone's, and `withheld_runs`
+  cannot tell that preference from the regrade's own, so a regrade holding its own is held too
+  until the pass: the rule errs toward withholding and never toward showing.
+
+The rule applies to every run that has a stored row, so to a run of every lane (`docker`,
+`gke` and `gcpbatch`): neither it nor the rows' run set (`_stale_runs`) reads a lane. The runs
+outside it are the ones with no row, an additional grading and any job whose kind is not
+`harbor_run`. That is read from the code, not tested lane by lane. A run is named only to a
+reader who holds a key of it or a live share of it
+(`test_a_run_whose_row_no_key_of_the_reader_opens_is_not_named_to_it`), so the rule discloses
+no run's id to a stranger.
 
 ## Custom benchmark source (2026-09-30)
 

@@ -4,6 +4,7 @@ import { RowLink } from "@/components/ui/row-link";
 import { Fragment, type HTMLAttributes, type ReactNode } from "react";
 
 import { ForkOriginChip } from "@/components/fork-origin-chip";
+import { ForkUpdateButton } from "@/components/fork-update";
 import { StateChip } from "@/components/state-chip";
 import { TaskLabel } from "@/components/task-label";
 import { Button } from "@/components/ui/button";
@@ -117,6 +118,7 @@ export function TaskSetTable<Row extends { task: CorpusTask }>({
   scrollContained = false,
   rowProps,
   people,
+  updateInRowMenu = false,
 }: {
   rows: readonly Row[];
   selection?: TaskSetSelection;
@@ -132,6 +134,8 @@ export function TaskSetTable<Row extends { task: CorpusTask }>({
   rowProps?: (row: Row, part: "row" | "expansion", expanded: boolean) => HTMLAttributes<HTMLTableRowElement>;
   /** Names for the orgs the rows show, so a personal org reads as its person; absent until known. */
   people?: ReadonlyMap<string, PersonName>;
+  /** True when each row's "…" menu holds Update to latest version, so no row shows the inline Update. */
+  updateInRowMenu?: boolean;
 }) {
   const header = selection?.header;
   const span = leadingColumns.length + columns.length + 2;
@@ -220,6 +224,7 @@ export function TaskSetTable<Row extends { task: CorpusTask }>({
                         ) : null}
                       </div>
                     </RowLink>
+                    {updateInRowMenu ? null : <ForkUpdateButton taskId={task.id} origin={task.forkOrigin} />}
                   </div>
                 </td>
                 {columns.map((column) => (

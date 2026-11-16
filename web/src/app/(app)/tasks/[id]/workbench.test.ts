@@ -76,7 +76,6 @@ describe("platform gateway launch", () => {
       modelCatalog: { state: "gateway_proven", choices: ["acme/platform"] },
       modelRoutes: [
         {
-          fundingRoute: "byo_api_key",
           provider: "cheaperinference",
           credentialId,
           gateway: "litellm",
@@ -133,7 +132,6 @@ describe("platform gateway launch", () => {
       modelCatalog: { state: "gateway_proven", choices: ["acme/platform"] },
       modelRoutes: [
         {
-          fundingRoute: "byo_api_key",
           provider: "cheaperinference",
           credentialId,
           gateway: "litellm",

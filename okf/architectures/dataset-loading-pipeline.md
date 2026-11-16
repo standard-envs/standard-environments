@@ -373,10 +373,10 @@ submit -> queue -> run via JobRunner -> poll -> ingest -> ack
 - **Admit and launch**: the dispatcher's admission pass reserves a job matching the worker's `kinds` and served environments, and the job workflow's launch activity starts it; the runner handle (`external_ref`, `output_dir`) is persisted immediately after launch so a restart resumes polling instead of re-queueing.
 - **Runners** (`ge_core.ports.runner.JobRunner`): `LocalHarborRunner` starts `harbor run` in its own session on docker; `GcpBatchRunner` submits to GCP Batch (`GcpBatchSettings`: project, region, staging/output bucket, boot image families baked per dataset). Harbor owns fan-out, concurrency, attempts, and pass@k; the worker owns durability and pre-flight cost metering.
 - **Gateway provenance**: `JobSpec.gateway_credential_source` records whether a
-  gateway job is platform- or user-funded without carrying provider secret
-  material. Remote runners still receive only the private, job-scoped gateway
+  gateway job runs on the owner's keys (`CredentialSource.OWNER_KEYS`, stored as
+  `platform`) or a user's own, without carrying provider secret material. Remote runners still receive only the private, job-scoped gateway
   runtime payload.
-- **Ingest**: `ge_worker.ingest` re-exports `ge_api.services.results.ingest_job_result` / `ingest_trial_result`, which write trial and reward rows; the job is then acked terminal.
+- **Ingest**: `ge_worker.ingest` re-exports `ge_api.services.results.ingest_job_result` / `ingest_trial_result`, which write trial and reward rows; the job is then acked terminal. Since 2026-11-14 (#1610), `ingest_job_result` also ends by writing a job's calls-only serving-provider rows from its direct-lane trials (platform-gateway, "Serving provider").
 
 GCP estate for project `general-envs-poc-20260824` (buckets confirmed by listing on 2026-09-02): `-cas` (content-addressed `sha256` blobs), `-batch` (live `jobs/` scratch, and the trees of runs begun before U9 moved phase trees to `-cas` on 2026-10-02), `-evidence`, `-quarantine`, `-staging`, and `-tfstate`. Topology detail is in [two-vm-gcp-batch.md](two-vm-gcp-batch.md) and [content-addressed-storage.md](content-addressed-storage.md).
 

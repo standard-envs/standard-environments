@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from harbor.agents.agent_auth_resolution import (
@@ -14,6 +14,8 @@ from harbor.agents.agent_auth_resolution import (
     uses_aws_auth,
 )
 from harbor.models.agent.context import AgentContext
+
+from ge_core.harbor.trajectory_metrics import SERVED_BY_CALLS_KEY
 
 # provider_upstreams.py stays out of the direct-port hash. The agent reads a
 # map the runner wrote, so a catalog edit is not an agent-source change.
@@ -47,6 +49,8 @@ def _finite_nonnegative_cost(value: Any) -> float | None:
 
 @dataclass
 class Usage:
+    """One direct port's model calls, tokens, cost and serving providers."""
+
     model_calls: int = 0
     reported_calls: int = 0
     prompt_tokens: int = 0
@@ -55,6 +59,7 @@ class Usage:
     cached_calls: int = 0
     cost_usd: float = 0.0
     cost_calls: int = 0
+    served_by: dict[str, int] = field(default_factory=dict)
 
     def begin_call(self) -> None:
         self.model_calls += 1
@@ -83,6 +88,7 @@ class Usage:
         output_field: str,
         details_field: str,
     ) -> None:
+        """Add one reply's tokens, cost and serving provider, where it reports them."""
         response_usage = _field(response, "usage")
         prompt = _nonnegative_int(_field(response_usage, input_field))
         completion = _nonnegative_int(_field(response_usage, output_field))
@@ -104,11 +110,17 @@ class Usage:
             self.cost_calls += 1
             self.cost_usd += cost
 
+        # OpenRouter names the serving provider; a reply naming none is not counted.
+        provider = _field(response, "provider")
+        if isinstance(provider, str) and provider:
+            self.served_by[provider] = self.served_by.get(provider, 0) + 1
+
     @property
     def complete(self) -> bool:
         return self.model_calls > 0 and self.reported_calls == self.model_calls
 
     def as_dict(self) -> dict[str, Any]:
+        """The run's usage; a total appears only when every call reported it."""
         result: dict[str, Any] = {
             "model_calls": self.model_calls,
             "reported_calls": self.reported_calls,
@@ -131,9 +143,12 @@ class Usage:
             and cost is not None
         ):
             result["cost_usd"] = cost
+        if self.served_by:
+            result[SERVED_BY_CALLS_KEY] = dict(sorted(self.served_by.items()))
         return result
 
     def populate_context(self, context: AgentContext) -> None:
+        """Copy complete totals onto Harbor's context, and providers into metadata."""
         if self.complete:
             context.n_input_tokens = self.prompt_tokens
             context.n_output_tokens = self.completion_tokens
@@ -146,6 +161,11 @@ class Usage:
             and cost is not None
         ):
             context.cost_usd = cost
+        if self.served_by:
+            context.metadata = {
+                **(context.metadata or {}),
+                SERVED_BY_CALLS_KEY: dict(sorted(self.served_by.items())),
+            }
 
 
 def scoped_model_kwargs(model_name: str, extra_env: dict[str, str]) -> dict[str, Any]:

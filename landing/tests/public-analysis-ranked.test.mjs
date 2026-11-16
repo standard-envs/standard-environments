@@ -1,0 +1,94 @@
+// See more's Ranked, Wall time per trial and Score per $100 tiles, and Per round's measures that read the measures part.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { tokens } from "../src/lib/public-benchmark/analysis.ts";
+import { costText, formatDuration, wholeTokens } from "../src/lib/public-benchmark/leaderboard.ts";
+import { RANKED_KEYS, TITLES, analysisContent, barsOf, fixture, listing, measure, opened, perRound, scoreBars, storedMedian, tile, tileBars, values } from "./see-more-page.mjs";
+
+test("Ranked's nine buttons each draw the measures part's stored median per trial, fewest first, its exact figure in the hover card and table", /** Fails if a button reads another key, the median is recomputed, or the order or exact text drifts. */ async () => {
+  const { root, charts } = await opened();
+  const chart = barsOf(root, charts, "Ranked");
+  for (const [name, key] of RANKED_KEYS) {
+    measure(root, name, "Ranked").click();
+    const data = chart.last.series[0].data;
+    assert.deepEqual(values(data), Array.from({ length: 10 }, /** Group *index*'s scaled median. */ (_, index) => storedMedian(key) * (index + 1)), name);
+    const words = ["thinking_share", "cache_hit_rate"].includes(key) ? name : `${name} per trial`;
+    assert.ok(tile(root, "Ranked").querySelector(`table[aria-label='${words} by model']`), name);
+  }
+  measure(root, "Input tokens", "Ranked").click();
+  assert.equal(chart.last.series[0].data[0].figures, `${wholeTokens(storedMedian("input_tokens"))} tokens per trial`);
+  measure(root, "Thinking share", "Ranked").click();
+  assert.equal(chart.last.series[0].data[0].figures, `${(storedMedian("thinking_share") * 100).toFixed(1)}%`, "a share prints as a percentage, with no per");
+  measure(root, "Cost", "Ranked").click();
+  assert.equal(chart.last.series[0].data[0].figures, `${costText(storedMedian("cost_usd"))} per trial`);
+});
+
+test("Ranked matches the measures rows to the tile's groups by model group, not by their position", /** Fails if a measures row is joined to a group by its index, so a reordered part paints one group's figure in another's colour. */ async () => {
+  const parts = listing();
+  parts.find(/** Whether *part* is the measures part. */ part => part.part === "measures").content.rows.reverse();
+  const { root, charts } = await opened(parts);
+  const own = new Map(tileBars(root, charts).last.series[0].data.map(/** *bar*'s model and colour. */ bar => [bar.model, bar.itemStyle.color]));
+  const first = analysisContent().models[0].model;
+  const bar = barsOf(root, charts, "Ranked").last.series[0].data.find(/** Whether *each* is the first group's. */ each => each.model === first);
+  assert.equal(bar.value, storedMedian("input_tokens"), "the first group keeps its own median");
+  assert.equal(bar.itemStyle.color, own.get(first), "and its tile colour");
+});
+
+test("Reasoning tokens per round reads the measures part's round total, and a group that recorded none has no bar there or in Ranked", /** Fails if a group with no reasoning round draws a zero bar, or Per round reads a median instead of the round total. */ async () => {
+  const kept = fixture("public-measures-row.json");
+  /** The first group as a model with no reasoning: no reasoning round, no reasoning or thinking-share median. */
+  const none = index => (index === 0 ? {
+    rounds: kept.rounds.filter(/** Whether *each* is not the reasoning round. */ each => each.key !== "reasoning_tokens"),
+    measures: kept.measures.map(/** *each*, emptied for reasoning. */ each => (["reasoning_tokens", "thinking_share"].includes(each.key) ? { ...each, value: null, tasks: 0, median: null } : each)),
+  } : {});
+  const { root, charts } = await opened(listing(undefined, analysisContent(), none));
+  const first = analysisContent().models[0].model;
+  measure(root, "Reasoning tokens").click();
+  const data = perRound(root, charts).last.series[0].data;
+  const total = kept.rounds.find(/** Whether *each* is the reasoning round. */ each => each.key === "reasoning_tokens").total;
+  assert.ok(!data.some(/** Whether *bar* is the first group's. */ bar => bar.model === first), "no bar for a group with no reasoning round");
+  assert.equal(data[0].value, total * 2, "the next group's bar is its round total");
+  assert.equal(data[0].figures, `${wholeTokens(total * 2)} tokens per round`);
+  measure(root, "Reasoning tokens", "Ranked").click();
+  assert.ok(!barsOf(root, charts, "Ranked").last.series[0].data.some(/** Whether *bar* is the first group's. */ bar => bar.model === first), "nor in Ranked");
+});
+
+test("Wall time per trial draws each group's stored median as the app prints a duration, on a tile with no switch", /** Fails if wall time prints as a bare number, is read from another key, or the tile grows a one-button switch. */ async () => {
+  const { root, charts } = await opened();
+  const wallTile = tile(root, "Wall time per trial");
+  assert.equal(wallTile.querySelector(".pairChips"), null, "one measure, no switch");
+  const series = barsOf(root, charts, "Wall time per trial").last.series[0];
+  const seconds = storedMedian("wall_seconds");
+  assert.deepEqual(values(series.data).slice(0, 2), [seconds, seconds * 2]);
+  assert.equal(series.data[0].figures, `${formatDuration(seconds * 1000)} per trial`);
+  assert.equal(series.label.formatter({ value: seconds }), formatDuration(seconds * 1000), "the bar prints the duration");
+});
+
+test("Score per $100 draws each group's mean score over its cost per round, best first, in three figures", /** Fails if the ratio, its unit, or the best-first order changes. */ async () => {
+  const { root, charts } = await opened();
+  const series = scoreBars(root, charts).last.series[0];
+  /** Group *index*'s mean score per $100, from `listing`'s scores and costs. */
+  const ratio = index => ((0.5 + index / 40) / (10 + 7 * index)) * 100;
+  assert.deepEqual(values(series.data), Array.from({ length: 10 }, /** Group *index*'s ratio. */ (_, index) => ratio(index)), "the cheapest group scores most per $100 here");
+  assert.equal(series.data[0].figures, "5 per $100");
+  const cells = [...tile(root, "Score per $100").querySelectorAll("tbody td")].map(/** *cell*'s text. */ cell => cell.textContent);
+  assert.ok(cells.includes("5") && cells.includes("0.993"), "the table gives three figures");
+});
+
+test("a listing with no measures part yet hides Ranked and Wall time, and Per round's Reasoning tokens says so in one line", /** Fails if a listing stored before the measures part draws empty tiles or breaks Per round. */ async () => {
+  const { root, charts } = await opened(listing().filter(/** Whether *part* is not the measures part. */ part => part.part !== "measures"));
+  assert.deepEqual(TITLES.map(/** Whether *title*'s tile shows. */ title => !tile(root, title).hidden), [true, false, false, true]);
+  assert.equal(perRound(root, charts).last.series[0].data.length, 10, "Per round still draws the leaderboard's cost");
+  measure(root, "Reasoning tokens").click();
+  assert.equal(tile(root, "Per round").querySelector(".noPairs").textContent, "No model has a reasoning tokens per round yet.");
+});
+
+test("a measure no group has yet says so in one line in place of the bars", /** Fails if an empty measure draws an empty chart or loses its notice. */ async () => {
+  const { root } = await opened(listing(/** No cost on any group. */ () => ({ cost_per_round: null })));
+  const perRoundTile = tile(root, "Per round");
+  assert.equal(perRoundTile.querySelector(".noPairs").textContent, "No model has a cost per round yet.");
+  assert.equal(perRoundTile.querySelector(".barFrame").hidden, true);
+  measure(root, "Total tokens").click();
+  assert.equal(perRoundTile.querySelector(".noPairs"), null, "the tokens measure has values, so its bars return");
+  assert.equal(perRoundTile.querySelector(".barFrame").hidden, false);
+});

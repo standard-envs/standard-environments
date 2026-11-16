@@ -1,4 +1,4 @@
-"""Owner-only platform model spend, with a local dev-header fixture exemption."""
+"""Owner-only spend on the owner's keys, with a local dev-header fixture exemption."""
 
 from __future__ import annotations
 
@@ -12,12 +12,12 @@ from ge_core.config import IdentityBackend, Settings
 from ge_core.models.model_shapes import is_self_hosted_alias
 from ge_core.ports.identity import Principal
 
-PLATFORM_SPEND_REFUSAL = (
+OWNER_KEYS_SPEND_REFUSAL = (
     "the model keys here are the owner's own; launch with your own provider credential"
 )
 
 
-def may_spend_platform(principal: Principal, settings: Settings) -> bool:
+def may_spend_owner_keys(principal: Principal, settings: Settings) -> bool:
     """Require the owner for real identities, preserving local fixture spend."""
     return principal.is_owner or (
         settings.is_local_environment
@@ -25,23 +25,23 @@ def may_spend_platform(principal: Principal, settings: Settings) -> bool:
     )
 
 
-def platform_funded(funding_route: str, entry: str, judge_model: str | None) -> bool:
-    """A platform route spends the owner's key unless all its models are self-hosted;
+def spends_owner_keys(is_byok: bool, entry: str, judge_model: str | None) -> bool:
+    """A route spends the owner's key unless it is a caller's own or all self-hosted;
     `entry` is the route's gateway entry (`JobGatewayRoute.entry_model`)."""
-    if funding_route != "platform":
+    if is_byok:
         return False
     return not all(is_self_hosted_alias(name) for name in (entry, judge_model) if name)
 
 
-async def group_spends_platform(session: AsyncSession, group_id: UUID) -> bool:
-    """Whether retrying any of the group's jobs would clone a platform-funded route."""
+async def group_spends_owner_keys(session: AsyncSession, group_id: UUID) -> bool:
+    """Whether retrying a job of the group would clone a route on the owner's keys."""
     routes = await session.execute(
         sa.select(
-            JobGatewayRoute.funding_route,
+            JobGatewayRoute.is_byok,
             JobGatewayRoute.entry_model,
             JobGatewayRoute.judge_model,
         )
         .join(RunGroupJob, RunGroupJob.job_id == JobGatewayRoute.job_id)
         .where(RunGroupJob.group_id == group_id)
     )
-    return any(platform_funded(*route) for route in routes)
+    return any(spends_owner_keys(*route) for route in routes)

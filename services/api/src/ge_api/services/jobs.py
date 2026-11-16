@@ -111,7 +111,7 @@ from ge_api.services.model_catalogs import (
     selected_account_catalog,
     user_listed_catalog,
 )
-from ge_api.services.platform_spend import PLATFORM_SPEND_REFUSAL, platform_funded
+from ge_api.services.owner_key_spend import OWNER_KEYS_SPEND_REFUSAL, spends_owner_keys
 from ge_api.services.regrade import latest_regrade_choice, regrade_task_choices
 from ge_api.services.run_outputs import (
     LOCAL_SHIP_PHASE,
@@ -939,7 +939,7 @@ async def _litellm_byok_intent(
     alias = login_deployment_alias(credential.credential_id, upstream_model)
     if (
         replay_route is not None
-        and replay_route.funding_route == "byo_api_key"
+        and replay_route.is_byok
         and replay_route.gateway_id == lifecycle.gateway_id
         and replay_route.provider is credential.provider
         and replay_route.credential_id == credential.credential_id
@@ -1247,25 +1247,25 @@ async def _retry_gateway_route(
     *,
     user_id: str,
     credential_override: bool,
-    may_spend_platform: bool = True,
+    may_spend_owner_keys: bool = True,
     agent_only: bool = False,
 ) -> JobGatewayRoute | None:
     """A replacement keeps the source's gateway route under its own key."""
     if source is None:
         return None
-    if not may_spend_platform and platform_funded(
-        source.funding_route,
+    if not may_spend_owner_keys and spends_owner_keys(
+        source.is_byok,
         source.entry_model,
         None if agent_only else source.judge_model,
     ):
-        raise JobSubmissionRefused(PLATFORM_SPEND_REFUSAL)
+        raise JobSubmissionRefused(OWNER_KEYS_SPEND_REFUSAL)
     if credential_override:
         raise JobSubmissionRefused(
             "a gateway run keeps its original funding route and credential"
         )
     if lifecycle is None or lifecycle.gateway_id != source.gateway_id:
         raise JobSubmissionRefused("the retry's platform gateway route is unavailable")
-    if source.funding_route == "byo_api_key":
+    if source.is_byok:
         raise JobSubmissionRefused(_byok_retry_refusal(source))
     await _readmit_self_hosted_route(
         session, source, user_id=user_id, agent_only=agent_only
@@ -1312,20 +1312,20 @@ async def _regrade_judge_route(
     *,
     user_id: str,
     judge_selector: str | None,
-    may_spend_platform: bool = True,
+    may_spend_owner_keys: bool = True,
 ) -> JobGatewayRoute | None:
     """445: a regrade that switches judge gets a route serving only that judge
     (its own key, its own allowlist); a credentialed judge needs no route."""
     provider = _judge_rides_platform_gateway(judge_selector)
     if provider is None:
         return None
-    if not may_spend_platform and _billed_gateway_judge(judge_selector) is not None:
-        raise JobSubmissionRefused(PLATFORM_SPEND_REFUSAL)
+    if not may_spend_owner_keys and _billed_gateway_judge(judge_selector) is not None:
+        raise JobSubmissionRefused(OWNER_KEYS_SPEND_REFUSAL)
     if lifecycle is None:
         raise JobSubmissionRefused(
             f"a {provider.id} judge requires the platform gateway route"
         )
-    if source is not None and source.funding_route == "byo_api_key":
+    if source is not None and source.is_byok:
         raise JobSubmissionRefused(_byok_retry_refusal(source))
     assert judge_selector is not None
     outer = provider.judge_route_wrapper or provider.harbor_model_prefix
@@ -1373,7 +1373,7 @@ async def _regrade_source_judge_route(
     *,
     user_id: str,
     judge_credential: bool = False,
-    may_spend_platform: bool = True,
+    may_spend_owner_keys: bool = True,
 ) -> JobGatewayRoute | None:
     """A regrade keeping its judge carries only that judge's frozen route; the
     agent never runs, so its self-hosted model is neither re-admitted nor loaded."""
@@ -1392,16 +1392,16 @@ async def _regrade_source_judge_route(
             replacement_job_id,
             user_id=user_id,
             credential_override=False,
-            may_spend_platform=may_spend_platform,
+            may_spend_owner_keys=may_spend_owner_keys,
         )
     judge = source.judge_model
-    if not may_spend_platform and platform_funded(source.funding_route, judge, judge):
-        raise JobSubmissionRefused(PLATFORM_SPEND_REFUSAL)
+    if not may_spend_owner_keys and spends_owner_keys(source.is_byok, judge, judge):
+        raise JobSubmissionRefused(OWNER_KEYS_SPEND_REFUSAL)
     if lifecycle is None:
         raise JobSubmissionRefused("the retry's platform gateway route is unavailable")
     # As `_regrade_judge_route` (445) does, a BYOK source is not rebuilt as a
     # platform judge-only route; the user-funded facts belong to the agent.
-    if source.funding_route == "byo_api_key":
+    if source.is_byok:
         raise JobSubmissionRefused(_byok_retry_refusal(source))
     # A route freezes no judge load settings, so they come live, as in 445's rebuild.
     judge_facts = (
@@ -1462,7 +1462,7 @@ async def retry_agent_job(
     credential_id: UUID | None = None,
     judge_credential_id: UUID | None = None,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
-    may_spend_platform: bool = True,
+    may_spend_owner_keys: bool = True,
     lane_refusal: Callable[[str], str | None] = lambda lane: None,
 ) -> JobSubmission:
     """Create or replay one immutable replacement for a failed agent attempt."""
@@ -1506,7 +1506,7 @@ async def retry_agent_job(
             meter=meter,
             principal=principal,
             gateway_route_lifecycle=gateway_route_lifecycle,
-            may_spend_platform=may_spend_platform,
+            may_spend_owner_keys=may_spend_owner_keys,
             lane_refusal=lane_refusal,
         )
     replacement = await session.scalar(
@@ -1752,7 +1752,7 @@ async def retry_agent_job(
         replacement_job_id,
         user_id=submitted_by,
         credential_override=credential_id is not None,
-        may_spend_platform=may_spend_platform,
+        may_spend_owner_keys=may_spend_owner_keys,
     )
 
     images, hold = await replacement_images(session, source)
@@ -1877,7 +1877,7 @@ async def retry_grading_job(
     blended_usd_per_million_tokens: float = (
         DEFAULT_JOB_BLENDED_USD_PER_MILLION_TOKENS
     ),
-    may_spend_platform: bool = True,
+    may_spend_owner_keys: bool = True,
     lane_refusal: Callable[[str], str | None] = lambda lane: None,
     purpose: str = REPLACE_GRADING,
 ) -> JobSubmission:
@@ -2201,7 +2201,7 @@ async def retry_grading_job(
             replacement_job_id,
             user_id=submitted_by,
             judge_selector=judge_selector,
-            may_spend_platform=may_spend_platform,
+            may_spend_owner_keys=may_spend_owner_keys,
         )
         if judge_switched
         else await _regrade_source_judge_route(
@@ -2211,7 +2211,7 @@ async def retry_grading_job(
             replacement_job_id,
             user_id=submitted_by,
             judge_credential=selected_judge_id is not None,
-            may_spend_platform=may_spend_platform,
+            may_spend_owner_keys=may_spend_owner_keys,
         )
     )
     replacement = JobSubmission(
@@ -3796,7 +3796,7 @@ async def submit_task_job(
     sandbox_preflight_pending: bool = False,
     harness_versions: Mapping[str, str] | None = None,
     picked_harnesses: Collection[str] | None = None,
-    may_spend_platform: bool = True,
+    may_spend_owner_keys: bool = True,
     task_continuation: TaskContinuation | None = None,
     compaction: Mapping[str, bool] | None = None,
     skill_overlay: Mapping[str, Any] | None = None,
@@ -3955,15 +3955,15 @@ async def submit_task_job(
             compaction=compaction,
         )
     if (
-        not may_spend_platform
+        not may_spend_owner_keys
         and gateway_intent is not None
-        and platform_funded(
-            "byo_api_key" if gateway_intent.credential_id else "platform",
+        and spends_owner_keys(
+            gateway_intent.credential_id is not None,
             gateway_intent.deployment_alias or gateway_intent.plan.gateway_model,
             gateway_intent.judge_model,
         )
     ):
-        raise JobSubmissionRefused(PLATFORM_SPEND_REFUSAL)
+        raise JobSubmissionRefused(OWNER_KEYS_SPEND_REFUSAL)
     if gateway_intent is not None:
         # After the spend check: only a launch that may use the route reads its catalog.
         gateway_intent = await _with_catalog_reasoning(gateway_intent, catalogs)

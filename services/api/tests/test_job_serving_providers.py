@@ -3,14 +3,24 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 
-from ge_api.db.tables import Job, JobServingProvider, JobSubmission
+from ge_api.db.tables import (
+    Job,
+    JobGatewayRoute,
+    JobServingProvider,
+    JobSubmission,
+    Trial,
+)
 from ge_api.services.job_serving_providers import (
     cache_share_by_provider,
     record_job_serving_providers,
+    record_trial_serving_providers,
 )
+from ge_core.models.market import CredentialSource
 from ge_core.ports.gateway_route import GatewayUsage, ProviderUsage
 from ge_core.ports.runner import RunStatus
 
@@ -229,3 +239,169 @@ async def test_cache_share_sums_one_provider_across_jobs_and_unknown_stays_unkno
     assert unknown[0].cached_tokens is None
     assert unknown[0].read_share is None
     assert unknown[0].calls == 5
+
+
+def _direct_trial(job_id: UUID, served_by_calls: Any = None) -> Trial:
+    """A direct-lane trial row as ingest stores it, with the port's metadata."""
+    trial_id = uuid4()
+    metadata: dict[str, Any] = {"port_identity": "atlas-direct-harbor"}
+    if served_by_calls is not None:
+        metadata["served_by_calls"] = served_by_calls
+    return Trial(
+        trial_id=trial_id,
+        job_id=job_id,
+        trial_name=f"trial-{trial_id.hex[:6]}",
+        task_name="atlas/widget",
+        agent_name="atlas",
+        model_name="deepseek/deepseek-v4-flash",
+        model_provider="openrouter",
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={
+            "id": str(trial_id),
+            "agent_info": {
+                "name": "atlas",
+                "version": "1.0.0",
+                "model_info": {
+                    "name": "deepseek/deepseek-v4-flash",
+                    "provider": "openrouter",
+                },
+            },
+            "agent_result": {
+                "n_input_tokens": 1200,
+                "n_output_tokens": 300,
+                "metadata": metadata,
+            },
+        },
+    )
+
+
+def _tokens(row: JobServingProvider) -> tuple[Any, ...]:
+    """A row's calls and token columns, in table order."""
+    return (row.calls, row.prompt_tokens, row.cached_tokens, row.cache_write_tokens)
+
+
+async def test_trial_counts_record_calls_only_rows_per_provider(session, users) -> None:
+    """Trial counts add per provider with null tokens; bad or absent ones add 0."""
+    job = await _job(session)
+    session.add_all(
+        [
+            _direct_trial(job.job_id, {"Wafer": 2, "DeepInfra": 1}),
+            _direct_trial(job.job_id, {"Wafer": 3}),
+            _direct_trial(job.job_id),
+            _direct_trial(job.job_id, {"Wafer": -4}),
+        ]
+    )
+    await session.flush()
+
+    await record_trial_serving_providers(session, job.job_id)
+    stored = await _rows(session, job.job_id)
+
+    assert [(row.model, row.provider) for row in stored] == [
+        (MODEL, "DeepInfra"),
+        (MODEL, "Wafer"),
+    ]
+    assert [_tokens(row) for row in stored] == [
+        (1, None, None, None),
+        (5, None, None, None),
+    ]
+
+
+async def test_trial_counts_replay_does_not_double_count(session, users) -> None:
+    """Recording the same trials again writes the same totals, not twice them."""
+    job = await _job(session)
+    session.add(_direct_trial(job.job_id, {"Wafer": 2}))
+    await session.flush()
+
+    await record_trial_serving_providers(session, job.job_id)
+    await record_trial_serving_providers(session, job.job_id)
+    stored = await _rows(session, job.job_id)
+
+    assert [_tokens(row) for row in stored] == [(2, None, None, None)]
+
+
+async def test_a_calls_only_row_keeps_gateway_measured_tokens(session, users) -> None:
+    """A trial count for a key the gateway measured changes nothing on that row."""
+    job = await _job(session)
+    await record_job_serving_providers(
+        session,
+        job.job_id,
+        _usage(ProviderUsage(MODEL, "Wafer", 2, 10000, 9600, 0)),
+    )
+    session.add(_direct_trial(job.job_id, {"Wafer": 5}))
+    await session.flush()
+
+    await record_trial_serving_providers(session, job.job_id)
+    stored = await _rows(session, job.job_id)
+
+    assert [_tokens(row) for row in stored] == [(2, 10000, 9600, 0)]
+
+
+async def test_a_gateway_row_fills_a_calls_only_row(session, users) -> None:
+    """A gateway total replaces a calls-only row and fills its token columns."""
+    job = await _job(session)
+    session.add(_direct_trial(job.job_id, {"Wafer": 5}))
+    await session.flush()
+    await record_trial_serving_providers(session, job.job_id)
+
+    await record_job_serving_providers(
+        session,
+        job.job_id,
+        _usage(ProviderUsage(MODEL, "Wafer", 2, 10000, 9600, 0)),
+    )
+    stored = await _rows(session, job.job_id)
+
+    assert [_tokens(row) for row in stored] == [(2, 10000, 9600, 0)]
+
+
+async def test_trial_counts_are_not_recorded_for_a_gateway_routed_job(
+    session, users
+) -> None:
+    """A job on a gateway route takes its rows from the gateway's own log only."""
+    job = await _job(session)
+    session.add(
+        JobGatewayRoute(
+            job_id=job.job_id,
+            gateway_id="https://gateway.example",
+            key_alias=f"ge-job-{job.job_id}",
+            model=MODEL,
+            protocol="openai_compatible",
+            secret_ref=f"secret://gateway/{job.job_id}",
+        )
+    )
+    session.add(_direct_trial(job.job_id, {"Wafer": 5}))
+    await session.flush()
+
+    await record_trial_serving_providers(session, job.job_id)
+
+    assert await _rows(session, job.job_id) == []
+
+
+async def test_cache_share_leaves_tokens_unknown_when_a_row_is_calls_only(
+    session, users
+) -> None:
+    """A calls-only job's calls add, and its unknown tokens make the totals unknown."""
+    measured = await _job(session)
+    direct = await _job(session)
+    await record_job_serving_providers(
+        session,
+        measured.job_id,
+        _usage(ProviderUsage(MODEL, "Wafer", 2, 10000, 9600, 0)),
+    )
+    session.add(_direct_trial(direct.job_id, {"Wafer": 3}))
+    await session.flush()
+    await record_trial_serving_providers(session, direct.job_id)
+
+    shares = await cache_share_by_provider(
+        session, job_ids=[measured.job_id, direct.job_id]
+    )
+
+    assert [
+        (
+            item.calls,
+            item.prompt_tokens,
+            item.cached_tokens,
+            item.cache_write_tokens,
+            item.read_share,
+        )
+        for item in shares
+    ] == [(5, None, None, None, None)]

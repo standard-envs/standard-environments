@@ -8,7 +8,7 @@ import {
   catalogModelToOption,
   liveModelFromOption,
   mergeModelOptions,
-  platformModelOptions,
+  ownerKeysModelOptions,
   rankAndFilterModelOptions,
   type OpenRouterModelOption,
 } from "@/lib/model-search";
@@ -77,7 +77,7 @@ describe("rankAndFilterModelOptions", () => {
 describe("mergeModelOptions", () => {
   it("keeps an equal Platform and CheaperInference BYOK model distinct", () => {
     const platform = option("cheaperinference/acme/model", {
-      routes: ["platform"],
+      routes: ["owner_keys"],
     });
     const byok = option("cheaperinference/acme/model", {
       routes: ["byo_api_key"],
@@ -90,17 +90,17 @@ describe("mergeModelOptions", () => {
 
   it("unions routes for a model id offered by more than one source", () => {
     const direct = [option("acme/shared", { routes: ["direct"] })];
-    const platform = [option("acme/shared", { routes: ["platform"] })];
+    const platform = [option("acme/shared", { routes: ["owner_keys"] })];
 
     const merged = mergeModelOptions(direct, platform);
 
     expect(merged).toHaveLength(1);
-    expect([...merged[0].routes].sort()).toEqual(["direct", "platform"]);
+    expect([...merged[0].routes].sort()).toEqual(["direct", "owner_keys"]);
   });
 
   it("keeps distinct ids as separate rows", () => {
     const direct = [option("acme/native")];
-    const platform = [option("acme/gateway-only", { routes: ["platform"] })];
+    const platform = [option("acme/gateway-only", { routes: ["owner_keys"] })];
 
     expect(mergeModelOptions(direct, platform).map((o) => o.providerModelId).sort()).toEqual([
       "acme/gateway-only",
@@ -111,7 +111,7 @@ describe("mergeModelOptions", () => {
   it("prefers a real display name over an id echoed back as a name", () => {
     const direct = [option("acme/shared", { displayName: "Real Name" })];
     const platform = [
-      option("acme/shared", { displayName: "acme/shared", routes: ["platform"] }),
+      option("acme/shared", { displayName: "acme/shared", routes: ["owner_keys"] }),
     ];
 
     const merged = mergeModelOptions(direct, platform);
@@ -121,7 +121,7 @@ describe("mergeModelOptions", () => {
 
   it("is available if any contributing source reports it available", () => {
     const direct = [option("acme/shared", { available: false })];
-    const platform = [option("acme/shared", { available: true, routes: ["platform"] })];
+    const platform = [option("acme/shared", { available: true, routes: ["owner_keys"] })];
 
     expect(mergeModelOptions(direct, platform)[0].available).toBe(true);
   });
@@ -157,7 +157,7 @@ describe("mergeModelOptions", () => {
       option("acme/shared", { displayName: "Shared Model", contextLength: 8_000 }),
     ];
     const platform = [
-      option("acme/shared", { displayName: "acme/shared", routes: ["platform"] }),
+      option("acme/shared", { displayName: "acme/shared", routes: ["owner_keys"] }),
     ];
 
     const merged = mergeModelOptions(embedded, platform);
@@ -174,7 +174,6 @@ describe("byokModelOptions", () => {
       ...openRouterAgent(),
       modelRoutes: [
         {
-          fundingRoute: "byo_api_key" as const,
           provider: "cheaperinference",
           credentialId,
           gateway: "litellm" as const,
@@ -206,7 +205,6 @@ describe("byokModelOptionsWithListings (ticket 424, Codex r1)", () => {
     ...openRouterAgent(),
     modelRoutes: [
       {
-        fundingRoute: "byo_api_key" as const,
         provider: "cheaperinference",
         credentialId,
         gateway: "litellm" as const,
@@ -456,7 +454,7 @@ describe("directModelOptions", () => {
     ]);
   });
 
-  it("contributes nothing for a gateway-proven row (193): platformModelOptions owns it", () => {
+  it("contributes nothing for a gateway-proven row (193): ownerKeysModelOptions owns it", () => {
     const agent = openRouterAgent({
       credentialProvider: undefined,
       modelCatalog: {
@@ -485,7 +483,7 @@ describe("directModelOptions", () => {
   });
 });
 
-describe("platformModelOptions", () => {
+describe("ownerKeysModelOptions", () => {
   it("retains the gateway-smoke model as a platform route when no proxy catalog lists it", () => {
     const agent = openRouterAgent({
       routing: {
@@ -498,8 +496,8 @@ describe("platformModelOptions", () => {
       },
     });
 
-    expect(platformModelOptions(agent)).toEqual([
-      expect.objectContaining({ providerModelId: "acme/canary", routes: ["platform"] }),
+    expect(ownerKeysModelOptions(agent)).toEqual([
+      expect.objectContaining({ providerModelId: "acme/canary", routes: ["owner_keys"] }),
     ]);
   });
 
@@ -520,7 +518,7 @@ describe("platformModelOptions", () => {
       },
     });
 
-    expect(platformModelOptions(agent)).toHaveLength(1);
+    expect(ownerKeysModelOptions(agent)).toHaveLength(1);
   });
 
   it("stamps every unstamped choices-only row as the platform key's provider (Codex, PR 412 r2; PR 413 r14)", () => {
@@ -540,7 +538,7 @@ describe("platformModelOptions", () => {
       },
     });
 
-    const options = platformModelOptions(agent);
+    const options = ownerKeysModelOptions(agent);
     expect(options.find((o) => o.providerModelId === "acme/canary")?.provider).toBe("openrouter");
     expect(options.find((o) => o.providerModelId === "acme/other")?.provider).toBe("openrouter");
   });
@@ -563,8 +561,8 @@ describe("platformModelOptions", () => {
       },
     });
 
-    expect(platformModelOptions(agent)).toEqual([
-      expect.objectContaining({ providerModelId: "acme/canary", routes: ["platform"] }),
+    expect(ownerKeysModelOptions(agent)).toEqual([
+      expect.objectContaining({ providerModelId: "acme/canary", routes: ["owner_keys"] }),
     ]);
   });
 });
@@ -600,9 +598,9 @@ describe("live-search options carry the catalog tiers (PR 388 r1)", () => {
 
   it("carries the API's provider stamp onto the option, never a parsed Harbor prefix (2026-09-16)", () => {
     expect(
-      catalogModelToOption({ ...astra, provider: "cheaperinference" }, "platform").provider,
+      catalogModelToOption({ ...astra, provider: "cheaperinference" }, "owner_keys").provider,
     ).toBe("cheaperinference");
-    expect(catalogModelToOption(astra, "platform").provider).toBeUndefined();
+    expect(catalogModelToOption(astra, "owner_keys").provider).toBeUndefined();
     expect(option("vendor/unknown").provider).toBeUndefined();
   });
 

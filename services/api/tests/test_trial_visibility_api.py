@@ -2525,7 +2525,7 @@ async def test_readiness_repairs_the_callers_previous_analysis_target(
     assert other.json()["agent"] == "nop"
 
 
-async def test_gateway_readiness_applies_platform_spend_permission(
+async def test_gateway_readiness_applies_owner_key_spend_permission(
     client, session, corpus, tmp_path, api_app
 ):
     """A hosted administrator cannot spend an owner's platform key via Analyze."""

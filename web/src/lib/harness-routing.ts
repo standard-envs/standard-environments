@@ -15,9 +15,9 @@ import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
 import { cardRow } from "@/lib/harness-versions";
 import { findStudioLoadModel, isSelfHostedAlias } from "@/lib/self-hosted";
 
-/** The provider the platform's own key funds: the retained smoke model is
+/** The provider the owner's own key serves: the retained smoke model is
  *  registered as `openrouter/<id>` (PLATFORM_GATEWAY_PROVIDERS default). */
-export const PLATFORM_KEY_PROVIDER: CredentialProvider = "openrouter";
+export const OWNER_KEYS_PROVIDER: CredentialProvider = "openrouter";
 
 // The server's list of self-hosted aliases is the admission decision; nothing
 // here re-derives it from `routing`.
@@ -59,7 +59,7 @@ export function rosterWithListings(
     if (!agent.modelRoutes) return agent;
     let changed = false;
     const modelRoutes = agent.modelRoutes.map((route) => {
-      if (route.fundingRoute !== "byo_api_key" || !route.credentialId) return route;
+      if (!isByokRoute(route)) return route;
       const listing = listings.get(route.credentialId);
       if (listing?.freshness !== "fresh" && listing?.freshness !== "unavailable") return route;
       changed = true;
@@ -119,7 +119,7 @@ export function credentialListingRefusal(
     const route = row
       ?.modelRoutes?.find(
         (candidate) =>
-          candidate.fundingRoute === "byo_api_key" &&
+          isByokRoute(candidate) &&
           candidate.credentialId === target.credentialId,
       );
     const label = route?.credentialLabel ?? `credential ${target.credentialId.slice(0, 8)}`;
@@ -371,7 +371,7 @@ export function agentOffersByokModel(
   }
   const route = (agent.modelRoutes ?? []).find(
     (candidate) =>
-      candidate.fundingRoute === "byo_api_key" &&
+      isByokRoute(candidate) &&
       candidate.credentialId === credentialId &&
       candidate.catalog.freshness !== "unavailable",
   );
@@ -398,7 +398,7 @@ export function byokModelProvider(
   if (!agent || !providerModelId || agent.state !== "available") return undefined;
   const route = (agent.modelRoutes ?? []).find(
     (route) =>
-      route.fundingRoute === "byo_api_key" &&
+      isByokRoute(route) &&
       route.catalog.freshness !== "unavailable" &&
       routeListsModel(route, providerModelId),
   );
@@ -466,7 +466,7 @@ export function agentUsesOrderedRoute(
 export function gatewayModelId(agent?: AgentRosterEntry): string | undefined {
   if (!agent?.routing.gatewaySmokeProven) return undefined;
   const smoke = agent.routing.gatewaySmokeModel;
-  const prefix = `${PLATFORM_KEY_PROVIDER}/`;
+  const prefix = `${OWNER_KEYS_PROVIDER}/`;
   return smoke?.startsWith(prefix) ? smoke.slice(prefix.length) : smoke;
 }
 
@@ -546,22 +546,30 @@ export function catalogModelProvider(
 
 /** "OpenRouter · owner's key": a gateway route named by its provider, never
  *  by the LiteLLM orchestration behind it (principal, 2026-09-16). */
-export function platformRouteLabel(
+export function ownerKeysRouteLabel(
   agent: AgentRosterEntry | undefined,
   providerModelId?: string,
 ): string {
   const row = agent?.gatewayModels?.models?.find(
     (model) => model.providerModelId === providerModelId,
   );
-  if (row) return platformProviderLabel(catalogModelProvider(row));
+  if (row) return ownerKeysProviderLabel(catalogModelProvider(row));
   const smoke = providerModelId !== undefined && providerModelId === gatewayModelId(agent);
-  return platformProviderLabel(smoke ? PLATFORM_KEY_PROVIDER : undefined);
+  return ownerKeysProviderLabel(smoke ? OWNER_KEYS_PROVIDER : undefined);
 }
 
-/** The platform-key badge for one provider; an unknown provider is not
+/** The owner's-key badge for one provider; an unknown provider is not
  *  guessed, the badge just says which key pays. */
-export function platformProviderLabel(provider?: CredentialProvider): string {
+export function ownerKeysProviderLabel(provider?: CredentialProvider): string {
   return provider ? `${providerLabel(provider)} · owner's key` : "Owner's key";
+}
+
+/** Whether a route runs on one of the caller's own saved keys: it names that key's
+ *  credential, and the owner's keys name none. */
+export function isByokRoute(
+  route: AgentModelRoute,
+): route is AgentModelRoute & { readonly credentialId: string } {
+  return route.credentialId !== undefined;
 }
 
 /** "CheaperInference · main key": a user-funded gateway route by provider
