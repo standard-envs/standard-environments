@@ -291,7 +291,6 @@ describe("a list the replica answers", () => {
   it.each([
     ["a page size other than 50", { limit: 25 }, {}],
     ["a page past the first with no cursor given", { offset: 50, limit: 50 }, {}],
-    ["a page after one with no cursor to give", { offset: 50, limit: 50 }, { start: null }],
   ] as const)("asks REST nothing for %s, and says so", async (_name, query, options) => {
     const read = vi.spyOn(api, "fetchRuns").mockResolvedValue(page([settled]));
     replica.connected = true;
@@ -324,6 +323,19 @@ describe("a list the replica answers", () => {
     expect(replica.listArgs.every((args) => args === undefined)).toBe(true);
     expect(replica.activeArgs.every((args) => args === undefined)).toBe(true);
     expect(streamSubjects()).toEqual([]);
+  });
+
+  it("pages REST past the first page REST gave while a mounted replica falls back", async () => {
+    const read = vi.spyOn(api, "fetchRuns").mockResolvedValue(page([moving]));
+    replica.connected = true;
+    replica.mounted = true;
+    replica.list = [stored(1), { ...stored(2), row: { job_id: "no" } }];
+    const { Wrapper } = liveWrapper();
+    const view = renderHook(() => useRuns(VIEWER, { offset: 50, limit: 50 }, { start: null }), { wrapper: Wrapper });
+    await settle();
+    expect(read).toHaveBeenCalledWith(expect.objectContaining({ offset: 50 }), expect.anything());
+    expect(view.result.current.error).toBeNull();
+    expect(view.result.current.data?.items.map((run) => run.jobId)).toEqual(["job-moving"]);
   });
 
   it.each([

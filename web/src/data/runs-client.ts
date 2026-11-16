@@ -667,12 +667,12 @@ export function runActiveZeroArgs(query: RunQuery): ZeroRunActiveArgs | undefine
 const BOTH_BENCHMARKS = new RunRequestError("filter by dataset or custom_benchmark, not both", 422);
 /** The page the table lists is always 50 runs, so another size is no query to ask. */
 const LIST_PAGE_SIZE = new Error(`The runs list shows ${RUN_PAGE_SIZE} runs a page.`);
-/** A page after the first starts after the last run of the page before it. */
+/** A page after the first starts after the last run of the page before it, or is REST's page after one REST gave. */
 const LIST_PAGE_START = new Error("A page after the first starts after the last run of the page before.");
 /** The runs in flight are one set, with no page size or offset. */
 const ACTIVE_PAGED = new Error("The runs in flight are listed all at once.");
 
-/** Why the page asks nothing for a list query: both benchmarks, or, with a replica to list its filters, another page size or a page with no row to start after. */
+/** Why the page asks nothing for a list query: both benchmarks, or, with a replica to list its filters, another page size or a later page given no start; a `null` start is REST's. */
 export function runListRefusal(query: RunQuery, start: ZeroRunCursor | null | undefined, replica: boolean): Error | undefined {
   if (query.dataset && query.customBenchmark) return BOTH_BENCHMARKS;
   // With no replica REST is the only reader, page size and offset included.
@@ -680,7 +680,8 @@ export function runListRefusal(query: RunQuery, start: ZeroRunCursor | null | un
   // A search, every version of a task and the like are the filters REST still answers, page and all.
   if (!runListZeroArgs({ ...query, limit: undefined, offset: undefined })) return undefined;
   if ((query.limit ?? RUN_PAGE_SIZE) !== RUN_PAGE_SIZE) return LIST_PAGE_SIZE;
-  return query.offset && !start ? LIST_PAGE_START : undefined;
+  // A null start is the page after one REST gave, as a mounted replica's fallback pages (a row it cannot parse, a revoked window).
+  return query.offset && start === undefined ? LIST_PAGE_START : undefined;
 }
 
 /** Why the page asks nothing for an in-flight query: both benchmarks, or, with a replica to list its scope, a page size or an offset. */
