@@ -1,0 +1,21 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-public-listing-shape-rebuild"
+  at: "2026-11-16T02:37:19Z"
+  kind: reread
+  status: pass
+  method: "Re-read the public listing section's hold, start-up ask and shape paragraphs (and the source_digests shape sentence) against public_benchmarks.refresh_listing, ask_unsourced_listings and analyze_stats.public_sectors, public_measures and _stored_measures. Other sections of the note were not re-read."
+  details: "A part stored under an older shape is rebuilt at once mid-run from the scores so far and the shape is recorded; a part on the current shape holds as before."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-public-listing-shape-rebuild"
+  at: "2026-11-16T02:37:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both bodies for public_benchmark, shape, SHAPE, ask_unsourced_listings and older shape; analyze-board.md only mentions that the control worker's start asks a listing pass for an older shape (still true), and benchmark-builder.md describes neither the public parts nor their hold. Not otherwise re-read."
+  details: "Named only through custom-benchmarks.md, whose public listing hold no longer waits on a shape change."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/fix-public-listing-shape-rebuild"
+  at: "2026-11-16T02:37:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both bodies for public_benchmark, shape, SHAPE, ask_unsourced_listings and older shape; analyze-board.md only mentions that the control worker's start asks a listing pass for an older shape (still true), and benchmark-builder.md describes neither the public parts nor their hold. Not otherwise re-read."
+  details: "Named only through custom-benchmarks.md, whose public listing hold no longer waits on a shape change."

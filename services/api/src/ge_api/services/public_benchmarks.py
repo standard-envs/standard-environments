@@ -192,7 +192,7 @@ def _bare(schema: JsonValue) -> JsonValue:
 #: The `source_digests` key holding the shape of the `SOURCED` parts a pass built.
 SHAPE = "shape"
 #: The `SOURCED` parts' current shape; a listing under another is asked at each control
-#: worker start until a pass stores this one, which a run's held analysis delays.
+#: worker start until a pass stores this one, which no run delays.
 _SHAPE_DIGEST = _digest(
     [
         _bare(model.model_json_schema(mode="serialization"))
@@ -918,17 +918,20 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
     # A held part keeps its own `models`, which can differ from the live leaderboard's
     # rows; `means` index those `models`, never leaderboard rows.
 
-    # A part stored under an older shape lacks the new fields, so it is rebuilt; a held
-    # part still waits for the run's end, and the shape is recorded only after it.
+    # A part stored under an older shape lacks the new fields, so it is rebuilt at once
+    # from the scores so far, as a part with no copy is, then holds for the run's end.
     moved = listing.source_digests.get(SHAPE) != _SHAPE_DIGEST
     # The board's rebuild moves `computed_at`, so a correction the page never shows
     # (a backfilled usage value) still rebuilds the measures part.
     built = page.computed_at.isoformat() if page is not None else None
     measured = _digest([source, built])
     wants = {ANALYSIS: wanted, MEASURES: measured}
+    # Review (a mid-run rebuild may read old board rows) does not hold: a marked board
+    # is read from the trials, and an unmarked one as a pass with no run reads it.
     waits = {
         part: sources.get(part) not in (None, _ABSENT + want)
-        and (moved or sources.get(part) != want)
+        and not moved
+        and sources.get(part) != want
         for part, want in wants.items()
     }
     going = any(waits.values()) and await run_going_on(
@@ -999,9 +1002,9 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
         session, listing.listing_id, documents, set(stored) - named, stored
     )
     digests = _remembered(sources, named)
-    # `_remembered` keeps source digests only; the shape is set once nothing is held.
-    if not (moved and any(held.values())):
-        digests[SHAPE] = _SHAPE_DIGEST
+    # `_remembered` keeps source digests only, so the shape is set here. Review (a kept
+    # part under it) does not hold: a moved listing holds none, so every part rebuilds.
+    digests[SHAPE] = _SHAPE_DIGEST
     listing.source_digests = digests
     listing.refreshed_at = datetime.now(UTC)
     await session.flush()
