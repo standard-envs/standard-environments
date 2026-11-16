@@ -42,6 +42,7 @@ from ge_api.schemas import (
     AnalyzeNewTrials,
     BehindForkPage,
     BehindForkRead,
+    BehindForkSummary,
     BenchmarkLeaderboardPage,
     BenchmarkLeaderboardSettings,
     BenchmarkLeaderboardSettingsWrite,
@@ -109,7 +110,7 @@ from ge_api.services.custom_benchmarks import (
     set_member_order,
     update_custom_benchmark,
 )
-from ge_api.services.fork_updates import behind_forks
+from ge_api.services.fork_updates import behind_forks, has_behind_forks
 from ge_api.services.leaderboard_settings import read_settings, write_settings
 from ge_api.services.leaderboard_sort import parse_sort
 from ge_api.services.round_completion import (
@@ -552,7 +553,7 @@ async def list_behind_forks(
     """One candidate page of the caller's members whose origin has a newer accepted
     version they may run, in member order, with the next scanned ordinal."""
     try:
-        behind, next_cursor = await behind_forks(
+        behind, next_cursor, revision = await behind_forks(
             session,
             principal,
             benchmark_id,
@@ -564,7 +565,26 @@ async def list_behind_forks(
     return BehindForkPage(
         items=[BehindForkRead(**asdict(fork)) for fork in behind],
         next_cursor=next_cursor,
+        revision=revision,
     )
+
+
+@router.get(
+    "/{benchmark_id}/behind-forks/summary",
+    response_model=BehindForkSummary,
+    responses=_ERRORS,
+    summary="Whether any member can update from its origin",
+)
+async def behind_forks_summary(
+    benchmark_id: UUID, principal: CurrentUser, session: DbSession
+) -> BehindForkSummary:
+    """Check for an updateable owned member without materializing the list."""
+    try:
+        return BehindForkSummary(
+            has_updates=await has_behind_forks(session, principal, benchmark_id)
+        )
+    except CustomBenchmarkNotFound as exc:
+        raise http_error(exc) from exc
 
 
 @router.get(

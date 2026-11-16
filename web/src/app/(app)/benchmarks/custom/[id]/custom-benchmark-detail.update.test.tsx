@@ -20,6 +20,7 @@ const UPDATED = "f0000000-0000-4000-8000-0000000000f3";
 beforeEach(() => {
   vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([]);
   vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(TEST_TAXONOMY);
+  vi.spyOn(customBenchmarksApi, "fetchBehindForksSummary").mockResolvedValue(true);
   identityStore.setIdentity(identityStore.PRESETS.contributor);
 });
 
@@ -50,14 +51,14 @@ it("offers Update all to the owner while a member is behind, from any tab", asyn
   await user.click(await screen.findByRole("button", { name: "Benchmark actions" }));
   await user.click(await screen.findByRole("menuitem", { name: "Update all to latest version" }));
 
-  const dialog = screen.getByRole("dialog", { name: "Update all to latest version" });
-  expect(within(dialog).getByText("dev-contributor/task-1-fork")).toBeVisible();
+  const dialog = await screen.findByRole("dialog", { name: "Update all to latest version" });
+  expect(await within(dialog).findByText("dev-contributor/task-1-fork")).toBeVisible();
   expect(within(dialog).queryByText(/task-2-fork/)).toBeNull();
 });
 
 it("leaves Update all out while no member is behind", async () => {
   serve([member(1)]);
-  const behind = vi.spyOn(customBenchmarksApi, "fetchBehindForks").mockResolvedValue([]);
+  const behind = vi.mocked(customBenchmarksApi.fetchBehindForksSummary).mockResolvedValue(false);
   const user = userEvent.setup();
   renderDetail();
 
@@ -69,9 +70,9 @@ it("leaves Update all out while no member is behind", async () => {
 it("shows a behind-forks read failure and retries without losing the loaded benchmark", async () => {
   serve([behindMember(1)]);
   const behind = vi
-    .spyOn(customBenchmarksApi, "fetchBehindForks")
+    .mocked(customBenchmarksApi.fetchBehindForksSummary)
     .mockRejectedValueOnce(new Error("Could not check for updates"))
-    .mockResolvedValue([behindFork(1)]);
+    .mockResolvedValue(true);
   const user = userEvent.setup();
   renderDetail();
 

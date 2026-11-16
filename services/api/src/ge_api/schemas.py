@@ -2747,10 +2747,17 @@ class BehindForkRead(BaseModel):
 
 
 class BehindForkPage(BaseModel):
-    """Behind members from one candidate page, with its next scanned ordinal."""
+    """Behind members from one candidate page, its next ordinal and revision."""
 
     items: list[BehindForkRead]
     next_cursor: int | None
+    revision: datetime
+
+
+class BehindForkSummary(BaseModel):
+    """Whether the reader owns an updateable member of a benchmark."""
+
+    has_updates: bool
 
 
 class ForkUpdateRequest(BaseModel):

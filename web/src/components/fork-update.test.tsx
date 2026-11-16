@@ -226,6 +226,7 @@ it("stays on the page after the save when the opener asks to", async () => {
 const A = "a0000000-0000-4000-8000-00000000000a";
 const B = "b0000000-0000-4000-8000-00000000000b";
 const C = "c0000000-0000-4000-8000-00000000000c";
+const D = "d0000000-0000-4000-8000-00000000000d";
 const BEHIND_FORKS: readonly BehindFork[] = [
   { taskId: A, org: "dev-contributor", name: "widget-fork", fromVersion: 1, toVersion: 2 },
   { taskId: B, org: "dev-contributor", name: "gadget-fork", fromVersion: 1, toVersion: 3 },
@@ -254,18 +255,27 @@ it("previews every behind member, then updates each with the origin's copy of ea
       ? Promise.resolve(PLAN)
       : taskId === B
         ? Promise.reject(new Error("your draft of this fork has unsaved edits: save or discard your draft first"))
-        : lastPlan.promise,
+        : taskId === C
+          ? lastPlan.promise
+          : Promise.resolve(CLEAN(3, 4)),
   );
-  const update = vi.spyOn(forkApi, "updateFork").mockImplementation((taskId) =>
-    taskId === A
-      ? Promise.resolve({ id: UPDATED, version: 2, state: "accepted" })
-      : Promise.reject(new Error("the origin's newest accepted version is now 4, not 3; review the update again")),
-  );
+  const updatedD = "d0000000-0000-4000-8000-0000000000d4";
+  const update = vi.spyOn(forkApi, "updateFork").mockImplementation((taskId) => {
+    if (taskId === A) return Promise.resolve({ id: UPDATED, version: 2, state: "accepted" });
+    if (taskId === D) return Promise.resolve({ id: updatedD, version: 5, state: "accepted" });
+    return Promise.reject(new Error("the origin's newest accepted version is now 4, not 3; review the update again"));
+  });
   const client = new QueryClient();
   const invalidate = vi.spyOn(client, "invalidateQueries");
   const { container } = render(
     <QueryClientProvider client={client}>
-      <UpdateAllDialog forks={BEHIND_FORKS} onClose={vi.fn()} />
+      <UpdateAllDialog
+        forks={[
+          ...BEHIND_FORKS,
+          { taskId: D, org: "dev-contributor", name: "doohickey-fork", fromVersion: 3, toVersion: 4 },
+        ]}
+        onClose={vi.fn()}
+      />
     </QueryClientProvider>,
   );
 
@@ -278,15 +288,17 @@ it("previews every behind member, then updates each with the origin's copy of ea
   const updateAll = within(dialog).getByRole("button", { name: "Update all" });
   expect(updateAll).toBeDisabled();
   await act(async () => lastPlan.resolve(CLEAN(2, 3)));
-  expect(updateAll).toBeEnabled();
+  await waitFor(() => expect(updateAll).toBeEnabled());
 
   fireEvent.click(updateAll);
 
   expect(await within(dialog).findByText(/now 4, not 3/)).toBeVisible();
   expect(within(dialog).getByText("updated to v2")).toBeVisible();
+  expect(await within(dialog).findByText("updated to v5")).toBeVisible();
   expect(update.mock.calls).toEqual([
     [A, 2, []],
     [C, 3, []],
+    [D, 4, []],
   ]);
   await waitFor(() =>
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["run-groups", expect.any(String)] }),
@@ -296,7 +308,7 @@ it("previews every behind member, then updates each with the origin's copy of ea
   // Use latest version reads its own query, so it must reread too or it offers stale versions.
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ["run-group-retry-state", expect.any(String)] });
   // Each saved or refused member's preview workspace is invalidated, including preview refusals.
-  for (const taskId of [A, B, C]) {
+  for (const taskId of [A, B, C, D]) {
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: [queryKeys.previewWorkspace("", "")[0], taskId, expect.any(String)],
     });

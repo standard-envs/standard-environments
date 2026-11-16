@@ -8,6 +8,7 @@ import {
   fetchCustomBenchmarkMembers,
   fetchCustomBenchmarks,
   fetchBehindForks,
+  fetchBehindForksSummary,
   fetchForkUpdatePlan,
   fetchTaxonomyRegistry,
   findExactBenchmark,
@@ -532,7 +533,7 @@ it("reads every page of members behind their origin in order", async () => {
     .fn<(url: string) => Promise<Response>>()
     .mockResolvedValueOnce(
       json(200, {
-        items: [
+        revision: "2026-11-15T12:00:00Z", items: [
           { task_id: taskId(7), org: "dev-contributor", name: "widget-fork", from_version: 1, to_version: 3 },
         ],
         next_cursor: 41,
@@ -540,7 +541,7 @@ it("reads every page of members behind their origin in order", async () => {
     )
     .mockResolvedValueOnce(
       json(200, {
-        items: [
+        revision: "2026-11-15T12:00:00Z", items: [
           { task_id: taskId(8), org: "dev-contributor", name: "other-fork", from_version: 2, to_version: 4 },
         ],
         next_cursor: null,
@@ -561,10 +562,10 @@ it("reads every page of members behind their origin in order", async () => {
 it("continues after an empty page when its cursor is non-null", async () => {
   const fetchMock = vi
     .fn<(url: string) => Promise<Response>>()
-    .mockResolvedValueOnce(json(200, { items: [], next_cursor: 12 }))
+    .mockResolvedValueOnce(json(200, { revision: "2026-11-15T12:00:00Z", items: [], next_cursor: 12 }))
     .mockResolvedValueOnce(
       json(200, {
-        items: [
+        revision: "2026-11-15T12:00:00Z", items: [
           { task_id: taskId(8), org: "dev-contributor", name: "other-fork", from_version: 2, to_version: 4 },
         ],
         next_cursor: null,
@@ -590,7 +591,7 @@ it("stops on a full last page when its cursor is null", async () => {
     to_version: 2,
   }));
   const fetchMock = vi.fn<(url: string) => Promise<Response>>(async () =>
-    json(200, { items, next_cursor: null }),
+    json(200, { revision: "2026-11-15T12:00:00Z", items, next_cursor: null }),
   );
   vi.stubGlobal("fetch", fetchMock);
 
@@ -601,7 +602,7 @@ it("stops on a full last page when its cursor is null", async () => {
 it("propagates a server error from a later page", async () => {
   const fetchMock = vi
     .fn<(url: string) => Promise<Response>>()
-    .mockResolvedValueOnce(json(200, { items: [], next_cursor: 12 }))
+    .mockResolvedValueOnce(json(200, { revision: "2026-11-15T12:00:00Z", items: [], next_cursor: 12 }))
     .mockResolvedValueOnce(json(409, { detail: "benchmark is no longer editable" }));
   vi.stubGlobal("fetch", fetchMock);
 
@@ -615,8 +616,8 @@ it("propagates a server error from a later page", async () => {
 it("rejects a cursor that does not advance", async () => {
   const fetchMock = vi
     .fn<(url: string) => Promise<Response>>()
-    .mockResolvedValueOnce(json(200, { items: [], next_cursor: 12 }))
-    .mockResolvedValueOnce(json(200, { items: [], next_cursor: 12 }));
+    .mockResolvedValueOnce(json(200, { revision: "2026-11-15T12:00:00Z", items: [], next_cursor: 12 }))
+    .mockResolvedValueOnce(json(200, { revision: "2026-11-15T12:00:00Z", items: [], next_cursor: 12 }));
   vi.stubGlobal("fetch", fetchMock);
 
   await expect(fetchBehindForks("bench-1")).rejects.toThrow("Behind-forks cursor did not advance");
@@ -650,8 +651,75 @@ it("does not start another page when abort races with a successful response", as
 
   const request = fetchBehindForks("bench-1", controller.signal);
   controller.abort();
-  resolvePage(json(200, { items: [], next_cursor: 12 }));
+  resolvePage(json(200, { revision: "2026-11-15T12:00:00Z", items: [], next_cursor: 12 }));
 
   await expect(request).rejects.toMatchObject({ name: "AbortError" });
   expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+/** A paged behind-fork read with a membership revision. */
+function behindPage(ids: number[], revision: string, next_cursor: number | null) {
+  return json(200, {
+    revision,
+    items: ids.map((index) => ({ task_id: taskId(index), org: "dev-contributor", name: `fork-${index}`, from_version: 1, to_version: 2 })),
+    next_cursor,
+  });
+}
+
+it.each([false, true])("restarts the complete behind list when the revision changes (empty last page: %s)", async (empty) => {
+  const first = "2026-11-15T12:00:00Z";
+  const moved = "2026-11-15T12:01:00Z";
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(behindPage([1], first, 12))
+    .mockResolvedValueOnce(behindPage(empty ? [] : [2], moved, null))
+    .mockResolvedValueOnce(behindPage([2], moved, 12))
+    .mockResolvedValueOnce(behindPage([1], moved, null));
+  vi.stubGlobal("fetch", fetchMock);
+
+  const rows = await fetchBehindForks("bench-1");
+
+  expect(rows.map((row) => row.taskId)).toEqual([taskId(2), taskId(1)]);
+  expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+    apiUrl("/custom-benchmarks/bench-1/behind-forks?limit=500"),
+    apiUrl("/custom-benchmarks/bench-1/behind-forks?limit=500&cursor=12"),
+    apiUrl("/custom-benchmarks/bench-1/behind-forks?limit=500"),
+    apiUrl("/custom-benchmarks/bench-1/behind-forks?limit=500&cursor=12"),
+  ]);
+});
+
+it.each([true, false])("rejects duplicate task ids within a stable revision (same page: %s)", async (samePage) => {
+  const revision = "2026-11-15T12:00:00Z";
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(behindPage(samePage ? [1, 1] : [1], revision, samePage ? null : 12))
+    .mockResolvedValueOnce(behindPage([1], revision, null));
+  vi.stubGlobal("fetch", fetchMock);
+
+  await expect(fetchBehindForks("bench-1")).rejects.toThrow("Duplicate behind-fork task id");
+  expect(fetchMock).toHaveBeenCalledTimes(samePage ? 1 : 2);
+});
+
+it("does not restart a changed revision after cancellation", async () => {
+  const controller = new AbortController();
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(behindPage([1], "2026-11-15T12:00:00Z", 12))
+    .mockImplementationOnce(async () => {
+      controller.abort();
+      return behindPage([], "2026-11-15T12:01:00Z", null);
+    });
+  vi.stubGlobal("fetch", fetchMock);
+
+  await expect(fetchBehindForks("bench-1", controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+it.each([true, false])("reads only update availability from the summary endpoint (%s)", async (hasUpdates) => {
+  const fetchMock = vi.fn().mockResolvedValue(json(200, { has_updates: hasUpdates }));
+  vi.stubGlobal("fetch", fetchMock);
+  const signal = new AbortController().signal;
+
+  await expect(fetchBehindForksSummary("bench-1", signal)).resolves.toBe(hasUpdates);
+  expect(fetchMock).toHaveBeenCalledWith(
+    apiUrl("/custom-benchmarks/bench-1/behind-forks/summary"),
+    expect.objectContaining({ signal }),
+  );
 });

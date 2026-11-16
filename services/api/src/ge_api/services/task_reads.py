@@ -163,20 +163,13 @@ async def attach_source_benchmark(
             read.source_benchmark = nearest.get(read.forked_from_digest)
 
 
-async def fork_origins(
-    session: AsyncSession, principal: Principal, parents: Collection[str]
-) -> dict[str, tuple[int, int | None, bool]]:
-    """Each origin digest the reader may open: its version, the newest accepted one they
-    may open, and whether they may run that one; one query, none for no parents."""
-    if not parents:
-        return {}
-    # Kept out of `attach_source_benchmark`'s walk, which is the same for every reader,
-    # because this query filters by the reader. A line is `(org, name)`: no write
-    # renames a task, ingest numbers and supersedes versions on that pair, and a
-    # trigger keeps `forked_from_digest` immutable (review, 2026-11-14).
+def fork_origins_query(principal: Principal, parents: sa.Select) -> sa.Select:
+    """Project visible origins with their newest accepted and runnable versions."""
+    # Origin visibility depends on the reader; a line's immutable identity is
+    # (org, name), and the fork-parent digest remains fixed for each version.
     origin = (
         sa.select(Task.digest, Task.org, Task.name, Task.version)
-        .where(Task.digest == sa.any_(text_array(parents)), visible_to(principal))
+        .where(Task.digest.in_(parents), visible_to(principal))
         .cte("fork_origin")
     )
     newer = (
@@ -198,10 +191,20 @@ async def fork_origins(
         .group_by(origin.c.digest)
         .subquery()
     )
+    return sa.select(
+        origin.c.digest, origin.c.version, newer.c.latest, newer.c.runnable
+    ).outerjoin(newer, newer.c.digest == origin.c.digest)
+
+
+async def fork_origins(
+    session: AsyncSession, principal: Principal, parents: Collection[str]
+) -> dict[str, tuple[int, int | None, bool]]:
+    """Visible origins and whether the newest accepted version is runnable; one query,
+    none for no parents."""
+    if not parents:
+        return {}
     rows = await session.execute(
-        sa.select(
-            origin.c.digest, origin.c.version, newer.c.latest, newer.c.runnable
-        ).outerjoin(newer, newer.c.digest == origin.c.digest)
+        fork_origins_query(principal, sa.select(sa.func.unnest(text_array(parents))))
     )
     return {
         digest: (version, latest, latest is not None and runnable == latest)
@@ -263,6 +266,7 @@ __all__ = [
     "attach_source_benchmark",
     "attach_task_taxonomy",
     "fork_origins",
+    "fork_origins_query",
     "task_read",
     "task_reads",
 ]

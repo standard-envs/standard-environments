@@ -8,7 +8,7 @@ import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import type { BehindFork, ForkOrigin, ForkUpdatePlan, ForkUpdateSource } from "@/contracts";
-import { fetchForkUpdatePlan, updateFork } from "@/data/custom-benchmarks-client";
+import { fetchBehindForks, fetchForkUpdatePlan, updateFork } from "@/data/custom-benchmarks-client";
 import { queryKeys } from "@/data/hooks";
 import { useIdentity } from "@/lib/identity";
 import { trapTab, useRestoreFocus } from "@/lib/modal-focus";
@@ -278,6 +278,52 @@ const UPDATE_PROGRESS_PAGE_SIZE = 500;
 /** The message of a refused request. */
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : "The request failed";
+}
+
+/** Reads a fresh complete list on open, with cancellable loading and explicit retry. */
+export function UpdateAllLoader({ benchmarkId, onClose }: { benchmarkId: string; onClose: () => void }) {
+  const dialogRef = useRef<HTMLElement>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [state, setState] = useState<
+    { kind: "loading" } | { kind: "failed"; message: string } | { kind: "ready"; forks: readonly BehindFork[] }
+  >({ kind: "loading" });
+  useRestoreFocus();
+  useEffect(() => {
+    dialogRef.current?.focus();
+  }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchBehindForks(benchmarkId, controller.signal).then((forks) => {
+      if (!controller.signal.aborted) setState({ kind: "ready", forks });
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) setState({ kind: "failed", message: messageOf(error) });
+    });
+    return () => controller.abort();
+  }, [attempt, benchmarkId]);
+
+  /** Restarts a failed read while keeping keyboard focus inside the overlay. */
+  function retry() {
+    dialogRef.current?.focus();
+    setState({ kind: "loading" });
+    setAttempt((current) => current + 1);
+  }
+
+  if (state.kind === "ready") return <UpdateAllDialog forks={state.forks} onClose={onClose} />;
+  return (
+    <Overlay label="Update all to latest version" dialogRef={dialogRef} onClose={onClose}>
+      <div className="mb-3 flex items-center gap-3">
+        <h2 className="text-[15px] font-semibold">Update all to latest version</h2>
+        <div className="flex-1" />
+        <Button onClick={onClose}>Close</Button>
+      </div>
+      {state.kind === "loading" ? <p role="status" className="font-mono text-[11.5px] text-muted">Loading members…</p> : (
+        <>
+          <p role="alert" className="mb-3 font-mono text-[11.5px] text-err">{state.message}</p>
+          <Button onClick={retry}>Retry</Button>
+        </>
+      )}
+    </Overlay>
+  );
 }
 
 /** Previews each behind member in turn, then on Update all saves each in turn with the

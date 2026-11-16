@@ -23,7 +23,7 @@ import { CustomBenchmarkForm } from "@/components/custom-benchmark-form";
 import { PromptsWorkspace } from "@/components/prompts-workspace";
 import { RepoBenchmarkPanel, repoImportKeys } from "@/components/repo-imports";
 import { ForkDialog } from "@/components/fork-dialog";
-import { ForkUpdateDialog, UpdateAllDialog } from "@/components/fork-update";
+import { ForkUpdateDialog, UpdateAllLoader } from "@/components/fork-update";
 import { benchmarkColumn, capabilityColumn, domainColumn, isSelectable, TaskRowActions, TaskSetTable } from "@/components/task-set-table";
 import { GradedRunsToggle, useGradedRunExpansion } from "@/components/task-graded-runs";
 import { useRowDrag } from "@/components/use-row-drag";
@@ -45,7 +45,7 @@ import {
 } from "@/data/custom-benchmarks-client";
 import {
   customBenchmarkKeys,
-  useBehindForks,
+  useBehindForksSummary,
   useCustomBenchmark,
   useCustomBenchmarkMembers,
   useMembersRefreshOnSettle,
@@ -275,8 +275,8 @@ function CustomBenchmarkDetailView({
   // Only an admin changes a published benchmark's fields and members.
   const editable = settingsEditable && data?.locked !== true;
   // Update all moves members only where `repoint_members` does: the owner's editable benchmark.
-  const behind = useBehindForks(identity.userId, benchmarkId, editable && owned);
-  const behindForks = editable && owned ? (behind.data ?? []) : [];
+  const behind = useBehindForksSummary(identity.userId, benchmarkId, editable && owned);
+  const hasBehindForks = editable && owned && behind.data === true;
   const launchable = !!data && (data.canLaunch ?? settingsEditable) && !archived;
 
   return (
@@ -342,7 +342,7 @@ function CustomBenchmarkDetailView({
                       : [{ label: "List on public site", disabled: archived, onSelect: () => void list(true) }]
                     : []),
                   ...(mayShare ? [{ label: "Share…", onSelect: () => setSharing(true) }] : []),
-                  ...(behindForks.length > 0
+                  ...(hasBehindForks
                     ? [
                         {
                           label: orderDirty
@@ -384,7 +384,7 @@ function CustomBenchmarkDetailView({
       />
 
       {sharing && mayShare && !rechecking ? <BenchmarkSharing benchmarkId={benchmarkId} userId={identity.userId} onClose={() => setSharing(false)} /> : null}
-      {updatingAll ? <UpdateAllDialog forks={behindForks} onClose={() => setUpdatingAll(false)} /> : null}
+      {updatingAll ? <UpdateAllLoader benchmarkId={benchmarkId} onClose={() => setUpdatingAll(false)} /> : null}
 
       {!data ? (
         benchmark.error ? (

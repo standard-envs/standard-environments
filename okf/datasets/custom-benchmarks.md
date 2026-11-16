@@ -1050,21 +1050,26 @@ overlay took the header's size and covered "Keep my copy".
 
 A benchmark's owner can update every behind fork in it at once (#1841, third slice, 2026-11-15).
 `GET /custom-benchmarks/{id}/behind-forks` (`fork_updates.behind_forks`) lists, in member order,
-each member whose chip would say `can_update`, as `{items, next_cursor}`; each item holds
-`{task_id, org, name, from_version, to_version}`. `load_owned(edit=False)` gives 404 for a benchmark
+each member whose chip would say `can_update`, as `{items, next_cursor, revision}`; each item holds
+`{task_id, org, name, from_version, to_version}`. The page query gives 404 for a benchmark
 the caller cannot see. A page projects only the caller's unsuperseded fork identifiers, names and origin digests,
 then asks `fork_origins` for that page's origin digests. `limit` follows the shared list maximum
 (500 by default), and `cursor` continues after the last scanned member ordinal. An empty items
 list can still have a next cursor when those origins are current or cannot be run. The client
-follows cursors until null, including empty pages, so Update all still includes every eligible
-member; cancelling the list read stops further pages. This bounds each request before
+follows cursors until null, including empty pages, and restarts from the beginning if the benchmark
+revision changes. Each page reads its revision and candidate rows in one SQL snapshot, including an empty
+last page; the revision is the benchmark update timestamp, which membership writes advance under their
+existing lock. Stable-revision duplicate task IDs are refused before opening the dialog. Cancelling the
+list read stops further pages. This bounds each request before
 origin enrichment and avoids full task/membership objects (`test_fork_origin.py`). The header's menu
 (`RowMenu label="Benchmark actions"`) shows "Update all to latest version" only when the benchmark is
-the caller's, `editable` (live, and unpublished unless the caller is an admin), and the list is not
-empty: `repoint_members`'s conditions, so the members always move. The list is read on every tab,
-under those conditions only. A failed list read shows an error with Retry on the eligible owner's
-page, keeping the loaded benchmark and members available; Retry rereads the list. A successful
-empty list still leaves out the bulk action. `UpdateAllDialog` (`components/fork-update.tsx`, on `document.body`)
+the caller's, `editable` (live, and unpublished unless the caller is an admin), and
+`GET /custom-benchmarks/{id}/behind-forks/summary` returns `{has_updates: true}`. The summary uses
+the same member and origin eligibility rules and returns one SQL existence result, without collecting
+the complete member list. It is read on every tab under those conditions only; a failed summary shows
+an error with Retry while keeping the benchmark available. Opening the action fetches a fresh complete
+list before previewing members, with Close to cancel and Retry after a failed collection. An empty
+summary leaves out the action. `UpdateAllDialog` (`components/fork-update.tsx`, on `document.body`)
 keeps the list it opened with. It displays up to 500 members per page in a scrollable list, with
 Previous and Next for longer lists. It previews every member and saves every ready member in the
 opened list, including offscreen rows. Progress is indexed by member with stable row snapshots and incremental

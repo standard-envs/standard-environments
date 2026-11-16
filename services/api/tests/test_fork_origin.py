@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from ge_api.db.tables import Task
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.custom_benchmarks import append_owned_tasks
-from ge_api.services.fork_updates import behind_forks
+from ge_api.services.fork_updates import behind_forks, has_behind_forks
 from ge_api.services.task_reads import task_reads
 from ge_api.testing import as_user, write_bundle
 from ge_core.models.review import ReviewState
@@ -261,22 +261,27 @@ async def test_behind_forks_lists_the_readers_members_an_update_would_move(
         session, bundle_storage, tmp_path / "s2", text="two", name="acme/sprocket"
     )
     path = f"/custom-benchmarks/{benchmark_id}/behind-forks"
+    revision = (await _read(client, f"/custom-benchmarks/{benchmark_id}"))["updated_at"]
 
     assert await _read(client, path) == {
         "items": [_behind(forks[0]), _behind(forks[2])],
         "next_cursor": None,
+        "revision": revision,
     }
     assert await _read(client, path, limit=1) == {
         "items": [_behind(forks[0])],
         "next_cursor": 0,
+        "revision": revision,
     }
     assert await _read(client, path, limit=1, cursor=0) == {
         "items": [],
         "next_cursor": 1,
+        "revision": revision,
     }
     assert await _read(client, path, limit=1, cursor=1) == {
         "items": [_behind(forks[2])],
         "next_cursor": None,
+        "revision": revision,
     }
     updated = await client.post(
         f"/forks/{forks[0]['task_id']}/update",
@@ -284,9 +289,11 @@ async def test_behind_forks_lists_the_readers_members_an_update_would_move(
         headers=as_user(FORKER),
     )
     assert updated.status_code == 201, updated.text
+    revision = (await _read(client, f"/custom-benchmarks/{benchmark_id}"))["updated_at"]
     assert await _read(client, path) == {
         "items": [_behind(forks[2])],
         "next_cursor": None,
+        "revision": revision,
     }
 
 
@@ -299,13 +306,16 @@ async def test_behind_forks_lists_only_the_readers_own_forks_of_a_runnable_origi
     forks, benchmark_id = await _fork_all(client, [origin])
     newer = await _origin_version(session, bundle_storage, tmp_path / "v2", text="two")
     path = f"/custom-benchmarks/{benchmark_id}/behind-forks"
+    revision = (await _read(client, f"/custom-benchmarks/{benchmark_id}"))["updated_at"]
     assert await _read(client, path) == {
         "items": [_behind(forks[0])],
         "next_cursor": None,
+        "revision": revision,
     }
     assert await _read(client, path, user=ADMIN) == {
         "items": [],
         "next_cursor": None,
+        "revision": revision,
     }
 
     hidden = await client.patch(
@@ -314,7 +324,11 @@ async def test_behind_forks_lists_only_the_readers_own_forks_of_a_runnable_origi
         headers=as_user(OWNER),
     )
     assert hidden.status_code == 200, hidden.text
-    assert await _read(client, path) == {"items": [], "next_cursor": None}
+    assert await _read(client, path) == {
+        "items": [],
+        "next_cursor": None,
+        "revision": revision,
+    }
     unseen = await client.get(
         path, params={"cursor": 2**31 - 1}, headers=as_user(OWNER)
     )
@@ -346,7 +360,7 @@ async def test_behind_forks_asks_for_origins_once_however_many_members_are_behin
         engine = session.bind.sync_engine
         sa.event.listen(engine, "before_cursor_execute", record)
         try:
-            items, cursor = await behind_forks(
+            items, cursor, _revision = await behind_forks(
                 session, reader, UUID(benchmark_id), limit=3, cursor=None
             )
             assert cursor is None
@@ -409,17 +423,25 @@ async def test_behind_forks_bounds_the_member_projection_and_origin_page(
         )
     finally:
         sa.event.remove(engine, "before_cursor_execute", record)
-    assert result == {"items": [_behind(forks[0])], "next_cursor": 0}
+    revision = (await _read(client, f"/custom-benchmarks/{benchmark_id}"))["updated_at"]
+    assert result == {
+        "items": [_behind(forks[0])],
+        "next_cursor": 0,
+        "revision": revision,
+    }
     members = [
         (sql, parameters)
         for sql, parameters in statements
-        if sql.startswith("SELECT custom_benchmark_tasks.ordinal")
+        if sql.startswith("WITH fork_candidates")
     ]
     assert len(members) == 1
     sql, parameters = members[0]
     limit = re.search(r"LIMIT \$(\d+)", sql)
     assert limit is not None and parameters[int(limit.group(1)) - 1] == 2
     assert "OFFSET" not in sql
+    assert "SELECT custom_benchmarks.updated_at, fork_candidates.ordinal" in sql
+    assert "LEFT OUTER JOIN fork_candidates" in sql
+    assert "FOR UPDATE" not in sql
     projection = sql.partition("FROM")[0]
     assert "tasks.title" not in projection
     assert "custom_benchmark_tasks.task_digest" not in projection
@@ -446,3 +468,151 @@ async def test_behind_forks_validates_page_inputs(client, users, params) -> None
         headers=as_user(FORKER),
     )
     assert response.status_code == 422
+
+
+async def test_behind_pages_change_revision_when_members_reorder(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A reorder between pages changes revision even when it skips an unseen fork."""
+    from ge_api.services.custom_benchmarks import set_member_order
+
+    origins = [
+        await _origin_version(
+            session, bundle_storage, tmp_path / f"{line}1", name=f"acme/{line}"
+        )
+        for line in ("widget", "gadget")
+    ]
+    forks, benchmark_id = await _fork_all(client, origins)
+    for line in ("widget", "gadget"):
+        await _origin_version(
+            session,
+            bundle_storage,
+            tmp_path / f"{line}2",
+            name=f"acme/{line}",
+            text="two",
+        )
+    path = f"/custom-benchmarks/{benchmark_id}/behind-forks"
+    first = await _read(client, path, limit=1)
+    assert first["items"] == [_behind(forks[0])]
+    ids = [UUID(fork["task_id"]) for fork in forks]
+    await set_member_order(
+        session,
+        Principal(user_id=FORKER, role=Role.CONTRIBUTOR),
+        UUID(benchmark_id),
+        list(reversed(ids)),
+        ids,
+    )
+    second = await _read(client, path, limit=1, cursor=first["next_cursor"])
+    assert second["items"] == [_behind(forks[0])]
+    assert second["revision"] != first["revision"]
+    empty = await _read(client, path, cursor=2**31 - 1)
+    assert empty == {"items": [], "next_cursor": None, "revision": second["revision"]}
+
+
+async def test_behind_summary_returns_only_one_boolean_and_checks_access(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A summary returns a SQL existence answer without projecting member rows."""
+    origin = await _origin_version(session, bundle_storage, tmp_path / "v1")
+    _, benchmark_id = await _fork_all(client, [origin])
+    path = f"/custom-benchmarks/{benchmark_id}/behind-forks/summary"
+    assert await _read(client, path) == {"has_updates": False}
+    await _origin_version(session, bundle_storage, tmp_path / "v2", text="two")
+    statements = []
+
+    def record(conn, cursor, statement, *args) -> None:
+        """Record the SQL sent by the summary."""
+        statements.append(statement)
+
+    engine = session.bind.sync_engine
+    sa.event.listen(engine, "before_cursor_execute", record)
+    try:
+        assert await has_behind_forks(
+            session,
+            Principal(user_id=FORKER, role=Role.CONTRIBUTOR),
+            UUID(benchmark_id),
+        )
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", record)
+    assert len(statements) == 1
+    assert await _read(client, path) == {"has_updates": True}
+    queries = [sql for sql in statements if "fork_origin" in sql]
+    assert len(queries) == 1
+    assert "EXISTS" in queries[0]
+    assert "tasks.title" not in queries[0]
+    assert "LIMIT" not in queries[0]
+    assert await _read(client, path, user=ADMIN) == {"has_updates": False}
+    response = await client.get(path, headers=as_user(OWNER))
+    assert response.status_code == 404
+
+
+async def test_behind_summary_uses_the_latest_visible_accepted_runnable_origin(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """An unrunnable latest origin blocks fallback; hidden parents block updates."""
+    from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+    from ge_api.services.custom_benchmarks import (
+        BenchmarkFields,
+        create_custom_benchmark,
+    )
+
+    origin = await _origin_version(session, bundle_storage, tmp_path / "v1")
+    _, benchmark_id = await _fork_all(client, [origin])
+    path = f"/custom-benchmarks/{benchmark_id}/behind-forks"
+
+    async def check(expected: bool) -> None:
+        """The summary and the list apply the same update eligibility."""
+        assert await _read(client, f"{path}/summary") == {"has_updates": expected}
+        assert bool((await _read(client, path))["items"]) is expected
+
+    await _origin_version(session, bundle_storage, tmp_path / "v2", text="two")
+    await check(True)
+    latest = await _origin_version(
+        session,
+        bundle_storage,
+        tmp_path / "v3",
+        text="three",
+        state=ReviewState.IN_REVIEW,
+    )
+    await check(True)
+    latest.state = ReviewState.ACCEPTED
+    await session.flush()
+    hidden = await client.patch(
+        f"/tasks/{latest.task_id}/visibility",
+        json={"visibility": "private"},
+        headers=as_user(OWNER),
+    )
+    assert hidden.status_code == 200, hidden.text
+    await check(True)
+    shared = await create_custom_benchmark(
+        session,
+        Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+        BenchmarkFields(
+            name="Shared latest origin",
+            description="",
+            domain_keys=("software_computing",),
+            capability_keys=("coding_software_maintenance",),
+            environment_keys=(),
+            tags=(),
+        ),
+        [(latest.task_id, latest.digest)],
+    )
+    grant = CustomBenchmarkShare(
+        benchmark_id=shared.benchmark_id,
+        user_id=FORKER,
+        can_edit=False,
+        granted_by=OWNER,
+    )
+    session.add(grant)
+    await session.flush()
+    await check(False)
+    grant.can_edit = True
+    await session.flush()
+    await check(True)
+    hidden = await client.patch(
+        f"/tasks/{origin.task_id}/visibility",
+        json={"visibility": "private"},
+        headers=as_user(OWNER),
+    )
+    assert hidden.status_code == 200, hidden.text
+    await check(False)
