@@ -4,17 +4,13 @@ from __future__ import annotations
 
 import ast
 from importlib.resources import files
+from pathlib import PurePosixPath
 
 import pytest
 
 from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS, CustomAgentBinding
 from ge_core.harbor.source_identity import custom_agent_source_paths
 
-#: Key names a port shares with the runner or recorder, which import the same name.
-_SHARED_KEYS = {
-    ("harbor/trajectory_metrics.py", "SERVED_BY_CALLS_KEY"),
-    ("models/provider_upstreams.py", "PROMPT_CACHE_MODELS_ENV"),
-}
 #: Hashed through the binding's declared fields rather than as a file.
 _DECLARATION = "harbor/custom_agents.py"
 
@@ -31,14 +27,18 @@ def _module_file(module: str) -> str | None:
 
 
 def _unhashed_imports(binding: CustomAgentBinding) -> set[tuple[str, str]]:
-    """(importing file, imported file) for each ge_core import outside the closure."""
+    """(importing file, imported file) for each ge_core import outside the closure;
+    a relative import resolves against the importing file's package."""
     closure = set(custom_agent_source_paths(binding))
     unhashed: set[tuple[str, str]] = set()
-    for importer in closure:
+    for importer in sorted(path for path in closure if path.endswith(".py")):
         tree = ast.parse(files("ge_core").joinpath(importer).read_text())
+        package = ("ge_core", *PurePosixPath(importer).parent.parts)
         for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module:
-                names = [(node.module, alias.name) for alias in node.names]
+            if isinstance(node, ast.ImportFrom):
+                base = package[: len(package) - node.level + 1] if node.level else ()
+                module = ".".join((*base, *([node.module] if node.module else [])))
+                names = [(module, alias.name) for alias in node.names]
             elif isinstance(node, ast.Import):
                 names = [(alias.name, "") for alias in node.names]
             else:
@@ -47,9 +47,7 @@ def _unhashed_imports(binding: CustomAgentBinding) -> set[tuple[str, str]]:
                 path = (name and _module_file(f"{module}.{name}")) or _module_file(
                     module
                 )
-                if path is None or path == _DECLARATION or path in closure:
-                    continue
-                if (path, name) not in _SHARED_KEYS:
+                if path is not None and path != _DECLARATION and path not in closure:
                     unhashed.add((importer, path))
     return unhashed
 
@@ -58,5 +56,5 @@ def _unhashed_imports(binding: CustomAgentBinding) -> set[tuple[str, str]]:
 def test_the_source_closure_hashes_every_ge_core_module_a_port_runs(
     binding: CustomAgentBinding,
 ) -> None:
-    """A module a hashed file imports is hashed too, except a shared key name."""
+    """Every ge_core module a hashed file imports is hashed too."""
     assert _unhashed_imports(binding) == set()

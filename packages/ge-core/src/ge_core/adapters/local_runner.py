@@ -55,6 +55,7 @@ import yaml
 from harbor.environments.docker.utils import default_docker_platform
 from harbor.models.trial.config import EnvironmentConfig as HarborEnvironmentConfig
 
+from ge_core.benchmark_agents.port_keys import PROMPT_CACHE_MODELS_ENV
 from ge_core.credential_channel import SERVICE_CHANNEL_PATH_ENV, RoleCredentialChannel
 from ge_core.filesystem_events import _NativeTreeChanges
 from ge_core.gcp_batch.egress import sidecar_local_name
@@ -108,7 +109,7 @@ from ge_core.models.model_shapes import (
     names_self_hosted_model,
 )
 from ge_core.models.platform_gateway_providers import is_platform_gateway_model
-from ge_core.models.provider_upstreams import PROMPT_CACHE_MODELS_ENV, provider_upstream
+from ge_core.models.provider_upstreams import provider_upstream
 from ge_core.pinned_clis import UPDATE_OFF, judge_minimum_env
 from ge_core.ports.gateway_route import (
     GatewayChannel,

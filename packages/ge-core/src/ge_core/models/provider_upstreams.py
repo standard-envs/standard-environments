@@ -18,7 +18,6 @@ from ge_core.ports.gateway_route import GatewayProtocol
 
 __all__ = [
     "CACHE_CONTROL_INJECTION_POINTS",
-    "PROMPT_CACHE_MODELS_ENV",
     "PROVIDER_UPSTREAMS",
     "gateway_cache_rules",
     "ProviderUpstream",
@@ -38,9 +37,6 @@ CACHE_CONTROL_INJECTION_POINTS: tuple[Mapping[str, object], ...] = (
 SYSTEM_ONLY_POINTS: tuple[Mapping[str, object], ...] = (
     MappingProxyType({"location": "message", "role": "system"}),
 )
-
-#: Direct-lane agent env: JSON `{harbor_model_name: injection_points}`.
-PROMPT_CACHE_MODELS_ENV = "GE_PROMPT_CACHE_MODELS"
 
 #: A version written `4-5` or `4.5`, and a trailing `-YYYYMMDD` release date.
 _VERSION_SEPARATOR = re.compile(r"(?<=\d)[.-](?=\d)")

@@ -62,8 +62,9 @@ They remain `adapting` until GUI select-to-results acceptance is complete.
 The registry exposes all twelve through `GET /agents` and `/agents/catalog`.
 Its runner bindings resolve only maintained import paths, and the runner image
 contract covers each policy's complete declared source closure. Fourteen
-retained real-run records authorize the current source hashes for the
-OpenRouter gateway. The GUI does not yet provide select-to-results acceptance.
+retained real-run records prove the policies on the OpenRouter gateway; each
+names the source hash it ran on, and a proof holds after later source edits
+because it is matched on harness and protocol, not on that hash. The GUI does not yet provide select-to-results acceptance.
 Since 2026-09-29 the committed ledger (`okf/research/gateway-smokes.json`) also holds
 the 17 self-hosted smokes from the ticket-415 Qwen sweep, and the control-plane image
 ships it, so production's roster reads the same proofs as a checkout.

@@ -71,7 +71,9 @@ def test_the_calls_only_downgrade_keeps_measured_rows(database_url: str) -> None
                 {"job_id": job_id, "model": MODEL},
             )
 
-        # The calls-only migration's parent, so a later head cannot absorb the step.
+        # Review finding shown invalid: later migrations' downgrades run here, as in the
+        # taxonomy and round-trip tests, and a broken one fails those too. The target is
+        # the calls-only migration's parent, so a later head cannot absorb the step.
         command.downgrade(config, "8c3e5a17d924")
         with engine.connect() as connection:
             rows = connection.execute(

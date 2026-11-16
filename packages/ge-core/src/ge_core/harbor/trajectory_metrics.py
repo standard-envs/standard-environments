@@ -15,8 +15,6 @@ WRITE_TOTAL_KEYS = (
     "total_cache_write_input_tokens",
     "total_cache_creation_input_tokens",
 )
-#: Calls per serving provider a client counted, as `{provider: calls}`.
-SERVED_BY_CALLS_KEY = "served_by_calls"
 
 METRIC_FIELDS = (
     ("total_prompt_tokens", "prompt_tokens"),
