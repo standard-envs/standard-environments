@@ -851,9 +851,9 @@ test("an (i) opened by hover closes when the pointer leaves, and one whose butto
   assert.equal(card.hidden, false, "a focused button keeps its card");
 });
 
-test("the (i) card is as wide as the app's own info card", /** Fails if the card's width drifts from the app tooltip's Tailwind width. */ () => {
+test("the (i) card is as wide as the app's own info card, and never wider than its tile", /** Fails if the width drifts from the app tooltip's or loses its bound to the tile. */ () => {
   const app = appSource("web/src/components/analyze-board/analyze-board.tsx");
   const [, steps] = app.slice(app.indexOf("function Info(")).match(/role="tooltip" className="[^"]*\bw-(\d+)\b/);
   const css = readFileSync(new URL("../src/styles/benchmarks.css", import.meta.url), "utf8");
-  assert.equal(css.match(/\.aboutCard \{[^}]*?\bwidth: ([^;]+);/)[1], `${Number(steps) / 4}rem`);
+  assert.equal(css.match(/\.aboutCard \{[^}]*?\bwidth: ([^;]+);/)[1], `min(${Number(steps) / 4}rem, 100%)`);
 });

@@ -127,3 +127,10 @@
   status: pass
   method: "Re-read the See more paragraph's (i) sentence against benchmarks.css .aboutCard and analyze-board.tsx Info's w-80 tooltip; did not re-read the rest of the note."
   details: "The (i) card is 20rem wide, the app info card's w-80, in place of min(320px, 100%)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-landing-see-more-app-form"
+  at: "2026-11-16T00:23:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the See more paragraph's (i) sentence against benchmarks.css .aboutCard (min(20rem, 100%)) and analyze-board.tsx Info's w-80; did not re-read the rest of the note."
+  details: "The (i) card keeps the app's 20rem width and is bounded by its tile, so a 320px screen does not scroll sideways."
