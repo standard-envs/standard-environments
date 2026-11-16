@@ -245,6 +245,7 @@ from ge_api.services.skill_overlays import (
     SkillOverlayNotFound,
     launch_overlay_record,
 )
+from ge_api.services.soft_refusal_backfill import backfill_soft_refusals
 from ge_api.services.storage_sync import sync_storage
 from ge_api.services.task_metadata_import import import_task_metadata
 from ge_api.services.task_runtime_backfill import backfill_task_runtime
@@ -811,6 +812,14 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "Fail stored attempts whose grader said, in its retained details, that "
             "its run did not score (a crashed check), though it wrote a reward."
+        ),
+    )
+    outcome_backfill.add_argument(
+        "--include-soft-refusals",
+        action="store_true",
+        help=(
+            "Run only the soft-refusal pass: a Claude Code trial whose retained stream "
+            "holds the model_refusal_fallback event scores 0 under its requested model."
         ),
     )
     outcome_backfill.add_argument("--limit", type=int, default=None)
@@ -4531,11 +4540,55 @@ async def _run_content_store_sweep(args: argparse.Namespace) -> int:
     return 0
 
 
+async def _run_soft_refusal_backfill(args: argparse.Namespace) -> int:
+    """`attempt-outcome-backfill --include-soft-refusals`, run alone because it pages
+    its own candidates; exits 1 when a candidate could not be read or repaired."""
+    others = [
+        name
+        for name, value in vars(args).items()
+        if name.startswith("include_") and name != "include_soft_refusals" and value
+    ]
+    if others:
+        print(
+            "error: --include-soft-refusals runs alone; run the other passes apart",
+            file=sys.stderr,
+        )
+        return 2
+    async with session_scope() as session:
+        report = await backfill_soft_refusals(
+            session,
+            _admin_trial_resolver("attempt-outcome-backfill"),
+            job_id=args.job_id,
+            limit=args.limit,
+            after=args.after,
+            dry_run=args.dry_run,
+        )
+    verb = "would repair" if args.dry_run else "repaired"
+    print(
+        f"soft refusals: {verb}={len(report.repaired)} "
+        f"failed={len(report.failed_trial_ids)}"
+    )
+    for row in report.repaired:
+        print(
+            f"  soft_refusal: {row.trial_id} task={row.task_name} "
+            f"requested={row.requested_model} "
+            f"filed={row.filed_under}->{row.filed_after} "
+            f"reward={row.reward_before}->0"
+        )
+    for trial_id in report.failed_trial_ids:
+        print(f"  soft_refusal_failed: {trial_id}")
+    if report.last_trial_id is not None and not report.page_exhausted:
+        print(f"next page: --after {report.last_trial_id}")
+    return 1 if report.failed_trial_ids else 0
+
+
 async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
     """The `attempt-outcome-backfill` command: report, and apply unless dry run."""
     if args.limit is not None and args.limit <= 0:
         print("error: --limit must be positive", file=sys.stderr)
         return 2
+    if args.include_soft_refusals:
+        return await _run_soft_refusal_backfill(args)
     if args.include_grader_refusals and (args.limit is not None or args.after):
         print(
             "error: --include-grader-refusals reads every candidate; scope it with "

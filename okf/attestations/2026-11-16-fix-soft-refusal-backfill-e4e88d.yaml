@@ -1,0 +1,39 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-soft-refusal-backfill"
+  at: "2026-11-16T20:44:50Z"
+  kind: reread
+  status: pass
+  method: "Read the new 'Stored Claude Code soft refusals' section against soft_refusal_backfill.py (candidate query, read_agent_file, _repair, dry-run savepoint), the CLI's _run_soft_refusal_backfill, results.py's trial upsert and refusal label, and the live score_refresh triggers on trials and trial_rewards (pg_trigger, 2026-11-16). Also re-read the refusal paragraph near 'Since harbor-patches#99'. Other sections not re-read."
+  details: "Adds the --include-soft-refusals pass: what it selects, how it reads claude-code.txt, what it rewrites, the audit key, the dry run, and that an ingest replay would undo it."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/fix-soft-refusal-backfill"
+  at: "2026-11-16T20:44:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because it links run-outcome-classification.md. Searched it for the link (line 30, the reward contract); the diff adds a backfill section and changes no reward contract text. The survey was not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-soft-refusal-backfill"
+  at: "2026-11-16T21:06:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Stored Claude Code soft refusals' section against soft_refusal_backfill.py after the #2083 review fixes: the missing-stream branch now appends to failed, and repaired is appended after session.commit()."
+  details: "States that a candidate with no tree or no agent/claude-code.txt counts as unread, and that a repair counts as done only after its commit succeeds."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/fix-soft-refusal-backfill"
+  at: "2026-11-16T21:06:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because it links run-outcome-classification.md. Searched it for that link (the reward contract); this change adds two sentences on unread streams and commit ordering and changes no reward contract text. The survey was not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-soft-refusal-backfill"
+  at: "2026-11-16T21:13:46Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Stored Claude Code soft refusals' section against soft_refusal_backfill.py after the #2083 round-2 fixes: the loop now skips a trial whose JobSubmission.harbor_job_config passes protected_projection() before resolve, as attempt_outcome_backfill._retained_no_answer and verifier_details_backfill._readable_regrade do."
+  details: "States that a protected-projection run is skipped before its tree is opened, and the 3 such Claude Code trials on 2026-11-16."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/fix-soft-refusal-backfill"
+  at: "2026-11-16T21:13:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because it links run-outcome-classification.md. Searched it for that link (the reward contract); this change adds the protected-projection skip and changes no reward contract text. The survey was not re-read."

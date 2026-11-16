@@ -270,6 +270,52 @@ applies on every lane and harness that runs multi-step tasks, at live ingest, in
 grade admission (`cli_run_artifacts.py`), in CLI run imports (`cli_run_import.py`, whose
 status is `failed`) and in `attempt-outcome-backfill`, which reclassifies stored trials.
 
+## Stored Claude Code soft refusals (2026-11-16)
+
+A soft refusal is a Claude Code run where the requested model refused and the CLI went on
+with a fallback model (the `model_refusal_fallback` stream event). Since harbor-patches#99
+(pin `efd01db7`) Harbor raises `AgentSafetyRefusalError` for it and records `reward` 0 under
+the requested model. Trials stored before that pin carry no exception and the fallback
+model's grade. Ingest also filed most of them under the fallback model. It took
+`resolved_model_name` from the trajectory's `agent.model_name`, which named the fallback
+model, and a model group matches `evaluation_config.model_name`, which ingest derives from
+it. On 2026-11-16, 56 stored trials held Claude Code's
+"stopped by a safety classifier" notice in their trajectory, and 46 of them were filed under
+the fallback model.
+
+`attempt-outcome-backfill --include-soft-refusals` repairs them. It runs alone and pages
+with `--job-id`, `--limit` and `--after`. Its candidates are Claude Code trials
+(`ClaudeCode.name()`) with no recorded `AgentSafetyRefusalError` and no `_ge_refusal_repair`.
+For each candidate it reads the retained `agent/claude-code.txt` through the admin resolver
+(local tree or bucket) and applies Harbor's own `refusal_fallback_event`. The database rows
+hold only the notice, not the event. A stepped trial is not read: its streams sit under each
+step, and none of the 344 stored stepped Claude Code trials held the notice on 2026-11-16.
+A trial in a run whose public evidence is a projection (`protected_projection`, such as
+`numeric-grading-v1`) is skipped before its tree is opened, as both retained-evidence
+backfills skip it. That tree is the private original, so no public 0 is derived from it. On
+2026-11-16 that covered 3 Claude Code trials, none of them among the 56 with the notice.
+
+A trial with the event is rewritten, in one commit, as ingest stores the same record from
+the new pin:
+- Harbor's `exception_info` for the refusal and `ungraded_verdict`'s `{"reward": 0}`.
+- `_ge_score_reason = refusal`, only when `refusal_scored_zero` holds on the rewritten record
+  and the evidence counts (`timeout_grade_evidence`).
+- One scored `reward` row of 0, with every other reward and criterion row removed.
+- An empty `exception_type` column.
+- `resolved_model_name` set to the requested `model_name`, and the evaluation settings
+  re-derived for that trial by `backfill_evaluation_configs`.
+
+The replaced exception, verdict, rows, model and settings are kept under
+`_ge_refusal_repair`, and a trial carrying that key is never picked again. The trial and
+reward writes fire the score queue's triggers, so the boards rebuild as for any score change.
+A dry run applies each repair in a savepoint and rolls it back, printing the model each trial
+was filed under before and after, and its old reward. The command exits 1 when a candidate
+could not be read or repaired. A candidate with no tree, or with no `agent/claude-code.txt`
+in it, counts as unread, and a repair counts as done only once its commit succeeds; until
+then it is listed as failed. It never writes to the bucket. The retained files keep the
+original record, and ingest upserts a trial row on conflict, so an ingest replay of one of
+these jobs from its files would undo the repair.
+
 ## A grader that says it did not score (issue 1545)
 
 A grader can write a reward and still say it graded nothing. The apex runner

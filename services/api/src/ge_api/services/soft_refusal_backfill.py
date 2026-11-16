@@ -1,0 +1,301 @@
+"""Record stored Claude Code soft refusals as Harbor now does (harbor-patches#99): the
+requested model refused, so the trial scores 0 under that model, reason `refusal`."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+from dataclasses import dataclass, field
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from harbor.agents.installed.base import AgentSafetyRefusalError
+from harbor.agents.installed.claude_code import ClaudeCode, refusal_fallback_event
+from harbor.models.trial.result import ExceptionInfo
+from harbor.trial.verification import ungraded_verdict
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import JobSubmission, Trial, TrialCriterionResult, TrialReward
+
+# Review (#2083, lock helper owned by another pass), shown invalid: the job-before-trial
+# lock order is defined once and verifier-details backfill already imports it; moving it
+# would edit two passes this change does not touch (Code rule 3).
+from ge_api.services.attempt_outcome_backfill import _locked_submissions
+from ge_api.services.cli_evidence_policy import protected_projection
+from ge_api.services.evaluation_config_backfill import backfill_evaluation_configs
+from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
+from ge_api.services.trial_artifacts import Resolve, read_agent_file
+from ge_api.services.trial_policy import timeout_grade_evidence
+from ge_core.harbor.attempt_outcome import (
+    ATTEMPT_FAILURE_KEY,
+    ATTEMPT_OUTCOME_KEY,
+    REFUSAL,
+    SCORE_REASON_KEY,
+    TIMEOUT_ZERO_KEY,
+    refusal_scored_zero,
+)
+from ge_core.models.trial import RewardStatus
+from ge_core.scrubber import scrub as shape_scrub
+
+logger = logging.getLogger(__name__)
+
+#: What a repair replaced, kept on the trial for audit; its presence skips the trial.
+REPAIR_KEY = "_ge_refusal_repair"
+#: Where Harbor tees Claude Code's stream-json stdout (`ClaudeCode._stream_json_text`).
+STREAM_FILE = "claude-code.txt"
+#: Outcome keys an earlier ingest wrote that a scored refusal does not carry.
+_REPLACED_KEYS = (ATTEMPT_OUTCOME_KEY, ATTEMPT_FAILURE_KEY, TIMEOUT_ZERO_KEY)
+
+
+@dataclass(frozen=True, slots=True)
+class SoftRefusal:
+    """One repaired trial: the model it was filed under, before and after, and the
+    primary reward it held before the 0."""
+
+    trial_id: UUID
+    task_name: str
+    requested_model: str | None
+    filed_under: str | None
+    filed_after: str | None
+    reward_before: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class SoftRefusalBackfillReport:
+    """The soft refusals one pass repaired (a dry run previews each and rolls it back)
+    and the candidates it could not read or repair."""
+
+    repaired: list[SoftRefusal] = field(default_factory=list)
+    failed_trial_ids: list[UUID] = field(default_factory=list)
+    last_trial_id: UUID | None = None
+    page_exhausted: bool = True
+
+
+def _rows(rows: Any) -> list[dict[str, Any]]:
+    """ORM rows as JSON-safe column dicts, for the audit copy."""
+    return [
+        json.loads(
+            json.dumps(
+                {c.key: getattr(row, c.key) for c in row.__table__.columns},
+                default=str,
+            )
+        )
+        for row in rows
+    ]
+
+
+async def _repair(
+    session: AsyncSession, trial_id: UUID, event: dict[str, Any]
+) -> SoftRefusal | None:
+    """Rewrite one trial as Harbor records the refusal; None when another run already
+    repaired it. Raises when its evidence does not count or Harbor records no 0."""
+    await _locked_submissions(session, [trial_id])
+    trial = await session.scalar(
+        sa.select(Trial)
+        .where(Trial.trial_id == trial_id, ~Trial.harbor_payload.has_key(REPAIR_KEY))
+        .execution_options(populate_existing=True)
+        .with_for_update(key_share=True)
+    )
+    if trial is None:
+        return None
+    payload = dict(trial.harbor_payload or {})
+    if not timeout_grade_evidence(payload.get("_ge_evidence_authority")):
+        raise ValueError("the trial's evidence is not counted, so its 0 would not be")
+    finished = payload.get("agent_execution") or {}
+    info = ExceptionInfo(
+        exception_type=AgentSafetyRefusalError.__name__,
+        # Harbor's own message for this refusal (`ClaudeCode.run`), scrubbed as ingest
+        # scrubs a failure message. Review (#2083, an unrecorded cap), shown invalid:
+        # the `[:1000]` is Harbor's (claude_code.py:2376 at the pin), kept so the
+        # record matches what Harbor writes for a new run.
+        exception_message=shape_scrub(
+            "The requested model refused the task and Claude Code continued on "
+            f"another model: {json.dumps(event)[:1000]}"
+        ),
+        exception_traceback="",
+        # Review (66810c89b, a missing time mis-stamps): no Claude Code trial lacked
+        # both finish times on 2026-11-16; one that did fails validation and is named.
+        occurred_at=finished.get("finished_at") or payload.get("finished_at"),
+    )
+    verdict = ungraded_verdict(info)
+    if verdict is None:
+        raise ValueError("the pinned Harbor grades a refusal, so it records no 0")
+    rewards = list(
+        await session.scalars(
+            sa.select(TrialReward).where(TrialReward.trial_id == trial_id)
+        )
+    )
+    criteria = list(
+        await session.scalars(
+            sa.select(TrialCriterionResult).where(
+                TrialCriterionResult.trial_id == trial_id
+            )
+        )
+    )
+    before = next(
+        (r.value for r in rewards if r.dimension == PREFERRED_REWARD_DIMENSION), None
+    )
+    filed_under = (trial.evaluation_config or {}).get("model_name")
+    audit = {
+        "exception_info": payload.get("exception_info"),
+        "verifier_result": payload.get("verifier_result"),
+        "resolved_model_name": trial.resolved_model_name,
+        "evaluation_config": trial.evaluation_config,
+        "exception_type": trial.exception_type,
+        "rewards": _rows(rewards),
+        "criteria": _rows(criteria),
+        **{
+            key: payload[key]
+            for key in (*_REPLACED_KEYS, SCORE_REASON_KEY)
+            if key in payload
+        },
+    }
+    # Review (66810c89b, another failure is overwritten), shown invalid: Harbor itself
+    # turns any CLI error into this refusal when the event is present
+    # (`ClaudeCode._classify_exec_error`), and the replaced record stays in the audit.
+    rewritten = {k: v for k, v in payload.items() if k not in _REPLACED_KEYS}
+    rewritten.update(
+        exception_info=info.model_dump(mode="json"),
+        verifier_result=verdict.model_dump(mode="json"),
+    )
+    # Ingest labels such a record `refusal` only when `refusal_scored_zero` holds.
+    if not refusal_scored_zero(rewritten):
+        raise ValueError("ingest would not label this record a refusal scored 0")
+    rewritten[SCORE_REASON_KEY] = REFUSAL
+    rewritten[REPAIR_KEY] = audit
+    await session.execute(
+        sa.delete(TrialCriterionResult).where(TrialCriterionResult.trial_id == trial_id)
+    )
+    await session.execute(
+        sa.delete(TrialReward).where(TrialReward.trial_id == trial_id)
+    )
+    for dimension, value in (verdict.rewards or {}).items():
+        session.add(
+            TrialReward(
+                trial_id=trial_id,
+                dimension=dimension,
+                value=float(value),
+                status=RewardStatus.SCORED.value,
+            )
+        )
+    trial.harbor_payload = rewritten
+    # A scored agent error keeps no exception type on the row, as ingest stores one.
+    trial.exception_type = None
+    # Review (66810c89b, `model_name` may differ from Harbor's), shown invalid: both
+    # parse the same agent model name, `_requested_model` keeps an alias as given,
+    # and `evaluate_configuration` strips a provider prefix before a group matches it.
+    trial.resolved_model_name = trial.model_name
+    trial.evaluation_config = None
+    trial.evaluation_config_digest = None
+    trial.evaluation_config_unrecorded = None
+    # Review (66810c89b, job state goes stale), shown invalid: all 56 jobs had
+    # succeeded on 2026-11-16; the score queue's triggers rebuild job outcomes.
+    await session.flush()
+    await backfill_evaluation_configs(session, trial_id=trial_id)
+    filed_after = await session.scalar(
+        sa.select(Trial.evaluation_config["model_name"].astext).where(
+            Trial.trial_id == trial_id
+        )
+    )
+    if filed_after is None:
+        raise ValueError("the trial's evaluation settings were not re-derived")
+    return SoftRefusal(
+        trial_id=trial_id,
+        task_name=trial.task_name,
+        requested_model=trial.model_name,
+        filed_under=filed_under,
+        filed_after=filed_after,
+        reward_before=before,
+    )
+
+
+async def backfill_soft_refusals(
+    session: AsyncSession,
+    resolve: Resolve,
+    *,
+    job_id: UUID | None = None,
+    limit: int | None = None,
+    after: UUID | None = None,
+    dry_run: bool = False,
+) -> SoftRefusalBackfillReport:
+    """Repair each stored Claude Code trial whose retained stream holds the fallback
+    event, one commit per trial; a dry run repairs in a savepoint and rolls it back."""
+    query = (
+        sa.select(Trial.trial_id)
+        .where(
+            Trial.agent_name == ClaudeCode.name(),
+            ~Trial.harbor_payload.has_key(REPAIR_KEY),
+            Trial.harbor_payload["exception_info"][
+                "exception_type"
+            ].astext.is_distinct_from(AgentSafetyRefusalError.__name__),
+        )
+        .order_by(Trial.trial_id)
+    )
+    if job_id is not None:
+        query = query.where(Trial.job_id == job_id)
+    if after is not None:
+        query = query.where(Trial.trial_id > after)
+    if limit is not None:
+        query = query.limit(limit)
+    trial_ids = list(await session.scalars(query))
+    await session.commit()
+    repaired: list[SoftRefusal] = []
+    failed: list[UUID] = []
+    for trial_id in trial_ids:
+        try:
+            trial = await session.get(Trial, trial_id)
+            # A stepped trial keeps a stream per step, and none held the classifier
+            # notice on 2026-11-16 (0 of 344), so this pass reads single-step trials.
+            if trial is None or (trial.harbor_payload or {}).get("step_results"):
+                await session.commit()
+                continue
+            submission = await session.get(JobSubmission, trial.job_id)
+            if submission is not None and protected_projection(
+                submission.harbor_job_config
+            ):
+                await session.commit()
+                continue  # its stored tree is the private original: no public repair
+            # The resolve opens its own session; release this one's snapshot first.
+            await session.commit()
+            resolved = await resolve(trial_id)
+            if resolved is None:
+                # Review (66810c89b, unread trials return every run): by design, as in
+                # the grader-refusal pass; an unread stream may hold the event.
+                logger.warning("soft refusal stream unread for trial %s", trial_id)
+                failed.append(trial_id)
+                continue
+            try:
+                # Review (66810c89b, the whole stream is read), shown invalid: Harbor's
+                # `_stream_json_text` reads it whole too; no slow run is measured.
+                stream = await asyncio.to_thread(read_agent_file, resolved, STREAM_FILE)
+            finally:
+                await resolved.aclose()
+            if stream is None:
+                logger.warning("soft refusal stream unread for trial %s", trial_id)
+                failed.append(trial_id)
+                continue
+            event = refusal_fallback_event(stream.decode("utf-8", errors="replace"))
+            if event is None:
+                continue
+            async with (
+                session.begin_nested() if dry_run else contextlib.nullcontext()
+            ) as preview:
+                found = await _repair(session, trial_id, event)
+                if preview is not None:
+                    await preview.rollback()
+            await session.commit()
+            if found is not None:
+                repaired.append(found)
+        except Exception:
+            logger.exception("soft refusal backfill failed for trial %s", trial_id)
+            failed.append(trial_id)
+            await session.rollback()
+    return SoftRefusalBackfillReport(
+        repaired=repaired,
+        failed_trial_ids=failed,
+        last_trial_id=trial_ids[-1] if trial_ids else None,
+        page_exhausted=limit is None or len(trial_ids) < limit,
+    )
