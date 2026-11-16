@@ -1,0 +1,24 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/bot-gcp-0-of19s8hdzq61"
+  at: "2026-11-15T03:05:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Reconcile loop section and the Workflow sandbox note against reconcile.py's _start_row and _read_child (the child handles are read and failures logged at WARNING) and against test_reconcile_workflow.py's failed-child test, which fails on origin/main and passes here. Not read: the rest of either note."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/bot-gcp-0-of19s8hdzq61"
+  at: "2026-11-15T03:05:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Reconcile loop section and the Workflow sandbox note against reconcile.py's _start_row and _read_child (the child handles are read and failures logged at WARNING) and against test_reconcile_workflow.py's failed-child test, which fails on origin/main and passes here. Not read: the rest of either note."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "claude/bot-gcp-0-of19s8hdzq61"
+  at: "2026-11-15T03:05:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the ADR for reconcile and housekeeping; it names the reconcile loop only as the registry of housekeeping rows. The body was not re-read; the change to the child handling does not alter the ADR's decision."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/bot-gcp-0-of19s8hdzq61"
+  at: "2026-11-15T03:06:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for reconcile, housekeeping and child workflows; it has no such passage, so the change to the reconcile loop's child handling moves no claim here. The body was not re-read."

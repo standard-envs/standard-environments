@@ -17,6 +17,9 @@ export const SECTOR_SECOND_STEPS = {
   light: ["#184276", "#812c04", "#006745", "#956a25", "#b10463", "#005200", "#8d85ff", "#ac011a"],
   dark: ["#92c1fd", "#feb094", "#20f3ad", "#8a5d17", "#fc8caf", "#3cc637", "#6a49de", "#a24c4b"],
 };
+/** The order the second steps take slots nine to sixteen, on the app's ring and the landing's ring and bars: neighbours stay
+    ΔE 15 apart, and 8 under colour blindness, on every ring of 9 to 16 slices but 15 (none of the 40,320 orders holds all). */
+export const SECTOR_STEP_ORDER = [1, 3, 4, 5, 0, 2, 6, 7];
 
 /** *color* (hex, short hex, rgb or rgba) as red, green and blue from 0 to 255; an rgba colour is laid over *under*. */
 function rgbOf(color: string, under = "#ffffff"): [number, number, number] {

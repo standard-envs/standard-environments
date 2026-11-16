@@ -8,7 +8,7 @@ import {
 import { bad, DIRECTION, failedBy, fewN, fmt, fp, gapN, meta, pIs, rawP, say, setName, signed, whatWhy, type Model } from "./board-model";
 import { DuplicatePairs, JudgesCompared, TaskTable, ToolTable, WeakTasks } from "./board-tables";
 import { TD, TH } from "./board-ui";
-import { SectorBalanced, SectorGate, SectorGrid, SectorMarks, SectorMix, SectorRanks } from "./board-sectors";
+import { ringAxes, SectorBalanced, SectorGate, SectorGrid, SectorMarks, SectorMix, SectorRanks } from "./board-sectors";
 
 /** A card's own settings: rows shown, chosen metric, and the board's pass line. */
 export interface CardState { scope: string; metric: string; tau: string }
@@ -299,7 +299,7 @@ export const CARDS: Card[] = [
 
   { sector: "sectors", id: "sec-gate", wide: true, title: "Sectors", show: (v) => !v.m.d.sectors?.gate.ok, sub: () => "Why this board shows no sector figures.",
     why: ["Note.", "A sector figure on a few tasks is noise, so the section needs enough labelled tasks."], table: (v) => <SectorGate v={v} /> },
-  { sector: "sectors", id: "sec-mix", wide: true, title: "What the benchmark is made of", info: "reward", scope: true, show: (v) => !!v.m.d.sectors?.gate.ok,
+  { sector: "sectors", id: "sec-mix", wide: true, title: "What the benchmark is made of", info: "reward", scope: true, show: (v) => !!v.m.d.sectors?.gate.ok && ringAxes(v).length > 0,
     table: (v, c, _judge, draw) => <SectorMix v={v} scope={c.scope} draw={draw} /> },
   { sector: "sectors", id: "sec-grid", wide: true, title: "Each run group in each sector", show: (v) => !!v.m.d.sectors?.gate.ok,
     // The measures the build stored sector cells for (`analyze_sectors.KEYS`), in its order.

@@ -1,0 +1,7 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/pr1975-security-scan"
+  at: "2026-11-16T00:32:40Z"
+  kind: reread
+  status: pass
+  method: "Reread the behind-fork endpoint and Update-all collection paragraph against the projected candidate query, limit-plus-one cursor protocol, configured page-size clamp, permission checks, shared origin lookup and abort-aware client paginator. Reviewed actual local 10/1000-member ASGI, allocation, ordered-parity and controlled-concurrency measurements plus focused regression results. 100000-member and production-network behavior were not measured; other note sections were not reverified."
+  details: "Behind-fork reads follow the existing list-page maximum, project required fields before origin enrichment, and return cursor pages. The client collects every page in order, including empty filtered pages, with no total-member cap. Full multi-page collection adds request overhead; no new per-user admission policy was introduced."

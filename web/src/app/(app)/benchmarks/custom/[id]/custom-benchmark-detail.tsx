@@ -23,6 +23,7 @@ import { CustomBenchmarkForm } from "@/components/custom-benchmark-form";
 import { PromptsWorkspace } from "@/components/prompts-workspace";
 import { RepoBenchmarkPanel, repoImportKeys } from "@/components/repo-imports";
 import { ForkDialog } from "@/components/fork-dialog";
+import { ForkUpdateDialog, UpdateAllLoader } from "@/components/fork-update";
 import { benchmarkColumn, capabilityColumn, domainColumn, isSelectable, TaskRowActions, TaskSetTable } from "@/components/task-set-table";
 import { GradedRunsToggle, useGradedRunExpansion } from "@/components/task-graded-runs";
 import { useRowDrag } from "@/components/use-row-drag";
@@ -44,6 +45,7 @@ import {
 } from "@/data/custom-benchmarks-client";
 import {
   customBenchmarkKeys,
+  useBehindForksSummary,
   useCustomBenchmark,
   useCustomBenchmarkMembers,
   useMembersRefreshOnSettle,
@@ -160,6 +162,7 @@ function CustomBenchmarkDetailView({
   // An order save or a launch pending in the table holds the header's actions too.
   const [tablePending, setTablePending] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [updatingAll, setUpdatingAll] = useState(false);
   const held = busy || tablePending || removal.busy;
   // Archiving freezes the membership, so an unsaved order must be saved or discarded first.
   const [orderDirty, setOrderDirty] = useState(false);
@@ -271,6 +274,9 @@ function CustomBenchmarkDetailView({
   const settingsEditable = !!data && capabilities.canWrite && (data.canEdit ?? (capabilities.isAdmin || data.ownerId === identity.userId)) && !archived;
   // Only an admin changes a published benchmark's fields and members.
   const editable = settingsEditable && data?.locked !== true;
+  // Update all moves members only where `repoint_members` does: the owner's editable benchmark.
+  const behind = useBehindForksSummary(identity.userId, benchmarkId, editable && owned);
+  const hasBehindForks = editable && owned && behind.data === true;
   const launchable = !!data && (data.canLaunch ?? settingsEditable) && !archived;
 
   return (
@@ -336,6 +342,17 @@ function CustomBenchmarkDetailView({
                       : [{ label: "List on public site", disabled: archived, onSelect: () => void list(true) }]
                     : []),
                   ...(mayShare ? [{ label: "Share…", onSelect: () => setSharing(true) }] : []),
+                  ...(hasBehindForks
+                    ? [
+                        {
+                          label: orderDirty
+                            ? "Update all to latest version (save or discard the order first)"
+                            : "Update all to latest version",
+                          disabled: orderDirty,
+                          onSelect: () => setUpdatingAll(true),
+                        },
+                      ]
+                    : []),
                   ...(editable
                     ? [
                         { label: "Edit", onSelect: () => setEditing(fieldsOf(data)) },
@@ -367,6 +384,7 @@ function CustomBenchmarkDetailView({
       />
 
       {sharing && mayShare && !rechecking ? <BenchmarkSharing benchmarkId={benchmarkId} userId={identity.userId} onClose={() => setSharing(false)} /> : null}
+      {updatingAll ? <UpdateAllLoader benchmarkId={benchmarkId} onClose={() => setUpdatingAll(false)} /> : null}
 
       {!data ? (
         benchmark.error ? (
@@ -379,6 +397,9 @@ function CustomBenchmarkDetailView({
           {/* A failed refetch keeps the cached detail, so the table and launcher stay. */}
           {benchmark.error ? (
             <LoadError error={benchmark.error} onRetry={() => void benchmark.refetch()} />
+          ) : null}
+          {editable && owned && behind.error ? (
+            <LoadError error={behind.error} onRetry={() => void behind.refetch()} />
           ) : null}
           {archived && !rechecking ? (
             <p
@@ -605,9 +626,9 @@ function LoadError({ error, onRetry }: { error: Error; onRetry: () => void }) {
   return (
     <p role="alert" className="px-4 py-3 font-mono text-[11.5px] text-err">
       {error.message}{" "}
-      <button type="button" className="underline" onClick={onRetry}>
+      <Button type="button" size="sm" onClick={onRetry}>
         Retry
-      </button>
+      </Button>
     </p>
   );
 }
@@ -641,6 +662,9 @@ function MemberTable({
   onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { capabilities } = useIdentity();
+  // As Update all: `repoint_members` moves members only on the owner's benchmark, so a behind
+  // row there updates from its menu, and everywhere else from the fork's inline Update.
+  const updateInMenu = editable && capabilities.canWrite && benchmark.ownerId === devUserId;
   const saved = members.map((member) => member.task.id);
   const byId = new Map(members.map((member) => [member.task.id, member]));
   // The member whose Fork opened the dialog; the dialog offers an existing or new benchmark.
@@ -650,6 +674,8 @@ function MemberTable({
   const [base, setBase] = useState<readonly string[]>(saved);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
+  // The behind member whose Update to latest version opened the single-fork dialog.
+  const [updating, setUpdating] = useState<string | null>(null);
   // One row at a time previews deleting its task version; the preview counts what goes.
   const removal = useTaskDeletion(dropDeleted);
   const deleting = removal.deleting;
@@ -922,6 +948,7 @@ function MemberTable({
               : undefined
           }
           rowProps={editable ? (row, part, expanded) => drag.rowProps(row.task.id, part, expanded) : undefined}
+          updateInRowMenu={updateInMenu}
           leadingColumns={[
             {
               heading: "#",
@@ -1014,6 +1041,18 @@ function MemberTable({
                             disabled: index === order.length - 1,
                             onSelect: () => moveRow(task.id, order.length - 1),
                           },
+                          // A new version would leave an unsaved order holding the old id.
+                          ...(task.forkOrigin?.canUpdate && updateInMenu
+                            ? [
+                                {
+                                  label: dirty
+                                    ? "Update to latest version (save or discard the order first)"
+                                    : "Update to latest version",
+                                  disabled: dirty,
+                                  onSelect: () => setUpdating(task.id),
+                                },
+                              ]
+                            : []),
                           { label: "Remove from benchmark", onSelect: () => setConfirmRemove(task.id) },
                           // Task delete is the version's owner's alone, admin or not.
                           ...(isDeletable(task) && benchmark.ownerId === devUserId
@@ -1038,6 +1077,9 @@ function MemberTable({
           )}
         />
       </fieldset>
+      {updating ? (
+        <ForkUpdateDialog taskId={updating} onClose={() => setUpdating(null)} onSaved={() => setUpdating(null)} />
+      ) : null}
       {forking ? (
         <ForkDialog
           devUserId={devUserId}

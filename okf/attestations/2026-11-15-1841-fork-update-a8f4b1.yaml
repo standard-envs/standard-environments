@@ -1,0 +1,196 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T16:30:30Z"
+  kind: reread
+  status: pass
+  method: "Read the changed fork_origin sentence, the new can_update sentence and the new Update paragraph in Where it shows against services/fork_updates.py (_sources, merge_paths, _merge, _require_saved_draft, _prepare, _bind_images, apply_update), routers/forks.py (preview_fork_update, update_fork, _update_error), attach_fork_origin in services/task_reads.py, fork_state and renamed_task_toml in services/forks.py, extend_line in bundles.index_prepared_bundle, components/fork-update.tsx, and the eleven tests in test_fork_update.py. The rest of the note was not re-read."
+  details: "Fork Update (#1841 slice 2, 2026-11-15): corrects 'every version of a fork line keeps that digest', adds fork_origin.can_update, and adds a paragraph on the preview and save routes, the three-way merge, the review-state rule, what moves and stays, and each refusal; sources gain fork_updates.py and fork-update.tsx."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T16:30:31Z"
+  kind: reread
+  status: pass
+  method: "Read the two changed sentences against the header in app/(app)/tasks/[id]/workbench.tsx and TaskSetTable's Task cell in components/task-set-table.tsx, both rendering ForkUpdateButton after ForkOriginChip, and the button test in task-set-table.test.tsx that checks it sits outside the row link. The rest of the note was not re-read."
+  details: "Fork Update (#1841 slice 2): the task page header and TaskSetTable rows show the owner's Update to vM button when fork_origin.can_update is true, outside the row link."
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T16:30:41Z"
+  kind: reread
+  status: pass
+  method: "Read the changed lineage paragraph and the index_prepared_bundle caller row against bundles.index_prepared_bundle (the extend_line guard, the parent_org org_refusal call and the lineage copy), org_refusal in services/orgs.py (the existing-name branch checks the first author whatever the fork flag), and apply_update in services/fork_updates.py. The rest of the note was not re-read."
+  details: "Fork Update (#1841 slice 2): a fork Update is the one version on a fork line that takes a new forked_from_digest, passed with extend_line=True, which skips the occupied-name refusal; org_refusal still limits it to the line's first author. The caller row names fork updates."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T16:30:42Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Custom benchmark routes sentence against preview_fork_update and update_fork in routers/forks.py, which both take Contributor. The rest of the note was not re-read."
+  details: "Fork Update (#1841 slice 2): both /forks/{id}/update routes, the GET preview included, take Contributor."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T16:30:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md, openapi.json, docs_seed/tasks.json, client.ts or bundles.py changed. Searched each body for forked_from, fork line, lineage, occupied, index_prepared_bundle, extend_line, fork_origin, can_update, ForkOrigin, ForkUpdate and /forks. The hits stay true: benchmark-builder counts a pick built when a member's forked_from_digest equals the pick's digest, which still holds, though an updated member now names the newer origin version, so building the same list again forks the pick anew (named in the PR body); skill2env-authoring's generated forks keep lineage and need new approval, which fork_state keeps for an Update; security-threat-model TM-28 still holds, since an Update lands only on an existing name, where org_refusal checks the first author; the run-outcome, run-submission and analyze-board hits are retry and job lineage, not task lineage; docs-authoring describes seed mechanics this guide edit does not change. These notes were not re-read."
+  details: "TaskRead.fork_origin gains can_update, two /forks/{id}/update routes appear in openapi.json, index_prepared_bundle gains extend_line, ForkOrigin gains canUpdate, and the Tasks guide gains a section on Update."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T16:30:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md, openapi.json, docs_seed/tasks.json, client.ts or bundles.py changed. Searched each body for forked_from, fork line, lineage, occupied, index_prepared_bundle, extend_line, fork_origin, can_update, ForkOrigin, ForkUpdate and /forks. The hits stay true: benchmark-builder counts a pick built when a member's forked_from_digest equals the pick's digest, which still holds, though an updated member now names the newer origin version, so building the same list again forks the pick anew (named in the PR body); skill2env-authoring's generated forks keep lineage and need new approval, which fork_state keeps for an Update; security-threat-model TM-28 still holds, since an Update lands only on an existing name, where org_refusal checks the first author; the run-outcome, run-submission and analyze-board hits are retry and job lineage, not task lineage; docs-authoring describes seed mechanics this guide edit does not change. These notes were not re-read."
+  details: "TaskRead.fork_origin gains can_update, two /forks/{id}/update routes appear in openapi.json, index_prepared_bundle gains extend_line, ForkOrigin gains canUpdate, and the Tasks guide gains a section on Update."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T16:30:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md, openapi.json, docs_seed/tasks.json, client.ts or bundles.py changed. Searched each body for forked_from, fork line, lineage, occupied, index_prepared_bundle, extend_line, fork_origin, can_update, ForkOrigin, ForkUpdate and /forks. The hits stay true: benchmark-builder counts a pick built when a member's forked_from_digest equals the pick's digest, which still holds, though an updated member now names the newer origin version, so building the same list again forks the pick anew (named in the PR body); skill2env-authoring's generated forks keep lineage and need new approval, which fork_state keeps for an Update; security-threat-model TM-28 still holds, since an Update lands only on an existing name, where org_refusal checks the first author; the run-outcome, run-submission and analyze-board hits are retry and job lineage, not task lineage; docs-authoring describes seed mechanics this guide edit does not change. These notes were not re-read."
+  details: "TaskRead.fork_origin gains can_update, two /forks/{id}/update routes appear in openapi.json, index_prepared_bundle gains extend_line, ForkOrigin gains canUpdate, and the Tasks guide gains a section on Update."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T16:30:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md, openapi.json, docs_seed/tasks.json, client.ts or bundles.py changed. Searched each body for forked_from, fork line, lineage, occupied, index_prepared_bundle, extend_line, fork_origin, can_update, ForkOrigin, ForkUpdate and /forks. The hits stay true: benchmark-builder counts a pick built when a member's forked_from_digest equals the pick's digest, which still holds, though an updated member now names the newer origin version, so building the same list again forks the pick anew (named in the PR body); skill2env-authoring's generated forks keep lineage and need new approval, which fork_state keeps for an Update; security-threat-model TM-28 still holds, since an Update lands only on an existing name, where org_refusal checks the first author; the run-outcome, run-submission and analyze-board hits are retry and job lineage, not task lineage; docs-authoring describes seed mechanics this guide edit does not change. These notes were not re-read."
+  details: "TaskRead.fork_origin gains can_update, two /forks/{id}/update routes appear in openapi.json, index_prepared_bundle gains extend_line, ForkOrigin gains canUpdate, and the Tasks guide gains a section on Update."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T16:30:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md, openapi.json, docs_seed/tasks.json, client.ts or bundles.py changed. Searched each body for forked_from, fork line, lineage, occupied, index_prepared_bundle, extend_line, fork_origin, can_update, ForkOrigin, ForkUpdate and /forks. The hits stay true: benchmark-builder counts a pick built when a member's forked_from_digest equals the pick's digest, which still holds, though an updated member now names the newer origin version, so building the same list again forks the pick anew (named in the PR body); skill2env-authoring's generated forks keep lineage and need new approval, which fork_state keeps for an Update; security-threat-model TM-28 still holds, since an Update lands only on an existing name, where org_refusal checks the first author; the run-outcome, run-submission and analyze-board hits are retry and job lineage, not task lineage; docs-authoring describes seed mechanics this guide edit does not change. These notes were not re-read."
+  details: "TaskRead.fork_origin gains can_update, two /forks/{id}/update routes appear in openapi.json, index_prepared_bundle gains extend_line, ForkOrigin gains canUpdate, and the Tasks guide gains a section on Update."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T16:30:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md, openapi.json, docs_seed/tasks.json, client.ts or bundles.py changed. Searched each body for forked_from, fork line, lineage, occupied, index_prepared_bundle, extend_line, fork_origin, can_update, ForkOrigin, ForkUpdate and /forks. The hits stay true: benchmark-builder counts a pick built when a member's forked_from_digest equals the pick's digest, which still holds, though an updated member now names the newer origin version, so building the same list again forks the pick anew (named in the PR body); skill2env-authoring's generated forks keep lineage and need new approval, which fork_state keeps for an Update; security-threat-model TM-28 still holds, since an Update lands only on an existing name, where org_refusal checks the first author; the run-outcome, run-submission and analyze-board hits are retry and job lineage, not task lineage; docs-authoring describes seed mechanics this guide edit does not change. These notes were not re-read."
+  details: "TaskRead.fork_origin gains can_update, two /forks/{id}/update routes appear in openapi.json, index_prepared_bundle gains extend_line, ForkOrigin gains canUpdate, and the Tasks guide gains a section on Update."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T16:30:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md, openapi.json, docs_seed/tasks.json, client.ts or bundles.py changed. Searched each body for forked_from, fork line, lineage, occupied, index_prepared_bundle, extend_line, fork_origin, can_update, ForkOrigin, ForkUpdate and /forks. The hits stay true: benchmark-builder counts a pick built when a member's forked_from_digest equals the pick's digest, which still holds, though an updated member now names the newer origin version, so building the same list again forks the pick anew (named in the PR body); skill2env-authoring's generated forks keep lineage and need new approval, which fork_state keeps for an Update; security-threat-model TM-28 still holds, since an Update lands only on an existing name, where org_refusal checks the first author; the run-outcome, run-submission and analyze-board hits are retry and job lineage, not task lineage; docs-authoring describes seed mechanics this guide edit does not change. These notes were not re-read."
+  details: "TaskRead.fork_origin gains can_update, two /forks/{id}/update routes appear in openapi.json, index_prepared_bundle gains extend_line, ForkOrigin gains canUpdate, and the Tasks guide gains a section on Update."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T16:30:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md, openapi.json, docs_seed/tasks.json, client.ts or bundles.py changed. Searched each body for forked_from, fork line, lineage, occupied, index_prepared_bundle, extend_line, fork_origin, can_update, ForkOrigin, ForkUpdate and /forks. The hits stay true: benchmark-builder counts a pick built when a member's forked_from_digest equals the pick's digest, which still holds, though an updated member now names the newer origin version, so building the same list again forks the pick anew (named in the PR body); skill2env-authoring's generated forks keep lineage and need new approval, which fork_state keeps for an Update; security-threat-model TM-28 still holds, since an Update lands only on an existing name, where org_refusal checks the first author; the run-outcome, run-submission and analyze-board hits are retry and job lineage, not task lineage; docs-authoring describes seed mechanics this guide edit does not change. These notes were not re-read."
+  details: "TaskRead.fork_origin gains can_update, two /forks/{id}/update routes appear in openapi.json, index_prepared_bundle gains extend_line, ForkOrigin gains canUpdate, and the Tasks guide gains a section on Update."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T16:30:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md, openapi.json, docs_seed/tasks.json, client.ts or bundles.py changed. Searched each body for forked_from, fork line, lineage, occupied, index_prepared_bundle, extend_line, fork_origin, can_update, ForkOrigin, ForkUpdate and /forks. The hits stay true: benchmark-builder counts a pick built when a member's forked_from_digest equals the pick's digest, which still holds, though an updated member now names the newer origin version, so building the same list again forks the pick anew (named in the PR body); skill2env-authoring's generated forks keep lineage and need new approval, which fork_state keeps for an Update; security-threat-model TM-28 still holds, since an Update lands only on an existing name, where org_refusal checks the first author; the run-outcome, run-submission and analyze-board hits are retry and job lineage, not task lineage; docs-authoring describes seed mechanics this guide edit does not change. These notes were not re-read."
+  details: "TaskRead.fork_origin gains can_update, two /forks/{id}/update routes appear in openapi.json, index_prepared_bundle gains extend_line, ForkOrigin gains canUpdate, and the Tasks guide gains a section on Update."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T16:30:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md, openapi.json, docs_seed/tasks.json, client.ts or bundles.py changed. Searched each body for forked_from, fork line, lineage, occupied, index_prepared_bundle, extend_line, fork_origin, can_update, ForkOrigin, ForkUpdate and /forks. The hits stay true: benchmark-builder counts a pick built when a member's forked_from_digest equals the pick's digest, which still holds, though an updated member now names the newer origin version, so building the same list again forks the pick anew (named in the PR body); skill2env-authoring's generated forks keep lineage and need new approval, which fork_state keeps for an Update; security-threat-model TM-28 still holds, since an Update lands only on an existing name, where org_refusal checks the first author; the run-outcome, run-submission and analyze-board hits are retry and job lineage, not task lineage; docs-authoring describes seed mechanics this guide edit does not change. These notes were not re-read."
+  details: "TaskRead.fork_origin gains can_update, two /forks/{id}/update routes appear in openapi.json, index_prepared_bundle gains extend_line, ForkOrigin gains canUpdate, and the Tasks guide gains a section on Update."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T16:30:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md, openapi.json, docs_seed/tasks.json, client.ts or bundles.py changed. Searched each body for forked_from, fork line, lineage, occupied, index_prepared_bundle, extend_line, fork_origin, can_update, ForkOrigin, ForkUpdate and /forks. The hits stay true: benchmark-builder counts a pick built when a member's forked_from_digest equals the pick's digest, which still holds, though an updated member now names the newer origin version, so building the same list again forks the pick anew (named in the PR body); skill2env-authoring's generated forks keep lineage and need new approval, which fork_state keeps for an Update; security-threat-model TM-28 still holds, since an Update lands only on an existing name, where org_refusal checks the first author; the run-outcome, run-submission and analyze-board hits are retry and job lineage, not task lineage; docs-authoring describes seed mechanics this guide edit does not change. These notes were not re-read."
+  details: "TaskRead.fork_origin gains can_update, two /forks/{id}/update routes appear in openapi.json, index_prepared_bundle gains extend_line, ForkOrigin gains canUpdate, and the Tasks guide gains a section on Update."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T17:02:15Z"
+  kind: reread
+  status: pass
+  method: "Read the changed pick-built sentences against build_benchmark's made map and the new _unedited query in services/benchmark_builder_tools.py, apply_update's index_prepared_bundle(forked_from_digest=target.digest) in services/fork_updates.py, the lineage copy in bundles.index_prepared_bundle that saves and pushes take, and test_a_member_updated_to_the_picked_version_is_not_forked_again and test_a_member_edited_before_its_update_is_forked_again in test_benchmark_builder_tools.py. The rest of the note was not re-read."
+  details: "Fork Update follow-up (#1841 slice 2): a member counts as unedited when every version of its line has its own forked_from_digest (a first fork, then only Updates), so a member updated to the picked version with no edit counts as built and is not forked again; one whose update kept an edit is forked again; an edited fork whose Update took every origin copy still counts as edited."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T17:02:16Z"
+  kind: reread
+  status: pass
+  method: "Read the rewritten tail of the Update paragraph against apply_update, plan_update, _require_saved_draft and _follow_draft in services/fork_updates.py, inherit_task_taxonomy in services/controlled_taxonomy.py, the tasks.digest unique constraint, components/fork-update.tsx (reads counter, keep filter, onError invalidations), and the new tests in test_fork_update.py and fork-update.test.tsx. The rest of the note was not re-read."
+  details: "Review fixes (#1841 slice 2): labels come from the newer origin version and from the old version when it has none; a clean draft follows the update with a revision of the new manifest; the preview refuses an unsaved draft as the save does; the held-digest refusal names the digest uniqueness and the case of an origin returning to earlier bytes; the dialog rereads the preview after a refused save, keeps only kept conflicts it still offers, and refreshes the chip."
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T17:02:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because benchmark-builder.md and services/benchmark_builder_tools.py changed. Searched each body for forked_from, edited fork, fork again, refork, build_benchmark, counts as built, pick built, unedited, version == 1, lineage, fork update and Update to v; none matched, so nothing in them describes the pick-built rule this change narrows. These notes were not re-read."
+  details: "No text depends on the builder's pick-built rule."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T17:02:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because benchmark-builder.md and services/benchmark_builder_tools.py changed. Searched each body for forked_from, edited fork, fork again, refork, build_benchmark, counts as built, pick built, unedited, version == 1, lineage, fork update and Update to v; none matched, so nothing in them describes the pick-built rule this change narrows. These notes were not re-read."
+  details: "No text depends on the builder's pick-built rule."
+- note: "okf/research/catalog-search-bakeoff-2026-11-09.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T17:02:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because benchmark-builder.md and services/benchmark_builder_tools.py changed. Searched each body for forked_from, edited fork, fork again, refork, build_benchmark, counts as built, pick built, unedited, version == 1, lineage, fork update and Update to v; none matched, so nothing in them describes the pick-built rule this change narrows. These notes were not re-read."
+  details: "No text depends on the builder's pick-built rule."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T17:02:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs_seed/tasks.json changed. Searched the body for forked_from, lineage, fork update and Update to v with no match; the note describes seed and publish mechanics, which two edited guide paragraphs do not change. The note was not re-read."
+  details: "Guide prose only; seed mechanics unchanged."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T18:43:10Z"
+  kind: reread
+  status: pass
+  method: "Read the Update paragraph's last sentences (button placement, preview fetch and reread, the new sentence on where the dialog renders) against components/fork-update.tsx after a56e995c6 (ForkUpdateButton's createPortal to document.body) and workbench.tsx:350's workspace-header with its backdrop blur, and the walk probe that found the overlay at the header's 48px box. The rest of the note was not re-read."
+  details: "Fork Update dialog fix (#1841 slice 2, 2026-11-15): the dialog renders on document.body, because inside the task page header its fixed overlay took the header's size and covered Keep my copy."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T18:43:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md gained one sentence saying the fork Update dialog renders on document.body. Searched both bodies for document.body, portal, backdrop, Keep my copy, fork-update, ForkUpdate, Update dialog and workspace-header: no hits, so neither describes where that dialog renders. These notes were not re-read."
+  details: "custom-benchmarks.md: the fork Update dialog renders on document.body (a56e995c6)."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T18:43:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md gained one sentence saying the fork Update dialog renders on document.body. Searched both bodies for document.body, portal, backdrop, Keep my copy, fork-update, ForkUpdate, Update dialog and workspace-header: no hits, so neither describes where that dialog renders. These notes were not re-read."
+  details: "custom-benchmarks.md: the fork Update dialog renders on document.body (a56e995c6)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T20:09:49Z"
+  kind: reread
+  status: pass
+  method: "Re-read the fork Update paragraphs (first and second slice) against fork_updates.py (_clashes, merge_paths, PathMerge.under, _prepare, _sources lock, _require_saved_draft, apply_update keep_fork loop), benchmark_access.lock_task_benchmark_grants, forks.fork_for_user's lock order, web/src/data/client.ts forkOriginWireSchema and fork-update.tsx onError. Did not re-read the note's other sections."
+  details: "#1968 review fixes: a file/folder clash is one conflict over its subtree; keep_fork refuses the first non-conflict path alone with no cap; the save locks the target's benchmark grants before runnable_to; a clean draft is matched by manifest digest so a mode-only edit holds the update; a missing can_update reads as false; a refused save rereads benchmark rows."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T20:49:20Z"
+  kind: reread
+  status: pass
+  method: "Read the Update save paragraph against fork_updates._sources and _update_benchmarks (one lock_in_id_order over the target's granting benchmarks and the owner's benchmarks holding the fork), repoint_members' owner filter, forks.fork_for_user's union lock, and test_two_owners_updating_forks_of_each_others_origins_both_commit, which deadlocked before the change."
+  details: "Reciprocal-grant deadlock (2026-11-15): the save paragraph now says the update locks every benchmark it touches in one sorted pass, as fork_for_user does, so reciprocal Edit grants serialize two updates instead of deadlocking them."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T21:18:59Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Re-read the edited-fork pick sentence against benchmark_builder_tools.BuilderTools._unedited (distinct forked_from_digest count equals version, and no source_draft_revision_id in the line) and test_an_update_keeping_a_draft_made_forks_edit_is_forked_again; the rest of the note was not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1841-fork-update"
+  at: "2026-11-15T21:19:01Z"
+  kind: reread
+  status: pass
+  method: "read against code"
+  details: "Re-read the refusal list and the Update button passage against fork_updates.apply_update (already-held refusal now says 'already has exactly this content') and fork-update.tsx (onClose before router.push; apply.error rendered outside the plan block), with their tests."

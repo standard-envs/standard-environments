@@ -60,6 +60,8 @@ sources:
   - "services/api/src/ge_api/services/fork_run_returns.py"
   - "services/api/src/ge_api/services/task_reads.py"
   - "web/src/components/fork-origin-chip.tsx"
+  - "services/api/src/ge_api/services/fork_updates.py"
+  - "web/src/components/fork-update.tsx"
   - "services/api/src/ge_api/db/tables/task_run_returns.py"
   - "services/api/migrations/versions/20261108_task_run_returns.py"
   - "services/api/src/ge_api/services/private_versions.py"
@@ -280,7 +282,7 @@ A View or Edit share opens the benchmark's Prompts tab: View reads the committed
 
 Shared editors refresh both owned and shared benchmark lists after field or archive changes. Shared run-group mutation controls require target ownership or operator authority. Expanded shared rows load readable execution history and evidence, but request operator retry state only for the submitter or an operator. New-agent retries also require current task execution access, and Run again requires current live benchmark Edit access. Downgrades preserve owned cancellation, result recovery and retained-output regrade; readable results remain available. An owner without contributor write capability retains Share but cannot use Delete. Analyze keeps shared reports readable, but launch controls require authority over the selected run targets: a recipient may analyze their own runs, and operators retain their existing access. For mixed selections, the launch action names how many selected targets are eligible and runs only those; all selected reports remain available for reading.
 
-Who may read a run is also written as keys (2026-11-14), so a stored run row can carry it later. `AUDIENCES` in `services/run_visibility.py` names three audiences, narrowest first. `public` is what a visitor sees. `signed_in` adds every run of a public task that is not owner-only, a draft, or an unapproved generated task. `evidence` adds every other run without owner-only evidence. `job_visible_to` is built from the clauses those audiences use, its submitter rule and `shared_job`, and answers what it answered before. `run_audience_keys` gives each job `audience:<first audience it reaches>` and `user:<submitter>`. Each benchmark run holding the job also adds `bench:<benchmark id>`, or `bench_owner:<benchmark id>` for a group holding an unapproved generated task. A run held through a retry, regrade or agent-run parent counts only while the step keeps the task (`benchmark_access.same_task_step`, which `shared_job` also uses). As in `shared_job`, only a job naming a parent starts that walk (`run_lineage`), and a keyed read builds it once. Owner-only jobs and owner-only or draft groups get no share key. `viewer_run_keys` gives a reader its audience and each narrower one, plus `user:<id>`. A reader that is not an operator also gets `bench:` for each benchmark it owns, is granted or finds published, and `bench_owner:` for each it owns, as `shared_group` decides. `keyed_runs_visible` admits a job holding any of those keys. A job whose lineage crosses to another task, or steps to a task-less legacy parent without a source trial naming the version (`run_live_checks`), keeps the live `shared_job` test for its share, since `shared_job` follows such a step only for a reader of the job's task. Nothing reads the keys yet. A stored key must be rebuilt when any fact it reads changes: a group's approval (`unapproved_group`), privacy (`private_group`: owner-only or a draft revision) or membership, a job's lineage pointers or submitter, and the task, grading, purge, draft-run and owner-only evidence facts `AUDIENCES` reads. Grants, benchmark ownership and publication are viewer keys (`viewer_run_keys`) and rebuild no run. `job_visible_to` still sends the same SQL as before the keys, so the count and list reads tuned on 2026-11-13 run the same statement. `test_run_audience_keys.py` checks that the rewritten rule and the key match each admit exactly what the earlier predicate did, which it keeps verbatim, for a visitor, a grant-less account, the owner, a grantee, a published-benchmark reader and an operator, with the grant in place, withdrawn, published, or with the changed task version readable. It also checks that `job_visible_to` compiles to the earlier predicate's text, that each audience holds the narrower ones, and that the key walk starts only from jobs naming a parent.
+Who may read a run is also written as keys (2026-11-14), and `store_runs` (`services/run_list_rows.py`) stores each listed run's keys in `run_list_keys`. `AUDIENCES` in `services/run_visibility.py` names three audiences, narrowest first. `public` is what a visitor sees. `signed_in` adds every run of a public task that is not owner-only, a draft, or an unapproved generated task. `evidence` adds every other run without owner-only evidence. `job_visible_to` is built from the clauses those audiences use, its submitter rule and `shared_job`, and answers what it answered before. `run_audience_keys` gives each job `audience:<first audience it reaches>` and `user:<submitter>`. Each benchmark run holding the job also adds `bench:<benchmark id>`, or `bench_owner:<benchmark id>` for a group holding an unapproved generated task. A run held through a retry, regrade or agent-run parent counts only while the step keeps the task (`benchmark_access.same_task_step`, which `shared_job` also uses). As in `shared_job`, only a job naming a parent starts that walk (`run_lineage`), and a keyed read builds it once. Owner-only jobs and owner-only or draft groups get no share key. `viewer_run_keys` gives a reader its audience and each narrower one, plus `user:<id>`. A reader that is not an operator also gets `bench:` for each benchmark it owns, is granted or finds published, and `bench_owner:` for each it owns, as `shared_group` decides. `keyed_runs_visible` admits a job holding any of those keys. A job whose lineage crosses to another task, or steps to a task-less legacy parent without a source trial naming the version (`run_live_checks`), keeps the live `shared_job` test for its share, since `shared_job` follows such a step only for a reader of the job's task. Nothing reads the keys yet. A stored key must be rebuilt when any fact it reads changes: a group's approval (`unapproved_group`), privacy (`private_group`: owner-only or a draft revision) or membership, a job's lineage pointers or submitter, and the task, grading, purge, draft-run and owner-only evidence facts `AUDIENCES` reads. Grants, benchmark ownership and publication are viewer keys (`viewer_run_keys`) and rebuild no run. `job_visible_to` still sends the same SQL as before the keys, so the count and list reads tuned on 2026-11-13 run the same statement. `test_run_audience_keys.py` checks that the rewritten rule and the key match each admit exactly what the earlier predicate did, which it keeps verbatim, for a visitor, a grant-less account, the owner, a grantee, a published-benchmark reader and an operator, with the grant in place, withdrawn, published, or with the changed task version readable. It also checks that `job_visible_to` compiles to the earlier predicate's text, that each audience holds the narrower ones, and that the key walk starts only from jobs naming a parent.
 
 Benchmark loaders remain owner/operator-only unless a caller explicitly requests shared reads or edits. Benchmark fields, archive, member ordering, leaderboard settings and launch selection opt in; Task QA, refinement, repository imports and owner-task append or replacement do not. A View grant permits reads, not task execution or successor-draft writes; Edit enables those operations while independent task permissions retain their existing behavior. Task detail and workspace responses share the `task_capabilities.py` projection for `can_run` and `can_save_private`; workspace edit checks remain separate. The task page disables launch when `can_run` is false. Each member row of `GET /custom-benchmarks/{id}/tasks` carries the same `can_run` for the caller (false when it is not stated), and the benchmark page offers Fork on a member only when it is true and the caller can write; every member keeps Open, which goes to `/tasks/{id}`, so a View grantee opens any member but forks none. Custom-group submission checks that predicate for every selected member after benchmark access, including comparisons and reruns. The full source membership snapshot includes hidden members even when a visible subset is selected. An all-members launch refuses if any member lacks execution authority.
 
@@ -381,7 +383,7 @@ and no domain or capability. A card opens `/benchmarks/?listing=<id>`, the bench
 build, so one page serves both, and a listing's id in the query string is what names it.
 
 `public_benchmarks` holds each listing and its saved setup. `public_benchmark_parts` holds the documents the pages
-read: `card`, `leaderboard`, `status`, `analysis`, `tasks:<n>` and `runs:<n>`, split on `ordinal // 50`, so removing a member
+read: `card`, `leaderboard`, `status`, `analysis`, `measures`, `bytask:<key>`, `tasks:<n>` and `runs:<n>`, split on `ordinal // 50`, so removing a member
 shifts no other part. `services/public_benchmarks.py` builds them as `STRANGER`, a contributor with no grant, through
 the reads any other signed-in account gets, and writes them through closed models in
 `public_benchmark_schemas.py`, so a new field on an app read cannot reach the page by accident.
@@ -391,8 +393,18 @@ the count of tasks with no domain, and every domain and capability pair of five 
 pairs by key. Each pair gives each model's mean reward over it (four decimals) with `scored`, or null where the model
 has none, in the order of `models`. `scored` means what the leaderboard's `covered_tasks` means, over the pair: scored
 coverage, the tasks with an attempt that has a reward. A failed attempt is ungraded and not counted, so a page words the
-count as tasks scored, never tasks run or attempted (the app's "Scored tasks 4 of 6" on hover). `terms.domain` and
-`terms.capability` hold each listed key's label and definition from `TAXONOMY_REGISTRY`, the registry
+count as tasks scored, never tasks run or attempted (the app's "Scored tasks 4 of 6" on hover). Since 2026-11-15 each
+entry of `domains`, and of the new `capabilities` (each capability with its task count, from the app's capability axis),
+also gives `means` in the same `{mean, scored}` form: a domain bar counts each model's mean reward over every task whose
+primary domain it is and on which the model has a rewarded attempt, and a capability bar the same over its primary
+capability. They are the stranger's `_axis` reward cells, so they count what the pairs count. A domain or capability
+under five tasks keeps its means and carries `thin: true` (owner, 2026-11-15), as the app shows a thin sector unranked
+(`analyze_sectors.THIN`); a mean is null only where that row has no reward cell. The pair floor still leaves a thin pair
+unlisted. An axis mean minus the listed pairs can give an unlisted thin pair's mean, which the `tasks:*` labels and
+per-task figures already publish, so the floor decides what is drawn and hides nothing. The landing's Domain / Capability switch reads these
+entries; `pairs` is still written and no page reads it. `terms.domain` and
+`terms.capability` hold each listed key's label and definition from `TAXONOMY_REGISTRY` (`terms.capability` every key of
+`capabilities` and of `pairs`), the registry
 `GET /custom-benchmarks/taxonomy` reads; that route needs a session, which a signed-out visitor lacks. There is one map
 per axis because the registry keeps a key unique only within its axis. A key the code's registry lacks (a stored label
 row its wording no longer carries) is its own label with an empty definition, as `term_label` gives it, so the pass
@@ -420,23 +432,23 @@ marks every board holding a family it ran, and the pass that mark asks for build
 build is never held: a listing with no part yet builds once from the scores so far, then holds; nor is the `none:`
 marker, which stores no part and which the same source builds again. Existing listings
 get a new part on the first deployment that writes it, without waiting for a run: the control worker's start asks one
-pass, marking no board, of each listing missing the digest of a part `SOURCED` names (`leaderboard`, `analysis`), and
+pass, marking no board, of each listing missing the digest of a part `SOURCED` names (`leaderboard`, `analysis`, `measures`), and
 every pass that commits keeps each one's digest or `none:` marker (`ask_unsourced_listings`, started in
 `ge_worker.main`). The ask runs there, not in the score worker's start-up pass, because a release stops the old control
 worker before it starts the new one (`infra/main-vm/ge-release.sh`), so no older release's control worker can take the
 pass and store the parts without the new fields; the score and control workers restart in no fixed order. An ask that
 fails is logged (`unsourced listing ask failed`) and the worker serves on while it asks again after a failure-only
 backoff of 5, 10, 20, then every 30 seconds, until an ask succeeds or the worker stops. The same ask covers
-each listing whose `shape` digest is missing or differs from `_SHAPE_DIGEST`, the hash of the `PublicLeaderboard` and
-`PublicAnalysis` JSON schemas with their titles and descriptions removed, so a field or type change moves it and a
-docstring edit does not. That pass rebuilds both parts whatever their source digests say, except that a stored
-`analysis` part is held while a run is going, even when only the shape moved. A pass records the current shape only when no part was held under
-an older one, so such a listing is asked again at each control worker start until the run's end rebuilds its `analysis` part; each repeated pass during the run writes only a part whose content moved. The `tasks` and `runs` parts are not covered: a field added to `PublicTaskChunk` asks no pass at
+each listing whose `shape` digest is missing or differs from `_SHAPE_DIGEST`, the hash of the `PublicLeaderboard`,
+`PublicAnalysis` and `PublicMeasures` JSON schemas with their titles and descriptions removed, so a field or type change moves it and a
+docstring edit does not. That pass rebuilds the three parts whatever their source digests say, except that a stored
+`analysis` or `measures` part is held while a run is going, even when only the shape moved. A pass records the current shape only when no part was held under
+an older one, so such a listing is asked again at each control worker start until the run's end rebuilds its held parts; each repeated pass during the run writes only a part whose content moved. Since `measures` (2026-11-15) every listing with members stores a part that can be held, so a mid-run older-shape listing whose `analysis` is the `none:` marker, which recorded the shape at once before, now records it only after the run's end. The start-up ask (`ask_unsourced_listings`) is the only reader of the unrecorded shape; it asks one pass per control worker start, as before, and no other pass is added. The `tasks` and `runs` parts are not covered: a field added to `PublicTaskChunk` asks no pass at
 start-up and lands on a listing's next pass for any reason, since every pass rebuilds the `tasks` parts, and one added
 to `PublicRunChunk` lands only when that chunk's fingerprint moves. With no run going, the pass that rewrites the `leaderboard` part rewrites this one too. This
 delays a result a signed-out visitor expects, on every lane alike: while any such run on a member's family is going, the
-public Benchmarks page's Analysis charts keep their figures from before it (models, means, counts and wording) while the
-Leaderboard above them moves, and a gate-failed listing stays absent until the run ends. The `status` part does not say
+public Benchmarks page's Analysis charts keep their figures from before it (models, means, counts and wording), and the
+`measures` part its figures, while the Leaderboard above them moves, and a gate-failed listing stays absent until the run ends. The `status` part does not say
 a run is going: its `updating` says scores are still being stored (the score queue holds a change or the board carries
 a mark), which can be false through most of a run.
 
@@ -451,6 +463,51 @@ label and carries no figure per term and no pair under five. The part is absent 
 sector gate fails (fewer than 30 tasks with a domain, or fewer than 3 domains of 5 or more) or the domain axis is not
 offered. A pass that finds this stores `none:<digest>` in `source_digests`, so the next pass over the same source does
 no sector work. These rules hold on every lane alike.
+
+The `measures` part (2026-11-15) holds, per leaderboard row, the figures behind the app's Ranked, Per round, Reward
+against cost and wall time cards, and the signed-out page query (`publicBenchmark.page`, every part but `runs:*` and
+`bytask:*`) syncs it with the page. It uses the board already computed and recomputes only when that board
+holds what a stranger may not see (the owner's rule). `analyze_stats.public_measures` first tries `_stored_measures`, the
+one place a public part reads a stored Analyze board: it copies the `configs` and `cells` rows of `MEASURED` from
+the setup's stored board (`analyze_model_stats` for the listing's `settings_id`, built as the owner), renamed to the
+stranger's config keys, when that board carries no mark and, for every row of the stranger selection `public_sectors` takes
+(`page_selection`, taken once per pass for both parts), the board's configuration with the same row id counts exactly the same trials, failed attempts
+included. The same trials under the same row give the same cells, task versions and task counts, and a row only the owner
+sees has no stranger row and is left out, so the copy holds no owner-only or draft-revision trial. A mark means a score the
+board has not taken yet, such as a regrade that changes values without changing trials. Any other board, an owner-only trial in a public
+group, or a board lagging the pass, takes the keyed read: the board's own cells and `CONFIGS` aggregate in one
+statement (`KEYED_MEASURES`), keyed to read only the keys in `MEASURED`. Both paths then sum `rounds` with
+`usage_totals` over those cells, so a round never depends on the path; neither reads `RETRIED`, since the part carries
+no retried spend. The listing pass runs right after the owner's rebuild
+(`analyze_rebuild_pass`), so a settled board is the usual case. The keyed read is opt-in: each `RAW` branch and `SPANS`' `mixed`
+holds a slot that an unkeyed fill leaves empty, so every query the board runs is byte for byte what it was, and a
+judge branch runs only when a `judge:` key is bound. Each of `rows` names its leaderboard row as `models` does, with
+`group`, its public key from `analyze_cells.public_keys` (`config_keys`' shortest unique prefix, eight or more
+characters, over a sha256 of the same saved model group id or configuration digest, so it is no prefix of either),
+which a page joins on instead of position, and `scored` (the row's `covered_tasks`). `measures` lists every key in `MEASURED`: mean
+reward, cost and wall time per trial, and the Ranked card's token kinds, thinking share and cache hit rate. Each entry
+gives the registry's aggregate over task means as `value` (a median for the token kinds) and the tasks it was recorded
+on as `tasks` (the app's "recorded on N of M"), and the task means' `median`, which wall time draws. It carries no
+interval or quartile (owner, 2026-11-15: the page draws bars only, no whiskers or box). A key no task recorded for that row has every figure null and
+`tasks` 0, never a 0 figure. `rounds` gives `usage_totals`' one-round sum of each usage key and of total tokens, with the tasks summed. Figures are rounded to four decimals. It counts what the
+leaderboard counts: owner-only and draft-revision runs move no figure, and a run on a member's private newer version
+counts as it does on the leaderboard. The part is gated on the leaderboard's digest plus the stored board's
+`computed_at`, so a board rebuild for a correction the page never shows (a backfilled usage value) rebuilds it, and held
+while a run is going, as `analysis` is; with no row a stranger counts, a pass stores `none:<digest>` and no part. These rules hold on every lane
+alike.
+
+The `bytask:<key>` parts (2026-11-15), one per key in `MEASURED`, hold the figures behind the By task card: for each
+member task with a cell, the mean of that key per row over its counted trials and the trial count `n`. They come from the
+same read as `measures`, the stored board's `cells` on the copy path and the keyed cells otherwise, so they count the
+same trials. `groups` lists the rows' public keys in the `measures` order, and each task's `means` and `n` index it inside
+the same part. A task is named by the `org` and `name` its Tasks row shows, never by ordinal, because each part is
+written only when its own digest moves and a visitor can hold a newer `tasks` part beside an older `bytask` one. A row
+that never ran a task is null on 0, a cell of a family that is no longer a member is dropped, and tasks are sorted by
+org and name. The parts are written, kept, held mid-run and dropped with `measures`, under its source digest, empty ones
+included, and a stored `measures` missing any of them is rebuilt even mid-run, so a page that finds `measures` can always
+ask for every `bytask` part. They carry
+no version, trial or account. The page asks for one measure at a time with `publicBenchmark.bytask`, since the owner's
+design loads See more's figures only when it opens; on RandomBench (330 tasks, 10 rows) a part is 45 to 59 KiB.
 
 The page hides the same results on every lane. Owner-only runs and draft-revision runs are neither counted nor
 listed, as for any other account. The page never shows a saved model group's name or a Group column, and a row names
@@ -479,73 +536,101 @@ between the leaderboard and the task list, through `landing/src/lib/public-bench
 the section is absent, and so it is for a part whose `domains` is empty because no task has a domain label: that part has
 no slice to draw and reports nothing. The part is read as the writer stored it, like every other part, with no validator. The tables draw
 first, and a part the section cannot draw hides only the section and reports with `console.error`. The section is one tile:
-a chip for every pair the part lists ("Domain · Capability" and its task count, biggest first, the first picked), then the
-domain ring beside the picked pair's bars, or chips, ring, bars stacked on a phone. `analysisLayout` in
+a Domain / Capability switch (Domain pressed on load, shown only when the part's `domains` and `capabilities` both list
+terms, a switch returning the chips to All), an All chip, picked on load, then a chip for every term of the switched axis
+(its task count, biggest first; a term the part marks `thin` has its chip text and bar values in `muted`, pressed or not),
+then that axis's ring beside the picked chip's bars, or switch, chips, ring, bars stacked on a phone. All (added
+2026-11-15, `allShown`) draws each leaderboard row's `mean_score`, the figure the leaderboard prints, coloured by
+`slotsBeside` as See more colours it, its chip counting the rows' `task_count` and each hover card giving `covered_tasks`;
+it outlines no slice, a row with no `mean_score` has no bar, and with none scored the tile says "No model has a score yet.".
+A pick a rebuild drops from its axis falls back to All, a picked term left with no means keeps its pick and says "No model
+has a score yet.", and a leaderboard change alone redraws the tile. The part's `pairs` is still written but no longer read. `analysisLayout` in
 `landing/src/lib/public-benchmark/analysis.ts` sizes that row from its width and bar count: the bars frame against the right edge
 as wide as its bars need, each slot 40 to 64px (a bar three quarters of it), the ring 300 to 460px centred left of it, and bars
 past the 40px floor scroll inside their frame. Bars with no ring in their row (`alone`) take the stacked form, their slots
 growing up to 96px (`SLOT.alone`) to fill the width. The names lean 20 degrees off upright (`NAME_LEAN`), so the bars block keeps
 sin(20°) of the longest name on its left, taken from the ring's room and never from a slot, and the names band under the
 plot is cos(20°) of it. The bars column is as tall as the ring, its plot never under 240px,
-with a shorter ring centred against it. The chips are the tile's only control.
-The ring counts each domain's tasks, each slice in its own solid colour with no stripe, prints its share on each slice with
-room for it in whichever of the theme's darkest and lightest tokens reads better there, and its centre counts only the labelled tasks. It takes no click; a hover or tap, or a chip reached by keyboard, shows the domain's name,
-definition, tasks and share (a keyboard focus first scrolls an off-screen ring into view), and the picked pair's domain
-has an outlined slice. Tasks with no domain stay out of the ring
+with a shorter ring centred against it. The switch and chips are the tile's only controls. The heading's (i) card gives
+the app's reward text (`ABOUT` in `about.ts`, which a test holds equal to `metric_registry.py` and `board-model.ts`'s
+INFO, "run group" read as "model group").
+The ring counts each term's tasks, each slice in its own solid colour with no stripe, prints its share on each slice with
+room for it in whichever of the theme's darkest and lightest tokens reads better there, and its centre counts only the labelled tasks. It takes no click; a hover or tap, or a chip reached by keyboard, shows the term's name,
+definition, tasks and share (a keyboard focus first scrolls an off-screen ring into view), and the picked term's slice
+is outlined. Tasks with no label on the axis stay out of the ring
 with no line printed about them (`unlabelled` stays in the part). A screen reader reads the ring's figures from a hidden
 domain table and the bars' from a hidden scores table. A bar
-chart shows each model's mean on the picked pair, `means[i]` belonging to `models[i]`: one
+chart shows each model's mean on the picked term, `means[i]` belonging to `models[i]`: one
 upright bar per model, best first from the left, its mean above it and its model, harness and reasoning leaning up beneath, ending under it,
 each row in its own colour, slotted by its model, harness and reasoning sorted so a rank or a pick never moves it
 (sixteen solid colours, then they start over, with no stripe on either chart; two rows with the same three, as one
 model through two providers, take neighbouring slots),
 and a row narrower than the bars need scrolls them sideways inside their frame. A model
-with no entry has no bar, and a partial one's bar carries no note: its hover card gives "3 of 10 tasks scored", never "ran". A part
-with no pair draws the ring alone, and a pair that no model has a score on says so in the bars' room instead of bars. The section has no caption and its
+with no entry has no bar, and a partial one's bar carries no note: its hover card gives "3 of 10 tasks scored", never "ran". A term
+that no model has a score on says so in the bars' room instead of bars. The section has no caption and its
 tile no note. While a run on a member's family is going, the writer keeps the part's figures from
 before it while the leaderboard above moves, and the page says nothing of that hold. A live update
-keeps the pair on screen, whether the reader picked it or it was the default, while it exists, and
-redraws the charts in place, so a pair that grows past the shown one does not take its place. The ECharts code loads only
+keeps the term on screen, whether the reader picked it or it was the default, while its axis lists it, and
+redraws the charts in place, so a term that grows past the shown one does not take its place. The ECharts code loads only
 when the section comes within 300px of the screen (`landing/DESIGN.md` § Charts). If that code cannot load or start, the
 section stays: the domains and scores show as visible tables in place of the ring and bars, and code that never
 loaded is fetched again when the part next changes.
 
-Under the tile, one See more button, closed on load, opens two more charts drawn from the `leaderboard` part's rows, not
-from `analysis`. Their code (`landing/src/lib/public-benchmark/analysis-more.ts`, which also registers ECharts' scatter)
-loads only on that first opening. Per round draws each model group's `cost_per_round` as the tile's own bars, through
-the same `barOption` and `analysisLayout`, cheapest first, each in the group's tile colour (`slotsBeside`: the slot
-`rowSlots` gives the same identity among the tile's `analysis.models`, and a group the tile lacks takes the next slot past
-them whose fill no group on the chart wears, wrapping only once all sixteen fills are worn) with
-its value printed above it on a linear axis from 0, the exact value in its hover card and table. `fitted` prints the first of
-three, two and one figures, then "<1¢" for a cost under a cent, no wider than the bar's slot (`analysisLayout`'s `slot`),
-measured at the value's 600 12px font or estimated at `NAME_CHAR` a character, so no value outruns its slot. Groups
-are matched to tile slots by model, harness and reasoning, in leaderboard order when two share all three, until the API
-publishes a stable group key. `costText` (`leaderboard.ts`, shared by the page renderer and See more) prints a cost in
-cents, four places under a cent, and two significant figures under a hundredth of a cent. A Cost and
-Total tokens switch, Cost picked first, moves the same chart to `tokens_per_round`. Score against cost puts one named dot per
-group at its `cost_per_round` and `mean_score`, with no whiskers, its cost axis from 0 and its score axis from a tenth below
-the lowest score to a tenth above the highest, rounded out to tenths within 0 to 1, as the app's card fits it. A
-`labelLayout` callback (`namePlacer`) puts each one-line name (`shortName`: the model, plus the harness when another group
-shares the model, plus the reasoning when another shares both) right or left of its own dot, at most its own height off, clear of every
-name, dot and leader line, a line touching another or a box counting as crossing it (`meets`, `crosses`). Two groups at one
-cost and score share a dot, so `namePlacer` reports both as missed, as it does a label ECharts has not measured. The leader lines are ECharts' scatter `labelLine`,
-which 6.1.0 draws (a real-chart SSR test holds it). If any name has no such spot, `draw` redraws the dots unnamed and shows a list under the chart,
-one row per group, cheapest first, with its colour, name, harness line, mean score and cost. Every group with the value is drawn, with no lineup control. A group whose value is null has no bar or dot, as a model with no mean has no bar on the
-tile, and a measure no group has says so in one line. With no group holding both a mean score and a cost, the
-Score against cost tile hides, on every lane, as Analysis hides without its part. Neither chart carries a caption or note beyond its title and switch.
-These rules hold for every lane's rows alike. See more hides with the Analysis section, so a listing with no drawable
-`analysis` part shows neither chart, on every lane, though its leaderboard has the figures. While open, a live update
-redraws both charts in place; while closed or under a hidden section (`draw` returns on `host.closest("[hidden]")`), they
-draw nothing and show the latest rows when shown again. A failed load of their code closes See more and the next opening
-loads it again; an opening made while that load was pending loads again when it fails, if See more is still open. A hidden table gives each chart's figures
-to a screen reader, and when `paint` throws, `draw` hides both chart boxes and shows those tables in their place.
+Under the tile, one See more button, closed on load and placed after the tiles it opens (under the last chart while open; closing
+scrolls the page by the distance it moved), opens five more tiles of the tile's own upright bars: Per round,
+Ranked, Wall time per trial, Score per $100 and By task. Their code (`landing/src/lib/public-benchmark/analysis-more.ts`) loads
+only on that first opening. Every tile is one `barTile(doc, title, measures, pen, { picker, about })`: a title carrying an (i) card, 20rem wide as the app's own and never wider than its tile, for its measure (`aboutInfo`; Per round's reads
+`round_total`, the others the picked measure's key, and Score per $100, which the app lacks, has its own sentence), a switch over its rows of the measure registry (shown
+only with more than one), and a data source; each draws through the tile's `barOption` and `analysisLayout`, each bar in
+the group's tile colour (`slotsBeside`: the slot `rowSlots` gives the same identity among the tile's `analysis.models`,
+and a group the tile lacks takes the next slot past them whose fill no group on the chart wears, wrapping only once all
+sixteen fills are worn), its value printed above it on a linear axis from 0, the exact value in its hover card and table.
+Bars run fewest first, and Score per $100 best first. `fitted` prints the first of three, two and one figures, then
+"<1¢" for a cost under a cent, no wider than the bar's slot (`analysisLayout`'s `slot`), measured at the value's 600 12px
+font or estimated at `NAME_CHAR` a character, so no value outruns its slot. Groups are matched to tile slots by model,
+harness and reasoning, in leaderboard order when two share all three, until the API publishes a stable group key; a
+measures row is matched the same way, never by its position. `costText` (`leaderboard.ts`, shared by the page renderer
+and See more) prints a cost in cents, four places under a cent, and two significant figures under a hundredth of a cent.
+Per round's switch is Cost, Total tokens, Input tokens, Cached tokens, Output tokens and Reasoning tokens, Cost picked
+first: the first five read the `leaderboard` part's `cost_per_round`, `tokens_per_round`, `input_tokens_per_round`,
+`cached_tokens_per_round` and `output_tokens_per_round`, and Reasoning tokens reads the `measures` part's
+`reasoning_tokens` round total. Ranked's nine buttons, in the app card's order (Input, Output, Cached, Reasoning, Cache
+write and Uncached input tokens, Thinking share, Cache hit rate, Cost), and Wall time per trial each draw the `measures`
+part's stored `median` per trial for that key, the shares as percentages and wall time as the app prints a duration.
+Score per $100 is a group's `mean_score` over its `cost_per_round`, times 100. By task has Ranked's nine buttons and
+reads one `bytask:<key>` part at a time through the `publicBenchmark.bytask` query (`client.ts` keeps one view, drops
+the last measure's on a switch, and never asks twice for the same measure; the `page` query skips `bytask:%`). It asks
+when the tile first draws or its switch moves. Where it reads from follows the `page` result, so the page, Zero and the API
+need no release order: a page holding any `bytask:` row (an old Zero's `page` query returns them) hands the measure's row,
+or none once complete; a complete page with no `bytask:` row but a `measures` part asks the `bytask` query; a partial
+page, or one with no `measures` part (an old API), decides nothing, and each page result asks again for the measure wanted. Its `taskPicker` lists the tasks with a mean on some group (n above 0),
+widest spread between groups first, named by `taskLabel` (org shown only for a name two orgs share), filtered by the
+search box, keeping the pick while it is listed; each bar is the group's mean on that task, joined to its `measures` row
+by the part's `groups` key, never by position, and a group with n 0 has no bar. A 0 draws a zero-height bar printing "0";
+a null or a missing figure (a leaderboard part stored before #1925, a group with no reasoning round, a measure no task
+recorded) leaves the group out, and a group with no cost or a $0 cost has no Score per $100. A measure no group has says
+so in one line, and a tile none of whose measures has a figure hides, on every lane: a listing with no `measures` part
+yet shows Per round and Score per $100 only, with Reasoning tokens saying no model has it. By task stays hidden until
+its measure's part arrives, and on every lane a listing with no `bytask` part for the measure (one built before the
+part existed) keeps it hidden; once a part has arrived it stays, so a measure no group has says so with its switch still there, and
+after a switch it shows no bars and no notice until the new part arrives. A search matching no task picks none and draws
+no bars. A tile whose bars include a negative value (Score per $100 under a negative mean) leaves the axis's low end to
+the chart, as the tile does; every other tile's axis starts at 0. No tile carries a caption or
+note beyond its title and switch. These rules hold for every lane's rows alike. See more hides with the Analysis section,
+so a listing with no drawable `analysis` part shows no See more tile, on every lane, though its leaderboard has the
+figures. While open, a live update of either part redraws every tile in place; while closed or under a hidden section
+(`draw` returns on `host.closest("[hidden]")`), they draw nothing and show the latest rows when shown again. A failed
+load of their code closes See more and the next opening loads it again; an opening made while that load was pending
+loads again when it fails, if See more is still open. A hidden table gives each chart's figures to a screen reader, and
+when `paint` throws, that tile hides its chart box and shows its table in its place until a draw works.
 
 The worker refreshes a listing at the end of a benchmark's rebuild pass (`refresh_listed`), in its own transaction,
 after the watched-group check and even when that check raised, so a launch that keeps breaking cannot hold the page
 back. A refresh failure raises for the pass's retry and keeps `refreshed_at`, so an admin sees the stale time and presses "Refresh public page"; a `ge-ingest` command that fails its refresh logs that step. A pass locks its listing row (`FOR NO KEY UPDATE`) before it reads, so the worker's pass and a command's run in turn and the later one builds on what the first committed; the weaker lock leaves the row's key check free, so the status trigger can insert a listing's first `status` part while a pass holds it. A pass rewrites only the parts whose content changed. A leaderboard rebuild is gated on a digest
 of the stored page and orders, and a `runs` part on a fingerprint of its members' places and runs and of which benchmarks running those tasks are
 published; the `analysis` part is gated on the leaderboard's digest plus the labels of each member version and the
-registry's wording of its terms, and held while a run is going; the `shape` key holds the models' shape the last pass built under. All of these hashes live in `public_benchmarks.source_digests`,
+registry's wording of its terms, and held while a run is going; the `measures` part, with its `bytask:*` parts, is gated on the
+leaderboard's digest plus the stored board's `computed_at` and held the same way; the `shape` key holds the models' shape the last pass built under. All of these hashes live in `public_benchmarks.source_digests`,
 which Zero does not replicate. The `public_benchmark_status` triggers copy the setup's `scores_updating` and `scores_stale` flags into the
 `status` part in the transaction that changes either, and when the setup's stored page row is inserted or deleted (no row
 reads as neither), so "Updating", or the app's "Scores may be stale: their last update failed." after a failed score
@@ -958,7 +1043,8 @@ in many. The public benchmark page has no such column, since its rows are the or
 
 A fork's task read also says when its origin has a newer accepted version (#1841, first slice,
 2026-11-14). `task_reads` and `GET /tasks/{id}` attach `fork_origin`: `version` is the origin
-version the fork's `forked_from_digest` names (every version of a fork line keeps that digest), and
+version the fork's `forked_from_digest` names (a private save copies its base version's digest; an
+Update, below, writes the newer origin version's, which is how the chip clears), and
 `latest_version` is the highest `accepted` version above it on the origin's line (same `org` and
 `name`), or null when there is none. A version in review, a private save (it lands as `draft`) and
 a rejected one do not count. Both versions are read through `visible_to` for the caller, the rule
@@ -976,8 +1062,122 @@ its next read, with no event or poll for it. `ForkOriginChip` (`components/fork-
 nothing for a current fork. No other surface shows the chip. Run tables, the fork dialog, the run
 launcher's task list and the Task QA task list show runs or tasks to pick, not a fork's own status.
 A draft card and the draft workbench show a draft, which is not a task read. The public benchmark
-page has no Update action for a visitor. The Update action, Update all and the off/notify/auto
-setting are later slices of #1841.
+page has no Update action for a visitor. `fork_origin.can_update` is true only for the fork's owner
+(`contributor_id`), on a version nobody has superseded, when the newest accepted version is also
+`runnable_to` the reader; the same query takes `max(version)` under both rules. That query is
+`task_reads.fork_origins`, which `attach_fork_origin` and Update all's list (third slice, below)
+both call. The web reads a missing `can_update` as false, so a task read from an API one release
+behind still parses. The off/notify/auto setting is a later slice of #1841.
+
+A fork's owner can update it to the origin's newer version (#1841, second slice,
+2026-11-15). `GET /forks/{id}/update` previews and
+`POST /forks/{id}/update` (body `to_version`, `keep_fork`) saves; both live in
+`services/fork_updates.py` and refuse anyone but the owner with 403 (an admin included) and a reader
+who cannot open the fork with 404. The newer version must be `runnable_to` the owner, the rule
+`fork_for_user` applies, since Update copies it into an owned runnable copy; a View-only benchmark
+grant is refused with 409. The preview is a three-way compare of manifest entries (base = the origin
+version the fork names, fork, target = newest accepted visible version): a path only the origin
+changed is `origin`, one only the fork changed is `fork`, and one both changed differently is
+`conflict`. `task.toml` is compared after renaming the origin's copies to the fork's name. A path
+that is a file on one side and a folder on the other, where both sides changed something at or
+under it (`_clashes`), is one `conflict` at its outermost path. The paths under it are left out of
+the preview and take that conflict's side whole (`PathMerge.under`), since a manifest cannot hold a
+file with entries below it. A conflict takes the origin's copy unless `keep_fork` names it. The
+merge builds one iterative component tree, propagating folder and edit flags once per node and
+inheriting each subtree's outermost conflict. Saving fills each missing parent directory once.
+This keeps deeply nested manifests from repeatedly rebuilding the same ancestors during preview
+or parent completion (2026-11-15). Each
+`keep_fork` path is checked, in the order sent, against the preview's conflicts, which the manifest
+bounds; the first that is no conflict is refused with 422, naming that path alone. No count cap
+applies (Code rule 12). There is no text merge. The save locks both identities (sorted), then the
+fork and target rows, then, in one `lock_in_id_order` pass before its `runnable_to` check, every
+benchmark it touches: those opening the target to the caller (Edit grants exclusively, publications
+shared; none for an admin or the target's owner) and the owner's benchmarks that hold the fork,
+which `repoint_members` later moves. That is `fork_for_user`'s single sorted source-and-destination
+lock, so a grant downgrade either waits for the update or refuses it, and two owners updating forks
+of each other's origins through reciprocal Edit grants run one after the other instead of
+deadlocking (`test_fork_update_locks.py`).
+Then it locks the draft and writes the fork line's next version directly, with no draft step:
+`index_prepared_bundle(..., forked_from_digest=target.digest, extend_line=True)`. `extend_line` lets a
+row with a lineage digest take an identity that already has versions, which forking refuses. State
+is `draft` when the new version holds any file the owner edited (a `fork` path or a kept conflict);
+otherwise `fork_state` gives what a fresh fork of the target would get (`accepted` from an accepted
+target unless the trigger copied a Skill2Env origin). Image bindings come from the target where it
+binds a reference and from the old version otherwise. Labels come through `inherit_task_taxonomy`
+from the target, as a fork takes its parent's, and from the old version when the target has none.
+Benchmark memberships move through `repoint_members`, and runs stay on the old version. A clean
+draft of the old version (its current revision's `manifest_digest` is the fork's `archive_digest`)
+follows the update as after a save: it gets a revision holding the new version's manifest and its
+`base_task_id` moves to the new version. The manifest is compared, not Harbor's digest, because that
+digest ignores file modes, so a draft that only changed a mode would have been dropped. Refusals
+(409): a draft of the fork whose current revision's manifest differs from the fork's has unsaved
+edits ("save or discard your draft first"; provisional, pending the principal's answer).
+The preview refuses it too, so the dialog shows that reason instead of a plan that would 409. Other
+refusals: the target moved past `to_version` since the preview; a version of the fork already holds
+the merged digest exactly ("already has exactly this content"), since `tasks.digest` is unique (so the chip stays when the fork already made every
+change the origin made, or when the origin returns to bytes an earlier fork version holds); the fork
+is superseded; the fork is current or not a fork. `test_fork_update.py` covers each rule. The Update
+button (`components/fork-update.tsx`) sits beside the chip in the task page header and in every
+`TaskSetTable` row except where the row menu offers the update (the Tasks tab of a custom benchmark
+the caller owns and may edit, `updateInRowMenu`, the item's own condition); there the menu's item
+opens the same dialog instead (third slice, below), so a row never shows both, and a shared editor
+keeps the inline button. It fetches the preview when its dialog opens, fetches it
+again after a refused save (keeping only kept conflicts the new preview still offers, and refreshing
+the page's chip and the benchmark rows, as a save does), and closes and opens the new version's task page
+after the save. Close and Escape cannot dismiss it while the save is pending, so success still
+opens the new version; both work again after a refusal. Each Keep my copy checkbox names its file
+path for assistive technology. A refusal stays shown above the list, even when the reread plan
+fails to load. The dialog renders on
+`document.body`: inside the task page header, whose backdrop blur contains fixed children, its
+overlay took the header's size and covered "Keep my copy".
+
+A benchmark's owner can update every behind fork in it at once (#1841, third slice, 2026-11-15).
+`GET /custom-benchmarks/{id}/behind-forks` (`fork_updates.behind_forks`) lists, in member order,
+each member whose chip would say `can_update`, as `{items, next_cursor, revision}`; each item holds
+`{task_id, org, name, from_version, to_version}`. The page query gives 404 for a benchmark
+the caller cannot see. A page projects only the caller's unsuperseded fork identifiers, names and origin digests,
+then asks `fork_origins` for that page's origin digests. `limit` follows the shared list maximum
+(500 by default), and `cursor` continues after the last scanned member ordinal. An empty items
+list can still have a next cursor when those origins are current or cannot be run. The client
+follows cursors until null, including empty pages, and restarts from the beginning if the benchmark
+revision changes. Each page reads its revision and candidate rows in one SQL snapshot, including an empty
+last page; the revision is the benchmark update timestamp, which membership writes advance under their
+existing lock. Stable-revision duplicate task IDs are refused before opening the dialog. Cancelling the
+list read stops further pages. This bounds each request before
+origin enrichment and avoids full task/membership objects (`test_fork_origin.py`). The header's menu
+(`RowMenu label="Benchmark actions"`) shows "Update all to latest version" only when the benchmark is
+the caller's, `editable` (live, and unpublished unless the caller is an admin), and
+`GET /custom-benchmarks/{id}/behind-forks/summary` returns `{has_updates: true}`. The summary uses
+the same member and origin eligibility rules and returns one SQL existence result, without collecting
+the complete member list. It is read on every tab under those conditions only; a failed summary shows
+an error with Retry while keeping the benchmark available. Opening the action fetches a fresh complete
+list before previewing members, with Close to cancel and Retry after a failed collection. An empty
+summary leaves out the action. `UpdateAllDialog` (`components/fork-update.tsx`, on `document.body`)
+keeps the list it opened with. It displays up to 500 members per page in a scrollable list, with
+Previous and Next for longer lists. It previews every member and saves every ready member in the
+opened list, including offscreen rows. Progress is indexed by member with stable row snapshots and incremental
+checking/ready totals; each change notifies only its row and any changed action totals, without
+copying or scanning the accumulated state. The dialog previews each member in turn through `GET /forks/{id}/update`; a
+row shows its conflict count, with the paths on hover, or the preview's refusal, and from then
+on its arrow names the preview's `to_version`, the one the save sends, even if the origin moved past
+the listed one. "Update all" then
+posts each previewed member in turn with `keep_fork` empty, so the origin's copy wins every
+conflict, and each row shows its new version and state or its refusal; one refusal does not stop
+the rest. Each request starts when the previous one answers, with no timer or concurrency setting,
+and closing during preview aborts the current read and stops the remaining previews. Closing during
+a save stops after the save in flight. A refused preview invalidates that member's
+stored task workspace immediately, even if no member can be saved, so returning to the task rereads
+its update status. One refresh after the save loop (`refreshAfterUpdate`, which the single dialog's
+save also calls) rereads each attempted member's task page, the task lists, the benchmark's queries
+(members and the behind list), the run groups, and each group's
+retry state (`run-group-retry-state`), whose Use latest version
+(`run_group_retries.newer_version_task_ids`) then offers the moved members' new versions on
+a run that failed them. A behind row's menu on the Tasks tab ("Update to latest version", rows whose
+`fork_origin.can_update` is true on a benchmark the caller owns and may edit, the header item's
+conditions) opens the single-fork dialog with `onSaved`, which closes it and stays on the benchmark
+instead of opening the new version. While the Tasks tab holds an unsaved order both items are
+disabled with "(save or discard the order first)", as Archive is: a new version would leave the
+order holding the old id, which Save order would post back.
 
 - **Benchmark tasks**: the rows come from the shared `TaskSetTable` (see
   `okf/architectures/ui-lab-consoles.md`); every row has Fork, and "Fork selected (n)" sits with the

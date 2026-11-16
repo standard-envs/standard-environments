@@ -31,6 +31,7 @@ import sqlalchemy as sa
 from alembic import command
 from alembic.config import Config
 
+from ge_api.db.migration_retry import MIGRATION_LOCK_TIMEOUT_SECONDS
 from ge_api.db.schema_revision import alembic_head
 from ge_api.testing import API_ROOT, temporary_migrated_database
 
@@ -239,7 +240,8 @@ def test_migrations_bound_lock_waits_once_they_hold_the_advisory_lock(
         sa.event.remove(sa.engine.Engine, "before_cursor_execute", record)
 
     advisory = next(i for i, s in enumerate(statements) if "pg_advisory_lock" in s)
-    assert "SET LOCAL lock_timeout = '30s'" in statements[advisory + 1 :]
+    limit = f"SET LOCAL lock_timeout = '{MIGRATION_LOCK_TIMEOUT_SECONDS}s'"
+    assert limit in statements[advisory + 1 :]
 
 
 def test_every_migration_transaction_bounds_its_lock_waits(
@@ -270,7 +272,8 @@ def test_every_migration_transaction_bounds_its_lock_waits(
         if statement.lstrip().upper().startswith(("ALTER", "CREATE", "DROP"))
     ]
     assert any(autocommit for autocommit, _, _ in ddl), ddl
-    assert [d for d in ddl if not d[0] and d[1] != "30s"] == []
+    limit = f"{MIGRATION_LOCK_TIMEOUT_SECONDS}s"
+    assert [d for d in ddl if not d[0] and d[1] != limit] == []
     assert [d for d in ddl if d[0] and d[1] != "0"] == []
 
 

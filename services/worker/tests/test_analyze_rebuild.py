@@ -4,19 +4,27 @@ pass when a mark arrives during a pass, and a history that stays short."""
 from __future__ import annotations
 
 import asyncio
+import shutil
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import timedelta
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
 from temporalio import activity, workflow
-from temporalio.client import Client, WorkflowFailureError
+from temporalio.client import (
+    Client,
+    WorkflowExecutionStatus,
+    WorkflowFailureError,
+    WorkflowHistory,
+)
 from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
-from temporalio.worker import Replayer, Worker
+from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
 from ge_worker import analyze_rebuild
+from ge_worker.workflows import analyze_rebuild as rebuild_workflow
 from ge_worker.workflows.analyze_rebuild import (
     PASSES_PER_EXECUTION,
     AnalyzeBoardRebuildWorkflow,
@@ -24,6 +32,10 @@ from ge_worker.workflows.analyze_rebuild import (
 )
 
 QUEUE = "analyze-rebuild-test"
+#: Events at which the local server suggests continuing as new.
+SUGGEST_AT = 40
+#: Low enough that the task reading a first-gap ask also reads the suggestion.
+HAND_OVER_AT = 10
 
 
 class Passes:
@@ -34,6 +46,7 @@ class Passes:
         self.answers = list(answers)
         self.failures = failures
         self.calls: list[AnalyzeRebuildInput] = []
+        self.runs: list[str | None] = []
         self.heartbeat_timeouts: list[timedelta | None] = []
         self.gate = asyncio.Event()
         self.gate.set()
@@ -43,6 +56,7 @@ class Passes:
     async def run(self, request: AnalyzeRebuildInput) -> bool:
         """Record the pass, wait for the gate, and answer the next scripted value."""
         self.calls.append(request)
+        self.runs.append(activity.info().workflow_run_id)
         self.arrived.set()
         self.heartbeat_timeouts.append(activity.info().heartbeat_timeout)
         await self.gate.wait()
@@ -224,6 +238,16 @@ async def test_a_run_begun_before_the_gap_replays_without_it() -> None:
     await Replayer(workflows=[AnalyzeBoardRebuildWorkflow]).replay_workflow(history)
 
 
+async def test_a_run_past_the_suggestion_before_the_change_still_replays() -> None:
+    """A run open at deploy, past the server's suggestion (65 events, recorded on the
+    code before the hand-over), replays the passes it took and does not hand over."""
+    recorded = (
+        Path(__file__).parent / "data" / "analyze_rebuild_past_suggestion_history.json"
+    )
+    history = WorkflowHistory.from_json("analyze-rebuild", recorded.read_text())
+    await Replayer(workflows=[AnalyzeBoardRebuildWorkflow]).replay_workflow(history)
+
+
 async def test_an_ask_during_a_pass_that_runs_out_of_tries_runs_one_more() -> None:
     """A failed workflow reads no more signals, so it answers the ask before failing."""
     passes = Passes([False], failures=3)
@@ -268,6 +292,105 @@ async def test_a_run_that_keeps_finding_marks_continues_as_new() -> None:
         handle = await _start(client, str(uuid4()))
         await handle.result(follow_runs=True)
     assert len(passes.calls) == PASSES_PER_EXECUTION + 2
+
+
+@asynccontextmanager
+async def _suggesting_server(at: int) -> AsyncIterator[WorkflowEnvironment]:
+    """A local Temporal server that suggests continuing as new at *at* events, or a
+    skip when the CLI is not installed."""
+    binary = shutil.which("temporal")
+    if binary is None:
+        # Skipping without the CLI is deliberate: mise.toml pins it for the pre-push
+        # gate, the record (ci.yml runs tests only on dispatch), and five sibling
+        # test files skip the same way.
+        pytest.skip("the temporal CLI (mise.toml) is not installed")
+    env = await WorkflowEnvironment.start_local(
+        dev_server_existing_path=binary,
+        ui=False,
+        dev_server_extra_args=[
+            "--dynamic-config-value",
+            f"limit.historyCount.suggestContinueAsNew={at}",
+        ],
+    )
+    try:
+        yield env
+    finally:
+        await env.shutdown()
+
+
+def _worker(client: Client, passes: Passes) -> Worker:
+    """A worker serving the scripted pass, unsandboxed so a test can set the gap."""
+    return Worker(
+        client,
+        task_queue=QUEUE,
+        workflows=[AnalyzeBoardRebuildWorkflow],
+        activities=[passes.run],
+        workflow_runner=UnsandboxedWorkflowRunner(),
+    )
+
+
+async def _history(
+    client: Client, workflow_id: str, run_id: str | None
+) -> WorkflowHistory:
+    """The recorded history of one run of *workflow_id*."""
+    return await client.get_workflow_handle(workflow_id, run_id=run_id).fetch_history()
+
+
+async def test_asks_arriving_during_passes_end_the_run_before_the_pass_budget() -> None:
+    """Asks fill a run's history without spending its pass budget, so the server's
+    suggestion has to end the run."""
+    passes = Passes([])
+    passes.gate.clear()
+    async with _suggesting_server(SUGGEST_AT) as env, _worker(env.client, passes):
+        owner = str(uuid4())
+        handle = await _start(env.client, owner)
+        for opened in range(1, 7):
+            await _passes_reach(passes, opened)
+            for _ in range(15):
+                await _start(env.client, owner, run_finished=True)
+            passes.gate.set()
+            passes.gate.clear()
+        await _passes_reach(passes, 7)
+        runs = list(dict.fromkeys(passes.runs))
+        lengths = [
+            len((await _history(env.client, handle.id, run)).events) for run in runs
+        ]
+        await env.client.get_workflow_handle(handle.id).terminate()
+        passes.gate.set()
+    # The bound does not flake: a run ends at its first pass after 40 events, and 15
+    # asks add at most 60 (measured: 57 to 60 when it ended).
+    assert len(runs) > 1
+    assert max(lengths) < 3 * SUGGEST_AT, lengths
+
+
+@pytest.mark.parametrize(("run_finished", "gap"), [(False, 2.0), (True, 30.0)])
+async def test_an_ask_pending_at_the_hand_over_is_answered_by_the_next_run(
+    monkeypatch, run_finished: bool, gap: float
+) -> None:
+    """An ask pending as the run continues as new is answered by the next run's first
+    pass, with no gap first for a run-finished ask."""
+    monkeypatch.setattr(rebuild_workflow, "REBUILD_GAP", timedelta(seconds=gap))
+    passes = Passes([])
+    passes.gate.clear()
+    async with _suggesting_server(HAND_OVER_AT) as env, _worker(env.client, passes):
+        owner = str(uuid4())
+        handle = await _start(env.client, owner)
+        await _passes_reach(passes, 1)
+        await _start(env.client, owner, run_finished=run_finished)
+        passes.gate.set()
+        await _passes_reach(passes, 2)
+        first = await env.client.get_workflow_handle(
+            handle.id, run_id=passes.runs[0]
+        ).describe()
+        history = await _history(env.client, handle.id, passes.runs[0])
+        await env.client.get_workflow_handle(handle.id).terminate()
+    assert first.status == WorkflowExecutionStatus.CONTINUED_AS_NEW
+    assert passes.runs[0] != passes.runs[1]
+    assert len(passes.calls) == 2
+    await Replayer(
+        workflows=[AnalyzeBoardRebuildWorkflow],
+        workflow_runner=UnsandboxedWorkflowRunner(),
+    ).replay_workflow(history)
 
 
 async def test_a_pass_lost_with_its_worker_times_out_on_its_heartbeat() -> None:

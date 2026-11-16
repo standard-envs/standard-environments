@@ -7,12 +7,16 @@ import {
   ForkChunkError,
   fetchCustomBenchmarkMembers,
   fetchCustomBenchmarks,
+  fetchBehindForks,
+  fetchBehindForksSummary,
+  fetchForkUpdatePlan,
   fetchTaxonomyRegistry,
   findExactBenchmark,
   forkInChunks,
   prefillTaxonomy,
   previewTaskDeletion,
   setCustomBenchmarkOrder,
+  updateFork,
   type CustomBenchmarkFields,
 } from "./custom-benchmarks-client";
 import { apiUrl } from "./test-support";
@@ -468,4 +472,254 @@ it("confirms a task deletion with the preview's token, or none", async () => {
 
   expect(String(fetchMock.mock.calls[0]?.[0])).toBe(apiUrl(`/tasks/${taskId(1)}/delete`));
   expect(sentBodies(fetchMock)).toEqual([{ preview_token: "token-1" }, { preview_token: null }]);
+});
+
+it("reads a fork's update plan and sends the update with the kept conflicts", async () => {
+  const fork = taskId(7);
+  const fetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
+    init?.method === "POST"
+      ? json(201, { ...taskWire(8), version: 3, state: "draft" })
+      : json(200, {
+          from_version: 1,
+          to_version: 2,
+          files: [
+            { path: "instruction.md", source: "conflict" },
+            { path: "tests/test.sh", source: "origin" },
+          ],
+        }),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+
+  await expect(fetchForkUpdatePlan(fork)).resolves.toEqual({
+    fromVersion: 1,
+    toVersion: 2,
+    files: [
+      { path: "instruction.md", source: "conflict" },
+      { path: "tests/test.sh", source: "origin" },
+    ],
+  });
+  await expect(updateFork(fork, 2, ["instruction.md"])).resolves.toEqual({
+    id: taskId(8),
+    version: 3,
+    state: "draft",
+  });
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+    apiUrl(`/forks/${fork}/update`),
+    apiUrl(`/forks/${fork}/update`),
+  ]);
+  expect(JSON.parse(fetchMock.mock.calls[1]?.[1]?.body as string)).toEqual({
+    to_version: 2,
+    keep_fork: ["instruction.md"],
+  });
+});
+
+it("raises the server's refusal of an update", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => json(409, { detail: "save or discard your draft first" })),
+  );
+  await expect(updateFork(taskId(7), 2, [])).rejects.toThrow(
+    "save or discard your draft first",
+  );
+});
+
+it("refuses an update answer whose review state is not a task state", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => json(201, { ...taskWire(8), state: "published" })));
+  await expect(updateFork(taskId(7), 2, [])).rejects.toThrow();
+});
+
+it("reads every page of members behind their origin in order", async () => {
+  const fetchMock = vi
+    .fn<(url: string) => Promise<Response>>()
+    .mockResolvedValueOnce(
+      json(200, {
+        revision: "2026-11-15T12:00:00Z", items: [
+          { task_id: taskId(7), org: "dev-contributor", name: "widget-fork", from_version: 1, to_version: 3 },
+        ],
+        next_cursor: 41,
+      }),
+    )
+    .mockResolvedValueOnce(
+      json(200, {
+        revision: "2026-11-15T12:00:00Z", items: [
+          { task_id: taskId(8), org: "dev-contributor", name: "other-fork", from_version: 2, to_version: 4 },
+        ],
+        next_cursor: null,
+      }),
+    );
+  vi.stubGlobal("fetch", fetchMock);
+
+  await expect(fetchBehindForks("bench-1")).resolves.toEqual([
+    { taskId: taskId(7), org: "dev-contributor", name: "widget-fork", fromVersion: 1, toVersion: 3 },
+    { taskId: taskId(8), org: "dev-contributor", name: "other-fork", fromVersion: 2, toVersion: 4 },
+  ]);
+  expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+    apiUrl("/custom-benchmarks/bench-1/behind-forks?limit=500"),
+    apiUrl("/custom-benchmarks/bench-1/behind-forks?limit=500&cursor=41"),
+  ]);
+});
+
+it("continues after an empty page when its cursor is non-null", async () => {
+  const fetchMock = vi
+    .fn<(url: string) => Promise<Response>>()
+    .mockResolvedValueOnce(json(200, { revision: "2026-11-15T12:00:00Z", items: [], next_cursor: 12 }))
+    .mockResolvedValueOnce(
+      json(200, {
+        revision: "2026-11-15T12:00:00Z", items: [
+          { task_id: taskId(8), org: "dev-contributor", name: "other-fork", from_version: 2, to_version: 4 },
+        ],
+        next_cursor: null,
+      }),
+    );
+  vi.stubGlobal("fetch", fetchMock);
+
+  await expect(fetchBehindForks("bench-1")).resolves.toEqual([
+    { taskId: taskId(8), org: "dev-contributor", name: "other-fork", fromVersion: 2, toVersion: 4 },
+  ]);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(String(fetchMock.mock.calls[1]?.[0])).toBe(
+    apiUrl("/custom-benchmarks/bench-1/behind-forks?limit=500&cursor=12"),
+  );
+});
+
+it("stops on a full last page when its cursor is null", async () => {
+  const items = Array.from({ length: 500 }, (_, index) => ({
+    task_id: taskId(index + 1),
+    org: "dev-contributor",
+    name: `widget-${index + 1}`,
+    from_version: 1,
+    to_version: 2,
+  }));
+  const fetchMock = vi.fn<(url: string) => Promise<Response>>(async () =>
+    json(200, { revision: "2026-11-15T12:00:00Z", items, next_cursor: null }),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+
+  await expect(fetchBehindForks("bench-1")).resolves.toHaveLength(500);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+it("propagates a server error from a later page", async () => {
+  const fetchMock = vi
+    .fn<(url: string) => Promise<Response>>()
+    .mockResolvedValueOnce(json(200, { revision: "2026-11-15T12:00:00Z", items: [], next_cursor: 12 }))
+    .mockResolvedValueOnce(json(409, { detail: "benchmark is no longer editable" }));
+  vi.stubGlobal("fetch", fetchMock);
+
+  const failure = await fetchBehindForks("bench-1").catch((error: unknown) => error);
+
+  expect(failure).toBeInstanceOf(CustomBenchmarkRequestError);
+  expect((failure as Error).message).toBe("benchmark is no longer editable");
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+it("rejects a cursor that does not advance", async () => {
+  const fetchMock = vi
+    .fn<(url: string) => Promise<Response>>()
+    .mockResolvedValueOnce(json(200, { revision: "2026-11-15T12:00:00Z", items: [], next_cursor: 12 }))
+    .mockResolvedValueOnce(json(200, { revision: "2026-11-15T12:00:00Z", items: [], next_cursor: 12 }));
+  vi.stubGlobal("fetch", fetchMock);
+
+  await expect(fetchBehindForks("bench-1")).rejects.toThrow("Behind-forks cursor did not advance");
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+it("stops pagination when a pending request aborts", async () => {
+  const fetchMock = vi.fn((_url: string, init: RequestInit) =>
+    new Promise<Response>((_resolve, reject) => {
+      init.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+    }),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  const controller = new AbortController();
+
+  const request = fetchBehindForks("bench-1", controller.signal);
+  controller.abort();
+
+  await expect(request).rejects.toMatchObject({ name: "AbortError" });
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+it("does not start another page when abort races with a successful response", async () => {
+  let resolvePage!: (response: Response) => void;
+  const pendingPage = new Promise<Response>((resolve) => {
+    resolvePage = resolve;
+  });
+  const fetchMock = vi.fn(() => pendingPage);
+  vi.stubGlobal("fetch", fetchMock);
+  const controller = new AbortController();
+
+  const request = fetchBehindForks("bench-1", controller.signal);
+  controller.abort();
+  resolvePage(json(200, { revision: "2026-11-15T12:00:00Z", items: [], next_cursor: 12 }));
+
+  await expect(request).rejects.toMatchObject({ name: "AbortError" });
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+/** A paged behind-fork read with a membership revision. */
+function behindPage(ids: number[], revision: string, next_cursor: number | null) {
+  return json(200, {
+    revision,
+    items: ids.map((index) => ({ task_id: taskId(index), org: "dev-contributor", name: `fork-${index}`, from_version: 1, to_version: 2 })),
+    next_cursor,
+  });
+}
+
+it.each([false, true])("restarts the complete behind list when the revision changes (empty last page: %s)", async (empty) => {
+  const first = "2026-11-15T12:00:00Z";
+  const moved = "2026-11-15T12:01:00Z";
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(behindPage([1], first, 12))
+    .mockResolvedValueOnce(behindPage(empty ? [] : [2], moved, null))
+    .mockResolvedValueOnce(behindPage([2], moved, 12))
+    .mockResolvedValueOnce(behindPage([1], moved, null));
+  vi.stubGlobal("fetch", fetchMock);
+
+  const rows = await fetchBehindForks("bench-1");
+
+  expect(rows.map((row) => row.taskId)).toEqual([taskId(2), taskId(1)]);
+  expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+    apiUrl("/custom-benchmarks/bench-1/behind-forks?limit=500"),
+    apiUrl("/custom-benchmarks/bench-1/behind-forks?limit=500&cursor=12"),
+    apiUrl("/custom-benchmarks/bench-1/behind-forks?limit=500"),
+    apiUrl("/custom-benchmarks/bench-1/behind-forks?limit=500&cursor=12"),
+  ]);
+});
+
+it.each([true, false])("rejects duplicate task ids within a stable revision (same page: %s)", async (samePage) => {
+  const revision = "2026-11-15T12:00:00Z";
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(behindPage(samePage ? [1, 1] : [1], revision, samePage ? null : 12))
+    .mockResolvedValueOnce(behindPage([1], revision, null));
+  vi.stubGlobal("fetch", fetchMock);
+
+  await expect(fetchBehindForks("bench-1")).rejects.toThrow("Duplicate behind-fork task id");
+  expect(fetchMock).toHaveBeenCalledTimes(samePage ? 1 : 2);
+});
+
+it("does not restart a changed revision after cancellation", async () => {
+  const controller = new AbortController();
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(behindPage([1], "2026-11-15T12:00:00Z", 12))
+    .mockImplementationOnce(async () => {
+      controller.abort();
+      return behindPage([], "2026-11-15T12:01:00Z", null);
+    });
+  vi.stubGlobal("fetch", fetchMock);
+
+  await expect(fetchBehindForks("bench-1", controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+it.each([true, false])("reads only update availability from the summary endpoint (%s)", async (hasUpdates) => {
+  const fetchMock = vi.fn().mockResolvedValue(json(200, { has_updates: hasUpdates }));
+  vi.stubGlobal("fetch", fetchMock);
+  const signal = new AbortController().signal;
+
+  await expect(fetchBehindForksSummary("bench-1", signal)).resolves.toBe(hasUpdates);
+  expect(fetchMock).toHaveBeenCalledWith(
+    apiUrl("/custom-benchmarks/bench-1/behind-forks/summary"),
+    expect.objectContaining({ signal }),
+  );
 });

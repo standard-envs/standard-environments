@@ -457,6 +457,15 @@ cut short by a new notice. Asks a long wait leaves are woken by the reconcile's
 `compute-usage-asks` row (`wake_compute_usage_asks`, every 5 minutes), which sends the
 notice whenever any compute usage ask waits.
 
+The control worker also runs the stored run row consumer (`run_list_rows`,
+`okf/architectures/run-submission.md` "Stored run rows") beside it, in the same `consumers`
+map. It subscribes to `queue:run-list` and at its first pass asks once for every listed run
+with no stored row or a row of another shape. That ask and every pass, one with no asks too,
+record the build once no listed run is stale (`record_built_shape`). After a pass it waits for the next ask, and asks
+that arrive during a pass start one more at once; a pass with a failed run rests one to 30
+seconds, doubling. It and the run group summary consumer run the same loop, `serve_asks` in
+`services/ask_consumer.py`, each passing its own subject, start ask, pass and gap.
+
 A job held on an image publish has `wait_reason='image_publish'` and sits in
 the PREPARE phase. Each look (`job_prepare_wait`) reads the
 dataset's images workflow (`images_workflow_id(<org>)` of the task or draft,
@@ -1389,7 +1398,9 @@ and Deploy, and failed projections, which a release with a fix then projects. Th
 failed, so it reads as stale until that pass. `ge-ingest score-projection-check [--family ORG/NAME]` compares every
 stored field with a fresh projection and skips families with queue rows (a migration's
 leftovers or a failed projection); it exits 1 on any difference or any skipped family.
-A `--family` that names no task is refused with exit 2 rather than reported clean. A
+A `--family` that names no task is refused with exit 2 rather than reported clean. It reads
+each family in its own transaction, so a migration waits on one family's read rather than the
+whole check (2026-11-15: one 30-minute transaction stalled a migration and site reads). A
 change to what the projector reads or writes (its code, `TOOL_CLASSES`, `SHELL_TOOLS`,
 `COMMAND_CLASSES` or the metric registry) needs a re-projection: `--requeue` queues each
 family in its own transaction, whose commit projects it, or the migration that adds a
@@ -1520,3 +1531,5 @@ This note does not say the alert's lines are gone: the effect on production is j
 A library or settings module a workflow's package imports at module level, such as `ge_worker/__init__.py`'s chain, is added to that list.
 
 The `TMPRL1101` lines of 2026-11-07 to 2026-11-14 came from replays rather than imports: 414 in 7 days, every workflow type, and 412 of them with no workflow frame on the stack, meaning the run was not executing when its 2 s ran out. The worker process sat near one full core in those minutes. Each release restarts the worker and empties its workflow cache (189 starts in those 7 days), and the waiting jobs are woken within minutes of a start, so every queued `JobWorkflow` replayed its whole history at once on one interpreter: on a laptop, a cold replay of that 1,053-event production history took 0.26 s, and 50 of them took 10.5 s. Workflow tasks then outlived their 10 s timeout and were redone. `JobWorkflow` now continues as new when a wait ends ([temporal-orchestration](../architectures/temporal-orchestration.md)), so a replay covers one wait. `test_job_workflow_continue_as_new.py` checks that after 40 wakes no run in the chain is longer than after one, that a run open at deploy continues at its next wake, and replays `tests/data/job_workflow_continue_after_wait_history.json`, recorded across that upgrade.
+
+The `child exception was never retrieved` ERROR line from `temporalio.worker._workflow_instance` (about 100 lines from 2026-11-08 to 2026-11-15) came from `ReconcileWorkflow` dropping each housekeeping child's handle, so a failed child's result was never read. Each handle now gets a done callback that reads its exception and logs a failure delivered while the parent run is open at WARNING, without another asyncio task. It ignores both asyncio task cancellation and Temporal child cancellation (`ChildWorkflowError` caused by `CancelledError`), so an expected cancellation logs no failure warning. An abandoned child that fails after the parent continues as new does not deliver that failure to the closed run or carry into the new one ([Temporal child workflows](https://docs.temporal.io/child-workflows)), so the old parent logs no warning for it. The local-server regression in `test_reconcile_workflow.py` checks that boundary and that fast rows continue; it characterizes existing Temporal behavior and passes without the callback too. This does not claim the alert's other lines are gone; their effect on production is judged from the alert and worker logs after the change ships.

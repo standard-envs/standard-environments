@@ -209,6 +209,16 @@ class ApiSettings(BaseSettings):
     github_app_client_secret: SecretStr | None = Field(default=None, exclude=True)
     #: The App's PEM key; an env file holds it on one line with `\n` escapes.
     github_app_private_key: SecretStr | None = Field(default=None, exclude=True)
+    #: The review runners' own GitHub App (`GE_API_REVIEW_RUNNERS_*`); with any of
+    #: these five unset, `/github/review-runners` answers 404.
+    review_runners_app_id: int | None = None
+    review_runners_private_key: SecretStr | None = Field(default=None, exclude=True)
+    review_runners_webhook_secret: SecretStr | None = Field(default=None, exclude=True)
+    #: The runner image by digest, and the account its Batch VM runs as.
+    review_runners_image: str | None = None
+    review_runners_service_account: str | None = None
+    #: The runner VM's machine type.
+    review_runners_machine_type: str = "e2-medium"
     #: How often the deletion reconcile runs; People calls the sync stale after three.
     identity_sync_interval_seconds: int = Field(default=300, gt=0)
     #: The billing export table (`project.dataset.table`) a month close totals the
@@ -221,7 +231,9 @@ class ApiSettings(BaseSettings):
         exclude=True,
     )
 
-    @field_validator("github_app_private_key", mode="before")
+    @field_validator(
+        "github_app_private_key", "review_runners_private_key", mode="before"
+    )
     @classmethod
     def _unescape_pem(cls, value: object) -> object:
         """Restore the newlines an env file's one-line `\n` escapes stand for."""

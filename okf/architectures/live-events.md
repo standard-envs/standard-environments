@@ -297,6 +297,19 @@ consumer waits on that notice alone and retries only a failed pass, on a backoff
 doubles with no ceiling. The shared reconcile's `compute-usage-asks` row is the recovery: every
 5 minutes it sends the notice when any ask waits. Nothing on the page subscribes to it.
 
+A stored run row works the same way (revision `577af28f5169`, 2026-11-14). Each table in
+`services/run_list_rows.py` `ASK_TABLES` appends to `run_list_asks` in the writer's commit,
+once per run per commit, and that insert sends `queue:run-list` to the worker's
+`run_list_rows` consumer. A run write the calculator reads, such as a status change, so sends
+`queue:run-list` on the live channel beside the run's page subjects. A row's own write sends
+page subjects too (revision `8c3e5a17d924`, 2026-11-15): the `live_change_write` trigger on
+`run_list_rows` fires per row on an insert, a delete, or an update that names `digest`, and
+sends `job_stage:<job>` and, unless the submitter is NULL, `user_runs:<submitter>`. The pass
+writes the row after the run's own commit has already told pages, so a page that re-read on
+that commit hears again when the stored values land. An update that does not name `digest`
+sends nothing; the pass's upsert always names it, so a rewrite with the same digest sends
+too (Postgres's `UPDATE OF` rule, read from the migration and not tested).
+
 | Kind | Key | Who may hear it |
 |---|---|---|
 | `job`, `trial`, `run_group` | row id | the `sync_reads` read rule of the same name |
@@ -312,6 +325,7 @@ doubles with no ceiling. The shared reconcile's `compute-usage-asks` row is the 
 | `docs_drafts` | none | Admin and Dev operators: documentation draft changes |
 | `pipelines` | none | any signed-in viewer: the pipelines page lists every run |
 | `community` | none | any signed-in viewer: a published custom benchmark changed or was unpublished |
+| `platform_models` | none | any signed-in viewer: a background refresh replaced a platform gateway listing a roster or judge read had already answered with; sent by `wake_platform_model_pages` (no table trigger: the listing lives in LiteLLM), heard by `useAgentRoster`, `useJudgeCatalog` and the vault's roster read |
 | `leaderboard` | benchmark or dataset id | any signed-in viewer (`open_id`: the key must be a row id): a stored leaderboard page of that owner was written |
 | `activity` | none | the owner alone (`owner` kind): Settings > Activity |
 

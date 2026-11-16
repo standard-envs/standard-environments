@@ -217,7 +217,8 @@ and task suggestions where they apply), Criteria (the layout's `criteria` slot),
 Environment (runtime profile, MCP servers, bundle download), Files, Runs, and Gate
 checks (the nop and oracle rungs, then the Harbor Analyze report). The header shows
 the title, version, domain and category beside the name, a fork's "behind origin vN → vM" chip
-when its origin has a newer accepted version the viewer may open, with Harbor checks and its report
+when its origin has a newer accepted version the viewer may open, and the owner's "Update to vM"
+button beside it when `fork_origin.can_update` is true, with Harbor checks and its report
 card (see "Harbor checks" below); like the draft and bench pages' headers, it wraps onto more rows when
 narrow (the docs panel open) rather than scrolling sideways, so those buttons stay in view. Instruction lists the task's
 tags. Instruction and criteria are read-only on this page for every viewer: its preview
@@ -319,7 +320,14 @@ with the reason as its title, on both pages; the header select-all skips such ro
 unticked. A task read without the field (the API before `run_readiness`) shows
 nothing extra. A fork's row whose read carries `fork_origin` with a `latest_version` shows a
 "behind origin vN → vM" chip beside its state chip (`ForkOriginChip`, the same chip the task page
-header shows; `okf/datasets/custom-benchmarks.md`, Where it shows). The dataset page remembers every blocked task on the pages it has visited: it
+header shows; `okf/datasets/custom-benchmarks.md`, Where it shows). One Update control per row
+(#1841, third slice): on the Tasks tab of a custom benchmark the reader owns and may edit, the
+action is the row menu's "Update to latest version" and the page passes `updateInRowMenu`, the same
+condition that adds the item (`updateInMenu`: `editable`, `canWrite`, and the reader owns it).
+Everywhere else (/tasks My tasks and Forks, a curated benchmark's rows, a custom benchmark the
+reader cannot edit or edits through a share) the inline "Update to vM" button stays beside the
+chip, outside the row link, when `fork_origin.can_update` is true. `task-set-table.test.tsx` and
+`custom-benchmark-detail.update.test.tsx` cover both cases. The dataset page remembers every blocked task on the pages it has visited: it
 withholds "Select entire benchmark" from then on, ends an all-mode selection when
 a blocked task turns up, and keeps a blocked pick that is still ticked out of the
 launch and out of the subset-cap count. Rows never visited are not visible, so the

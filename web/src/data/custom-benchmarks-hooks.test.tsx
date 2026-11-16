@@ -7,6 +7,8 @@ import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from 
 import * as roundsApi from "./custom-benchmark-rounds-client";
 import * as customBenchmarksApi from "./custom-benchmarks-client";
 import {
+  customBenchmarkKeys,
+  useBehindForksSummary,
   useCommunityBenchmarks,
   useCustomBenchmarkRounds,
   useTaxonomyRegistry,
@@ -82,4 +84,20 @@ it("re-reads the Community list when a published benchmark changes", async () =>
   expect(fetch).toHaveBeenCalledTimes(2);
   mounted.unmount();
   vi.unstubAllGlobals();
+});
+
+it("refreshes the summary with the existing behind-list and benchmark invalidations", async () => {
+  const fetch = vi.spyOn(customBenchmarksApi, "fetchBehindForksSummary").mockResolvedValue(true);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** Provides this test's invalidation scope. */
+  function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  }
+  const mounted = renderHook(() => useBehindForksSummary("owner", "bench-1", true), { wrapper: Wrapper });
+  await waitFor(() => expect(mounted.result.current.data).toBe(true));
+  await act(async () => { await client.invalidateQueries({ queryKey: customBenchmarkKeys.behindForks("owner", "bench-1") }); });
+  expect(fetch).toHaveBeenCalledTimes(2);
+  await act(async () => { await client.invalidateQueries({ queryKey: customBenchmarkKeys.all("owner") }); });
+  expect(fetch).toHaveBeenCalledTimes(3);
+  mounted.unmount();
 });

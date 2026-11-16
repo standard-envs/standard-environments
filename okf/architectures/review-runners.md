@@ -1,0 +1,124 @@
+---
+type: architecture
+title: "Review runners on GCP Batch"
+description: "How a queued review job on GitHub gets its own one-job Actions runner on a Batch VM in our project: the webhook route, the per-job binding, the runner image and the VM's account."
+resource: "services/api/src/ge_api/services/review_runners.py"
+status: draft
+tags: [code-review, github-actions, gcp-batch, security]
+timestamp: "2026-11-15T17:00:00Z"
+sources:
+  - resource: "services/api/src/ge_api/services/review_runners.py"
+  - resource: "services/api/src/ge_api/routers/review_runners.py"
+  - resource: "web/src/app/api/github/review-runners/route.ts"
+  - resource: "images/review-runner/Dockerfile"
+  - resource: "images/review-runner/entrypoint.sh"
+  - resource: "infra/control-plane/dev/review_runners.tf"
+  - resource: "packages/ge-core/src/ge_core/gcp_batch/client.py"
+related:
+  - "okf/architectures/code-review-plugin.md"
+  - "okf/architectures/security-threat-model.md"
+  - "okf/architectures/gcp-control-plane.md"
+  - "okf/runbooks/main-vm.md"
+depends_on: []
+covers:
+  - "services/api/src/ge_api/services/review_runners.py"
+  - "services/api/src/ge_api/routers/review_runners.py"
+  - "services/api/tests/test_review_runners.py"
+  - "web/src/app/api/github/review-runners/*.ts"
+  - "images/review-runner/*"
+  - "infra/control-plane/dev/review_runners.tf"
+  - "infra/control-plane/dev/tests/review_runners.tftest.hcl"
+  - "packages/ge-core/tests/test_review_runner_access.py"
+---
+
+# Review runners on GCP Batch
+
+A GitHub Actions job whose `runs-on` carries both `self-hosted` and `review` runs on a VM in our GCP project. The API starts one VM for each such job when GitHub queues it and deletes it when the job ends. The workflow file, its steps, its secrets and what it posts are GitHub's as before; only the machine is ours.
+
+No workflow asks for these labels yet (2026-11-15). `code-review.yml` and `open-code-review.yml` still say `runs-on: ubuntu-latest`, and switching them is a later change.
+
+## Flow
+
+1. GitHub queues the job and the GitHub App `standardenvs-review-runners` sends a `workflow_job` delivery to `POST /api/github/review-runners`.
+2. The web route (`web/src/app/api/github/review-runners/route.ts`) is outside the AuthKit matcher, because GitHub calls with a signature and no session. It refuses a body over 256 KiB, forwards the raw bytes with `X-Hub-Signature-256` and `X-GitHub-Event` to the API's `/github/review-runners`, and returns the API's status with an empty body, or 503 when the API is unreachable.
+3. The API route checks the signature (HMAC-SHA256 of the raw body under the App's webhook secret) and reads the job: its id, repository, installation, labels and the runner GitHub gave it.
+4. For `queued`, `launch` asks GitHub whether the job still waits, asks for a just-in-time runner configuration named `review-runner-<job id>` carrying the job's own labels, and creates a Batch job of the same name with the configuration in `RUNNER_JIT_CONFIG`. If Batch still holds that job id from an earlier VM that is being deleted, the runner is removed and the delivery fails with 500, like any Batch refusal. If GitHub already holds the runner's name (409), the delivery answers 200 when that runner's Batch job exists and 500 when it does not, and removes nothing. After the VM is created the API asks GitHub once more whether the job has ended. A job cancelled meanwhile has its idle runner removed and its VM deleted. A job that another runner took (possible when jobs share labels) keeps its runner, which then serves the job whose runner that was. A cancel that lands after that check leaves the VM until its 65-minute limit.
+5. Batch starts a VM, the container's entrypoint starts the runner with that configuration, the runner takes its job, runs it and exits, and Batch deletes the VM.
+6. For `completed`, `retire` deletes the Batch job of the runner that ran the job. A job that left the queue without a runner (a newer push cancelled it) has its unused runner removed from GitHub first, then its Batch job deleted. A runner GitHub lists as `busy`, or refuses to delete with 422, keeps its VM.
+
+The route keeps no state and reads nothing on a timer. Each delivery gets one installation token, scoped to the delivery's repository with `administration: write` and `actions: read`.
+
+## One runner, one job
+
+GitHub gives a waiting job to any idle runner that has all of the job's labels. The runner is registered with exactly the labels the job asked for, so a workflow that adds a label naming its run keeps the runner for itself:
+
+```yaml
+runs-on: [self-hosted, review, "review-${{ github.run_id }}-${{ github.run_attempt }}"]
+```
+
+Without the third label the runners form a pool. A runner left over from a cancelled job could then take a later job near the end of its 65 minutes and be deleted mid-review.
+
+## What the route answers
+
+| Delivery | Answer | Effect |
+| --- | --- | --- |
+| Any, while one of the five settings below is unset | 404 | None |
+| Signature missing or not GitHub's | 401 | None; GitHub and Batch are not called |
+| `queued` with both labels, job still waiting | 202 | One runner registered, one Batch job created |
+| `queued` again, or after the job started or ended | 200 | None: the job no longer waits, or GitHub already holds the runner's name (409) and its Batch job exists |
+| `queued` again while GitHub holds the runner's name and Batch has no job for it | 500 | None; nothing is removed or started |
+| `queued` while Batch still holds the job id | 500 | The runner is removed; no VM starts |
+| `queued` for a job cancelled while its VM was created | 200 | The idle runner is removed and the VM deleted |
+| `completed` with both labels | 200 | The runner's Batch job is deleted |
+| Another event, another action, or other labels | 200 | None |
+
+If Batch refuses the job, the runner is removed from GitHub and the delivery fails with 500. If that removal fails too, the API logs `review runner <name> has no VM and stays registered` and the delivery still reports Batch's error. A redelivery of that event then finds the runner's name taken with no Batch job, fails with 500 and starts nothing, because the API cannot tell that leftover from a launch another delivery is still making. The way out is to re-run the job (a new job gets a new runner) or remove the runner in the repository's settings and redeliver. GitHub does not send a failed delivery again, so that job waits until someone re-runs it or redelivers the event from the App's Advanced page.
+
+The route does its work before it answers, so GitHub's delivery log shows whether a runner started. The web relay and GitHub both stop waiting after 10 seconds; a start slower than that is logged by GitHub as failed even when the VM does start.
+
+The route serves every repository the App is installed on, and the App is installed on this repository alone. The one-job configuration is in the Batch job's plain environment until the job is deleted, readable by project members who can read Batch jobs: Batch's secret variables name Secret Manager versions, and the VM's account reads no secret.
+
+## The runner image
+
+`images/review-runner/Dockerfile` builds on Ubuntu 24.04 by digest, the release `ubuntu-latest` is. It holds the Actions runner 2.338.2 (SHA256 from its release notes), Node from `.nvmrc` through the web image's installer, and git, Python, jq, make, curl, tar, unzip, xz and zstd. The `runner` user has uid 1001, has no sudo and owns `/opt/node`, so `npm install -g` works without it. A step that needs root fails here, unlike on a hosted runner. The actions the workflows call install the rest themselves.
+
+The image is built by hand for `linux/amd64` and named by digest in `GE_API_REVIEW_RUNNERS_IMAGE`; no release rebuilds it. The entrypoint unsets `RUNNER_JIT_CONFIG` before it starts the runner, so job steps do not inherit it.
+
+## The VM and its account
+
+The Batch job is the trial lane's shape with three differences, set in `RunnerShape.request` through two fields on `BatchJobRequest`:
+
+- **Bridged network.** The trial runner uses the host network to keep the VM's token. The review container is bridged, so the VM's `DOCKER-USER` rule drops its TCP to the metadata address and it cannot get the VM's token.
+- **No host path.** The Docker socket and `/work` are not bound, so the container cannot start other containers or read the host.
+- **Four security options.** `seccomp`, `apparmor` and `systempaths` are unconfined because Codex's sandbox creates user namespaces and mounts `/proc` in them, which Docker's defaults refuse. They add no capability: the `runner` user's effective set is empty. Unmasked, `/proc/sys` is writable by root in the container, and `kernel.core_pattern` there runs a program as root on the VM. So the image has no sudo and `no-new-privileges` stops a setuid binary from raising the user, which leaves the job no way to become root. `open-code-review.yml` calls `sudo -n sysctl` only when `kernel.apparmor_restrict_unprivileged_userns` reads 1, so it needs no root while the VM's host has it at 0 or absent.
+
+The VM is `STANDARD`, never Spot, has a 65-minute limit (the workflows stop at 60) and no retry. It runs as `ge-review-runner` (`infra/control-plane/dev/review_runners.tf`), which reports to Batch, writes logs and reads the `ge` image repository. `test_review_runner_access.py` fails if any other Terraform file names that account. The Batch worker account submits the job and may act as the runner account.
+
+## Settings
+
+All five are in `ge-main-control-plane-env` (`infra/main-vm/env.example`): `GE_API_REVIEW_RUNNERS_APP_ID`, `_PRIVATE_KEY`, `_WEBHOOK_SECRET`, `_IMAGE` and `_SERVICE_ACCOUNT`. `GE_API_REVIEW_RUNNERS_MACHINE_TYPE` defaults to `e2-medium`. The project, region, network, boot image and disk size are the Batch lane's (`GE_GCPBATCH__*`).
+
+## Turning it on
+
+Each step changes production and needs the principal's yes.
+
+1. Apply `infra/control-plane/dev` and read `terraform output review_runner_service_account`.
+2. Build and push the image from a clean checkout, and note its digest:
+   ```
+   docker buildx build --platform linux/amd64 -f images/review-runner/Dockerfile \
+     --build-arg GE_SOURCE_COMMIT="$(git rev-parse HEAD)" \
+     -t us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/review-runner:"$(git rev-parse --short HEAD)" --push .
+   ```
+3. Add the five settings as a new version of `ge-main-control-plane-env` and rewrite the VM's env file ([main VM](../runbooks/main-vm.md)).
+4. Set the App's webhook URL to `https://dev.standardenvs.com/api/github/review-runners`.
+5. Install the App on this repository alone.
+
+## Not yet proven on GitHub (2026-11-15)
+
+The tests use stand-ins for GitHub and Batch. These five are checked by the first run on a scratch branch, before either workflow is switched:
+
+- that an installation token with `administration: write` may call `generate-jitconfig`;
+- that a just-in-time runner carries only the labels it was given;
+- that GitHub answers 422 when asked to delete a runner that is running a job;
+- how long a Batch VM takes to start, which delays the review's start by that much;
+- that `kernel.apparmor_restrict_unprivileged_userns` is 0 or absent on the VM's Debian 12 host, and that the image built without sudo runs the runner (no image was built after the sudo was dropped).

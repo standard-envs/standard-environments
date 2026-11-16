@@ -76,6 +76,11 @@ output "plugin_run_service_account" {
   value = google_service_account.plugin_run.email
 }
 
+# GE_API_REVIEW_RUNNERS_SERVICE_ACCOUNT: the account a review runner's Batch VM runs as.
+output "review_runner_service_account" {
+  value = google_service_account.review_runner.email
+}
+
 # Each deployment's pull subscription for Cloud Run execution-end events.
 output "run_events_subscriptions" {
   value = { for deployment, sub in google_pubsub_subscription.run_events : deployment => sub.id }

@@ -423,6 +423,8 @@ export const liveSubject = {
   /** Fires when a benchmark's or dataset's leaderboard page is stored; a Building page waits on it. */
   leaderboard: (id: string | null | undefined) => (id ? `leaderboard:${id}` : null),
   scores: "scores",
+  /** A platform gateway listing a background refresh replaced after the roster or judge read answered. */
+  platformModels: "platform_models",
   pipelines: "pipelines",
   /** Any change to a published benchmark, or its unpublish. */
   community: "community",

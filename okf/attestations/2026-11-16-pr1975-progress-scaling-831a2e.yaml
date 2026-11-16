@@ -1,0 +1,7 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/pr1975-progress-scaling"
+  at: "2026-11-16T00:43:57Z"
+  kind: reread
+  status: pass
+  method: "Reread the bulk-dialog paragraph against the per-member snapshot store, incremental checking/ready counters, row and action subscriptions, bounded 500-row display, and the complete sequential preview/save loops. Reviewed controlled jsdom before/after measurements at 100/250/500 and a 100000-member after run plus component/store regressions. Real browser layout, HTTP timing and production performance were not measured; other note sections were not reverified."
+  details: "Member progress no longer clones growing maps or rerenders/scans the entire selection per response. Previous/Next displays 500 rows while all members continue to be checked and every ready member is saved; offscreen progress and target versions persist."

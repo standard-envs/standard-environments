@@ -1,0 +1,32 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat/analysis-all-chip"
+  at: "2026-11-15T15:57:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because it watches landing/**. Searched it for analysis.ts, the Analysis tile, chips and DESIGN.md: it covers only the se-landing Worker deploy (deploy-landing.yml), which this change leaves alone. Body not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat/analysis-all-chip"
+  at: "2026-11-15T15:57:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because it depends on analyze-board.md. Searched it for sector, SectorMix, pair and All: it names no sector card or pair chip, so the All chip changes nothing it states. Body not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/feat/analysis-all-chip"
+  at: "2026-11-15T15:57:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because it watches docs_seed/*.json. Only guide text changed (analyze.json sector paragraphs, custom-benchmarks.json Analysis bullet and a control-table row); no block type, id scheme or seeding rule it describes changed. Body not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/analysis-all-chip"
+  at: "2026-11-15T15:57:19Z"
+  kind: reread
+  status: pass
+  method: "Read the card paragraph against board-sectors.tsx SectorMix and board-charts.ts overallScores/pairScores; board-sectors.test.tsx and board-charts.test.ts All tests failed before and pass after (287/287 in analyze-board). The rest of the note was not re-read."
+  details: "Sector card: an All chip before the pairs, picked first, counting sectors.gate.tasks, lighting no slice; a dropped pick falls back to All; overallScores draws m.row('reward', id) through ranked upright."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/analysis-all-chip"
+  at: "2026-11-15T15:57:20Z"
+  kind: reread
+  status: pass
+  method: "Read the tile paragraph against analysis.ts allShown/pairShown/showing/render/set; public-analysis.test.mjs All tests failed before and pass after (landing 198/198). The rest of the note was not re-read."
+  details: "Public Analysis tile: an All chip, picked on load, drawing each leaderboard row's mean_score coloured by slotsBeside, counting task_count, covered_tasks on hover; dropped pick falls back to All; a leaderboard-only change redraws."

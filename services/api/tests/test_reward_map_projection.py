@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 import sqlalchemy as sa
+from harbor_dataset_test_support import session_scope_for
 from sqlalchemy.exc import IntegrityError
 from test_custom_benchmark_rounds_api import OWNER, _trial
 from test_dataset_reads_api import _digest, _publication
@@ -261,7 +262,7 @@ async def test_rescore_finds_mapped_families_and_reports_before_and_after(
 
     mapped = await mapped_families(session)
     assert mapped == {(task.org, task.name): "datacurve/deep-swe-1-1"}
-    [delta] = await rescore_report(session, mapped)
+    [delta] = await rescore_report(session_scope_for(session), mapped)
     assert (delta.trials, delta.changed) == (1, 1)
     assert (delta.mean_before, delta.mean_after) == (0.0, 59 / 60)
     assert (delta.solved_before, delta.solved_after) == (0, 0)

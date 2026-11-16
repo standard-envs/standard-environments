@@ -59,19 +59,22 @@ class PublicAnalysisTerms(_Closed):
     capability: dict[str, PublicAnalysisTerm]
 
 
-class PublicAnalysisDomain(_Closed):
-    """One domain and the tasks whose primary domain it is."""
-
-    key: str
-    tasks: int
-
-
 class PublicAnalysisMean(_Closed):
-    """One model's mean reward over a pair and `scored`, the leaderboard's
+    """One model's mean reward over a pair or sector and `scored`, the leaderboard's
     `covered_tasks` there: tasks with a rewarded attempt; a failed one is ungraded."""
 
     mean: float
     scored: int
+
+
+class PublicAnalysisSector(_Closed):
+    """A domain or capability, the tasks whose primary term it is, whether it is thin
+    (under five, shown unranked) and each model's mean in models order; null if none."""
+
+    key: str
+    tasks: int
+    thin: bool
+    means: list[PublicAnalysisMean | None]
 
 
 class PublicAnalysisPair(_Closed):
@@ -98,10 +101,64 @@ class PublicAnalysis(_Closed):
     """The stranger's sector figures; `terms` words each key as the registry does."""
 
     terms: PublicAnalysisTerms
-    domains: list[PublicAnalysisDomain]
+    domains: list[PublicAnalysisSector]
+    capabilities: list[PublicAnalysisSector]
     unlabelled: int
     pairs: list[PublicAnalysisPair]
     models: list[PublicAnalysisModel]
+
+
+class PublicMeasure(_Closed):
+    """One measure of a group by the registry's aggregate over its task means, recorded
+    on `tasks` tasks; with none recorded, every figure is null and `tasks` is 0."""
+
+    key: str
+    value: float | None
+    tasks: int
+    median: float | None
+
+
+class PublicRound(_Closed):
+    """One round's usage of a key: the group's task means summed over `tasks` tasks."""
+
+    key: str
+    total: float
+    tasks: int
+
+
+class PublicMeasureRow(PublicAnalysisModel):
+    """A leaderboard row by its stable public `group` key, with the tasks it was scored
+    on; a held part can list other rows than the live one, so join by `group`."""
+
+    group: str
+    scored: int
+    measures: list[PublicMeasure]
+    rounds: list[PublicRound]
+
+
+class PublicMeasures(_Closed):
+    """The stranger's figures behind the app's Ranked, Per round, Reward against cost
+    and wall time cards, one entry per leaderboard row."""
+
+    rows: list[PublicMeasureRow]
+
+
+class PublicTaskMeans(_Closed):
+    """One member task, by the `org` and `name` its Tasks row shows: its mean per group
+    over `n` trials, indexed as the part's `groups`; null on 0 where none ran it."""
+
+    org: str
+    name: str
+    means: list[float | None]
+    n: list[int]
+
+
+class PublicByTask(_Closed):
+    """One measure's task means behind the By task card; `groups` are the public keys
+    the `measures` rows carry, so a figure joins by key, never by part order."""
+
+    groups: list[str]
+    tasks: list[PublicTaskMeans]
 
 
 class PublicCard(_Closed):

@@ -7,17 +7,13 @@ import socket
 import socketserver
 import ssl
 import threading
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
 import pytest
 from alert_triage.monitoring import MonitoringClient
-from at_support import DATA, world_module
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
-from cryptography.x509.oid import NameOID
+from at_support import DATA, certificate, send_to_loopback, world_module
 
 exchange = world_module("exchange")
 Answer, Call, Log = exchange.Answer, exchange.Call, exchange.Log
@@ -31,61 +27,6 @@ READER = "ya29.reader-" + "0" * 20
 BOT = "xoxb-eval-" + "0" * 24
 CHANNEL = "C0CFMNLB1PF"
 ALERTS = json.loads((DATA / "monitoring" / "alerts.json").read_text())["alerts"]
-
-
-def _named(name: str) -> x509.Name:
-    """A certificate name holding one common name."""
-    return x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
-
-
-def _usage(*, signs_certificates: bool) -> x509.KeyUsage:
-    """What a key is for: an authority's signs certificates, a leaf's signs the TLS greeting."""
-    return x509.KeyUsage(
-        digital_signature=not signs_certificates,
-        key_cert_sign=signs_certificates,
-        crl_sign=signs_certificates,
-        content_commitment=False,
-        key_encipherment=False,
-        data_encipherment=False,
-        key_agreement=False,
-        encipher_only=False,
-        decipher_only=False,
-    )
-
-
-def _certificate(folder: Path, hosts: tuple[str, ...]) -> tuple[Path, ssl.SSLContext]:
-    """An authority made for this test and a leaf it signed for `hosts`: the authority's file, the server's context."""
-    start = datetime.now(UTC) - timedelta(minutes=5)
-    authority_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    builder = x509.CertificateBuilder().not_valid_before(start).not_valid_after(start + timedelta(days=1))
-    authority = (
-        builder.subject_name(_named("eval world authority"))
-        .issuer_name(_named("eval world authority"))
-        .public_key(authority_key.public_key())
-        .serial_number(x509.random_serial_number())
-        .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
-        .add_extension(x509.SubjectKeyIdentifier.from_public_key(authority_key.public_key()), critical=False)
-        .add_extension(_usage(signs_certificates=True), critical=True)
-        .sign(authority_key, hashes.SHA256())
-    )
-    leaf_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    leaf = (
-        builder.subject_name(_named("eval world"))
-        .issuer_name(authority.subject)
-        .public_key(leaf_key.public_key())
-        .serial_number(x509.random_serial_number())
-        .add_extension(x509.SubjectAlternativeName([x509.DNSName(host) for host in hosts]), critical=False)
-        .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(authority_key.public_key()), critical=False)
-        .sign(authority_key, hashes.SHA256())
-    )
-    pem = serialization.Encoding.PEM
-    (folder / "authority.pem").write_bytes(authority.public_bytes(pem))
-    (folder / "leaf.pem").write_bytes(leaf.public_bytes(pem))
-    key = leaf_key.private_bytes(pem, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
-    (folder / "leaf.key").write_bytes(key)
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    context.load_cert_chain(folder / "leaf.pem", folder / "leaf.key")
-    return folder / "authority.pem", context
 
 
 class Echo:
@@ -116,16 +57,7 @@ class World:
         self.router = Router(self.log, [monitoring, self.slack, Echo()])
         self.authority, context = trust
         self.server = serve(self.router, ("127.0.0.1", 0), context)
-        port, real = self.server.server_port, socket.getaddrinfo
-        for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
-            monkeypatch.delenv(name, raising=False)  # a proxy would look the faked names up itself
-
-        def resolve(host, wanted, *rest, **named):
-            """A faked name is this server; any other name is looked up as it would be."""
-            faked = host in (*self.router.hosts, "nobody.example")
-            return real("127.0.0.1" if faked else host, port if faked else wanted, *rest, **named)
-
-        monkeypatch.setattr(socket, "getaddrinfo", resolve)
+        send_to_loopback(monkeypatch, (*self.router.hosts, "nobody.example"), self.server.server_port)
 
     def lines(self) -> list[dict]:
         """The request log, in order."""
@@ -135,7 +67,7 @@ class World:
 @pytest.fixture(scope="module")
 def trust(tmp_path_factory) -> tuple[Path, ssl.SSLContext]:
     """One authority and leaf for the module: every test serves the same host names."""
-    return _certificate(tmp_path_factory.mktemp("trust"), (*Monitoring.HOSTS, *Slack.HOSTS, *Echo.HOSTS))
+    return certificate(tmp_path_factory.mktemp("trust"), (*Monitoring.HOSTS, *Slack.HOSTS, *Echo.HOSTS))
 
 
 @pytest.fixture
@@ -202,7 +134,14 @@ def test_a_host_no_fake_answers_for_is_a_logged_404(world):
 
     assert got.status_code == 404
     assert world.lines() == [
-        {**world.lines()[0], "app": "world", "method": "unknown_host", "host": "nobody.example", "path": "/x"}
+        {
+            **world.lines()[0],
+            "app": "world",
+            "method": "unknown_host",
+            "host": "nobody.example",
+            "path": "/x",
+            "status": 404,
+        }
     ]
 
 
@@ -345,13 +284,21 @@ def test_a_caller_that_connects_and_says_nothing_is_hung_up_on(world):
         assert silent.recv(1) == b""
 
 
-def test_a_body_shorter_than_its_length_never_reaches_a_fake(tmp_path):
+@pytest.mark.parametrize(
+    "sent",
+    [
+        b"POST /raw HTTP/1.1\r\nHost: echo.example\r\nContent-Length: 10\r\n\r\nabc",
+        b"POST /raw HTTP/1.1\r\nHost: echo.example\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\nX-One: 1\r\n",
+    ],
+    ids=["short of its length", "ends inside its trailers"],
+)
+def test_a_body_that_stops_before_its_end_never_reaches_a_fake(tmp_path, sent):
     """A caller that sends less than it said and stops writing gets the 500, and the fake is not asked."""
     log = Log(tmp_path / "calls.jsonl")
     plain = serve(Router(log, [Echo()]), ("127.0.0.1", 0))
     try:
         with socket.create_connection(("127.0.0.1", plain.server_port), timeout=10) as caller:
-            caller.sendall(b"POST /raw HTTP/1.1\r\nHost: echo.example\r\nContent-Length: 10\r\n\r\nabc")
+            caller.sendall(sent)
             caller.shutdown(socket.SHUT_WR)
             got = b""
             while piece := caller.recv(65536):

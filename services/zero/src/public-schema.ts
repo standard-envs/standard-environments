@@ -8,7 +8,7 @@ export const publicBenchmarkParts = table('publicBenchmarkParts').from('public_b
 export const publicSchema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [publicBenchmarkParts]});
 const zql = createBuilder(publicSchema);
 
-/** All a signed-out client can ask for: every listing's card, one listing's documents, and one chunk's runs on demand. */
+/** All a signed-out client can ask for: every listing's card, one listing's documents, and one chunk's runs or one measure's per-task part on demand. */
 export const publicQueries = defineQueries({
   publicBenchmark: {
     cards: defineQuery(() => zql.publicBenchmarkParts.where('part', 'card')),
@@ -16,8 +16,12 @@ export const publicQueries = defineQueries({
     // benchmarks hold 275 members in all, and a narrower query needs a measured slow page first
     // (Evidence rule 4); RandomBench's visitor cost is recorded in the plan.
     page: defineQuery(({args}: {args: {listing: string}}) =>
-      zql.publicBenchmarkParts.where('listingId', args.listing).where('part', 'NOT LIKE', 'runs:%')),
+      zql.publicBenchmarkParts.where('listingId', args.listing).where('part', 'NOT LIKE', 'runs:%')
+        .where('part', 'NOT LIKE', 'bytask:%')),
     runs: defineQuery(({args}: {args: {listing: string; chunk: number}}) =>
       zql.publicBenchmarkParts.where('listingId', args.listing).where('part', `runs:${args.chunk}`)),
+    // See more's figures load only when it opens, so By task's parts wait for this query.
+    bytask: defineQuery(({args}: {args: {listing: string; measure: string}}) =>
+      zql.publicBenchmarkParts.where('listingId', args.listing).where('part', `bytask:${args.measure}`)),
   },
 });

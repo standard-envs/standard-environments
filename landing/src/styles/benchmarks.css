@@ -80,8 +80,9 @@
 .cardChip { padding: 2px 10px; border: 1px solid var(--rule); border-radius: 999px; color: var(--muted); font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; }
 .cardOwner, .cardCount { color: var(--muted); font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 13.5px; }
 
-/* Analysis: one tile between the leaderboard and the tasks: every pair's chip, then the domain ring beside the picked
-   pair's bars, stacked as chips, ring, bars on a row too narrow for both. */
+/* Analysis: one tile between the leaderboard and the tasks: the Domain / Capability switch over that axis's chips, then
+   its ring beside the picked term's bars, stacked as chips, ring, bars on a row too narrow for both. */
+.analysisSection { container: analysis / inline-size; }
 .analysisSection[hidden] { display: none; }
 .analysisTile, .moreTile { min-width: 0; padding: 18px 20px 20px; border: 1px solid var(--rule); border-radius: 10px; background: var(--raised); }
 .analysisTile { margin-top: 12px; }
@@ -105,9 +106,13 @@
 .pairChip:hover { border-color: var(--frame); }
 .pairChip[aria-pressed="true"] { border-color: var(--lime); box-shadow: inset 0 0 0 1px var(--lime); background: color-mix(in srgb, var(--lime) 14%, var(--raised)); font-weight: 600; }
 .pairChips { display: flex; flex-wrap: wrap; gap: 6px; }
+.axisSwitch { margin-bottom: 12px; }
+.axisSwitch[hidden] { display: none; }
 .pairChip { padding: 5px 12px; border: 1px solid var(--rule); border-radius: 999px; background: var(--bg);
   color: var(--fg); font: inherit; font-size: 12.5px; line-height: 1.35; text-align: left; font-variant-numeric: tabular-nums; cursor: pointer; }
 .pairCount { color: var(--muted); }
+/* A thin term's chip reads muted, as the app greys a thin sector's row. */
+.pairChip.thin { color: var(--muted); }
 .pairChip:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
 .noPairs { margin: 0; padding: 8px 12px; border: 1px solid var(--rule); border-radius: 8px; background: var(--bg); color: var(--muted); font-size: 13px; }
 /* Upright bars, a slot each and as tall as the ring; the frame scrolls them sideways when the row is narrower. */
@@ -121,21 +126,44 @@
 .analysisSection .tipTitle { font-weight: 650; }
 .analysisSection .tipText { margin: 2px 0 6px; color: var(--muted); font-size: 12.5px; line-height: 1.4; }
 .analysisSection .tipFigures { font-variant-numeric: tabular-nums; font-weight: 600; }
-/* See more: one button under the tile opening Per round, then Score against cost, as tiles of the same look beneath it. */
-.moreButton { margin-top: 12px; }
-.analysisMore { display: grid; gap: 12px; margin-top: 12px; }
-.analysisMore[hidden] { display: none; }
+/* See more: tiles of the tile's look, two to a row once a half row holds ten bars unscrolled; each tile's chart sits
+   at its foot, so the charts of a row line up whatever their switches wrap to. */
+.analysisMore { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 12px; }
+.analysisMore[hidden], .moreTile[hidden] { display: none; }
+@container analysis (min-width: 960px) {
+  .analysisMore { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.moreTile { display: flex; flex-direction: column; }
 .moreTile h3 { margin-bottom: 12px; font-size: 16px; font-weight: 650; letter-spacing: -.01em; }
-.moreTile .barColumn { margin-top: 16px; }
+/* A title's (i): its card sits under the title in the hover card's look, over what follows, so it moves nothing. */
+.analysisSection h2, .moreTile h3 { position: relative; }
+.about { margin-left: 6px; vertical-align: middle; }
+.about[hidden] { display: none; }
+.aboutButton { width: 18px; height: 18px; padding: 0; border: 1px solid var(--rule); border-radius: 999px; background: var(--bg);
+  color: var(--muted); font: 600 11px/1 var(--font, inherit); cursor: pointer; }
+.aboutButton:hover { border-color: var(--frame); }
+.aboutButton:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
+.aboutCard { position: absolute; left: 0; top: calc(100% + 6px); z-index: 20; width: min(20rem, 100%); padding: 10px 12px;
+  border: 1px solid var(--rule); border-radius: 8px; background: var(--raised); box-shadow: 0 6px 20px rgb(10 26 44 / 14%);
+  color: var(--fg); font-size: 13px; font-weight: 400; letter-spacing: normal; text-align: left; }
+.aboutCard[hidden] { display: none; }
+.moreTile .barColumn { margin-top: auto; padding-top: 16px; }
+/* The one control, a full-width bar under whatever shows last; its chevron points the way the section will move. */
+.moreButton { display: flex; width: 100%; align-items: center; justify-content: center; gap: 8px; margin-top: 12px; padding: 11px 16px;
+  border: 1px solid var(--rule); border-radius: 10px; background: var(--raised); color: var(--fg); font: inherit; font-size: 14px; font-weight: 600;
+  cursor: pointer; transition: border-color .15s ease-out, background-color .15s ease-out; }
+.moreButton:hover { border-color: var(--frame); background: color-mix(in srgb, var(--lime) 7%, var(--raised)); }
+.moreButton:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
+.moreButton svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+  transition: transform .22s cubic-bezier(.16, 1, .3, 1); }
+.moreButton[aria-expanded="true"] svg { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) { .moreButton, .moreButton svg { transition: none; } }
 /* Bars at their widest slot sit centred in a wider tile; wider than their frame, they scroll from its left. */
 .moreTile .barChart { margin-inline: auto; }
-.scatterChart { width: 100%; }
-/* Rows run cheapest first across as many columns as the tile has room for, one column on a phone. */
-.pointLegend { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 232px), 1fr)); gap: 12px 24px; margin: 12px 0 0; padding: 0; list-style: none; font-size: 13px; }
-.pointLegend[hidden] { display: none; }
-.pointLegend li { display: grid; grid-template-columns: 10px minmax(0, 1fr); column-gap: 10px; align-items: start; }
-.pointSwatch { width: 10px; height: 10px; margin-top: 4px; border-radius: 50%; }
-.pointName { color: var(--fg); font-weight: 600; overflow-wrap: anywhere; }
-.pointName span { display: block; color: var(--muted); font-size: 11.5px; font-weight: 400; }
-.pointFigures { grid-column: 2; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+/* By task's search and task select, styled as the task pager's select; on a phone each takes the full row. */
+.taskPick { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; font-size: 13px; }
+.taskSearch, .taskSelect { min-width: 0; max-width: 100%; padding: 5px 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--raised); color: var(--fg); font: inherit; }
+.taskSearch { flex: 0 1 220px; }
+.taskSelect { flex: 1 1 280px; }
+.taskSearch:focus-visible, .taskSelect:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
 @media (max-width: 600px) { .analysisTile, .moreTile { padding: 14px 12px 16px; } }
