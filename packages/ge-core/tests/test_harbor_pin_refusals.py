@@ -336,8 +336,13 @@ async def test_the_pinned_harbor_scores_a_refusal_0_without_its_verifier(
         "AgentTimeoutError": AgentTimeoutError,
     }
     stream = "".join(json.dumps(event) + "\n" for event in events)
-    (tmp_path / "claude-code.txt").write_text(stream)
+
+    async def sync(_target: Any) -> None:
+        """The stream reaches the host only when the logs sync, as on a remote VM."""
+        (tmp_path / "claude-code.txt").write_text(stream)
+
     trial = _single_step_trial(tmp_path, errors[raised](raised))
+    trial._sync_agent_output = AsyncMock(side_effect=sync)
 
     with patch(
         "harbor.trial.single_step.resolve_task_verifier_mode",
