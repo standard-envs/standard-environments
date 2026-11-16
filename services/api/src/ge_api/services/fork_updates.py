@@ -651,17 +651,22 @@ async def _catch_up(session: AsyncSession, fork: Task, target: Task) -> Task:
     return fork
 
 
-async def _unsavable(
+async def _unsaved_paths(
     storage: ObjectStorage, plan: ForkUpdatePlan, prepared: PreparedBundle
-) -> ForkUpdateRefused:
-    """The refusal naming the paths where a merge differs from the fork outside the task
-    digest, which no version can hold since that digest is unique."""
+) -> list[str]:
+    """The paths whose stored entry (content, size, mode) differs between the merge and
+    the fork; a manifest's format version is none of these."""
     own = {path: merge.fork for path, merge in plan.paths.items() if merge.fork}
     merged = {
         entry.path: entry
         for entry in await bundle_entries(storage, prepared.archive_digest)
     }
-    paths = sorted(p for p in own.keys() | merged.keys() if own.get(p) != merged.get(p))
+    return sorted(p for p in own.keys() | merged.keys() if own.get(p) != merged.get(p))
+
+
+def _unsavable(plan: ForkUpdatePlan, paths: list[str]) -> ForkUpdateRefused:
+    """The refusal naming the paths where a merge differs from the fork outside the task
+    digest, which no version can hold since that digest is unique."""
     keep = (
         f"; keep your copy to follow origin v{plan.target.version}"
         if set(paths) <= plan.conflicts
@@ -705,10 +710,12 @@ async def apply_update(
     # _prepare writes one content-addressed manifest over objects already stored, and
     # the digest compared here is read from that stored view, so it is not known first.
     if prepared.digest == fork.digest:
-        # The task digest skips modes and files outside its hashed folders, so only an
-        # equal stored manifest is the fork's own files.
-        if prepared.archive_digest != fork.archive_digest:
-            raise await _unsavable(storage, plan, prepared)
+        # The task digest skips modes and files outside its hashed folders, so compare
+        # stored entries, whichever manifest version holds the fork's.
+        if prepared.archive_digest != fork.archive_digest and (
+            paths := await _unsaved_paths(storage, plan, prepared)
+        ):
+            raise _unsavable(plan, paths)
         return await _catch_up(session, fork, target)
     held = await session.scalar(
         sa.select(Task.version).where(Task.digest == prepared.digest)

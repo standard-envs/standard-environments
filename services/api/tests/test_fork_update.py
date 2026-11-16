@@ -27,8 +27,9 @@ from ge_api.services.authoring import manifest_entries_at
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.fork_updates import _complete_folders, merge_paths
 from ge_api.testing import SHARED_TASK_BUNDLE_DIR, as_user, write_bundle
+from ge_core.bundle import bundle_entries
 from ge_core.harbor.authoring_schema import task_authoring_schema
-from ge_core.layer_manifest import LayerEntry
+from ge_core.layer_manifest import CONTENT_TYPE, LEGACY_VERSION, LayerEntry, _encode
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -649,6 +650,47 @@ async def test_a_version_reusing_a_deleted_caught_up_heads_number_stays_behind(
     assert plan.status_code == 200, plan.text
     assert plan.json()["from_version"] == 1
     assert {"path": TEST_SH, "source": "origin"} in plan.json()["files"]
+
+
+async def test_a_fork_stored_with_a_version_2_manifest_catches_up_without_a_version(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A fork stored in the older manifest format, whose merge is its own files, catches
+    up: the merge is stored as version 3, but its entries are the fork's."""
+    origin = await _origin(session, bundle_storage, tmp_path / "v1")
+    fork_id, _ = await _fork_into_benchmark(client, origin)
+    fork = await session.get(Task, UUID(fork_id))
+    assert fork is not None
+    caught = await _push(
+        session,
+        bundle_storage,
+        tmp_path / "caught",
+        fork.qualified_name,
+        {TEST_SH: FIXED_TEST_SH, "instruction.md": "The fork's own wording.\n"},
+    )
+    entries = await bundle_entries(bundle_storage, caught.archive_digest)
+    legacy = await bundle_storage.put_bytes(
+        _encode(entries, version=LEGACY_VERSION), content_type=CONTENT_TYPE
+    )
+    await session.execute(
+        sa.update(Task)
+        .where(Task.task_id == caught.task_id)
+        .values(archive_digest=legacy.digest)
+    )
+    await session.commit()
+    await _origin(session, bundle_storage, tmp_path / "v2", {TEST_SH: FIXED_TEST_SH})
+
+    applied = await _update(client, str(caught.task_id))
+
+    assert applied.status_code == 200, applied.text
+    assert applied.json()["task_id"] == str(caught.task_id)
+    assert await _line_versions(session, str(caught.task_id)) == 2
+    read = await client.get(f"/tasks/{caught.task_id}", headers=as_user(FORKER))
+    assert read.json()["fork_origin"] == {
+        "version": 2,
+        "latest_version": None,
+        "can_update": False,
+    }
 
 
 async def test_a_merge_that_differs_only_in_a_kept_files_mode_is_refused(

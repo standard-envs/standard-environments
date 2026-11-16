@@ -1116,11 +1116,13 @@ draft of the old version (its current revision's `manifest_digest` is the fork's
 follows the update as after a save: it gets a revision holding the new version's manifest and its
 `base_task_id` moves to the new version. The manifest is compared, not Harbor's digest, because that
 digest ignores file modes, so a draft that only changed a mode would have been dropped. When the merged digest is the fork's own (the fork already made every change the origin made, or
-every conflict kept the fork's copy) and so is the stored manifest (`archive_digest`), the save
-writes no version. Harbor's digest ignores file modes and files outside its hashed folders, so an
-equal digest with a different manifest is refused instead (`_unsavable`): no version can hold it,
-the reason names the differing paths, and it adds "keep your copy to follow origin vN" when every
-one is a conflict. Otherwise it records a `fork_catchups` row
+every conflict kept the fork's copy) and so are its stored entries, the save writes no version.
+Harbor's digest ignores file modes and files outside its hashed folders, so when the stored
+manifests differ, `_unsaved_paths` compares the decoded entries (content, size, mode) path by path.
+A fork stored in the older version-2 format decodes every file as 0644 and holds the same entries
+as its version-3 merge, so it catches up. An equal digest with any entry that differs is refused
+instead (`_unsavable`): no version can hold it, the reason names the differing paths, and it adds
+"keep your copy to follow origin vN" when every one is a conflict. Otherwise it records a `fork_catchups` row
 `(org, name, forked_from_digest, from_version, origin_digest)` keyed by its lookup, returns the fork
 unchanged with 200 (a new version answers 201) (files, version, state, images, labels and memberships untouched) and logs
 "now follows origin vN (content unchanged)". Lineage stays fixed: trigger

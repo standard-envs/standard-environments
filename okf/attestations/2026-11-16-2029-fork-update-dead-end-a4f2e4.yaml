@@ -81,3 +81,10 @@
   status: pass
   method: "Read the single Update passage and its Refusals list against fork_updates.apply_update and _unsavable (an equal Harbor digest records a catch-up only when archive_digest matches too; otherwise the refusal names the differing paths, with the keep hint when all are conflicts) and task_deletion.remove_version (deletes catch-ups above the line's highest surviving version). Other sections not re-read."
   details: "Catch-ups now need an equal stored manifest, because Harbor's digest ignores file modes; a merge that differs only there is refused, naming the paths. Deleting a version deletes the line's catch-ups above its highest surviving version, so a later version that reuses the number does not inherit one."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/2029-fork-update-dead-end"
+  at: "2026-11-16T19:17:45Z"
+  kind: reread
+  status: pass
+  method: "Read the single Update passage's no-version rule against fork_updates.apply_update, _unsaved_paths and _unsavable, and layer_manifest.decode_layer_manifest (version 2 decodes files as 0644; decoding requires canonical bytes). Other sections not re-read."
+  details: "A catch-up now compares decoded stored entries rather than manifest digests, so a fork stored in the version-2 format catches up; an entry difference such as a mode still refuses."
