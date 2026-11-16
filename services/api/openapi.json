@@ -12846,7 +12846,7 @@
         "type": "object"
       },
       "ForkOriginRead": {
-        "description": "The origin version a fork came from, and its line's newest accepted version above\nit, each named only when the reader may open that version (`task_reads`).",
+        "description": "The origin version a fork follows, from a catch-up or else its lineage, and the\nnewest accepted one above it, each only if the reader may open it (`task_reads`).",
         "properties": {
           "can_update": {
             "default": false,
@@ -48275,7 +48275,7 @@
         ]
       },
       "post": {
-        "description": "Saves the fork's next version from the origin version the owner previewed;\nits benchmarks move to it and runs on the old version stay there.",
+        "description": "Saves the fork's next version from the previewed origin version, moving its\nbenchmarks; when the merge is the fork's own files it answers 200 with the fork.",
         "operationId": "updateFork",
         "parameters": [
           {
@@ -48300,6 +48300,9 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "description": "The fork already held the update and now follows it"
+          },
           "201": {
             "content": {
               "application/json": {

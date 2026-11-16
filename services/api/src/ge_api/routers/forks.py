@@ -154,7 +154,7 @@ async def preview_fork_update(
     status_code=status.HTTP_201_CREATED,
     responses={
         **_UPDATE_ERRORS,
-        200: {"description": "The update leaves the fork as it is; it now follows it"},
+        200: {"description": "The fork already held the update and now follows it"},
         422: {"description": "A kept file is not one both sides changed"},
     },
     summary="Update a fork to its origin's newer accepted version",

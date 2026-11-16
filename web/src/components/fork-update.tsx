@@ -166,6 +166,7 @@ export function ForkUpdateDialog({
   const apply = useMutation({
     /** Saves the update from the previewed origin version with the kept conflicts. */
     mutationFn: (plan: ForkUpdatePlan) => updateFork(taskId, plan.toVersion, [...keep]),
+    /** Refreshes what a save refreshes, then shows a catch-up here or opens the new version. */
     onSuccess: (updated, plan) => {
       // Refresh what a saved version refreshes, since this version is now superseded.
       refreshAfterUpdate(queryClient, identity.userId, [taskId]);

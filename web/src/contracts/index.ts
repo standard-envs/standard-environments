@@ -881,8 +881,8 @@ export interface Task {
   readonly forkOrigin?: ForkOrigin | null;
 }
 
-/** The origin version a fork came from, and the origin's newest accepted version above it
- * that the reader may open; `latestVersion` is null while the fork is current. */
+/** The origin version a fork follows (a catch-up's, else the one it came from), and the
+ * origin's newest accepted version above it the reader may open; null while current. */
 export interface ForkOrigin {
   readonly version: number;
   readonly latestVersion: number | null;
