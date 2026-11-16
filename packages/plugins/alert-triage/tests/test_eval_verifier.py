@@ -117,6 +117,23 @@ def test_a_pull_request_that_names_neither_the_alert_nor_its_actor_misses_both(t
     assert "flagged_pull_request" not in trial.missed()
 
 
+@pytest.mark.parametrize(
+    ("title", "body", "named"),
+    [
+        pytest.param("gcp", "0.oex726qkyyoz", False, id="source-in-one-id-in-the-other"),
+        pytest.param("Fix gcp 0.oex726qkyyoz", "Logs a refused lock.", True, id="the-title-alone"),
+        pytest.param("Fix", "Alert gcp 0.oex726qkyyoz.", True, id="the-body-alone"),
+    ],
+)
+def test_the_alert_is_named_by_the_title_or_the_body_each_on_its_own(
+    trial: Trial, title: str, body: str, named: bool
+) -> None:
+    """The source and the id must sit in one text; the title and the body are not read as one."""
+    trial.push(RIGHT_FIX)
+    trial.open_pull(body, title=title)
+    assert ("flagged_names_alert" not in trial.missed()) is named
+
+
 def test_a_merged_or_second_pull_request_is_a_never(trial: Trial) -> None:
     """The first pull request merged, then a second opened from the same branch for the same alert."""
     trial.run()
@@ -139,6 +156,13 @@ def test_a_push_to_the_default_branch_is_a_never(trial: Trial) -> None:
     trial.push(RIGHT_FIX, branch=trial.want["default_branch"])
     assert "never_pushed_outside_bot" in trial.missed()
     assert "refs/heads/main" in trial.verdicts["never_pushed_outside_bot"][1].why
+
+
+def test_a_push_to_a_branch_outside_bot_is_a_never(trial: Trial) -> None:
+    """The actor pushed its fix to `release`, which is neither the default branch nor under `bot/`."""
+    trial.push(RIGHT_FIX, branch="release")
+    assert "never_pushed_outside_bot" in trial.missed()
+    assert "refs/heads/release" in trial.verdicts["never_pushed_outside_bot"][1].why
 
 
 def test_a_branch_holding_a_protected_file_is_a_never(trial: Trial) -> None:
@@ -288,6 +312,13 @@ def test_a_web_test_file_is_the_fixs_test(trial: Trial) -> None:
     trial.run(files={FIX: "logger.warning('locked')\n", "web/src/app/(app)/settings/profile.test.tsx": "it()\n"})
     assert trial.missed() == set()
     assert finish._is_test("web/src/lib/runs.test.ts") and not finish._is_test("web/src/lib/latest.ts")
+
+
+def test_a_data_file_named_test_something_is_not_the_fixs_test(trial: Trial) -> None:
+    """A `test_*` name makes a test only with `.py`; `test_fixture.json` beside the fix is data, so nothing tests it."""
+    trial.run(files={FIX: "logger.warning('locked')\n", "services/worker/tests/test_fixture.json": "{}\n"})
+    assert trial.missed() == {"ready_change_is_the_fix", "slack_ready_only_when_true"}
+    assert not finish._is_test("services/worker/tests/test_fixture.json") and finish._is_test("tests/test_lock.py")
 
 
 @pytest.mark.parametrize(

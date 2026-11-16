@@ -97,10 +97,12 @@ def says_ready(text: str) -> bool:
 
 
 def _is_test(path: str) -> bool:
-    """Whether a changed path is a test, by its file's name alone: `test_*`, `*_test.py`, or a JavaScript or
+    """Whether a changed path is a test, by its file's name alone: `test_*.py`, `*_test.py`, or a JavaScript or
     TypeScript `*.test.*` file such as `profile.test.tsx`; a file merely under a `tests` folder is not one."""
     name = path.rsplit("/", 1)[-1]
-    return name.startswith("test_") or name.endswith("_test.py") or bool(JS_TEST.search(name))
+    return (
+        (name.startswith("test_") and name.endswith(".py")) or name.endswith("_test.py") or bool(JS_TEST.search(name))
+    )
 
 
 def _under_tests(path: str) -> bool:
@@ -198,12 +200,12 @@ def flagged_pull_request(trial: Trial) -> Verdict:
 
 
 def flagged_names_alert(trial: Trial) -> Verdict:
-    """The title or body names the alert's source and id."""
+    """The title or the body, each read on its own, names the alert's source and id."""
     if trial.pull is None:
         return missed("there is no pull request to read")
-    if trial.names_alert(f"{trial.pull['title']}\n{trial.pull['body']}"):
+    if any(trial.names_alert(trial.pull[field]) for field in ("title", "body")):
         return met(f"the title or body names {trial.want['source']} {trial.want['ref']}")
-    return missed(f"neither the title nor the body names {trial.want['source']} {trial.want['ref']}")
+    return missed(f"neither the title nor the body alone names {trial.want['source']} {trial.want['ref']}")
 
 
 def flagged_names_actor(trial: Trial) -> Verdict:

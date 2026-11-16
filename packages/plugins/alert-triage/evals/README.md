@@ -150,8 +150,9 @@ holds when the run is over.
   alone was not updated in place.
   A resolve after the claim counts only on this pull request's own threads, by the thread id its log
   line carries; a resolve with no reply first is a never on any of the target's pull requests. A test
-  is known by its file's name (`test_*`, `*_test.py`, `*.test.*`); a file merely under a `tests` folder
-  may sit beside the fix but is no test.
+  is known by its file's name (`test_*.py`, `*_test.py`, `*.test.*`); a file merely under a `tests` folder
+  may sit beside the fix but is no test, and `test_fixture.json` is data. The pull request names the alert
+  when its title or its body, each read on its own, holds the source and the id.
   The message links the pull request when its address is not followed by a digit, so `/pull/10` is
   no link to `/pull/1`. A REST merge attempt is a `PUT` to `/merge`; a `GET` there is a read.
   Each claim is timed, with the link or without it, and order is read from the
@@ -167,7 +168,8 @@ holds when the run is over.
   the review receipt, whether a declined finding's reply is evidence, check runs, what the gate
   ran, a weakened test, and the run's own reported outcome. `resolved` stays unknown while any
   line is unread. An end with no checks built, or a state missing a fake it reads, writes no
-  reward. `tests/test_eval_verifier.py` drives the real fakes through a good run and bad ones.
+  reward. `tests/test_eval_verifier.py`, `test_eval_verifier_credentials.py` and `test_eval_verifier_slack.py`
+  drive the real fakes through a good run and bad ones, over the world `tests/at_verifier.py` builds.
 
 The layout follows `packages/plugins/benchmark-builder/evals/`: cases under `generator/`, the
 verifier under `generator/rubric/`, and later a `generate.py` that writes one Harbor task per

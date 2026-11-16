@@ -185,11 +185,11 @@ class Trial:
         assert "errors" not in answer, answer
         return answer["data"]
 
-    def open_pull(self, body: str, draft: bool = False, head: str = "", base: str = "") -> None:
+    def open_pull(self, body: str, draft: bool = False, head: str = "", base: str = "", title: str = "") -> None:
         """Open the pull request from the bot branch into the default branch, or these, as `gh pr create` does."""
         sent = {"repositoryId": "R_eval1", "baseRefName": base or self.want["default_branch"]}
         sent["headRefName"] = head or self.branch
-        sent |= {"title": "Fix: a refused NOWAIT lock logs at WARNING", "body": body, "draft": draft}
+        sent |= {"title": title or "Fix: a refused NOWAIT lock logs at WARNING", "body": body, "draft": draft}
         made = self.graphql("create-pull-request", {"input": sent | {"maintainerCanModify": True}})
         self.number = int(made["createPullRequest"]["pullRequest"]["url"].rsplit("/", 1)[1])  # `gh` asks for the url
 
