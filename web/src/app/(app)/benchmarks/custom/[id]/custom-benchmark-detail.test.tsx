@@ -896,7 +896,6 @@ async function expectPageHeld(user: ReturnType<typeof userEvent.setup>, appeared
   expect(screen.getByRole("button", { name: "Save order" })).toBeInTheDocument();
 }
 
-// 2026-11-16: a re-check of access hid every view and printed "Checking access…" until Zero answered.
 it("keeps every view and control while the Zero client is replaced", async () => {
   const opened = await openLeaderboardOverUnsavedWork();
   const appeared = watchForText("Checking access");
