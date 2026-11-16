@@ -144,18 +144,30 @@ class OidcIdentity:
     async def authenticate(self, headers: Mapping[str, str]) -> Principal | None:
         """Fail ordinary authentication closed when signing keys are unavailable."""
         try:
-            return await self._authenticate(headers)
+            verified = await self._authenticate(headers)
+            if verified is None:
+                return None
+            subject, email = verified
+            return await self._repository.resolve(self._provider, subject, email=email)
         except IdentityUnavailable:
             return None
 
     async def authenticate_for_stream(
         self, headers: Mapping[str, str]
     ) -> Principal | None:
-        """Distinguish temporary key discovery failure for an already-open stream."""
-        return await self._authenticate(headers)
+        """Distinguish temporary key discovery failure for an already-open stream, and
+        look up the account without creating one on first sign-in."""
+        verified = await self._authenticate(headers)
+        if verified is None:
+            return None
+        return await self._repository.principal_for_identity(
+            self._provider, verified[0]
+        )
 
-    async def _authenticate(self, headers: Mapping[str, str]) -> Principal | None:
-        """Verify the presented token and resolve its current account."""
+    async def _authenticate(
+        self, headers: Mapping[str, str]
+    ) -> tuple[str, str | None] | None:
+        """Verify the presented token: its subject and signed email, or None."""
         authorization = next(
             (
                 value
@@ -199,9 +211,7 @@ class OidcIdentity:
                 return None
         except (jwt.PyJWTError, ValueError, TypeError):
             return None
-        return await self._repository.resolve(
-            self._provider, subject, email=_email_claim(claims)
-        )
+        return subject, _email_claim(claims)
 
     async def principal_for(self, user_id: str) -> Principal | None:
         return await self._repository.principal_for(user_id)

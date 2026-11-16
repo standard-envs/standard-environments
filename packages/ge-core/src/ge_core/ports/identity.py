@@ -99,6 +99,12 @@ class PrincipalRepository(Protocol):
         """The account for a verified identity; a signed `email` is stored on it."""
         ...
 
+    async def principal_for_identity(
+        self, provider: str, subject: str
+    ) -> Principal | None:
+        """The account an existing identity maps to; never creates or writes."""
+        ...
+
     async def principal_for(self, user_id: str) -> Principal | None: ...
 
 

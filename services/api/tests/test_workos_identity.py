@@ -78,6 +78,75 @@ async def test_existing_identity_does_not_create_or_reset_contributor_standing(
             assert profile.accepted_task_count == 3
 
 
+def _signed_identity(sessions, subject):
+    """The real OIDC adapter over `sessions`, and headers with a token for `subject`."""
+    import json
+    import time
+
+    import httpx
+    import jwt
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    from ge_core.adapters.oidc_identity import OidcIdentity
+    from ge_core.config import IdentitySettings
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key()))
+    jwk["kid"] = "test-key"
+    identity = OidcIdentity(
+        IdentitySettings(
+            workos_client_id="client_test", oidc_issuer="https://api.workos.com/"
+        ),
+        DatabasePrincipalRepository(sessions),
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(200, json={"keys": [jwk]})
+        ),
+    )
+    now = int(time.time())
+    token = jwt.encode(
+        {
+            "iss": "https://api.workos.com/",
+            "sub": subject,
+            "sid": "test-session",
+            "iat": now,
+            "exp": now + 300,
+        },
+        key,
+        algorithm="RS256",
+        headers={"kid": "test-key"},
+    )
+    return identity, {"Authorization": f"Bearer {token}"}
+
+
+async def _account_rows(sessions) -> tuple[int, int, int]:
+    """How many users, identities and contributors are stored."""
+    async with sessions() as session:
+        users, identities, contributors = [
+            await session.scalar(sa.select(sa.func.count()).select_from(table))
+            for table in (User, Identity, Contributor)
+        ]
+    return users, identities, contributors
+
+
+async def test_a_stream_recheck_of_a_deleted_identity_is_refused_and_writes_nothing(
+    isolated_engine,
+):
+    """A live stream's re-check refuses an identity whose row is gone and creates
+    no account; an ordinary request still signs it in as a new account."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    identity, headers = _signed_identity(sessions, "alice")
+    assert await identity.authenticate(headers) is not None
+    async with sessions() as session, session.begin():
+        await session.execute(sa.delete(Identity))
+    assert await _account_rows(sessions) == (1, 0, 1)
+
+    assert await identity.authenticate_for_stream(headers) is None
+    assert await _account_rows(sessions) == (1, 0, 1)
+
+    assert await identity.authenticate(headers) is not None
+    assert await _account_rows(sessions) == (2, 1, 2)
+
+
 async def test_sign_in_stores_the_token_email_on_the_account(isolated_engine):
     """The email a token carries is stored, kept current, and never cleared."""
     sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
