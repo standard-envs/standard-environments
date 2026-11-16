@@ -1,15 +1,17 @@
-"""Pins for harbor-patches#98, read from the installed Harbor, so a replay that loses
-one of its rules fails at the pin move."""
+"""Pins for harbor-patches#98 and #99, read from the installed Harbor, so a replay that
+loses one of its rules fails at the pin move."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import subprocess
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -254,3 +256,135 @@ async def test_the_pinned_claude_code_runs_a_task_without_a_preload_as_before(
 
     assert "LD_PRELOAD" not in launch.kwargs["env"]
     assert "settings.json" not in launch.kwargs["command"]
+
+
+# Claude Code's stream-json event when the requested model refuses and the CLI goes on
+# with another one, as harbor-patches#99's own tests write it.
+_FALLBACK_EVENT = {
+    "type": "system",
+    "subtype": "model_refusal_fallback",
+    "trigger": "refusal",
+    "direction": "retry",
+    "api_refusal_category": "bio",
+    "content": "Sonnet 5.5's safeguards flagged this message.",
+}
+
+
+def _single_step_trial(tmp_path: Path, error: Exception) -> Any:
+    """A single-step trial whose agent phase raises *error*, with a real Claude Code
+    agent reading `tmp_path` and a stub verifier that would award 1."""
+    from harbor.agents.installed.claude_code import ClaudeCode
+    from harbor.models.verifier.result import VerifierResult
+    from harbor.trial.single_step import SingleStepTrial
+
+    # Review finding shown invalid (no real Trial): Harbor's own trial tests build one
+    # this way too, since a real one needs a task dir, an environment and a config;
+    # these are the attributes `_run_agent` and `_run_verifier` read on efd01db7.
+    trial = object.__new__(SingleStepTrial)
+    trial.config = SimpleNamespace(verifier=SimpleNamespace(disable=False))
+    trial.task = SimpleNamespace(
+        instruction="solve the task",
+        config=SimpleNamespace(
+            agent=SimpleNamespace(user=None), verifier=SimpleNamespace(user=None)
+        ),
+    )
+    trial._result = SimpleNamespace(
+        verifier=None, verifier_result=None, exception_info=None
+    )
+    trial.paths = SimpleNamespace(
+        artifacts_dir=tmp_path, exception_message_path=tmp_path / "exception.txt"
+    )
+    trial.logger = MagicMock()
+    trial._agent_timeout_sec = 60.0
+    trial._verifier_timeout_sec = 45.0
+    trial._load_trajectory = None
+    trial._now = MagicMock(return_value=datetime.now(UTC))
+    trial._emit = AsyncMock()
+    trial._sync_agent_output = AsyncMock()
+    trial._run_agent_phase = AsyncMock(side_effect=error)
+    trial._run_separate_verifier = AsyncMock(
+        return_value=VerifierResult(rewards={"reward": 1})
+    )
+    trial._run_shared_verifier = AsyncMock()
+    trial.agent = ClaudeCode(logs_dir=tmp_path)
+    return trial
+
+
+@pytest.mark.parametrize(
+    ("raised", "events", "recorded", "reward"),
+    [
+        ("AgentSafetyRefusalError", [], "AgentSafetyRefusalError", 0),
+        ("AgentTimeoutError", [_FALLBACK_EVENT], "AgentSafetyRefusalError", 0),
+        ("AgentTimeoutError", [{"type": "assistant"}], "AgentTimeoutError", 1),
+    ],
+)
+async def test_the_pinned_harbor_scores_a_refusal_0_without_its_verifier(
+    tmp_path: Path,
+    raised: str,
+    events: list[dict[str, Any]],
+    recorded: str,
+    reward: int,
+) -> None:
+    """A refusal, or a timeout whose synced Claude Code stream shows one, is recorded
+    as a refusal and scores 0 unverified; a plain timeout still goes to the verifier."""
+    from harbor.agents.installed.base import AgentSafetyRefusalError
+    from harbor.models.task.verifier_mode import VerifierEnvironmentMode
+    from harbor.trial.errors import AgentTimeoutError
+
+    errors = {
+        "AgentSafetyRefusalError": AgentSafetyRefusalError,
+        "AgentTimeoutError": AgentTimeoutError,
+    }
+    stream = "".join(json.dumps(event) + "\n" for event in events)
+
+    async def sync(_target: Any) -> None:
+        """The stream reaches the host only when the logs sync, as on a remote VM."""
+        (tmp_path / "claude-code.txt").write_text(stream)
+
+    trial = _single_step_trial(tmp_path, errors[raised](raised))
+    trial._sync_agent_output = AsyncMock(side_effect=sync)
+
+    with patch(
+        "harbor.trial.single_step.resolve_task_verifier_mode",
+        return_value=VerifierEnvironmentMode.SEPARATE,
+    ):
+        await trial._run_agent()
+        await trial._run_verifier()
+
+    assert trial.result.exception_info.exception_type == recorded
+    assert trial.result.verifier_result.rewards == {"reward": reward}
+    assert trial._run_separate_verifier.await_count == (1 if reward else 0)
+
+
+@pytest.mark.parametrize("refused", [True, False])
+async def test_the_pinned_claude_code_raises_the_refusal_when_its_run_ends_after_one(
+    tmp_path: Path, refused: bool
+) -> None:
+    """A Claude Code run that exits 0 after the fallback event raises the refusal the
+    trial scores 0; the same run without the event ends normally."""
+    from harbor.agents.installed.base import AgentSafetyRefusalError
+    from harbor.agents.installed.claude_code import ClaudeCode
+
+    events: list[dict[str, Any]] = [_FALLBACK_EVENT] if refused else []
+    events.append({"type": "result", "is_error": False, "total_cost_usd": 0.42})
+    stream = "".join(json.dumps(event) + "\n" for event in events)
+
+    async def run(command: str, **_: Any) -> SimpleNamespace:
+        """Every command exits 0, and the CLI prints the stream."""
+        stdout = stream if "claude --verbose" in command else ""
+        return SimpleNamespace(return_code=0, stdout=stdout, stderr="")
+
+    environment = AsyncMock()
+    environment.default_user = "agent"
+    environment.task_env_config.env = {}
+    environment.exec.side_effect = run
+    ending = (
+        pytest.raises(AgentSafetyRefusalError, match="model_refusal_fallback")
+        if refused
+        else contextlib.nullcontext()
+    )
+
+    with ending:
+        await ClaudeCode(logs_dir=tmp_path).run(
+            "solve the task", environment, AsyncMock()
+        )

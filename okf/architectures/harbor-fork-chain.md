@@ -208,6 +208,51 @@ verifier retains its own network policy. These changes do not change the Harbor
 pin, wheel manifests or installed-commit proof rules.
 
 
+## 2026-11-16 pin move for refusals that score 0
+
+The pin moved from `5c21e3b6` to `efd01db7`, the head of `patched/v0.25.0` after
+harbor-patches#99. Upstream's base did not move, and `packages/rewardkit` is identical at both
+commits.
+
+- #99, error policy: the `agent_refused_task` row (`AgentSafetyRefusalError`,
+  `ContentPolicyViolationError`) is now `grade=False`, and `ErrorPolicy.ungraded_reward` is 0 for
+  it. Harbor skips the verifier for a trial whose agent refused and records
+  `verifier_result.rewards == {"reward": 0}` (`ungraded_verdict` in `trial/verification.py`).
+  In a multi-step trial the refused step scores 0 and ends the trial. A regrade does the same from
+  the source record's agent-phase exception, for one step or many, so a split agent phase also
+  records the 0. Before #99, `AgentSafetyRefusalError` (a `NonZeroAgentExitCodeError`, one of
+  `GRADED_AGENT_ERRORS`) was recorded and the verifier graded what the agent left.
+- #99, Claude Code: the CLI writes a stream-json `model_refusal_fallback` event when the
+  requested model refuses and it continues with another model. Harbor's Claude Code agent now
+  raises `AgentSafetyRefusalError` on that event, so the fallback model's work is no longer graded
+  under the requested model. A run that timed out after the event is recorded the same way. After
+  the logs sync, `Trial._record_refusal_behind_timeout` asks the agent `refused_in_logs()`, which
+  Claude Code answers from the synced `claude-code.txt` and every other agent answers False. The
+  installed-agent error classifier's free-text needles (phrases it matches in the agent's output)
+  no longer skip `AgentSafetyRefusalError` when that output has `model_refusal_fallback` and not
+  `model_refusal_no_fallback`.
+- `packages/ge-core/tests/test_harbor_pin_refusals.py` gains
+  `test_the_pinned_harbor_scores_a_refusal_0_without_its_verifier`. It runs the installed
+  `SingleStepTrial._run_agent` and `_run_verifier` with a real Claude Code agent and a stub
+  verifier that would award 1. A live refusal, and a timeout whose synced stream holds the
+  fallback event, each record `AgentSafetyRefusalError` and score 0 without the verifier being
+  called. A timeout with no fallback event is still verified; that case is the control. On
+  `5c21e3b6` the two refusal cases fail (graded 1, and recorded as `AgentTimeoutError`) and the
+  control passes. Multi-step trials and regrade are covered by the fork's own suite, not here.
+- It also gains `test_the_pinned_claude_code_raises_the_refusal_when_its_run_ends_after_one`,
+  which runs the installed `ClaudeCode.run` against an environment whose CLI prints the fallback
+  event and exits 0. The run raises `AgentSafetyRefusalError`, and without the event it ends
+  normally. On `5c21e3b6` the refusal case does not raise and the control passes.
+
+What changes for GE:
+
+- A refused trial has Harbor's 0. Ingestion labels it scored with the reason `refusal` when every
+  exception recorded on the trial counts its reward (`refusal_scored_zero`,
+  general-environments#2066).
+- The launch snapshot (`harness_launches.json`) does not change.
+- Not verified: no platform trial has run on this pin. The trials stored before it keep the grade
+  they were given until they are repaired.
+
 ## 2026-11-13 pin move for judge refusals, a Codex home and a task preload under Claude Code
 
 The pin moved from `3ed8058c` to `5c21e3b6`, the head of `patched/v0.25.0` after
