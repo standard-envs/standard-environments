@@ -19,3 +19,10 @@
   status: pass
   method: "Re-read the paragraph on when --no-verify is allowed after rewriting it, against CLAUDE.md Git rules 10 and 11 and Agents rule 10 as they stand on this branch; the rest of the note was not re-read."
   details: "The paragraph now lists three cases for --no-verify (a held gate lock, a Git rule 10 exemption, a cmux team lane under Agents rule 10) and scopes 'a red test is never a reason to bypass' to pushes outside a team lane, so it no longer contradicts the team-lane sentence."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/docs-cmux-team-orchestrator"
+  at: "2026-11-16T19:46:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the --no-verify paragraph after rewording its team-lane sentence, against CLAUDE.md Agents rule 10 and Git rule 11 on this branch; the rest of the note was not re-read."
+  details: "The team-lane case now skips only failures the lane's change did not cause, and a new sentence keeps the fix-before-push rule for a failure the change caused, whether or not the change touched that test file."
