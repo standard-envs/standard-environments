@@ -74,8 +74,8 @@ def _node_manifest_pins(manifest: Path, package: str) -> list[str]:
 @pytest.mark.parametrize(
     "lock,package,floor,pinned",
     [
-        ("web/pnpm-lock.yaml", "next", "16.4.1", True),
-        ("ramp-up/pnpm-lock.yaml", "next", "16.4.1", True),
+        ("web/pnpm-lock.yaml", "next", "16.4.5", True),
+        ("ramp-up/pnpm-lock.yaml", "next", "16.4.5", True),
         ("web/pnpm-lock.yaml", "sharp", "0.35.5", False),
         ("ramp-up/pnpm-lock.yaml", "sharp", "0.35.5", False),
         ("landing/pnpm-lock.yaml", "sharp", "0.35.5", True),
