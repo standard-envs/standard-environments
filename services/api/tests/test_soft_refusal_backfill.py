@@ -326,3 +326,91 @@ async def test_a_repair_whose_commit_fails_is_not_reported_repaired(
 
     assert report.repaired == []
     assert report.failed_trial_ids == [trial_id]
+
+
+async def test_a_protected_run_is_never_resolved_or_repaired(
+    session, users, tmp_path
+) -> None:
+    """Review (#2083): a projected run's stored tree is its private original, so the
+    pass never opens it or derives a public 0; red before, it repaired the trial."""
+    from ge_api.services.cli_evidence_policy import PROJECTION_KEY
+
+    trial = await _stored_trial(session, tmp_path, refused=True)
+    trial_id = trial.trial_id
+    submission = await session.get(JobSubmission, trial.job_id)
+    submission.harbor_job_config = {PROJECTION_KEY: {"policy": "numeric-grading-v1"}}
+    await session.flush()
+    opened: list[UUID] = []
+    resolve = _resolver(
+        tmp_path, {trial_id: (trial.job_id, trial.trial_name)}, stored=False
+    )
+
+    async def resolving(trial_id: UUID) -> ResolvedTrialArtifacts | None:
+        """Record each tree the pass opens."""
+        opened.append(trial_id)
+        return await resolve(trial_id)
+
+    report = await backfill_soft_refusals(session, resolving)
+
+    assert opened == []
+    assert report.repaired == []
+    assert report.failed_trial_ids == []
+    await session.refresh(trial)
+    assert REPAIR_KEY not in trial.harbor_payload
+    assert trial.resolved_model_name == "claude-sonnet-5"
+
+
+async def test_uncounted_evidence_is_reported_and_left_as_stored(
+    session, users, tmp_path
+) -> None:
+    """Review (#2083): a trial whose evidence is `absent` keeps its stored grade and is
+    named as failed, since a 0 from it would not count either."""
+    trial = await _stored_trial(session, tmp_path, refused=True)
+    trial_id = trial.trial_id
+    trial.harbor_payload = {**trial.harbor_payload, "_ge_evidence_authority": "absent"}
+    await session.flush()
+    resolve = _resolver(
+        tmp_path, {trial_id: (trial.job_id, trial.trial_name)}, stored=False
+    )
+
+    report = await backfill_soft_refusals(session, resolve)
+
+    assert report.repaired == []
+    assert report.failed_trial_ids == [trial_id]
+    await session.refresh(trial)
+    assert REPAIR_KEY not in trial.harbor_payload
+    assert len(await _rewards(session, trial_id)) == len(_GRADE)
+
+
+async def test_the_parsed_flag_runs_the_pass_and_exits_1_on_a_failure(
+    monkeypatch,
+) -> None:
+    """Review (#2083): `--include-soft-refusals` parses, reaches this pass, and a trial
+    it could not read or repair makes the command exit 1."""
+    import contextlib
+
+    from ge_api import cli
+    from ge_api.services.soft_refusal_backfill import SoftRefusalBackfillReport
+
+    @contextlib.asynccontextmanager
+    async def session_scope():
+        """No database."""
+        yield object()
+
+    async def backfill(*_args, **_kwargs) -> SoftRefusalBackfillReport:
+        """One trial whose stream could not be read."""
+        return SoftRefusalBackfillReport(
+            repaired=[],
+            failed_trial_ids=[uuid4()],
+            last_trial_id=None,
+            page_exhausted=True,
+        )
+
+    monkeypatch.setattr(cli, "session_scope", session_scope)
+    monkeypatch.setattr(cli, "_admin_trial_resolver", lambda _name: None)
+    monkeypatch.setattr(cli, "backfill_soft_refusals", backfill)
+    args = cli.build_parser().parse_args(
+        ["attempt-outcome-backfill", "--include-soft-refusals", "--dry-run"]
+    )
+
+    assert await cli._run_attempt_outcome_backfill(args) == 1

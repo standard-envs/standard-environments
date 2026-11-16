@@ -290,6 +290,10 @@ For each candidate it reads the retained `agent/claude-code.txt` through the adm
 (local tree or bucket) and applies Harbor's own `refusal_fallback_event`. The database rows
 hold only the notice, not the event. A stepped trial is not read: its streams sit under each
 step, and none of the 344 stored stepped Claude Code trials held the notice on 2026-11-16.
+A trial in a run whose public evidence is a projection (`protected_projection`, such as
+`numeric-grading-v1`) is skipped before its tree is opened, as both retained-evidence
+backfills skip it. That tree is the private original, so no public 0 is derived from it. On
+2026-11-16 that covered 3 Claude Code trials, none of them among the 56 with the notice.
 
 A trial with the event is rewritten, in one commit, as ingest stores the same record from
 the new pin:

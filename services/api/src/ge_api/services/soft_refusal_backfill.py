@@ -18,8 +18,13 @@ from harbor.models.trial.result import ExceptionInfo
 from harbor.trial.verification import ungraded_verdict
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import Trial, TrialCriterionResult, TrialReward
+from ge_api.db.tables import JobSubmission, Trial, TrialCriterionResult, TrialReward
+
+# Review (#2083, lock helper owned by another pass), shown invalid: the job-before-trial
+# lock order is defined once and verifier-details backfill already imports it; moving it
+# would edit two passes this change does not touch (Code rule 3).
 from ge_api.services.attempt_outcome_backfill import _locked_submissions
+from ge_api.services.cli_evidence_policy import protected_projection
 from ge_api.services.evaluation_config_backfill import backfill_evaluation_configs
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_api.services.trial_artifacts import Resolve, read_agent_file
@@ -103,7 +108,9 @@ async def _repair(
     info = ExceptionInfo(
         exception_type=AgentSafetyRefusalError.__name__,
         # Harbor's own message for this refusal (`ClaudeCode.run`), scrubbed as ingest
-        # scrubs a failure message.
+        # scrubs a failure message. Review (#2083, an unrecorded cap), shown invalid:
+        # the `[:1000]` is Harbor's (claude_code.py:2376 at the pin), kept so the
+        # record matches what Harbor writes for a new run.
         exception_message=shape_scrub(
             "The requested model refused the task and Claude Code continued on "
             f"another model: {json.dumps(event)[:1000]}"
@@ -245,6 +252,12 @@ async def backfill_soft_refusals(
             if trial is None or (trial.harbor_payload or {}).get("step_results"):
                 await session.commit()
                 continue
+            submission = await session.get(JobSubmission, trial.job_id)
+            if submission is not None and protected_projection(
+                submission.harbor_job_config
+            ):
+                await session.commit()
+                continue  # its stored tree is the private original: no public repair
             # The resolve opens its own session; release this one's snapshot first.
             await session.commit()
             resolved = await resolve(trial_id)
