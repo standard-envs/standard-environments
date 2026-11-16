@@ -573,9 +573,8 @@ async def test_an_admins_own_trial_read_only_by_ownership_has_no_key_once_purged
 async def test_a_trial_another_user_submitted_is_read_by_that_user(
     session, users
 ) -> None:
-    """A public run submitted by one user holding an owner-only trial another user
-    submitted, as a re-ingest by another operator writes it: its submitter reads it
-    through the stored parts as through REST, and no one else does."""
+    """Only an owner-only trial's submitter reads its stored reward, matching REST,
+    even when another user submitted the public run."""
     benchmark, tasks = await _benchmark(session, 1)
     group = await _group(session, benchmark, tasks, submitted_by=OWNER)
     job, trial = await _graded_trial(session, group, tasks[0], submitted_by=OWNER)
