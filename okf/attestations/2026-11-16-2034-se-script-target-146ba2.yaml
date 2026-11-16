@@ -1,0 +1,7 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/2034-se-script-target"
+  at: "2026-11-16T14:05:42Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI sentence of the note against test_cli_guide_says_se_runs_from_a_checkout_with_the_python_it_declares in services/api/tests/test_docs_seed_content.py and the [project.scripts] table of cli/pyproject.toml, and ran that test on the real script and on two retargeted ones (another app in ge_cli.main, a module that does not exist). The rest of the note was not re-read."
+  details: "The note now says the se script's target must resolve to the app the test imports, so a retargeted script turns the test red."

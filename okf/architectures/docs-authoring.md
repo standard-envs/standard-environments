@@ -82,7 +82,8 @@ declares. `test_docs_seed_content.py` checks these against code: the cost rows a
 payer row of the attempt table, the quoted refusals (`OWNER_KEYS_SPEND_REFUSAL`, `OWNERS_JUDGE_REASON`, the roster
 reason and `NO_OWN_CREDENTIAL`), the labels `compute-usage.tsx` and `compute-usage-client.ts` draw, the Python
 floor, the words "checkout" and "clone" and the commands `uv sync` and `uv run se doctor` in the CLI's Set up (`se` is
-a script in `cli/pyproject.toml`, `doctor` a command of its app), and both switch defaults against `plugin_launch`.
+a script in `cli/pyproject.toml` whose target must resolve to the `app` the test imports, so a retargeted script turns it
+red, and `doctor` a command of that app), and both switch defaults against `plugin_launch`.
 `validate-and-push` states what stops `se push` (a structure failure or a flagged credential stops
 it; a missing `[ge]` profile or canary only prints a note), how `--allow` globs clear a checked file,
 and that `--repo` says after the upload whether that GitHub repository is connected, even when a `--trust` receipt is then refused, and which URLs it takes (`repo-sources.md`);
