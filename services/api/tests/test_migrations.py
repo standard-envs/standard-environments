@@ -6479,8 +6479,8 @@ def test_the_facet_migration_waits_for_its_trigger_locks_holding_no_reader_lock(
 def test_fork_catchups_is_keyed_by_the_line_lookup_and_downgrades_cleanly(
     database_url: str,
 ) -> None:
-    """The primary key is the followed-origin lookup's columns in order, and dropping
-    the table leaves every task row as it was."""
+    """The primary key is the followed-origin lookup's columns in order, a version below
+    1 is refused, and dropping the table leaves every task row as it was."""
     with temporary_migrated_database(database_url, purpose="fork-catchups") as url:
         config = _alembic_config(url)
         engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
@@ -6492,6 +6492,15 @@ def test_fork_catchups_is_keyed_by_the_line_lookup_and_downgrades_cleanly(
                 "forked_from_digest",
                 "from_version",
             ]
+            digest = "sha256:" + "0" * 64
+            with pytest.raises(sa.exc.IntegrityError), engine.begin() as connection:
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO fork_catchups (org, name, forked_from_digest, "
+                        "from_version, origin_digest) VALUES ('o', 'n', :d, 0, :d)"
+                    ),
+                    {"d": digest},
+                )
             command.downgrade(config, "3f1d6b9a2c47")
             assert not sa.inspect(engine).has_table("fork_catchups")
             command.upgrade(config, "head")

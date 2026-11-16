@@ -88,3 +88,10 @@
   status: pass
   method: "Read the single Update passage's no-version rule against fork_updates.apply_update, _unsaved_paths and _unsavable, and layer_manifest.decode_layer_manifest (version 2 decodes files as 0644; decoding requires canonical bytes). Other sections not re-read."
   details: "A catch-up now compares decoded stored entries rather than manifest digests, so a fork stored in the version-2 format catches up; an entry difference such as a mode still refuses."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/2029-fork-update-dead-end"
+  at: "2026-11-16T19:25:35Z"
+  kind: reread
+  status: pass
+  method: "Read the fork_catchups row sentence against db/tables/fork_catchups.py and migrations/versions/20261116_fork_catchups.py (ck_fork_catchups_from_version_positive, checked in a migrated database). Other sections not re-read."
+  details: "fork_catchups refuses a from_version below 1, as tasks.version does."

@@ -36,6 +36,7 @@ def upgrade() -> None:
         ),
         _digest_check("forked_from_digest"),
         _digest_check("origin_digest"),
+        sa.CheckConstraint("from_version >= 1", name="from_version_positive"),
         sa.PrimaryKeyConstraint(
             "org", "name", "forked_from_digest", "from_version", name="pk_fork_catchups"
         ),

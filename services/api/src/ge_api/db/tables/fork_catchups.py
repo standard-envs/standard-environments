@@ -18,6 +18,7 @@ class ForkCatchup(Base):
     __table_args__ = (
         digest_check("forked_from_digest"),
         digest_check("origin_digest"),
+        sa.CheckConstraint("from_version >= 1", name="from_version_positive"),
     )
 
     #: The primary key is `task_reads.followed_origin`'s lookup, newest version first.

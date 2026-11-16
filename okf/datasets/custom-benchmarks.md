@@ -1123,7 +1123,7 @@ A fork stored in the older version-2 format decodes every file as 0644 and holds
 as its version-3 merge, so it catches up. An equal digest with any entry that differs is refused
 instead (`_unsavable`): no version can hold it, the reason names the differing paths, and it adds
 "keep your copy to follow origin vN" when every one is a conflict. Otherwise it records a `fork_catchups` row
-`(org, name, forked_from_digest, from_version, origin_digest)` keyed by its lookup, returns the fork
+`(org, name, forked_from_digest, from_version, origin_digest)` keyed by its lookup (a CHECK keeps `from_version` at 1 or above, as `tasks.version` is), returns the fork
 unchanged with 200 (a new version answers 201) (files, version, state, images, labels and memberships untouched) and logs
 "now follows origin vN (content unchanged)". Lineage stays fixed: trigger
 `trg_tasks_source_fork_lineage` refuses any change to it. A concurrent identical save leaves the one
