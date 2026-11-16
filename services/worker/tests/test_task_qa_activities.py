@@ -4,7 +4,7 @@ import contextlib
 import dataclasses
 import json
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from test_cli_model_listing import _codex_auth
 from test_plugin_run_activities import (
     ADMIN,
     LAUNCHER,
@@ -22,6 +23,7 @@ from test_plugin_run_activities import (
     _route,
     _route_row,
     _seed,
+    launch_during_revoke,
 )
 from test_plugin_run_activities import sessions as sessions
 from test_plugin_run_activities import store as store
@@ -34,6 +36,7 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
+from ge_api.services.credentials import CredentialUnusable
 from ge_core.models.credential import CredentialKind
 from ge_core.plugin_session import SESSION_ORDER_ENV, SessionOrder
 from ge_core.run_plugins import DEFAULT_ROLE
@@ -257,6 +260,49 @@ async def test_a_launch_records_that_the_conversation_used_its_key(
         row = await db.get(TaskQaSession, session_id)
         credential = await db.get(UserCredential, row.credential_id)
     assert credential.last_used_at is not None
+
+
+async def test_a_conversation_launch_overlapping_a_revoke_waits_and_starts_nothing(
+    sessions, store, tmp_path, monkeypatch
+):
+    """As a plugin run: a sign-in whose stamp is not due is not read while a revoke is
+    in flight, and the launch is refused once it commits."""
+    session_id = await seed_conversation(
+        sessions,
+        store,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=_codex_auth("rt-seeded"),
+    )
+    async with sessions() as db, db.begin():
+        row = await db.get(TaskQaSession, session_id)
+        credential_id = row.credential_id
+        await db.execute(
+            sa.update(UserCredential)
+            .where(UserCredential.credential_id == credential_id)
+            .values(last_used_at=datetime.now(UTC) - timedelta(seconds=30))
+        )
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = TaskQaActivities(
+        _deps(sessions, store, tmp_path, jobs, secrets),
+        None,
+        "test",
+        "qa-test",
+        "https://api.example.test",
+        sessions,
+    )
+
+    launching = await launch_during_revoke(
+        task_qa_module,
+        monkeypatch,
+        sessions,
+        store,
+        credential_id,
+        lambda: activities.launch(str(session_id), 1),
+    )
+
+    with pytest.raises(CredentialUnusable):
+        await launching
+    assert (jobs.runs, secrets.versions) == ([], {})
 
 
 async def test_launch_names_only_a_second_plugin_and_meters_it(

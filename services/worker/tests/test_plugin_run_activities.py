@@ -33,7 +33,11 @@ from ge_api.db.tables import (
     User,
     UserCredential,
 )
-from ge_api.services.credentials import register_credential
+from ge_api.services.credentials import (
+    CredentialUnusable,
+    register_credential,
+    revoke_credential,
+)
 from ge_core.adapters.cloud_run_jobs import (
     ExecutionState,
     ExecutionView,
@@ -350,6 +354,74 @@ async def test_a_launch_stamping_its_key_holds_no_lock_a_revoke_waits_on(
             .values(status=row.status)
         )
     await launching
+
+
+async def launch_during_revoke(  # noqa: ANN001, ANN201
+    module, monkeypatch, sessions, store, credential_id: UUID, launch
+):
+    """Park `launch` just before it claims the credential's use, begin a revoke, let it
+    go and return its task once the revoke commits; the launch must have waited."""
+    real = module.claim_credential_use
+    reached, release = asyncio.Event(), asyncio.Event()
+
+    async def parked(session, credential_id, *rest) -> None:  # noqa: ANN001
+        """Hold the launch between its transactions, then claim as it would."""
+        reached.set()
+        await release.wait()
+        await real(session, credential_id, *rest)
+
+    monkeypatch.setattr(module, "claim_credential_use", parked)
+    launching = asyncio.create_task(launch())
+    await asyncio.wait_for(reached.wait(), 10)
+    async with sessions() as revoker, revoker.begin():
+        await revoke_credential(
+            revoker, store, credential_id=credential_id, user_id=ADMIN
+        )
+        release.set()
+        finished, _ = await asyncio.wait({launching}, timeout=0.5)
+        assert not finished, "the launch did not wait for the revoke"
+    return launching
+
+
+async def test_a_launch_overlapping_a_revoke_waits_for_it_and_starts_nothing(
+    sessions, store, tmp_path, monkeypatch
+) -> None:
+    """A revoke begun after the launch's first transaction holds it even when its stamp
+    is not due; once the revoke commits the launch is refused before it starts."""
+    from ge_worker import plugin_runs
+
+    analysis_id = await _seed(
+        sessions,
+        store,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=_codex_auth("rt-seeded"),
+    )
+    async with sessions() as session, session.begin():
+        row = await session.get(Analysis, analysis_id)
+        assert row is not None
+        credential_id = row.credential_id
+        await session.execute(
+            sa.update(UserCredential)
+            .where(UserCredential.credential_id == credential_id)
+            .values(last_used_at=datetime.now(UTC) - timedelta(seconds=30))
+        )
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+
+    launching = await launch_during_revoke(
+        plugin_runs,
+        monkeypatch,
+        sessions,
+        store,
+        credential_id,
+        lambda: activities.launch(
+            str(analysis_id), "cas:sha256:" + "b" * 64 + "/analyze-runs"
+        ),
+    )
+
+    with pytest.raises(CredentialUnusable):
+        await launching
+    assert (jobs.runs, secrets.versions) == ([], {})
 
 
 async def test_refinement_launch_renders_execution_identity(sessions, store, tmp_path):

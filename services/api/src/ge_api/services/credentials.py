@@ -161,14 +161,16 @@ __all__ = [
 
 
 async def lock_credential_admission_scope(
-    session: AsyncSession, *, credential_id: UUID
+    session: AsyncSession, *, credential_id: UUID, shared: bool = False
 ) -> None:
-    """Serialize new funded routes with revocation's active-job snapshot."""
+    """Serialize new funded routes with revocation's active-job snapshot; a launch
+    takes it `shared`, so it waits for those but never for another launch."""
     scope = json.dumps(
         ["credential-admission", str(credential_id)], separators=(",", ":")
     )
+    function = "pg_advisory_xact_lock_shared" if shared else "pg_advisory_xact_lock"
     await session.execute(
-        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+        sa.text(f"SELECT {function}(hashtextextended(:scope, 0))"),
         {"scope": scope},
     )
 
@@ -2093,6 +2095,26 @@ async def record_credential_use(
     )
     if written and row is not None:
         set_committed_value(row, "last_used_at", now)
+
+
+async def claim_credential_use(
+    session: AsyncSession, credential_id: UUID, moment: datetime | None = None
+) -> None:
+    """For a launch that reads the vault after this transaction: wait for a revoke in
+    flight, refuse a revoked credential, then stamp its use."""
+    # Before any row lock, as revoke orders its own; shared, so a launch never queues
+    # on a gateway launch's row lock or on another launch.
+    await lock_credential_admission_scope(
+        session, credential_id=credential_id, shared=True
+    )
+    live = await session.scalar(
+        sa.select(UserCredential.revoked_at.is_(None)).where(
+            UserCredential.credential_id == credential_id
+        )
+    )
+    if not live:
+        raise CredentialUnusable("the credential is revoked or gone")
+    await record_credential_use(session, credential_id, moment)
 
 
 async def resolve_for_run(

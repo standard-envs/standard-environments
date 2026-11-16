@@ -19,8 +19,8 @@ from ge_api.db.tables import PluginRunGatewayRoute, UserCredential
 from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
 from ge_api.services.credentials import (
     REFRESHABLE,
+    claim_credential_use,
     preflight_lead,
-    record_credential_use,
     refresh_subscription_credential_if_due,
 )
 from ge_api.services.identity import DatabasePrincipalRepository
@@ -205,7 +205,7 @@ class TaskQaActivities:
                 gateway_base_url=runtime.base_url if runtime is not None else None,
             )
         async with deps.sessions() as db, db.begin():
-            await record_credential_use(db, credential_id)
+            await claim_credential_use(db, credential_id)
         if runtime is not None:
             # The CLI holds the generation's gateway key; the stored key stays there.
             secret = runtime.key

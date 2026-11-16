@@ -1,5 +1,5 @@
 """A credential's last-used time is written once per window, in SQL, so launches that
-share the credential do not queue on its row."""
+share the credential do not queue on its row, yet a revoke in flight holds them."""
 
 import asyncio
 from collections.abc import Awaitable, Callable
@@ -14,11 +14,14 @@ from test_credentials import FAKE_ANTHROPIC_KEY, FAKE_HF_TOKEN, SALT
 
 from ge_api.db.tables import User, UserCredential
 from ge_api.services.credentials import (
+    CredentialUnusable,
+    claim_credential_use,
     record_credential_use,
     register_credential,
     resolve_for_run,
     resolve_gateway_api_key,
     resolve_task_secrets,
+    revoke_credential,
 )
 from ge_api.services.last_used import LAST_USED_WINDOW
 from ge_core.adapters.local_secrets import LocalFileSecretStore
@@ -34,7 +37,7 @@ Use = Callable[[AsyncSession, LocalFileSecretStore, UUID], Awaitable[object]]
 
 async def _record(session, store, credential_id) -> None:  # noqa: ANN001
     """Stamp through the worker's launch path."""
-    await record_credential_use(session, credential_id)
+    await claim_credential_use(session, credential_id)
 
 
 async def _launch(session, store, credential_id) -> object:  # noqa: ANN001
@@ -181,8 +184,9 @@ async def _committed_credential(factory, store, last_used_at) -> UUID:  # noqa: 
     return credential_id
 
 
+@pytest.mark.parametrize("stamp", [record_credential_use, claim_credential_use])
 async def test_a_recent_stamp_does_not_wait_on_the_credentials_row_lock(
-    isolated_engine, store
+    isolated_engine, store, stamp
 ) -> None:
     """A launch holding the credential's row does not queue another launch whose stamp
     is not due: the write is skipped in SQL, so it never asks for the lock."""
@@ -198,7 +202,7 @@ async def test_a_recent_stamp_does_not_wait_on_the_credentials_row_lock(
         )
         async with factory() as other, other.begin():
             await other.execute(sa.text("SET LOCAL lock_timeout = '300ms'"))
-            await record_credential_use(other, credential_id)
+            await stamp(other, credential_id)
 
     async with factory() as check:
         stored = await check.scalar(
@@ -207,6 +211,47 @@ async def test_a_recent_stamp_does_not_wait_on_the_credentials_row_lock(
             )
         )
     assert stored == recent
+
+
+async def test_a_launch_waits_for_a_revoke_in_flight_then_is_refused(
+    isolated_engine, store
+) -> None:
+    """A launch that reads the vault after its stamp waits for a revoke to commit even
+    when its stamp is not due, then refuses, so it never reads a key mid-revoke."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    recent = datetime.now(UTC) - LAST_USED_WINDOW / 2
+    credential_id = await _committed_credential(factory, store, recent)
+
+    async def launch() -> None:
+        """Claim the credential's use from a second session."""
+        async with factory() as other, other.begin():
+            await claim_credential_use(other, credential_id)
+
+    async with factory() as revoker, revoker.begin():
+        await revoke_credential(
+            revoker, store, credential_id=credential_id, user_id=OWNER
+        )
+        launching = asyncio.create_task(launch())
+        finished, _ = await asyncio.wait({launching}, timeout=0.3)
+        assert not finished
+
+    with pytest.raises(CredentialUnusable):
+        await launching
+
+
+async def test_two_launches_do_not_wait_for_each_other(isolated_engine, store) -> None:
+    """Launches share the credential's admission scope, so one in flight never queues
+    another; only a revoke, an edit or a submission does."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    credential_id = await _committed_credential(
+        factory, store, datetime.now(UTC) - LAST_USED_WINDOW / 2
+    )
+
+    async with factory() as first, first.begin():
+        await claim_credential_use(first, credential_id)
+        async with factory() as second, second.begin():
+            await second.execute(sa.text("SET LOCAL lock_timeout = '300ms'"))
+            await claim_credential_use(second, credential_id)
 
 
 async def test_a_stamp_that_waited_for_the_lock_does_not_write_over_the_holders(

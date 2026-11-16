@@ -610,7 +610,9 @@ An edit takes the credential's admission lock as revoke does, and a submission
 whose key changed after its catalog or price admission is refused rather than
 launched on a key it never admitted. OpenRouter submissions and model-route
 retries hold that lock through enqueue (`_hold_route_admission`), so an edit
-committed after admission is seen before the job row exists.
+committed after admission is seen before the job row exists. A plugin-run or
+conversation launch takes the same lock shared before it reads the vault
+(`claim_credential_use`), so it waits for a revoke or edit in flight, not for another launch.
 
 ## Task secrets and the verifier handoff (2026-10-29)
 

@@ -167,7 +167,7 @@ the replaced blob, as the endpoint edit does; a failed delete is logged and left
 for the `collect_orphaned_secrets` sweep. A launch whose read raced that delete follows the row in
 `resolve_for_run` (up to three replacements) and applies the health gate to each. A launch stamps the row's
 `last_used_at` at most once per five minutes (`LAST_USED_WINDOW`): it writes only when the stored time is missing or older.
-A stamp whose committed time is recent skips the row lock, and one whose committed time is due can wait behind a launch holding the row. Provider and kind cannot be
+A stamp whose committed time is recent asks for no row lock of its own, and one whose committed time is due can wait behind a launch holding the row; a gateway launch (`resolve_gateway_api_key`) still holds the row `FOR UPDATE` for its whole transaction. The plugin-run and conversation launches, which read the vault after their stamp, first take the credential's admission scope shared and refuse a revoked credential (`claim_credential_use`), so a revoke in flight commits before they read. Provider and kind cannot be
 edited. A revoked row refuses a new secret; a label-only rename of it is allowed,
 as the rename endpoint always allowed it. The settings Edit button is behind the
 vault module's `allowEdit` flag, which the settings layout turns on. Both vault
