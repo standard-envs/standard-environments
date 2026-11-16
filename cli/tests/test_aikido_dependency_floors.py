@@ -470,7 +470,7 @@ APT_CA_REFRESH = "install --no-install-recommends -y ca-certificates"
         ("images/verifier/Dockerfile", "IMAGE_VERSION", APT_CA_REFRESH),
         (
             "services/zero/Dockerfile",
-            "GE_SOURCE_COMMIT",
+            "GE_CONTENT_VERSION",
             "apk upgrade --no-cache ca-certificates-bundle",
         ),
     ],
@@ -478,8 +478,8 @@ APT_CA_REFRESH = "install --no-install-recommends -y ca-certificates"
 def test_the_ca_refresh_reruns_on_each_release(
     dockerfile: str, release_arg: str, refresh: str
 ) -> None:
-    """The CA bundle layer follows an ARG each release changes, so a cached layer
-    cannot keep a bundle older than the security repo's at build time."""
+    """The CA bundle layer follows an ARG that each release (for Zero, each new bundle)
+    changes, so a cached layer cannot keep a bundle older than the repo's."""
     final = (ROOT / dockerfile).read_text().rsplit("\nFROM ", 1)[1]
     arg = final.find(f"\nARG {release_arg}")
     install = final.find(refresh)

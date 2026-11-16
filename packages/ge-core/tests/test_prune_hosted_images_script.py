@@ -263,6 +263,28 @@ def test_the_tip_release_in_a_quiet_queue_prunes_as_before(monkeypatch) -> None:
     assert kept == {f"sha-{_NIGHT['52d4']}", f"sha-{_NIGHT['99c3']}"}
 
 
+def test_a_build_a_release_reuses_keeps_every_tag_it_carries(monkeypatch) -> None:
+    """PR 09b: Zero is named by its content, so a release whose Zero inputs went back
+    to an older build's reuses it and adds its own `sha-` tag, which the prune holds."""
+    reused = _pushed(_NIGHT["9f94"], "05:00:50")
+    reused[-1]["tags"] += [f"content-{'a' * 64}", f"sha-{_NIGHT['7106']}"]
+    versions = [
+        *reused,
+        *_pushed(_NIGHT["00e5"], "05:09:00"),
+        *_pushed(_NIGHT["52d4"], "05:14:57"),
+    ]
+
+    kept = _replay(monkeypatch, versions, _NIGHT["7106"])
+
+    assert kept == {
+        f"sha-{_NIGHT['9f94']}",
+        f"content-{'a' * 64}",
+        f"sha-{_NIGHT['7106']}",
+        f"sha-{_NIGHT['00e5']}",
+        f"sha-{_NIGHT['52d4']}",
+    }
+
+
 def test_a_tag_whose_commit_git_cannot_place_falls_back_to_the_newest_builds(
     monkeypatch,
 ) -> None:
