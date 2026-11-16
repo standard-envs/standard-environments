@@ -33,3 +33,10 @@
   status: unknown
   method: "Dependency-only: named because services/api/src/ge_api/main.py changed; the note was not re-read. Searched it for lifespan, schedule_live_report, warm_tasks, review runner and redeliver and found no passage about the lifespan's background tasks."
   details: "Lost deliveries (2026-11-16): main.py's lifespan starts one more background task (review runner redelivery) and cancels it on exit; this note's text did not change."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runners-redeliver"
+  at: "2026-11-16T18:40:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new section after the review round against review_runners.py (per-delivery failure handling, arrival-order wording) and read the deploy path for the web-ordering sentence: ge-release.sh (SWAPS, swap, apply, healthy_within, SETTLE), set-release.sh, deploy.yml's steps after the VM report, compose.yaml, web/src/app/api/github/review-runners/route.ts. The rest of the note was not re-read."
+  details: "Lost deliveries (2026-11-16): redelivery of one delivery failing is logged and the rest go on; arrival order is not guaranteed; named the web-swap gap."

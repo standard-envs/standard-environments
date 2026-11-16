@@ -850,11 +850,16 @@ class FakeDeliveries:
     """GitHub's delivery record: newest-first pages, and each redelivery asked for."""
 
     def __init__(
-        self, *pages: list[dict[str, Any]], error: Exception | None = None
+        self,
+        *pages: list[dict[str, Any]],
+        error: Exception | None = None,
+        refused: tuple[int, ...] = (),
     ) -> None:
-        """*pages* are served in order by cursor; *error* fails every listing."""
+        """*pages* are served in order by cursor; *error* fails every listing and
+        *refused* names the delivery ids GitHub answers 422 to."""
         self.pages = list(pages)
         self.error = error
+        self.refused = refused
         self.requested: list[str | None] = []
         self.redelivered: list[int] = []
 
@@ -870,7 +875,13 @@ class FakeDeliveries:
         return self.pages[index], more
 
     async def redeliver(self, delivery_id: int) -> None:
-        """Record the delivery GitHub was asked to send again."""
+        """Record the delivery GitHub was asked to send again, or refuse it."""
+        if delivery_id in self.refused:
+            raise httpx.HTTPStatusError(
+                "422 Unprocessable Entity",
+                request=httpx.Request("POST", "https://api.github.com/app/hook"),
+                response=httpx.Response(422),
+            )
         self.redelivered.append(delivery_id)
 
 
@@ -975,6 +986,23 @@ async def test_the_listing_is_followed_by_cursor_until_the_window_ends() -> None
 
     assert github.requested == [None, "1"]
     assert github.redelivered == [7, 8]
+
+
+async def test_a_delivery_github_refuses_does_not_stop_the_others() -> None:
+    """The oldest lost delivery answered 422 must not hide the two lost after it."""
+    github = FakeDeliveries(
+        [
+            hook_delivery(9, minutes_ago=1),
+            hook_delivery(8, minutes_ago=2),
+            hook_delivery(7, minutes_ago=3),
+        ],
+        refused=(7,),
+    )
+
+    asked = await redeliver_lost(github, NOW)
+
+    assert github.redelivered == [8, 9]
+    assert asked == 2
 
 
 async def test_github_being_unreachable_does_not_raise_out_of_the_startup_task(

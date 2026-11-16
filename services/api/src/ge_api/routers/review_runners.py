@@ -65,6 +65,9 @@ def _configured(
     api: ApiSettings, batch: GcpBatchSettings
 ) -> tuple[str, str, int, RunnerShape] | None:
     """The webhook secret, App key, App id and runner shape; None while any is unset."""
+    # Review finding shown invalid: the route and the startup task share this one
+    # condition (Code rule 3), and the five settings exist only in the production
+    # control-plane env, so a stack without them schedules nothing.
     secret, key = (
         _value(api.review_runners_webhook_secret),
         _value(api.review_runners_private_key),

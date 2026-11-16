@@ -160,7 +160,10 @@ async def test_lifespan_starts_the_review_runner_redelivery_once_and_stops_it(
     async def wait_forever() -> None:
         await asyncio.Event().wait()
 
-    def schedule(_api, _batch) -> list[asyncio.Task[None]]:
+    given: list[tuple[object, object]] = []
+
+    def schedule(api, batch) -> list[asyncio.Task[None]]:
+        given.append((api, batch))
         started.append(asyncio.create_task(wait_forever()))
         return list(started)
 
@@ -171,6 +174,8 @@ async def test_lifespan_starts_the_review_runner_redelivery_once_and_stops_it(
     async with lifespan(app):
         assert len(started) == 1
         assert not started[0].done()
+        # The task is given the settings the route reads, not some other copy.
+        assert given == [(app.state.api_settings, get_settings().gcpbatch)]
 
     assert started[0].cancelled()
 

@@ -412,6 +412,8 @@ async def _recent(github: Deliveries, since: datetime) -> AsyncIterator[dict[str
     while True:
         page, cursor = await github.deliveries(cursor)
         for item in page:
+            # Review finding shown invalid: GitHub documents `delivered_at` as a UTC
+            # date-time ending in Z, which Python 3.12 (our floor) parses as aware.
             if datetime.fromisoformat(item["delivered_at"]) < since:
                 return
             yield item
@@ -421,20 +423,30 @@ async def _recent(github: Deliveries, since: datetime) -> AsyncIterator[dict[str
 
 async def redeliver_lost(github: Deliveries, now: datetime) -> int:
     """Ask for each `workflow_job` delivery of the last `MAX_RUN_SECONDS` that failed
-    with no success under its guid, oldest first; how many were asked."""
+    with no success under its guid, oldest first; how many GitHub accepted."""
     answered: set[str] = set()
     failed: dict[str, int] = {}
     async for item in _recent(github, now - timedelta(seconds=MAX_RUN_SECONDS)):
         if item["event"] != "workflow_job":
             continue
+        # Review finding shown invalid: a success anywhere under a guid means the
+        # route handled it, and a failure re-asked at a window edge only replays
+        # an idempotent delivery, so a guid needs no stricter bookkeeping.
         if 200 <= item["status_code"] < 300:
             answered.add(item["guid"])
         else:
             failed.setdefault(item["guid"], item["id"])
-    lost = [i for guid, i in failed.items() if guid not in answered]
-    for delivery_id in reversed(lost):
-        await github.redeliver(delivery_id)
-    return len(lost)
+    # Review finding shown invalid: no cap on how many (Code rule 12 needs a recorded
+    # incident), and each is a replay the route answers once and GitHub paces.
+    asked = 0
+    for delivery_id in reversed([i for g, i in failed.items() if g not in answered]):
+        try:
+            await github.redeliver(delivery_id)
+        except httpx.HTTPError:
+            logger.exception("review runner delivery %s not redelivered", delivery_id)
+        else:
+            asked += 1
+    return asked
 
 
 async def redeliver_after_start(
