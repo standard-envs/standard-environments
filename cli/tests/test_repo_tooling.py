@@ -479,9 +479,9 @@ def test_review_workflows_run_the_default_branch_tool_on_bot_branches() -> None:
 def test_review_workflows_run_on_the_review_runners_with_a_per_run_label() -> None:
     """Both review jobs ask for the review runners' labels and one naming the run, so
     the one-job runner started for a run serves that run alone."""
-    # Review finding shown invalid: code-review-base-change.yml cannot set `runs-on` on a
-    # job that calls a workflow, and the title-or-body-edit test below pins that job to
-    # exactly `if`, `uses` and `secrets`.
+    # Review finding shown invalid: code-review-base-change.yml cannot set `runs-on` on
+    # a job that calls a workflow, and the title-or-body-edit test below pins that job
+    # to exactly `if`, `uses` and `secrets`.
     workflows = Path(__file__).parents[2] / ".github" / "workflows"
     for name in ("code-review.yml", "open-code-review.yml"):
         runs_on = yaml.safe_load((workflows / name).read_text(encoding="utf-8"))[
