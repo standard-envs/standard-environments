@@ -44,3 +44,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because okf/datasets/custom-benchmarks.md changed one sentence (who reads the run keys). Searched both notes for run_list, run keys, visibleRuns and their custom-benchmarks.md links: each link points at listings, leaderboard pages or the model-allowed exclusion, none at the run-keys paragraph. Not re-read otherwise."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/reland-5-runs-rest-stored"
+  at: "2026-11-16T15:34:34Z"
+  kind: reread
+  status: pass
+  method: "Re-read the REST reads paragraph on the asked-run comparison and the stored-page order sentence against services/run_list_reads.py (_moving with families=, _requested_families, _family_key, _stored_count, _graded_live_reason, _graded_page), run_visibility.run_family and withheld_runs; test_run_list_waiting.py passes, and on the unfixed code the returned and returned-beside-the-fork cases fail while the undo case passes (withheld_runs). The rest of the note was not re-read."
+  details: "By-tasks now compares each asked run with the requested family it is listed under (run_family live, family: keys stored), so a fork's return reaches its parent's history at once; an undone return is left out by withheld_runs. The stored-page order sentence is unchanged."

@@ -12,7 +12,9 @@ import pytest
 import sqlalchemy as sa
 from test_custom_benchmark_rounds_api import _benchmark, _group
 from test_custom_benchmark_rounds_api import _trial as _graded_trial
-from test_dataset_reads_api import _run
+from test_dataset_reads_api import CURATOR, _member, _publication, _run
+from test_fork_run_returns import _fork
+from test_fork_run_returns import _scored as _scored_fork
 from test_run_audience_keys import VIEWERS
 from test_run_list_pages import (
     HEADERS,
@@ -30,6 +32,7 @@ from ge_api.services import run_list_reads
 from ge_api.services import run_list_rows as stored
 from ge_api.services.run_list_reads import RunFilters, graded_runs_by_tasks, read_runs
 from ge_api.services.runs import list_graded_runs_by_tasks, live_run_reads, run_read
+from ge_api.testing import as_user
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.runner import RunStatus
 
@@ -260,6 +263,51 @@ async def test_a_run_whose_status_moves_while_its_ask_waits_is_listed_as_live(
     assert (str(moved.job_id) in {r["job_id"] for r in live}) is (
         move == "starts running"
     )
+
+
+@pytest.mark.parametrize(
+    ("change", "both"),
+    [("returned", False), ("returned", True), ("undone", True)],
+    ids=["returned", "returned beside the fork", "undone beside the fork"],
+)
+async def test_by_tasks_follows_a_fork_return_while_its_asks_wait(
+    client, session, users, caplog, change, both
+) -> None:
+    """Returning a graded fork puts its run in the parent's history and undoing it takes
+    it out at once, alone or beside the fork's own, before any row is rewritten."""
+    # An undo read for the parent alone is no case: the fork is private, so the run's
+    # stored audience is wider than its live one and `withheld_runs` leaves it out.
+    dataset = await _publication(
+        session, name="returned", seed="returned", task_count=1
+    )
+    parent = await _member(session, dataset, ordinal=0, seed="returned")
+    fork = await _fork(session, parent)
+    trial = await _scored_fork(session, fork, seed="on-fork")
+    session.info["score_projector"] = False  # the harness's drain would add its asks
+    url, admin = f"/forks/{fork.task_id}/return-runs", as_user(CURATOR)
+    if change == "undone":
+        assert (await client.post(url, headers=admin)).status_code == 200
+    await _stored(session)
+    await _asked(session)  # as the pass deletes the asks it answers
+    await stored.record_built_shape(session)
+    session.expunge(fork)  # the route loads its own, as its request session would
+    if change == "returned":
+        assert (await client.post(url, headers=admin)).status_code == 200
+    else:
+        assert (await client.delete(url, headers=admin)).status_code == 204
+    assert trial.job_id in await _waiting(session)
+    principal = VIEWERS["operator"]
+    task_ids = [parent.task_id, fork.task_id] if both else [parent.task_id]
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger=READS_LOG):
+        read = await _by_tasks(session, principal, task_ids, limit=20)
+    live = await _live_by_tasks(session, principal, task_ids, limit=20)
+
+    assert read == live
+    listed = {run["job_id"] for run in live[parent.task_id][0]}
+    assert (str(trial.job_id) in listed) is (change == "returned")
+    assert PENDING_READ in caplog.text
 
 
 @pytest.mark.parametrize("change", ["a run finishes", "a retry replaces a run"])

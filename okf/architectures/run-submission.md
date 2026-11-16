@@ -3431,11 +3431,14 @@ is, the statement that reads the total also compares two sets of the runs whose 
 `run_list_asks` (by-tasks does this in its build statement). One set is the runs the live rule
 lists under the page's filters: `run_conditions`, or `graded_run_conditions` over the requested
 tasks' families for by-tasks, both in `services/runs.py` and used by the live reads themselves.
-The other is the runs the stored columns and keys list (`_conditions`). When the two sets
-differ (`_moving`), the whole read is
-the live queries' and logs `run_list_live_read reason=pending`, so a run submitted after the
-build, purged, made private, finishing or moving into or out of a filter is listed or left out
-at once, total included (`test_run_list_waiting.py`). This applies to every lane the routes
+The other is the runs the stored columns and keys list (`_conditions`). By-tasks pairs each run
+with the requested family it is listed under: the live side by `run_family`, the stored side by
+the row's `family:` keys. When the two sets differ (`_moving`), the whole read is the live
+queries' and logs `run_list_live_read reason=pending`, so a run submitted after the build,
+purged, made private, finishing, moving into or out of a filter, or returned from a fork to its
+parent's history is listed or left out at once, total included (`test_run_list_waiting.py`).
+Undoing a return needs no pair: a returnable fork is private, so the run's stored audience is
+wider than its live one and `withheld_runs` leaves it out (next paragraph). This applies to every lane the routes
 serve: the Runs table, Run activity and the benchmark task expansions that call by-tasks. A
 read with no asked run, or none that moves, sends no extra statement. Within a stored page, a
 row of another shape, a row with no reward map or that no longer validates as a `RunRead`, and

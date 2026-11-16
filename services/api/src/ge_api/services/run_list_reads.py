@@ -14,6 +14,7 @@ import sqlalchemy as sa
 from pydantic import ValidationError
 from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from ge_api.db.base import text_array, uuid_array
 from ge_api.db.tables import (
@@ -137,7 +138,7 @@ def _conditions(viewer: Viewer, filters: RunFilters) -> list[sa.ColumnElement[bo
     if filters.task_id is not None and filters.all_versions:
         # Only a task the reader can see names its family; a hidden id reads nothing.
         family = (
-            sa.select(sa.literal("family:") + Task.org + "/" + Task.name)
+            sa.select(_family_key(Task))
             .where(Task.task_id == filters.task_id, visible_to(viewer.principal))
             .scalar_subquery()
         )
@@ -166,22 +167,56 @@ def _conditions(viewer: Viewer, filters: RunFilters) -> list[sa.ColumnElement[bo
     return where
 
 
+def _family_key(source: Any) -> sa.ColumnElement[str]:
+    """The `family:` key the rows give a run of *source*'s `org`/`name` family."""
+    return sa.literal("family:") + source.org + "/" + source.name
+
+
+def _requested_families(
+    principal: Principal | None, task_ids: Sequence[UUID]
+) -> sa.Subquery:
+    """The family and `family:` key of each task in *task_ids* the reader can see."""
+    return (
+        sa.select(Task.org, Task.name, _family_key(Task).label("key"))
+        .where(Task.task_id == sa.any_(uuid_array(task_ids)), visible_to(principal))
+        .subquery("requested_families")
+    )
+
+
 def _moving(
     stored: Sequence[sa.ColumnElement[bool]],
     live: sa.ColumnElement[bool],
-    among: sa.Select[Any] | None = None,
+    families: sa.Subquery | None = None,
 ) -> sa.ColumnElement[bool]:
-    """Whether a run whose ask waits (only those in *among*, if given) meets the *live*
-    rule and not the *stored* one, or the reverse, so the rows would list other runs."""
+    """Whether a run whose ask waits meets the *live* rule and not the *stored* one, or
+    the reverse, under each of *families* if given, so the rows would list others."""
     asked = sa.select(RunListAsk.job_id)
-    if among is not None:
-        asked = asked.where(RunListAsk.job_id.in_(among))
-    lives = (
+    lives: sa.Select[Any] = (
         sa.select(JobSubmission.job_id)
         .outerjoin(Task, Task.task_id == JobSubmission.task_id)
         .where(JobSubmission.job_id.in_(asked), live)
     )
-    rows = sa.select(RunListRow.job_id).where(RunListRow.job_id.in_(asked), *stored)
+    rows: sa.Select[Any] = sa.select(RunListRow.job_id).where(
+        RunListRow.job_id.in_(asked), *stored
+    )
+    if families is not None:
+        ran, held = run_family("ran"), aliased(RunListKey)
+        lives = (
+            lives.join(ran, ran.c.task_id == JobSubmission.task_id)
+            .join(
+                families,
+                sa.and_(families.c.org == ran.c.org, families.c.name == ran.c.name),
+            )
+            .add_columns(families.c.key)
+        )
+        rows = (
+            rows.join(held, held.job_id == RunListRow.job_id)
+            .where(held.key.in_(sa.select(families.c.key)))
+            .add_columns(held.key)
+        )
+    # Review: "a status change leaves a status-sorted page in its old order" stands as
+    # designed: a stored page orders by its rows' columns until the pass rewrites them,
+    # as the REST reads note and the Runs guide say; Zero's list orders the same way.
     return sa.or_(lives.except_(rows).exists(), rows.except_(lives).exists())
 
 
@@ -387,22 +422,6 @@ async def read_runs(
     return await _read(session, viewer, page), total
 
 
-def _family_runs(principal: Principal | None, task_ids: Sequence[UUID]) -> sa.Select:
-    """The runs of every version and returned fork of the visible tasks in *task_ids*,
-    found by `run_family` over the current task rows, as the live by-tasks read does."""
-    named = (
-        sa.select(Task.org, Task.name)
-        .where(Task.task_id == sa.any_(uuid_array(task_ids)), visible_to(principal))
-        .subquery("requested_named")
-    )
-    ran = run_family("ran")
-    return (
-        sa.select(JobSubmission.job_id)
-        .join(ran, ran.c.task_id == JobSubmission.task_id)
-        .join(named, sa.and_(named.c.org == ran.c.org, named.c.name == ran.c.name))
-    )
-
-
 async def _graded_live_reason(
     session: AsyncSession, viewer: Viewer, task_ids: Sequence[UUID]
 ) -> str | None:
@@ -411,7 +430,7 @@ async def _graded_live_reason(
     moving = _moving(
         _conditions(viewer, RunFilters(graded_only=True)),
         graded_run_conditions(viewer.principal),
-        _family_runs(viewer.principal, task_ids),
+        families=_requested_families(viewer.principal, task_ids),
     )
     shape, moved = (await session.execute(sa.select(*_served(moving)))).one()
     return _live_reason(shape, moved)
@@ -430,7 +449,7 @@ def _graded_page(
     seeds = (
         sa.select(
             requested.c.task_id.label("requested_id"),
-            (sa.literal("family:") + Task.org + "/" + Task.name).label("family"),
+            _family_key(Task).label("family"),
         )
         .join(Task, Task.task_id == requested.c.task_id)
         .where(visible_to(viewer.principal))
