@@ -191,9 +191,11 @@ def _bare(schema: JsonValue) -> JsonValue:
 
 #: The `source_digests` key holding the shape of the `SOURCED` parts a pass built.
 SHAPE = "shape"
-#: A positive figure under this keeps `_DIGITS` significant digits, not four decimals.
+#: A nonzero figure under this keeps `_DIGITS` significant digits, not four decimals;
+#: digits past `_NOISE` decimals are float noise, so a zero never publishes as 1e-17.
 _FINE = 0.0001
 _DIGITS = 6
+_NOISE = 12
 #: The `SOURCED` parts' current shape and precision; a listing under another is asked
 #: at each control worker start until a pass stores this one, which no run delays.
 _SHAPE_DIGEST = _digest(
@@ -201,7 +203,7 @@ _SHAPE_DIGEST = _digest(
         _bare(model.model_json_schema(mode="serialization"))
         for model in (PublicLeaderboard, PublicAnalysis, PublicMeasures, PublicByTask)
     ]
-    + [[_FINE, _DIGITS]]
+    + [[_FINE, _DIGITS, _NOISE]]
 )
 
 
@@ -695,7 +697,8 @@ def _analysis(
 
 def _figure(value: float) -> float:
     """A figure to four decimals so float noise moves no digest, or to `_DIGITS`
-    significant digits when positive and under `_FINE`, where four keep under two."""
+    significant digits when nonzero and under `_FINE`; a zero never carries a sign."""
+    value = round(value, _NOISE) + 0.0
     return float(f"{value:.{_DIGITS}g}") if 0 < abs(value) < _FINE else round(value, 4)
 
 

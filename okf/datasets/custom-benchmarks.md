@@ -487,7 +487,7 @@ reward, cost and wall time per trial, and the Ranked card's token kinds, thinkin
 gives the registry's aggregate over task means as `value` (a median for the token kinds) and the tasks it was recorded
 on as `tasks` (the app's "recorded on N of M"), and the task means' `median`, which wall time draws. It carries no
 interval or quartile (owner, 2026-11-15: the page draws bars only, no whiskers or box). A key no task recorded for that row has every figure null and
-`tasks` 0, never a 0 figure. `rounds` gives `usage_totals`' one-round sum of each usage key and of total tokens, with the tasks summed. Figures are rounded to four decimals, and a positive one under 0.0001 keeps six significant digits
+`tasks` 0, never a 0 figure. `rounds` gives `usage_totals`' one-round sum of each usage key and of total tokens, with the tasks summed. Figures are rounded to four decimals, a nonzero one under 0.0001 keeps six significant digits, digits past 12 decimals are dropped as float noise and a zero is never -0.0
 (`public_benchmarks._figure`, 2026-11-15), so a trial that cost $0.0000123 is never published as 0 and a token count is
 never trimmed; `_SHAPE_DIGEST` hashes that rule too, so a change of it asks every listing one pass at deployment. It counts what the
 leaderboard counts: owner-only and draft-revision runs move no figure, and a run on a member's private newer version

@@ -121,7 +121,7 @@ def test_the_public_shape_digest_is_pinned():
     """Moves with the leaderboard, analysis, measures or by-task models, pydantic's
     schema or the figure precision; each asks each listing a pass: update on purpose."""
     assert public_benchmarks._SHAPE_DIGEST == (
-        "ef30ad8fde1f041d5e2c30af3920fa4901d07d6b973663793b412ee62c7ad896"
+        "0c59dc4c00dba305fa8b5fdfe8e2d79d1a9657e7d77ed89fa1abc09f7889ddf4"
     )
 
 

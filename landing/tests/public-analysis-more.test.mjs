@@ -711,8 +711,12 @@ test("By task keeps the bars of a part handed over while its own draw is asking 
   const { root, view, charts, more } = await opened();
   view.setByTask("input_tokens", byTaskPart(TASKS));
   // A part already held, as an old Zero's page or a cached query gives it, arrives before the asking draw returns.
-  more.asks.push = /** Hand the part over at once. */ measure => { view.setByTask(measure, byTaskPart(TASKS)); return more.asks.length; };
+  let asked = 0;
+  more.asks.push = /** Hand the part over at once. */ measure => { asked += 1; view.setByTask(measure, byTaskPart(TASKS)); return more.asks.length; };
+  const drawn = barsOf(root, charts, BY_TASK).options.length;
   measure(root, "Output tokens", BY_TASK).click();
+  assert.equal(asked, 1, "the part is asked for once");
+  assert.ok(barsOf(root, charts, BY_TASK).options.length - drawn <= 2, "one redraw at most follows the asking draw");
   assert.equal(tile(root, BY_TASK).querySelector(".barFrame").hidden, false, "the bars show");
   assert.equal(tile(root, BY_TASK).querySelector(".noPairs"), null);
   assert.deepEqual(values(barsOf(root, charts, BY_TASK).last.series[0].data), [100, 200, 300, 500, 600, 700, 800, 900, 1000]);
@@ -881,6 +885,21 @@ test("Escape closes an (i) opened by hover while focus is elsewhere, and only an
   info.parentElement.dispatchEvent(new window.Event("pointerenter"));
   info.parentElement.dispatchEvent(new window.Event("pointerleave"));
   assert.deepEqual([added, removed], [["keydown"], ["keydown"]], "the document listens only while the card is open");
+});
+
+test("Escape closes an (i) its button opened by click, and the document stops listening once it has", /** Fails if a click-opened card ignores Escape away from its button, or Escape leaves its listener behind. */ async () => {
+  const { root } = await opened();
+  const doc = root.ownerDocument, window = doc.defaultView;
+  const info = tile(root, "Per round").querySelector(".aboutButton");
+  const card = tile(root, "Per round").querySelector(".aboutCard");
+  const removed = [];
+  const { removeEventListener } = doc;
+  doc.removeEventListener = (type, listener, ...rest) => { removed.push(type); return removeEventListener.call(doc, type, listener, ...rest); };
+  info.click();
+  assert.equal(card.hidden, false);
+  doc.body.dispatchEvent(Object.assign(new window.Event("keydown", { bubbles: true }), { key: "Escape" }));
+  assert.equal(card.hidden, true, "Escape closes it with focus on the body");
+  assert.deepEqual(removed, ["keydown"], "closing by Escape drops the document listener");
 });
 
 test("the (i) card is as wide as the app's own info card, and never wider than its tile", /** Fails if the width drifts from the app tooltip's or loses its bound to the tile. */ () => {

@@ -42,6 +42,20 @@ def test_a_figure_keeps_four_decimals_or_its_digits_when_four_would_lose_them(
     assert public_benchmarks._rounded(value) == published
 
 
+@pytest.mark.parametrize(
+    ("value", "published"),
+    [(-0.0000123, -1.23e-05), (-0.0, 0.0), (0.1 + 0.2 - 0.3, 0.0), (-1e-17, 0.0)],
+)
+def test_a_negative_or_noise_figure_keeps_its_digits_and_no_minus_zero(
+    value, published
+):
+    """Fails if a small negative loses its digits, or a zero publishes as -0.0 or as
+    float noise."""
+    figure = public_benchmarks._rounded(value)
+    assert figure == published
+    assert str(figure) == str(published)
+
+
 def test_a_group_with_a_tiny_cost_keeps_it_in_its_measures_row():
     """Fails if `measures` publishes a tiny cost as 0, or trims a token round."""
     configs = [
