@@ -94,7 +94,7 @@ uv run python scripts/migrations_report.py "$@"
 """
 
 [tasks."dev:db"]
-description = "Create and migrate this developer's own database, ge_test_dev_<user> (idempotent; isolated mode)"
+description = "Create, migrate and seed the dev identities of this developer's own database, ge_test_dev_<user> (idempotent; isolated mode)"
 shell = "bash -c"
 run = """
 set -euo pipefail
@@ -104,6 +104,7 @@ admin="postgresql://ge:ge@localhost:5432/postgres"
   || psql "$admin" -qc "create database ${name}"
 url="postgresql+asyncpg://ge:ge@localhost:5432/${name}"
 (cd services/api && GE_MIGRATE_DATABASE_URL="$url" uv run python scripts/migrate.py)
+uv run python scripts/dev_db.py "$url"
 echo "GE_API_DATABASE_URL=${url}"
 """
 

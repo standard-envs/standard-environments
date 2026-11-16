@@ -41,8 +41,11 @@ production. `.env.local.example` has one block per mode, copied into the root `.
   dispatcher and sweeps touch only this machine's rows; every machine or worktree that
   runs a worker needs its own name. Pages read REST here by design (section 2a).
 - **Isolated** (experiments, and branches that add a migration): `mise run dev:db` creates
-  and migrates `ge_test_dev_<user>` on the local Postgres and prints its URL; storage
-  is local and the vault is the file vault. It runs its own Zero (section 2a).
+  and migrates `ge_test_dev_<user>` on the local Postgres, adds the five dev identities
+  of `DEFAULT_FIXTURES` as `users` rows (`scripts/dev_db.py`, loopback `ge_test*` only),
+  and prints its URL; storage is local and the vault is the file vault. It runs its own
+  Zero (section 2a), whose authorize step reads the signed-in identity from `users`: on
+  a database without those rows it answered 401 and pages read REST (2026-11-16).
 
 Every mode uses the local Temporal dev server (`mise run temporal`, `localhost:7233`).
 With `GE_ENVIRONMENT_NAME=local`, settings refuse any non-loopback Temporal endpoint at

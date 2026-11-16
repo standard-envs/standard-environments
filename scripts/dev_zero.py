@@ -28,6 +28,7 @@ from sqlalchemy.engine import make_url  # noqa: E402
 
 from ge_api.db import zero_publication  # noqa: E402
 from ge_api.settings import get_api_settings  # noqa: E402
+from scripts.dev_db import Refused, local_test_url  # noqa: E402
 from scripts.polling_guard.javascript import _pinned_node  # noqa: E402
 from scripts.web_dev import DEFAULT_PORT  # noqa: E402
 
@@ -37,12 +38,6 @@ ZERO = ROOT / "services" / "zero"
 ZERO_PORT = 4848
 #: The API the web's `/api/ge` bridge reads when GE_API_INTERNAL_URL is unset.
 DEFAULT_API_URL = "http://localhost:8001"
-#: The hosts `services/zero/src/launcher.ts` accepts for a local database.
-LOOPBACK = {"localhost", "127.0.0.1", "::1", "[::1]"}
-
-
-class Refused(Exception):
-    """A start or drop this script will not make; the message says why."""
 
 
 @dataclass(frozen=True)
@@ -65,13 +60,9 @@ def zero_ports(web_port: int | None) -> tuple[int, int, int]:
 
 
 def upstream_url(database_url: str) -> str:
-    """The stack's database as zero-cache's driver names it, refused first with the
-    launcher's own words when the launcher would refuse it."""
-    url = make_url(database_url)
-    if url.host not in LOOPBACK:
-        raise Refused("Non-local databases require the in-process Cloud SQL connector")
-    if not (url.database or "").startswith("ge_test"):
-        raise Refused("Local Zero requires a ge_test database")
+    """The stack's database as zero-cache's driver names it, after `local_test_url`'s
+    refusal."""
+    url = local_test_url(database_url)
     return url.set(drivername="postgresql").render_as_string(hide_password=False)
 
 
