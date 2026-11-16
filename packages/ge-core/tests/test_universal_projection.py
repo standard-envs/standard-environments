@@ -498,9 +498,26 @@ def test_a_thinking_count_is_kept_apart_from_the_completion_it_is_part_of() -> N
     }
 
 
+def test_a_gemini_thoughts_count_is_a_reasoning_extra_and_not_completion() -> None:
+    """The Gemini CLI session record's `tokens` object names `thoughts` beside `output`;
+    the count is the step's `extra.reasoning_tokens` and never joins the completion."""
+    usage = {
+        "input": 4200,
+        "output": 310,
+        "cached": 1800,
+        "thoughts": 95,
+        "tool": 0,
+    }
+    metrics = universal_projection._metrics(usage)
+
+    assert metrics is not None
+    assert metrics["extra"] == {"reasoning_tokens": 95}
+    assert metrics["completion_tokens"] == 310
+
+
 def test_antigravity_steps_carry_the_thinking_tokens_the_stream_reports() -> None:
     """Each step names the `thinking_tokens` of the usage it carries, in stream order;
-    the first usage is flushed with no turn pending, so it lands on no step."""
+    the first usage is flushed with no turn pending, so all its counters are dropped."""
     lines = _lines("antigravity-cli-stream.jsonl")
     reported = [
         e["step_update"]["usage"]["thinking_tokens"]
