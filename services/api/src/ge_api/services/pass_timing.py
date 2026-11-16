@@ -96,9 +96,12 @@ def timed_pass(kind: str, owner_id: UUID) -> Iterator[PassTally]:
     finally:
         PASS.reset(token)
         total = time.monotonic() - started
-        laps = {**tally.laps, "total": total}
-        laps["other"] = total - sum(tally.laps.get(p, 0.0) for p in REBUILD_PHASES)
+        laps = dict(tally.laps)
+        laps["other"] = total - sum(laps.get(p, 0.0) for p in REBUILD_PHASES)
         names = (*REBUILD_PHASES, "other", "total", *REBUILD_STEPS)
+        shown = {name: round(laps.get(name, 0.0) * 1000) for name in names}
+        # Rounded alone the phases and the total can differ by a millisecond or two.
+        shown["total"] = sum(shown[name] for name in (*REBUILD_PHASES, "other"))
         _rebuild_line.info(
             "analyze rebuild kind=%s owner=%s "
             + " ".join(f"{name}=%d" for name in REBUILD_COUNTS)
@@ -107,5 +110,5 @@ def timed_pass(kind: str, owner_id: UUID) -> Iterator[PassTally]:
             kind,
             owner_id,
             *(tally.counts[name] for name in REBUILD_COUNTS),
-            *(round(laps.get(name, 0.0) * 1000) for name in names),
+            *(shown[name] for name in names),
         )

@@ -96,3 +96,10 @@
   status: pass
   method: "Re-read the timing-line section after the review round against analyze_stats.py (_pair_judge stores through _store_board, whose parts and inputs laps land in the steps), the CLI's refresh_asked_listings and pass_timing.py. Did not re-read the rest of the note."
   details: "Steps sum to groups_ms + judge_ms + setups_ms, not groups_ms + setups_ms: the judge step's stored board is lapped as parts and inputs."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-01-rebuild-timings"
+  at: "2026-11-16T21:04:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited sentences of the pass's timing line section (how total_ms and other_ms are logged, and the step sum within rounding) against timed_pass in pass_timing.py and the new rounding test; the rest of the section was re-read earlier in this PR and not read again."
+  details: "total_ms is logged as the sum of the five phases and other_ms, each rounded alone, so the line always adds up; the step sum holds to within rounding (review finding on the rounding)."

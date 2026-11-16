@@ -1105,11 +1105,14 @@ analyze rebuild kind=benchmark owner=<uuid> again=0 groups=3 partitions=4 held=0
 The `_ms` fields are two families. The **phases** (`REBUILD_PHASES`) say where in the pass
 the time went and do not overlap: the group steps of `_rebuild_marked`, the judge step,
 `rebuild_model_group_settings`, the watched-group check and the public listing refresh (the
-last two run only in the worker activity and the CLI), and `other_ms`, `total_ms` less the
-rest, so the phases and `other_ms` sum to `total_ms`. The listing refresh is one phase and
+last two run only in the worker activity and the CLI), and `other_ms`, the pass's time less
+the five phases. Each field is rounded to a millisecond alone, so `total_ms` is logged as the
+sum of the five phases and `other_ms` as logged (it can differ from the pass's clock time
+by a few ms) and they always add up. The listing refresh is one phase and
 is not split further. The **steps** (`REBUILD_STEPS`) say what kind of work it was. A
 standard group and a model setup run the same code, so a step is summed across both, and
-the steps sum to no more than `groups_ms + judge_ms + setups_ms` (the judge step stores its
+the steps sum to no more than `groups_ms + judge_ms + setups_ms` before rounding, so to
+within a millisecond or two of it once each is rounded (the judge step stores its
 board through the same `_store_board`, so its `parts_ms` and `inputs_ms` are in them too):
 
 - `lock_ms`: the group's advisory lock (a benchmark's, or a dataset's in the group step;

@@ -180,6 +180,26 @@ async def test_each_phase_counts_its_own_time_and_the_phases_sum_to_the_total(
     )
 
 
+async def test_the_logged_phases_still_sum_to_the_logged_total_when_each_rounds_up(
+    session, users, caplog, monkeypatch
+) -> None:
+    """Three phases of 0.6 ms each log as 1 ms each, so the logged total is their 3 ms,
+    not the 2 ms its own rounding gives, and other is never negative."""
+    await _marked_benchmark(session)
+    now = _fake_clock(monkeypatch)
+    for name in ("_refresh_benchmark_group", "_refresh_judge"):
+        _slow(monkeypatch, analyze_stats, name, now, 0.0006)
+    _slow(monkeypatch, analyze_stats, "rebuild_model_group_settings", now, 0.0006)
+    caplog.clear()
+
+    await rebuild_all_marked(worker_sessions(session))
+
+    fields = _the_pass(caplog)
+    phases = [fields[f"{p}_ms"] for p in ("groups", "judge", "setups", "other")]
+    assert phases == [1, 1, 1, 0]
+    assert fields["total_ms"] == 3
+
+
 async def test_each_step_counts_its_own_time(
     session, users, caplog, monkeypatch
 ) -> None:
