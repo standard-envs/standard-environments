@@ -120,7 +120,7 @@ REFUSED = {
     "missing-mail": ('email = "tests/data/gmail/message-aikidio.json"', 'email = "tests/data/gmail/none.json"'),
     "failing-gate": ('gate = "passes"', 'gate = "fails"\nfailing_test = "web/x.test.ts"'),
     "fired-again": ('package = "undici"', 'package = "undici"\nfired_again = true'),
-    "unchecked-goal": ('goal = "ready"', 'goal = "needs-you"'),
+    "unchecked-goal": ('goal = "ready"', 'goal = "no_change"'),
     "wrong-ref": ('ref = "52083655"', 'ref = "1"'),
     "wrong-package": ('package = "undici"', 'package = "left-pad"'),
 }
@@ -128,7 +128,7 @@ REASONS = {
     "missing-mail": "missing ",
     "failing-gate": "the failing test a failing gate plants is not built yet",
     "fired-again": "the later alert a fired_again case needs is not built yet",
-    "unchecked-goal": "no checks are built for the goal 'needs-you' yet",
+    "unchecked-goal": "no checks are built for the goal 'no_change' yet",
     "wrong-ref": "does not carry the case's ref 1",
     "wrong-package": "does not carry the case's package left-pad",
 }
