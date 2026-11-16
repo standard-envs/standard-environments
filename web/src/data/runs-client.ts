@@ -814,7 +814,26 @@ export function fetchActiveRuns(
     limit: query.limit,
     offset: query.offset,
   };
-  return runsPage(`/runs/active?${runQueryString(active)}`, signal);
+  if (query.limit !== undefined || query.offset) return runsPage(`/runs/active?${runQueryString(active)}`, signal);
+  return everyActiveRun(active, signal);
+}
+
+/** The whole in-flight set, as Zero's `runs.active` lists it, read in pages of the server's largest; a run met twice counts once. */
+async function everyActiveRun(active: RunQuery, signal?: AbortSignal): Promise<RunPage | undefined> {
+  const items: Run[] = [];
+  const seen = new Set<string>();
+  for (let offset = 0; ; offset += MAX_RUN_PAGE) {
+    const page = await runsPage(`/runs/active?${runQueryString({ ...active, limit: MAX_RUN_PAGE, offset })}`, signal);
+    if (!page) return undefined;
+    for (const run of page.items) {
+      if (seen.has(run.jobId)) continue;
+      seen.add(run.jobId);
+      items.push(run);
+    }
+    if (page.items.length === 0 || offset + page.items.length >= page.total) {
+      return { items, total: items.length, limit: items.length, offset: 0 };
+    }
+  }
 }
 
 /** How a run row joins several agents or models into one label. */

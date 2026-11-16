@@ -191,6 +191,18 @@ it("pages a REST fallback past its first page while a replica stays mounted", ()
   replica.mounted = false;
 });
 
+/** Runs can leave a page a cursor keeps live, so an empty later page still offers the way back. */
+it("keeps Previous on a later page that runs have left", () => {
+  answerWindowOfFifty(true, 120);
+  render(<RunsTable devUserId="viewer" {...MINE} />);
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  vi.mocked(hooks.useRuns).mockReturnValue({ data: { ...page([], 50), total: 50 }, error: null } as ReturnType<typeof hooks.useRuns>);
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  expect(screen.getByText("No runs match this filter.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Previous page" }));
+  expect(hooks.useRuns).toHaveBeenLastCalledWith("viewer", expect.objectContaining({ offset: 50 }), { start: cursorAt(0) });
+});
+
 /** A search is a query no replica lists, so its REST pages have no cursor and a mounted replica must not send it back to page one. */
 it("pages a search past its first page while a replica is mounted", () => {
   replica.mounted = true;

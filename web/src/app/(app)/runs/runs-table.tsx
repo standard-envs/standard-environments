@@ -187,6 +187,29 @@ export function RunsTable({
   const shown = page ? page.items.length : 0;
   const window =
     page && shown > 0 ? `${page.offset + 1}–${page.offset + shown}` : "0";
+  /** Previous and Next, shown under the rows and on an empty later page, which runs can leave while a cursor keeps it live. */
+  const pager = page ? (
+    <nav
+      aria-label="Run pages"
+      className="flex items-center justify-end gap-2 border-t border-border-soft px-3.5 py-2"
+    >
+      <Button
+        disabled={starts.length === 0}
+        onClick={() => setStarts(starts.slice(0, -1))}
+      >
+        Previous page
+      </Button>
+      <Button
+        // Review (#2004), shown invalid: a run whose sort value passes the cursor lists on the later page at its
+        // new place, as a live list must; offset paging would also skip unmoved runs, and freezing pages stops live rows.
+        // The held window keeps its old cursor, which a second click would push again.
+        disabled={page.offset !== offset || (!page.next && page.offset + shown >= page.total)}
+        onClick={() => setStarts([...starts, page.next ?? null])}
+      >
+        Next page
+      </Button>
+    </nav>
+  ) : null;
 
   return (
     <section className="surface-card m-4 overflow-hidden sm:m-5">
@@ -275,9 +298,12 @@ export function RunsTable({
           here, filtered and sorted by the server.
         </UnavailablePanel>
       ) : shown === 0 ? (
-        <p className="p-4 font-mono text-[11.5px] text-faint">
-          No runs match this filter.
-        </p>
+        <>
+          <p className="p-4 font-mono text-[11.5px] text-faint">
+            No runs match this filter.
+          </p>
+          {starts.length > 0 && pager}
+        </>
       ) : (
         <>
           <FourRowScroll label={title} viewportRef={viewportRef} rowSelector="tr[data-run-row]" rowHeight={runRowHeight}>
@@ -335,26 +361,7 @@ export function RunsTable({
           </table>
           </FourRowScroll>
 
-          <nav
-            aria-label="Run pages"
-            className="flex items-center justify-end gap-2 border-t border-border-soft px-3.5 py-2"
-          >
-            <Button
-              disabled={starts.length === 0}
-              onClick={() => setStarts(starts.slice(0, -1))}
-            >
-              Previous page
-            </Button>
-            <Button
-              // Review (#2004), shown invalid: a run whose sort value passes the cursor lists on the later page at its
-              // new place, as a live list must; offset paging would also skip unmoved runs, and freezing pages stops live rows.
-              // The held window keeps its old cursor, which a second click would push again.
-              disabled={page.offset !== offset || (!page.next && page.offset + shown >= page.total)}
-              onClick={() => setStarts([...starts, page.next ?? null])}
-            >
-              Next page
-            </Button>
-          </nav>
+          {pager}
         </>
       )}
     </section>

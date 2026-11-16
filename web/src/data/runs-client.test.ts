@@ -476,6 +476,22 @@ describe("fetchActiveRuns", () => {
     expect(lastRequestUrl()).toContain("grouped=false");
   });
 
+  /** Zero lists every run in flight, so REST's answer must too: the strip has no next page. */
+  it("reads every page of the runs in flight at the server's largest page, so none is left off", async () => {
+    const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+    const wires = Array.from({ length: 250 }, (_, n) => runWire({ job_id: id(n) }));
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(page(wires.slice(0, 200), { total: 250, limit: 200 }))
+      .mockResolvedValueOnce(page(wires.slice(200), { total: 250, limit: 200, offset: 200 })));
+
+    const answer = await fetchActiveRuns({});
+
+    const urls = vi.mocked(fetch).mock.calls.map((call) => new URLSearchParams(String(call[0]).split("?")[1]));
+    expect(urls.map((params) => [params.get("limit"), params.get("offset")])).toEqual([["200", "0"], ["200", "200"]]);
+    expect(answer?.items).toHaveLength(250);
+    expect(answer?.total).toBe(250);
+  });
+
   it("forwards a custom benchmark scope", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([])));
 

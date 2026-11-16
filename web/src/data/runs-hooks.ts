@@ -174,6 +174,8 @@ function useRunWindow(answer: ReturnType<typeof useZeroRunList>, offset: number,
     const items = rows && runsOfRows(rows.slice(0, RUN_PAGE_SIZE));
     if (!rows || !items) return undefined;
     const next = rows.length > RUN_PAGE_SIZE && !held ? zeroRunCursor(rows[RUN_PAGE_SIZE - 1]!) : undefined;
+    // Review (#2004), shown invalid: `total` here is the rows through the last one, as `RunPage.total` documents; its one reader
+    // is the Next guard, which `next` decides first, and an optional total would push a missing-count case onto every REST caller.
     return { items, total: shownOffset + items.length, limit: RUN_PAGE_SIZE, offset: shownOffset, ...(next ? { next } : {}) };
   }, [rows, shownOffset, held]);
 }
