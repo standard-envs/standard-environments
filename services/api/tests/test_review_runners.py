@@ -586,9 +586,9 @@ def test_a_review_job_action_is_queued_or_completed() -> None:
     assert action == typing.Literal["queued", "completed"]
 
 
-# Review finding shown invalid: this pins parsing that already worked and nothing
-# tested, so it passes before and after; it fails when `review_runners_private_key`
-# is dropped from `_unescape_pem`'s fields. No fix is claimed for it.
+# Review finding shown invalid: this test is not redundant. Nothing else loads the
+# runner App's key in the env file's one-line form, and it fails when
+# `review_runners_private_key` is dropped from `_unescape_pem`'s fields.
 def test_the_runner_apps_escaped_key_loads_with_real_newlines(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
