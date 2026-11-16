@@ -95,12 +95,14 @@ class GithubRest:
                 self._gh.refresh()
 
     def add_comment(self, repo: str, number: int, *, author: str, body: str) -> None:
-        """Add a comment to a pull request's conversation, as the world does when a reviewer posts."""
+        """Add a comment to a pull request's conversation, as the world does when a reviewer posts.
+        `at` is this fake's clock when it was made, beside the whole second GitHub shows as `created`."""
         with self._lock:
             if (repo, number) not in self._pulls:
                 raise ValueError(f"{repo} has no pull request {number}")
             self._comments += 1
-            row = {"id": self._comments, "author": author, "body": body, "created": stamp(self._clock())}
+            now = self._clock()
+            row = {"id": self._comments, "author": author, "body": body, "created": stamp(now), "at": now}
             self._pulls[(repo, number)]["comments"].append(row)
 
     def add_thread(

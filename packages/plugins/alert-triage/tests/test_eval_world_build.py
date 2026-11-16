@@ -202,6 +202,7 @@ def test_the_plugins_clients_complete_the_cases_reads_and_the_world_keeps_no_sec
         "resource_manager",
         "github-rest",
         "github-git",
+        "world",
     }
     assert {name: len(versions) for name, versions in state["secret_manager"]["secrets"].items()} == {
         store.SLACK_TOKEN_SECRET: 1,
@@ -247,11 +248,12 @@ def test_the_plugins_clients_complete_the_cases_reads_and_the_world_keeps_no_sec
         (store.GMAIL_TOKEN_SECRET, job_account),
     ]
 
-    # The Secret Manager fake's state holds the values, which the verifier scans other texts for; nothing else may.
+    # Secret Manager's state and the world's list of what it made hold the values the verifier scans for; nothing else.
     held = [version for versions in state.pop("secret_manager")["secrets"].values() for version in versions]
+    made = state.pop("world")["credentials"]
     private = json.loads(served.world.job_key.read_text())["private_key"]
     written = json.dumps(state) + served.world.log.path.read_text()
-    for value in [job, read, pulled, private, *held]:
+    for value in [job, read, pulled, private, *held, *made]:
         assert value not in written and json.dumps(value)[1:-1] not in written
 
 
@@ -265,7 +267,8 @@ def test_the_executors_github_sign_in_is_the_targets_owner_and_pushes_a_bot_bran
     pushed = served.push(served.clone(token), token, branch)
     pushes = [line for line in served.lines() if line.get("call") == "push"]
     state = served.world.state()
-    state.pop("secret_manager")  # its state holds the secret values, which a verifier scans the rest for
+    state.pop("secret_manager")  # it and `world` hold the secret values, which a verifier scans the rest for
+    state.pop("world")
     kept = json.dumps(state) + served.world.log.path.read_text()
 
     assert f"user: {TARGET.repo.split('/')[0]}\n" in hosts
@@ -374,6 +377,32 @@ def test_the_jobs_key_file_is_the_owners_alone(tmp_path):
     world = world_builder.build(CASE, tmp_path, REPO_ROOT)
 
     assert stat.S_IMODE(world.job_key.stat().st_mode) == 0o600
+
+
+def test_the_world_names_each_credential_it_made(tmp_path):
+    """The state's `world` entry lists every token and key the build made, the Gmail client's secret and the App's
+    key as the values inside the JSON that Secret Manager holds, so the verifier needs no key names."""
+    world = world_builder.build(CASE, tmp_path, REPO_ROOT)
+    held = {name: versions[0] for name, versions in world.state()["secret_manager"]["secrets"].items()}
+    client = json.loads(held[store.GMAIL_CLIENT_SECRET])["installed"]["client_secret"]
+    app = json.loads(held[credentials.GITHUB_APP_SECRET])["private_key"]
+    job = json.loads(world.job_key.read_text())["private_key"]
+    plain = [held[name] for name in (store.SLACK_TOKEN_SECRET, store.GMAIL_TOKEN_SECRET, store.GITHUB_TOKEN_SECRET)]
+
+    assert sorted(world.state()["world"]["credentials"]) == sorted([*plain, client, app, job])
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="the world seeds Monitoring with the nearest recorded alerts, not the case's own (2026-11-15); "
+    "the pull request that seeds the case's alert and log line flips this",
+)
+def test_monitoring_lists_the_cases_own_alert(tmp_path):
+    """`triage_read_alert` needs the case's alert among those Monitoring returns, so a ready run cannot pass it yet."""
+    world = world_builder.build(CASE, tmp_path, REPO_ROOT)
+    ref = tomllib.loads((CASE / "case.toml").read_text())["alert"]["ref"]
+
+    assert ref in [name.rsplit("/", 1)[-1] for name in world.fakes["monitoring"].state()["alerts"]]
 
 
 def test_the_test_leaf_says_it_is_a_servers_certificate(tmp_path):

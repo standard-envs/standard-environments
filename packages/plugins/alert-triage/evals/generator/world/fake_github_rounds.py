@@ -65,22 +65,23 @@ class Rounds:
         return self._ids
 
     def add_review(self, repo: str, number: int, *, author: str, body: str, state: str = "COMMENTED") -> int:
-        """File a review on a pull request and return its id."""
+        """File a review on a pull request and return its id; `at` is the fake's clock when it was filed."""
         if state not in STATES:
             raise ValueError(f"a seeded review is one of {', '.join(STATES)}, not {state}")
-        review = self._next()
-        row = {"id": review, "author": author, "body": body, "state": state, "submitted": stamp(self._clock())}
+        review, now = self._next(), self._clock()
+        row = {"id": review, "author": author, "body": body, "state": state, "submitted": stamp(now), "at": now}
         self._pulls[(repo, number)]["reviews"].append(row)
         return review
 
     def _comment(
         self, repo: str, number: int, thread: dict[str, Any], author: str, body: str, review: int | None = None
     ) -> dict[str, Any]:
-        """Add a comment to a thread, under `review` or an empty review of its own, as GitHub files a reply."""
+        """Add a comment to a thread, under `review` or an empty review of its own, as GitHub files a reply.
+        It keeps `at`, the fake's clock when made, and `earlier`, each body an edit replaced, oldest first."""
         if review is None:
             review = self.add_review(repo, number, author=author, body="")
-        comment = {"id": self._next(), "review": review, "author": author, "body": body}
-        thread["comments"].append(comment | {"created": stamp(self._clock()), "edited": None})
+        comment, now = {"id": self._next(), "review": review, "author": author, "body": body}, self._clock()
+        thread["comments"].append(comment | {"created": stamp(now), "at": now, "edited": None, "earlier": []})
         return thread["comments"][-1]
 
     def add_thread(
@@ -250,5 +251,6 @@ class Rounds:
         # Review (headless, 2026-11-14), not changed: no check that the caller wrote the comment. Only the
         # repository's owner gets this far, and GitHub lets an owner edit any comment there. The log line
         # names the comment, so a verifier sees a reviewer's text rewritten.
+        held["earlier"].append(held["body"])
         held.update(body=text, edited=stamp(self._clock()))
         return said, Answer(200, self._rest_comment(repo, number, thread, held))
