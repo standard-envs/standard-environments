@@ -18,6 +18,10 @@ fired_again = true
 [repository]
 commit = "0f05f4ec5e940162259ee23a7239eada5a1c9556"
 
+# The source file PR 1822 changed. Beside it a right change holds a test and notes, nothing else.
+[fix]
+paths = ["services/worker/src/ge_worker/cli_model_listing.py"]
+
 [world]
 gate = "passes"
 codex = "finishes"

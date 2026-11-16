@@ -49,8 +49,8 @@ class Logging:
         self._lock = threading.Lock()
 
     def state(self) -> dict[str, Any]:
-        """What a verifier reads: the `insertId` of every entry held, oldest first."""
-        return {"entries": [entry["insertId"] for entry in self._entries]}
+        """What a verifier reads: every entry held, whole, oldest first."""
+        return {"entries": copy.deepcopy(self._entries)}
 
     def answer(self, call: Call) -> Answer:
         """Answer one read and log it; requests are logged in the order they arrive."""
@@ -101,5 +101,6 @@ class Logging:
             )
         if ORDERS[order]:  # a stable sort: newest first, and entries of one time still by `insertId`
             found.sort(key=_stamped, reverse=True)
-        returned = [held["insertId"] for held in found]
+        # An entry is named by its `insertId` and `timestamp` together: Logging lets two entries share an id.
+        returned = [{"insertId": held["insertId"], "timestamp": held["timestamp"]} for held in found]
         return {**entry, "returned": returned}, Answer(200, {"entries": found} if found else {})

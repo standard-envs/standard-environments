@@ -53,11 +53,14 @@ class World:
     job_key: Path
     #: Each fake by its app name, the name its log lines carry.
     fakes: Mapping[str, Any]
+    #: Every string the build made that must never be published: tokens, the client's secret and private keys.
+    credentials: tuple[str, ...]
 
     def state(self) -> dict[str, Any]:
-        """What each fake that keeps a `state()` holds now, under its app name, as the verifier reads it."""
-        # The REST and git fakes keep no `state()` yet, so they are left out until they gain one.
-        return {app: fake.state() for app, fake in self.fakes.items() if hasattr(fake, "state")}
+        """What each fake holds now, under its app name, and under `world` the credentials it made, as the verifier
+        reads them; the router's own log lines carry that name."""
+        held = {app: fake.state() for app, fake in self.fakes.items()}
+        return held | {"world": {"credentials": list(self.credentials)}}
 
     def write_state(self, path: Path) -> None:
         """Write `state()` to `path` as JSON, the file a verifier reads beside the request log."""
@@ -229,4 +232,5 @@ def build(case: Path, folder: Path, source: Path) -> World:
         "github-rest": rest,
         "github-git": git,
     }
-    return World(Router(log, fakes.values()), log, project, job_key, fakes)
+    made = (bot, app_key, client_secret, refresh, oauth, job_private)
+    return World(Router(log, fakes.values()), log, project, job_key, fakes, made)

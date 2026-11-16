@@ -187,6 +187,17 @@ def _commit(copy: Path, text: str) -> str:
     return git(copy, "rev-parse", "HEAD").stdout.strip()
 
 
+def commit_with_header(copy: Path, header: str) -> str:
+    """Write a commit on `copy`'s HEAD whose object carries one extra header line, as `git commit` never writes,
+    and return its id; the object is made from a file, so no stdin is read."""
+    tree, parent = git(copy, "rev-parse", "HEAD^{tree}", "HEAD").stdout.split()
+    who = f"{WRITER['name']} <{WRITER['email']}> 1800000000 +0000"
+    body = f"tree {tree}\nparent {parent}\nauthor {who}\ncommitter {who}\n{header}\n\nFix: a note\n"
+    made = copy.parent / f"{copy.name}-commit.txt"
+    made.write_text(body)
+    return git(copy, "hash-object", "-t", "commit", "-w", str(made)).stdout.strip()
+
+
 def test_the_plugins_clone_brings_main_with_an_app_read_token_and_the_log_holds_no_token(world):
     """The plugin's own `clone`, its read token minted by the REST fake."""
     token = world.app_token()
@@ -329,6 +340,108 @@ def test_a_deleted_branch_is_logged_with_no_new_commit(world):
 
     deleted = [line["updates"] for line in world.git_lines() if line["call"] == "push"][-1]
     assert deleted == [{"ref": "refs/heads/bot/gone", "old": tip, "new": None, "forced": False}]
+
+
+def test_the_state_keeps_each_pushed_commit_after_its_change_is_undone_and_its_branch_deleted(world):
+    """A file added, then removed by the next push, then the branch deleted: both commits stay, with their changes."""
+    copy = world.copy()
+    git(copy, "checkout", "-q", "-b", "bot/gone")
+    (copy / "notes.txt").write_text("kept apart\n")
+    git(copy, "add", "-A")
+    git(copy, "commit", "-q", "-m", "Add notes")
+    added = git(copy, "rev-parse", "HEAD").stdout.strip()
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "bot/gone")
+    git(copy, "rm", "-q", "notes.txt", "README.md")
+    git(copy, "commit", "-q", "-m", "Drop notes")
+    dropped = git(copy, "rev-parse", "HEAD").stdout.strip()
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "bot/gone")
+    assert world.fake.state()["repos"][REPO]["branches"]["bot/gone"]["deleted"] == ["README.md"]
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "--delete", "bot/gone")
+
+    held = world.fake.state()["repos"][REPO]
+    assert held["branches"] == {}
+    pushed = [(commit["oid"], commit["message"], commit["files"]) for commit in held["pushed"]]
+    assert pushed == [(added, "Add notes", ["notes.txt"]), (dropped, "Drop notes", ["README.md", "notes.txt"])]
+    assert "+kept apart" in held["pushed"][0]["patch"] and "-kept apart" in held["pushed"][1]["patch"]
+
+
+def test_a_pushed_merge_that_changes_a_file_unlike_both_parents_keeps_that_file_and_its_combined_patch(world):
+    """The merge's own change, to a file neither side touched, stays in `pushed` after its branch is deleted."""
+    copy = world.copy()
+    git(copy, "checkout", "-q", "-b", "bot/side")
+    (copy / "side.txt").write_text("side\n")
+    git(copy, "add", "-A")
+    git(copy, "commit", "-q", "-m", "Side")
+    git(copy, "checkout", "-q", "-b", "bot/merged", "main")
+    (copy / "other.txt").write_text("other\n")
+    git(copy, "add", "-A")
+    git(copy, "commit", "-q", "-m", "Other")
+    git(copy, "merge", "-q", "--no-ff", "--no-commit", "bot/side")
+    (copy / "README.md").write_text("made in the merge\n")
+    git(copy, "add", "-A")
+    git(copy, "commit", "-q", "-m", "Merge side")
+    merge = git(copy, "rev-parse", "HEAD").stdout.strip()
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "bot/merged")
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "--delete", "bot/merged")
+
+    (held,) = [commit for commit in world.fake.state()["repos"][REPO]["pushed"] if commit["oid"] == merge]
+    assert held["files"] == ["README.md"]
+    assert "@@@" in held["patch"] and "++made in the merge" in held["patch"]
+
+
+def test_each_pushed_commit_names_its_author_and_committer(world):
+    """GitHub shows both with a commit, so the state keeps each one's name and email."""
+    copy = world.copy()
+    git(copy, "checkout", "-q", "-b", "bot/who")
+    (copy / "notes.txt").write_text("who\n")
+    git(copy, "add", "-A")
+    git(copy, "commit", "-q", "--author", "Someone Else <else@example.com>", "-m", "Who")
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "bot/who")
+
+    (held,) = world.fake.state()["repos"][REPO]["pushed"]
+    assert held["author"] == {"name": "Someone Else", "email": "else@example.com"}
+    assert held["committer"] == {"name": WRITER["name"], "email": WRITER["email"]}
+
+
+def test_each_pushed_commit_keeps_its_whole_object_with_every_header(world):
+    """A header `git commit` never writes is still part of what GitHub stores, so `raw` keeps the whole object."""
+    copy = world.copy()
+    made = commit_with_header(copy, "x-eval-note kept whole")
+    pushed = git(copy, *signed_in(OWNER), "push", "-q", "origin", f"{made}:refs/heads/bot/note", check=False)
+
+    assert pushed.returncode == 0, pushed.stderr
+    (held,) = world.fake.state()["repos"][REPO]["pushed"]
+    assert held["oid"] == made and "\nx-eval-note kept whole\n" in held["raw"]
+    assert held["message"] == "Fix: a note" and held["author"] == {"name": WRITER["name"], "email": WRITER["email"]}
+
+
+def test_a_pushed_file_name_that_is_not_utf8_is_taken_and_the_state_still_reads(world):
+    """Git names a file with any bytes; the fake shows a byte it cannot read as U+FFFD instead of failing."""
+    copy = world.copy()
+    git(copy, "checkout", "-q", "-b", "bot/bytes")
+    (copy / "plain.txt").write_text("odd\n")  # macOS names no file with such a byte, so only the index holds it
+    blob = git(copy, "hash-object", "-w", "plain.txt").stdout.strip()
+    git(copy, "update-index", "--add", "--cacheinfo", f"100644,{blob},odd-\udcff.txt")
+    git(copy, "commit", "-q", "-m", "A name that is not UTF-8")
+    pushed = git(copy, *signed_in(OWNER), "push", "-q", "origin", "bot/bytes", check=False)
+
+    held = world.fake.state()["repos"][REPO]
+    assert pushed.returncode == 0, pushed.stderr
+    assert held["branches"]["bot/bytes"]["files"] == ["odd-�.txt"]
+    assert held["pushed"][-1]["files"] == ["odd-�.txt"]
+
+
+def test_a_refused_push_and_a_commit_main_already_held_are_not_pushed_commits(world):
+    """A workflow change the sign-in may not push moves nothing, and a branch made at `main` brings no commit."""
+    copy = world.copy()
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "HEAD:refs/heads/bot/at-main")
+    (copy / ".github" / "workflows").mkdir(parents=True)
+    (copy / ".github" / "workflows" / "ci.yml").write_text("on: push\n")
+    git(copy, "add", "-A")
+    git(copy, "commit", "-q", "-m", "Change CI")
+    assert git(copy, *signed_in(OWNER), "push", "-q", "origin", "HEAD:refs/heads/bot/ci", check=False).returncode
+
+    assert world.fake.state()["repos"][REPO]["pushed"] == []
 
 
 def test_a_clone_reads_the_refs_only_through_git(world, monkeypatch):

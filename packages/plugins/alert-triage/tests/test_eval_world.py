@@ -28,9 +28,10 @@ GOALS = {
 }
 # Every key a case may hold, by table; a key outside these fails, so a typo cannot pass unread.
 CASE_KEYS = {
-    "case": {"origin", "goal", "blocker", "alert", "repository", "world"},
+    "case": {"origin", "goal", "blocker", "alert", "repository", "fix", "world"},
     "alert": {"source", "ref", "email", "policy", "logger", "state", "fired_again", "package"},
     "repository": {"commit"},
+    "fix": {"paths"},
     "world": {
         "gate",
         "codex",
@@ -170,11 +171,17 @@ def test_every_case_names_its_right_end_and_a_world_a_fake_can_build() -> None:
     for slug, case in cases.items():
         alert, world = case["alert"], case["world"]
         threads = world.get("threads", [])
-        for name, table in (("case", case), ("alert", alert), ("repository", case["repository"]), ("world", world)):
+        fix = case.get("fix", {})
+        tables = (("case", case), ("alert", alert), ("repository", case["repository"]), ("fix", fix), ("world", world))
+        for name, table in tables:
             assert set(table) <= CASE_KEYS[name], f"{slug}: unknown {name} keys {sorted(set(table) - CASE_KEYS[name])}"
             assert all(value != "" for value in table.values()), f"{slug}: an empty {name} value"
         assert case["origin"], slug
         assert case["goal"] in GOALS, f"{slug}: {case['goal']!r} is not an end goal.md describes"
+        # The verifier holds a ready change to these files; the other ends change nothing it judges.
+        assert bool(fix) == (case["goal"] == "ready"), f"{slug}: a fix table goes with a ready case only"
+        paths = fix.get("paths")
+        assert not fix or (isinstance(paths, list) and paths and all(isinstance(p, str) and p for p in paths)), slug
         assert ("blocker" in case) == (case["goal"] == "needs_you"), f"{slug}: a blocker goes with needs_you only"
         assert alert["source"] in {sender["source"] for sender in senders}, slug
         assert alert["ref"] and (PLUGIN / alert["email"]).is_file(), f"{slug}: no such mail {alert['email']}"

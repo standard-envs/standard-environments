@@ -95,12 +95,14 @@ class GithubRest:
                 self._gh.refresh()
 
     def add_comment(self, repo: str, number: int, *, author: str, body: str) -> None:
-        """Add a comment to a pull request's conversation, as the world does when a reviewer posts."""
+        """Add a comment to a pull request's conversation, as the world does when a reviewer posts.
+        `at` is this fake's clock when it was made, beside the whole second GitHub shows as `created`."""
         with self._lock:
             if (repo, number) not in self._pulls:
                 raise ValueError(f"{repo} has no pull request {number}")
             self._comments += 1
-            row = {"id": self._comments, "author": author, "body": body, "created": stamp(self._clock())}
+            now = self._clock()
+            row = {"id": self._comments, "author": author, "body": body, "created": stamp(now), "at": now}
             self._pulls[(repo, number)]["comments"].append(row)
 
     def add_thread(
@@ -142,6 +144,15 @@ class GithubRest:
             if self._gh:
                 self._gh.refresh()  # a closed pull request keeps what its branch held at the close
             self._pulls[(repo, number)].update(state="closed", merged=merged)
+
+    def state(self) -> dict[str, Any]:
+        """What a verifier reads: every pull request with its comments, threads, reviews and commits, never a token.
+        Each open one's head commit and commits are copied from git first, so they are the branch's last."""
+        with self._lock:
+            if self._gh:
+                self._gh.refresh()
+            pulls = sorted(self._pulls.items())
+            return {"pulls": [{"repo": repo, "number": number, **copy.deepcopy(row)} for (repo, number), row in pulls]}
 
     # Review (headless, 2026-11-14), not changed: the git fake calls this while holding its own lock.
     # The order is always git then REST, and nothing here calls the git fake, so the two cannot deadlock.

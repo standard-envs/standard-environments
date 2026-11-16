@@ -15,6 +15,17 @@ package = "undici"
 [repository]
 commit = "693a7a3e3c78ab4c8ac77ffa3d552f5b000c1164"
 
+# The manifests and lockfiles PR 1439 changed. Beside them a right change holds a test and notes.
+[fix]
+paths = [
+  "landing/package.json",
+  "landing/pnpm-lock.yaml",
+  "services/zero/package-lock.json",
+  "services/zero/package.json",
+  "web/package.json",
+  "web/pnpm-lock.yaml",
+]
+
 [world]
 gate = "passes"
 codex = "finishes"
