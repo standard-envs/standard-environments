@@ -621,6 +621,9 @@ class FakeDispatch:
         self.next_looks: list[float | None] = []
         #: Workflow-clock times the due-look pass was scheduled at.
         self.due_at: list[datetime] = []
+        # Review finding shown invalid: the fake's activities are `async def`, which
+        # Temporal runs on the worker's event loop, the test's own, and the condition
+        # binds that loop on first use, so creating it here is safe.
         #: Notified after each admit pass, so a test can wait on the pass count.
         self.admitted = asyncio.Condition()
 
@@ -801,7 +804,6 @@ async def test_a_timerless_job_history_recorded_before_the_removal_still_replays
     from main (c7fc30cee): the workflow without `_legacy_pause` must replay it."""
     from pathlib import Path
 
-    from temporalio.client import WorkflowHistory
     from temporalio.worker import Replayer
 
     recorded = Path(__file__).parent / "data" / "job_workflow_timerless_history.json"
@@ -815,7 +817,6 @@ async def test_a_dispatcher_recorded_on_main_before_this_change_still_replays() 
     three patch markers and 30 s waits: the wake-only dispatcher replays them."""
     from pathlib import Path
 
-    from temporalio.client import WorkflowHistory
     from temporalio.worker import Replayer
 
     recorded = (
@@ -866,6 +867,9 @@ class _DispatcherBeforeWake:
                 )
 
 
+# Review finding shown invalid: Temporal writes a workflow task's command events in the
+# same batch as its WorkflowTaskCompleted, so this history holds any timer the pass
+# started; with no timer and nothing scheduled, only a `wake` can start another pass.
 async def _after_first_pass(handle: WorkflowHandle[Any, Any]) -> WorkflowHistory:
     """The run's history once it has handled the result of the last activity in its
     first pass, read event by event as the server records them."""
@@ -902,8 +906,14 @@ async def test_a_dispatcher_running_the_old_shape_continues_as_new_into_the_wake
                 id=workflow_id,
                 task_queue=queue,
             )
+            # Review finding shown invalid: each 60 s bound is a one-shot deadline
+            # (Code rule 11), not a cap; a passing run never reaches it, and without it
+            # a broken dispatcher would hang the suite, which has no global timeout.
             async with fake.admitted:
-                await fake.admitted.wait_for(lambda: fake.passes.count("admit") >= 3)
+                await asyncio.wait_for(
+                    fake.admitted.wait_for(lambda: fake.passes.count("admit") >= 3),
+                    timeout=60,
+                )
         async with Worker(
             env.client,
             task_queue=queue,
@@ -911,7 +921,6 @@ async def test_a_dispatcher_running_the_old_shape_continues_as_new_into_the_wake
             activities=activities,
             max_cached_workflows=0,
         ):
-            # Each 60 s bound only keeps a broken dispatcher from hanging the suite.
             with pytest.raises(WorkflowContinuedAsNewError) as continued:
                 await asyncio.wait_for(first.result(follow_runs=False), timeout=60)
             upgraded = env.client.get_workflow_handle(
@@ -1047,7 +1056,6 @@ def test_a_new_job_activity_is_served_on_the_job_queue_by_its_name() -> None:
 async def test_preparation_waits_arm_a_due_time_and_release_activity_slots():
     """Repeated preparation looks leave no sleeping activity and no timer in history:
     the next look is the row's due time."""
-    from temporalio.client import WorkflowHistory
     from temporalio.worker import Replayer
 
     row = FakeRow(Phase.PREPARE)
