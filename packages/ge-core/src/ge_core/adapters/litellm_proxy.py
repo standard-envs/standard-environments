@@ -598,8 +598,9 @@ class LiteLlmProxyClient:
                     str(cached_error[1]), status_code=cached_error[1].status_code
                 )
             try:
-                async with asyncio.timeout(min(self._timeout, 2.0)):
-                    models = await self._load_platform_models(provider)
+                # The load holds this lock for at most one client timeout, and a
+                # timeout is cached for 30 s like any other failure.
+                models = await self._load_platform_models(provider)
             except TimeoutError:
                 error = LiteLlmProxyError("LiteLLM platform catalog timed out")
                 self._platform_model_error_cache[provider.id] = (
@@ -692,8 +693,12 @@ class LiteLlmProxyClient:
     async def _load_platform_models(
         self, provider: PlatformGatewayProvider
     ) -> tuple[CatalogModel, ...]:
+        """One provider's gateway rows as catalog models, fetched within one client
+        timeout, since httpx times each read alone and a drip-fed answer never ends."""
+        async with asyncio.timeout(self._timeout):
+            rows = await self._platform_model_rows(provider)
         models: list[CatalogModel] = []
-        for row in await self._platform_model_rows(provider):
+        for row in rows:
             alias = row.get("model_name")
             info = row.get("model_info")
             if not isinstance(alias, str) or not isinstance(info, Mapping):
@@ -906,12 +911,15 @@ class LiteLlmProxyClient:
         accept_missing_credential: bool = False,
         accept_saved_not_live: bool = False,
     ) -> httpx.Response:
+        """Token fetch, then request, each within the client timeout; a failure raises a
+        scrubbed `LiteLlmProxyError` unless an `accept_*` flag admits that response."""
         headers = {"Authorization": f"Bearer {self._master_key}"}
         if self._identity_token_provider is not None:
             try:
-                headers["X-Serverless-Authorization"] = (
-                    f"Bearer {await self._identity_token_provider()}"
-                )
+                # The token fetch is one more network step, held to the client timeout.
+                async with asyncio.timeout(self._timeout):
+                    token = await self._identity_token_provider()
+                headers["X-Serverless-Authorization"] = f"Bearer {token}"
             except Exception as exc:  # noqa: BLE001 -- scrubbed cause only; raw chain dropped (Codex P1)
                 cause = shape_scrub(f"{type(exc).__name__}: {exc}")[:300]
                 raise LiteLlmProxyError(

@@ -2758,17 +2758,23 @@ class BrokenServer(FakeServer):
 
 
 def _counting_proxy(
-    refuse: bool | str = False, delay: float = 0.0, delay_for: str | None = None
+    refuse: bool | str = False,
+    delay: float = 0.0,
+    delay_for: str | None = None,
+    hold: asyncio.Event | None = None,
 ):
-    """A gateway client whose transport counts registrations; `refuse` fails
-    them all (True) or those naming one alias (str); `delay` sleeps first,
-    for every request or only those whose body mentions `delay_for`."""
+    """A gateway client and its registrations; `refuse` fails all (True) or one alias's
+    (str); `delay` sleeps first (all, or `delay_for`'s), after `hold` when given."""
     from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 
     registrations: list[str] = []
 
     async def respond(request: httpx.Request) -> httpx.Response:
+        """Answer 200, or 400 when `refuse` matches a registration; a delayed request
+        first waits on `hold` (when given), then sleeps `delay`."""
         if delay and (delay_for is None or delay_for in request.content.decode()):
+            if hold is not None:
+                await hold.wait()
             await asyncio.sleep(delay)
         if request.url.path in ("/model/update", "/model/new"):
             registrations.append(request.url.path)
@@ -2868,24 +2874,32 @@ async def test_an_in_flight_reprobe_is_neither_awaited_nor_repeated(
 ) -> None:
     """A second read while this process probes the endpoint answers at once and
     starts no second probe (Codex P2, PR 419: never a duplicate)."""
-    import time
-
     from ge_api.services import endpoints as endpoints_service
 
     endpoint_id = await _public_endpoint(client, users, api_app)
     await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
+    server = GatedServer(LLAMA_CPP_ROUTES)
+    api_app.state.endpoint_transport = server
     before = _probes(api_app)
-    endpoints_service._reprobe_inflight.add(UUID(endpoint_id))
 
-    started = time.monotonic()
-    roster = await client.get("/agents", headers=as_user(users["contributor"]))
-    elapsed = time.monotonic() - started
+    try:
+        first = await asyncio.wait_for(
+            client.get("/agents", headers=as_user(users["contributor"])), timeout=10
+        )
+        await asyncio.wait_for(server.asked.wait(), timeout=10)
+        # With the backoff cleared, only the held in-flight probe stops a second one. A
+        # read that waited on it never answers; 10 s keeps that from hanging the suite.
+        endpoints_service._reprobe_attempts.clear()
+        second = await asyncio.wait_for(
+            client.get("/agents", headers=as_user(users["contributor"])), timeout=10
+        )
+    finally:
+        server.gate.set()
     await beside()
-    endpoints_service._reprobe_inflight.discard(UUID(endpoint_id))
 
-    assert roster.status_code == 200, roster.text
-    assert elapsed < 1.0
-    assert _probes(api_app) == before
+    assert first.status_code == 200, first.text
+    assert second.status_code == 200, second.text
+    assert _probes(api_app) == before + 1
 
 
 async def test_an_on_read_reprobe_registers_only_what_changed(
@@ -2939,24 +2953,28 @@ async def test_a_slow_gateway_registers_the_whole_catalog_beside_the_read(
     """2026-11-14: a 4 s on-read budget cut a Studio catalog's registration short on
     every read, hiding its rows; the probe beside the read finishes them."""
     import dataclasses
-    import time
 
     endpoint_id = await _public_endpoint(client, users, api_app)
     await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
     api_app.state.endpoint_transport = _advertising("second-model")
-    slow, registrations = _counting_proxy(delay=4.5, delay_for="second-model")
+    release = asyncio.Event()
+    slow, registrations = _counting_proxy(
+        delay=4.5, delay_for="second-model", hold=release
+    )
     services = api_app.state.services
     api_app.state.services = dataclasses.replace(services, litellm_proxy=slow)
-    started = time.monotonic()
     try:
-        roster = await client.get("/agents", headers=as_user(users["contributor"]))
-        elapsed = time.monotonic() - started
-        await beside()
+        # The registration waits on `release`, so a read that waited on it never
+        # answers; the 10 s bound only keeps that failure from hanging the suite.
+        roster = await asyncio.wait_for(
+            client.get("/agents", headers=as_user(users["contributor"])), timeout=10
+        )
     finally:
+        release.set()
         api_app.state.services = services
+    await beside()
 
     assert roster.status_code == 200, roster.text
-    assert elapsed < 1.0
     assert registrations
     session.expire_all()
     held = await read_endpoint(

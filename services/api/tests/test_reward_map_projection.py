@@ -2,6 +2,7 @@
 f2p fraction is the grade, `reward` stays resolved, and a sentinel after agent work
 is a 0."""
 
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -285,6 +286,37 @@ async def test_rescore_finds_mapped_families_and_reports_before_and_after(
         )
     ).scalars()
     assert set(queued) == {task.name}
+
+
+async def test_rescore_reads_each_mapped_family_in_its_own_scope(session, users):
+    """Two mapped families are read in two scopes, so one family's transaction never
+    holds the other's rows while it is projected."""
+    families = {}
+    for dataset in ("datacurve/deep-swe-1-1", "hil-bench/hil-bench"):
+        task, group = await _public_family(session)
+        await _enroll(session, task, dataset)
+        await _trial(session, group, task, reward=1.0)
+        await _project(session, task)
+        families[(task.org, task.name)] = dataset
+    scope = session_scope_for(session)
+    opened = []
+
+    @asynccontextmanager
+    async def counted():
+        """The test's scope, noting each transaction the report opens."""
+        async with scope() as held:
+            opened.append(held)
+            yield held
+
+    mapped = await mapped_families(session)
+    report = await rescore_report(counted, mapped)
+
+    assert mapped == families
+    assert len(opened) == 2
+    assert [(delta.key, delta.trials) for delta in report] == [
+        ("datacurve/deep-swe-1-1", 1),
+        ("hil-bench/hil-bench", 1),
+    ]
 
 
 async def test_the_migration_queues_families_for_the_reward_map(session, users):
