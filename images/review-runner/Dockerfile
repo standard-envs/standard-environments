@@ -1,5 +1,6 @@
 # One GitHub Actions runner for one review job (code-review.yml, open-code-review.yml),
 # run on a Batch VM the API starts; PR-authored code runs here, so it holds no credential.
+
 # Ubuntu 24.04 is the release GitHub's `ubuntu-latest` is (the 2026-10-24 build).
 ARG UBUNTU=ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852
 

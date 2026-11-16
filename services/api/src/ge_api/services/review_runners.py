@@ -277,6 +277,9 @@ async def launch(
     try:
         runner_id, jit_config = await runners.register(job)
     except RunnerExists:
+        # Review finding shown invalid: when an overlapping delivery holds the name and
+        # its VM then fails to start, that delivery answers 500, so GitHub's log still
+        # records the failed start; this one adds no start and hides none.
         return False
     try:
         # Review finding shown invalid: Production rule 2 keeps Harbor trials off the

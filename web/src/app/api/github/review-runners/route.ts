@@ -11,6 +11,9 @@ const FORWARDED = ["x-hub-signature-256", "x-github-event"] as const;
 // so the three stay separate here.
 /** Relay a GitHub `workflow_job` delivery to the API, which holds the secret and checks the signature; the answer is its status alone. */
 export async function POST(request: Request): Promise<Response> {
+  // Review finding shown invalid: every route that reads a body before it can check
+  // the caller uses this shared limit (WorkOS, Slack, Zero, saved keys), and a
+  // `workflow_job` delivery is a few kilobytes; the limit's record is that file's.
   const body = await readBoundedBody(request);
   if (body === null) return new Response(null, { status: 413 });
   const headers: Record<string, string> = { "Content-Type": "application/json" };

@@ -240,6 +240,9 @@ def test_the_job_cannot_become_root_in_its_container() -> None:
     lines = (ROOT / "images/review-runner/Dockerfile").read_text().splitlines()
     code = [line for line in lines if not line.lstrip().startswith("#")]
     assert not [line for line in code if "sudo" in line]
+    # no-new-privileges keeps a non-root user non-root; it does not demote root.
+    users = [line.rstrip() for line in code if line.startswith("USER ")]
+    assert users[-1] == "USER runner"
 
 
 def _stubbed_entrypoint(tmp_path: Path) -> Path:

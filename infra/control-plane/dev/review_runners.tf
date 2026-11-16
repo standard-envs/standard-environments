@@ -1,6 +1,5 @@
-# A review runner is one Batch VM per queued review job (`ge_api.services.review_runners`),
-# and it runs code the pull request's author wrote. This account is that VM's alone: it
-# holds no secret, bucket or database role, and the container never reaches its token.
+# A review runner's Batch VM account (`ge_api.services.review_runners`); the VM runs a pull
+# request's code, so it holds no secret, bucket or database role, and no token in the container.
 
 locals {
   review_runner_member = "serviceAccount:${google_service_account.review_runner.email}"
