@@ -12,10 +12,16 @@ import pytest
 from ge_api.db.tables import JobGatewayRoute, JobSubmission
 from ge_api.routers.judges import OWNERS_JUDGE_REASON
 from ge_api.services import round_completion
-from ge_api.services.docs_content import block_map
+from ge_api.services.docs_content import (
+    block_map,
+    inline_text,
+    validate_blocks,
+    walk_blocks,
+)
 from ge_api.services.docs_seed import load_seed_guides
 from ge_api.services.owner_key_spend import OWNER_KEYS_SPEND_REFUSAL
 from ge_api.services.plugin_runs import NO_OWN_CREDENTIAL
+from ge_core.ports.identity import Principal, Role
 
 
 # Review finding shown invalid: each refusal is also asserted where its route runs, so
@@ -63,6 +69,133 @@ def test_the_guide_check_reads_styled_runs_and_variants_as_a_reader_does(
     content = [{"type": "text", "text": t, "styles": s} for t, s in runs]
     block = {"id": "b", "type": "paragraph", "props": {}, "content": content}
     assert _names_platform_funding({"title": "T", "blocks": [block]}) is named
+
+
+#: The clause a reader sees on the owner's row of the Getting started roles table.
+_OWNER_ONLY_CLAUSE = "only the owner runs on the owner's keys"
+
+#: The roles `Principal.is_owner` is true for, so the row that carries the clause is
+#: read from the code and not named here.
+_OWNER_ROLES = {r.value for r in Role if Principal(user_id="u", role=r).is_owner}
+
+
+def _getting_started() -> dict[str, Any]:
+    """The checked-in Getting started guide."""
+    return next(g for g in load_seed_guides() if g["slug"] == "getting-started")
+
+
+def _roles_saying_only_the_owner_pays(guide: dict[str, Any]) -> set[str]:
+    """The roles whose row of the roles table says only the owner runs on the owner's
+    keys, styled runs read as one sentence, case and spacing folded."""
+    table = next(
+        b
+        for b in walk_blocks(guide["blocks"])
+        if b["id"] == "getting-started-roles-table"
+    )
+    # Review finding shown invalid: test_docs_seed_content skips this table's header the
+    # same way, and a changed layout or role cell turns the test red, not green.
+    rows = [
+        [inline_text(cell["content"]) for cell in row["cells"]]
+        for row in table["content"]["rows"][1:]
+    ]
+    # Review finding shown invalid: like the platform-keys check above, this proves the
+    # wording is present, and a negation is caught when the doc edit is read. The seed
+    # is edited in the repo and holds ASCII apostrophes only, so none are folded.
+    return {
+        role
+        for role, *rest in rows
+        if _OWNER_ONLY_CLAUSE in " ".join(" ".join(rest).lower().split())
+    }
+
+
+def test_the_roles_table_says_only_the_owner_runs_on_the_owners_keys() -> None:
+    """The owner's row of the roles table names who runs on the owner's keys, and no
+    other row does."""
+    assert _roles_saying_only_the_owner_pays(_getting_started()) == _OWNER_ROLES
+
+
+def _roles_guide(admin: list[str], dev: str) -> dict[str, Any]:
+    """A guide in the shape production stores, whose roles table has a `dev` row and an
+    `admin` row, the admin cell drawn as one text run per item."""
+
+    def row(*cells: list[str]) -> dict[str, Any]:
+        """One table row holding a cell for each list of text runs."""
+        props = {"colspan": 1, "rowspan": 1, "backgroundColor": "default"}
+        props |= {"textColor": "default", "textAlignment": "left"}
+        return {
+            "cells": [
+                {
+                    "type": "tableCell",
+                    "content": [
+                        {"type": "text", "text": t, "styles": {}} for t in runs
+                    ],
+                    "props": props,
+                }
+                for runs in cells
+            ]
+        }
+
+    rows = [
+        row(["Role"], ["Who has it"], ["What it can do"]),
+        row(["dev"], ["People you invite"], [dev]),
+        row(["admin"], ["The owner"], admin),
+    ]
+    table: dict[str, Any] = {
+        "id": "getting-started-roles-table",
+        "type": "table",
+        "props": {},
+        "content": {
+            "type": "tableContent",
+            "columnWidths": [None, None, None],
+            "headerRows": 1,
+            "rows": rows,
+        },
+    }
+    return {"blocks": validate_blocks([table])}
+
+
+_CLAUSE = "Only the owner runs on the owner's keys"
+
+
+@pytest.mark.parametrize(
+    ("admin", "dev", "expected"),
+    [
+        pytest.param([f"{_CLAUSE}, invites people"], "Runs", {"admin"}, id="on admin"),
+        pytest.param(
+            ["Only the ", "owner runs", " on the owner's keys, invites people"],
+            "Runs",
+            {"admin"},
+            id="split across styled runs",
+        ),
+        pytest.param(["Invites people"], "Runs", set(), id="clause deleted"),
+        pytest.param(
+            ["Only the owner pays, invites people"],
+            "Runs",
+            set(),
+            id="reworded vaguely",
+        ),
+        pytest.param(
+            ["Every admin runs on the owner's keys"],
+            "Runs",
+            set(),
+            id="says every admin",
+        ),
+        pytest.param(
+            ["Only the owner runs on the platform's keys"],
+            "Runs",
+            set(),
+            id="names the platform's keys",
+        ),
+        pytest.param(["Invites people"], _CLAUSE, {"dev"}, id="moved to dev"),
+        pytest.param([_CLAUSE], _CLAUSE, {"admin", "dev"}, id="also on dev"),
+    ],
+)
+def test_the_roles_table_check_reports_the_roles_that_carry_the_clause(
+    admin: list[str], dev: str, expected: set[str]
+) -> None:
+    """Deleting, rewording or moving the clause changes the reported roles, however
+    styled runs split it, and the cases hold no seed text."""
+    assert _roles_saying_only_the_owner_pays(_roles_guide(admin, dev)) == expected
 
 
 def _gateway_job(model: str, alias: str | None = None) -> JobSubmission:

@@ -1,0 +1,35 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1952-admin-row-owner-keys"
+  at: "2026-11-16T12:47:11Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence this change adds beside the owner's-keys paragraph against _roles_saying_only_the_owner_pays and the mutation cases in services/api/tests/test_owner_keys_copy.py and the admin cell of getting-started-roles-table in services/api/src/ge_api/docs_seed/getting-started.json, with the file's 16 tests passing and the new test failing on a seed with the clause deleted. The rest of the note was not re-read."
+  details: "The roles table check reads each row and fails unless only the admin row (the role Principal.is_owner is true for) says only the owner runs on the owner's keys."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/1952-admin-row-owner-keys"
+  at: "2026-11-16T13:49:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because the Principal.is_owner docstring in ge_core.ports.identity changed wording. Searched each note with rg for is_owner, platform key or funding wording and ports/identity, and read the is_owner paragraphs (ADR-0010 decision 2, the Dev role and owner-only actions section): both already say is_owner gates spending the owner's keys. The rest of each note was not read."
+  details: "Docstring wording only: Principal.is_owner now says the owner's keys instead of platform keys; no behaviour changed and neither note needed new text."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/1952-admin-row-owner-keys"
+  at: "2026-11-16T13:49:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because the Principal.is_owner docstring in ge_core.ports.identity changed wording. Searched each note with rg for is_owner, platform key or funding wording and ports/identity, and read the is_owner paragraphs (ADR-0010 decision 2, the Dev role and owner-only actions section): both already say is_owner gates spending the owner's keys. The rest of each note was not read."
+  details: "Docstring wording only: Principal.is_owner now says the owner's keys instead of platform keys; no behaviour changed and neither note needed new text."
+- note: "okf/architectures/live-events.md"
+  by: "claude/1952-admin-row-owner-keys"
+  at: "2026-11-16T13:49:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because the Principal.is_owner docstring in ge_core.ports.identity changed wording. Searched each note with rg for is_owner, platform key or funding wording and ports/identity: neither names is_owner or a keys wording, and each cites identity.py only as a resource (security-threat-model also in the Principal implementation-status row). The rest of each note was not read."
+  details: "Docstring wording only: no behaviour changed and neither note needed new text."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/1952-admin-row-owner-keys"
+  at: "2026-11-16T13:49:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because the Principal.is_owner docstring in ge_core.ports.identity changed wording. Searched each note with rg for is_owner, platform key or funding wording and ports/identity: neither names is_owner or a keys wording, and each cites identity.py only as a resource (security-threat-model also in the Principal implementation-status row). The rest of each note was not read."
+  details: "Docstring wording only: no behaviour changed and neither note needed new text."
