@@ -250,6 +250,10 @@ exits 1 with no traceback. It refuses:
   commit, failing and selected by the gate for the fix's diff, is not built yet;
 - `fired_again`, by name: the later alert of the same policy in the world's alert list is not
   built yet;
+- a `goal` that is not a key of the verifier's `finish.CHECKS`, by name: no checks are built for
+  that end yet, so the goal written into `task.toml` is always one the verifier knows;
+- a world package, or one it depends on, that `uv.lock` holds no row of or more than one,
+  naming the package and the count;
 - with `--source`, a repository `shallow_copy` cannot fetch the case's commit from.
 
 A task is `task.toml`, `environment/`, and one step, `triage`, under `steps/triage/`.
@@ -271,7 +275,9 @@ processes inherit no pointer to it, and the key's folder is `0700` root.
 `environment/world/` is the sidecar's build context, laid by `world_layout` at `/opt/world`: the
 world folder and the files `inputs` lists, at their repo paths, the Python pin with `git` and
 the world's packages at `uv.lock`'s versions, and a `COPY` of `case-commit.git` by name, so a
-build without the copy fails naming it. Compose starts `main` once the sidecar is healthy,
+build without the copy fails naming it. A run without `--source` keeps an earlier copy only when
+its `main` is the case's commit; a copy of any other commit goes with the old task, so the build
+fails naming it rather than serving another commit. Compose starts `main` once the sidecar is healthy,
 mounts both volumes (tmpfs, so no run sees another's) read-only in `main`, and gives the sidecar
 one network alias per host its fakes answer for (`world.hosts`, read from their classes).
 The step's verifier runs apart and offline. Two collect hooks feed it: `closing.py` on `main` as

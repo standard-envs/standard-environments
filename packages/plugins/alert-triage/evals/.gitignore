@@ -1,2 +1,5 @@
 # The one-commit copy `generate.py --source` lays in for a local run; never committed.
+# Review (headless, 2026-11-16), not changed: the copy is 149 MB, one pack file over GitHub's 100 MB limit,
+# so a task builds only after a local `--source` run; the README's open items say no hosted run builds the
+# sidecar yet.
 tasks/*/environment/world/case-commit.git/

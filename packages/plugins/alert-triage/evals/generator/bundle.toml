@@ -40,6 +40,9 @@ start = "/opt/replay/start.sh"
 opened = "/run/opened"
 
 # The interval and retries the benchmark-builder sidecar waits with.
+# Review (headless, 2026-11-16), not changed: a container's readiness probe belongs to Docker and Harbor, not to
+# the application, and both precedent tasks set one. The sizes above are the task's resources, not yet measured,
+# as the README's open items say.
 [healthcheck]
 interval_sec = 2
 retries = 60

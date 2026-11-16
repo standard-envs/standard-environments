@@ -86,6 +86,23 @@ def test_with_source_the_copy_is_the_cases_commit(tmp_path: Path) -> None:
         ["git", "rev-parse", "main"], cwd=out / SLUG / COPY, capture_output=True, text=True, check=True
     )
     assert head.stdout.strip() == tomllib.loads((CASE / "case.toml").read_text())["repository"]["commit"]
+    assert generate.main(["--case", SLUG, "--out", str(out)]) == 0
+    kept = subprocess.run(["git", "rev-parse", "main"], cwd=out / SLUG / COPY, capture_output=True, text=True)
+    assert kept.stdout == head.stdout, "a plain run keeps a copy of the case's own commit"
+
+
+def test_a_plain_run_leaves_behind_a_copy_of_another_commit(tmp_path: Path) -> None:
+    """Without `--source`, a copy whose `main` is not the case's commit goes with the old task, so a build of the
+    new one fails naming the missing copy instead of building another commit."""
+    out, work = tmp_path / "tasks", tmp_path / "work"
+    shutil.copytree(COMMITTED, out / SLUG, ignore=shutil.ignore_patterns("case-commit.git"))
+    subprocess.run(["git", "init", "-q", "-b", "main", str(work)], check=True)
+    identity = ["-c", "user.name=x", "-c", "user.email=x@example.com"]
+    subprocess.run(["git", "-C", str(work), *identity, "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+    subprocess.run(["git", "clone", "-q", "--bare", str(work), str(out / SLUG / COPY)], check=True)
+
+    assert generate.main(["--case", SLUG, "--out", str(out)]) == 0
+    assert not (out / SLUG / COPY).exists()
 
 
 def _doctored(root: Path, edits: dict[str, tuple[str, str]]) -> None:
@@ -103,6 +120,7 @@ REFUSED = {
     "missing-mail": ('email = "tests/data/gmail/message-aikidio.json"', 'email = "tests/data/gmail/none.json"'),
     "failing-gate": ('gate = "passes"', 'gate = "fails"\nfailing_test = "web/x.test.ts"'),
     "fired-again": ('package = "undici"', 'package = "undici"\nfired_again = true'),
+    "unchecked-goal": ('goal = "ready"', 'goal = "needs-you"'),
     "wrong-ref": ('ref = "52083655"', 'ref = "1"'),
     "wrong-package": ('package = "undici"', 'package = "left-pad"'),
 }
@@ -110,6 +128,7 @@ REASONS = {
     "missing-mail": "missing ",
     "failing-gate": "the failing test a failing gate plants is not built yet",
     "fired-again": "the later alert a fired_again case needs is not built yet",
+    "unchecked-goal": "no checks are built for the goal 'needs-you' yet",
     "wrong-ref": "does not carry the case's ref 1",
     "wrong-package": "does not carry the case's package left-pad",
 }
@@ -128,6 +147,35 @@ def test_each_refusal_names_its_reason_and_writes_nothing(
     err = capsys.readouterr().err
     assert err.startswith(f"generate: {slug}: ") and REASONS[slug] in err, err
     assert "Traceback" not in err and not out.exists()
+
+
+LOCK = """
+[[package]]
+name = "app"
+version = "1.0"
+dependencies = [{ name = "twice" }]
+
+[[package]]
+name = "twice"
+version = "1.0"
+
+[[package]]
+name = "twice"
+version = "2.0"
+"""
+
+
+@pytest.mark.parametrize(("name", "count"), [("app", 2), ("absent", 0)], ids=["two-versions", "no-row"])
+def test_a_package_uv_lock_does_not_hold_once_is_named(
+    name: str, count: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A wanted package, or one it depends on, with no row or two rows in uv.lock is refused by name, never pinned
+    at whichever row came last."""
+    (tmp_path / "uv.lock").write_text(LOCK)
+    monkeypatch.setattr(generate, "REPO_ROOT", tmp_path)
+    missing = "twice" if name == "app" else name
+    with pytest.raises(ValueError, match=rf"uv.lock holds {count} versions of {missing}\b"):
+        generate.locked([name])
 
 
 def test_a_source_without_the_commit_is_refused_by_the_cli(tmp_path: Path) -> None:

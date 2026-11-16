@@ -1,7 +1,4 @@
-"""Write the alert-triage evals: one Harbor task for each case bundle.toml's `tasks` names.
-
-uv run python packages/plugins/alert-triage/evals/generator/generate.py [--case SLUG] [--source REPO] [--out DIR]
-"""
+"""Write the alert-triage evals: one Harbor task for each case bundle.toml's `tasks` names."""
 
 # ruff: noqa: E501  (the templates reproduce the task files byte for byte, long lines included)
 
@@ -10,7 +7,9 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
+import os
 import shutil
+import subprocess
 import sys
 import tomllib
 from pathlib import Path, PurePosixPath
@@ -60,15 +59,21 @@ def _intake(plugin_: Plugin, name: str) -> ModuleType:
 
 
 def locked(names: list[str]) -> list[str]:
-    """`name==version` for each package and every package it depends on, as uv.lock resolves them."""
-    rows = {row["name"]: row for row in tomllib.loads((REPO_ROOT / "uv.lock").read_text(encoding="utf-8"))["package"]}
+    """`name==version` for each package and every package it depends on, as uv.lock resolves them; a package
+    the lock holds no row of, or more than one, is refused by name."""
+    rows: dict[str, list[dict[str, Any]]] = {}
+    for row in tomllib.loads((REPO_ROOT / "uv.lock").read_text(encoding="utf-8"))["package"]:
+        rows.setdefault(row["name"], []).append(row)
     pins: dict[str, str] = {}
     wanted = list(names)
     while wanted:
         name = wanted.pop()
-        if name not in pins:
-            pins[name] = rows[name]["version"]
-            wanted += [dependency["name"] for dependency in rows[name].get("dependencies", [])]
+        if name in pins:
+            continue
+        if len(held := rows.get(name, [])) != 1:
+            raise ValueError(f"uv.lock holds {len(held)} versions of {name}, not one")
+        pins[name] = held[0]["version"]
+        wanted += [dependency["name"] for dependency in held[0].get("dependencies", [])]
     return [f"{name}=={pins[name]}" for name in sorted(pins)]
 
 
@@ -106,6 +111,10 @@ def refusal(plugin_: Plugin, slug: str) -> str | None:
     if missing := [str(path) for path in world.inputs(case_dir) if not path.is_file()]:
         return f"{slug}: missing {', '.join(missing)}"
     case = tomllib.loads((case_dir / "case.toml").read_text(encoding="utf-8"))
+    # Review (headless, 2026-11-16), not changed: a case missing a table or key is a broken file, not a
+    # refusal; `tests/test_eval_world.py` holds every case to its keys, and the KeyError names the key.
+    if case["goal"] not in finish.CHECKS:
+        return f"{slug}: no checks are built for the goal {case['goal']!r} yet"
     if case["world"].get("gate") == "fails":
         return f"{slug}: the failing test a failing gate plants is not built yet"
     if case["alert"].get("fired_again"):
@@ -416,11 +425,24 @@ def _stage(b: dict[str, Any], plugin_: Plugin, slug: str, stage: Path, source: P
     world_layout(stage / "environment" / "world", CASES / slug, source)
     here = stage / "environment" / "world"
     tops = sorted(path.name for path in here.iterdir() if path.name != sidecar.SOURCE.name)
+    # Review (headless, 2026-11-16), not changed: the case file is read again here and in `refusal`; it is
+    # a short file, read a few times in a run a person starts by hand.
     case = tomllib.loads((CASES / slug / "case.toml").read_text(encoding="utf-8"))
     replay = settings(b, case, slug)
     files = task_files(b, plugin_, case, slug, replay)
     _write(stage, {**files, "environment/world/Dockerfile": world_dockerfile(b, slug, tops)})
     replay.write(stage / SETTINGS)
+
+
+def _holds(copy: Path, slug: str) -> bool:
+    """Whether `copy` is a repository whose `main` is the case's commit, so a run without --source may keep it."""
+    if not copy.is_dir():
+        return False
+    commit = tomllib.loads((CASES / slug / "case.toml").read_text(encoding="utf-8"))["repository"]["commit"]
+    env = {"PATH": os.environ.get("PATH", ""), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
+    argv = ["git", "--git-dir", str(copy), "rev-parse", "--verify", "-q", "main^{commit}"]
+    done = subprocess.run(argv, env=env, capture_output=True, text=True)
+    return done.returncode == 0 and done.stdout.strip() == commit
 
 
 def generate(slugs: list[str], out: Path, source: Path | None) -> list[Path]:
@@ -437,10 +459,12 @@ def generate(slugs: list[str], out: Path, source: Path | None) -> list[Path]:
         for slug, stage in staged.items():
             shutil.rmtree(stage, ignore_errors=True)
             _stage(b, plugin_, slug, stage, source)
+        # Review (headless, 2026-11-16), not changed: the swap is not atomic across slugs. Each stage sits beside
+        # its task on one filesystem, and the next run writes every file of a task again, its copy with --source.
         for slug, stage in staged.items():
             task, copy = out / slug, Path("environment") / "world" / sidecar.SOURCE.name
-            if source is None and (task / copy).exists():
-                (task / copy).rename(stage / copy)  # without --source, a copy made earlier stays
+            if source is None and _holds(task / copy, slug):
+                (task / copy).rename(stage / copy)  # without --source, a copy of the case's own commit stays
             shutil.rmtree(task, ignore_errors=True)
             stage.rename(task)
         swapped = True
