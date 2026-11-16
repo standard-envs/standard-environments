@@ -926,6 +926,8 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
     built = page.computed_at.isoformat() if page is not None else None
     measured = _digest([source, built])
     wants = {ANALYSIS: wanted, MEASURES: measured}
+    # Review (a mid-run rebuild may read old board rows) does not hold: a marked board
+    # is read from the trials, and an unmarked one as a pass with no run reads it.
     waits = {
         part: sources.get(part) not in (None, _ABSENT + want)
         and not moved
@@ -1000,7 +1002,8 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
         session, listing.listing_id, documents, set(stored) - named, stored
     )
     digests = _remembered(sources, named)
-    # `_remembered` keeps source digests only, so the shape is set here.
+    # `_remembered` keeps source digests only, so the shape is set here. Review (a kept
+    # part under it) does not hold: a moved listing holds none, so every part rebuilds.
     digests[SHAPE] = _SHAPE_DIGEST
     listing.source_digests = digests
     listing.refreshed_at = datetime.now(UTC)
