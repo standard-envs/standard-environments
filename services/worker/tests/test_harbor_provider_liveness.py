@@ -197,15 +197,20 @@ def _private_plugin_state(path: Path) -> None:
     assert stat.S_IMODE(path.stat().st_mode) == 0o700
 
 
+def _fixture_trial_result() -> TrialResult:
+    """Return the recorded Harbor trial result with its verifier fields cleared."""
+    return TrialResult.model_validate_json(
+        (FIXTURE_TRIAL / "result.json").read_text()
+    ).model_copy(update={"verifier": None, "verifier_result": None})
+
+
 def _verification_event(harbor_output: Path) -> tuple[TrialHookEvent, Path]:
     config = TrialConfig.model_validate_json(
         (FIXTURE_TRIAL / "config.json").read_text()
     )
     config = config.model_copy(update={"trials_dir": harbor_output})
     lock = TrialLock.model_validate_json((FIXTURE_TRIAL / "lock.json").read_text())
-    result = TrialResult.model_validate_json(
-        (FIXTURE_TRIAL / "result.json").read_text()
-    ).model_copy(update={"verifier": None, "verifier_result": None})
+    result = _fixture_trial_result()
     verifier_dir = harbor_output / config.trial_name / "verifier"
     verifier_dir.mkdir(parents=True)
     (verifier_dir / "live-writer.json").write_bytes(b"{}\n")
@@ -313,7 +318,9 @@ async def _trace_harbor_single_step_verifier_kind(
         task = SimpleNamespace(
             config=SimpleNamespace(verifier=SimpleNamespace(user="root"))
         )
-        result = SimpleNamespace(verifier=None, verifier_result=None)
+        # Harbor builds this TrialResult itself; config, task and paths stay hand-built
+        # because tracing a private method cannot make a real Trial without a container.
+        result = _fixture_trial_result()
         paths = SimpleNamespace(artifacts_dir=Path("/runtime-trace/artifacts"))
         _verifier_timeout_sec = 30.0
 
