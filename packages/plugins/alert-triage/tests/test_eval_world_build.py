@@ -164,7 +164,11 @@ def test_the_plugins_clients_complete_the_cases_reads_and_the_world_keeps_no_sec
     recorded_mail = json.loads((DATA / "gmail" / "message-google-cloud-error-messages.json").read_text())
     recorded_entries = json.loads((DATA / "logging" / "error-lines-2026-11-05T1854.json").read_text())["entries"]
     assert posted is not None and mail.id == recorded_mail["id"]
-    assert len(alerts) == len(json.loads((DATA / "monitoring" / "alerts.json").read_text())["alerts"])
+    recorded_alerts = [
+        alert["name"] for alert in json.loads((DATA / "monitoring" / "alerts.json").read_text())["alerts"]
+    ]
+    assert {name.split("/")[1] for name in recorded_alerts} == {project}
+    assert sorted(alert.name for alert in alerts) == sorted(recorded_alerts)
     assert bindings == json.loads((DATA / "iam" / "project-policy.json").read_text())["bindings"]
     assert {entry.insert_id for entry in entries} == {entry["insertId"] for entry in recorded_entries}
     head = subprocess.run(["git", "-C", str(clone), "rev-parse", "HEAD"], capture_output=True, text=True, check=True)
@@ -261,6 +265,17 @@ def test_the_proxy_git_uses_waits_for_a_connection_and_never_on_a_timer(tmp_path
     made.stop()
 
     assert answered.startswith(b"HTTP/1.1 403") and polled == []
+
+
+@pytest.fixture
+def proxied(monkeypatch):
+    """A proxy named in the environment, at an address nothing listens on."""
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
+
+
+def test_a_proxy_in_the_environment_is_not_used(proxied, served):
+    """The faked names are resolved here, so a request sent through a proxy would never reach the world."""
+    assert _job_token()
 
 
 def test_a_case_without_the_worlds_data_names_what_it_lacks(tmp_path):

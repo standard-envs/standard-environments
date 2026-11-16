@@ -57,8 +57,6 @@ class World:
         self.router = Router(self.log, [monitoring, self.slack, Echo()])
         self.authority, context = trust
         self.server = serve(self.router, ("127.0.0.1", 0), context)
-        for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
-            monkeypatch.delenv(name, raising=False)  # a proxy would look the faked names up itself
         send_to_loopback(monkeypatch, (*self.router.hosts, "nobody.example"), self.server.server_port)
 
     def lines(self) -> list[dict]:

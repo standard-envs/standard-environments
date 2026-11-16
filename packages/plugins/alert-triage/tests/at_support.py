@@ -99,6 +99,8 @@ def certificate(folder: Path, hosts: Iterable[str]) -> tuple[Path, ssl.SSLContex
 def send_to_loopback(monkeypatch: pytest.MonkeyPatch, names: Iterable[str], port: int) -> None:
     """Make this process look `names` up, on any port, as the server on loopback `port`; other names as usual."""
     faked, real = frozenset(names), socket.getaddrinfo
+    for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)  # a proxy would look the faked names up itself
 
     def resolve(host, wanted, *rest, **named):
         """A faked name is the server; any other name is looked up as it would be."""
