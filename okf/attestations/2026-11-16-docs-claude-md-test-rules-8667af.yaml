@@ -1,0 +1,20 @@
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/docs-claude-md-test-rules"
+  at: "2026-11-16T14:06:34Z"
+  kind: reread
+  status: pass
+  method: "Read the Implementation Protocol list against CLAUDE.md Tests rules 1-8 and Git rules 8 and 13 as changed on this branch; the rest of the note was not re-read."
+  details: "Implementation Protocol items 20 and 21 restate the new CLAUDE.md Tests rule 8 (no tautological tests; hand off to a Haiku/Luna test writer) and Git rule 13 (fifth review round is the last; fixes go to a follow-up PR)."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/docs-claude-md-test-rules"
+  at: "2026-11-16T14:06:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: CLAUDE.md gained Tests rule 8 and Git rule 13 and a clause in Git rule 8. Searched this note for 'CLAUDE.md', 'rule 8', 'round' and 'tautolog': it cites Git rule 6 only and its one 'review round' line is about test scope, not round counts. The body was not otherwise re-read."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/docs-claude-md-test-rules"
+  at: "2026-11-16T15:18:27Z"
+  kind: reread
+  status: pass
+  method: "Read items 4, 20 and 21 against CLAUDE.md Agents rule 1, Tests rule 8 and Git rules 4, 8 and 13 as changed on this branch; the rest of the note was not re-read."
+  details: "Review round 1: item 20 names the handoff as an exception to Agents rule 1; item 21 carries the cap's dated incident, the remaining findings the principal is told, and the always-babysit rule (CLAUDE.md Git rule 4)."
