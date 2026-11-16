@@ -1482,6 +1482,8 @@ def test_new_bundle_bytes_under_the_same_version_name_a_new_image(
         commands run for real."""
         if command[:2] != ["docker", "run"]:
             return real_run(command, *args, **kwargs)
+        # Review note: the code no longer searches; this gives both files one version,
+        # so a tag that hashed the version alone would fail the assert below.
         if "search" in command:
             printed = "ca-certificates-bundle-20261020-r0\n"
             return mod.subprocess.CompletedProcess(command, 0, printed, "")
@@ -1497,8 +1499,6 @@ def test_new_bundle_bytes_under_the_same_version_name_a_new_image(
 def test_the_bundle_file_is_fetched_in_the_last_stages_base(monkeypatch) -> None:
     """The fetch runs in the final stage's base with that image's own apk; the stub
     returns a gzip stream, as the real fetch there did on 2026-11-16."""
-    import hashlib
-
     mod = _load()
     asked: list[list[str]] = []
     real_run = mod.subprocess.run

@@ -99,12 +99,13 @@ the Zero image (Deploy's `zero.json`); until both land, the browser reads over R
 Zero's image is tagged `content-<sha256>` (2026-11-16), a hash of what its build reads (the
 files its stage ships at the commit, its Dockerfile and ignore file as checked out) and of the
 `ca-certificates-bundle` file Alpine's index serves when the build runs, read with the base image's
-own `apk fetch --stdout`. A merge that leaves
-those alone finds that tag with `--reuse` and only adds its own `sha-<commit>` to the digest, so
-the Zero VM, already running it, keeps its container. Deploy then finds that `sha-` tag and reuses it
-as it does a commit-named image, reading no Alpine index. On 2026-11-15 all 46 releases recreated it,
-each about 30 seconds from `Recreate` to `Healthy` (`journalctl -t ge-zero-release` on the VM).
-A new Alpine bundle changes the hash, even one republished under the same version, so the next release builds and swaps Zero even when no Zero file changed.
+own `apk fetch --stdout`. A merge that leaves those alone finds that tag with `--reuse` and only
+adds its own `sha-<commit>` to the digest, so the Zero VM, already running it, keeps its container.
+Deploy then finds that `sha-` tag and reuses it as it does a commit-named image, reading no Alpine
+index. On 2026-11-15 all 46 releases recreated it, each about 30 seconds from `Recreate` to
+`Healthy` (`journalctl -t ge-zero-release` on the VM). A new Alpine bundle changes the hash, even
+one republished under the same version, so the next release builds and swaps Zero even when no
+Zero file changed.
 
 The tag is trusted because only the project's owners and editors can write the `ge` registry, and each
 of them can already write `zero.json`, which picks Zero's image. A record of built digests in the

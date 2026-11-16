@@ -610,6 +610,9 @@ def test_a_failed_tags_list_deletes_nothing(monkeypatch, capsys) -> None:
             ]
         )
 
+    # Review note: the index, git and delete stubs keep the network and git out, so a
+    # prune that read past the failed listing reaches `delete`; a fallback to
+    # `images list --include-tags` made `main` return 0 here (checked 2026-11-16).
     monkeypatch.setattr(module, "_gcloud", gcloud)
     monkeypatch.setattr(module, "index_children", lambda _p, _t: lambda _d: [])
     monkeypatch.setattr(module, "later_than", lambda _release: lambda _tag: False)

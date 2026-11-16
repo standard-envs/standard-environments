@@ -13,6 +13,8 @@ Prints the pushed `<repository>@sha256:...` reference for `compose.yaml`.
     uv run python scripts/build_hosted_image.py web --image-version sha-abc1234 --json
 """
 
+# Review note: this docstring is the CLI's `--help` text; `content_version` and
+# okf/runbooks/main-vm.md describe Zero's content tag and its reuse.
 from __future__ import annotations
 
 import argparse
