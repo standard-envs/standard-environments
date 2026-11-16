@@ -5,8 +5,8 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
 from typing import Any
 from uuid import UUID
@@ -46,6 +46,7 @@ from ge_api.services.metric_registry import (
     TrialMetricInput,
     extract_metrics,
 )
+from ge_api.services.pass_timing import lap
 from ge_api.services.retained_metrics import (
     RETAINED_METRIC_FIELDS,
     RETAINED_METRIC_LABELS,
@@ -837,14 +838,9 @@ async def _dequeue(session: AsyncSession, ids: Sequence[int]) -> None:
     )
 
 
-@contextmanager
-def _lap(laps: dict[str, float], step: str) -> Iterator[None]:
-    """Add the time spent inside to *laps[step]*, raised or not."""
-    start = time.monotonic()
-    try:
-        yield
-    finally:
-        laps[step] = laps.get(step, 0.0) + time.monotonic() - start
+def _lap(laps: dict[str, float], step: str) -> AbstractContextManager[None]:
+    """`lap` on this module's clock, which the drain's tests replace."""
+    return lap(laps, step, lambda: time.monotonic())
 
 
 async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:

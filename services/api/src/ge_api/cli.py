@@ -233,6 +233,7 @@ from ge_api.services.ingest import (
 from ge_api.services.job_deployment import retag_job_deployment
 from ge_api.services.job_logs import lane_output_storage_for
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
+from ge_api.services.pass_timing import pass_lap, timed_pass
 from ge_api.services.public_benchmarks import refresh_listed
 from ge_api.services.reasoning_effort_backfill import (
     READ_CONCURRENCY,
@@ -5587,8 +5588,11 @@ async def _refresh_asked_listings() -> None:
     await drain_beside()
     for owner in sorted(_asked_passes):
         try:
-            await rebuild_owner(get_sessionmaker(), "benchmark", owner)
-            await refresh_listed(get_sessionmaker(), owner)
+            with timed_pass("benchmark", owner) as tally:
+                again = await rebuild_owner(get_sessionmaker(), "benchmark", owner)
+                tally.counts["again"] = int(again)
+                with pass_lap("listing"):
+                    await refresh_listed(get_sessionmaker(), owner)
         except Exception as exc:  # noqa: BLE001 -- the command's own commits stand
             # Review (PR 1529, keep failed CLI refreshes for a retry) does not hold:
             # this recovers as every lost ask does (set_listed); the warning says how.

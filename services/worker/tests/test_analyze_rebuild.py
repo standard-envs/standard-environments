@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -23,6 +24,7 @@ from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
 from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
+from ge_api.services import pass_timing
 from ge_worker import analyze_rebuild
 from ge_worker.workflows import analyze_rebuild as rebuild_workflow
 from ge_worker.workflows.analyze_rebuild import (
@@ -535,3 +537,82 @@ async def test_a_failed_watched_check_still_refreshes_the_listing(monkeypatch) -
             AnalyzeRebuildInput(kind="benchmark", owner_id=str(owner)),
         )
     assert refreshed == [owner]
+
+
+def _the_pass(caplog) -> dict[str, int]:
+    """The one pass line the activity logged, as its numbers."""
+    [line] = [
+        message
+        for message in (record.getMessage() for record in caplog.records)
+        if message.startswith("analyze rebuild kind=")
+    ]
+    pairs = (part.split("=") for part in line.split()[2:])
+    return {k: int(v) for k, v in pairs if k not in ("kind", "owner")}
+
+
+@pytest.mark.parametrize("refresh_fails", [False, True])
+async def test_the_activity_adds_its_watched_and_listing_phases_to_the_line(
+    monkeypatch, caplog, refresh_fails: bool
+) -> None:
+    """The watched check and the listing refresh show their own time in the pass's
+    line, and a refresh that raises still logs it before the error reaches the retry."""
+    now = [0.0]
+    monkeypatch.setattr(pass_timing, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    async def rebuild(*_args) -> bool:
+        """Finish with no mark left."""
+        return False
+
+    async def watched(*_args) -> None:
+        """Spend one second on the check."""
+        now[0] += 1
+
+    async def refresh(*_args) -> None:
+        """Spend two seconds on the listing, then fail or finish."""
+        now[0] += 2
+        if refresh_fails:
+            raise RuntimeError("the read broke")
+
+    monkeypatch.setattr(analyze_rebuild, "rebuild_owner", rebuild)
+    monkeypatch.setattr(analyze_rebuild, "refresh_listed", refresh)
+    activities = analyze_rebuild.AnalyzeRebuildActivities(object(), watched)
+    run = ActivityEnvironment().run(
+        activities.rebuild, AnalyzeRebuildInput("benchmark", str(uuid4()))
+    )
+    if refresh_fails:
+        with pytest.raises(RuntimeError, match="the read broke"):
+            await run
+    else:
+        await run
+
+    fields = _the_pass(caplog)
+    assert [fields[k] for k in ("watched_ms", "listing_ms", "total_ms")] == [
+        1000,
+        2000,
+        3000,
+    ]
+
+
+async def test_a_pass_that_finds_a_new_mark_logs_again_and_skips_the_watched_check(
+    monkeypatch, caplog
+) -> None:
+    """The line says a mark arrived (again=1), and the check it leaves to the next
+    pass shows no time."""
+
+    async def rebuild(*_args) -> bool:
+        """Report a mark that arrived meanwhile."""
+        return True
+
+    async def watched(*_args) -> None:
+        """Fail the test if the check runs."""
+        raise AssertionError("the watched check ran")
+
+    monkeypatch.setattr(analyze_rebuild, "rebuild_owner", rebuild)
+    monkeypatch.setattr(analyze_rebuild, "refresh_listed", _no_listing)
+    activities = analyze_rebuild.AnalyzeRebuildActivities(object(), watched)
+    await ActivityEnvironment().run(
+        activities.rebuild, AnalyzeRebuildInput("dataset", str(uuid4()))
+    )
+
+    fields = _the_pass(caplog)
+    assert (fields["again"], fields["watched_ms"]) == (1, 0)

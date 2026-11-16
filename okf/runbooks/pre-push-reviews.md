@@ -255,7 +255,10 @@ list and tuple extensions are included, while sequence elements and `-p` argumen
 remain individual names. A runnable test declared as a plugin selects its literal
 consumers in the same test root. Zero changes run its npm lockfile install with lifecycle scripts disabled, type check
 and serial tests. The tests use a disposable migrated local `ge_test` database under
-the shared suite lock; the helper must come from the pushed checkout. Motion changes install
+the shared suite lock; the helper must come from the pushed checkout. The check that the
+database URL is local, a `ge_test*` name and free of a query or fragment is
+`is_local_test_database` in `scripts/local_test_database.py`, which
+`scripts/time_board_rebuild.py` calls too with a narrower list of drivers. Motion changes install
 web's packages (its imports resolve from web), then its own lockfile, then run its type check;
 a web change runs motion's check only when it touches a web file motion imports
 (`NODE_PACKAGE_INPUTS["motion/"]` in `scripts/run_touched_tests.py`, held to motion's `@/` imports by

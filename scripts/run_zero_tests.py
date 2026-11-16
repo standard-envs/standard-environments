@@ -7,10 +7,15 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from urllib.parse import urlsplit
+
+if __package__ != "scripts":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from scripts.local_test_database import is_local_test_database
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DSN = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_zero_gate"
+#: The node suite takes the URL with its driver stripped, so any driver may name it.
+SCHEMES = ("postgresql", "postgresql+asyncpg", "postgresql+psycopg")
 
 
 def lane_worker() -> str | None:
@@ -27,14 +32,7 @@ def run_tests() -> None:
     """Run the npm suite in the pushed tree and remove its database."""
     worker = lane_worker()
     dsn = os.environ.get("GE_API_TEST_DATABASE_URL", DEFAULT_DSN)
-    parsed = urlsplit(dsn)
-    if (
-        parsed.scheme not in {"postgresql", "postgresql+asyncpg", "postgresql+psycopg"}
-        or parsed.hostname not in {"localhost", "127.0.0.1", "::1"}
-        or parsed.query
-        or parsed.fragment
-        or not re.fullmatch(r"/ge_test[a-z0-9_]*", parsed.path)
-    ):
+    if not is_local_test_database(dsn, SCHEMES):
         raise ValueError("Zero tests require a local ge_test database")
     sources = [ROOT / "services" / "api" / "src"]
     sources.extend(sorted(ROOT.glob("packages/*/src")))
