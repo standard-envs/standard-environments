@@ -3426,6 +3426,12 @@ and the asked runs, and the three of `task_run_totals`. A budget test holds each
 counts, by-tasks over every task of its corpus, and the page orders by `runs._order_by` over
 the row's columns, the order `list_runs` uses.
 
+`GET /runs/active` takes a `cursor` and returns `next_cursor` (`ActiveRunPage`). The cursor
+holds the submit time and job id of the last run the page fetched, taken before the live rule
+drops any run it re-reads. So a short page can still name a next page, and a null `next_cursor`
+ends the walk. `read_runs_page` returns that key; `read_runs` keeps its `(items, total)` return
+for `GET /runs` and the other callers. The route used to take `job_id` and `submitted_at`.
+
 Until a build is recorded (next section) these routes answer from `list_runs` and
 `list_graded_runs_by_tasks`, as before, and log `run_list_live_read reason=building`. Once it
 is, the statement that reads the total also compares two sets of the runs whose ask waits in

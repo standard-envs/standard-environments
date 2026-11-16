@@ -5000,6 +5000,17 @@ class RunRead(BaseModel):
     redacted: bool = False
 
 
+class ActiveRunPage(BaseModel):
+    """One page of `GET /runs/active`; `next_cursor` names the last run fetched, so a
+    short page can still have a next one, and null means none does."""
+
+    items: list[RunRead]
+    total: int = Field(ge=0)
+    limit: int = Field(ge=1)
+    offset: int = Field(ge=0)
+    next_cursor: str | None
+
+
 class TaskRunBatchRequest(BaseModel):
     """A bounded page per task; the task-by-row product caps total hydration."""
 

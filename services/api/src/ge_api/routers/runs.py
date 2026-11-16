@@ -28,8 +28,11 @@ order is total and pagination cannot drop or repeat a row.
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
+import struct
 from dataclasses import replace
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 from uuid import UUID
 from weakref import WeakValueDictionary
@@ -39,6 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.deps import ApiConfig, CurrentUser, DbSession, OptionalUser
 from ge_api.schemas import (
+    ActiveRunPage,
     Page,
     RunRead,
     RunTrialSummaryBatchRequest,
@@ -52,6 +56,7 @@ from ge_api.services.run_list_reads import (
     RunFilters,
     graded_runs_by_tasks,
     read_runs,
+    read_runs_page,
 )
 from ge_api.services.run_totals import task_run_totals
 from ge_api.services.runs import RunSort, SortOrder, read_trial_summaries
@@ -288,7 +293,31 @@ async def run_trial_summaries(
     return await read_trial_summaries(session, body.trial_ids, principal)
 
 
-@router.get("/active", response_model=Page[RunRead], summary="Runs in flight")
+_ACTIVE_CURSOR = struct.Struct("!q16s")
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def _encode_active_cursor(key: tuple[datetime, UUID]) -> str:
+    """The cursor that starts a page after the run *key* names: the submit time in
+    microseconds since the epoch, then the job id's 16 bytes, base64url-encoded."""
+    submitted_at, job_id = key
+    micros = (submitted_at - _EPOCH) // timedelta(microseconds=1)
+    payload = _ACTIVE_CURSOR.pack(micros, job_id.bytes)
+    return base64.urlsafe_b64encode(payload).decode().rstrip("=")
+
+
+def _decode_active_cursor(cursor: str) -> tuple[datetime, UUID]:
+    """The run a cursor from `_encode_active_cursor` names; anything else is a 422."""
+    try:
+        padding = "=" * (-len(cursor) % 4)
+        payload = base64.b64decode(cursor + padding, altchars=b"-_", validate=True)
+        micros, job_id = _ACTIVE_CURSOR.unpack(payload)
+        return _EPOCH + timedelta(microseconds=micros), UUID(bytes=job_id)
+    except (binascii.Error, struct.error, OverflowError) as exc:
+        raise HTTPException(status_code=422, detail="invalid run cursor") from exc
+
+
+@router.get("/active", response_model=ActiveRunPage, summary="Runs in flight")
 async def list_active_runs(
     principal: CurrentUser,
     session: DbSession,
@@ -301,8 +330,12 @@ async def list_active_runs(
     q: Annotated[str | None, Query()] = None,
     limit: Annotated[int, Query(ge=1)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
-) -> Page[RunRead]:
+    cursor: Annotated[str | None, Query()] = None,
+) -> ActiveRunPage:
     """Pending and running runs, newest first.
+
+    `cursor`, the `next_cursor` the page before gave, starts the page after the last run
+    that page fetched; `offset` counts from the first.
 
     The same predicate and the same projection as `GET /runs`, narrowed by
     status. A separate route rather than a documented filter because "what is
@@ -330,6 +363,7 @@ async def list_active_runs(
     Declared above `/runs/{...}`-shaped routes would matter if this module had
     any; it does not, and `active` is deliberately not a job id.
     """
+    after = _decode_active_cursor(cursor) if cursor is not None else None
     limit = min(limit, settings.max_page_size)
     filters = await _checked_filters(
         session,
@@ -344,7 +378,7 @@ async def list_active_runs(
             q=q,
         ),
     )
-    items, total = await read_runs(
+    items, total, last = await read_runs_page(
         session,
         principal,
         filters,
@@ -352,5 +386,12 @@ async def list_active_runs(
         order=SortOrder.DESC,
         limit=limit,
         offset=offset,
+        after=after,
     )
-    return Page(items=items, total=total, limit=limit, offset=offset)
+    return ActiveRunPage(
+        items=items,
+        total=total,
+        limit=limit,
+        offset=offset,
+        next_cursor=None if last is None else _encode_active_cursor(last),
+    )

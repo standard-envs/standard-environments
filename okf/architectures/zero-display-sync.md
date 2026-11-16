@@ -254,7 +254,7 @@ Tests: a failed start reaching REST for a runs list is `zero-reads.test.tsx` "re
 | Read | Where | Sent to REST when |
 | --- | --- | --- |
 | `GET /runs` | `web/src/data/runs-client.ts:734`, from `runs-hooks.ts:218` | any row of the first table above says REST |
-| `GET /runs/active` | `runs-client.ts:816`, from `runs-hooks.ts:292` | the same cases |
+| `GET /runs/active` | `runs-client.ts:809` (`fetchActiveRuns`, which pages by `next_cursor` through `everyActiveRun`), from `runs-hooks.ts:313` | the same cases |
 | `GET /identity/names` | `web/src/data/person-names-client.ts:31`, via `usePersonNames` in `runs-table.tsx` and `runs-activity.tsx:95` | always, for the people named on the rows |
 | `GET /trials/{id}/human-review` | `web/src/data/human-reviews-client.ts:116`, from `web/src/components/preference-votes.tsx:22` | a votes row is opened |
 | `POST /jobs/{id}/cancel`, `POST /jobs/{id}/retry-agent`, the delete menu | `web/src/data/client.ts:819`, `:825`; `web/src/components/run-delete.tsx` | the viewer clicks; these are writes |

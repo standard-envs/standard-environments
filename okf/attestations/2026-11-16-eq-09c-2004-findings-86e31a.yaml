@@ -1,0 +1,20 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-09c-2004-findings"
+  at: "2026-11-16T19:59:12Z"
+  kind: reread
+  status: pass
+  method: "Re-read the final search-stage-subjects sentences and the disconnected-replica sentences (live-events.md around lines 380-384) against web/src/data/runs-hooks.ts (activeJobSubjects :111-120, searchStageSubjects :158-162, searchLive/searchStages/useLiveSubjects :257-262, viaRest :232), web/src/lib/zero-reads.tsx (useZeroRows :258-297, useZeroRunList :401), web/src/lib/zero-connection.ts (zeroWillAnswer :19, useZeroConnectionWait :50), and okf/architectures/zero-display-sync.md:244. Not read: the rest of useRuns after runs-hooks.ts:262 and the other paragraphs of live-events.md, which this PR does not change."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-09c-2004-findings"
+  at: "2026-11-16T20:15:16Z"
+  kind: reread
+  status: pass
+  method: "Re-read the GET /runs/active cursor paragraph against services/api/src/ge_api/routers/runs.py (list_active_runs: cursor param, read_runs_page call, next_cursor from _encode_active_cursor), services/api/src/ge_api/services/run_list_reads.py (read_runs returns items and total only; read_runs_page takes its key from _last_fetched over the fetched page before _read drops rows; _CARRIED keeps job_id and submitted_at), and services/api/src/ge_api/schemas.py (ActiveRunPage). Not read: the rest of run-submission.md, including Where run files live, which this PR does not change."
+  details: "Adds the cursor paragraph: GET /runs/active takes cursor and returns next_cursor; read_runs_page returns the key; read_runs keeps its (items, total) return."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/eq-09c-2004-findings"
+  at: "2026-11-16T20:15:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the GET /runs/active table row against web/src/data/runs-client.ts (fetchActiveRuns at line 809: limit or offset goes to runsPage, otherwise everyActiveRun; everyActiveRun at line 830 pages on nextCursor until null and dedupes by id) and web/src/data/runs-hooks.ts (viaRest at line 307 gates the queryFn that calls fetchActiveRuns at line 313). Not read: the other table rows or the rest of the note."
+  details: "The GET /runs/active row now cites runs-client.ts:809 and says it pages by next_cursor; the caller line is corrected to runs-hooks.ts:313."

@@ -485,3 +485,159 @@ async def test_the_routes_answer_the_same_from_stored_rows_as_from_live_queries(
     for path, answer in answers[True].items():
         assert answer == answers[False][path], path
     assert any(status == 200 and body for status, body in answers[True].values())
+
+
+async def _running(session, minutes: list[int]) -> list[JobSubmission]:
+    """One running run per entry of *minutes*, submitted by OWNER that many minutes
+    after a fixed start, all on one task of a published dataset."""
+    dataset = await _publication(
+        session, name="runs-active-cursor", seed="runs-active-cursor", task_count=1
+    )
+    task = await _member(session, dataset, ordinal=0, seed="runs-active-cursor")
+    start = datetime(2026, 11, 1, tzinfo=UTC)
+    jobs = []
+    for minute in minutes:
+        job = await _run(session, task, status=RunStatus.RUNNING, submitted_by=OWNER)
+        job.submitted_at = start + timedelta(minutes=minute)
+        jobs.append(job)
+    await session.flush()
+    return jobs
+
+
+async def _set_built(session, built: bool) -> None:
+    """Store every run and record the build, or forget it, as the worker leaves them."""
+    if built:
+        await _stored(session)
+        await _asked(session)
+        await stored.record_built_shape(session)
+    else:
+        await _unbuilt(session)
+
+
+@pytest.mark.parametrize("built", [False, True])
+async def test_a_cursor_pages_on_past_a_run_that_finished_between_two_reads(
+    client, session, users, built
+) -> None:
+    """Three runs in flight, two to a page. The first run finishes between the reads.
+    The cursor the first page ends on carries the second read past it, so both runs
+    still in flight come back across the two reads. An offset would start the second
+    read one row too far."""
+    session.info["score_projector"] = False  # the harness's drain is no part of a read
+    newest, middle, oldest = await _running(session, [2, 1, 0])
+    await _set_built(session, built)
+    first = await client.get(
+        "/runs/active", params={"limit": 2}, headers=HEADERS["owner"]
+    )
+    assert first.status_code == 200, first.text
+    read_one = first.json()["items"]
+    assert [run["job_id"] for run in read_one] == [
+        str(newest.job_id),
+        str(middle.job_id),
+    ]
+    newest.status = RunStatus.SUCCEEDED
+    await session.flush()
+    if built:
+        await _stored(session)
+    second = await client.get(
+        "/runs/active",
+        params={"limit": 2, "cursor": first.json()["next_cursor"]},
+        headers=HEADERS["owner"],
+    )
+    assert second.status_code == 200, second.text
+    assert [run["job_id"] for run in second.json()["items"]] == [str(oldest.job_id)]
+    assert second.json()["next_cursor"] is None
+
+
+@pytest.mark.parametrize("built", [False, True])
+async def test_runs_sharing_a_submit_time_are_each_listed_once_across_pages(
+    client, session, users, built
+) -> None:
+    """Two runs share a submit minute, one run to a page. The cursor's time and job id
+    together place the second of them, so the walk lists every run in the order the
+    route sorts by, once each."""
+    session.info["score_projector"] = False  # the harness's drain is no part of a read
+    jobs = await _running(session, [1, 1, 0])
+    await _set_built(session, built)
+    expected = sorted(
+        jobs, key=lambda job: (job.submitted_at, job.job_id), reverse=True
+    )
+    listed: list[str] = []
+    params: dict[str, str] = {"limit": "1"}
+    for _ in range(
+        len(jobs) + 1
+    ):  # one more than the runs, so a walk that never ends fails
+        response = await client.get(
+            "/runs/active", params=params, headers=HEADERS["owner"]
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        listed.extend(run["job_id"] for run in body["items"])
+        if body["next_cursor"] is None:
+            break
+        params = {"limit": "1", "cursor": body["next_cursor"]}
+    assert listed == [str(job.job_id) for job in expected]
+
+
+@pytest.mark.parametrize("built", [False, True])
+async def test_a_full_page_carries_a_cursor_and_the_page_it_starts_ends_the_walk(
+    client, session, users, built
+) -> None:
+    """Two runs and a page of two: the page is full, so it carries a cursor. The page
+    that cursor starts is empty and carries none."""
+    session.info["score_projector"] = False  # the harness's drain is no part of a read
+    await _running(session, [1, 0])
+    await _set_built(session, built)
+    first = await client.get(
+        "/runs/active", params={"limit": 2}, headers=HEADERS["owner"]
+    )
+    assert first.status_code == 200, first.text
+    assert first.json()["next_cursor"] is not None
+    second = await client.get(
+        "/runs/active",
+        params={"limit": 2, "cursor": first.json()["next_cursor"]},
+        headers=HEADERS["owner"],
+    )
+    assert second.status_code == 200, second.text
+    assert second.json()["items"] == []
+    assert second.json()["next_cursor"] is None
+
+
+async def test_a_finish_between_count_and_page_drops_out_and_the_walk_goes_on(
+    client, session, users, monkeypatch
+) -> None:
+    """An ask lands after the count, so the page re-reads and drops the newest run.
+    The page comes back short yet names a next page, so the walk goes on past it."""
+    session.info["score_projector"] = False  # the harness's drain is no part of a read
+    newest, middle, oldest = await _running(session, [2, 1, 0])
+    await _set_built(session, True)
+    counted = run_list_reads._stored_count
+
+    async def count_then_finish(session_, viewer, filters):
+        """The count as it stood, then the newest run finishing before the page."""
+        total = await counted(session_, viewer, filters)
+        newest.status = RunStatus.SUCCEEDED
+        await session_.flush()
+        return total
+
+    monkeypatch.setattr(run_list_reads, "_stored_count", count_then_finish)
+    first = await client.get(
+        "/runs/active", params={"limit": 2}, headers=HEADERS["owner"]
+    )
+    assert first.status_code == 200, first.text
+    assert [run["job_id"] for run in first.json()["items"]] == [str(middle.job_id)]
+    assert first.json()["next_cursor"] is not None
+    second = await client.get(
+        "/runs/active",
+        params={"limit": 2, "cursor": first.json()["next_cursor"]},
+        headers=HEADERS["owner"],
+    )
+    assert [run["job_id"] for run in second.json()["items"]] == [str(oldest.job_id)]
+    assert second.json()["next_cursor"] is None
+
+
+async def test_a_cursor_that_does_not_decode_is_a_422(client, session, users) -> None:
+    """An opaque cursor that does not decode is refused, not read as the first page."""
+    response = await client.get(
+        "/runs/active", params={"cursor": "not a cursor!"}, headers=HEADERS["owner"]
+    )
+    assert response.status_code == 422, response.text

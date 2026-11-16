@@ -91,6 +91,7 @@ export const RUN_PARAM = {
   order: "order",
   limit: "limit",
   offset: "offset",
+  cursor: "cursor",
 } as const;
 
 export const RUN_STATUSES = [
@@ -258,6 +259,7 @@ const runPageWireSchema = z.object({
   total: z.number().int().nonnegative(),
   limit: z.number().int().positive(),
   offset: z.number().int().nonnegative(),
+  next_cursor: z.string().nullish(),
 });
 
 const configurationTotalWireSchema = z.object({
@@ -426,6 +428,8 @@ export interface RunPage {
   readonly offset: number;
   /** The cursor row the next page starts after; only a window read from Zero holds one, and its presence is what says a next page exists. */
   readonly next?: ZeroRunCursor;
+  /** REST's `/runs/active` cursor for the page after this one; null or absent on the last page. */
+  readonly nextCursor?: string | null;
 }
 
 /** One task version's configuration totalled by the server over every visible run. */
@@ -475,6 +479,8 @@ export interface RunQuery {
   readonly order?: RunSortOrder;
   readonly limit?: number;
   readonly offset?: number;
+  /** The `next_cursor` the page before gave: the page starts after the run it names. */
+  readonly cursor?: string;
 }
 
 export class RunRequestError extends Error {
@@ -545,6 +551,7 @@ async function runsPage(
     total: wire.total,
     limit: wire.limit,
     offset: wire.offset,
+    ...(wire.next_cursor === undefined ? {} : { nextCursor: wire.next_cursor }),
   };
 }
 
@@ -718,6 +725,7 @@ export function runQueryString(query: RunQuery): string {
   if (query.order) params.set(RUN_PARAM.order, query.order);
   params.set(RUN_PARAM.limit, String(Math.min(query.limit ?? RUN_PAGE_SIZE, MAX_RUN_PAGE)));
   params.set(RUN_PARAM.offset, String(query.offset ?? 0));
+  if (query.cursor) params.set(RUN_PARAM.cursor, query.cursor);
   return params.toString();
 }
 
@@ -822,21 +830,20 @@ export function fetchActiveRuns(
 async function everyActiveRun(active: RunQuery, signal?: AbortSignal): Promise<RunPage | undefined> {
   const items: Run[] = [];
   const seen = new Set<string>();
-  // Each step is the rows the server gave, which it may clamp below the size asked (`settings.max_page_size`).
+  // Each page starts after the run the server's `next_cursor` names; a null cursor is the last page.
   // Review (#2004, Codex security), shown invalid: bounding this read is a cap with no recorded incident, which Code rule 12
   // forbids; Zero's `runs.active` lists the same whole set, so the fallback adds no reach the replica lacks.
-  for (let offset = 0; ; ) {
-    const page = await runsPage(`/runs/active?${runQueryString({ ...active, limit: MAX_RUN_PAGE, offset })}`, signal);
+  let cursor: string | undefined;
+  for (;;) {
+    const page = await runsPage(`/runs/active?${runQueryString({ ...active, limit: MAX_RUN_PAGE, cursor })}`, signal);
     if (!page) return undefined;
     for (const run of page.items) {
       if (seen.has(run.jobId)) continue;
       seen.add(run.jobId);
       items.push(run);
     }
-    if (page.items.length === 0 || offset + page.items.length >= page.total) {
-      return { items, total: items.length, limit: items.length, offset: 0 };
-    }
-    offset += page.items.length;
+    if (!page.nextCursor) return { items, total: items.length, limit: items.length, offset: 0 };
+    cursor = page.nextCursor;
   }
 }
 

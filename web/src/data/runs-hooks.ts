@@ -155,6 +155,12 @@ function movesWithStatus(query: RunQuery) {
   return query.sort === "status" || [query.status ?? []].flat().some(isActiveRunStatus);
 }
 
+/** The stage subjects a search holds while `runs.byIds` answers or is awaited. Under a reward sort these are every listed run's; under a status filter or sort, each active run's. */
+function searchStageSubjects(query: RunQuery, rest: RunPage | null | undefined) {
+  if (query.sort === "reward") return (rest?.items ?? []).map((run) => liveSubject.jobStage(run.jobId));
+  return movesWithStatus(query) ? activeJobSubjects(rest, () => true) : [];
+}
+
 /** The runs a stored row set holds as REST lists them; undefined where a row the web code cannot parse leaves the page to REST. */
 function runsOfRows(rows: readonly ZeroRunRow[]): Run[] | undefined {
   try {
@@ -252,8 +258,7 @@ export function useRuns(
   const live = useReplicatedStatus(searchLive ? undefined : rest);
   // `runs.byIds` reapplies none of a search's filters or order: a status filter or sort keeps each moving run's stage subject, and a reward
   // sort every listed run's, since a regrade rewrites a finished run's reward; a list keeps each moving run's subject.
-  const searchStages = !searchLive ? [] : query.sort === "reward" ? (rest?.items ?? []).map((run) => liveSubject.jobStage(run.jobId))
-    : movesWithStatus(query) ? activeJobSubjects(rest, () => true) : [];
+  const searchStages = searchLive ? searchStageSubjects(query, rest) : [];
   useLiveSubjects(viaRest ? [...(enabled ? runListSubjects(devUserId, query) : []), ...(searchLive ? searchStages : activeJobSubjects(rest, live.staged))] : [], queryKey);
   const windowData = useMemo<RunPage | undefined>(() => window && { ...window, items: withViewerRetry(window.items, devUserId) }, [window, devUserId]);
   const restData = useMemo(() => (searchLive ? rest && (Array.isArray(searched) ? withLiveRows(rest, searched, deliveredIds) : rest) : live.data), [searchLive, rest, searched, deliveredIds, live.data]);
