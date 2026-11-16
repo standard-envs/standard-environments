@@ -26,6 +26,7 @@ from ge_api.db.tables import (
     Task,
     TaskRunReturn,
     Trial,
+    TrialGrade,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmark, CustomBenchmarkShare
 from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
@@ -457,13 +458,23 @@ def withheld_runs(
     # `run_list_rows._readers` is None, so the row holds the reward, only while this is.
     everyone_reads = sa.and_(public_task_trial_clause(), ~purged)
     hidden_reward = sa.exists().where(Trial.trial_id.in_(shown), ~everyone_reads)
+    # A regrade's row holds its source run's preference while that trial is everyone's.
+    regrade = aliased(Trial, name="regrade_trial")
+    hidden_preference = sa.exists().where(
+        regrade.job_id == RunListRow.job_id,
+        TrialGrade.grade_trial_id == regrade.trial_id,
+        TrialGrade.run_trial_id != regrade.trial_id,
+        Trial.trial_id == TrialGrade.run_trial_id,
+        RunListRow.row["human_preference"].as_string().is_not(None),
+        ~everyone_reads,
+    )
     return (
         sa.select(RunListRow.job_id)
         .join(JobSubmission, JobSubmission.job_id == RunListRow.job_id)
         .where(
             sa.exists().where(RunListAsk.job_id == RunListRow.job_id),
             reached,
-            sa.or_(refused, hidden_reward),
+            sa.or_(refused, hidden_reward, hidden_preference),
         )
         .correlate(None)
     )

@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from test_custom_benchmark_rounds_api import _benchmark, _group
 from test_custom_benchmark_rounds_api import _trial as _graded_trial
 from test_run_audience_keys import VIEWERS
+from test_run_list_rows import _reviewed_regrade
 
 from ge_api.db.tables import (
     JobSubmission,
@@ -254,3 +255,43 @@ async def test_a_run_whose_row_no_key_of_the_reader_opens_is_not_named_to_it(
     assert job.job_id in await _withheld(session, SUBMITTER)
     # A reader the run reaches only as a live share is still withheld its row.
     assert job.job_id in await _withheld(session, NON_OWNER, [job.job_id])
+
+
+async def test_a_regrade_whose_source_turned_owner_only_is_withheld_with_its_preference(
+    client, session, users, monkeypatch, bundle_storage, api_app
+) -> None:
+    """The regrade's row holds the preference its public source gave it, so once that
+    trial is owner-only no reader but its owner is served the row until the pass."""
+    job_ids = await _reviewed_regrade(
+        client, session, users, monkeypatch, bundle_storage, api_app
+    )
+    regrade, source_trial, task_id = (
+        await session.execute(
+            sa.select(
+                JobSubmission.job_id,
+                JobSubmission.retry_of_trial_id,
+                JobSubmission.task_id,
+            ).where(
+                JobSubmission.job_id.in_(job_ids),
+                JobSubmission.retry_of_trial_id.is_not(None),
+            )
+        )
+    ).one()
+    task = await session.get(Task, task_id)
+    task.visibility = TaskVisibility.BENCHMARK
+    await session.flush()
+    await _answer_asks(session)
+    row = await session.scalar(
+        sa.select(RunListRow.row).where(RunListRow.job_id == regrade)
+    )
+    assert row["human_preference"] is not None
+    assert await _withheld(session, NON_OWNER) == set()
+
+    trial = await session.get(Trial, source_trial)
+    trial.owner_only = True
+    await session.flush()
+
+    assert regrade in await _asked(session)
+    assert regrade in await _withheld(session, NON_OWNER)
+    await _answer_asks(session)
+    assert await _withheld(session, NON_OWNER) == set()
