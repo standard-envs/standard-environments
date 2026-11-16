@@ -37,6 +37,10 @@ _OIDC_SETTINGS = IdentitySettings(
 )
 _PROVIDER = workos_provider(_OIDC_SETTINGS)
 
+# Reports a hung stream, nothing else: 5.04 s release-to-narrowed under 10-core
+# saturation, 2026-11-16.
+_HANG_GUARD_S = 30
+
 
 @cache
 def _signing_key():
@@ -169,10 +173,10 @@ class _Rechecks:
     # and makes one re-check before answer(), so the first events are that re-check's.
     async def answer(self, pending: asyncio.Task[str]) -> None:
         """Release the re-check once it starts; no frame goes out before it narrows."""
-        await asyncio.wait_for(self.entered.wait(), timeout=5)
+        await asyncio.wait_for(self.entered.wait(), timeout=_HANG_GUARD_S)
         assert not pending.done()
         self.release.set()
-        await asyncio.wait_for(self.narrowed.wait(), timeout=5)
+        await asyncio.wait_for(self.narrowed.wait(), timeout=_HANG_GUARD_S)
         assert not pending.done()
 
 
@@ -218,7 +222,10 @@ async def test_operator_subjects_stop_after_committed_revocation(
         assert "other_operator" not in wakes._by_subject
         wakes.notify("docs")
         if change == "demoted":
-            assert await asyncio.wait_for(pending, timeout=5) == 'data: ["docs"]\n\n'
+            assert (
+                await asyncio.wait_for(pending, timeout=_HANG_GUARD_S)
+                == 'data: ["docs"]\n\n'
+            )
             pending = asyncio.create_task(anext(frames))
         else:
             assert wakes._by_subject == {}
@@ -226,7 +233,7 @@ async def test_operator_subjects_stop_after_committed_revocation(
                 await asyncio.wait_for(asyncio.shield(pending), timeout=0.1)
         wakes.wake_all()
         assert (
-            await asyncio.wait_for(pending, timeout=5)
+            await asyncio.wait_for(pending, timeout=_HANG_GUARD_S)
             == "event: heartbeat\ndata: {}\n\n"
         )
     finally:
@@ -329,12 +336,12 @@ async def test_reconnect_resync_revalidates_operator_subscriptions(
             # the account check refusing the tombstoned account is the only narrowing
             # and leaves no subjects; a released re-check could keep the public ones.
             pending = asyncio.create_task(anext(frames))
-            await asyncio.wait_for(held.narrowed.wait(), timeout=5)
+            await asyncio.wait_for(held.narrowed.wait(), timeout=_HANG_GUARD_S)
             assert not pending.done()
             assert wakes._by_subject == {}
             wakes.wake_all()
             assert (
-                await asyncio.wait_for(pending, timeout=5)
+                await asyncio.wait_for(pending, timeout=_HANG_GUARD_S)
                 == "event: heartbeat\ndata: {}\n\n"
             )
         else:
@@ -396,7 +403,7 @@ async def test_an_operator_only_stream_silently_loses_its_last_subject(
             await asyncio.wait_for(asyncio.shield(pending), timeout=0.1)
         wakes.wake_all()
         assert (
-            await asyncio.wait_for(pending, timeout=5)
+            await asyncio.wait_for(pending, timeout=_HANG_GUARD_S)
             == "event: heartbeat\ndata: {}\n\n"
         )
     finally:
@@ -474,7 +481,7 @@ async def test_revocation_during_a_lookup_keeps_only_authorized_wake_intent(
         wakes.notify("docs_drafts")
         if queued == "heartbeat_snapshot":
             wakes.wake_all()
-        await asyncio.wait_for(entered.wait(), timeout=5)
+        await asyncio.wait_for(entered.wait(), timeout=_HANG_GUARD_S)
         wakes.notify("other_operator")
         if queued == "public":
             wakes.notify("docs")
@@ -489,10 +496,10 @@ async def test_revocation_during_a_lookup_keeps_only_authorized_wake_intent(
                 if queued == "public"
                 else "event: resync\ndata: {}\n\n"
             )
-            assert await asyncio.wait_for(pending, timeout=5) == expected
+            assert await asyncio.wait_for(pending, timeout=_HANG_GUARD_S) == expected
         elif queued in {"heartbeat", "heartbeat_snapshot"}:
             assert (
-                await asyncio.wait_for(pending, timeout=5)
+                await asyncio.wait_for(pending, timeout=_HANG_GUARD_S)
                 == "event: heartbeat\ndata: {}\n\n"
             )
             if queued == "heartbeat_snapshot":
@@ -610,7 +617,7 @@ async def test_original_operator_key_is_reauthenticated_before_private_frames(
                 await asyncio.wait_for(asyncio.shield(pending), timeout=0.1)
             wakes.wake_all()
             assert (
-                await asyncio.wait_for(pending, timeout=5)
+                await asyncio.wait_for(pending, timeout=_HANG_GUARD_S)
                 == "event: heartbeat\ndata: {}\n\n"
             )
     finally:
@@ -641,12 +648,12 @@ async def test_configured_oidc_stream_rechecks_the_original_token_expiry(
                 await asyncio.wait_for(asyncio.shield(pending), timeout=0.1)
             wakes.wake_all()
             assert (
-                await asyncio.wait_for(pending, timeout=5)
+                await asyncio.wait_for(pending, timeout=_HANG_GUARD_S)
                 == "event: heartbeat\ndata: {}\n\n"
             )
         else:
             assert (
-                await asyncio.wait_for(pending, timeout=5)
+                await asyncio.wait_for(pending, timeout=_HANG_GUARD_S)
                 == 'data: ["docs_drafts"]\n\n'
             )
     finally:
@@ -677,7 +684,7 @@ async def test_reauthentication_cannot_transfer_a_stream_to_another_account(
             await asyncio.wait_for(asyncio.shield(pending), timeout=0.1)
         wakes.wake_all()
         assert (
-            await asyncio.wait_for(pending, timeout=5)
+            await asyncio.wait_for(pending, timeout=_HANG_GUARD_S)
             == "event: heartbeat\ndata: {}\n\n"
         )
     finally:
@@ -712,7 +719,10 @@ async def test_owner_demotion_restricts_activity_but_keeps_operator_subjects(
         assert "activity" not in wakes._by_subject
         assert "other_owner" not in wakes._by_subject
         wakes.notify("docs_drafts")
-        assert await asyncio.wait_for(pending, timeout=5) == 'data: ["docs_drafts"]\n\n'
+        assert (
+            await asyncio.wait_for(pending, timeout=_HANG_GUARD_S)
+            == 'data: ["docs_drafts"]\n\n'
+        )
     finally:
         if not pending.done():
             pending.cancel()
