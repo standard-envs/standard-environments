@@ -39,6 +39,13 @@ function benchmarkKey(key: readonly unknown[]): boolean {
   return key[0] === "datasets" || key[0] === "custom-benchmarks";
 }
 
+/** The benchmark a 404 on this read shows missing: its own detail read, or an uncached read under it. */
+function missingBenchmarkOf(key: readonly unknown[]): readonly unknown[] | undefined {
+  if (key[0] !== "custom-benchmarks") return undefined;
+  const detail = key.length === 3 && key[2] !== "list" && key[2] !== "shared";
+  return detail || (key.length >= 4 && !cacheableKey(key)) ? key.slice(0, 3) : undefined;
+}
+
 /** Identify responses whose saved result must no longer be displayed. */
 export function accessFailure(error: unknown): boolean {
   return !!error && typeof error === "object" && "status" in error && [401, 403, 404].includes(Number(error.status));
@@ -148,8 +155,7 @@ export function BenchmarkCacheProvider({ children, shell = false }: { children: 
         if (action.type === "error" && accessFailure(action.error) && benchmarkKey(query.queryKey)) {
           query.setState({ data: undefined, dataUpdatedAt: 0 });
           const missing = Number((action.error as { status: unknown }).status) === 404;
-          const missingBenchmark = missing && !cacheableKey(query.queryKey) && query.queryKey[0] === "custom-benchmarks" && query.queryKey.length >= 4
-            ? query.queryKey.slice(0, 3) : undefined;
+          const missingBenchmark = missing ? missingBenchmarkOf(query.queryKey) : undefined;
           void purge(false, missing ? query.queryHash : undefined, missingBenchmark);
         }
         if (!cacheableKey(query.queryKey)) return;

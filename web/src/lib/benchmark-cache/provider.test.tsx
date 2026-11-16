@@ -312,6 +312,34 @@ it.each([401, 403, 404])("purges saved benchmark data after an uncached members 
   expect(fake.entries.size).toBe(0);
 });
 
+it("purges the whole benchmark in every tab after its own detail read returns 404", async () => {
+  TestChannel.all = []; TestChannel.sent = 0;
+  vi.stubGlobal("BroadcastChannel", TestChannel);
+  const first = mount(), second = mount();
+  await screen.findAllByText("New scores");
+  const detail = ["custom-benchmarks", "owner", "private"];
+  const members = [...detail, "members"];
+  const scores = [...detail, "leaderboard", "group", "partition", 1, 0];
+  const unrelated = ["custom-benchmarks", "owner", "other"];
+  for (const client of [first.client, second.client]) {
+    client.setQueryData(members, "Private members");
+    client.setQueryData(scores, "Private scores");
+    client.setQueryData(unrelated, "Other detail");
+  }
+  await act(async () => {
+    await expect(first.client.fetchQuery({
+      queryKey: detail,
+      queryFn: async () => { throw Object.assign(new Error("Not found"), { status: 404 }); },
+    })).rejects.toThrow("Not found");
+  });
+  await waitFor(() => expect(second.client.getQueryData(members)).toBeUndefined());
+  for (const client of [first.client, second.client]) {
+    expect(client.getQueryData(members)).toBeUndefined();
+    expect(client.getQueryData(scores)).toBeUndefined();
+    expect(client.getQueryData(unrelated)).toBe("Other detail");
+  }
+});
+
 it.each(["available", "no-worker", "no-locks", "open-failure"])("clears all in-memory benchmark data after access loss with %s storage", async (storage) => {
   vi.spyOn(console, "warn").mockImplementation(() => {});
   if (storage === "no-worker") vi.stubGlobal("Worker", undefined);
