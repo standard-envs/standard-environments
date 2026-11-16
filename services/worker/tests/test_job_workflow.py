@@ -10,13 +10,18 @@ from uuid import uuid4
 
 import pytest
 from temporalio import activity, workflow
+from temporalio.client import (
+    WorkflowContinuedAsNewError,
+    WorkflowHandle,
+    WorkflowHistory,
+)
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
 from ge_core.scrubber import scrub
 from ge_worker.activities import boundary
-from ge_worker.workflows.dispatcher import JobDispatcherWorkflow
+from ge_worker.workflows.dispatcher import PASS_ACTIVITIES, JobDispatcherWorkflow
 from ge_worker.workflows.job_workflow import JobWorkflow
 from ge_worker.workflows.payloads import (
     DispatcherInput,
@@ -616,6 +621,11 @@ class FakeDispatch:
         self.next_looks: list[float | None] = []
         #: Workflow-clock times the due-look pass was scheduled at.
         self.due_at: list[datetime] = []
+        # Review finding shown invalid: the fake's activities are `async def`, which
+        # Temporal runs on the worker's event loop, the test's own, and the condition
+        # binds that loop on first use, so creating it here is safe.
+        #: Notified after each admit pass, so a test can wait on the pass count.
+        self.admitted = asyncio.Condition()
 
     @activity.defn(name="dispatch_wake_due")
     async def wake_due(self) -> float | None:
@@ -636,7 +646,10 @@ class FakeDispatch:
 
     @activity.defn(name="dispatch_admit")
     async def admit(self) -> int:
+        """Record the admit pass and notify anyone waiting on `admitted`."""
         self.passes.append("admit")
+        async with self.admitted:
+            self.admitted.notify_all()
         return 0
 
     @activity.defn(name="dispatch_start_plugin_runs")
@@ -791,7 +804,6 @@ async def test_a_timerless_job_history_recorded_before_the_removal_still_replays
     from main (c7fc30cee): the workflow without `_legacy_pause` must replay it."""
     from pathlib import Path
 
-    from temporalio.client import WorkflowHistory
     from temporalio.worker import Replayer
 
     recorded = Path(__file__).parent / "data" / "job_workflow_timerless_history.json"
@@ -805,7 +817,6 @@ async def test_a_dispatcher_recorded_on_main_before_this_change_still_replays() 
     three patch markers and 30 s waits: the wake-only dispatcher replays them."""
     from pathlib import Path
 
-    from temporalio.client import WorkflowHistory
     from temporalio.worker import Replayer
 
     recorded = (
@@ -856,13 +867,28 @@ class _DispatcherBeforeWake:
                 )
 
 
+# Review finding shown invalid: Temporal writes a workflow task's command events in the
+# same batch as its WorkflowTaskCompleted, so this history holds any timer the pass
+# started; with no timer and nothing scheduled, only a `wake` can start another pass.
+async def _after_first_pass(handle: WorkflowHandle[Any, Any]) -> WorkflowHistory:
+    """The run's history once it has handled the result of the last activity in its
+    first pass, read event by event as the server records them."""
+    completed = 0
+    async for event in handle.fetch_history_events(wait_new_event=True):
+        if event.HasField("activity_task_completed_event_attributes"):
+            completed += 1
+        elif completed == len(PASS_ACTIVITIES) and event.HasField(
+            "workflow_task_completed_event_attributes"
+        ):
+            return await handle.fetch_history()
+    raise AssertionError("the run closed before it finished one pass")
+
+
 async def test_a_dispatcher_running_the_old_shape_continues_as_new_into_the_wake_shape() -> (  # noqa: E501
     None
 ):
     """The run live at deploy has not decided `reconcile-wake-v1`: it continues as new
-    at its next wake-up, and the new run stops passing every second."""
-    import asyncio
-
+    at its next wake-up, and the new run makes one pass, then waits on `wake` alone."""
     fake = FakeDispatch()
     activities = _dispatch_activities(fake)
     async with await WorkflowEnvironment.start_local() as env:
@@ -880,8 +906,14 @@ async def test_a_dispatcher_running_the_old_shape_continues_as_new_into_the_wake
                 id=workflow_id,
                 task_queue=queue,
             )
-            while fake.passes.count("admit") < 3:
-                await asyncio.sleep(0.1)
+            # Review finding shown invalid: each 60 s bound is a one-shot deadline
+            # (Code rule 11), not a cap; a passing run never reaches it, and without it
+            # a broken dispatcher would hang the suite, which has no global timeout.
+            async with fake.admitted:
+                await asyncio.wait_for(
+                    fake.admitted.wait_for(lambda: fake.passes.count("admit") >= 3),
+                    timeout=60,
+                )
         async with Worker(
             env.client,
             task_queue=queue,
@@ -889,20 +921,20 @@ async def test_a_dispatcher_running_the_old_shape_continues_as_new_into_the_wake
             activities=activities,
             max_cached_workflows=0,
         ):
-            handle = env.client.get_workflow_handle(workflow_id)
-            continued = False
-            for _ in range(100):
-                if (await handle.describe()).run_id != first.result_run_id:
-                    continued = True
-                    break
-                await asyncio.sleep(0.1)
-            await asyncio.sleep(1.5)
-            settled = len(fake.passes)
-            await asyncio.sleep(3.5)
-            quiet = len(fake.passes)
-            await handle.terminate()
-    assert continued
-    assert settled == quiet
+            with pytest.raises(WorkflowContinuedAsNewError) as continued:
+                await asyncio.wait_for(first.result(follow_runs=False), timeout=60)
+            upgraded = env.client.get_workflow_handle(
+                workflow_id, run_id=continued.value.new_execution_run_id
+            )
+            history = await asyncio.wait_for(_after_first_pass(upgraded), timeout=60)
+            await upgraded.terminate()
+    scheduled = [
+        event.activity_task_scheduled_event_attributes.activity_type.name
+        for event in history.events
+        if event.HasField("activity_task_scheduled_event_attributes")
+    ]
+    timers = [e for e in history.events if e.HasField("timer_started_event_attributes")]
+    assert (scheduled, timers) == (list(PASS_ACTIVITIES), [])
 
 
 async def test_every_step_uses_the_heartbeat_its_input_names() -> None:
@@ -1024,7 +1056,6 @@ def test_a_new_job_activity_is_served_on_the_job_queue_by_its_name() -> None:
 async def test_preparation_waits_arm_a_due_time_and_release_activity_slots():
     """Repeated preparation looks leave no sleeping activity and no timer in history:
     the next look is the row's due time."""
-    from temporalio.client import WorkflowHistory
     from temporalio.worker import Replayer
 
     row = FakeRow(Phase.PREPARE)
