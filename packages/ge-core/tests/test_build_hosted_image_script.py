@@ -102,6 +102,30 @@ def test_a_dirty_checkout_is_refused_without_the_flag(monkeypatch) -> None:
         mod.main(["web"])
 
 
+def test_a_dirty_checkout_is_refused_before_the_registry_or_alpine_is_read(
+    monkeypatch,
+) -> None:
+    """PR 2081 review: the dirty-tree refusal comes first, so a refused build
+    neither reads the registry nor runs the Dockerfile's base image."""
+    mod = _load()
+    ran: list[str] = []
+
+    def dirty(*, allow_dirty: bool) -> None:
+        """Refuse as a checkout with uncommitted changes does."""
+        if not allow_dirty:
+            raise mod.DirtyCheckout("refusing to build from a dirty tree")
+
+    monkeypatch.setattr(mod, "_refuse_if_dirty", dirty)
+    monkeypatch.setattr(mod, "pushed_reference", lambda tag: ran.append(tag))
+    monkeypatch.setattr(
+        mod, "alpine_version", lambda image, _name: ran.append(image) or "1"
+    )
+    release = "--image-version=sha-" + "a" * 40
+    with pytest.raises(SystemExit, match="dirty tree"):
+        mod.main(["zero", "--registry", "r.example/p/ge", release, "--reuse"])
+    assert ran == []
+
+
 def test_a_push_prints_the_digest_reference_buildx_reported(
     monkeypatch, capsys
 ) -> None:
@@ -1080,3 +1104,459 @@ def test_every_file_a_plugin_manifest_names_ships_in_the_image() -> None:
         if not any(path == item or item in path.parents for item in shipped)
     ]
     assert unshipped == []
+
+
+# Review note (PR 2081): the Zero tests stay beside the `_load` and `_registry` helpers
+# they share, since a split module would have to copy them. ge-core's test modules
+# already run to 8,662 lines (test_gcp_batch_runner.py).
+#: What `_stage_zero` archives, with the Dockerfile and the ignore file BuildKit reads.
+ZERO_FILES = (
+    "services/zero/package.json",
+    "services/zero/package-lock.json",
+    "services/zero/src",
+    ".nvmrc",
+    "images/web/fetch_node.py",
+    "images/web/node-releases.json",
+    "services/zero/Dockerfile",
+    "services/zero/Dockerfile.dockerignore",
+)
+
+
+def _git(repo: Path, *args: str) -> str:
+    """Run git in *repo* as a throwaway committer and return its output."""
+    return subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+
+
+def _commit(repo: Path, path: str, text: str) -> None:
+    """Write *text* to *path* in *repo* and commit it."""
+    (repo / path).parent.mkdir(parents=True, exist_ok=True)
+    (repo / path).write_text(text)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", path)
+
+
+def _zero_repo(tmp_path: Path, monkeypatch, mod, bundle: list[str]) -> Path:
+    """A repository holding Zero's real build inputs, standing in for the checkout;
+    *bundle* holds the CA bundle version Alpine's index offers."""
+    import shutil
+
+    repo = tmp_path / "repo"
+    for path in ZERO_FILES:
+        source = SCRIPTS.parent / path
+        target = repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if source.is_dir():
+            shutil.copytree(source, target)
+        else:
+            shutil.copy2(source, target)
+    _git(repo, "init", "-q")
+    _commit(repo, "README.md", "one\n")
+    monkeypatch.setattr(mod, "REPO_ROOT", repo)
+    row = mod.IMAGES["zero"]
+    monkeypatch.setitem(
+        mod.IMAGES,
+        "zero",
+        mod.HostedImage(
+            **{**vars(row), "dockerfile": repo / "services" / "zero" / "Dockerfile"}
+        ),
+    )
+    monkeypatch.setattr(
+        mod, "alpine_version", lambda _image, _name: bundle[0], raising=False
+    )
+    return repo
+
+
+def _printed_tag(mod, capsys, *extra: str) -> str:
+    """The tag `--print` names for Zero at the checkout's HEAD."""
+    assert mod.main(["zero", "--registry", "r.example/p/ge", "--print", *extra]) == 0
+    return json.loads(capsys.readouterr().out)["tag"]
+
+
+def test_two_commits_with_the_same_zero_inputs_name_the_same_image(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """PR 09b: a merge that leaves Zero's inputs alone names the same image, so
+    `--reuse` finds its digest and the Zero VM keeps its container."""
+    mod = _load()
+    repo = _zero_repo(tmp_path, monkeypatch, mod, ["20261020-r0"])
+    first = _printed_tag(mod, capsys)
+
+    _commit(repo, "README.md", "two\n")
+
+    assert _printed_tag(mod, capsys) == first
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "services/zero/src/launcher.ts",
+        "services/zero/package.json",
+        "services/zero/package-lock.json",
+        ".nvmrc",
+        "images/web/fetch_node.py",
+        "images/web/node-releases.json",
+        "services/zero/Dockerfile",
+        "services/zero/Dockerfile.dockerignore",
+    ],
+)
+def test_one_changed_byte_in_any_zero_input_names_a_new_image(
+    path: str, tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Every file the build reads, including the ignore file BuildKit filters it with,
+    is in the tag, so a change to any of them builds and swaps Zero."""
+    mod = _load()
+    repo = _zero_repo(tmp_path, monkeypatch, mod, ["20261020-r0"])
+    first = _printed_tag(mod, capsys)
+
+    _commit(repo, path, (repo / path).read_text() + "\n")
+
+    assert _printed_tag(mod, capsys) != first
+
+
+@pytest.mark.parametrize(
+    "pinned",
+    [
+        "2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301",
+        "d1ad384ea14eee10e0a3180a281ef8b943924993c06d8e47a36017b9bdcc7c55",
+    ],
+)
+def test_a_new_base_digest_names_a_new_image(
+    pinned: str, tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """The two base images are pinned by digest in the Dockerfile, so moving either
+    one renames the image."""
+    mod = _load()
+    repo = _zero_repo(tmp_path, monkeypatch, mod, ["20261020-r0"])
+    dockerfile = repo / "services" / "zero" / "Dockerfile"
+    assert pinned in dockerfile.read_text()
+    first = _printed_tag(mod, capsys)
+
+    _commit(
+        repo,
+        "services/zero/Dockerfile",
+        dockerfile.read_text().replace(pinned, "e" * 64),
+    )
+
+    assert _printed_tag(mod, capsys) != first
+
+
+def test_a_newer_ca_bundle_names_a_new_image(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Alpine serves only its newest bundle, and a new one renames Zero though no file
+    changed."""
+    mod = _load()
+    bundle = ["20261020-r0"]
+    _zero_repo(tmp_path, monkeypatch, mod, bundle)
+    first = _printed_tag(mod, capsys)
+
+    bundle[0] = "20261120-r0"
+
+    assert _printed_tag(mod, capsys) != first
+
+
+def test_an_image_without_inputs_is_still_named_by_the_commit(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """control-plane, web and plugin-run carry the commit (a label, the runner
+    contract, a base of the same version), so their tags still name it."""
+    mod = _load()
+    repo = _zero_repo(tmp_path, monkeypatch, mod, ["20261020-r0"])
+    assert [name for name, row in mod.IMAGES.items() if row.inputs] == ["zero"]
+
+    for _ in range(2):
+        head = _git(repo, "rev-parse", "HEAD").strip()
+        assert mod.main(["web", "--registry", "r.example/p/ge", "--print"]) == 0
+        assert json.loads(capsys.readouterr().out)["tag"].endswith(f":{head[:12]}")
+        _commit(repo, "README.md", head)
+    web = mod.build_command(
+        mod.IMAGES["web"], "r/ge/web:sha-abc", "abc", tmp_path, push=True
+    )
+    assert "GE_SOURCE_COMMIT=abc" in web
+
+
+def test_the_staged_zero_files_are_the_files_its_tag_hashes(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A file the stage ships outside the hash could change the image under an old tag,
+    so Zero's stage archives its row's inputs and nothing else."""
+    mod = _load()
+    repo = _zero_repo(tmp_path, monkeypatch, mod, ["20261020-r0"])
+    context = tmp_path / "context"
+    context.mkdir()
+
+    mod.IMAGES["zero"].stage(context)
+
+    staged = {
+        p.relative_to(context).as_posix() for p in context.rglob("*") if p.is_file()
+    }
+    hashed = _git(
+        repo, "ls-tree", "-r", "--name-only", "HEAD", "--", *mod.IMAGES["zero"].inputs
+    )
+    assert staged == set(hashed.split())
+
+
+@pytest.mark.parametrize(
+    ("path", "edit"),
+    [
+        ("services/zero/Dockerfile", "\nENV GE_LOCAL_TRY=1\n"),
+        ("services/zero/Dockerfile.dockerignore", "\n*.log\n"),
+    ],
+)
+def test_an_uncommitted_dockerfile_or_ignore_edit_names_a_new_image(
+    tmp_path: Path, monkeypatch, capsys, path: str, edit: str
+) -> None:
+    """PR 2081 review: buildx reads the Dockerfile and ignore file from the checkout, so
+    an --allow-dirty edit to either names its own image, never the clean one's."""
+    mod = _load()
+    repo = _zero_repo(tmp_path, monkeypatch, mod, ["20261020-r0"])
+    clean = _printed_tag(mod, capsys)
+    kept = (repo / path).read_text()
+
+    (repo / path).write_text(kept + edit)
+    assert _printed_tag(mod, capsys) != clean
+    (repo / path).write_text(kept)
+    assert _printed_tag(mod, capsys) == clean
+
+
+def test_zero_builds_with_its_version_in_place_of_the_commit(tmp_path: Path) -> None:
+    """Zero's build arg is the content version instead of the commit, so a new Alpine
+    bundle, which changes that version, reruns the Dockerfile's CA refresh."""
+    mod = _load()
+    tag = "r.example/p/ge/zero:content-abc"
+
+    command = mod.build_command(
+        mod.IMAGES["zero"],
+        tag,
+        "f00d",
+        tmp_path,
+        push=True,
+        release="r/ge/zero:sha-f00d",
+    )
+
+    assert "GE_CONTENT_VERSION=content-abc" in command
+    assert not [arg for arg in command if "GE_SOURCE_COMMIT" in arg]
+    assert command[command.index("--tag") : command.index("--tag") + 4] == [
+        "--tag",
+        tag,
+        "--tag",
+        "r/ge/zero:sha-f00d",
+    ]
+
+
+def _tagging(monkeypatch, mod, exit_code: int = 0) -> list[list[str]]:
+    """`gcloud artifacts docker tags add`, recorded; other commands run as before."""
+    added: list[list[str]] = []
+    earlier = mod.subprocess.run
+
+    def run(command, *args, **kwargs):
+        """Record `tags add`, exiting with *exit_code*; other commands run for real."""
+        if command[:5] != ["gcloud", "artifacts", "docker", "tags", "add"]:
+            return earlier(command, *args, **kwargs)
+        added.append(command)
+        said = "" if exit_code == 0 else "ERROR: (gcloud) PERMISSION_DENIED\n"
+        return mod.subprocess.CompletedProcess(command, exit_code, "", said)
+
+    monkeypatch.setattr(mod.subprocess, "run", run)
+    return added
+
+
+def test_a_reused_zero_image_gets_the_releases_tag_on_the_same_digest(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """PR 09b: a release that reuses a digest puts its own `sha-` tag on it, so the
+    prune's release and later-commit holds keep the build Zero runs."""
+    mod = _load()
+    _zero_repo(tmp_path, monkeypatch, mod, ["20261020-r0"])
+    monkeypatch.setattr(mod, "_refuse_if_dirty", lambda *, allow_dirty: None)
+    monkeypatch.setattr(mod.subprocess, "call", lambda *_a, **_k: pytest.fail("built"))
+    tag = _printed_tag(mod, capsys)
+    _registry(monkeypatch, mod, {tag: "sha256:" + "c" * 64})
+    added = _tagging(monkeypatch, mod)
+
+    status = mod.main(
+        ["zero", "--registry", "r.example/p/ge", "--image-version", "sha-abc"]
+        + ["--json", "--reuse"]
+    )
+
+    assert status == 0
+    ref = f"r.example/p/ge/zero@sha256:{'c' * 64}"
+    assert added == [
+        ["gcloud", "artifacts", "docker", "tags", "add", ref]
+        + ["r.example/p/ge/zero:sha-abc", "--quiet"]
+    ]
+    record = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert (record["ref"], record["tag"]) == (ref, tag)
+
+
+def test_a_new_zero_image_is_pushed_under_both_tags(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """A first build of new inputs pushes the content tag and the release's tag."""
+    mod = _load()
+    _zero_repo(tmp_path, monkeypatch, mod, ["20261020-r0"])
+    monkeypatch.setattr(mod, "_refuse_if_dirty", lambda *, allow_dirty: None)
+    tag = _printed_tag(mod, capsys)
+    _registry(monkeypatch, mod, {})
+    added = _tagging(monkeypatch, mod)
+    built: list[list[str]] = []
+
+    def build(command: list[str]) -> int:
+        """Record the buildx call and write a digest to the metadata file it names."""
+        built.append(command)
+        metadata = Path(command[command.index("--metadata-file") + 1])
+        metadata.write_text(json.dumps({"containerimage.digest": "sha256:" + "d" * 64}))
+        return 0
+
+    monkeypatch.setattr(mod.subprocess, "call", build)
+
+    status = mod.main(
+        ["zero", "--registry", "r.example/p/ge", "--image-version", "sha-abc"]
+        + ["--json", "--reuse"]
+    )
+
+    assert status == 0 and added == []
+    assert built[0][built[0].index("--tag") : built[0].index("--tag") + 4] == [
+        "--tag",
+        tag,
+        "--tag",
+        "r.example/p/ge/zero:sha-abc",
+    ]
+    assert f"GE_CONTENT_VERSION={tag.rsplit(':', 1)[1]}" in built[0]
+
+
+def test_a_refused_release_tag_stops_the_release(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Without its `sha-` tag the prune's release hold cannot find the reused build, so
+    the step fails instead of naming a digest the next prune may delete."""
+    mod = _load()
+    _zero_repo(tmp_path, monkeypatch, mod, ["20261020-r0"])
+    monkeypatch.setattr(mod, "_refuse_if_dirty", lambda *, allow_dirty: None)
+    tag = _printed_tag(mod, capsys)
+    _registry(monkeypatch, mod, {tag: "sha256:" + "c" * 64})
+    _tagging(monkeypatch, mod, exit_code=1)
+
+    with pytest.raises(SystemExit, match="PERMISSION_DENIED"):
+        mod.main(
+            ["zero", "--registry", "r.example/p/ge", "--image-version", "sha-abc"]
+            + ["--json", "--reuse"]
+        )
+    assert "{" not in capsys.readouterr().out
+
+
+def test_a_reuse_with_no_release_version_tags_nothing(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """A hand run with no `--image-version` names the image by its content alone."""
+    mod = _load()
+    _zero_repo(tmp_path, monkeypatch, mod, ["20261020-r0"])
+    monkeypatch.setattr(mod, "_refuse_if_dirty", lambda *, allow_dirty: None)
+    tag = _printed_tag(mod, capsys)
+    _registry(monkeypatch, mod, {tag: "sha256:" + "c" * 64})
+    added = _tagging(monkeypatch, mod)
+
+    assert mod.main(["zero", "--registry", "r.example/p/ge", "--reuse"]) == 0
+    assert added == []
+
+
+def test_the_bundle_version_is_read_from_the_last_stages_base(monkeypatch) -> None:
+    """The search runs in the final stage's base; the stub prints what apk-tools 3.0.8
+    printed there on 2026-11-16, when that image itself held 20260909-r0."""
+    mod = _load()
+    asked: list[list[str]] = []
+    real_run = mod.subprocess.run
+
+    def run(command, *args, **kwargs):
+        """Answer `docker run` with bundle 20261020-r0; other commands run for real."""
+        if command[:2] != ["docker", "run"]:
+            return real_run(command, *args, **kwargs)
+        asked.append(command)
+        printed = "ca-certificates-bundle-20261020-r0\n"
+        return mod.subprocess.CompletedProcess(command, 0, printed, "")
+
+    monkeypatch.setattr(mod.subprocess, "run", run)
+    base, upgrades = mod.final_stage(mod.IMAGES["zero"].dockerfile)
+
+    assert upgrades == ["ca-certificates-bundle"]
+
+    assert base.startswith("ghcr.io/rocicorp/zero:")
+    assert mod.alpine_version(base, "ca-certificates-bundle") == "20261020-r0"
+    assert asked[0][-7:] == ["--entrypoint", "apk", base, "--no-cache", "search"] + [
+        "-x",
+        "ca-certificates-bundle",
+    ]
+    assert asked[0][asked[0].index("--platform") + 1] == "linux/amd64"
+
+
+@pytest.mark.parametrize(
+    ("code", "printed"), [(0, ""), (1, "ca-certificates-bundle-20261020-r0\n")]
+)
+def test_an_unreadable_bundle_version_stops_the_build(
+    monkeypatch, code: int, printed: str
+) -> None:
+    """With no version, or one printed by an apk that then failed, the tag cannot cover
+    the bundle, so the build stops."""
+    mod = _load()
+    real_run = mod.subprocess.run
+
+    def run(command, *args, **kwargs):
+        """Answer `docker run` with *code*, *printed* and a DNS warning; other commands
+        run for real."""
+        if command[:2] != ["docker", "run"]:
+            return real_run(command, *args, **kwargs)
+        said = (
+            "WARNING: fetching https://dl-cdn.alpinelinux.org/...: DNS lookup error\n"
+        )
+        return mod.subprocess.CompletedProcess(command, code, printed, said)
+
+    monkeypatch.setattr(mod.subprocess, "run", run)
+
+    with pytest.raises(SystemExit, match="DNS lookup error"):
+        mod.alpine_version("ghcr.io/rocicorp/zero:1", "ca-certificates-bundle")
+
+
+def test_a_release_already_tagged_is_reused_without_reading_alpine(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Review of PR 09b: Deploy finds the `sha-` tag Build images pushed and reuses it
+    as before, so it needs neither Alpine's index nor another tag write."""
+    mod = _load()
+    _zero_repo(tmp_path, monkeypatch, mod, ["20261020-r0"])
+    monkeypatch.setattr(mod, "_refuse_if_dirty", lambda *, allow_dirty: None)
+    monkeypatch.setattr(mod, "alpine_version", lambda *_a: pytest.fail("read Alpine"))
+    monkeypatch.setattr(mod.subprocess, "call", lambda *_a, **_k: pytest.fail("built"))
+    _registry(monkeypatch, mod, {"r.example/p/ge/zero:sha-abc": "sha256:" + "e" * 64})
+    added = _tagging(monkeypatch, mod)
+
+    status = mod.main(
+        ["zero", "--registry", "r.example/p/ge", "--image-version", "sha-abc"]
+        + ["--json", "--reuse"]
+    )
+
+    assert status == 0 and added == []
+    record = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert record["ref"] == f"r.example/p/ge/zero@sha256:{'e' * 64}"
+
+
+def test_the_last_stage_names_its_base_and_upgrades_past_from_flags(
+    tmp_path: Path,
+) -> None:
+    """Review of PR 09b: `FROM --platform=...` still yields the base, and the packages
+    come from the last stage's own `apk upgrade`, so no hand list can drift from it."""
+    mod = _load()
+    dockerfile = tmp_path / "Dockerfile"
+    dockerfile.write_text(
+        "FROM python:3.13 AS node\nRUN apk upgrade --no-cache ignored\n"
+        "FROM --platform=linux/amd64 alpine:3.23 AS app\n"
+        "RUN apk upgrade --no-cache ca-certificates-bundle musl\n"
+    )
+
+    base, upgrades = mod.final_stage(dockerfile)
+
+    assert (base, upgrades) == ("alpine:3.23", ["ca-certificates-bundle", "musl"])

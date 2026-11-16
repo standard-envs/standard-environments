@@ -5,7 +5,8 @@ orchestrator wheels plus their locked requirements (harbor from its pinned
 fork, as the batch runner does); `web` stages the Next app from `git archive`;
 `plugin-run` stages the pinned Node installer and builds on the same version's
 control-plane image;
-`zero` stages the Zero replica service (the Zero VM pulls it).
+`zero` stages the Zero replica service (the Zero VM pulls it) and is tagged by a hash
+of what goes into it, so a merge that leaves those inputs alone reuses its digest.
 Prints the pushed `<repository>@sha256:...` reference for `compose.yaml`.
 
     uv run python scripts/build_hosted_image.py control-plane
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import io
 import json
 import os
@@ -214,18 +216,22 @@ def _stage_web(context: Path) -> None:
     )
 
 
+#: Zero's manifest, lockfile, sources and pinned Node installer. The stage archives
+#: these paths at HEAD and the tag hashes them there, so the tag covers every file.
+_ZERO_INPUTS = (
+    "services/zero/package.json",
+    "services/zero/package-lock.json",
+    "services/zero/src",
+    ".nvmrc",
+    "images/web/fetch_node.py",
+    "images/web/node-releases.json",
+)
+
+
 def _stage_zero(context: Path) -> None:
     """Stage Zero's manifest, lockfile, sources and the pinned Node installer where
     its Dockerfile copies them."""
-    _archive(
-        context,
-        "services/zero/package.json",
-        "services/zero/package-lock.json",
-        "services/zero/src",
-        ".nvmrc",
-        "images/web/fetch_node.py",
-        "images/web/node-releases.json",
-    )
+    _archive(context, *_ZERO_INPUTS)
 
 
 def _stage_plugin_run(context: Path) -> None:
@@ -250,6 +256,9 @@ class HostedImage:
     stage: Callable[[Path], None]
     base: str | None = None
     build_args: tuple[str, ...] = ()
+    #: The HEAD paths an image is built from, set only when its content does not
+    #: depend on the commit; its tag is then a hash of these files, not the commit.
+    inputs: tuple[str, ...] = ()
 
 
 IMAGES: dict[str, HostedImage] = {
@@ -268,6 +277,7 @@ IMAGES: dict[str, HostedImage] = {
         "zero",
         REPO_ROOT / "services" / "zero" / "Dockerfile",
         _stage_zero,
+        inputs=_ZERO_INPUTS,
     ),
     "plugin-run": HostedImage(
         "plugin-run",
@@ -286,6 +296,73 @@ def base_tag(image: HostedImage, tag: str) -> str | None:
     return f"{repository.rsplit('/', 1)[0]}/{image.base}:{version}"
 
 
+def final_stage(dockerfile: Path) -> tuple[str, list[str]]:
+    """The last stage's base image and the packages it runs `apk upgrade` on, read from
+    the Dockerfile itself so the tag covers any upgrade it adds."""
+    stage = ("\n" + dockerfile.read_text()).rsplit("\nFROM ", 1)[1].splitlines()
+    base = next(word for word in stage[0].split() if not word.startswith("--"))
+    upgrades = [
+        word
+        for line in stage
+        if line.startswith("RUN apk upgrade ")
+        for word in line.split()[3:]
+        if not word.startswith("-")
+    ]
+    return base, upgrades
+
+
+def alpine_version(image: str, package: str) -> str:
+    """The version of *package* Alpine's index offers *image* now, read with the
+    image's own apk, which installs nothing and reads the build's repositories."""
+    # Review note (PR 2081): *image* comes from this checkout's Dockerfile and REPO_ROOT
+    # is the script's own checkout, so previewing an untrusted checkout already runs its
+    # Python on the host, and building it runs each `RUN` step as root.
+    found = subprocess.run(
+        ["docker", "run", "--rm", "--platform", "linux/amd64", "--user", "root"]
+        + ["--entrypoint", "apk", image, "--no-cache", "search", "-x", package],
+        capture_output=True,
+        text=True,
+    )
+    named = [
+        line.removeprefix(f"{package}-")
+        for line in found.stdout.split()
+        if line.startswith(f"{package}-")
+    ]
+    if found.returncode != 0 or len(named) != 1:
+        said = found.stderr.strip() or found.stdout.strip()
+        raise SystemExit(f"reading {package} from {image}'s index failed: {said}")
+    return named[0]
+
+
+def content_version(image: HostedImage) -> str:
+    """`content-` and a SHA-256 of what its build reads: inputs at HEAD, the checked-out
+    Dockerfile and ignore file, and the versions Alpine offers for what it upgrades."""
+    # `_archive` stages the inputs from HEAD, while buildx reads the Dockerfile and its
+    # ignore file from the checkout, so an uncommitted edit to either names a new image.
+    listed = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "ls-tree", "-r", "HEAD", "--", *image.inputs],
+        check=True,
+        capture_output=True,
+    ).stdout
+    dockerfile = image.dockerfile
+    ignore = dockerfile.with_name(f"{dockerfile.name}.dockerignore")
+    read = [path for path in (dockerfile, ignore) if path.exists()]
+    blobs = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "hash-object", "--", *map(str, read)],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
+    checked_out = "".join(
+        f"{blob}\t{path.relative_to(REPO_ROOT).as_posix()}\n"
+        for blob, path in zip(blobs, read, strict=True)
+    )
+    base, upgrades = final_stage(dockerfile)
+    offered = "".join(f"{p} {alpine_version(base, p)}\n" for p in upgrades)
+    digest = hashlib.sha256(listed + (checked_out + offered).encode())
+    return "content-" + digest.hexdigest()
+
+
 def build_command(
     image: HostedImage,
     tag: str,
@@ -294,8 +371,16 @@ def build_command(
     *,
     push: bool,
     build_environment: Mapping[str, str] | None = None,
+    release: str | None = None,
 ) -> list[str]:
-    """The buildx command for *image* at *tag*, pushing or loading it."""
+    """The buildx command for *image* at *tag*, and at *release* when given, pushing
+    or loading it."""
+    # A content-named image gets its version as the build arg instead of the commit,
+    # so the layers after the ARG rerun when a new Alpine bundle changes the version.
+    if image.inputs:
+        version = f"GE_CONTENT_VERSION={tag.rsplit(':', 1)[1]}"
+    else:
+        version = f"GE_SOURCE_COMMIT={source_commit}"
     command = [
         "docker",
         "buildx",
@@ -304,10 +389,11 @@ def build_command(
         "linux/amd64",
         "--tag",
         tag,
+        *(["--tag", release] if release else []),
         "--file",
         str(image.dockerfile),
         "--build-arg",
-        f"GE_SOURCE_COMMIT={source_commit}",
+        version,
     ]
     base = base_tag(image, tag)
     if base is not None:
@@ -344,6 +430,18 @@ def pushed_reference(tag: str) -> str | None:
             return None
         raise SystemExit(f"inspecting {tag} failed: {inspected.stderr.strip()}")
     return f"{tag.rsplit(':', 1)[0]}@{json.loads(inspected.stdout)['digest']}"
+
+
+def add_tag(ref: str, tag: str) -> None:
+    """Add *tag* to the pushed digest *ref*, leaving the digest unchanged. A refusal
+    exits, since the prune's release hold finds a release's image only by this tag."""
+    added = subprocess.run(
+        ["gcloud", "artifacts", "docker", "tags", "add", ref, tag, "--quiet"],
+        capture_output=True,
+        text=True,
+    )
+    if added.returncode != 0:
+        raise SystemExit(f"tagging {ref} as {tag} failed: {added.stderr.strip()}")
 
 
 def local_image_id(tag: str) -> str | None:
@@ -398,7 +496,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", choices=sorted(IMAGES))
     parser.add_argument("--registry", default=DEFAULT_REGISTRY)
-    parser.add_argument("--image-version", default=None)
+    parser.add_argument(
+        "--image-version",
+        default=None,
+        help="The tag's version, or a second tag on an image named by its content.",
+    )
     parser.add_argument("--print", dest="print_only", action="store_true")
     parser.add_argument("--no-push", action="store_true")
     parser.add_argument("--allow-dirty", action="store_true")
@@ -419,19 +521,39 @@ def main(argv: list[str] | None = None) -> int:
         capture_output=True,
         text=True,
     ).stdout.strip()
-    tag = (
-        f"{args.registry}/{image.repository}:{args.image_version or source_commit[:12]}"
+    repository = f"{args.registry}/{image.repository}"
+    # The release's own tag goes on an image named by its content, so the prune's
+    # `sha-` holds keep the build a release reuses.
+    release = (
+        f"{repository}:{args.image_version}"
+        if image.inputs and args.image_version
+        else None
     )
+    # Refusing first keeps a dirty build from reading the registry or Alpine's index.
+    if not args.print_only:
+        try:
+            _refuse_if_dirty(allow_dirty=args.allow_dirty)
+        except DirtyCheckout as exc:
+            raise SystemExit(str(exc)) from exc
+    # Once Build images has put that tag on, Deploy reuses it as it does a commit-named
+    # image, so it reads no Alpine index and writes no tag.
+    held: str | None = None
+    if release and args.reuse and not args.print_only:
+        held = pushed_reference(release)
+    if release and held is not None:
+        tag = release
+    elif image.inputs:
+        tag = f"{repository}:{content_version(image)}"
+    else:
+        tag = f"{repository}:{args.image_version or source_commit[:12]}"
     if args.print_only:
         print(json.dumps({"tag": tag, "dockerfile": str(image.dockerfile)}, indent=2))
         return 0
-    try:
-        _refuse_if_dirty(allow_dirty=args.allow_dirty)
-    except DirtyCheckout as exc:
-        raise SystemExit(str(exc)) from exc
 
-    pushed = pushed_reference(tag) if args.reuse else None
+    pushed = held or (pushed_reference(tag) if args.reuse else None)
     if pushed is not None:
+        if release is not None and held is None:
+            add_tag(pushed, release)
         print(f"reused {pushed}")
         _print_record(args, tag, pushed, source_commit)
         return 0
@@ -441,7 +563,9 @@ def main(argv: list[str] | None = None) -> int:
         image.stage(context)
         push = not args.no_push
         displaced = local_image_id(tag) if push else None
-        command = build_command(image, tag, source_commit, context, push=push)
+        command = build_command(
+            image, tag, source_commit, context, push=push, release=release
+        )
         print(shlex.join(command), flush=True)
         status = subprocess.call(command)
         if status != 0:

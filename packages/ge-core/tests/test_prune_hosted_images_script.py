@@ -100,8 +100,58 @@ def test_only_the_exact_package_is_listed(monkeypatch) -> None:
         {**_version("x", 1), "package": "r/ge/web"},
         {**_version("y", 1), "package": "r/ge/webbench-wb-deskops"},
     ]
-    monkeypatch.setattr(module, "_gcloud", lambda *args: __import__("json").dumps(rows))
+    monkeypatch.setattr(
+        module,
+        "_gcloud",
+        lambda *args: __import__("json").dumps([] if args[2] == "tags" else rows),
+    )
     assert [v["version"] for v in module.list_versions("r/ge/web")] == ["sha256:x"]
+
+
+def test_a_release_past_gclouds_100_listed_tags_keeps_its_build(monkeypatch) -> None:
+    """PR 2081 review: `images list --include-tags` names at most 100 tags a version
+    and a reused Zero build gets one per release, so the prune reads `tags list` too."""
+    import json
+
+    module = _load()
+    package = "us-east1-docker.pkg.dev/p/ge/zero"
+    named = "projects/p/locations/us-east1/repositories/ge/packages/zero"
+    releases = [f"sha-{n:040x}" for n in range(101)]
+    tags = {
+        "sha256:a": [f"content-{'a' * 64}", *releases],
+        "sha256:b": ["sha-" + "b" * 40],
+        "sha256:c": ["sha-" + "c" * 40],
+    }
+
+    def gcloud(*args: str) -> str:
+        """`images list` stops at 100 tags as in gcloud 590; `tags list` returns all."""
+        if args[2] == "tags":
+            rows = [
+                {
+                    "tag": f"{named}/tags/{t}",
+                    "image": package,
+                    "version": f"{named}/versions/{d}",
+                }
+                for d, listed in tags.items()
+                for t in listed
+            ]
+            return json.dumps(rows)
+        return json.dumps(
+            [
+                {
+                    "version": d,
+                    "createTime": f"2026-11-16T21:0{n}:00.000000Z",
+                    "tags": listed[:100] if "--include-tags" in args else "",
+                    "package": package,
+                }
+                for n, (d, listed) in enumerate(tags.items())
+            ]
+        )
+
+    monkeypatch.setattr(module, "_gcloud", gcloud)
+    versions = module.list_versions(package)
+
+    assert module.superseded(versions, lambda _digest: [], 2, releases[-1]) == []
 
 
 def test_every_hosted_image_row_is_pruned_by_default() -> None:
@@ -261,6 +311,51 @@ def test_the_tip_release_in_a_quiet_queue_prunes_as_before(monkeypatch) -> None:
     kept = _replay(monkeypatch, versions, _NIGHT["99c3"])
 
     assert kept == {f"sha-{_NIGHT['52d4']}", f"sha-{_NIGHT['99c3']}"}
+
+
+def test_a_build_a_release_reuses_keeps_every_tag_it_carries(monkeypatch) -> None:
+    """PR 09b: Zero is named by its content, so a release whose Zero inputs went back
+    to an older build's reuses it and adds its own `sha-` tag, which the prune holds."""
+    reused = _pushed(_NIGHT["9f94"], "05:00:50")
+    reused[-1]["tags"] += [f"content-{'a' * 64}", f"sha-{_NIGHT['7106']}"]
+    versions = [
+        *reused,
+        *_pushed(_NIGHT["00e5"], "05:09:00"),
+        *_pushed(_NIGHT["52d4"], "05:14:57"),
+    ]
+
+    kept = _replay(monkeypatch, versions, _NIGHT["7106"])
+
+    assert kept == {
+        f"sha-{_NIGHT['9f94']}",
+        f"content-{'a' * 64}",
+        f"sha-{_NIGHT['7106']}",
+        f"sha-{_NIGHT['00e5']}",
+        f"sha-{_NIGHT['52d4']}",
+    }
+
+
+def test_a_queued_merge_that_reuses_an_older_build_keeps_it(monkeypatch) -> None:
+    """PR 09b: a queued later merge whose Zero inputs match an older build just tags
+    it, and the 2026-11-14 later-commit hold reads every tag, so that build stays."""
+    reused = _pushed(_NIGHT["9f94"], "05:00:50")
+    reused[-1]["tags"] += [f"content-{'a' * 64}", f"sha-{_NIGHT['99c3']}"]
+    versions = [
+        *reused,
+        *_pushed(_NIGHT["00e5"], "05:09:00"),
+        *_pushed(_NIGHT["52d4"], "05:14:57"),
+        *_pushed(_NIGHT["7106"], "05:19:28"),
+    ]
+
+    kept = _replay(monkeypatch, versions, _NIGHT["7106"])
+
+    assert kept == {
+        f"sha-{_NIGHT['9f94']}",
+        f"content-{'a' * 64}",
+        f"sha-{_NIGHT['99c3']}",
+        f"sha-{_NIGHT['52d4']}",
+        f"sha-{_NIGHT['7106']}",
+    }
 
 
 def test_a_tag_whose_commit_git_cannot_place_falls_back_to_the_newest_builds(
