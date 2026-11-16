@@ -132,7 +132,7 @@ def list_versions(package: str) -> list[dict[str, Any]]:
     """Every version of *package* with all its tags and its creation time."""
     listed = _gcloud("artifacts", "docker", "images", "list", package, "--format=json")
     # `images list --include-tags` names at most 100 tags a version, and a reused Zero
-    # build collects one per release (up to 154 in the 30 days to 2026-11-16).
+    # build collects one per release, so it can carry more than 100.
     tags: dict[str, list[str]] = {}
     for row in json.loads(
         _gcloud("artifacts", "docker", "tags", "list", package, "--format=json")

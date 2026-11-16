@@ -314,6 +314,9 @@ def final_stage(dockerfile: Path) -> tuple[str, list[str]]:
 def alpine_version(image: str, package: str) -> str:
     """The version of *package* Alpine's index offers *image* now, read with the
     image's own apk, which installs nothing and reads the build's repositories."""
+    # Review note (PR 2081): *image* comes from this checkout's Dockerfile and REPO_ROOT
+    # is the script's own checkout, so previewing an untrusted checkout already runs its
+    # Python on the host, and building it runs each `RUN` step as root.
     found = subprocess.run(
         ["docker", "run", "--rm", "--platform", "linux/amd64", "--user", "root"]
         + ["--entrypoint", "apk", image, "--no-cache", "search", "-x", package],
@@ -526,6 +529,12 @@ def main(argv: list[str] | None = None) -> int:
         if image.inputs and args.image_version
         else None
     )
+    # Refusing first keeps a dirty build from reading the registry or Alpine's index.
+    if not args.print_only:
+        try:
+            _refuse_if_dirty(allow_dirty=args.allow_dirty)
+        except DirtyCheckout as exc:
+            raise SystemExit(str(exc)) from exc
     # Once Build images has put that tag on, Deploy reuses it as it does a commit-named
     # image, so it reads no Alpine index and writes no tag.
     held: str | None = None
@@ -540,10 +549,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.print_only:
         print(json.dumps({"tag": tag, "dockerfile": str(image.dockerfile)}, indent=2))
         return 0
-    try:
-        _refuse_if_dirty(allow_dirty=args.allow_dirty)
-    except DirtyCheckout as exc:
-        raise SystemExit(str(exc)) from exc
 
     pushed = held or (pushed_reference(tag) if args.reuse else None)
     if pushed is not None:

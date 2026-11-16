@@ -102,6 +102,30 @@ def test_a_dirty_checkout_is_refused_without_the_flag(monkeypatch) -> None:
         mod.main(["web"])
 
 
+def test_a_dirty_checkout_is_refused_before_the_registry_or_alpine_is_read(
+    monkeypatch,
+) -> None:
+    """PR 2081 review: the dirty-tree refusal comes first, so a refused build
+    neither reads the registry nor runs the Dockerfile's base image."""
+    mod = _load()
+    ran: list[str] = []
+
+    def dirty(*, allow_dirty: bool) -> None:
+        """Refuse as a checkout with uncommitted changes does."""
+        if not allow_dirty:
+            raise mod.DirtyCheckout("refusing to build from a dirty tree")
+
+    monkeypatch.setattr(mod, "_refuse_if_dirty", dirty)
+    monkeypatch.setattr(mod, "pushed_reference", lambda tag: ran.append(tag))
+    monkeypatch.setattr(
+        mod, "alpine_version", lambda image, _name: ran.append(image) or "1"
+    )
+    release = "--image-version=sha-" + "a" * 40
+    with pytest.raises(SystemExit, match="dirty tree"):
+        mod.main(["zero", "--registry", "r.example/p/ge", release, "--reuse"])
+    assert ran == []
+
+
 def test_a_push_prints_the_digest_reference_buildx_reported(
     monkeypatch, capsys
 ) -> None:
