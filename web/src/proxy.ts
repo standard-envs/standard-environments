@@ -17,8 +17,7 @@ export function proxy(request: NextRequest, event: NextFetchEvent) {
 // The tab icon and link-preview card skip it (crawlers fetch them signed out), as does
 // api/blog/, the public site's Worker, which presents its own token or none.
 export const config = {
-  // api/workos/webhook and api/slack/interactions are WorkOS and Slack calling with a
-  // signature and no session; the API checks each signature. LiteLLM's hook calls
-  // api/internal/gateway/saved-keys with its token and no session; the API checks it.
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon$|opengraph-image$|api/zero/authorize$|api/blog/|api/workos/webhook$|api/slack/interactions$|api/internal/gateway/saved-keys$|api/ge/(?:harnesses/versions|bundles|docs/images|docs/videos|skill-overlays|rounds/[^/]+/analyses|analyses|skill2env/sources/upload|uploads/[^/]+/files/\\d+)$).*)"],
+  // WorkOS, Slack and GitHub call api/workos/webhook, api/slack/interactions and api/github/review-runners with a signature and no session;
+  // LiteLLM's hook calls api/internal/gateway/saved-keys with its token and no session. The API checks each signature and token.
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon$|opengraph-image$|api/zero/authorize$|api/blog/|api/workos/webhook$|api/slack/interactions$|api/github/review-runners$|api/internal/gateway/saved-keys$|api/ge/(?:harnesses/versions|bundles|docs/images|docs/videos|skill-overlays|rounds/[^/]+/analyses|analyses|skill2env/sources/upload|uploads/[^/]+/files/\\d+)$).*)"],
 };

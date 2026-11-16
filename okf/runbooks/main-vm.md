@@ -196,6 +196,9 @@ re-mints every client.
   The five `GE_API_GITHUB_APP_*` rows are the laptop's values: one App serves every origin
   whose callback it registers (`okf/architectures/repo-sources.md`). They first reached
   production as version 13 on 2026-10-11; before that, prod's GitHub routes answered 503.
+  The five `GE_API_REVIEW_RUNNERS_*` rows belong to a second App, `standardenvs-review-runners`,
+  which starts a Batch VM for each queued review job (`okf/architectures/review-runners.md`).
+  With any of the five unset, `/api/github/review-runners` answers 404 and no VM starts.
 - Deployment switches: the control-plane env carries every row of
   `packages/ge-core/src/ge_core/deployment_switches.py` that is `required` or `prod-only`,
   at the value `env.example` shows. `test_deployment_switches.py` fails when the template drifts. The

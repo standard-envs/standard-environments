@@ -1,0 +1,95 @@
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runners"
+  at: "2026-11-15T16:54:17Z"
+  kind: reread
+  status: pass
+  method: "New note. Read every section against services/review_runners.py, routers/review_runners.py, the web relay route, images/review-runner/Dockerfile and entrypoint.sh, review_runners.tf and BatchJobRequest in gcp_batch/client.py; the answers table against test_review_runners.py (37 passing). The image section against a local amd64 build and its smoke run. The four GitHub behaviors under 'Not yet proven' were not checked against GitHub."
+  details: "New: how a queued review job gets its own one-job runner on a Batch VM, the per-run label that binds them, the route's answers, the image, the VM's account, the settings and the steps to turn it on."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/review-runners"
+  at: "2026-11-15T16:54:24Z"
+  kind: reread
+  status: pass
+  method: "Read the new Review runner account section against infra/control-plane/dev/review_runners.tf, outputs.tf, tests/review_runners.tftest.hcl (2 runs pass on Terraform 1.16.4), test_review_runner_access.py and the include_router line in main.py. The rest of the note was not re-read."
+  details: "Adds the ge-review-runner account, its three grants, the worker's serviceAccountUser grant, the output that names it and the route main.py mounts."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/review-runners"
+  at: "2026-11-15T16:54:26Z"
+  kind: reread
+  status: pass
+  method: "Read the new TM-37 row and the Review runners webhook bullet against services/review_runners.py (CONTAINER_OPTIONS, RunnerShape.request, launch), the METADATA_GUARD runnable and the two new BatchJobRequest fields in gcp_batch/client.py, review_runners.tf, web/src/proxy.ts and the relay route; the empty capability set and refused-by-default user namespaces against a local run of the image. The rest of the note was not re-read."
+  details: "Adds TM-37 (pull-request code on a VM in our project, the runners' App key in the API's environment, forged deliveries) and the third signed, sessionless route to the hosting surfaces."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/review-runners"
+  at: "2026-11-15T16:54:27Z"
+  kind: reread
+  status: pass
+  method: "Read the new sentence about the GE_API_REVIEW_RUNNERS_ rows against infra/main-vm/env.example and the route's 404 branch in routers/review_runners.py. The rest of the note was not re-read."
+  details: "Names the five review-runner settings in the control-plane env and what an unset one does."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/review-runners"
+  at: "2026-11-15T16:54:29Z"
+  kind: reread
+  status: pass
+  method: "Read the new Review runners relay section against web/src/app/api/github/review-runners/route.ts, its test, the matcher and its test in web/src/proxy.ts and proxy.test.ts (59 passing), and the validator change in services/api/src/ge_api/settings.py. The rest of the note was not re-read."
+  details: "Adds the third matcher exemption and what the relay forwards."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/review-runners"
+  at: "2026-11-15T16:54:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because packages/ge-core/tests/test_gcp_batch_runner.py, which it lists, gained one test and because security-threat-model.md changed. Searched it for container_options, container_volumes, docker.sock, network host, BatchJobRequest and review runner and found only the test file's path in a list. Not read otherwise."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/review-runners"
+  at: "2026-11-15T16:54:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/proxy.test.ts, which it covers, gained one matcher case for /api/github/review-runners. Searched it for matcher, proxy.test and review-runners and found only the covers row. Not read otherwise."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/review-runners"
+  at: "2026-11-15T16:54:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because gcp-control-plane.md, which it depends on, gained a section about the review runner account. Searched it for review runner, ge-review-runner and review_runners and found none. Not read otherwise."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runners"
+  at: "2026-11-15T17:11:47Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Flow and answers sections against launch, _take_back and remove_unused in services/review_runners.py and the route in routers/review_runners.py after the pre-push review's fixes; test_review_runners.py (40 passing) covers the busy runner, the failed take-back and the listing query. The image, VM and settings sections were not re-read."
+  details: "Adds the busy check, the logged failed take-back, why the work runs before the answer, and the two accepted exposures (install list as allowlist, the configuration in plain environment)."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runners"
+  at: "2026-11-15T22:36:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read the image paragraph, the Four security options bullet and the Not yet proven list against images/review-runner/Dockerfile (no sudo package, no sudoers line), CONTAINER_OPTIONS in services/review_runners.py (no-new-privileges added) and open-code-review.yml's sudo step; test_the_job_cannot_become_root_in_its_container failed before and passes. The image was not rebuilt, so the claim that it runs without sudo is listed as unproven."
+  details: "The image has no sudo and the container sets no-new-privileges, so the job cannot become root where unmasked /proc/sys is writable; the cost and the unproven image build are stated."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/review-runners"
+  at: "2026-11-15T22:36:36Z"
+  kind: reread
+  status: pass
+  method: "Re-read the TM-37 controls sentence against CONTAINER_OPTIONS in services/review_runners.py and the Dockerfile; the rest of the note was not re-read."
+  details: "TM-37 now says the image has no sudo and no-new-privileges is set, so the unconfined options add no capability and the job cannot reach root's writable /proc/sys."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runners"
+  at: "2026-11-15T22:45:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read the whole note against services/api/src/ge_api/services/review_runners.py (launch, _take_back, retire, Runners and Jobs protocols) and services/api/tests/test_review_runners.py (the launch tests and the new cancel-while-starting tests), and the Flow and route-answer sections against routers/review_runners.py. Did not re-read the image, Terraform or entrypoint sections against their files."
+  details: "Flow step 4 now says a Batch job id still held fails the delivery with 500 after the runner is removed, and that a second GitHub check after the VM is created removes an idle runner and deletes the VM of a job cancelled meanwhile. Two rows added to the route-answer table."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runners"
+  at: "2026-11-16T01:15:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Flow section (step 4 launch, step 6 retire, the outcome table) against launch, GithubRunners._status/still_queued/ended and the Runners protocol in services/api/src/ge_api/services/review_runners.py, and against test_review_runners.py (the ended=True idle and busy tests, the other-runner-took-it test, the mock-transport ended test). Did not re-read the runner image, entrypoint or security sections."
+  details: "Step 4 now says the API asks whether the job has ended after the VM is created: a cancelled job loses its idle runner and VM, and a job another runner took keeps its runner."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runners"
+  at: "2026-11-16T01:37:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Flow (steps 4 and 6), the route table and the failure paragraph against services/api/src/ge_api/services/review_runners.py (launch, RunnerWithoutVm, Jobs.get_job) and the new tests in services/api/tests/test_review_runners.py; did not re-read the web relay, image, Terraform or IAM sections against their code"
+  details: "Added the held-name rule: a runner name GitHub holds answers 200 only when its Batch job exists and 500 when it does not, with nothing removed; added a route-table row and the leftover-runner redelivery consequence and its way out"
