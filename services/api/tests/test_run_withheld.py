@@ -454,9 +454,8 @@ async def _answer_ids(session, principal) -> set[str]:
 async def test_the_answer_never_names_a_run_to_a_stranger_who_holds_no_key_of_it(
     session, users
 ) -> None:
-    """A run with no task holds no key a stranger has and no share lends it, though its
-    row shows a reward since made owner-only: the stranger's whole answer omits its
-    id in every kind, and its submitter's names it."""
+    """A taskless run no key or share opens for a stranger, its row showing a since
+    owner-only reward, is in none of the stranger's ids and in its submitter's."""
     job, trial, _task = await _public_run(session)
     job.task_id = None
     await session.flush()
