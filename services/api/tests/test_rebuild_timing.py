@@ -430,6 +430,31 @@ async def test_a_dirty_model_setup_is_counted_with_its_lock_wait_and_page_read(
     assert fields["setups_ms"] == 3000
 
 
+async def test_a_setup_whose_build_fails_still_counts_with_the_time_it_took(
+    session, users, caplog, monkeypatch
+) -> None:
+    """A setup counts once its build starts, a failed one too as a failed group step
+    does; its time stays in setups_ms and the pass goes on."""
+    benchmark, tasks = await _benchmark(session, 1)
+    await _settings(session, benchmark, tasks)
+    now = _fake_clock(monkeypatch)
+    builds = _slow(
+        monkeypatch,
+        leaderboard_model_refresh,
+        "store_model_group_settings",
+        now,
+        3,
+        fail=True,
+    )
+    caplog.clear()
+
+    await rebuild_all_marked(worker_sessions(session))
+
+    fields = _the_pass(caplog)
+    assert len(builds) == 1
+    assert (fields["setups"], fields["setups_ms"]) == (1, 3000)
+
+
 async def test_the_cli_refresh_logs_the_same_line_with_its_listing_phase(
     session, users, caplog, monkeypatch
 ) -> None:

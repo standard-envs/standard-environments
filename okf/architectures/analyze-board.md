@@ -28,6 +28,7 @@ covers:
   - "services/api/src/ge_api/services/pass_timing.py"
   - "services/api/tests/test_rebuild_timing.py"
   - "scripts/time_board_rebuild.py"
+  - "cli/tests/test_time_board_rebuild.py"
   - "services/api/src/ge_api/services/watched_groups.py"
   - "services/api/src/ge_api/services/analyze_cells.py"
   - "services/api/src/ge_api/services/analyze_judging.py"
@@ -1095,25 +1096,24 @@ in the CLI's listing refresh (`_refresh_asked_listings`). It is an `info_line`, 
 the log under the API's WARNING root. It records time and counts and changes nothing a pass
 does or writes.
 
-```
-analyze rebuild kind=benchmark owner=<uuid> again=0 groups=3 partitions=4 held=0 setups=1
-  groups_ms=… judge_ms=… setups_ms=… watched_ms=… listing_ms=… other_ms=… total_ms=…
-  lock_ms=… leaderboard_ms=… selection_ms=… descriptive_ms=… statistics_ms=…
-  sectors_ms=… clean_ms=… page_ms=… parts_ms=… inputs_ms=… setup_wait_ms=…
-```
+The line opens `analyze rebuild kind=` and `owner=` (the kind and the owner's id), then the
+counts `again`, `groups`, `partitions`, `held` and `setups`, then `groups_ms`, `judge_ms`,
+`setups_ms`, `watched_ms`, `listing_ms`, `other_ms` and `total_ms`, then `lock_ms`,
+`leaderboard_ms`, `selection_ms`, `descriptive_ms`, `statistics_ms`, `sectors_ms`,
+`clean_ms`, `page_ms`, `parts_ms`, `inputs_ms` and `setup_wait_ms`, each as `name=value`.
 
 The `_ms` fields are two families. The **phases** (`REBUILD_PHASES`) say where in the pass
 the time went and do not overlap: the group steps of `_rebuild_marked`, the judge step,
 `rebuild_model_group_settings`, the watched-group check and the public listing refresh (the
 last two run only in the worker activity and the CLI), and `other_ms`, the pass's time less
-the five phases. Each field is rounded to a millisecond alone, so `total_ms` is logged as the
-sum of the five phases and `other_ms` as logged (it can differ from the pass's clock time
-by a few ms) and they always add up. The listing refresh is one phase and
-is not split further. The **steps** (`REBUILD_STEPS`) say what kind of work it was. A
-standard group and a model setup run the same code, so a step is summed across both, and
-the steps sum to no more than `groups_ms + judge_ms + setups_ms` before rounding, so to
-within a millisecond or two of it once each is rounded (the judge step stores its
-board through the same `_store_board`, so its `parts_ms` and `inputs_ms` are in them too):
+the five phases. The listing refresh is one phase and is not split further. Each field is
+rounded to a millisecond on its own, so `total_ms` is logged as the sum of the five logged
+phases and `other_ms`, and the line always adds up; it can differ from the pass's clock time
+by a few ms. The **steps** (`REBUILD_STEPS`) say what kind of work it was. A standard group
+and a model setup run the same code, so a step is summed across both. Before rounding, the
+steps sum to no more than `groups_ms + judge_ms + setups_ms`; once each is rounded, they can
+differ from it by a millisecond or two. The judge step stores its board through the same
+`_store_board`, so its `parts_ms` and `inputs_ms` are in those steps too:
 
 - `lock_ms`: the group's advisory lock (a benchmark's, or a dataset's in the group step;
   the dataset judge step's lock is not counted).
@@ -1128,19 +1128,23 @@ board through the same `_store_board`, so its `parts_ms` and `inputs_ms` are in 
 - `setup_wait_ms`: the wait for `lock_setup`.
 
 The counts: `groups` is group steps run, `partitions` is documents built, `held` is boards
-that returned early because a run was still going, `setups` is setups built and `again` is
-1 when a mark arrived during the pass.
+that returned early because a run was still going, and `again` is 1 when a mark arrived
+during the pass. `setups` is setups whose build started. A setup that fails still counts, as
+a failed group step does in `groups`, so `setups_ms` divided by `setups` is the time per
+attempt (`test_a_setup_whose_build_fails_still_counts_with_the_time_it_took`).
 
-The tally is a `ContextVar` set for the length of a pass, so no signature carries it, a
-lap outside a pass does nothing, and passes open at once in one loop keep their own
+The tally is a `ContextVar` set for the length of a pass. No signature carries it, a lap
+outside a pass does nothing, and passes open at once in one loop keep their own tallies
 (`test_passes_open_at_once_in_one_loop_keep_their_own_laps_and_counts`). The labels are the
-`Literal` types `Count`, `Phase` and `Step`, which `REBUILD_COUNTS`, `REBUILD_PHASES` and
-`REBUILD_STEPS` are read from, so mypy refuses a call site that misspells one instead of
-letting its time drop out of the line. `lap` there is the one implementation of a lap: the score
-drain's `_lap` (`score_projection.py`) calls it with its own clock. A step that raises is
-still lapped, and a failed group or setup step is still swallowed and logged as before, so
-its line shows the time it spent. `scripts/time_board_rebuild.py` times a build of a 10 by
-330 benchmark on a temporary local database and prints each case's line fields.
+`Literal` types `Count`, `Phase` and `Step`, and `REBUILD_COUNTS`, `REBUILD_PHASES` and
+`REBUILD_STEPS` are read from them, so mypy rejects a call site that misspells a label
+instead of letting its time drop out of the line. `lap` in `pass_timing.py` is the one
+implementation of a lap, and the score drain's `_lap` (`score_projection.py`) calls it with
+its own clock. A step that raises is still lapped, and a failed group or setup step is still
+swallowed and logged as before, so the pass's line shows the time the failed step spent.
+`scripts/time_board_rebuild.py` times a build of a 10 by 330 benchmark on a temporary local
+database and prints each case's line fields. It refuses any database URL that is not a local
+`ge_test*` one (`local_dsn`, held by `cli/tests/test_time_board_rebuild.py`).
 
 ## Delivery through Zero
 
