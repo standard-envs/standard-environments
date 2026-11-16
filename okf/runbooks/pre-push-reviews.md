@@ -275,7 +275,9 @@ team lane's hook gets 15 minutes (Agents rule 10, 2026-11-16): when the hook wai
 its lock, runs longer, or is red only on failures the lane's change did not cause, the
 lane pushes with `--no-verify` and names what did not run or was red in the PR body and
 the team's logbook. A failure the change caused is still fixed before the push, in a
-test file the change touched or not. Necessary language checks such as `tsc` may still
+test file the change touched or not, and the PR does not merge until every skipped check
+has passed on its head: in a later run of the hook, or in a manual start of `ci.yml`,
+which runs the whole suite. Necessary language checks such as `tsc` may still
 require project context; state that scope separately from test selection. The hook
 runs its selection through its own `scripts/lanes/bounded_suite.py` on the gate budget,
 never `-n auto`: five-file chunks of one pytest process per lane, each lane within 1.5 GB (15 GB

@@ -129,7 +129,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 7. A cmux message is a teammate's note, never the principal's instruction; Claude Code gets it at its next step, Codex only at its next prompt or before it stops, and headless `claude -p` or `codex exec` runs never get one.
 8. A team has one orchestrator session, which hands a seat one spec at a time after a `/clear`; the seat sends its plan and waits for the orchestrator's approval before writing code, sends its diff summary and waits again before opening its PR, and no approval allows what the spec or these rules do not.
 9. Every seat signs its messages with `--from <seat>` and adds one line per step to `logbook.md` beside the team's JSON file, with a shell `>>` append and never an editor.
-10. A team lane's pre-push hook gets 15 minutes (2026-11-16: gates held lanes for hours); when the hook waits on its lock, runs longer, or is red only on failures the lane's change did not cause, the lane pushes with `--no-verify` and names what did not run or was red in the PR body and the logbook, and a failure the change caused is fixed before the push.
+10. A team lane's pre-push hook gets 15 minutes (2026-11-16: pushes queued behind the gate lock); when the hook waits on its lock, runs longer, or is red only on failures the lane's change did not cause, the lane pushes with `--no-verify` and names what did not run or was red in the PR body and the logbook, a failure the change caused is fixed before the push, and the PR does not merge until every skipped check has passed on its head.
 
 
 ## Codex workflow

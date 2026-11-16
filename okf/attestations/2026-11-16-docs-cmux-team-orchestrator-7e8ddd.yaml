@@ -26,3 +26,10 @@
   status: pass
   method: "Re-read the --no-verify paragraph after rewording its team-lane sentence, against CLAUDE.md Agents rule 10 and Git rule 11 on this branch; the rest of the note was not re-read."
   details: "The team-lane case now skips only failures the lane's change did not cause, and a new sentence keeps the fix-before-push rule for a failure the change caused, whether or not the change touched that test file."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/docs-cmux-team-orchestrator"
+  at: "2026-11-16T20:02:43Z"
+  kind: reread
+  status: pass
+  method: "Re-read the --no-verify paragraph after adding the merge condition, against CLAUDE.md Agents rule 10 on this branch and against ci.yml lines 1 to 28 and scripts/ci_test_plan.py line 92 for what a manual run executes; the rest of the note was not re-read."
+  details: "New clause: a team lane's PR does not merge until every skipped check has passed on its head, in a later hook run or a manual start of ci.yml, which runs the whole suite."
