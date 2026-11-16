@@ -8,6 +8,7 @@ import asyncio
 import pytest
 from test_live_operator_authorization import (
     _HANG_GUARD_S,
+    _account_answered,
     _quiet_timer,  # noqa: F401 -- fixture
     _rechecks,
     _revoke,
@@ -16,6 +17,7 @@ from test_live_operator_authorization import (
 
 from ge_api.services.live_changes import LIVE_KINDS
 from ge_api.services.user_roles import set_role
+from ge_core.adapters.oidc_identity import OidcIdentity
 from ge_core.ports.identity import Role
 
 
@@ -70,6 +72,7 @@ async def test_reconnect_resync_revalidates_operator_subscriptions(
     factory, wakes, frames = await _stream(isolated_engine, monkeypatch, Role.DEV)
     await anext(frames)
     held = _rechecks(monkeypatch, wakes)
+    answered = _account_answered(monkeypatch, OidcIdentity)
     await _revoke(factory, change)
     try:
         wakes.resync()
@@ -87,8 +90,14 @@ async def test_reconnect_resync_revalidates_operator_subscriptions(
                 == "event: heartbeat\ndata: {}\n\n"
             )
         else:
+            pending = asyncio.create_task(anext(frames))
+            # The account check answers first; the re-check then keeps `docs`.
+            await asyncio.wait_for(answered.wait(), timeout=_HANG_GUARD_S)
             held.release.set()
-            assert await anext(frames) == "event: resync\ndata: {}\n\n"
+            assert (
+                await asyncio.wait_for(pending, timeout=_HANG_GUARD_S)
+                == "event: resync\ndata: {}\n\n"
+            )
             assert "docs_drafts" not in wakes._by_subject
             assert "other_operator" not in wakes._by_subject
     finally:

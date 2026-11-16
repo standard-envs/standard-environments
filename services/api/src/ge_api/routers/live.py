@@ -167,6 +167,7 @@ async def stream_changes(
                             active_resync = False
                         public.intersection_update(live.subjects)
                         public_resync &= bool(live.subjects)
+                        deferred_public_resync &= bool(live.subjects)
                         public_pending.intersection_update(live.subjects)
                         public_active.intersection_update(live.subjects)
                     if account is not None and account in done:

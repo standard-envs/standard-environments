@@ -212,6 +212,21 @@ def _rechecks(monkeypatch, wakes: LiveWakes) -> _Rechecks:
     return held
 
 
+def _account_answered(monkeypatch, identity) -> asyncio.Event:
+    """Return an event set once the stream's account lookup on `identity` answers."""
+    answered = asyncio.Event()
+    lookup = identity.principal_for
+
+    async def marked(*args):
+        """Run the real account lookup, then mark that it answered."""
+        principal = await lookup(*args)
+        answered.set()
+        return principal
+
+    monkeypatch.setattr(identity, "principal_for", marked)
+    return answered
+
+
 @pytest.mark.parametrize("change", ["demoted", "inactive", "deleted", "tombstoned"])
 async def test_operator_admission_is_fresh_when_ready_is_sent(
     isolated_engine, monkeypatch, change
@@ -557,7 +572,10 @@ async def test_original_operator_key_is_reauthenticated_before_private_frames(
             held = _rechecks(monkeypatch, wakes)
             pending = asyncio.create_task(anext(frames))
             if when == "resync":
+                answered = _account_answered(monkeypatch, identity)
                 wakes.resync()
+                # The account check answers first, while every subject is still open.
+                await asyncio.wait_for(answered.wait(), timeout=_HANG_GUARD_S)
             else:
                 wakes.notify("docs_drafts")
             await held.answer(pending)
