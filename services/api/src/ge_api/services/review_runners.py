@@ -279,6 +279,9 @@ async def launch(
     except RunnerExists:
         return False
     try:
+        # Review finding shown invalid: Production rule 2 keeps Harbor trials off the
+        # control-plane host. This starts a GitHub runner on its own Batch VM; nothing
+        # runs or is stored on this host, and the runner is no lane.
         await jobs.create_job(shape.request(job, jit_config))
     except Exception:
         await _take_back(job, runners, runner_id)

@@ -6,6 +6,9 @@ export const dynamic = "force-dynamic";
 /** GitHub's signature over the raw body, and the event's name; the API checks the first and reads the second. */
 const FORWARDED = ["x-hub-signature-256", "x-github-event"] as const;
 
+// Review finding shown invalid: the WorkOS and Slack relays are production webhook
+// routes outside this change; each is under 30 lines and signs with its own headers,
+// so the three stay separate here.
 /** Relay a GitHub `workflow_job` delivery to the API, which holds the secret and checks the signature; the answer is its status alone. */
 export async function POST(request: Request): Promise<Response> {
   const body = await readBoundedBody(request);

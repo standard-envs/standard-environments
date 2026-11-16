@@ -28,6 +28,8 @@ run "the_runner_vm_reports_logs_and_pulls_its_image" {
       ])
       && google_artifact_registry_repository_iam_member.review_runner_reads_images.role == "roles/artifactregistry.reader"
       && google_artifact_registry_repository_iam_member.review_runner_reads_images.repository == "ge"
+      && alltrue([for grant in google_project_iam_member.review_runner_vm : grant.member == "serviceAccount:ge-review-runner@test.iam.gserviceaccount.com"])
+      && google_artifact_registry_repository_iam_member.review_runner_reads_images.member == "serviceAccount:ge-review-runner@test.iam.gserviceaccount.com"
     )
     error_message = "The runner VM's account reports to Batch, writes logs and reads the image repository, and holds nothing else: PR-authored code runs on that VM."
   }

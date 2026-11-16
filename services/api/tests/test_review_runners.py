@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import subprocess
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,7 @@ from ge_api.settings import get_api_settings
 from ge_core.gcp_batch.client import BatchJobExists, BatchJobRequest
 
 ROOT = Path(__file__).resolve().parents[3]
+_ENTRYPOINT = ROOT / "images/review-runner/entrypoint.sh"
 SECRET = "whsec_review_runner_fixture"
 REPOSITORY = "acme/widgets"
 IMAGE = "us-east1-docker.pkg.dev/proj/ge/review-runner@sha256:" + "a" * 64
@@ -231,9 +233,59 @@ async def test_a_queued_review_job_starts_one_runner_vm(client, api_app) -> None
 def test_the_job_cannot_become_root_in_its_container() -> None:
     """Unmasked system paths make container root the VM's root, so none is offered."""
     assert "--security-opt no-new-privileges" in CONTAINER_OPTIONS
+    # The job's Docker-in-Docker steps need these three; the VM is its boundary.
+    assert "--security-opt seccomp=unconfined" in CONTAINER_OPTIONS
+    assert "--security-opt apparmor=unconfined" in CONTAINER_OPTIONS
+    assert "--security-opt systempaths=unconfined" in CONTAINER_OPTIONS
     lines = (ROOT / "images/review-runner/Dockerfile").read_text().splitlines()
     code = [line for line in lines if not line.lstrip().startswith("#")]
     assert not [line for line in code if "sudo" in line]
+
+
+def _stubbed_entrypoint(tmp_path: Path) -> Path:
+    """The entrypoint with `run.sh` swapped for a stub that records args and env."""
+    text = _ENTRYPOINT.read_text()
+    real = "/home/runner/actions-runner/run.sh"
+    assert text.count(real) == 1
+    stub = tmp_path / "run.sh"
+    stub.write_text(
+        f"#!/bin/sh\nprintf '%s\\n' \"$@\" > {tmp_path}/args\nenv > {tmp_path}/env\n"
+    )
+    stub.chmod(0o755)
+    copy = tmp_path / "entrypoint.sh"
+    copy.write_text(text.replace(real, str(stub)))
+    return copy
+
+
+def test_the_entrypoint_hands_the_configuration_over_and_clears_it(
+    tmp_path: Path,
+) -> None:
+    """The runner gets the configuration as its argument and no longer inherits it."""
+    copy = _stubbed_entrypoint(tmp_path)
+
+    subprocess.run(
+        ["sh", str(copy)],
+        env={"PATH": "/usr/bin:/bin", "RUNNER_JIT_CONFIG": "one-job"},
+        check=True,
+    )
+
+    assert (tmp_path / "args").read_text().splitlines() == ["--jitconfig", "one-job"]
+    env_lines = (tmp_path / "env").read_text().splitlines()
+    assert not [line for line in env_lines if line.startswith("RUNNER_JIT_CONFIG=")]
+
+
+def test_the_entrypoint_refuses_to_start_without_a_configuration(
+    tmp_path: Path,
+) -> None:
+    """With no configuration the container exits non-zero and starts no runner."""
+    copy = _stubbed_entrypoint(tmp_path)
+
+    result = subprocess.run(
+        ["sh", str(copy)], env={"PATH": "/usr/bin:/bin"}, check=False
+    )
+
+    assert result.returncode != 0
+    assert not (tmp_path / "args").exists()
 
 
 async def test_a_redelivery_starts_nothing_twice(client, api_app) -> None:

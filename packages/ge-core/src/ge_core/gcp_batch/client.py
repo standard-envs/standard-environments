@@ -145,6 +145,8 @@ class BatchJobView:
 
 @dataclass(frozen=True, slots=True)
 class BatchJobRequest:
+    """One Batch job to submit: its container, its VM, and its one-shot deadline."""
+
     job_id: str
     image: str
     args: Sequence[str]
@@ -321,6 +323,8 @@ class GoogleBatchClient:
         return f"projects/{self._project}/locations/{region or self._default_region}"
 
     def _build(self, request: BatchJobRequest) -> batch_v1.Job:
+        """The Batch job for `request`: one container on one VM, using the request's
+        own Docker options and volumes when it gives them."""
         container = batch_v1.Runnable.Container(
             image_uri=request.image,
             commands=list(request.args),
