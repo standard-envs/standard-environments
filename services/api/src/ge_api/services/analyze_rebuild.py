@@ -4,6 +4,7 @@ asks, in its commit, a workflow runs it once per owner, and no read or clock ask
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable, Collection, Iterable
 from functools import partial
 from typing import TYPE_CHECKING
@@ -17,19 +18,28 @@ from ge_api.services.pass_timing import timed_pass
 if TYPE_CHECKING:
     from ge_api.services.analyze_parts import RebuildPass
 
+logger = logging.getLogger(__name__)
+
 #: Where a session keeps the owners whose rebuild its commit asks for.
 REBUILD_KEY = "ge_analyze_rebuilds"
 RUN_FINISHED_KEY = "ge_analyze_rebuilds_run_finished"
+#: The start pass's name in logs, and the key of its one retry.
+START_PASS = "analyze rebuild start pass"
 Owner = tuple[str, UUID]
 _starter: Callable[[str, UUID, bool], Awaitable[None]] | None = None
+#: The sessions this process's start pass reads; with none, no failure retries it.
+_sessions: async_sessionmaker[AsyncSession] | None = None
 
 
 def set_rebuild_starter(
     starter: Callable[[str, UUID, bool], Awaitable[None]] | None,
 ) -> None:
-    """The process's start of an owner's rebuild workflow; None turns it off."""
-    global _starter
+    """The process's start of an owner's rebuild workflow; None turns it off, and the
+    start pass's retry with it."""
+    global _starter, _sessions
     _starter = starter
+    if starter is None:
+        _sessions = None
 
 
 def request_rebuilds(
@@ -48,35 +58,83 @@ def start_rebuilds(
     owners: Iterable[Owner], run_finished: Collection[Owner] = ()
 ) -> None:
     """Start each owner's rebuild, those in *run_finished* past the gap; a failed start
-    is logged, never raised, its marks stay, and this process tries it again."""
-    if _starter is None:
+    is logged, never raised, its marks stay, and the start pass's retry starts it."""
+    starter = _starter
+    if starter is None:
         return
     for kind, owner_id in sorted(set(owners)):
-        retry_beside(
-            partial(_starter, kind, owner_id, (kind, owner_id) in run_finished),
+        run_beside(
+            partial(_start, starter, kind, owner_id, (kind, owner_id) in run_finished),
             f"analyze rebuild start kind={kind} owner={owner_id}",
-            ("analyze-rebuild", kind, owner_id),
         )
+
+
+async def _start(
+    starter: Callable[[str, UUID, bool], Awaitable[None]],
+    kind: str,
+    owner_id: UUID,
+    run_finished: bool,
+) -> bool:
+    """Start one owner's rebuild, True when it started; a failure is logged and asks for
+    the start pass's retry, which the owner's marks wait for."""
+    try:
+        await starter(kind, owner_id, run_finished)
+    except Exception as exc:  # noqa: BLE001 -- the marks stay for the retry
+        logger.warning(
+            "analyze rebuild start kind=%s owner=%s failed: %s: %s",
+            kind,
+            owner_id,
+            type(exc).__name__,
+            exc,
+        )
+        _retry_start_pass()
+        return False
+    return True
+
+
+def _retry_start_pass() -> None:
+    """Ask for this process's one retry of its start pass; a process that runs no start
+    pass, such as the CLI, retries nothing."""
+    if _sessions is not None:
+        retry_beside(partial(ask_owed_rebuilds, _sessions), START_PASS, START_PASS)
 
 
 async def ask_owed_rebuilds(sessions: async_sessionmaker[AsyncSession]) -> int:
     """Start each owner still owing a pass, by a board mark or a dirty model setup, and
-    count them; each process runs this at its start, for starts a dead process lost."""
+    count them; a failed read, or a failed start once all are tried, raises."""
     from ge_api.services.analyze_stats import marked_owners
 
     # A build clears a held board's setup `dirty`, so a setup is dirty only while it
     # owes a pass, and model setups need no `owed` filter of their own.
-    async with sessions() as session:
-        owners = await marked_owners(session, owed=True)
-    start_rebuilds(owners)
+    try:
+        async with sessions() as session:
+            owners = await marked_owners(session, owed=True)
+    except Exception:
+        _retry_start_pass()
+        raise
+    starter = _starter
+    if starter is None:
+        return len(owners)
+    # Starting an owner again is harmless: it joins the running workflow as one more ask
+    # (`USE_EXISTING`), and the workflow's `asked` is one flag, so pending asks merge.
+    # Review (PR 04, a retried start loses a run's last-job signal) is accepted: the
+    # retry keeps nothing per owner, so it asks without `run_finished`, and a workflow
+    # already in its gap waits out at most that 30 s before its pass.
+    started = await asyncio.gather(
+        *(_start(starter, kind, owner_id, False) for kind, owner_id in sorted(owners))
+    )
+    if not all(started):
+        raise RuntimeError(f"{started.count(False)} of {len(started)} starts failed")
     return len(owners)
 
 
 def ask_owed_beside(
     sessions: async_sessionmaker[AsyncSession], after: Awaitable[object] | None = None
 ) -> None:
-    """Run `ask_owed_rebuilds` in the background once *after* ends, so it sees the
-    marks a start-up projection writes and a slow read never delays start-up."""
+    """Run `ask_owed_rebuilds` in the background once *after* ends, so it sees the marks
+    a start-up projection writes; its failure, or a later failed start, retries it."""
+    global _sessions
+    _sessions = sessions
 
     async def owed() -> None:
         """Wait for *after*, whatever its outcome, then start every owing owner."""
@@ -87,7 +145,7 @@ def ask_owed_beside(
     # Review (PR 04, a pass before the backfill, and one per process) does not hold: a
     # backfill's marks ask in their own commit, and asks join the running workflow, so
     # every process starting at a deploy adds at most one pass per owner.
-    run_beside(owed, "analyze rebuild start pass")
+    run_beside(owed, START_PASS)
 
 
 async def rebuild_owner(

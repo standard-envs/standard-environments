@@ -75,3 +75,17 @@
   status: pass
   method: "Re-read the start-pass paragraph against stop_beside and drain_beside in db/background.py and the shutdown blocks of the API lifespan, worker serve and serve_scores, and the orchestrator run()."
   details: "Each long-running process cancels its start pass and background starts before disposing its engine (stop_beside); the CLI waits for its starts (drain_beside)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-04-asks-from-writes"
+  at: "2026-11-16T23:49:49Z"
+  kind: reread
+  status: pass
+  method: "Read the start-pass paragraph against analyze_rebuild.py (start_rebuilds, _start, _retry_start_pass, ask_owed_rebuilds, ask_owed_beside, set_rebuild_starter), background.py (retry_beside, _retry, stop_beside), the workflow's ask signal and start_analyze_rebuild (USE_EXISTING), and cli.py _ask_after_command/_refresh_asked_listings"
+  details: "Round 1: the per-owner retry is replaced by one process-wide retry of the start pass (doubling wait, no ceiling, armed by a failed start or a failed start-pass read, one task in an outage, no per-owner state, retried starts carry no run_finished); the CLI now runs a dataset's asked pass and warns on a failed step"
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-04-asks-from-writes"
+  at: "2026-11-16T23:49:50Z"
+  kind: reread
+  status: pass
+  method: "Read the Zero authorization-timer bullet's Analyze-board sentence against analyze_rebuild.py and background.py retry_beside"
+  details: "Round 1: a failed start now arms its process's one retry of the start pass instead of a per-owner retry"

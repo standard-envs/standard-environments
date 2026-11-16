@@ -939,8 +939,8 @@ authorization and durable evidence rules.
   Analyze-board half of that condition is met (2026-11-14): a board's `["stale"]` mark, or a
   dirty `LeaderboardModelSettings` row for a setup-only owner, is the durable demand, written
   in the change's own commit, and only that write asks (2026-11-16). The shared recovery
-  has no timer: a failed start is retried by its own process on a failure-only backoff
-  (`retry_beside`), and a start lost with its process is made by the next process's
+  has no timer: a failed start arms its process's one retry of the start pass on a
+  failure-only backoff (`retry_beside`), and a start lost with its process is made by the next process's
   start pass (`ask_owed_rebuilds`), so no read asks and the 5 s re-check is no retry. The
   worker's 5-minute `analyze-rebuild-ask` row did that from 2026-11-14 to 2026-11-16.
   `web/src/lib/zero-reads.tsx` renews its sync credential after 4 min, retries failed or

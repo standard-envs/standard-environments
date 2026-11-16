@@ -177,3 +177,52 @@ async def test_a_process_serving_only_scores_builds_no_job_machinery(
     await worker_main.serve(settings)
 
     served.assert_awaited_once_with(settings, SETTINGS, SETTINGS.score_task_queue)
+
+
+async def test_the_score_worker_runs_its_start_pass_after_its_projection(
+    monkeypatch,
+) -> None:
+    """GitHub review, PR 2109: a start pass run before the score worker's start-up
+    projection would miss the marks it writes, so the pass waits for it."""
+    from ge_api.services import analyze_rebuild, score_projection
+
+    sessions, seen, stops = object(), [], []
+    loop = asyncio.get_running_loop()
+    monkeypatch.setattr(
+        loop, "add_signal_handler", lambda _sig, stop: stops.append(stop)
+    )
+
+    async def project(sessions_arg) -> None:
+        """Project the queued changes a few loop turns after starting."""
+        for _ in range(3):
+            await asyncio.sleep(0)
+        seen.append(("projected", sessions_arg))
+
+    async def owed(sessions_arg) -> int:
+        """Record the start pass, then stop the worker as SIGTERM would."""
+        seen.append(("start pass", sessions_arg))
+        stops[0]()
+        return 0
+
+    @asynccontextmanager
+    async def worker(*_args) -> AsyncIterator[None]:
+        """No Temporal worker polls here."""
+        yield
+
+    async def nothing(*_args) -> None:
+        """No schema to check and no engine to dispose."""
+
+    monkeypatch.setattr(score_projection, "project_queued", project)
+    monkeypatch.setattr(analyze_rebuild, "ask_owed_rebuilds", owed)
+    monkeypatch.setattr(worker_main, "get_sessionmaker", lambda _database: sessions)
+    monkeypatch.setattr(worker_main, "database_settings", lambda *_args: None)
+    monkeypatch.setattr(worker_main, "get_api_settings", lambda: None)
+    monkeypatch.setattr(worker_main, "assert_database_schema_current", nothing)
+    monkeypatch.setattr(worker_main, "connect_temporal", AsyncMock())
+    monkeypatch.setattr(worker_main, "_score_worker", worker)
+    monkeypatch.setattr(worker_main, "dispose_engine", nothing)
+
+    served = worker_main.serve_scores(WorkerSettings(), SETTINGS, "scores")
+    await asyncio.wait_for(served, 5)
+
+    assert seen == [("projected", sessions), ("start pass", sessions)]

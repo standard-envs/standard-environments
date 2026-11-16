@@ -5570,35 +5570,38 @@ def _print_job_report(report: JobIngestReport) -> None:
             print(f"  {outcome.trial_name}  task_digest={outcome.task_digest}")
 
 
-#: Benchmarks this command's commits asked a pass for; a CLI starts no workflow.
-_asked_passes: set[UUID] = set()
+#: Owners this command's commits asked a pass for; a CLI starts no workflow.
+_asked_passes: set[tuple[str, UUID]] = set()
 
 
 async def _ask_after_command(kind: str, owner: UUID, run_finished: bool) -> None:
-    """Keep a benchmark's asked pass for the end of the command; *run_finished* only
-    shortens the worker's wait, which a refresh here does not have."""
+    """Keep an owner's asked pass for the end of the command; *run_finished* only
+    shortens the worker's wait, which a pass here does not have."""
     del run_finished
-    if kind == "benchmark":
-        _asked_passes.add(owner)
+    _asked_passes.add((kind, owner))
 
 
 async def _refresh_asked_listings() -> None:
-    """Run each benchmark pass this command's commits asked for, as the worker's does:
-    rebuild the marked boards the listing reads, then refresh the listing."""
+    """Run each pass this command's commits asked for, as the worker's does: rebuild the
+    owner's marked boards, then refresh a benchmark's listing."""
     await drain_beside()
-    for owner in sorted(_asked_passes):
+    for kind, owner in sorted(_asked_passes):
         try:
-            with timed_pass("benchmark", owner) as tally:
-                rebuilt = await rebuild_owner(get_sessionmaker(), "benchmark", owner)
+            with timed_pass(kind, owner) as tally:
+                rebuilt = await rebuild_owner(get_sessionmaker(), kind, owner)
                 tally.counts["again"] = int(rebuilt.again)
-                with pass_lap("listing"):
-                    await refresh_listed(get_sessionmaker(), owner)
+                if kind == "benchmark":
+                    with pass_lap("listing"):
+                        await refresh_listed(get_sessionmaker(), owner)
+            if rebuilt.failed:
+                raise RuntimeError("a rebuild step failed and kept its marks")
         except Exception as exc:  # noqa: BLE001 -- the command's own commits stand
             # Review (PR 1529, keep failed CLI refreshes for a retry) does not hold:
             # this recovers as every lost ask does (set_listed); the warning says how.
             logging.getLogger(__name__).warning(
-                "listing refresh for benchmark %s failed"
-                " (Refresh public page retries): %s",
+                "%s pass for %s failed (kept marks wait for the next write or process"
+                " start; Refresh public page retries a listing): %s",
+                kind,
                 owner,
                 exc,
             )

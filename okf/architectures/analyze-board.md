@@ -1046,17 +1046,29 @@ model-groups page, the stored leaderboard page and its groups summary) and the Z
 permission pass (`/sync/authorize`) answer at once with what is stored and start nothing.
 The mark, and for a model setup its `LeaderboardModelSettings.dirty`, is the durable demand:
 each is written in the change's own commit, and only the start after it can be lost. A
-start that fails is logged and tried again by the same process after 1 s, then after twice
-the last wait until it succeeds or the process exits, one retry per owner at a time
-(`retry_beside`). A start lost with its process is made by the next process's start pass:
+start that fails is logged and arms the process's one retry of its start pass
+(`retry_beside`, key `START_PASS`): after 1 s, then after twice the last wait with no
+ceiling, the process reads `marked_owners(owed=True)` again and starts each owner, until a
+pass whose read and starts all succeed with no failure reported while it ran. A start pass
+whose read or a start fails arms the same retry. A failure while the retry waits or runs
+only asks it again, so an outage leaves one task however many owners fail, and the process
+keeps nothing per owner: the marks are the record. A retried start carries no
+`run_finished`, so an owner whose run's last job lost its start waits out at most one 30 s
+gap. Starting an owner twice is harmless: `USE_EXISTING` joins the running workflow, whose
+`ask` is one flag. Until 2026-11-16 each failed start had a retry of its own per owner.
+A start lost with its process is made by the next process's start pass:
 the API, the job worker, the score worker and the dataset orchestrator each run
 `ask_owed_rebuilds` once beside their start, after the start-up score projection where one
 runs, which starts every owner that still owes a pass (`marked_owners(owed=True)`): one
 holding a board mark, or one with a dirty `LeaderboardModelSettings` row and no mark (a
 setup a build has not yet cleared). At shutdown each of those processes cancels its start
-pass and every start still running or waiting to retry, then disposes its engine
-(`stop_beside`); the marks keep that work for the next process's start pass. The CLI, a
-short process, runs no start pass and waits for its starts instead (`drain_beside`). From
+pass, its retry and every start still running, then disposes its engine (`stop_beside`);
+the marks keep that work for the next process's start pass. The CLI, a short process, runs
+no start pass and starts no workflow: at the command's end it runs each pass its commits
+asked for, a benchmark's or a dataset's, and refreshes a benchmark's listing
+(`_refresh_asked_listings`). A step that failed there is logged as a warning and its marks
+wait for the next write or process start. Until 2026-11-16 the CLI dropped a dataset's ask,
+which the 5-minute pass below then recovered. From
 2026-11-14 to 2026-11-16 the worker's housekeeping loop ran that pass every 5 minutes
 (`analyze-rebuild-ask`), and every read above asked as well. The start is `AnalyzeBoardRebuildWorkflow` on the control queue, id
 `analyze-rebuild-{kind}-{owner}` with `USE_EXISTING` and an `ask` signal, so any number of asks
