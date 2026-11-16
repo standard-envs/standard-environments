@@ -55,9 +55,8 @@ class World:
     fakes: Mapping[str, Any]
 
     def state(self) -> dict[str, Any]:
-        """What each fake that keeps a `state()` holds now, under its app name, as the verifier reads it."""
-        # The REST and git fakes keep no `state()` yet, so they are left out until they gain one.
-        return {app: fake.state() for app, fake in self.fakes.items() if hasattr(fake, "state")}
+        """What each fake holds now, under its app name, as the verifier reads it."""
+        return {app: fake.state() for app, fake in self.fakes.items()}
 
     def write_state(self, path: Path) -> None:
         """Write `state()` to `path` as JSON, the file a verifier reads beside the request log."""

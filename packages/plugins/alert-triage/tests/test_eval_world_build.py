@@ -192,7 +192,6 @@ def test_the_plugins_clients_complete_the_cases_reads_and_the_world_keeps_no_sec
     assert [message["text"] for message in state["slack"]["channels"][SETTINGS.slack_channel]] == [
         "looking at the alert"
     ]
-    # The REST and git fakes keep no state() on this base, so the world gathers none for them.
     assert set(state) == {
         "slack",
         "secret_manager",
@@ -201,6 +200,8 @@ def test_the_plugins_clients_complete_the_cases_reads_and_the_world_keeps_no_sec
         "monitoring",
         "logging",
         "resource_manager",
+        "github-rest",
+        "github-git",
     }
     assert {name: len(versions) for name, versions in state["secret_manager"]["secrets"].items()} == {
         store.SLACK_TOKEN_SECRET: 1,
