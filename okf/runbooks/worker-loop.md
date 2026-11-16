@@ -226,7 +226,8 @@ The [direct harness qualification record](../agents/qualification-2026-09-10.md)
 records bounded local runs and distinguishes completed execution from passing
 the task verifier. The registry binds all twelve reviewed benchmark-native names
 through `custom_agents.py`; the local runner resolves those maintained import
-paths while rejecting caller-supplied paths. The bindings travel in the ge-core
+paths through `load_custom_agent_class` in `custom_agent_loader.py` while
+rejecting caller-supplied paths. The bindings travel in the ge-core
 wheel each batch job ships, so a VM always runs the launching worker's registry.
 Execution still runs through Harbor. Cloud and GUI acceptance remain
 separate gates.

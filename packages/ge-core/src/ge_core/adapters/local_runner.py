@@ -604,7 +604,7 @@ class LocalHarborRunner:
     # -- submit ----------------------------------------------------------
 
     def _render_config(self, spec: JobSpec) -> dict[str, Any]:
-        from ge_core.harbor.custom_agents import (
+        from ge_core.harbor.custom_agent_loader import (
             custom_agent_binding,
             load_custom_agent_class,
         )

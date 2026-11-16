@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from ge_core.harbor.custom_agents import custom_agent_binding
+from ge_core.harbor.custom_agent_loader import custom_agent_binding
 from ge_core.harbor.launch_options import LaunchOptionRefused
 from ge_core.models.sampling import SamplingValues, validate_sampling
 

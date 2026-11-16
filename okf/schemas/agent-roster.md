@@ -458,8 +458,10 @@ credential, and the `preferred` flag marks the same one inside the choices.
 
 - `self_hosted_smoke_proven` is set by a retained proof whose `provider` is
   `self-hosted`, or (since 2026-09-15, principal ruling) by a retained
-  platform-gateway proof at the current pin, source hash and protocol: same
-  gateway, same wire protocol, no second canary. `self_hosted_smoke_model` is
+  platform-gateway proof for the same harness and protocol: same
+  gateway, same wire protocol, no second canary. A proof's pin and source hash
+  are recorded but not matched, so a later source edit keeps the flag (ruling 2026-09-30,
+  `_apply_gateway_smoke_proofs`). `self_hosted_smoke_model` is
   the alias of a retained self-hosted proof only; it is absent when the flag
   was inherited, so it is evidence of a self-hosted run, not a restriction.
 - `self_hosted_models` is present only when the harness is proven *and* the

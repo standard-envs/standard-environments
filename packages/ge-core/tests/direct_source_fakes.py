@@ -4,8 +4,9 @@ from typing import Literal
 import pytest
 from harbor.agents.base import BaseAgent
 
-import ge_core.harbor.custom_agents as custom_agents
+from ge_core.harbor import custom_agent_loader
 from ge_core.harbor import source_identity as source
+from ge_core.harbor.custom_agent_loader import custom_agent_binding
 from ge_core.harbor.custom_agents import CustomAgentBinding
 from ge_core.ports.gateway_route import (
     GatewayProtocol,
@@ -32,9 +33,10 @@ def bind_source(
         routing_symbol="scoped_model_kwargs",
     )
     probe.binding = binding
-    monkeypatch.setattr(custom_agents, "CUSTOM_AGENT_BINDINGS", (binding,))
+    monkeypatch.setattr(custom_agent_loader, "CUSTOM_AGENT_BINDINGS", (binding,))
     monkeypatch.setattr(
         source, "custom_agent_source_sha256", lambda binding: probe.digest
     )
     monkeypatch.setattr(source, "current_harbor_source", lambda: dict(probe.harbor))
+    assert custom_agent_binding(agent_class.name()) is binding
     return probe

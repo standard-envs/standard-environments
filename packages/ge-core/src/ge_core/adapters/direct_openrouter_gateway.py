@@ -21,7 +21,10 @@ from uuid import uuid4
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from ge_core.harbor.custom_agents import custom_agent_binding, load_custom_agent_class
+from ge_core.harbor.custom_agent_loader import (
+    custom_agent_binding,
+    load_custom_agent_class,
+)
 from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.harbor.provider_support import (
     HARBOR_MODEL_NAME_SEPARATOR,

@@ -218,7 +218,7 @@ def _offered_harness_hosts(harness: str) -> HarnessHosts:
     a provider endpoint never reaches setup."""
     from harbor.agents.agent_auth_resolution import PROVIDERS
 
-    from ge_core.harbor.custom_agents import custom_agent_binding
+    from ge_core.harbor.custom_agent_loader import custom_agent_binding
     from ge_core.harbor.provider_support import (
         PINNED_HARNESS_PROVIDER_SUPPORT,
         _module_source,

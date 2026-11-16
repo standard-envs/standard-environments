@@ -323,7 +323,7 @@ async def test_packaged_source_reads_run_off_loop(monkeypatch, operation):
 
     from ge_api.routers.harnesses import source_archive
     from ge_api.services.harness_sources import source_tree
-    from ge_core.harbor.custom_agents import custom_agent_binding
+    from ge_core.harbor.custom_agent_loader import custom_agent_binding
     from ge_core.harbor.source_identity import custom_agent_source_paths
     from ge_core.harness_package import unpack
 
@@ -377,7 +377,7 @@ async def test_packaged_source_reads_run_off_loop(monkeypatch, operation):
 def test_adapter_browser_and_hash_share_canonical_source_paths(monkeypatch):
     """Browser paths use the hash closure, retaining direct entrypoint order."""
     from ge_core.harbor import source_identity
-    from ge_core.harbor.custom_agents import custom_agent_binding
+    from ge_core.harbor.custom_agent_loader import custom_agent_binding
 
     binding = custom_agent_binding("archipelago-singleshot")
     paths = source_identity.custom_agent_source_paths(binding)

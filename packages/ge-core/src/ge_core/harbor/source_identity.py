@@ -22,8 +22,13 @@ if TYPE_CHECKING:
     from ge_core.harbor.custom_agents import CustomAgentBinding
 
 SOURCE_COMMAND = "ge registry refresh-harnesses"
+# Review finding shown invalid: editing this tuple needs no schema_version bump.
+# The hashes move anyway, and current_harness_registry treats a row whose
+# source_sha256 differs as stale, so the API rebuilds the snapshot on next read.
 _COMMON_SOURCE_PATHS = (
     "harbor/source_identity.py",
+    "harbor/custom_agent_loader.py",
+    "harbor/import_environment.py",
     "harbor/pin.py",
     "benchmark_agents/model.py",
     "benchmark_agents/port_keys.py",
@@ -156,7 +161,7 @@ def begin_direct_port_source(
     agent_class: type[BaseAgent], context: AgentContext
 ) -> DirectPortSourceCapture | None:
     """Capture fresh source facts before a registered direct agent acts."""
-    from ge_core.harbor.custom_agents import (
+    from ge_core.harbor.custom_agent_loader import (
         custom_agent_binding,
         load_custom_agent_class,
     )
@@ -186,7 +191,7 @@ def finish_direct_port_source(
     primary_error: BaseException | None = None,
 ) -> None:
     """Recheck captured source facts after a direct agent has finished."""
-    from ge_core.harbor.custom_agents import (
+    from ge_core.harbor.custom_agent_loader import (
         custom_agent_binding,
         load_custom_agent_class,
     )

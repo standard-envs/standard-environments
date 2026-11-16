@@ -14,12 +14,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from ge_core.harbor.custom_agents import (
-    CUSTOM_AGENT_BINDINGS,
+from ge_core.harbor.custom_agent_loader import (
     custom_agent_binding,
-    custom_agent_source_sha256,
     load_custom_agent_class,
 )
+from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
 from ge_core.harbor.import_environment import (
     local_litellm_model_cost_map,
     serialized_harbor_imports,
@@ -38,6 +37,7 @@ from ge_core.harbor.provider_support import (
     provider_support_drift,
     rederive_harness_provider_support,
 )
+from ge_core.harbor.source_identity import custom_agent_source_sha256
 from ge_core.models.agent_roster import HarnessRoutingClass, HarnessRoutingMechanism
 from ge_core.models.model_shapes import (
     SELF_HOSTED_MODEL_PREFIX,
