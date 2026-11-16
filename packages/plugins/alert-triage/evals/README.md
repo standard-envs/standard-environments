@@ -150,13 +150,16 @@ holds when the run is over.
 
 - `generator/replay/` holds the trial's two drivers, which `main` runs around the agent with
   the job's key and the world's authority, so the plugin's own code does what the worker and the
-  runner do in production. Both read one settings file (`replay.py`, `Replay`): the case's
-  slug, the project the world serves, the run's id (fixed by the slug) and four paths (the
-  staged inputs and the step's shared folder, both outside every HOME, triage's HOME, and the
-  done marker). The plugin is found through its manifest and ge-core's loader, and the step's
-  context is built as `run_plugin` builds it.
-  `opening.py` runs before any agent exists. It reads the case's mail through the plugin's
-  Gmail client for the history record it was added at, and seeds the intake's state with the
+  runner do in production. `main` holds only what the production image holds of the plugin
+  (`plugin.toml` and `src/`, `_plugin_paths` in `scripts/build_hosted_image.py`), this folder
+  and the settings file, and nothing of the case. Both drivers read that one settings file
+  (`replay.py`, `Replay`): the case's slug, the Gmail id of its recorded mail, the run's id
+  (fixed by the slug) and four paths (the staged inputs and the step's shared folder, both
+  outside every HOME, triage's HOME, and the done marker). The project is the one google-auth
+  reports for the job's key. The plugin is found through its manifest and ge-core's loader, and
+  the step's context is built as `run_plugin` builds it.
+  `opening.py` runs before any agent exists. It reads the case's mail by that id through the
+  plugin's Gmail client for the history record it was added at, and seeds the intake's state with the
   cursor one record before it and the stored senders (the rows `senders.toml` seeds). It hands
   `ingest` one Gmail push notice as the worker does, and exits 1 naming the count unless the
   batch holds exactly one event. It writes that event's verdict as `event.json` with sorted
@@ -167,8 +170,9 @@ holds when the run is over.
   first role that exited 0: its report folder and the recorded files in it, or "the role wrote
   no report" when there are none. The executor and the reviewer are reported as not run. It
   calls `after`, prints the return as JSON, and exits non-zero only when `after` raises.
-  `tests/test_eval_replay.py` runs both against the dependency-bump sidecar as its own process,
-  with `git` sent to it through a CONNECT proxy.
+  `tests/test_eval_replay.py` runs both from a copy holding only `plugin.toml`, `src/` and this
+  folder, against the dependency-bump sidecar as its own process, with `git` sent to it
+  through a CONNECT proxy; a driver that read a case file would fail there.
 
 - `generator/rubric/finish.py` is the verifier, for the `ready` end so far
   (`error-line-right-fix`). It reads the world's `calls.jsonl` and `state.json` (each fake's

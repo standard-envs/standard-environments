@@ -8,7 +8,7 @@ import json
 import sys
 from pathlib import Path
 
-from replay import Replay, found
+from replay import Replay, found, job_project
 
 from ge_core.plugin_exec import _report_files, job_token
 from ge_core.plugin_step import RoleOutcome, StepOutcome, load_step
@@ -39,7 +39,7 @@ def main(argv: list[str] | None = None) -> int:
         scanned=frozenset(entry.path for entry in filed),
     )
     outcome = StepOutcome(roles, None if ok else "the first role wrote no report")
-    print(json.dumps(after(replay.context(plugin, job_token()), outcome), sort_keys=True))
+    print(json.dumps(after(replay.context(plugin, job_project(), job_token()), outcome), sort_keys=True))
     return 0
 
 
