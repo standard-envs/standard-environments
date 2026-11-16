@@ -893,9 +893,8 @@ async def drain_run_asks(
             continue
         except Exception:  # noqa: BLE001 -- fall back to this batch's runs one at a time
             logger.exception("run list pass failed runs=%d", len(batch))
-        # Review finding (a poison run retries the queue) shown bounded: a run that
-        # keeps failing shares a batch only with runs asked since, which go one at a
-        # time for that cycle; other batches commit alone: no fix (2026-11-15).
+        # A run that keeps failing shares a batch only with runs asked since, which go
+        # one at a time here; other batches commit alone, so it holds none of them up.
         for job_id in sorted(batch):
             try:
                 await _answer(factory, by_job[job_id])

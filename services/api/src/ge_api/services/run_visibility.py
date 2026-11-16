@@ -445,6 +445,9 @@ def withheld_runs(
 ) -> sa.Select:
     """Asked runs a reader of *keys* and *live* shares reaches but is withheld until the
     pass: a keyed run the live rule refuses, or a row showing a reward not all read."""
+    # Review finding (no production caller) shown invalid: this layer of the stored-runs
+    # stack lands the rule and its tests; Zero's authorize answer (`readable_run_lists`)
+    # calls it in the next layer and the stored REST pages in the last one.
     keyed = sa.exists().where(
         RunListKey.job_id == RunListRow.job_id,
         RunListKey.key == sa.any_(text_array(keys)),
