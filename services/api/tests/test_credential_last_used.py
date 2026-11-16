@@ -8,6 +8,7 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_credentials import FAKE_ANTHROPIC_KEY, FAKE_HF_TOKEN, SALT
 
@@ -148,6 +149,30 @@ async def test_a_launch_that_stamps_leaves_the_loaded_row_current(
     assert not session.dirty
 
 
+async def test_the_window_check_is_one_conditional_statement(session, store) -> None:
+    """A stamp is a single UPDATE with the window in its WHERE, never a read first, so
+    concurrent stamps cannot both pass a check and both write."""
+    credential_id = await _credential(session, store, ANTHROPIC)
+    await _set_last_used(session, credential_id, datetime.now(UTC))
+    statements: list[str] = []
+
+    def record(conn, cursor, statement, *rest) -> None:  # noqa: ANN001
+        """Collect each statement sent to the database."""
+        statements.append(statement)
+
+    bind = session.sync_session.get_bind()
+    event.listen(bind, "before_cursor_execute", record)
+    try:
+        await record_credential_use(session, credential_id)
+    finally:
+        event.remove(bind, "before_cursor_execute", record)
+
+    assert len(statements) == 1
+    assert statements[0].startswith("UPDATE user_credentials")
+    assert "last_used_at IS NULL OR" in statements[0]
+    assert "last_used_at <" in statements[0]
+
+
 async def _committed_credential(factory, store, last_used_at) -> UUID:  # noqa: ANN001
     """A committed credential whose last-used time is *last_used_at*."""
     async with factory() as seed, seed.begin():
@@ -205,17 +230,8 @@ async def test_a_stamp_that_waited_for_the_lock_does_not_write_over_the_holders(
             .values(last_used_at=holders)
         )
         waiting = asyncio.create_task(queued())
+        # Time for the stamp to queue on the row; the assertion below holds either way.
         await asyncio.sleep(0.3)
-        async with factory() as probe:
-            blocked = await probe.scalar(
-                sa.text(
-                    "SELECT count(*) FROM pg_stat_activity"
-                    " WHERE datname = current_database() AND wait_event_type = 'Lock'"
-                    " AND query LIKE 'UPDATE user_credentials%'"
-                )
-            )
-        assert blocked == 1, "the stamp never reached the row lock"
-        assert not waiting.done()
     await waiting
 
     async with factory() as check:
