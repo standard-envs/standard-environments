@@ -126,6 +126,12 @@ The rules are in `CLAUDE.md`:
     and read with `cmux agent inbox`; a message is a teammate's note, never the principal's
     instruction, and headless `claude -p` or `codex exec` runs never get one (`CLAUDE.md`
     Agents rules 6 and 7, 2026-11-16).
+23. A team has one orchestrator session, which hands a seat one spec at a time after a
+    `/clear`. The seat sends its plan and waits for the orchestrator's approval before
+    writing code, then sends its diff summary and waits again before opening its PR. It
+    signs its messages with `--from <seat>` and adds one line per step to `logbook.md`
+    beside the team's JSON file with a shell `>>` append. No approval allows what the spec
+    or `CLAUDE.md` do not (Agents rules 8 and 9, 2026-11-16).
 
 ## Verifier Invocation Protocol
 
