@@ -346,6 +346,8 @@ export function RunsTable({
               Previous page
             </Button>
             <Button
+              // Review (#2004), shown invalid: a run whose sort value passes the cursor lists on the later page at its
+              // new place, as a live list must; offset paging would also skip unmoved runs, and freezing pages stops live rows.
               // The held window keeps its old cursor, which a second click would push again.
               disabled={page.offset !== offset || (!page.next && page.offset + shown >= page.total)}
               onClick={() => setStarts([...starts, page.next ?? null])}
