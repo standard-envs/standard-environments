@@ -231,6 +231,9 @@ async def ask_for_stale_rows(factory: async_sessionmaker[AsyncSession]) -> None:
     every = sa.union(
         sa.select(ComputeBillLine.booked_month.label("month")),
         sa.select(sa.func.to_char(ComputeBillLine.usage_date, "YYYY-MM")),
+        sa.select(ComputeUsageAmount.booked_month).where(
+            ComputeUsageAmount.kind == AmountKind.ALLOCATED
+        ),
         sa.select(started),
     ).subquery()
     stale_months = (

@@ -72,7 +72,7 @@ credential, on the owner's keys and on a self-hosted server, GCP Batch and Local
 Task QA chats), a table of who pays for an attempt, and The owner's keys with the words each surface shows for
 them. The attempt table follows `OUTCOME_PAYERS`, `PAYER_ROWS` and `PLATFORM_FAILURE_REASONS`
 (`ge_core/metering/payer.py`). The section also says nothing is charged for compute yet and only the owner reads amounts. The
-Admin guide's Compute usage section lists the page's parts, each line of the month's books, what a closed month
+Admin guide's Compute usage section lists the page's parts, which months the list holds, each line of the month's books, what a closed month
 shows (Invoice, Difference, Credits difference), the three amounts and the five states a missing amount names
 (`compute-usage-metering.md`). The Plugins guide's Skill refinement section says Refine skills
 launches only inside a Task QA chat, so Task QA's switch (Admins only until saved) comes before Skill refinement's

@@ -46,12 +46,14 @@ from ge_core.metering.payer import PAYER_RULE_VERSION, AttemptOutcome, Payer
 from ge_core.metering.usage import AmountKind, UsageSource
 
 OWNER = "dev-admin"
+OCT = "2026-10"
 NOV = "2026-11"
 DEC = "2026-12"
 BASE = "/admin/compute-usage"
 #: 2026-11-10 09:00 in Los Angeles, the bill's day.
 T0 = datetime(2026, 11, 10, 17, tzinfo=UTC)
 DAY = date(2026, 11, 10)
+OCT_DAY = date(2026, 10, 15)
 N2_CORE = "N2 Instance Core running in Americas"
 N2_RAM = "N2 Instance Ram running in Americas"
 L4 = "Nvidia L4 GPU running in Americas"
@@ -591,8 +593,8 @@ async def test_months_lists_a_month_stored_between_its_reads(
 async def test_months_lists_a_month_whose_first_booked_line_waits_for_its_pass(
     session,
 ) -> None:
-    """A month stored with only allocations has no newest usage day; its first booked
-    line is listed from the books while that line's ask waits."""
+    """A month stored with only allocations is listed with no newest usage day; its
+    first booked line gives it one from the books while that line's ask waits."""
     attempt = await _attempt(session)
     await _allocation_run(
         session, "Compute Engine", [(attempt, "cpu", 5)], hour=1, booked_month=DEC
@@ -600,12 +602,99 @@ async def test_months_lists_a_month_whose_first_booked_line_waits_for_its_pass(
     await drain_usage_asks(session)
     row = await session.get(ComputeUsageMonthLines, DEC)
     assert row is not None and row.latest_usage_date is None
-    assert DEC not in [month for month, *_ in await months(session)]
+    assert (DEC, False, None) in await months(session)
 
     session.add(_line(N2_CORE, 1_000, booked_month=DEC))
     await session.flush()
 
     assert (DEC, False, DAY) in await months(session)
+
+
+async def _cloud_run_line_dated_in_october(session) -> str:  # noqa: ANN001
+    """A Cloud Run line dated in October and booked into November, with nothing else
+    booked into October: its pool exists, and the month it names is returned."""
+    session.add(
+        _line(
+            RUN_CPU,
+            8_000,
+            service="Cloud Run",
+            usage_date=OCT_DAY,
+            booked_month=NOV,
+        )
+    )
+    await session.flush()
+    return OCT
+
+
+async def _allocation_booked_into_december(session) -> str:  # noqa: ANN001
+    """An allocation run of a November day booked into December, with no line or
+    attempt in December: the month it names is returned."""
+    attempt = await _attempt(session)
+    await _allocation_run(
+        session, "Compute Engine", [(attempt, "cpu", 5)], hour=1, booked_month=DEC
+    )
+    return DEC
+
+
+_ONLY_FIGURES = {
+    "cloud-run-line": _cloud_run_line_dated_in_october,
+    "allocation": _allocation_booked_into_december,
+}
+
+
+@pytest.mark.parametrize("state", ["asked", "stored", "stale"])
+@pytest.mark.parametrize("kind", _ONLY_FIGURES)
+async def test_months_lists_a_month_holding_only_figures_its_page_sums(
+    session, kind, state
+) -> None:
+    """A month holding only a Cloud Run line dated in it or an allocated amount booked
+    into it is listed with no newest usage day, its row asked, stored or stale."""
+    month = await _ONLY_FIGURES[kind](session)
+    if state != "asked":
+        await drain_usage_asks(session)
+    if state == "stale":
+        await session.execute(sa.update(ComputeUsageMonthLines).values(version=0))
+        await session.flush()
+
+    assert (month, False, None) in await months(session)
+
+
+@pytest.mark.parametrize("drained", [False, True], ids=["asked", "stored"])
+async def test_months_leaves_out_a_month_whose_page_would_show_nothing(
+    session, drained
+) -> None:
+    """A Compute Engine line dated in October but booked into November adds nothing to
+    October's page, which sums booked lines and Cloud Run pools, so it stays out."""
+    session.add(_line(N2_CORE, 8_000, usage_date=OCT_DAY, booked_month=NOV))
+    await session.flush()
+    if drained:
+        await drain_usage_asks(session)
+
+    listed = [month for month, *_ in await months(session)]
+
+    assert NOV in listed
+    assert OCT not in listed
+
+
+async def test_a_month_listed_for_its_cloud_run_pool_opens_to_that_pool(
+    client, session, users
+) -> None:
+    """The list names October with no newest usage day, and its Cloud Run days route
+    answers the pool that listed it."""
+    await _cloud_run_line_dated_in_october(session)
+    await drain_usage_asks(session)
+    owner = as_user(OWNER)
+
+    listed = (await client.get(f"{BASE}/months", headers=owner)).json()["months"]
+    days = (
+        await client.get(f"{BASE}/months/{OCT}/cloud-run-days", headers=owner)
+    ).json()
+
+    october = next(month for month in listed if month["month"] == OCT)
+    assert october["latest_usage_date"] is None and not october["closed"]
+    assert [(day["day"], day["pool_micros"]) for day in days] == [
+        (OCT_DAY.isoformat(), 8_000)
+    ]
 
 
 async def test_the_worker_asks_again_for_a_month_row_of_an_older_version(
@@ -626,6 +715,22 @@ async def test_the_worker_asks_again_for_a_month_row_of_an_older_version(
     await drain_usage_asks(session)
     row = await session.get(ComputeUsageMonthLines, NOV)
     assert row is not None and row.version == LINES_VERSION
+
+
+async def test_the_worker_asks_for_a_month_only_allocations_are_booked_into(
+    session,
+) -> None:
+    """Worker start asks for a month holding only allocated amounts when no ask or row
+    names it, as for a month of lines or attempts, and the list then shows it."""
+    month = await _allocation_booked_into_december(session)
+    await session.execute(sa.delete(ComputeUsageMonthAsk))
+    await session.flush()
+
+    await stored.ask_for_stale_rows(worker_sessions(session))
+
+    assert month in set(await session.scalars(sa.select(ComputeUsageMonthAsk.month)))
+    await drain_usage_asks(session)
+    assert (month, False, None) in await months(session)
 
 
 async def test_months_lists_a_stale_month_from_the_books(session) -> None:

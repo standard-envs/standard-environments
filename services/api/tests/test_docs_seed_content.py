@@ -296,6 +296,18 @@ def test_compute_usage_guide_names_what_the_page_shows():
     assert text.startswith("Owner only")
 
 
+def test_compute_usage_guide_says_which_months_the_list_holds():
+    """The guide names each row that lists a month, the Cloud Run one as run compute."""
+    text = _section("settings-admin", "settings-admin-compute-usage")
+    for source in (
+        "a bill line is booked into it",
+        "an attempt started in it",
+        "a Cloud Run jobs run compute line is dated in it",
+        "an allocation is booked into it",
+    ):
+        assert source in text, source
+
+
 def test_cli_guide_says_se_runs_from_a_checkout_with_the_python_it_declares():
     """Install says se is unpublished, runs from a clone and names the Python floor."""
     declared = tomllib.loads((ROOT / "cli" / "pyproject.toml").read_text())

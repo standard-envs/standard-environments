@@ -272,17 +272,23 @@ for its booked month and its usage month. Each ask wakes `queue:compute-usage`, 
 the worker's control consumer (`services/compute_usage_stored.py`) rewrites the asked rows with
 `attempt_numbers` and `month_lines`, the same calculators a read used before, then deletes the
 asks it answered. At worker start it asks for every row missing or of an older
-`NUMBERS_VERSION` or `LINES_VERSION`. A read calculates live any attempt or month whose row is
+`NUMBERS_VERSION` or `LINES_VERSION`; the months it asks for are the booked and usage months of
+every bill line, the booked month of every allocated amount and the start month of every
+attempt, the months the triggers ask for. A read calculates live any attempt or month whose row is
 missing or of another version, so a figure is never absent, only as late as the pass. The month
-list shows a month only when a bill line is booked into it or an attempt started in it, the rule
-the books-only read had. A month holding only lines dated in it but booked into a later month, or
-only allocated amounts booked into it, is not listed, though its month routes still answer; issue #1929
-decides whether to list it. A month with booked lines and only an outstanding ask is listed too,
-including one whose current row was stored with no newest usage day (only allocations then): its
-asked month is read from the books until the pass stores it.
-The list takes a month's newest usage day
-from its current row, or from the books when the month has only a stale row or an ask. It reads all
-three in one statement, so a pass that stores a month between two reads cannot hide it. The
+list shows a month when a bill line is booked into it, an attempt started in it, a Cloud Run jobs
+run-compute line is dated in it, or an allocated amount is booked into it: the rows its page sums
+(`month_lines`, `cloud_run_pools`, `_allocation_filters` and the attempts). A month holding only a
+Cloud Run pool dated in it, or only allocations booked into it, lists with no newest usage day
+while its row is stored, stale or only asked. A month whose only lines dated in it are of another
+service stays unlisted, since its page shows nothing. A month with booked lines and only an
+outstanding ask is listed too, including one whose current row was stored with no newest usage day
+(only allocations or a pool then): its asked month is read from the books until the pass stores it.
+The list takes a month's newest usage day from its current row, or from the books when the month
+has only a stale row or an ask. A current row with no newest usage day held no booked line when
+stored, so for it and for every live month the list reads only the pool and allocation rows, by
+the predicates `cloud_run_pools` and `_latest_runs` also use. It reads all three in one statement,
+so a pass that stores a month between two reads cannot hide it. The
 attempts drill-down shows a close only when the attempt's view already had it, so a close
 committed between its two reads cannot sit beside a running outcome. A month's
 lines rank only the allocation runs booked into that month. So when a later run for the same day
