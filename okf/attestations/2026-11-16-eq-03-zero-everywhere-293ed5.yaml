@@ -75,3 +75,10 @@
   status: pass
   method: "Reread the Zero section's replica and retire lines against replica_folder in scripts/dev_zero.py"
   details: "PR #2089 review round 2 (2026-11-16): the replica folder is named <checkout folder name>-<12 hex of its path> under .ge-data/zero, so same-named linked checkouts keep separate replicas; retire deletes only that folder."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "opus4"
+  at: "2026-11-16T21:35:46Z"
+  kind: reread
+  status: pass
+  method: "Reread the Zero stop paragraph against launch_zero in scripts/dev_zero.py and services/zero/Dockerfile's ENTRYPOINT, then started and stopped Zero once on web 3093"
+  details: "PR #2089 review round 2 (2026-11-16): dev_zero.py runs services/zero's start script under .nvmrc's Node directly (no npm or /bin/sh); live start had the launcher as the script's direct child, and one TERM left no Zero process or listener within 3 s."

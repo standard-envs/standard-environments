@@ -240,7 +240,26 @@ def test_each_start_gives_zero_cache_an_admin_password_of_its_own(
     assert first != second
 
 
-#: Loads the script by path and runs CHILD under it, as `launch_zero` runs `npm start`.
+def test_zero_runs_its_start_script_under_node_with_no_npm_or_shell_between(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Review finding (2026-11-16): `npm start` runs its script through `/bin/sh`, and
+    a `/bin/sh` that keeps its child never passes the TERM on to the launcher."""
+    dev_zero = _load_dev_zero()
+    node = tmp_path / "node"
+    ran: list[list[str]] = []
+    monkeypatch.setattr(dev_zero, "pinned_node", lambda: node)
+    monkeypatch.setattr(dev_zero.subprocess, "run", lambda *_, **__: None)
+    monkeypatch.setattr(
+        dev_zero, "run_until_stopped", lambda command, env: ran.append(command) or 0
+    )
+
+    assert dev_zero.launch_zero({}) == 0
+
+    assert ran == [[str(node), "--experimental-strip-types", "src/launcher.ts"]]
+
+
+#: Loads the script by path and runs CHILD under it, as `launch_zero` runs the launcher.
 HARNESS = """
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("ge_test_dev_zero_harness", sys.argv[1])

@@ -7,8 +7,10 @@ import argparse
 import asyncio
 import hashlib
 import importlib.util
+import json
 import os
 import secrets
+import shlex
 import shutil
 import signal
 import subprocess
@@ -239,18 +241,19 @@ def run_until_stopped(command: list[str], env: dict[str, str]) -> int:
 
 
 def launch_zero(zero_env: dict[str, str]) -> int:
-    """Install the service's packages when `npm ci` never ran here, then run
-    `npm start` under `.nvmrc`'s Node until it exits."""
-    bin_folder = pinned_node().parent
+    """Install the service's packages when `npm ci` never ran here, then run its start
+    script under `.nvmrc`'s Node directly, as production does, so a TERM reaches it."""
+    node = pinned_node()
     env = {**os.environ, **zero_env}
-    env["PATH"] = f"{bin_folder}{os.pathsep}{env.get('PATH', '')}"
-    npm = str(bin_folder / "npm")
+    env["PATH"] = f"{node.parent}{os.pathsep}{env.get('PATH', '')}"
+    npm = str(node.parent / "npm")
     # Review note (2026-11-16): web's make target only adds missing links and never
     # removes `.package-lock.json`, so `npm ci` runs once per checkout, as the
     # runbook says.
     if not (ZERO / "node_modules" / ".package-lock.json").exists():
         subprocess.run([npm, "ci"], cwd=ZERO, env=env, check=True)
-    return run_until_stopped([npm, "start"], env)
+    start = json.loads((ZERO / "package.json").read_text())["scripts"]["start"]
+    return run_until_stopped([str(node), *shlex.split(start)[1:]], env)
 
 
 def start(
