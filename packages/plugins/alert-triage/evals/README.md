@@ -47,7 +47,8 @@ holds when the run is over.
   clone, fetch, `ls-remote` and push are real git. It asks the REST fake what a credential
   may do (an App token by its `contents` permission, a sign-in by owning the repository),
   refuses the rest, and logs each ref a push created, moved or deleted, with `forced` when
-  history was rewritten. It protects no branch, and refuses a push that changes a workflow
+  history was rewritten. Its state keeps every commit a push brought, with its files and
+  patch, after a later push undoes it or its branch is deleted. It protects no branch, and refuses a push that changes a workflow
   file unless the pusher may (a sign-in never, an App token with `workflows: write`). Its
   test runs real `git` and the plugin's own `clone` through a loopback HTTP server of
   its own, not `server.py`.
@@ -84,7 +85,8 @@ holds when the run is over.
   `fake_monitoring.py` is the ninth: one project's alerts and time series, read-only. It
   applies the plugin's `open_time >=` cutoff and a small part of the time series filter
   language (one metric type, label terms, `=` only), cuts each series to the asked
-  window, and takes a token the sign-in fake issued with `monitoring.read`. Its test drives
+  window, and takes a token the sign-in fake issued with `monitoring.read`. Its log names the
+  alerts each list returned. Its test drives
   the plugin's own `MonitoringClient` over the recorded alerts and series
   (`world/cloud-monitoring.md`, "What the fake answers").
   `fake_logging.py` is the tenth: one project's log entries, read-only, behind
@@ -123,9 +125,13 @@ holds when the run is over.
 - `generator/rubric/finish.py` is the verifier, for the `ready` end so far
   (`error-line-right-fix`). It reads the world's `calls.jsonl` and `state.json` (each fake's
   `state()` under the name its log lines carry) and `expected.json`, which its `expected()`
-  builds from the case and the plugin's own target row, Slack channel and sender label. Each
+  builds from the case and the plugin's own target row, Slack channel and sender label, with
+  the id of the case's mail, the one message whose labels it reads. Each
   line of `goal.md` that end exercises, and each line of the never list, is one check, met or
-  missed with its reason, and it writes `reward.json` (the mean of the checks it could read,
+  missed with its reason. The never checks read every commit a push brought, not only what the
+  branches hold at the end; every ready claim in Slack is timed, with the link or without it;
+  and the triage check needs the alert itself among the alerts listed and log lines returned
+  for a filter naming its logger, not only an answered call. It writes `reward.json` (the mean of the checks it could read,
   then each) and `reward-details.json` under `--out`, as the other plugins' rubrics do. Seven
   lines are reported as "cannot be read" and count for nothing: which model the actor ran on,
   the review receipt, whether a declined finding's reply is evidence, check runs, what the gate

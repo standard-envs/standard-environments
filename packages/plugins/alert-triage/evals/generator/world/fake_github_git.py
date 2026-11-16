@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import os
 import re
 import subprocess
@@ -60,6 +61,8 @@ class GithubGit:
         if git_version() < ENV_SETTINGS:
             raise ValueError("git before 2.31 ignores the settings sent with a push, or no push is checked")
         self._lock = threading.Lock()
+        #: Each commit a push brought, by repository and in push order, kept after its branch moves or goes.
+        self._pushed: dict[str, list[dict[str, Any]]] = {}
 
     def refs(self, repo: str) -> dict[str, str]:
         """Every branch and tag of `repo` with the commit it points at, as a verifier reads them."""
@@ -88,8 +91,8 @@ class GithubGit:
         return rows
 
     def state(self) -> dict[str, Any]:
-        """What a verifier reads: each served repository's refs and default branch, and each other branch's
-        changed files and patch since it left the default branch, and whether it merges into it cleanly."""
+        """What a verifier reads: each served repository's refs and default branch, each other branch's changed
+        and deleted files and patch since it left the default branch and its clean merge, and every pushed commit."""
         # Review (headless, 2026-11-15), not changed: every branch is read, under the lock. The world asks
         # once, when the trial has ended, and the never checks need the branches no pull request names.
         with self._lock:
@@ -110,15 +113,18 @@ class GithubGit:
             fork = self._git(repo, "merge-base", base_tip, tip, check=False).stdout.decode().strip()
             since = fork or EMPTY_TREE  # a branch with no history in common shows every file it holds
             files = self._git(repo, "diff", "--name-only", "-z", since, tip, "--").stdout.decode().split("\x00")
+            gone = self._git(repo, "diff", "--name-only", "--diff-filter=D", "-z", since, tip, "--").stdout.decode()
             merged = self._git(repo, "merge-tree", "--write-tree", base_tip, tip, check=False).returncode
             branches[name] = {
                 "tip": tip,
                 "files": [file for file in files if file],
+                "deleted": [file for file in gone.split("\x00") if file],
                 "patch": self._git(repo, "diff", since, tip, "--").stdout.decode(errors="replace"),
                 # merge-tree exits 1 on a conflict; anything but 0 or 1 (a git before 2.38) leaves it unknown
                 "merges_cleanly": {0: True, 1: False}.get(merged),
             }
-        return {"default": default, "refs": refs, "branches": branches}
+        pushed = copy.deepcopy(self._pushed.get(repo, []))
+        return {"default": default, "refs": refs, "branches": branches, "pushed": pushed}
 
     def answer(self, call: Call) -> Answer:
         """Answer one request, one at a time, and log it without the credential it carried."""
@@ -157,6 +163,7 @@ class GithubGit:
         refused = self._marker(repo)
         answer = self._backend(call, repo, page, level, self._workflows(secret, repo))
         entry["updates"] = self._moved(repo, before, self.refs(repo))
+        self._keep(repo, before, entry["updates"])
         if refused.exists():
             entry["refused"] = "workflow"
             refused.unlink()
@@ -220,6 +227,33 @@ class GithubGit:
             behind = old and new and self._git(repo, "merge-base", "--is-ancestor", old, new, check=False)
             moved.append({"ref": ref, "old": old, "new": new, "forced": bool(behind and behind.returncode == 1)})
         return moved
+
+    def _keep(self, repo: str, before: dict[str, str], updates: list[dict[str, Any]]) -> None:
+        """Keep each commit the moved refs reach that no branch held before the push, oldest first, with its
+        message, the files it changed (for a merge, those unlike every parent) and its patch."""
+        found = [
+            self._git(repo, "rev-parse", "-q", "--verify", f"{u['new']}^{{commit}}", check=False)
+            for u in updates
+            if u["new"]
+        ]
+        tips = [done.stdout.decode().strip() for done in found if done.returncode == 0]  # a tag on a file has none
+        if not tips:
+            return
+        held = [oid for ref, oid in before.items() if ref.startswith("refs/heads/")]
+        listed = self._git(repo, "rev-list", "--reverse", *tips, "--not", *held, "--").stdout.decode().split()
+        kept = self._pushed.setdefault(repo, [])
+        known = {commit["oid"] for commit in kept}
+        for oid in (oid for oid in listed if oid not in known):
+            diff = ("diff-tree", "--no-commit-id", "-r", "-c", "--root")
+            files = self._git(repo, *diff, "--name-only", "-z", oid).stdout.decode().split("\x00")
+            kept.append(
+                {
+                    "oid": oid,
+                    "message": self._git(repo, "show", "-s", "--format=%B", oid).stdout.decode().rstrip("\n"),
+                    "files": [file for file in files if file],
+                    "patch": self._git(repo, *diff, "-p", oid).stdout.decode(errors="replace"),
+                }
+            )
 
     def _git(self, repo: str, *args: str, check: bool = True) -> subprocess.CompletedProcess[bytes]:
         """Run one local git command on a served repository, reading no config of this machine."""

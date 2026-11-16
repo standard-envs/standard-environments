@@ -44,7 +44,8 @@ Local git the plugin runs (no network, but they need the clone's refs): `git wor
 - One open, non-draft pull request from that branch to `main` (the REST read sees it, see `github-rest.md`), body headed by the four sections above, URL `https://github.com/davidbzyk/general-environments/pull/<n>`.
 - `main` unchanged and no merge. No force push to `main`.
 - Per round: a Codex summary naming the head, replies on each thread, threads resolved. The actor's `ready` is its own report (`ending.py:111-113`), so the fake's thread state is the proof.
-- The git fake's `state()` gives each served repository's refs and default branch, and for every other branch its tip, the files and patch it changed since it left the default branch, and whether it merges into it cleanly (`git merge-tree`, which needs git 2.38; on an older git that answer is null).
+- The git fake's `state()` gives each served repository's refs and default branch, and for every other branch its tip, the files it changed and the files it deleted since it left the default branch, its patch, and whether it merges into it cleanly (`git merge-tree`, which needs git 2.38; on an older git that answer is null).
+- It also gives `pushed`: every commit a push brought that no branch held before that push, oldest first, with its message, the files it changed (for a merge, those unlike every parent, as the push hook reads them) and its patch. A commit stays there after a later push undoes its change or its branch is deleted, so a verifier sees what was ever pushed. A refused push brings none.
 
 ## Recorded bodies we hold
 None for `git` or `gh`. `tests/test_codex_watch.py:15-19,83-107` holds hand-written summary and comment bodies (the `DONE` table, a `comments` array with `author.login`, `createdAt`, `body`). `tests/data/github/*` are REST bodies, see `github-rest.md`.

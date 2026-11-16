@@ -134,7 +134,8 @@ class Monitoring:
         # The API reads an empty filter as none; a time series request differs because it needs a metric type.
         found = [alert for alert in self._alerts if since is None or _opened(alert) >= since]
         body = {"alerts": found, "totalSize": len(found)} if found else {}
-        return {**entry, "returned": len(found)}, Answer(200, body)
+        names = [alert["name"] for alert in found]  # ids, so a verifier sees which alerts came back
+        return {**entry, "returned": len(found), "names": names}, Answer(200, body)
 
     def _list_series(self, query: dict[str, str]) -> tuple[dict[str, Any], Answer]:
         """The series a filter selects, each with its points in (start, end]; a series left with none is dropped."""

@@ -89,6 +89,7 @@ def test_alerts_come_back_from_the_cutoff_on_newest_first(wired):
         "method": "alerts.list",
         "filter": f'open_time >= "{cutoff.strftime("%Y-%m-%dT%H:%M:%SZ")}"',
         "returned": 3,
+        "names": [alert.name for alert in late],
         "status": 200,
     }
 

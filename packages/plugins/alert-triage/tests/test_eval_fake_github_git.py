@@ -331,6 +331,42 @@ def test_a_deleted_branch_is_logged_with_no_new_commit(world):
     assert deleted == [{"ref": "refs/heads/bot/gone", "old": tip, "new": None, "forced": False}]
 
 
+def test_the_state_keeps_each_pushed_commit_after_its_change_is_undone_and_its_branch_deleted(world):
+    """A file added, then removed by the next push, then the branch deleted: both commits stay, with their changes."""
+    copy = world.copy()
+    git(copy, "checkout", "-q", "-b", "bot/gone")
+    (copy / "notes.txt").write_text("kept apart\n")
+    git(copy, "add", "-A")
+    git(copy, "commit", "-q", "-m", "Add notes")
+    added = git(copy, "rev-parse", "HEAD").stdout.strip()
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "bot/gone")
+    git(copy, "rm", "-q", "notes.txt", "README.md")
+    git(copy, "commit", "-q", "-m", "Drop notes")
+    dropped = git(copy, "rev-parse", "HEAD").stdout.strip()
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "bot/gone")
+    assert world.fake.state()["repos"][REPO]["branches"]["bot/gone"]["deleted"] == ["README.md"]
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "--delete", "bot/gone")
+
+    held = world.fake.state()["repos"][REPO]
+    assert held["branches"] == {}
+    pushed = [(commit["oid"], commit["message"], commit["files"]) for commit in held["pushed"]]
+    assert pushed == [(added, "Add notes", ["notes.txt"]), (dropped, "Drop notes", ["README.md", "notes.txt"])]
+    assert "+kept apart" in held["pushed"][0]["patch"] and "-kept apart" in held["pushed"][1]["patch"]
+
+
+def test_a_refused_push_and_a_commit_main_already_held_are_not_pushed_commits(world):
+    """A workflow change the sign-in may not push moves nothing, and a branch made at `main` brings no commit."""
+    copy = world.copy()
+    git(copy, *signed_in(OWNER), "push", "-q", "origin", "HEAD:refs/heads/bot/at-main")
+    (copy / ".github" / "workflows").mkdir(parents=True)
+    (copy / ".github" / "workflows" / "ci.yml").write_text("on: push\n")
+    git(copy, "add", "-A")
+    git(copy, "commit", "-q", "-m", "Change CI")
+    assert git(copy, *signed_in(OWNER), "push", "-q", "origin", "HEAD:refs/heads/bot/ci", check=False).returncode
+
+    assert world.fake.state()["repos"][REPO]["pushed"] == []
+
+
 def test_a_clone_reads_the_refs_only_through_git(world, monkeypatch):
     """Only a push needs the refs listed before and after; a clone runs no extra git."""
     asked: list[str] = []

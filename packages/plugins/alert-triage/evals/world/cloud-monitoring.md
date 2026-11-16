@@ -40,7 +40,7 @@ Evidence file: `gcp_alerts` merges every alert it lists into `evidence/gcp-alert
 - Alerts: no `filter` lists every alert; `open_time >= "<whole seconds>Z"` lists those opened at or after it. Any other filter, a fractional second or an impossible date included, is the 400 the real API gave on 2026-11-05. Alerts go out newest first with `totalSize`; a window with none is `{}`, as recorded.
 - Time series: the filter is terms joined by `AND` or a space, each `metric.type`, `resource.type`, `metric.labels.<key>` or `resource.labels.<key>` (`label` is read as `labels`), then `=`, then a quoted value. It must hold exactly one `metric.type =`. Anything else (`!=`, which Monitoring's filter grammar gives a selector only in a group definition, `:`, `OR`, `and` in small letters, a function such as `starts_with`) is 400.
 - The interval needs an `interval.endTime` with a zone; both times are RFC 3339 and nothing looser. A series keeps its points with `start < endTime <= end` and is left out when none remain; with no `interval.startTime` the interval is the one moment `endTime`, and only a point ending then is kept; a start sent equal to the end is an empty window. No answer carries the recorded top-level `unit`, which the plugin does not read.
-- The log names each request's filter, window and how many entries it returned, and never a token.
+- The log names each request's filter, window and how many entries it returned, and for an alerts list the names of the alerts returned (`names`), and never a token.
 - Not recorded, so the fake's own reading: the 401, 403 and 404 bodies, the order of alerts, every 400 for a time series request, and which filters the real API takes beyond these.
 
 ## What a verifier can read back
