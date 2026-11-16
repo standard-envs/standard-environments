@@ -318,10 +318,8 @@ async def _trace_harbor_single_step_verifier_kind(
         task = SimpleNamespace(
             config=SimpleNamespace(verifier=SimpleNamespace(user="root"))
         )
-        # Harbor builds this TrialResult itself; r11 is its own before/after test
-        # (red on the stale stand-in, green on this one). config, task and paths
-        # stay hand-built: tracing a private method cannot make a real Trial
-        # without a container.
+        # Harbor builds this TrialResult itself; config, task and paths stay hand-built
+        # because tracing a private method cannot make a real Trial without a container.
         result = _fixture_trial_result()
         paths = SimpleNamespace(artifacts_dir=Path("/runtime-trace/artifacts"))
         _verifier_timeout_sec = 30.0
