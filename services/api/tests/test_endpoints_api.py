@@ -2955,20 +2955,20 @@ async def test_a_slow_gateway_registers_the_whole_catalog_beside_the_read(
     endpoint_id = await _public_endpoint(client, users, api_app)
     await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
     api_app.state.endpoint_transport = _advertising("second-model")
-    held = asyncio.Event()
+    release = asyncio.Event()
     slow, registrations = _counting_proxy(
-        delay=4.5, delay_for="second-model", hold=held
+        delay=4.5, delay_for="second-model", hold=release
     )
     services = api_app.state.services
     api_app.state.services = dataclasses.replace(services, litellm_proxy=slow)
     try:
-        # The registration waits on `held`, so a read that waited on it never answers;
-        # the 10 s bound only keeps that failure from hanging the suite.
+        # The registration waits on `release`, so a read that waited on it never
+        # answers; the 10 s bound only keeps that failure from hanging the suite.
         roster = await asyncio.wait_for(
             client.get("/agents", headers=as_user(users["contributor"])), timeout=10
         )
     finally:
-        held.set()
+        release.set()
         api_app.state.services = services
     await beside()
 

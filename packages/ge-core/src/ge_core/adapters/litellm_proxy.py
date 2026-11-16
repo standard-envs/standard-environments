@@ -598,8 +598,10 @@ class LiteLlmProxyClient:
                     str(cached_error[1]), status_code=cached_error[1].status_code
                 )
             try:
-                # Only the client timeout bounds a cold load; no recorded incident calls
-                # for a shorter cap.
+                # Review finding shown invalid: concurrent cold reads wait on this lock
+                # up to the client timeout only before a process first lists the
+                # provider, and a failure is cached 30 s; no recorded incident calls
+                # for a shorter cap (Code rule 12).
                 models = await self._load_platform_models(provider)
             except LiteLlmProxyError as error:
                 self._platform_model_error_cache[provider.id] = (

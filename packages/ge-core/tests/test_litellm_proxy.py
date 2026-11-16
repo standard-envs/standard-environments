@@ -1418,6 +1418,9 @@ async def test_a_slow_background_refresh_still_replaces_the_listing(
     assert refreshed != first
 
 
+# Review finding shown invalid: proving no 2 s cap needs an answer past 2 s, as the
+# background refresh's test above does; the passing run races no deadline, and the
+# old cap fired at 2.0 s, before the 2.2 s answer.
 async def test_a_slow_cold_listing_still_lists_within_the_client_timeout() -> None:
     """The client lists a gateway's models when the gateway answers the first listing
     after 2 s, since only the client's timeout bounds a cold load."""
