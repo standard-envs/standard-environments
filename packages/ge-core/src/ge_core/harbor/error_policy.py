@@ -41,3 +41,11 @@ def retry_can_help(exception_type: str | None) -> bool:
 def reward_counts(exception_type: str | None) -> bool:
     """Whether a reward recorded beside *exception_type* counts, as its row says."""
     return exception_type is not None and error_policy(exception_type).reward_valid
+
+
+def refused(exception_type: str | None) -> bool:
+    """Whether *exception_type* is the agent refusing the task, as its row says."""
+    return (
+        exception_type is not None
+        and error_policy(exception_type).cause is FailureCause.AGENT_REFUSED_TASK
+    )

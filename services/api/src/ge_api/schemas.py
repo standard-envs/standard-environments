@@ -3105,9 +3105,9 @@ class TrialRead(ORMModel):
     #: scoring; its reward rows are errored and `reward` stays null (166).
     attempt_outcome: Literal["failed"] | None = None
     attempt_failure: AttemptFailureRead | None = None
-    #: `no_answer` when the verifier scored 0 without judging because the agent
-    #: produced no final output (166). A scored attempt, with its reason named.
-    score_reason: Literal["no_answer"] | None = None
+    #: A scored attempt's reason: `no_answer` when the agent gave no final output (166),
+    #: `refusal` when the model refused and Harbor recorded 0 without the verifier.
+    score_reason: Literal["no_answer", "refusal"] | None = None
     #: True when that no-answer is a scored 0 because the agent produced output; which
     #: grade a board counts is `counted_trial`'s, not this flag's.
     no_answer_counts: bool = False

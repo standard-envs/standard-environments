@@ -32811,7 +32811,10 @@
           "score_reason": {
             "anyOf": [
               {
-                "const": "no_answer",
+                "enum": [
+                  "no_answer",
+                  "refusal"
+                ],
                 "type": "string"
               },
               {
@@ -33738,7 +33741,10 @@
           "score_reason": {
             "anyOf": [
               {
-                "const": "no_answer",
+                "enum": [
+                  "no_answer",
+                  "refusal"
+                ],
                 "type": "string"
               },
               {

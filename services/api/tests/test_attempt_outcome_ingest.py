@@ -1755,6 +1755,39 @@ async def test_an_agent_refusal_keeps_its_earned_grade(session, users, split_bat
 
 
 @pytest.mark.parametrize("split_batch", [False, True])
+@pytest.mark.parametrize(
+    ("exception_type", "reason"),
+    [("AgentSafetyRefusalError", "refusal"), ("AgentTimeoutError", None)],
+)
+async def test_a_scored_refusal_names_its_reason(
+    session, users, split_batch, exception_type, reason
+):
+    """Harbor records 0 for a refusal without running the verifier (harbor-patches
+    #99), so the trial reads `refusal`; a scored timeout names no reason."""
+    from ge_api.services.trial_projection import trial_read
+    from ge_core.harbor.attempt_outcome import SCORE_REASON_KEY
+    from ge_core.ports.identity import Principal, Role
+
+    trial_id = uuid4()
+    error = {"exception_type": exception_type, "exception_message": "no"}
+    result, evidence = _ingest_agent_error(trial_id, error, split_batch=split_batch)
+    # Harbor's shape for a refusal: the 0 with no verifier timing.
+    result["verifier_result"] = {"rewards": {"reward": 0}}
+    await ingest_trial_result(
+        session, result, submitted_by="dev-admin", _evidence=evidence
+    )
+    trial = await session.get(Trial, trial_id)
+    assert trial.exception_type is None
+    assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
+    assert trial.harbor_payload.get(SCORE_REASON_KEY) == reason
+    assert await _rows(session, trial_id) == [("reward", 0.0, "scored", None)]
+    read = trial_read(
+        trial, Principal(user_id="dev-admin", role=Role.ADMIN), scored=False
+    )
+    assert read.score_reason == reason
+
+
+@pytest.mark.parametrize("split_batch", [False, True])
 async def test_a_non_zero_agent_exit_after_work_is_not_scored(
     session, users, split_batch
 ):

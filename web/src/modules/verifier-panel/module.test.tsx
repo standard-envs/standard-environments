@@ -135,6 +135,17 @@ it("shows a no-answer after agent output as a counted 0", () => {
   expect(screen.queryByText("Not graded")).toBeNull();
 });
 
+it("shows a refusal as a scored 0 named for its reason", () => {
+  // As ingest labels Harbor's 0 for a refusal: one reward, no details, `refusal`.
+  renderPanel({
+    trialId: "refused", reward: { reward: 0 }, rewardDetails: null,
+    exceptionType: null, scoreReason: "refusal",
+  }, null);
+  expect(screen.getByLabelText("trial reward")).toHaveTextContent("0.00");
+  expect(screen.getByText("Scored 0 · refusal")).toBeInTheDocument();
+  expect(screen.queryByText("Not graded")).toBeNull();
+});
+
 it("reports no score when nothing was scored", () => {
   renderPanel({
     trialId: "ungraded", reward: null, rewardDetails: null, exceptionType: null,

@@ -60,12 +60,14 @@ export default function VerifierPanel({ config, data, actions }: Props) {
   // none of production's 24 integrity trials has one (2026-11-03), and their graders
   // always write `reward`, so the label waits for a real case.
   const integrity = graded && verdict.reward !== null && ranksByPreference(data.verifier.machineResultRole);
+  // Harbor's 0 for a model that refused the task; the label names the reason.
+  const refused = graded && data.verifier.scoreReason === "refusal";
 
   return (
     <div>
       <div className="flex flex-wrap items-center gap-2 border-b border-border-soft bg-elev px-3.5 py-2 text-xs text-muted">
         <Chip tone={graded ? "ok" : "neutral"}>
-          {voided ? "No score" : countedZero ? "Scored 0 · no answer" : notJudged ? "Not graded" : integrity ? "Execution integrity" : graded ? "Scored" : "No score recorded"}
+          {voided ? "No score" : countedZero ? "Scored 0 · no answer" : refused ? "Scored 0 · refusal" : notJudged ? "Not graded" : integrity ? "Execution integrity" : graded ? "Scored" : "No score recorded"}
         </Chip>
         {data.verifier.regrade ? (
           <Chip

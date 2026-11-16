@@ -1029,6 +1029,42 @@ _REFUSED_AGENT = {
 }
 
 
+@pytest.mark.parametrize(
+    ("exception_type", "expected"),
+    [
+        ("AgentSafetyRefusalError", True),
+        ("ContentPolicyViolationError", True),
+        ("AgentTimeoutError", False),
+        ("NonZeroAgentExitCodeError", False),
+    ],
+)
+def test_a_refusal_zero_is_read_from_harbors_table_wherever_it_was_recorded(
+    exception_type, expected
+):
+    """On the trial, the split agent record or a step: Harbor's refusal rows only."""
+    from ge_core.harbor.attempt_outcome import refusal_scored_zero
+
+    info = {"exception_type": exception_type, "exception_message": "no"}
+    step = {"step_name": "build", "exception_info": info}
+    assert refusal_scored_zero({**_SPLIT_GRADE, "exception_info": info}) is expected
+    agent_record = {**_NON_ZERO_AGENT, "exception_info": info}
+    assert refusal_scored_zero(_SPLIT_GRADE, agent_record=agent_record) is expected
+    assert refusal_scored_zero({**_SPLIT_GRADE, "step_results": [step]}) is expected
+    assert not refusal_scored_zero(_SPLIT_GRADE)
+
+
+def test_a_refusal_graded_above_zero_names_no_refusal():
+    """A refusal the verifier graded on an earlier pin keeps its grade, not a reason."""
+    from ge_core.harbor.attempt_outcome import refusal_scored_zero
+
+    graded = {
+        **_SPLIT_GRADE,
+        "exception_info": _REFUSED_AGENT["exception_info"],
+        "verifier_result": {"rewards": {"reward": 0.5}},
+    }
+    assert not refusal_scored_zero(graded)
+
+
 def test_a_split_agent_refusal_with_a_reward_counts():
     """Harbor counts a refusal's reward, so the grader's 0.0 is the attempt's score."""
     from ge_core.harbor.attempt_outcome import graded_agent_error, scored_agent_error

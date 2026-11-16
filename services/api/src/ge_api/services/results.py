@@ -188,6 +188,7 @@ from ge_core.bundle import task_reference_digest
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
+    REFUSAL,
     SCORE_REASON_KEY,
     TIMEOUT_ZERO_KEY,
     AttemptFailure,
@@ -202,6 +203,7 @@ from ge_core.harbor.attempt_outcome import (
     collect_agent_model_call_evidence,
     collect_verifier_stdout,
     graded_agent_error,
+    refusal_scored_zero,
     ungraded_agent_error,
     zero_reward_view,
 )
@@ -1866,9 +1868,16 @@ async def ingest_trial_result(
         # graded timeout made model calls and its empty answer is the agent running out
         # of time, so it earns 0; a `no_answer` also earns 0 after agent output
         # (`answered_or_worked`), and a timeout with no model calls still fails above.
-        score_reason = (
-            None if scored_error else classify_score_reason(evidence.reward_details)
-        )
+        if scored_error:
+            # Harbor's 0 for a refusal names its reason; any other scored agent error
+            # keeps the grade it earned and names none.
+            score_reason = (
+                REFUSAL
+                if refusal_scored_zero(scrubbed_trial, evidence.agent_record)
+                else None
+            )
+        else:
+            score_reason = classify_score_reason(evidence.reward_details)
         if score_reason is not None:
             harbor_payload[SCORE_REASON_KEY] = score_reason
 
