@@ -12,3 +12,10 @@
   status: pass
   method: "Read runs.active in services/zero/src/queries.ts (no limit, as handler.test.ts pins), the useRuns subjects in web/src/data/runs-hooks.ts and ZeroRowsOptions in web/src/lib/zero-reads.tsx against the edited paragraphs; did not re-read the rest of either note."
   details: "A status-filtered search keeps moving runs' job_stage: subjects; runs.active stays unbounded under Code rule 12; waitOffline is gone from the option list."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/reland-4-runs-page-zero"
+  at: "2026-11-16T11:58:52Z"
+  kind: reread
+  status: pass
+  method: "Read the page-stack reset in web/src/app/(app)/runs/runs-table.tsx and useRuns' start handling in web/src/data/runs-hooks.ts against the edited sentence; did not re-read the rest of the note."
+  details: "Only a replica mounting resets a REST-paged stack; a mounted replica's REST fallback pages by offset."
