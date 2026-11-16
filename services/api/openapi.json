@@ -27265,6 +27265,26 @@
         "title": "RunGroupTaskDraft",
         "type": "object"
       },
+      "RunListSelection": {
+        "additionalProperties": false,
+        "description": "A runs query a viewer asks to read, with the custom benchmark it filters to when\nit names one.",
+        "properties": {
+          "customBenchmarkId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custombenchmarkid"
+          }
+        },
+        "title": "RunListSelection",
+        "type": "object"
+      },
       "RunPurgeCountRead": {
         "properties": {
           "count": {
@@ -30014,6 +30034,13 @@
             "maxItems": 100,
             "title": "Resources",
             "type": "array"
+          },
+          "run_lists": {
+            "items": {
+              "$ref": "#/components/schemas/RunListSelection"
+            },
+            "title": "Run Lists",
+            "type": "array"
           }
         },
         "title": "SyncAuthorizationRequest",
@@ -30039,7 +30066,10 @@
               "analysis_evidence",
               "analyze_board",
               "campaign",
-              "improvement_issue"
+              "improvement_issue",
+              "run_extra",
+              "run_benchmark_filter",
+              "run_withheld"
             ],
             "title": "Kind",
             "type": "string"

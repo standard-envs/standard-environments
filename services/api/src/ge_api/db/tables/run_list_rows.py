@@ -142,3 +142,17 @@ class RunListAsk(Base):
         nullable=False,
         server_default=sa.text("(pg_current_xact_id()::text::bigint)"),
     )
+
+
+class RunListFloor(Base):
+    """A pass that narrowed a run, kept per key of its old row: Zero serves the run to a
+    holder of *key* only from a replica row computed at or after *floor_at*."""
+
+    __tablename__ = "run_list_floors"
+    __table_args__ = (sa.Index("ix_run_list_floors_key", "key"),)
+
+    job_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    floor_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+    )

@@ -359,6 +359,7 @@ verified:
     status: pass
 covers:
   - "services/api/src/ge_api/services/run_list_rows.py"
+  - "services/api/src/ge_api/services/run_list_floors.py"
   - "services/api/src/ge_api/db/tables/run_list_rows.py"
   - "services/api/migrations/versions/20261114_run_list_rows.py"
   - "services/api/migrations/versions/20261115_run_list_reads.py"
@@ -3322,7 +3323,9 @@ text alone could not tell. Then a `digest`, the `shape` and `computed_at`. `run_
 holds each run's keys: its audiences, its submitter (none when the submitter is NULL), its
 shares, and each value of a filter a scalar column cannot hold (`dataset:`, `cb:`, `family:`,
 `agent:`). No REST route reads these tables; REST still answers from its own queries, and
-its output is unchanged. The one reader in this layer is `withheld_runs` (below).
+its output is unchanged. The one reader in this layer is `withheld_runs` (below). Zero's runs queries can read
+`run_list_rows` and `run_list_keys` (the replica publishes them, `okf/architectures/zero-display-sync.md`),
+which no page calls yet. The replica publishes neither `run_list_parts` nor `run_list_asks`.
 
 `run_list_parts` holds what some viewers read on top of `row`, one row per key that unlocks it:
 
@@ -3334,7 +3337,7 @@ its output is unchanged. The one reader in this layer is `withheld_runs` (below)
 Parts are rows, never columns, because a reader that filters rows (Zero) cannot hide a column
 from someone who may read the row. `PARTS` in `services/run_list_rows.py` is the registry:
 
-| Part | Key rule | Published |
+| Part | Key rule | Publishable |
 |---|---|---|
 | `row` | none; every reader | yes |
 | `share_part` | `bench:`, `bench_owner:`, or `live:<job>` | yes |
@@ -3462,6 +3465,30 @@ outside it are the ones with no row, an additional grading and any job whose kin
 reader who holds a key of it or a live share of it
 (`test_a_run_whose_row_no_key_of_the_reader_opens_is_not_named_to_it`), so the rule discloses
 no run's id to a stranger.
+
+The withholding ends with the ask, but a Zero replica can trail that commit, so the pass also
+writes `run_list_floors` (revision `3f1d6b9a2c47`): `store_with_floors` in `run_list_floors.py`
+reads what each asked run's stored row shows (`_shown`: its keys other than the filter keys
+`FILTER_KEYS`, the trial rewards in its row and parts, a preference in the row unless a part holds a
+replacement, and each part holding one; a regrade whose source is hidden moves the source's preference
+into parts, so that swap counts, while a new vote, which only changes counts, floors nothing) before and after
+`store_runs`. A run whose rewritten row stopped showing any of them is floored under every key
+its old row held; comparing the rows the pass itself wrote floors a revocation that commits
+mid-pass (`test_a_revocation_landing_mid_pass_still_floors_the_row_it_narrowed`). The floor
+and the rewritten row's `computed_at` share one `clock_timestamp()` read after the pass takes
+its lock, never the transaction's `now()`, which a pass that waited on the lock would date
+before the rows the last holder committed
+(`test_a_run_narrowed_again_gets_a_floor_past_the_row_it_reopened_with`). A run that only
+loses a key is floored too (`test_a_run_that_only_loses_a_key_floors_its_old_key_holders`).
+A floor never reaches a reader who held none of those keys
+(`test_a_floor_reaches_no_reader_who_held_no_key_of_the_old_row`), and a pass that narrows
+nothing writes none (`test_a_pass_that_narrows_nothing_leaves_no_floor`). `authorize` also
+floors a run by id for a reader its live shares reach
+(`test_the_authorize_answer_floors_a_run_its_reader_reaches_by_live_share`). Floors are
+matched on the reader's current keys, so a later holder of a key is answered the ids of runs
+that left it; this is accepted, since an id opens nothing (`run_withheld` already sends
+unreadable ids) and every by-id read re-checks the live rule. Zero's side of the
+rule is in `okf/architectures/zero-display-sync.md`.
 
 ## Custom benchmark source (2026-09-30)
 

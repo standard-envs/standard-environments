@@ -21,6 +21,7 @@ from ge_api.db.tables import (
     RunGroupAttemptExecution,
     RunGroupJob,
     RunListAsk,
+    RunListFloor,
     RunListKey,
     RunListPart,
     RunListRow,
@@ -307,12 +308,44 @@ def keyed_runs_visible(
     )
     if principal is None or principal.is_admin:
         return keyed
-    live = sa.and_(
-        JobSubmission.job_id.in_(run_live_checks(lineage)),
+    return sa.or_(keyed, live_shared_runs(principal, lineage))
+
+
+def stored_live_checks() -> sa.Select:
+    """The jobs whose stored row says `live_check`: the rebuild decides who is a
+    candidate (`run_live_checks`), and a read takes it from the row."""
+    # The flag only picks candidates: the evidence audience and `shared_job` read live,
+    # so a stale flag changes which shared runs a pass lists, never who may read a run.
+    return sa.select(RunListRow.job_id).where(RunListRow.live_check.is_(True))
+
+
+def live_shared_runs(
+    principal: Principal, lineage: sa.CTE | None = None, *, stored: bool = False
+) -> sa.ColumnElement[bool]:
+    """Live-checked jobs (`run_live_checks`, or the *stored* flag) that allow evidence
+    and that `shared_job` lends *principal*: the reader-dependent clause, no key."""
+    candidates = stored_live_checks() if stored else run_live_checks(lineage)
+    return sa.and_(
+        JobSubmission.job_id.in_(candidates),
         AUDIENCES["evidence"](),
         shared_job(principal, JobSubmission.job_id),
     )
-    return sa.or_(keyed, live)
+
+
+async def viewer_run_extras(
+    session: AsyncSession, principal: Principal | None
+) -> list[UUID]:
+    """The listed jobs *principal* reads beyond its keys (`live_shared_runs`, stored);
+    a visitor and an operator have none, since their keys decide every run."""
+    if principal is None or principal.is_admin:
+        return []
+    return sorted(
+        await session.scalars(
+            sa.select(JobSubmission.job_id).where(
+                live_shared_runs(principal, stored=True)
+            )
+        )
+    )
 
 
 def counted_trials(builder: Principal | None) -> sa.ColumnElement[bool]:
@@ -454,6 +487,40 @@ def withheld_runs(
     )
     reached = sa.or_(keyed, RunListRow.job_id == sa.any_(uuid_array(live)))
     refused = sa.and_(keyed, job_visible_to(principal).is_not(True))
+    return (
+        sa.select(RunListRow.job_id)
+        .join(JobSubmission, JobSubmission.job_id == RunListRow.job_id)
+        .where(
+            sa.exists().where(RunListAsk.job_id == RunListRow.job_id),
+            reached,
+            sa.or_(refused, narrowed_row()),
+        )
+        .correlate(None)
+    )
+
+
+def run_floors(keys: Sequence[str], live: Sequence[UUID]) -> sa.Select:
+    """Each run whose old row a holder of *keys* or a reader of *live* shares read, and
+    the time of the last pass that narrowed it (`RunListFloor`)."""
+    # Review finding (a later key holder learns old run ids) stands as accepted: an id
+    # is opaque and opens nothing, as `run_withheld` already sends unreadable ids, and
+    # every by-id read re-checks the live rule; tracking past holders buys nothing.
+    return (
+        sa.select(RunListFloor.job_id, sa.func.max(RunListFloor.floor_at))
+        .where(
+            sa.or_(
+                RunListFloor.key == sa.any_(text_array(keys)),
+                RunListFloor.job_id == sa.any_(uuid_array(live)),
+            )
+        )
+        .group_by(RunListFloor.job_id)
+        .order_by(RunListFloor.job_id)
+    )
+
+
+def narrowed_row() -> sa.ColumnElement[bool]:
+    """Whether the stored `RunListRow` shows any reader more than the live rule gives:
+    a reward or a part's reward not all its readers read, or a hidden preference."""
     shown = sa.select(
         sa.cast(sa.func.jsonb_object_keys(RunListRow.row["trial_rewards"]), sa.Uuid)
     ).correlate(RunListRow)
@@ -486,13 +553,4 @@ def withheld_runs(
         RunListRow.row["human_preference"].as_string().is_not(None),
         ~everyone_reads,
     )
-    return (
-        sa.select(RunListRow.job_id)
-        .join(JobSubmission, JobSubmission.job_id == RunListRow.job_id)
-        .where(
-            sa.exists().where(RunListAsk.job_id == RunListRow.job_id),
-            reached,
-            sa.or_(refused, hidden_reward, stale_part, hidden_preference),
-        )
-        .correlate(None)
-    )
+    return sa.or_(hidden_reward, stale_part, hidden_preference)

@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Collection, Iterable, Mapping, Sequence
+from datetime import datetime
 from typing import Any, NamedTuple
 from uuid import UUID
 
@@ -34,6 +35,8 @@ from ge_api.services.dataset_reads import run_datasets
 from ge_api.services.human_review_results import launch_preferences, regrade_sources
 from ge_api.services.run_group_summaries import without_prose
 from ge_api.services.run_groups import canonical_run_group_digest
+from ge_api.services.run_list_floors import job_ids_bound as _bound
+from ge_api.services.run_list_floors import store_with_floors
 from ge_api.services.run_visibility import (
     HARBOR_RUN_KIND,
     run_audience_keys,
@@ -504,11 +507,6 @@ $$""",
     )
 
 
-def _bound(job_ids: Iterable[UUID]) -> sa.ColumnElement[Any]:
-    """*job_ids* as one array bind, however many there are."""
-    return sa.any_(sa.literal(sorted(set(job_ids)), sa.ARRAY(sa.Uuid)))
-
-
 def _facts(job_ids: Collection[UUID]) -> sa.Select[Any]:
     """Each run's filter and sort facts, with the same predicates the live list uses."""
     status_type = JobSubmission.__table__.c.status.type
@@ -795,9 +793,11 @@ async def calculate_runs(
     return calculated
 
 
-async def store_runs(session: AsyncSession, job_ids: Collection[UUID]) -> int:
-    """Write each asked run's row and keys when its digest moved, and drop the row of
-    a run no longer listed; returns how many rows were written."""
+async def store_runs(
+    session: AsyncSession, job_ids: Collection[UUID], at: datetime | None = None
+) -> int:
+    """Write each asked run's row and keys when its digest moved, stamped *at* (else the
+    transaction's `now()`), and drop an unlisted run's row; returns the rows written."""
     calculated = await calculate_runs(session, job_ids)
     stored = await session.execute(
         sa.select(RunListRow.job_id, RunListRow.digest).where(
@@ -820,6 +820,8 @@ async def store_runs(session: AsyncSession, job_ids: Collection[UUID]) -> int:
         if current.get(job_id) == digest:
             continue
         written.append({"job_id": job_id, **values, "digest": digest, "shape": SHAPE})
+        if at is not None:
+            written[-1]["computed_at"] = at
         keys.extend({"job_id": job_id, "key": key} for key in held)
         parts.extend(
             {"job_id": job_id, "part": part, "key": key, "body": body}
@@ -837,7 +839,7 @@ async def store_runs(session: AsyncSession, job_ids: Collection[UUID]) -> int:
                     for name in written[0]
                     if name != "job_id"
                 },
-                "computed_at": sa.func.now(),
+                "computed_at": sa.func.now() if at is None else at,
             },
         ),
         written,
@@ -857,7 +859,7 @@ async def _answer(
     commits during the pass stays for the next one."""
     async with factory() as session, session.begin():
         await session.execute(sa.select(sa.func.pg_advisory_xact_lock(_LOCK_CLASS, 0)))
-        await store_runs(session, {job_id for _ask, job_id in asked})
+        await store_with_floors(session, {job_id for _ask, job_id in asked}, store_runs)
         await session.execute(
             sa.delete(RunListAsk).where(
                 RunListAsk.ask_id

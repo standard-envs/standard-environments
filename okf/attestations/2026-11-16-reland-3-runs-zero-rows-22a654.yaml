@@ -1,0 +1,343 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/reland-3-fix-l3"
+  at: "2026-11-16T00:19:05Z"
+  kind: reread
+  status: pass
+  method: "Read only the two paragraphs this round added to the run-list part (the replica-lag limit and what Zero does not give a viewer) against run_list_rows.py PARTS, _readers and the row assembly, publication.json and publication.test.ts, queries.ts runScope and visibleRuns, run_visibility.withheld_runs, and the scratch replica-lag proof logs. The rest of the note was not re-read."
+  details: "Adds the replica-lag known limit (reproduced 2026-11-15 on a running zero-cache with a stand-in authorize, not fixed) and the list of values REST shows that Zero does not: unpublished parts, search_text, task family."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/reland-3-fix-l3"
+  at: "2026-11-16T00:22:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because zero-display-sync.md changed. Searched both for run_list, runs.list, withheld, run-list and search_text: no match in either. Neither note was read through."
+  details: "No change; this PR touched only the run-list part of zero-display-sync.md."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/reland-3-fix-l3"
+  at: "2026-11-16T00:22:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because zero-display-sync.md changed. Searched both for run_list, runs.list, withheld, run-list and search_text: no match in either. Neither note was read through."
+  details: "No change; this PR touched only the run-list part of zero-display-sync.md."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T01:50:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Release floors (2026-11-16): named only as dependencies of run-submission.md and zero-display-sync.md; searched each body for run_list, withheld, run_floors, computedAt, runs.list, sync/authorize and floor and found none outside earlier stamps; not re-read in full."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T01:50:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Release floors (2026-11-16): named only as dependencies of run-submission.md and zero-display-sync.md; searched each body for run_list, withheld, run_floors, computedAt, runs.list, sync/authorize and floor and found none outside earlier stamps; not re-read in full."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T01:50:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Release floors (2026-11-16): named only as dependencies of run-submission.md and zero-display-sync.md; searched each body for run_list, withheld, run_floors, computedAt, runs.list, sync/authorize and floor and found none outside earlier stamps; not re-read in full."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T01:50:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Release floors (2026-11-16): named only as dependencies of run-submission.md and zero-display-sync.md; searched each body for run_list, withheld, run_floors, computedAt, runs.list, sync/authorize and floor and found none outside earlier stamps; not re-read in full."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T01:50:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Release floors (2026-11-16): named only as dependencies of run-submission.md and zero-display-sync.md; searched each body for run_list, withheld, run_floors, computedAt, runs.list, sync/authorize and floor and found none outside earlier stamps; not re-read in full."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T01:50:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Release floors (2026-11-16): read the stored run row consumer paragraph (serve_asks loop, record_built_shape); the floors are written inside the pass it describes, so the loop text stands; the rest of the runbook was searched for run_list and floor, not re-read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T01:50:07Z"
+  kind: reread
+  status: pass
+  method: "Read the release-floor paragraphs against run_list_rows._store_with_floors, run_visibility.narrowed_row and run_floors, sync_reads.authorize, queries.ts visibleRuns and handler.ts; held by the three floor tests in test_run_withheld.py and the floor tests in run-paging.test.ts and handler.test.ts."
+  details: "Replaced the Known limit paragraph with the release-floor rule; added the floor paragraph to the withheld-runs section."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T01:50:07Z"
+  kind: reread
+  status: pass
+  method: "Read the release-floor paragraphs against run_list_rows._store_with_floors, run_visibility.narrowed_row and run_floors, sync_reads.authorize, queries.ts visibleRuns and handler.ts; held by the three floor tests in test_run_withheld.py and the floor tests in run-paging.test.ts and handler.test.ts."
+  details: "Replaced the Known limit paragraph with the release-floor rule; added the floor paragraph to the withheld-runs section."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T02:37:38Z"
+  kind: reread
+  status: pass
+  method: "Read both floor paragraphs against run_list_rows._shown and _store_with_floors after the mid-pass revocation fix; held by test_a_revocation_landing_mid_pass_still_floors_the_row_it_narrowed and the three earlier floor tests."
+  details: "The floor now follows the before/after stored rows instead of narrowed_row read before the write."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T02:37:38Z"
+  kind: reread
+  status: pass
+  method: "Read both floor paragraphs against run_list_rows._shown and _store_with_floors after the mid-pass revocation fix; held by test_a_revocation_landing_mid_pass_still_floors_the_row_it_narrowed and the three earlier floor tests."
+  details: "The floor now follows the before/after stored rows instead of narrowed_row read before the write."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T02:39:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Mid-pass floor fix (2026-11-16): named only as dependencies of run-submission.md and zero-display-sync.md; searched each body for _shown, narrowed_row, run_floors and floor, finding only worker-loop's stored run row consumer paragraph, which names the pass and stands; not re-read in full."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T02:39:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Mid-pass floor fix (2026-11-16): named only as dependencies of run-submission.md and zero-display-sync.md; searched each body for _shown, narrowed_row, run_floors and floor, finding only worker-loop's stored run row consumer paragraph, which names the pass and stands; not re-read in full."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T02:39:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Mid-pass floor fix (2026-11-16): named only as dependencies of run-submission.md and zero-display-sync.md; searched each body for _shown, narrowed_row, run_floors and floor, finding only worker-loop's stored run row consumer paragraph, which names the pass and stands; not re-read in full."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T02:39:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Mid-pass floor fix (2026-11-16): named only as dependencies of run-submission.md and zero-display-sync.md; searched each body for _shown, narrowed_row, run_floors and floor, finding only worker-loop's stored run row consumer paragraph, which names the pass and stands; not re-read in full."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T02:39:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Mid-pass floor fix (2026-11-16): named only as dependencies of run-submission.md and zero-display-sync.md; searched each body for _shown, narrowed_row, run_floors and floor, finding only worker-loop's stored run row consumer paragraph, which names the pass and stands; not re-read in full."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T02:39:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Mid-pass floor fix (2026-11-16): named only as dependencies of run-submission.md and zero-display-sync.md; searched each body for _shown, narrowed_row, run_floors and floor, finding only worker-loop's stored run row consumer paragraph, which names the pass and stands; not re-read in full."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T03:06:44Z"
+  kind: reread
+  status: pass
+  method: "Read both floor paragraphs against _store_with_floors (clock_timestamp after the lock, passed to store_runs and the floor upsert) and the three new floor tests."
+  details: "Floors and rewritten rows now share one clock read taken after the pass's lock, not the transaction's now(); key-loss-only and repeat-narrowing tests named."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T03:06:44Z"
+  kind: reread
+  status: pass
+  method: "Read both floor paragraphs against _store_with_floors (clock_timestamp after the lock, passed to store_runs and the floor upsert) and the three new floor tests."
+  details: "Floors and rewritten rows now share one clock read taken after the pass's lock, not the transaction's now(); key-loss-only and repeat-narrowing tests named."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T03:06:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Floor clock fix (2026-11-16): named only as dependencies; searched each body for floor, computed_at, clock_timestamp and now(), finding nothing about the floor pass beyond worker-loop's consumer paragraph, which stands; not re-read in full."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T03:06:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Floor clock fix (2026-11-16): named only as dependencies; searched each body for floor, computed_at, clock_timestamp and now(), finding nothing about the floor pass beyond worker-loop's consumer paragraph, which stands; not re-read in full."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T03:06:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Floor clock fix (2026-11-16): named only as dependencies; searched each body for floor, computed_at, clock_timestamp and now(), finding nothing about the floor pass beyond worker-loop's consumer paragraph, which stands; not re-read in full."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T03:06:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Floor clock fix (2026-11-16): named only as dependencies; searched each body for floor, computed_at, clock_timestamp and now(), finding nothing about the floor pass beyond worker-loop's consumer paragraph, which stands; not re-read in full."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T03:06:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Floor clock fix (2026-11-16): named only as dependencies; searched each body for floor, computed_at, clock_timestamp and now(), finding nothing about the floor pass beyond worker-loop's consumer paragraph, which stands; not re-read in full."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T03:06:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Floor clock fix (2026-11-16): named only as dependencies; searched each body for floor, computed_at, clock_timestamp and now(), finding nothing about the floor pass beyond worker-loop's consumer paragraph, which stands; not re-read in full."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T03:21:58Z"
+  kind: reread
+  status: pass
+  method: "Read the floor paragraph against sync_reads.zero_millis, zero-cache 1.11.3 timestampToFpMillis (types/pg.js) and queries.ts visibleRuns; held by the sub-millisecond floor test and the two-floor run-paging test."
+  details: "Floors are now sent in Zero's own fractional milliseconds, not floored to whole ms."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T03:21:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Sub-ms floor fix (2026-11-16): named only as dependencies of zero-display-sync.md; searched each for floor, computedAt and millisecond, finding none about run floors; not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T03:21:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Sub-ms floor fix (2026-11-16): named only as dependencies of zero-display-sync.md; searched each for floor, computedAt and millisecond, finding none about run floors; not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:03:06Z"
+  kind: reread
+  status: pass
+  method: "Read the release-floor paragraphs against run_list_rows._shown (preference compared by value in the row and each part) and run_visibility.run_floors (live-share ids); held by the preference-swap and live-share floor tests."
+  details: "_shown now carries each preference by value, so a swapped preference floors its run."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:03:06Z"
+  kind: reread
+  status: pass
+  method: "Read the release-floor paragraphs against run_list_rows._shown (preference compared by value in the row and each part) and run_visibility.run_floors (live-share ids); held by the preference-swap and live-share floor tests."
+  details: "_shown now carries each preference by value, so a swapped preference floors its run."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:26:33Z"
+  kind: reread
+  status: pass
+  method: "Read the release-floor paragraphs against run_list_rows._shown: the row preference token requires no part holding human_preference; part tokens are per part key, not per value; held by the regrade floor assertion and test_a_new_review_vote_changes_preferences_and_floors_no_run."
+  details: "Preferences are no longer compared by value, so a review vote writes no floor."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:26:33Z"
+  kind: reread
+  status: pass
+  method: "Read the release-floor paragraphs against run_list_rows._shown: the row preference token requires no part holding human_preference; part tokens are per part key, not per value; held by the regrade floor assertion and test_a_new_review_vote_changes_preferences_and_floors_no_run."
+  details: "Preferences are no longer compared by value, so a review vote writes no floor."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:31:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Preference-token fix (2026-11-16): named only as dependents of run-submission.md and zero-display-sync.md; searched each for run_list_floors, release floor and _shown, finding none; not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:31:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Preference-token fix (2026-11-16): named only as dependents of run-submission.md and zero-display-sync.md; searched each for run_list_floors, release floor and _shown, finding none; not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:31:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Preference-token fix (2026-11-16): named only as dependents of run-submission.md and zero-display-sync.md; searched each for run_list_floors, release floor and _shown, finding none; not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:31:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Preference-token fix (2026-11-16): named only as dependents of run-submission.md and zero-display-sync.md; searched each for run_list_floors, release floor and _shown, finding none; not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:31:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Preference-token fix (2026-11-16): named only as dependents of run-submission.md and zero-display-sync.md; searched each for run_list_floors, release floor and _shown, finding none; not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:31:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Preference-token fix (2026-11-16): named only as dependents of run-submission.md and zero-display-sync.md; searched each for run_list_floors, release floor and _shown, finding none; not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:44:41Z"
+  kind: reread
+  status: pass
+  method: "Read the release-floor paragraphs against the new run_list_floors.py (store_with_floors, _shown, FILTER_KEYS, job_ids_bound) and run_list_rows._answer, which now passes store_runs in."
+  details: "The floor pass moved to run_list_floors.py unchanged."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:44:41Z"
+  kind: reread
+  status: pass
+  method: "Read the release-floor paragraphs against the new run_list_floors.py (store_with_floors, _shown, FILTER_KEYS, job_ids_bound) and run_list_rows._answer, which now passes store_runs in."
+  details: "The floor pass moved to run_list_floors.py unchanged."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:44:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Floor-module move (2026-11-16): named only as dependents of run-submission.md and zero-display-sync.md; searched each for run_list_floors, _shown and store_with_floors, finding none; not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:44:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Floor-module move (2026-11-16): named only as dependents of run-submission.md and zero-display-sync.md; searched each for run_list_floors, _shown and store_with_floors, finding none; not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:44:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Floor-module move (2026-11-16): named only as dependents of run-submission.md and zero-display-sync.md; searched each for run_list_floors, _shown and store_with_floors, finding none; not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:44:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Floor-module move (2026-11-16): named only as dependents of run-submission.md and zero-display-sync.md; searched each for run_list_floors, _shown and store_with_floors, finding none; not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:44:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Floor-module move (2026-11-16): named only as dependents of run-submission.md and zero-display-sync.md; searched each for run_list_floors, _shown and store_with_floors, finding none; not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:44:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Floor-module move (2026-11-16): named only as dependents of run-submission.md and zero-display-sync.md; searched each for run_list_floors, _shown and store_with_floors, finding none; not re-read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:59:27Z"
+  kind: reread
+  status: pass
+  method: "Read the floor-precision sentence against sync_reads.zero_millis and zero-cache 1.11.3 types/pg.js timestampToFpMillis and db/pg-copy-binary.js decodeTimestamp; held by the 20,000-microsecond sweep test."
+  details: "Floors now take the lower of Zero's text and binary decodings."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:59:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Binary-decoding floor fix (2026-11-16): named only as dependents of zero-display-sync.md; searched each for zero_millis, decodeTimestamp and computedAt, finding none; not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T04:59:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Binary-decoding floor fix (2026-11-16): named only as dependents of zero-display-sync.md; searched each for zero_millis, decodeTimestamp and computedAt, finding none; not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T10:20:47Z"
+  kind: reread
+  status: pass
+  method: "Read the floor paragraph against run_visibility.run_floors and sync_reads.authorize (live ids from run_extra resources); held by the new authorize-level live-share floor test, red with the live ids dropped."
+  details: "Adds the live-share floor through authorize and the accepted later-key-holder id disclosure."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T10:20:49Z"
+  kind: reread
+  status: pass
+  method: "Read the SELECTION_QUERIES sentence against services/zero/src/queries.ts selectionQuery and handler.ts; held by the @ts-expect-error test in handler.test.ts, red (TS2578) with the extractor untyped."
+  details: "The registry now pairs each schema with its extractor."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T10:20:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run_visibility.py changed (a note comment at run_floors); searched it for run_floors, floor and live share, finding none; not re-read."
