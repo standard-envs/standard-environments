@@ -191,13 +191,17 @@ def _bare(schema: JsonValue) -> JsonValue:
 
 #: The `source_digests` key holding the shape of the `SOURCED` parts a pass built.
 SHAPE = "shape"
-#: The `SOURCED` parts' current shape; a listing under another is asked at each control
-#: worker start until a pass stores this one, which no run delays.
+#: A positive figure under this keeps `_DIGITS` significant digits, not four decimals.
+_FINE = 0.0001
+_DIGITS = 6
+#: The `SOURCED` parts' current shape and precision; a listing under another is asked
+#: at each control worker start until a pass stores this one, which no run delays.
 _SHAPE_DIGEST = _digest(
     [
         _bare(model.model_json_schema(mode="serialization"))
         for model in (PublicLeaderboard, PublicAnalysis, PublicMeasures, PublicByTask)
     ]
+    + [[_FINE, _DIGITS]]
 )
 
 
@@ -605,7 +609,7 @@ def _analysis(
         reward for, the mean rounded so float noise moves no digest."""
         found = {
             cell["config"]: PublicAnalysisMean(
-                mean=round(cell["mean"], 4), scored=cell["n_tasks"]
+                mean=_figure(cell["mean"]), scored=cell["n_tasks"]
             )
             for cell in pair["cells"]
         }
@@ -689,9 +693,15 @@ def _analysis(
     )
 
 
+def _figure(value: float) -> float:
+    """A figure to four decimals so float noise moves no digest, or to `_DIGITS`
+    significant digits when positive and under `_FINE`, where four keep under two."""
+    return float(f"{value:.{_DIGITS}g}") if 0 < abs(value) < _FINE else round(value, 4)
+
+
 def _rounded(value: float | None) -> float | None:
-    """A figure rounded so float noise moves no digest."""
-    return None if value is None else round(value, 4)
+    """`_figure`, keeping a missing figure null."""
+    return None if value is None else _figure(value)
 
 
 def _measures(
@@ -731,7 +741,7 @@ def _measures(
                 measures=[measure(name, key) for name in MEASURED],
                 rounds=[
                     PublicRound(
-                        key=r["key"], total=round(r["total"], 4), tasks=r["tasks"]
+                        key=r["key"], total=_figure(r["total"]), tasks=r["tasks"]
                     )
                     for r in rounds
                     if r["config"] == key

@@ -118,10 +118,10 @@ async def _refresh(session, listing) -> int:
 
 
 def test_the_public_shape_digest_is_pinned():
-    """Moves with the leaderboard, analysis, measures or by-task models or pydantic's
-    schema; each move asks every listing one pass at deployment: update on purpose."""
+    """Moves with the leaderboard, analysis, measures or by-task models, pydantic's
+    schema or the figure precision; each asks each listing a pass: update on purpose."""
     assert public_benchmarks._SHAPE_DIGEST == (
-        "063c967dd348a23574a2575178cd1c926ae0215ef3b9b33bba01314649817ff7"
+        "ef30ad8fde1f041d5e2c30af3920fa4901d07d6b973663793b412ee62c7ad896"
     )
 
 

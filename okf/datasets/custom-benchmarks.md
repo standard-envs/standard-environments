@@ -390,7 +390,7 @@ the reads any other signed-in account gets, and writes them through closed model
 
 The `analysis` part (2026-11-13) holds what the landing's two charts draw. It lists each domain with its task count,
 the count of tasks with no domain, and every domain and capability pair of five or more tasks, largest first and equal
-pairs by key. Each pair gives each model's mean reward over it (four decimals) with `scored`, or null where the model
+pairs by key. Each pair gives each model's mean reward over it (rounded as the figures below are) with `scored`, or null where the model
 has none, in the order of `models`. `scored` means what the leaderboard's `covered_tasks` means, over the pair: scored
 coverage, the tasks with an attempt that has a reward. A failed attempt is ungraded and not counted, so a page words the
 count as tasks scored, never tasks run or attempted (the app's "Scored tasks 4 of 6" on hover). Since 2026-11-15 each
@@ -487,7 +487,9 @@ reward, cost and wall time per trial, and the Ranked card's token kinds, thinkin
 gives the registry's aggregate over task means as `value` (a median for the token kinds) and the tasks it was recorded
 on as `tasks` (the app's "recorded on N of M"), and the task means' `median`, which wall time draws. It carries no
 interval or quartile (owner, 2026-11-15: the page draws bars only, no whiskers or box). A key no task recorded for that row has every figure null and
-`tasks` 0, never a 0 figure. `rounds` gives `usage_totals`' one-round sum of each usage key and of total tokens, with the tasks summed. Figures are rounded to four decimals. It counts what the
+`tasks` 0, never a 0 figure. `rounds` gives `usage_totals`' one-round sum of each usage key and of total tokens, with the tasks summed. Figures are rounded to four decimals, and a positive one under 0.0001 keeps six significant digits
+(`public_benchmarks._figure`, 2026-11-15), so a trial that cost $0.0000123 is never published as 0 and a token count is
+never trimmed; `_SHAPE_DIGEST` hashes that rule too, so a change of it asks every listing one pass at deployment. It counts what the
 leaderboard counts: owner-only and draft-revision runs move no figure, and a run on a member's private newer version
 counts as it does on the leaderboard. The part is gated on the leaderboard's digest plus the stored board's
 `computed_at`, so a board rebuild for a correction the page never shows (a backfilled usage value) rebuilds it, and held
