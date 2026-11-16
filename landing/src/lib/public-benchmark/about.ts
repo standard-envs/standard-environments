@@ -32,13 +32,20 @@ export function aboutInfo(doc: Document) {
   card.id = `about-${++made}`;
   card.setAttribute("role", "tooltip");
   card.hidden = true;
-  /** Open or close the card. */
-  const open = (shown: boolean) => { card.hidden = !shown; };
+  // Review finding (#2007 follow-up, a removed tile keeps the listener) does not hold: each (i) is built once per mount,
+  // never per redraw, so a teardown leaves at most one listener per open card, and the next Escape removes it.
+  /** Close the card on Escape, wherever focus is. */
+  const escape = (event: KeyboardEvent) => { if (event.key === "Escape") open(false); };
+  /** Open or close the card; Escape is heard on the document only while it is open, so a hover-opened card closes too. */
+  const open = (shown: boolean) => {
+    card.hidden = !shown;
+    if (shown) doc.addEventListener("keydown", escape);
+    else doc.removeEventListener("keydown", escape);
+  };
   const info = button(doc, "aboutButton", "i", () => open(true));
   info.setAttribute("aria-describedby", card.id);
   info.addEventListener("focus", () => open(true));
   info.addEventListener("blur", () => open(false));
-  info.addEventListener("keydown", event => { if (event.key === "Escape") open(false); });
   const node = el(doc, "span", "about", info, card);
   node.addEventListener("pointerenter", () => open(true));
   node.addEventListener("pointerleave", () => { if (doc.activeElement !== info) open(false); });

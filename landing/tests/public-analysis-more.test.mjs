@@ -707,6 +707,21 @@ test("By task's switch asks for the next measure's part, shows no empty notice b
   assert.deepEqual(values(chart.last.series[0].data), Array.from({ length: 10 }, /** 1000 up by ten. */ (_, index) => 1000 + 10 * index));
 });
 
+test("By task keeps the bars of a part handed over while its own draw is asking for it", /** Fails if the draw that asked paints on from the rows it began with and clears the bars the part's arrival drew. */ async () => {
+  const { root, view, charts, more } = await opened();
+  view.setByTask("input_tokens", byTaskPart(TASKS));
+  // A part already held, as an old Zero's page or a cached query gives it, arrives before the asking draw returns.
+  let asked = 0;
+  more.asks.push = /** Hand the part over at once. */ measure => { asked += 1; view.setByTask(measure, byTaskPart(TASKS)); return more.asks.length; };
+  const drawn = barsOf(root, charts, BY_TASK).options.length;
+  measure(root, "Output tokens", BY_TASK).click();
+  assert.equal(asked, 1, "the part is asked for once");
+  assert.ok(barsOf(root, charts, BY_TASK).options.length - drawn <= 2, "one redraw at most follows the asking draw");
+  assert.equal(tile(root, BY_TASK).querySelector(".barFrame").hidden, false, "the bars show");
+  assert.equal(tile(root, BY_TASK).querySelector(".noPairs"), null);
+  assert.deepEqual(values(barsOf(root, charts, BY_TASK).last.series[0].data), [100, 200, 300, 500, 600, 700, 800, 900, 1000]);
+});
+
 test("By task's search narrows the tasks listed, and the bars follow its first match", /** Fails if the search stops filtering by label or keeps a pick it hides. */ async () => {
   const { root, view, charts, window } = await opened();
   view.setByTask("input_tokens", byTaskPart(TASKS));
@@ -825,7 +840,7 @@ test("each tile's title carries an (i) that opens on focus or hover and closes o
   assert.equal(card.hidden, true);
   info.dispatchEvent(new root.ownerDocument.defaultView.Event("focus"));
   assert.equal(card.hidden, false);
-  info.dispatchEvent(Object.assign(new root.ownerDocument.defaultView.Event("keydown"), { key: "Escape" }));
+  info.dispatchEvent(Object.assign(new root.ownerDocument.defaultView.Event("keydown", { bubbles: true }), { key: "Escape" }));
   assert.equal(card.hidden, true);
   info.parentElement.dispatchEvent(new root.ownerDocument.defaultView.Event("pointerenter"));
   assert.equal(card.hidden, false);
@@ -849,6 +864,43 @@ test("an (i) opened by hover closes when the pointer leaves, and one whose butto
   info.parentElement.dispatchEvent(new window.Event("pointerenter"));
   info.parentElement.dispatchEvent(new window.Event("pointerleave"));
   assert.equal(card.hidden, false, "a focused button keeps its card");
+});
+
+test("Escape closes an (i) opened by hover while focus is elsewhere, and only an open card listens for it", /** Fails if a hover card ignores Escape or a closed card keeps a listener on the document. */ async () => {
+  const { root } = await opened();
+  const doc = root.ownerDocument, window = doc.defaultView;
+  const info = tile(root, "Per round").querySelector(".aboutButton");
+  const card = tile(root, "Per round").querySelector(".aboutCard");
+  const keydown = /** Press *key* with focus on the body. */ key => doc.body.dispatchEvent(Object.assign(new window.Event("keydown", { bubbles: true }), { key }));
+  info.parentElement.dispatchEvent(new window.Event("pointerenter"));
+  assert.equal(card.hidden, false);
+  keydown("a");
+  assert.equal(card.hidden, false, "another key leaves it open");
+  keydown("Escape");
+  assert.equal(card.hidden, true, "Escape closes it with focus on the body");
+  // Review finding (#2007 follow-up, spies never restored) does not hold: `opened` parses a new document for each test.
+  const added = [], removed = [];
+  const { addEventListener, removeEventListener } = doc;
+  doc.addEventListener = /** Note each listener added, then add it. */ (type, listener, ...rest) => { added.push(type); return addEventListener.call(doc, type, listener, ...rest); };
+  doc.removeEventListener = /** Note each listener removed, then remove it. */ (type, listener, ...rest) => { removed.push(type); return removeEventListener.call(doc, type, listener, ...rest); };
+  info.parentElement.dispatchEvent(new window.Event("pointerenter"));
+  info.parentElement.dispatchEvent(new window.Event("pointerleave"));
+  assert.deepEqual([added, removed], [["keydown"], ["keydown"]], "the document listens only while the card is open");
+});
+
+test("Escape closes an (i) its button opened by click, and the document stops listening once it has", /** Fails if a click-opened card ignores Escape away from its button, or Escape leaves its listener behind. */ async () => {
+  const { root } = await opened();
+  const doc = root.ownerDocument, window = doc.defaultView;
+  const info = tile(root, "Per round").querySelector(".aboutButton");
+  const card = tile(root, "Per round").querySelector(".aboutCard");
+  const removed = [];
+  const { removeEventListener } = doc;
+  doc.removeEventListener = /** Note each listener removed, then remove it. */ (type, listener, ...rest) => { removed.push(type); return removeEventListener.call(doc, type, listener, ...rest); };
+  info.click();
+  assert.equal(card.hidden, false);
+  doc.body.dispatchEvent(Object.assign(new window.Event("keydown", { bubbles: true }), { key: "Escape" }));
+  assert.equal(card.hidden, true, "Escape closes it with focus on the body");
+  assert.deepEqual(removed, ["keydown"], "closing by Escape drops the document listener");
 });
 
 test("the (i) card is as wide as the app's own info card, and never wider than its tile", /** Fails if the width drifts from the app tooltip's or loses its bound to the tile. */ () => {

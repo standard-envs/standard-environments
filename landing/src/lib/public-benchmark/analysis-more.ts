@@ -290,8 +290,13 @@ export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule,
     // Opening fires `redraw` and a resize, and drawing resizes the host again; an unchanged scene is drawn only once.
     const scene = JSON.stringify([host.clientWidth, tiles.map(/** *tile*'s pick. */ tile => tile.scene()), t, sources, groups]);
     if (scene === drawn) return;
+    const from = sources;
     const all = tiles.map(/** Whether *tile* drew. */ tile => tile.draw(t, sources, groups, draw));
     drawn = all.every(Boolean) ? scene : null;
+    // A part held already is handed over while By task asks for it, which sets `sources`; the pass then drew from the old ones.
+    // Review finding (#2007 follow-up, three passes and a flicker) does not hold: the passes run in one task, so nothing
+    // paints between them; the redraw runs only on a synchronous hand-over, and `ask` only asks for the picked measure.
+    if (sources !== from) draw();
   }
 
   const started: typeof tiles = [];
