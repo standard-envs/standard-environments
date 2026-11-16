@@ -424,7 +424,7 @@ read.
 
 The charts hold during a run, as the app's Analyze statistics do ("Stored inputs, and a trial scored in a run still
 going" in `okf/architectures/analyze-board.md`), while the `leaderboard` part follows every pass. When the part's
-source or the listing's `shape` has moved and `run_going_on` finds a run on one of the members' task families still going (a job running, or a
+source has moved and `run_going_on` finds a run on one of the members' task families still going (a job running, or a
 failed one awaiting its automatic retry), the pass keeps the stored part and its remembered source. It counts only runs
 with a trial the stranger counts (`counted_trials(STRANGER)`), as each board counts only its builder's (#1830), so an
 owner-only run, which moves no public figure, holds nothing. The run's end
@@ -441,9 +441,7 @@ fails is logged (`unsourced listing ask failed`) and the worker serves on while 
 backoff of 5, 10, 20, then every 30 seconds, until an ask succeeds or the worker stops. The same ask covers
 each listing whose `shape` digest is missing or differs from `_SHAPE_DIGEST`, the hash of the `PublicLeaderboard`,
 `PublicAnalysis` and `PublicMeasures` JSON schemas with their titles and descriptions removed, so a field or type change moves it and a
-docstring edit does not. That pass rebuilds the three parts whatever their source digests say, except that a stored
-`analysis` or `measures` part is held while a run is going, even when only the shape moved. A pass records the current shape only when no part was held under
-an older one, so such a listing is asked again at each control worker start until the run's end rebuilds its held parts; each repeated pass during the run writes only a part whose content moved. Since `measures` (2026-11-15) every listing with members stores a part that can be held, so a mid-run older-shape listing whose `analysis` is the `none:` marker, which recorded the shape at once before, now records it only after the run's end. The start-up ask (`ask_unsourced_listings`) is the only reader of the unrecorded shape; it asks one pass per control worker start, as before, and no other pass is added. The `tasks` and `runs` parts are not covered: a field added to `PublicTaskChunk` asks no pass at
+docstring edit does not. That pass rebuilds the three parts whatever their source digests say, and a run going does not hold it (2026-11-16): a stored `analysis` or `measures` part under an older shape is built again at once from the scores so far, as a listing with no part yet is, and the pass records the current shape, so a deployed field reaches a listing whose run is long. Both are read from the trials (`public_sectors`, and `public_measures`, which reads the stored board only while it carries no mark), not from the held board's statistics, so the rebuild has every new field. The rebuilt part then holds again for the run's end as above, and a part already on the current shape is held exactly as before. Until 2026-11-16 a part under an older shape was held with the rest and the shape was recorded only after the run's end, so a field added by #1947 (`means`, `thin`) was missing from the stored `analysis` of a listing with a run going. The start-up ask (`ask_unsourced_listings`) is the only reader of the unrecorded shape; it asks one pass per control worker start, as before, and no other pass is added. The `tasks` and `runs` parts are not covered: a field added to `PublicTaskChunk` asks no pass at
 start-up and lands on a listing's next pass for any reason, since every pass rebuilds the `tasks` parts, and one added
 to `PublicRunChunk` lands only when that chunk's fingerprint moves. With no run going, the pass that rewrites the `leaderboard` part rewrites this one too. This
 delays a result a signed-out visitor expects, on every lane alike: while any such run on a member's family is going, the
