@@ -85,12 +85,12 @@ class FakeRunners:
     def __init__(
         self,
         *,
-        queued: bool = True,
+        queued: bool | list[bool] = True,
         busy: bool = False,
         remove_error: Exception | None = None,
     ) -> None:
-        """*queued* is the job's state; *busy* makes GitHub refuse a removal and
-        *remove_error* is what taking a runner back by id raises."""
+        """*queued* is the job's state, or one answer per call with the last kept;
+        *busy* makes GitHub refuse a removal; *remove_error* fails a take-back."""
         self.queued = queued
         self.busy = busy
         self.remove_error = remove_error
@@ -99,7 +99,9 @@ class FakeRunners:
         self.removed: list[int | str] = []
 
     async def still_queued(self, job: ReviewJob) -> bool:
-        """Report the job's state."""
+        """Report the job's state, the next listed answer when there are several."""
+        if isinstance(self.queued, list):
+            return self.queued.pop(0) if len(self.queued) > 1 else self.queued[0]
         return self.queued
 
     async def register(self, job: ReviewJob) -> tuple[int, str]:
@@ -383,13 +385,16 @@ async def test_an_unset_setting_hides_the_route(client, api_app, missing: str) -
     assert runners.registered == [] and batch.requests == []
 
 
-async def test_a_job_id_batch_still_holds_takes_the_new_runner_back() -> None:
-    """Batch has not finished deleting the old VM; the new runner would never start."""
+async def test_a_job_id_batch_still_holds_fails_the_start_and_frees_the_runner() -> (
+    None
+):
+    """Batch has not finished deleting the old VM; the runner would never start, so
+    the delivery fails instead of answering as a redelivery."""
     runners = FakeRunners()
 
-    launched = await launch(JOB, runners, FakeBatch(BatchJobExists("taken")), SHAPE)
+    with pytest.raises(BatchJobExists, match="taken"):
+        await launch(JOB, runners, FakeBatch(BatchJobExists("taken")), SHAPE)
 
-    assert launched is False
     assert runners.removed == [901]
 
 
@@ -415,16 +420,37 @@ async def test_a_failed_take_back_does_not_hide_why_the_vm_never_started(
     assert "review-runner-4242" in caplog.text
 
 
-async def test_a_failed_take_back_of_a_held_job_id_still_starts_nothing(
+async def test_a_failed_take_back_of_a_held_job_id_still_raises_that_it_is_held(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """The delivery is answered as a redelivery; the runner left behind is logged."""
+    """The held id is the error raised, and the runner left behind is logged."""
     runners = FakeRunners(remove_error=RuntimeError("github is down"))
 
-    launched = await launch(JOB, runners, FakeBatch(BatchJobExists("taken")), SHAPE)
+    with pytest.raises(BatchJobExists, match="taken"):
+        await launch(JOB, runners, FakeBatch(BatchJobExists("taken")), SHAPE)
+
+    assert "review-runner-4242" in caplog.text
+
+
+async def test_a_job_cancelled_while_its_vm_was_created_loses_both() -> None:
+    """The `completed` delivery found nothing to delete, so `launch` undoes it."""
+    runners, batch = FakeRunners(queued=[True, False]), FakeBatch()
+
+    launched = await launch(JOB, runners, batch, SHAPE)
 
     assert launched is False
-    assert "review-runner-4242" in caplog.text
+    assert runners.removed == ["review-runner-4242"]
+    assert batch.deleted == [VM]
+
+
+async def test_a_job_that_started_while_its_vm_was_created_keeps_it() -> None:
+    """A busy runner is running the job, so its VM stays and the start stands."""
+    runners, batch = FakeRunners(queued=[True, False], busy=True), FakeBatch()
+
+    launched = await launch(JOB, runners, batch, SHAPE)
+
+    assert launched is True
+    assert runners.removed == [] and batch.deleted == []
 
 
 @pytest.fixture(scope="module")

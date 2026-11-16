@@ -72,3 +72,10 @@
   status: pass
   method: "Re-read the TM-37 controls sentence against CONTAINER_OPTIONS in services/review_runners.py and the Dockerfile; the rest of the note was not re-read."
   details: "TM-37 now says the image has no sudo and no-new-privileges is set, so the unconfined options add no capability and the job cannot reach root's writable /proc/sys."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runners"
+  at: "2026-11-15T22:45:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read the whole note against services/api/src/ge_api/services/review_runners.py (launch, _take_back, retire, Runners and Jobs protocols) and services/api/tests/test_review_runners.py (the launch tests and the new cancel-while-starting tests), and the Flow and route-answer sections against routers/review_runners.py. Did not re-read the image, Terraform or entrypoint sections against their files."
+  details: "Flow step 4 now says a Batch job id still held fails the delivery with 500 after the runner is removed, and that a second GitHub check after the VM is created removes an idle runner and deletes the VM of a job cancelled meanwhile. Two rows added to the route-answer table."

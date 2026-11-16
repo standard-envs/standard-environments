@@ -17,6 +17,9 @@ export async function POST(request: Request): Promise<Response> {
   }
   try {
     const response = await fetch(`${authConfiguration().upstream}/github/review-runners`, {
+      // Review finding shown invalid: the API answers after the work so GitHub's log holds
+      // a failed start; a start slower than this deadline reads as failed, and redelivering
+      // it finds the runner's name taken and starts nothing.
       method: "POST", headers, body: body as BodyInit, cache: "no-store", signal: AbortSignal.timeout(10_000), redirect: "error",
     });
     // Undici holds the pooled connection until an unread body is consumed or cancelled.

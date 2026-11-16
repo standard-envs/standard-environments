@@ -42,7 +42,7 @@ No workflow asks for these labels yet (2026-11-15). `code-review.yml` and `open-
 1. GitHub queues the job and the GitHub App `standardenvs-review-runners` sends a `workflow_job` delivery to `POST /api/github/review-runners`.
 2. The web route (`web/src/app/api/github/review-runners/route.ts`) is outside the AuthKit matcher, because GitHub calls with a signature and no session. It refuses a body over 256 KiB, forwards the raw bytes with `X-Hub-Signature-256` and `X-GitHub-Event` to the API's `/github/review-runners`, and returns the API's status with an empty body, or 503 when the API is unreachable.
 3. The API route checks the signature (HMAC-SHA256 of the raw body under the App's webhook secret) and reads the job: its id, repository, installation, labels and the runner GitHub gave it.
-4. For `queued`, `launch` asks GitHub whether the job still waits, asks for a just-in-time runner configuration named `review-runner-<job id>` carrying the job's own labels, and creates a Batch job of the same name with the configuration in `RUNNER_JIT_CONFIG`.
+4. For `queued`, `launch` asks GitHub whether the job still waits, asks for a just-in-time runner configuration named `review-runner-<job id>` carrying the job's own labels, and creates a Batch job of the same name with the configuration in `RUNNER_JIT_CONFIG`. If Batch still holds that job id from an earlier VM that is being deleted, the runner is removed and the delivery fails with 500, like any Batch refusal. After the VM is created the API asks GitHub once more whether the job still waits. If it was cancelled meanwhile and its runner is idle, the runner is removed and the VM deleted. A cancel that lands after that second check leaves the VM until its 65-minute limit.
 5. Batch starts a VM, the container's entrypoint starts the runner with that configuration, the runner takes its job, runs it and exits, and Batch deletes the VM.
 6. For `completed`, `retire` deletes the Batch job of the runner that ran the job. A job that left the queue without a runner (a newer push cancelled it) has its unused runner removed from GitHub first, then its Batch job deleted. A runner GitHub lists as `busy`, or refuses to delete with 422, keeps its VM.
 
@@ -66,6 +66,8 @@ Without the third label the runners form a pool. A runner left over from a cance
 | Signature missing or not GitHub's | 401 | None; GitHub and Batch are not called |
 | `queued` with both labels, job still waiting | 202 | One runner registered, one Batch job created |
 | `queued` again, or after the job started or ended | 200 | None: the job no longer waits, or GitHub already holds the runner's name (409) |
+| `queued` while Batch still holds the job id | 500 | The runner is removed; no VM starts |
+| `queued` for a job cancelled while its VM was created | 200 | The idle runner is removed and the VM deleted |
 | `completed` with both labels | 200 | The runner's Batch job is deleted |
 | Another event, another action, or other labels | 200 | None |
 
