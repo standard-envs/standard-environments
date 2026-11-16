@@ -257,8 +257,8 @@ export interface VerifierArtifacts {
   readonly rewardDetails: RewardDetails | null;
   /** Harbor exception type when the trial raised. Void iff reward is null. */
   readonly exceptionType: string | null;
-  /** `no_answer`: the verifier scored 0 without judging because the agent gave no output (166). */
-  readonly scoreReason?: "no_answer" | null;
+  /** Why a trial scored 0: `no_answer`, the agent gave no output (166); `refusal`, the model refused the task. */
+  readonly scoreReason?: "no_answer" | "refusal" | null;
   /** True when that no-answer still counts as a 0 because the agent produced output. */
   readonly noAnswerCounts?: boolean;
   /** 166: the platform failed the attempt before scoring (phase, code, detail). */

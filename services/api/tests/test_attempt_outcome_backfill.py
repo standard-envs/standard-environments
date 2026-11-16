@@ -289,6 +289,79 @@ async def test_a_stored_host_attested_trial_reads_its_retained_evidence(
     assert closed == [True]
 
 
+async def test_the_outcome_backfill_command_names_every_trial(
+    monkeypatch, capsys
+) -> None:
+    """Review (PR 2066): every trial the report lists is printed, with no cap."""
+    import contextlib
+    from argparse import Namespace
+    from types import SimpleNamespace
+
+    from ge_api import cli
+    from ge_api.services.attempt_outcome_backfill import (
+        AttemptOutcomeBackfillReport,
+    )
+
+    ids = [uuid4() for _ in range(51)]
+
+    @contextlib.asynccontextmanager
+    async def session_scope():
+        """No database."""
+        yield object()
+
+    async def backfill(session, **_kwargs):
+        """A report naming the same 51 trials in every list."""
+        return AttemptOutcomeBackfillReport(
+            graded_agent_error_trial_ids=list(ids),
+            rescored_agent_exit_trial_ids=list(ids),
+            repaired_job_ids=list(ids),
+            reclassified_trial_ids=list(ids),
+            no_answer_trial_ids=list(ids),
+            refusal_trial_ids=list(ids),
+        )
+
+    async def backfill_verifier_details(session, *_args, **_kwargs):
+        """Every rescored trial's criteria fail to restore."""
+        return SimpleNamespace(backfilled_trial_ids=[], failed_trial_ids=list(ids))
+
+    monkeypatch.setattr(cli, "session_scope", session_scope)
+    monkeypatch.setattr(cli, "get_settings", lambda: SimpleNamespace(bundle_root=None))
+    monkeypatch.setattr(cli, "build_object_storage", lambda _settings: "storage")
+    monkeypatch.setattr(cli, "build_secret_store", lambda _settings: "store")
+    monkeypatch.setattr(
+        cli, "build_private_evidence_storage", lambda *_args: "original"
+    )
+    monkeypatch.setattr(cli, "lane_output_storage_for", lambda *_args: "lanes")
+    monkeypatch.setattr(
+        cli, "_admin_trial_resolver", lambda _user, secrets=None: "resolver"
+    )
+    monkeypatch.setattr(cli, "backfill_attempt_outcomes", backfill)
+    monkeypatch.setattr(cli, "backfill_verifier_details", backfill_verifier_details)
+    args = Namespace(
+        limit=None,
+        job_id=None,
+        dry_run=False,
+        after=None,
+        include_score_reasons=True,
+        include_graded_timeouts=False,
+        include_grader_refusals=False,
+    )
+
+    assert await cli._run_attempt_outcome_backfill(args) == 1
+
+    out = capsys.readouterr().out
+    for label in (
+        "graded_agent_error",
+        "rescored_agent_exit",
+        "repaired_job",
+        "no_answer",
+        "refusal",
+        "criteria_failed",
+    ):
+        assert all(f"{label}: {trial_id}" in out for trial_id in ids), label
+    assert all(f"  {trial_id}\n" in out for trial_id in ids)
+
+
 async def test_the_outcome_backfill_command_opens_stored_trees(monkeypatch) -> None:
     """Review (#654): the command opens stored trees with every store, in a session of
     its own, and builds no identity services (OIDC cannot without a repository)."""
@@ -1627,6 +1700,65 @@ async def test_timeout_repair_does_not_restore_no_answer_label(session, users):
     assert report.graded_agent_error_trial_ids == [trial.trial_id]
     assert report.score_reasons_backfilled == 0
     assert SCORE_REASON_KEY not in trial.harbor_payload
+
+
+@pytest.mark.parametrize(
+    ("primary", "errored", "labelled"),
+    [(0.0, False, True), (0.5, False, False), (0.0, True, False)],
+)
+async def test_a_stored_refusal_at_zero_gets_the_refusal_reason(
+    session, users, primary, errored, labelled
+):
+    """Review (headless, PR 2066): a stored refusal is labelled from the stored result
+    alone, as ingest does; one above 0 or beside an errored dimension is not."""
+    from ge_core.harbor.attempt_outcome import SCORE_REASON_KEY
+
+    trial = _trial(
+        412,
+        payload_extra={
+            "finished_at": FINISHED["finished_at"],
+            "exception_info": {"exception_type": "AgentSafetyRefusalError"},
+            "verifier_result": {"rewards": {"reward": primary}},
+            "_ge_evidence_authority": "host_attested",
+        },
+    )
+    session.add(trial)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=trial.trial_id, dimension="reward", value=primary, status="scored"
+        )
+    )
+    if errored:
+        session.add(
+            TrialReward(
+                trial_id=trial.trial_id,
+                dimension="judge:criterion",
+                value=None,
+                status="errored",
+                error="judge unavailable",
+                kind="llm",
+            )
+        )
+    await session.flush()
+
+    async def resolve(identifier):
+        """A refusal is read from the stored result, never from retained evidence."""
+        raise AssertionError("a refusal needs no retained evidence")
+
+    dry = await backfill_attempt_outcomes(
+        session, include_score_reasons=True, dry_run=True, resolve=resolve
+    )
+    assert SCORE_REASON_KEY not in trial.harbor_payload
+    report = await backfill_attempt_outcomes(
+        session, include_score_reasons=True, resolve=resolve
+    )
+    expected = [trial.trial_id] if labelled else []
+    assert dry.refusal_trial_ids == report.refusal_trial_ids == expected
+    assert report.score_reasons_backfilled == len(expected)
+    assert trial.harbor_payload.get(SCORE_REASON_KEY) == (
+        "refusal" if labelled else None
+    )
 
 
 async def test_timeout_repair_pages_past_unrepairable_grades(session, users):

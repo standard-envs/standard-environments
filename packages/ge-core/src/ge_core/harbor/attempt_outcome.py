@@ -24,6 +24,7 @@ from harbor.agents.installed.base import (
 
 from ge_core.harbor.error_policy import (
     REWARD_VALID_TYPES,
+    refused,
     retry_can_help,
     reward_counts,
 )
@@ -45,6 +46,9 @@ ATTEMPT_OUTCOME_KEY = "_ge_attempt_outcome"
 #: Why a scored attempt scored the way it did, when the verifier said so (166).
 SCORE_REASON_KEY = "_ge_score_reason"
 NO_ANSWER = "no_answer"
+#: The model refused the task and the attempt scored 0; since harbor-patches#99 Harbor
+#: records that 0 without running the verifier.
+REFUSAL = "refusal"
 _NOT_JUDGED_MARKS = ("judge not invoked", "no agent output")
 ATTEMPT_FAILURE_KEY = "_ge_attempt_failure"
 #: Failure codes this module can prove.
@@ -335,6 +339,26 @@ def _finished_graded_agent_error(
     if not kinds:
         return False
     return all(isinstance(kind, str) and reward_counts(kind) for kind in kinds)
+
+
+def refusal_scored_zero(
+    trial_result: Mapping[str, Any], agent_record: Mapping[str, Any] | None = None
+) -> bool:
+    """Whether the primary reward is 0, every recorded exception's reward counts, and
+    one is the agent refusing the task (Harbor's `agent_refused_task` rows)."""
+    verifier = trial_result.get("verifier_result")
+    rewards = verifier.get("rewards") if isinstance(verifier, Mapping) else None
+    score = (
+        rewards.get(PREFERRED_REWARD_DIMENSION)
+        if isinstance(rewards, Mapping)
+        else None
+    )
+    if isinstance(score, bool) or not isinstance(score, (int, float)) or score != 0:
+        return False
+    if not _finished_graded_agent_error(trial_result, agent_record):
+        return False
+    kinds = _recorded_exceptions(trial_result, agent_record) or []
+    return any(isinstance(kind, str) and refused(kind) for kind in kinds)
 
 
 def graded_agent_error(

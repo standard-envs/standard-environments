@@ -1195,7 +1195,7 @@ const trialExceptionSchema = z
     grading_retry_job_id: z.string().uuid().nullable().optional(),
     grading_retry_trial_id: z.string().uuid().nullable().optional(),
     exception_type: z.string().nullable().optional(),
-    score_reason: z.enum(["no_answer"]).nullable().optional(),
+    score_reason: z.enum(["no_answer", "refusal"]).nullable().optional(),
     no_answer_counts: z.boolean().optional(),
     leaderboard_unrecorded: unrecordedReasonWireSchema.nullable().optional(),
     human_preference: humanPreferenceWireSchema.nullable().optional(),

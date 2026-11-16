@@ -73,3 +73,20 @@ it("follows a successful regrade while sharing the original authorized detail", 
   expect(fetch.mock.calls.map(([url]) => String(url)).filter((path) => path.endsWith(`/trials/${TRIAL}`))).toHaveLength(1);
   client.clear();
 });
+
+it("reads a refused trial's score reason off the wire", () => {
+  // Review (PR 2066): `fetchApiTrial` parses every trial detail through this schema.
+  const trial = api.trialWireSchema.parse({
+    trial_id: TRIAL,
+    task_id: null,
+    agent_name: "claude-code",
+    model_name: "claude-sonnet-5-5",
+    exception_type: "AgentSafetyRefusalError",
+    started_at: "2026-11-16T14:00:00Z",
+    finished_at: "2026-11-16T14:01:00Z",
+    cost_usd: null,
+    score_reason: "refusal",
+  });
+
+  expect(trial.score_reason).toBe("refusal");
+});

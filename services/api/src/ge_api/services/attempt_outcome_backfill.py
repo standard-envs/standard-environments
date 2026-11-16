@@ -33,6 +33,7 @@ from ge_core.harbor.attempt_outcome import (
     ATTEMPT_OUTCOME_KEY,
     GRADED_AGENT_ERROR_TYPES,
     NO_ANSWER,
+    REFUSAL,
     SCORE_REASON_KEY,
     TIMEOUT_ZERO_KEY,
     AttemptFailure,
@@ -41,6 +42,7 @@ from ge_core.harbor.attempt_outcome import (
     classify_score_reason,
     classify_step_failures,
     graded_agent_error,
+    refusal_scored_zero,
     scored_agent_error,
     ungraded_agent_error,
 )
@@ -69,6 +71,7 @@ class AttemptOutcomeBackfillReport:
     rewards_errored: int = 0
     score_reasons_backfilled: int = 0
     no_answer_trial_ids: list[UUID] = field(default_factory=list)
+    refusal_trial_ids: list[UUID] = field(default_factory=list)
     reclassified_trial_ids: list[UUID] = field(default_factory=list)
     last_trial_id: UUID | None = None
     page_exhausted: bool = True
@@ -155,6 +158,7 @@ async def backfill_attempt_outcomes(
     reclassified: list[UUID] = []
     rewards_errored = 0
     no_answers: list[UUID] = []
+    refusals: list[UUID] = []
     for trial in trials:
         payload = dict(trial.harbor_payload or {})
         # The timeout repair above never promotes a step-failed trial: its
@@ -163,36 +167,22 @@ async def backfill_attempt_outcomes(
             payload, gateway_requests=_gateway_requests(payload)
         )
         if failure is None:
-            dimensions = (
-                await _retained_no_answer(session, trial, resolve)
-                if include_score_reasons
-                else None
-            )
+            if not include_score_reasons:
+                continue
+            if _stored_refusal_zero(payload):
+                clause = _stored_refusal_clause(trial.trial_id)
+                if await _stamp_score_reason(
+                    session, trial, payload, clause, REFUSAL, dry_run=dry_run
+                ):
+                    refusals.append(trial.trial_id)
+                continue
+            dimensions = await _retained_no_answer(session, trial, resolve)
             if dimensions is not None:
-                reward_clause = _stored_no_answer_clause(trial.trial_id, dimensions)
-                if dry_run:
-                    if not await session.scalar(sa.select(reward_clause)):
-                        continue
-                else:
-                    updated = await session.scalar(
-                        sa.update(Trial)
-                        .where(
-                            Trial.trial_id == trial.trial_id,
-                            Trial.harbor_payload == payload,
-                            reward_clause,
-                        )
-                        .values(
-                            harbor_payload=Trial.harbor_payload.op("||")(
-                                {SCORE_REASON_KEY: NO_ANSWER}
-                            )
-                        )
-                        .returning(Trial.trial_id)
-                        .execution_options(synchronize_session=False)
-                    )
-                    if updated is None:
-                        continue
-                    await session.refresh(trial, ["harbor_payload"])
-                no_answers.append(trial.trial_id)
+                clause = _stored_no_answer_clause(trial.trial_id, dimensions)
+                if await _stamp_score_reason(
+                    session, trial, payload, clause, NO_ANSWER, dry_run=dry_run
+                ):
+                    no_answers.append(trial.trial_id)
             continue
         reclassified.append(trial.trial_id)
         if dry_run:
@@ -207,8 +197,9 @@ async def backfill_attempt_outcomes(
         considered=len(trials),
         reclassified=len(reclassified),
         rewards_errored=rewards_errored,
-        score_reasons_backfilled=len(no_answers),
+        score_reasons_backfilled=len(no_answers) + len(refusals),
         no_answer_trial_ids=no_answers,
+        refusal_trial_ids=refusals,
         reclassified_trial_ids=reclassified,
         last_trial_id=trials[-1].trial_id if trials else None,
         page_exhausted=limit is None or len(trials) < limit,
@@ -249,6 +240,62 @@ async def fail_stored_attempt(
         )
     )
     return int(getattr(result, "rowcount", 0) or 0)
+
+
+async def _stamp_score_reason(
+    session: AsyncSession,
+    trial: Trial,
+    payload: dict,
+    clause: sa.ColumnElement[bool],
+    reason: str,
+    *,
+    dry_run: bool,
+) -> bool:
+    """Stamp *reason* while the payload is unchanged and *clause* holds; a dry run
+    only checks the clause."""
+    if dry_run:
+        return bool(await session.scalar(sa.select(clause)))
+    updated = await session.scalar(
+        sa.update(Trial)
+        .where(
+            Trial.trial_id == trial.trial_id, Trial.harbor_payload == payload, clause
+        )
+        .values(
+            harbor_payload=Trial.harbor_payload.op("||")({SCORE_REASON_KEY: reason})
+        )
+        .returning(Trial.trial_id)
+        .execution_options(synchronize_session=False)
+    )
+    if updated is None:
+        return False
+    await session.refresh(trial, ["harbor_payload"])
+    return True
+
+
+def _stored_refusal_zero(payload: dict) -> bool:
+    """A stored refusal ingest would label: no reason yet, counted evidence, and
+    `refusal_scored_zero` on the stored Harbor result."""
+    return (
+        payload.get(SCORE_REASON_KEY) is None
+        and timeout_grade_evidence(payload.get("_ge_evidence_authority"))
+        and refusal_scored_zero(payload)
+    )
+
+
+def _stored_refusal_clause(trial_id: UUID) -> sa.ColumnElement[bool]:
+    """The stored primary `reward` scored 0 and no dimension errored, as ingest's
+    label needs."""
+    rewards = sa.select(TrialReward.trial_id).where(TrialReward.trial_id == trial_id)
+    return sa.and_(
+        sa.exists(
+            rewards.where(
+                TrialReward.dimension == "reward",
+                TrialReward.status == RewardStatus.SCORED.value,
+                TrialReward.value == 0,
+            )
+        ),
+        ~sa.exists(rewards.where(TrialReward.status != RewardStatus.SCORED.value)),
+    )
 
 
 def _stored_no_answer_clause(

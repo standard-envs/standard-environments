@@ -203,6 +203,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
             no answer
           </Chip>
         ) : null}
+        {verifier.data?.scoreReason === "refusal" ? <Chip tone="warn">refusal</Chip> : null}
         {verifierData?.attemptFailure ? (
           <Chip
             tone="err"

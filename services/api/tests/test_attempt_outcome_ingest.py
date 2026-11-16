@@ -1739,6 +1739,8 @@ def _ingest_agent_error(trial_id: UUID, error: dict, *, split_batch: bool, **usa
 async def test_an_agent_refusal_keeps_its_earned_grade(session, users, split_batch):
     """Harbor counts a refusal's reward (trial 804d2bd2, RandomBench): the grader's 0.0
     is the attempt's score, not a retryable agent_environment_error (issue 1863)."""
+    from ge_core.harbor.attempt_outcome import SCORE_REASON_KEY
+
     trial_id = uuid4()
     refused = {
         "exception_type": "AgentSafetyRefusalError",
@@ -1752,6 +1754,41 @@ async def test_an_agent_refusal_keeps_its_earned_grade(session, users, split_bat
     assert trial.exception_type is None
     assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
     assert await _rows(session, trial_id) == [("reward", 0.0, "scored", None)]
+    # Review (headless): a refused 0 is labelled, whether verifier or Harbor wrote it.
+    assert trial.harbor_payload[SCORE_REASON_KEY] == "refusal"
+
+
+@pytest.mark.parametrize("split_batch", [False, True])
+@pytest.mark.parametrize(
+    ("exception_type", "reason"),
+    [("AgentSafetyRefusalError", "refusal"), ("AgentTimeoutError", None)],
+)
+async def test_a_scored_refusal_names_its_reason(
+    session, users, split_batch, exception_type, reason
+):
+    """Harbor records 0 for a refusal without running the verifier (harbor-patches
+    #99), so the trial reads `refusal`; a scored timeout names no reason."""
+    from ge_api.services.trial_projection import trial_read
+    from ge_core.harbor.attempt_outcome import SCORE_REASON_KEY
+    from ge_core.ports.identity import Principal, Role
+
+    trial_id = uuid4()
+    error = {"exception_type": exception_type, "exception_message": "no"}
+    result, evidence = _ingest_agent_error(trial_id, error, split_batch=split_batch)
+    # Harbor's shape for a refusal: the 0 with no verifier timing.
+    result["verifier_result"] = {"rewards": {"reward": 0}}
+    await ingest_trial_result(
+        session, result, submitted_by="dev-admin", _evidence=evidence
+    )
+    trial = await session.get(Trial, trial_id)
+    assert trial.exception_type is None
+    assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
+    assert trial.harbor_payload.get(SCORE_REASON_KEY) == reason
+    assert await _rows(session, trial_id) == [("reward", 0.0, "scored", None)]
+    read = trial_read(
+        trial, Principal(user_id="dev-admin", role=Role.ADMIN), scored=False
+    )
+    assert read.score_reason == reason
 
 
 @pytest.mark.parametrize("split_batch", [False, True])
@@ -1801,6 +1838,8 @@ async def test_a_refused_agent_with_a_refused_grade_fails(session, users, split_
     failure = trial.harbor_payload[ATTEMPT_FAILURE_KEY]
     assert trial.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"
     assert (failure["phase"], failure["code"]) == ("verifier", "verifier_not_scored")
+    # Review (PR 2066): an unscored grade is no scored 0, so it gets no refusal label.
+    assert "_ge_score_reason" not in trial.harbor_payload
 
 
 async def test_a_refused_step_beside_an_errored_judge_fails(session, users):

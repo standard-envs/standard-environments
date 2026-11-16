@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "Run Outcome Classification"
-description: "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting."
+description: "How a trial's outcome is decided at ingest (scored, no_answer, refusal, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting."
 resource: "packages/ge-core/src/ge_core/harbor/attempt_outcome.py"
 tags:
   - architecture
@@ -253,6 +253,7 @@ file creates no execution, trial evidence, grading event, or outcome projection.
 | --- | --- | --- |
 | scored | the verifier produced reward dimensions | reward rows `scored` |
 | scored + `no_answer` | the verifier scored **0** without judging because the agent gave no output (every retained detail has an explicit numeric 0, an empty criteria list, and a string note saying "judge not invoked"); mixed graded/unjudged or incomplete details never classify the whole trial as `no_answer`. It counts as a scored 0 on every lane when the agent produced output tokens, read from the trial's token total or from any step's `agent_result` when one unmeasured step leaves that total NULL (`answered_or_worked` in `trial_policy.py`), and stays uncounted with none, as a refusal before generation | `score_reason = no_answer`; "no answer" chip; the trial read's `no_answer_counts` (from `no_answer_counts` in `trial_policy.py`) turns the verifier panel's "Not graded" into "Scored 0 · no answer"; the flag applies only that output test, so whether a board counts the trial (an additional grading or a replaced grade does not) stays `counted_trial`'s |
+| scored + `refusal` | the agent refused the task (Harbor's `agent_refused_task` rows: `AgentSafetyRefusalError`, `ContentPolicyViolationError`) and the primary `reward` is 0; since harbor-patches#99 Harbor records that 0 without running the verifier, a refused step ends a multi-step trial, and Claude Code's `model_refusal_fallback` event is the requested model's refusal, so the trial is filed under the model asked for. Ingest labels a refusal only at a 0 (`refusal_scored_zero` in `attempt_outcome.py`), so one an earlier pin graded above 0 gets no reason; either way it counts as a graded agent error on every lane | `score_reason = refusal`; "refusal" chip in the trial header; the verifier panel reads "Scored 0 · refusal" |
 | failed attempt (agent) | the agent phase finished without one model call (`agent_no_model_calls`), the VM raised before the run (`agent_environment_error`), an image could not be pulled (`environment_image_unavailable`), or the model provider ended the run with an error Harbor names transient (`TRANSIENT_AGENT_EXCEPTIONS` in `attempt_outcome.py`: `ApiInternalServerError`, `ApiOverloadedError`, `ApiConnectionClosedError` and `ApiResponseStalledError` record `provider_unavailable`, an automatic agent-stage row in the retry-policy registry, so the group's retry budget reruns them, a one-slot run that kept its failed trial included (`after_trial`, `run-submission.md`). This holds on the Batch lane, whose agent VM record is classified; the Docker lane classifies no agent record, so a mid-run agent error in a single-step Docker run stays a grader failure whatever its cause. Since issue 1863 that includes a `NonZeroAgentExitCodeError` beside a reward on every one-machine run (Docker, sandboxes graded in place, CLI imports without a split agent record): the trial keeps its exception and reads `void` (`outcome_class`), its job fails at the grader stage as `grader_exception`, which Harbor's row retries, and since the agent left its output the trial is `regradable_trial`, so the group offers Regrade beside Retry failed, whose rerun of the agent is the retry Harbor's row means. The split Batch lane stores the same exit as a retryable `agent_environment_error`; giving one-machine runs that classification is issue 1908. A multi-step Docker run's steps are classified (failed attempt (step), below), so a step's 5xx records `provider_unavailable` there too. `ApiRateLimitError` is left out because 65 of its 68 production failures in Oct-Nov 2026 were Antigravity quotas that reset hours later, and it, `UnknownApiError`, `ApiUsageLimitError` and every other exception stay `agent_environment_error`, which is not automatic; `test_every_pinned_api_error_is_classified_for_retry` fails a pin move that adds an unclassified Harbor API error). Whether the failure is retryable follows Harbor's error policy row for its exception (`retry_can_help` in `ge_core/harbor/error_policy.py`, issue 1863; SE kept its own lists before), so a non-zero exit is retryable and a time limit, a refusal, a bad request or an authentication error is not; an image pull stays not retryable, and SE's two task image exceptions keep their own rows | `_ge_attempt_outcome = failed`; reward rows rewritten to `errored` / `agent_failed` |
 | failed launch (task secret) | the task requires a registry variable such as `HF_TOKEN` and the submitter has no usable saved token (`task_secret_missing`, not retried by the platform; save the token in Settings and run it again); refused before any VM boots on the Docker and Batch lanes alike | job `failed`, `last_error` names the Settings entry |
 | failed attempt (verifier) | the judge could not grade, or the grader said in its details that its own run did not score though it wrote a reward (`classify_grader_refusal`, below) (`verifier_not_scored`, retryable as-is; `judge_credential_unusable` and `judge_model_unsupported`, not retryable as submitted: the credential or the model must change). A run group's trial rerun skips a `verifier_not_scored` attempt whose agent output and run tree are kept; it is regraded from its trial page instead (`regradable_trial`, issue 1870) and stays an uncounted failed attempt until that regrade scores it | same, phase `verifier` |
@@ -345,18 +346,22 @@ infrastructure failures, such as a harness install that cannot create its home d
 each step must be such an error, so a refusal beside a non-zero exit fails, while a step that
 refused or timed out does not fail a multi-step attempt whose grading completed. Without a
 reward a refused step fails the attempt, not retried because Harbor's row says so, and a
-timed-out one scores 0 as below. Proven zero-model-call attempts and
-incomplete grader evidence still fail. The agent's error does not force a zero: Harbor's
-grade, including credit for partial output, is retained. Grader timeouts, infrastructure
+timed-out one scores 0 as below; since harbor-patches#99 Harbor writes a refused step's 0
+itself and stops the trial there. Proven zero-model-call attempts and
+incomplete grader evidence still fail. An exhausted budget does not force a zero: Harbor's
+grade, including credit for partial output, is retained. Since harbor-patches#99 a
+refusal is scored 0. Harbor records `reward` 0 for it in place of grading, live and in both
+regrades, and ingest labels it `score_reason = refusal` (`refusal_scored_zero`). Grader timeouts, infrastructure
 exceptions, cancellation, and incomplete evidence keep their existing handling. The
 transcript and run list use the effective exception column; operators can still inspect the
 raw Harbor record.
 A timed-out attempt the verifier left with no reward at all (`ungraded_agent_error`, every
 recorded exception an `AgentTimeoutError`) is a finished attempt that scores 0: ingestion
 reads `zero_reward_view`, which adds `reward: 0.0`, and stores Harbor's payload unchanged
-beside `_ge_timeout_zero`, which the timeout counts below read. No other agent error is
-scored 0: a refusal or a non-zero exit with no reward stays a failed attempt (issue 1863
-removed the `_ge_agent_error_zero` mark, which no production trial carried).
+beside `_ge_timeout_zero`, which the timeout counts below read. SE scores no other agent
+error 0: Harbor writes a refusal's 0 itself (above), and a non-zero exit, or a refusal an
+earlier pin left with no reward, stays a failed attempt (issue 1863 removed the
+`_ge_agent_error_zero` mark, which no production trial carried).
 A verifier that never started (teardown failed after the timeout), a judge that
 printed NOT SCORED, a reward error, or a timeout with no model calls still fails;
 unknown usage does not, so a hung agent also scores 0. Harbor exits non-zero for such a job, so the worker's
@@ -438,7 +443,7 @@ Rules that keep it honest:
   finite `cost_usd`, as its total or under one model in `model_usage`, whatever its
   token counters or a trajectory with no model step say. Claude Code meters a reply it refused
   under the model `<synthetic>` with every counter zero (trial f8adda3f, 2026-11-14,
-  $0.039); that refusal keeps its grade like any other, live and in
+  $0.039); that refusal keeps the grade Harbor recorded (its 0 since harbor-patches#99), live and in
   `attempt-outcome-backfill`, on every lane. A gateway count of zero answered
   requests still outranks the cost, and zero counters with no cost still fail.
 - **A step that started no agent is not a missing agent.** Harbor sets
@@ -1067,6 +1072,13 @@ only: verifier stdout was not retained), rewrites their scored rewards to
 prints the `--after` cursor for the next page, because scored trials never
 gain the outcome key and would otherwise pin `--limit` to the same first page.
 It was run once for the d29caaad group that motivated the ticket.
+
+`--include-score-reasons` also labels a stored refusal `refusal` when ingest would:
+no reason yet, evidence that counts, `refusal_scored_zero` on the stored Harbor result,
+and a stored primary `reward` row scored 0 with no errored row (`_stored_refusal_zero`,
+`_stored_refusal_clause` in `attempt_outcome_backfill.py`). It reads no retained
+evidence. A split Batch refusal recorded only in the agent VM's record is not in the
+stored result, so this pass does not see it. The CLI prints `refusal=` beside `no_answer=`.
 
 `--include-grader-refusals` (issue 1545) also fails stored attempts whose grader
 said it did not score (`backfill_grader_refusals` in

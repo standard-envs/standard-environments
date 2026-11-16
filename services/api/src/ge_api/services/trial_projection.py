@@ -90,6 +90,7 @@ from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
     NO_ANSWER,
+    REFUSAL,
     SCORE_REASON_KEY,
 )
 from ge_core.harbor.regrade_policy import agent_outputs_recorded
@@ -171,6 +172,8 @@ def _attach_attempt_outcome(read: TrialRead, trial: Trial) -> None:
     if payload.get(SCORE_REASON_KEY) == NO_ANSWER:
         read.score_reason = "no_answer"
         read.no_answer_counts = no_answer_counts(payload, trial.n_output_tokens)
+    elif payload.get(SCORE_REASON_KEY) == REFUSAL:
+        read.score_reason = "refusal"
     if payload.get(ATTEMPT_OUTCOME_KEY) != "failed":
         return
     failure = payload.get(ATTEMPT_FAILURE_KEY)
