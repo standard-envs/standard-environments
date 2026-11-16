@@ -39,3 +39,17 @@
   status: pass
   method: "Re-read the image paragraph's new sentence against images/review-runner/Dockerfile (no sudo, /opt/node owned by runner), runners.toml's agy-ci row and the container run of its install text (/opt/node/bin/agy, 1.4.2). Rest of the note not re-read."
   details: "No runner row's install calls sudo; agy-ci copies into /opt/node/bin here."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runners-switch"
+  at: "2026-11-16T13:58:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the lede, Turning it on and the new First run on GitHub section against the facts the lead took from GitHub and Batch for runs 43878389992 and 43878390026; none of them was checked by me against GitHub, Batch or their logs. The Flow, answers, image, VM and settings sections were not re-read."
+  details: "Records the first real run: what it showed and what is still unproven; steps 1 to 5 of Turning it on done."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/review-runners-switch"
+  at: "2026-11-16T13:58:55Z"
+  kind: reread
+  status: pass
+  method: "Re-read the TM-37 row against the two workflows' runs-on notes and review-runners.md: the new push-access sentence and the review trigger. The rest of the note was not re-read."
+  details: "TM-37 states push access is the boundary for queueing many runner jobs, and points its review at the first-run open items."

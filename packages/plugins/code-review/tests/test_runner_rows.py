@@ -1,5 +1,7 @@
 """A card pick (harness and credential kind) finds its runner row; nothing else names a CLI."""
 
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -47,6 +49,21 @@ def test_no_runner_rows_install_calls_sudo() -> None:
     registry = load_registry()
 
     assert [name for name, row in registry.items() if "sudo" in (row.install or "")] == []
+
+
+def test_the_antigravity_install_puts_agy_in_npms_global_bin(tmp_path: Path) -> None:
+    """The row's last line copies the tool next to the CLIs `npm install -g` installs."""
+    last = load_registry()["agy-ci"].install.strip().splitlines()[-1]
+    got, prefix = tmp_path / "got", tmp_path / "prefix"
+    (prefix / "bin").mkdir(parents=True)
+    got.mkdir()
+    (got / "antigravity").write_text("#!/bin/sh\n")
+    env = {**os.environ, "got": str(got), "npm_config_prefix": str(prefix)}
+
+    done = subprocess.run(["bash", "-ec", last], env=env, capture_output=True, text=True)
+
+    assert done.returncode == 0, done.stderr
+    assert os.access(prefix / "bin" / "agy", os.X_OK)
 
 
 def test_a_pick_with_no_row_or_two_rows_is_refused_by_name(tmp_path: Path) -> None:

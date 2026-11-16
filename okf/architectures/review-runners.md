@@ -35,7 +35,7 @@ covers:
 
 A GitHub Actions job whose `runs-on` carries both `self-hosted` and `review` runs on a VM in our GCP project. The API starts one VM for each such job when GitHub queues it and deletes it when the job ends. The workflow file, its steps, its secrets and what it posts are GitHub's as before; only the machine is ours.
 
-Both review workflows ask for these labels (2026-11-16): the `review` job of `code-review.yml`, which `code-review-base-change.yml` also calls, and of `open-code-review.yml`. Their steps, secrets and posts are unchanged; only `runs-on` moved off `ubuntu-latest`. With the App not installed on this repository, no delivery reaches the route and a `review` job waits for a runner until GitHub gives up on it, so step 5 of "Turning it on" comes before the first run.
+Both review workflows ask for these labels (2026-11-16): the `review` job of `code-review.yml`, which `code-review-base-change.yml` also calls, and of `open-code-review.yml`. Their steps, secrets and posts are unchanged; only `runs-on` moved off `ubuntu-latest`. Without the App installed on this repository, no delivery reaches the route and a `review` job waits for a runner until GitHub gives up on it; the first run on 2026-11-16 was served, so the install was in place.
 
 A review card set to Off in Settings, Plugins is read inside the job, so an Off card still starts one VM per pull request, as it started one hosted machine before; the job then ends green with no review and the VM is deleted.
 
@@ -105,7 +105,7 @@ All five are in `ge-main-control-plane-env` (`infra/main-vm/env.example`): `GE_A
 
 ## Turning it on
 
-Each step changes production and needs the principal's yes. Steps 1 to 4 were done on 2026-11-16; step 5 is the last one.
+Each step changes production and needs the principal's yes. Steps 1 to 5 were done by 2026-11-16; the first run's deliveries came through the App's install.
 
 1. Apply `infra/control-plane/dev` and read `terraform output review_runner_service_account` (done 2026-11-16).
 2. Build and push the image from a clean checkout, and note its digest (done 2026-11-16):
@@ -116,18 +116,29 @@ Each step changes production and needs the principal's yes. Steps 1 to 4 were do
    ```
 3. Add the five settings as a new version of `ge-main-control-plane-env` and rewrite the VM's env file ([main VM](../runbooks/main-vm.md)) (done 2026-11-16).
 4. Set the App's webhook URL to `https://dev.standardenvs.com/api/github/review-runners` (done 2026-11-16).
-5. Install the App on this repository alone.
+5. Install the App on this repository alone (done by 2026-11-16).
 
 ## Turning it off
 
 Revert the `runs-on` line of the `review` job in `code-review.yml` and `open-code-review.yml` to `ubuntu-latest`. A pull request runs its own copy of a workflow, so the revert's own reviews run where its files say: on GitHub's machines. Until that PR merges, other open pull requests still ask for the runners. The settings, the App and the image can stay; with no workflow asking for the labels, the route starts nothing.
 
-## Not yet proven on GitHub (2026-11-15)
+## First run on GitHub (2026-11-16)
 
-The tests use stand-ins for GitHub and Batch. These five are checked by the first real run on these runners:
+The tests use stand-ins for GitHub and Batch. The first real run was the two review workflows on pull request 2026: run 43878389992 (Code review) and run 43878390026 (Open Code Review).
 
-- that an installation token with `administration: write` may call `generate-jitconfig`;
-- that a just-in-time runner carries only the labels it was given;
-- that GitHub answers 422 when asked to delete a runner that is running a job;
-- how long a Batch VM takes to start, which delays the review's start by that much;
-- that `kernel.apparmor_restrict_unprivileged_userns` is 0 or absent on the VM's Debian 12 host, and that the image built without sudo runs the runner (no image was built after the sudo was dropped).
+What it showed:
+
+- `generate-jitconfig` worked with `administration: write`. Both `queued` deliveries answered 202 at 13:42:45 UTC, and each job ran on the runner named for it (`review-runner-133337396457`, `review-runner-133337396301`).
+- Each job's labels were `self-hosted,review,review-<run id>-1`, and each job ran on its own runner.
+- A Batch VM took 2 min 20 s and 2 min 36 s to start the jobs: queued at 13:42:39, started at 13:44:59 and 13:45:15.
+- `kernel.apparmor_restrict_unprivileged_userns` is not 1 on the VM's host: the sandbox step read it and passed in 27 ms without calling sudo. The image built without sudo ran the runner.
+- Code review ran its full review in Codex (`codex`, `gpt-6-luna`, effort `xhigh`, `sign_in`, seven reviewers, `status: complete`) and posted 2 findings, in 9 min 2 s. Open Code Review read its card, which was Off, skipped its review steps and ended green in 21 s.
+- After each job ended, its runner was gone from GitHub's list and its Batch job was deleted (`DELETION_IN_PROGRESS` within 15 s of the job's end).
+- Deliveries for other workflows' jobs, which carry no `review` label, were answered 200 and started nothing.
+
+Still unproven:
+
+- that a just-in-time runner carries only the labels it was given: the runner's own label list was not read before it was removed;
+- that GitHub answers 422 when asked to delete a runner that is running a job: no run exercised it;
+- whether Codex's sandbox ran inside the container or fell back: the review completed either way, and the session's sandbox mode was not read;
+- Open Code Review's review steps on these machines: its card was Off.
