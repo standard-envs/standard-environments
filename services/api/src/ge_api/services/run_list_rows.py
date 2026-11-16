@@ -83,27 +83,25 @@ OWNER_KEY = "owner"
 
 
 class Part(NamedTuple):
-    """One part a viewer reads of a stored run: the key prefixes that unlock it, and
-    whether a filtering reader may publish it to the key's holders."""
+    """One part a viewer reads of a stored run: the key prefixes that unlock it."""
 
     name: str
     keys: tuple[str, ...]
-    published: bool
 
 
 #: Every part, stored as a row per key so a filtering reader can publish it per key.
 PARTS = (
     # In `run_list_rows`: whoever holds any of the run's `run_list_keys`.
-    Part("row", (), published=True),
+    Part("row", ()),
     # Trials a share opens; `live:<job>` once `shared_job` holds for the reader.
-    Part("share_part", ("bench:", "bench_owner:", "live:"), published=True),
+    Part("share_part", ("bench:", "bench_owner:", "live:")),
     # Each trial submitter's own trials; never published for now.
-    Part("submitter_part", ("user:",), published=False),
+    Part("submitter_part", ("user:",)),
     # `RunOwnerPart` under `OWNER_KEY`; a reader lays it over for whom `viewer_owns`
     # holds, the submitter or an admin unless the run is private, never by key.
-    Part("owner_part", (), published=False),
+    Part("owner_part", ()),
     # What an operator reads past the row, purged runs included.
-    Part("evidence_part", (EVIDENCE_KEY,), published=True),
+    Part("evidence_part", (EVIDENCE_KEY,)),
 )
 #: A run's row columns, sorted keys, and `(part, key, body)` per stored part.
 Calculated = tuple[dict[str, Any], list[str], list[tuple[str, str, dict[str, Any]]]]
