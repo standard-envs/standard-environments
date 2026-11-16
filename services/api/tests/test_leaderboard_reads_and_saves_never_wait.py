@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 import sqlalchemy as sa
+from fastapi import HTTPException
 from leaderboard_groups_support import comparison_document, seed_comparison_evidence
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import (
@@ -29,6 +30,7 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.leaderboard_model_schemas import LeaderboardModelSettingsWrite
+from ge_api.routers import custom_benchmarks as benchmark_routes
 from ge_api.routers import leaderboard_model_groups as model_group_routes
 from ge_api.routers.custom_benchmarks import (
     preview_leaderboard_group,
@@ -36,9 +38,14 @@ from ge_api.routers.custom_benchmarks import (
     read_leaderboard_groups_summary,
     read_leaderboard_settings,
     update_leaderboard_groups,
+    update_leaderboard_settings,
 )
-from ge_api.schemas import LeaderboardComparisonGroup, LeaderboardGroupsWrite
-from ge_api.services import analyze_stats
+from ge_api.schemas import (
+    BenchmarkLeaderboardSettingsWrite,
+    LeaderboardComparisonGroup,
+    LeaderboardGroupsWrite,
+)
+from ge_api.services import analyze_stats, leaderboard_groups
 from ge_api.services import leaderboard_model_groups as groups
 from ge_api.services.custom_benchmarks import load_owned
 from ge_api.services.leaderboard_model_refresh import (
@@ -142,6 +149,68 @@ async def test_a_group_save_still_locks_the_benchmark_row(
             benchmark.benchmark_id, body, PRINCIPAL, saver
         )
     assert saved.status_code == 200
+
+
+def _save_view(read: str, benchmark: CustomBenchmark, view: dict, session):
+    """Save a settings or groups read's *view* back as it showed it, with its token."""
+    if read == "settings":
+        settings = BenchmarkLeaderboardSettingsWrite(
+            version=view["version"],
+            task_ids=None,
+            ignore_task_versions=view["ignore_task_versions"],
+        )
+        return update_leaderboard_settings(
+            benchmark.benchmark_id, settings, PRINCIPAL, session
+        )
+    body = LeaderboardGroupsWrite.model_validate(
+        {"version": view["version"], "groups": view["groups"]}
+    )
+    return update_leaderboard_groups(benchmark.benchmark_id, body, PRINCIPAL, session)
+
+
+async def _change(read: str, benchmark: CustomBenchmark, session: AsyncSession):
+    """Save one change to what *read* shows, from a fresh read of it."""
+    view = json.loads((await _read(read, benchmark, {}, session)).body)
+    if read == "settings":
+        view["ignore_task_versions"] = not view["ignore_task_versions"]
+    else:
+        view["groups"] = [*view["groups"], comparison_document(view)]
+    assert (await _save_view(read, benchmark, view, session)).status_code == 200
+
+
+@pytest.mark.parametrize("read", ["settings", "groups"])
+async def test_a_view_a_save_committed_into_cannot_be_saved_back(
+    isolated_engine: AsyncEngine, monkeypatch, read: str
+) -> None:
+    """A save committing between a read's queries leaves that read's token stale, so its
+    view saved back gets a conflict, while a fresh read's view saves."""
+    factory, benchmark, _groups = await _committed(isolated_engine)
+    # Settings: after the benchmark row loads; groups: after the saved groups load.
+    module = benchmark_routes if read == "settings" else leaderboard_groups
+    name = "read_settings" if read == "settings" else "visible_benchmark_group_tasks"
+    step, straddled = getattr(module, name), asyncio.Event()
+
+    async def a_save_mid_read(*args, **kwargs):
+        """Commit one change from another session before the read's next query, once."""
+        if not straddled.is_set():
+            straddled.set()
+            async with factory() as other:
+                await _change(read, benchmark, other)
+        return await step(*args, **kwargs)
+
+    monkeypatch.setattr(module, name, a_save_mid_read)
+    # The read holds its admission slot while the save commits, as in two API processes.
+    monkeypatch.setattr(leaderboard_admission, "PRINCIPAL_SLOTS", _SlotPerCall())
+    async with factory() as reader:
+        view = json.loads((await _read(read, benchmark, {}, reader)).body)
+    assert straddled.is_set()
+    async with factory() as saver:
+        with pytest.raises(HTTPException) as stale:
+            await _save_view(read, benchmark, view, saver)
+    assert stale.value.status_code == 409
+    async with factory() as reader, factory() as saver:
+        fresh = json.loads((await _read(read, benchmark, {}, reader)).body)
+        assert (await _save_view(read, benchmark, fresh, saver)).status_code == 200
 
 
 async def _built_setup(
@@ -302,7 +371,9 @@ async def test_a_save_during_a_build_leaves_the_setup_dirty_for_the_next_pass(
             await _save(saver, principal, row, audience, body)
     finally:
         release.set()
-    assert await building
+        # Joined on every path, so a failed wait or save leaves no build running.
+        [marked] = await asyncio.gather(building, return_exceptions=True)
+    assert marked is True
     async with factory() as after:
         stamped = await after.get(LeaderboardModelSettings, row.id)
         assert stamped is not None and stamped.dirty
@@ -362,7 +433,9 @@ async def test_a_build_counts_failures_in_the_windows_it_read(
             await _save(saver, principal, row, audience, widened)
     finally:
         release.set()
-    assert await building
+        # Joined on every path, so a failed wait or save leaves no build running.
+        [marked] = await asyncio.gather(building, return_exceptions=True)
+    assert marked is True
     async with factory() as after:
         assert await analyze_stats._group_windows(after, row.id) != read_windows
     assert stored[0] == read_windows
