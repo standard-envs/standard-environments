@@ -206,8 +206,8 @@ async def record_listing(
 
 
 def _claimable(candidate: type[UserCliModels], now: datetime) -> sa.ColumnElement[bool]:
-    """A `candidate` row with a request no live lease covers, whose principal holds no
-    live lease at *now*: what one claim can lease."""
+    """A `candidate` row holding an unleased request, for a principal with no active
+    listing lease at *now*: what one claim can lease."""
     stamp = sa.bindparam("listing_now", now, type_=sa.DateTime(timezone=True))
     return sa.and_(
         candidate.requested != sa.text("'[]'::jsonb"),

@@ -85,8 +85,8 @@ keeps no state on its host and Harbor already installs the picked release per tr
    `ge_worker_queues`. Empty queues have no timer; outstanding leases wake at their
    actual earliest expiry, and failed queue operations back off from one second,
    doubling with no ceiling; the `cli-listing-asks` reconcile row wakes the consumer
-   every 5 minutes while a claim could lease a request, one no live lease covers whose
-   principal holds none. A refused NOWAIT
+   every 5 minutes while an unleased request belongs to a principal with no active
+   listing lease, which is when a claim could lease it. A refused NOWAIT
    row lock (SQLSTATE 55P03) logs at WARNING and backs off the same way; every other
    failure logs at ERROR with its traceback. The 30-second
    Schedule is removed; stored lists have no periodic TTL scan.

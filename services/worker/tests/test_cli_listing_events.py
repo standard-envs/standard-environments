@@ -21,6 +21,7 @@ from test_cli_model_listing import (
     _deps,
 )
 
+from ge_api.db.clock import database_now
 from ge_api.db.tables import User, UserCliModels
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.user_cli_models import (
@@ -467,6 +468,17 @@ async def settle(queue):
         queue.notices.get_nowait()
 
 
+async def expire_leases(pending):
+    """End every live lease by moving its deadline into the past, as the clock would."""
+    async with pending() as session, session.begin():
+        past = (await database_now(session) - timedelta(seconds=1)).isoformat()
+        for row in await session.scalars(sa.select(UserCliModels)):
+            row.requested = [
+                {**request, "claimed_until": request["claimed_until"] and past}
+                for request in row.requested
+            ]
+
+
 async def test_the_reconcile_wakes_the_consumer_only_while_a_listing_waits(queue):
     """The `cli-listing-asks` pass sends the queue's notice for a request a claim could
     lease, so a request delayed by a long backoff is picked up within one period."""
@@ -480,10 +492,11 @@ async def test_the_reconcile_wakes_the_consumer_only_while_a_listing_waits(queue
     notice = await asyncio.wait_for(queue.notices.get(), 2)
     assert notice == listing.LISTING_QUEUE_SUBJECT
     async with pending() as session, session.begin():
-        await claim_listings(session, lease=timedelta(seconds=1.5), limit=1)
+        await claim_listings(session, lease=listing.LISTING_LEASE, limit=1)
     await settle(queue)
     assert await listing.wake_for_waiting_listings(pending) is False
-    await asyncio.sleep(1.5)
+    await expire_leases(pending)
+    await settle(queue)
     assert await listing.wake_for_waiting_listings(pending) is True
     notice = await asyncio.wait_for(queue.notices.get(), 2)
     assert notice == listing.LISTING_QUEUE_SUBJECT
@@ -504,11 +517,12 @@ async def test_the_reconcile_leaves_a_request_its_principal_holds_to_the_lease(q
         )
     await settle(queue)
     async with pending() as session, session.begin():
-        claims = await claim_listings(session, lease=timedelta(seconds=1.5), limit=2)
+        claims = await claim_listings(session, lease=listing.LISTING_LEASE, limit=2)
     assert len(claims) == 1
     await settle(queue)
     assert await listing.wake_for_waiting_listings(pending) is False
-    await asyncio.sleep(1.5)
+    await expire_leases(pending)
+    await settle(queue)
     assert await listing.wake_for_waiting_listings(pending) is True
     notice = await asyncio.wait_for(queue.notices.get(), 2)
     assert notice == listing.LISTING_QUEUE_SUBJECT

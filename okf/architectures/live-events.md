@@ -596,8 +596,8 @@ for a notice, reconnect or shutdown; blocked requests wait for their principal's
 latest active lease expiry, and a failed database operation backs off from one second,
 doubling with no ceiling (Code rule 12), cut short by a notice. The reconcile's
 `cli-listing-asks` row (`wake_cli_listing_asks`, every 5 minutes, only where listings
-are enabled) sends that notice when a claim could lease a request: one no live lease covers,
-whose principal holds no live lease.
+are enabled) sends that notice while an unleased request belongs to a principal with no
+active listing lease, which is when a claim could lease it.
 The deadline session closes before waiting. Its `FOR UPDATE NOWAIT` turns a locked
 ready request into failure backoff. A plain read would repeatedly schedule
 zero delay; skipping the row would wait indefinitely after an unchanged unlock,
