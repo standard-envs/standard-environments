@@ -205,9 +205,16 @@ async def test_a_stamp_that_waited_for_the_lock_does_not_write_over_the_holders(
             .values(last_used_at=holders)
         )
         waiting = asyncio.create_task(queued())
-        # Review finding shown invalid: an unconditional write overwrites the holder's
-        # time whether or not the task had queued by now, so the assertion below holds.
         await asyncio.sleep(0.3)
+        async with factory() as probe:
+            blocked = await probe.scalar(
+                sa.text(
+                    "SELECT count(*) FROM pg_stat_activity"
+                    " WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                    " AND query LIKE 'UPDATE user_credentials%'"
+                )
+            )
+        assert blocked == 1, "the stamp never reached the row lock"
         assert not waiting.done()
     await waiting
 
