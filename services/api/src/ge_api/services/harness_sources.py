@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from ge_api.services import harness_upstream
 from ge_api.services.agent_catalog import list_agent_catalog
 from ge_api.services.harness_workers import source_thread
-from ge_core.harbor.custom_agents import custom_agent_binding
+from ge_core.harbor.custom_agent_loader import custom_agent_binding
 from ge_core.harbor.harness_sources import (
     HARBOR_IMPLEMENTATIONS,
     ORIGINAL_REPOSITORIES,

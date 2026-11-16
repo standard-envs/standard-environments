@@ -15,6 +15,7 @@ sources:
 covers:
   - "packages/ge-core/src/ge_core/benchmark_agents/**"
   - "packages/ge-core/src/ge_core/harbor/custom_agents.py"
+  - "packages/ge-core/src/ge_core/harbor/custom_agent_loader.py"
   - "packages/ge-core/src/ge_core/harbor/source_identity.py"
 generated:
   by: "process:harbor-direct-catalog-reconstruction"

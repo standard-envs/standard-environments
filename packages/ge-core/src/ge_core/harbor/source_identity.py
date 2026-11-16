@@ -24,6 +24,8 @@ if TYPE_CHECKING:
 SOURCE_COMMAND = "ge registry refresh-harnesses"
 _COMMON_SOURCE_PATHS = (
     "harbor/source_identity.py",
+    "harbor/custom_agent_loader.py",
+    "harbor/import_environment.py",
     "harbor/pin.py",
     "benchmark_agents/model.py",
     "benchmark_agents/port_keys.py",
@@ -117,7 +119,18 @@ def custom_agent_source_sha256(
         ).hexdigest()
         for relative in source_paths
     }
-    declaration = {
+    payload = json.dumps(
+        _declaration(binding, files), sort_keys=True, separators=(",", ":")
+    )
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def _declaration(
+    binding: CustomAgentBinding, files: dict[str, str]
+) -> dict[str, object]:
+    """Every binding field the hash covers, with `files` (each path's content hash)
+    in place of `direct_source_paths`."""
+    return {
         "schema_version": 4,
         "name": binding.name,
         "import_path": binding.import_path,
@@ -130,8 +143,6 @@ def custom_agent_source_sha256(
         "run_sampling_fields": list(binding.run_sampling_fields),
         "files": files,
     }
-    payload = json.dumps(declaration, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(payload.encode()).hexdigest()
 
 
 def _replace_direct_port_source(
@@ -156,7 +167,7 @@ def begin_direct_port_source(
     agent_class: type[BaseAgent], context: AgentContext
 ) -> DirectPortSourceCapture | None:
     """Capture fresh source facts before a registered direct agent acts."""
-    from ge_core.harbor.custom_agents import (
+    from ge_core.harbor.custom_agent_loader import (
         custom_agent_binding,
         load_custom_agent_class,
     )
@@ -186,7 +197,7 @@ def finish_direct_port_source(
     primary_error: BaseException | None = None,
 ) -> None:
     """Recheck captured source facts after a direct agent has finished."""
-    from ge_core.harbor.custom_agents import (
+    from ge_core.harbor.custom_agent_loader import (
         custom_agent_binding,
         load_custom_agent_class,
     )

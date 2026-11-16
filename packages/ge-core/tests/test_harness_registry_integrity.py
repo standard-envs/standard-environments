@@ -393,27 +393,25 @@ def test_direct_routing_declaration_is_rederived_from_its_entry_point(
 def test_custom_agent_loader_owns_the_local_litellm_import_map(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from ge_core.harbor import custom_agents
+    from ge_core.harbor import custom_agent_loader
     from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
 
     monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "false")
-    original_import = custom_agents.import_module
+    original_import = custom_agent_loader.import_module
 
     def guarded_import(module_name: str):
         assert os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] == "true"
         return original_import(module_name)
 
-    monkeypatch.setattr(custom_agents, "import_module", guarded_import)
-    custom_agents.load_custom_agent_class(CUSTOM_AGENT_BINDINGS[0])
+    monkeypatch.setattr(custom_agent_loader, "import_module", guarded_import)
+    custom_agent_loader.load_custom_agent_class(CUSTOM_AGENT_BINDINGS[0])
 
     assert os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] == "false"
 
 
 def test_direct_admission_blocker_changes_its_source_identity() -> None:
-    from ge_core.harbor.custom_agents import (
-        CUSTOM_AGENT_BINDINGS,
-        custom_agent_source_sha256,
-    )
+    from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
+    from ge_core.harbor.source_identity import custom_agent_source_sha256
 
     binding = CUSTOM_AGENT_BINDINGS[0]
     blocked = replace(binding, admission_blocker="operator disabled this route")
@@ -423,10 +421,8 @@ def test_direct_admission_blocker_changes_its_source_identity() -> None:
 
 def test_run_sampling_fields_change_a_direct_agents_source_identity() -> None:
     """The binding decides which request parameters the agent takes from a run."""
-    from ge_core.harbor.custom_agents import (
-        CUSTOM_AGENT_BINDINGS,
-        custom_agent_source_sha256,
-    )
+    from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
+    from ge_core.harbor.source_identity import custom_agent_source_sha256
 
     binding = next(b for b in CUSTOM_AGENT_BINDINGS if not b.run_sampling_fields)
     bound = replace(binding, run_sampling_fields=("temperature",))
@@ -1203,10 +1199,8 @@ def test_a_proven_wheel_install_passes_the_direct_port_source_check(
         staged_wheel,
     )
 
-    from ge_core.harbor.custom_agents import (
-        CUSTOM_AGENT_BINDINGS,
-        load_custom_agent_class,
-    )
+    from ge_core.harbor.custom_agent_loader import load_custom_agent_class
+    from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
     from ge_core.harbor.pin import harbor_pin
     from ge_core.harbor.source_identity import (
         DirectPortSourceError,

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
-from ge_core.harbor.custom_agents import custom_agent_binding
+from ge_core.harbor.custom_agent_loader import custom_agent_binding
 from ge_core.harbor.provider_support import (
     PINNED_HARNESS_PROVIDER_SUPPORT,
     gateway_channel_for,

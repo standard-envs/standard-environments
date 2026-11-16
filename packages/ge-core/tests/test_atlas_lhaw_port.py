@@ -277,7 +277,7 @@ def test_self_hosted_alias_skips_anthropic_and_gemini_transforms():
 
 
 def test_source_identity_includes_model_shape_policy():
-    from ge_core.harbor.custom_agents import custom_agent_binding
+    from ge_core.harbor.custom_agent_loader import custom_agent_binding
 
     binding = custom_agent_binding("mcp-atlas-lhaw-python")
 

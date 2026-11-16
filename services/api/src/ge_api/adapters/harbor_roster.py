@@ -11,11 +11,11 @@ from collections.abc import Mapping
 from functools import lru_cache
 from time import monotonic as _monotonic
 
-from ge_core.harbor.custom_agents import (
-    CUSTOM_AGENT_BINDINGS,
+from ge_core.harbor.custom_agent_loader import (
     custom_agent_binding,
     load_custom_agent_class,
 )
+from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
 from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.harbor.provider_support import (
     HARBOR_MODEL_NAME_SEPARATOR,
