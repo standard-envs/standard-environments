@@ -105,7 +105,14 @@ Deploy then finds that `sha-` tag and reuses it as it does a commit-named image,
 index. On 2026-11-15 all 46 releases recreated it, each about 30 seconds from `Recreate` to
 `Healthy` (`journalctl -t ge-zero-release` on the VM). A new Alpine bundle changes the hash, even
 one republished under the same version, so the next release builds and swaps Zero even when no
-Zero file changed.
+Zero file changed. The build installs only that file: the Dockerfile fetches it again and checks
+its SHA-256 against the one the tag hashed (the `GE_APK_SHA256_CA_CERTIFICATES_BUNDLE` build arg)
+before `apk add`, so the image holds the bundle its tag names. If Alpine replaces the file between
+the script's read and the build's, the check fails the build; the script reads the file again and
+builds once more under the new tag, and a second failure fails the Zero build. Build images only
+warns about a failed Zero build, and Deploy builds Zero again; if that build fails too while Zero
+is on, Deploy stops at its Zero step without releasing the web, and the next merge's release tries
+again.
 
 The tag is trusted because only the project's owners and editors can write the `ge` registry, and each
 of them can already write `zero.json`, which picks Zero's image. A record of built digests in the

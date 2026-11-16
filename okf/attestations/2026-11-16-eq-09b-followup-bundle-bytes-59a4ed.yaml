@@ -5,3 +5,17 @@
   status: pass
   method: "Read the Zero content-tag paragraph against content_version and alpine_package_digest in scripts/build_hosted_image.py, and the Deploy row's prune sentences against list_versions and later_than in scripts/prune_hosted_images.py; only those two passages were re-read."
   details: "The tag now hashes the ca-certificates-bundle file the base image's own apk fetch --stdout reads, so a bundle republished under the same version changes it; the Deploy row gained the 6.5 ms per-fork figure moved from the prune's descends review note."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/eq/09b-followup-bundle-bytes"
+  at: "2026-11-16T23:45:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Zero content-tag paragraph against final_stage, offered_files, digest_arg, build_command and main's one rebuild in scripts/build_hosted_image.py, the bundle step in services/zero/Dockerfile, and the Zero lines of build-images.yml and deploy.yml (the failed-build warning and the Release Zero first step); only that paragraph was re-read."
+  details: "The build now installs only the bundle file whose SHA-256 the tag hashed (GE_APK_SHA256_CA_CERTIFICATES_BUNDLE), a mismatch fails the build and the script rebuilds once with the file read again; added what a failed Zero build does to the release."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/eq/09b-followup-bundle-bytes"
+  at: "2026-11-16T23:45:46Z"
+  kind: reread
+  status: pass
+  method: "Re-read the CA bundle sentences of the service paragraph against the bundle step and its ARG in services/zero/Dockerfile and content_version and offered_files in scripts/build_hosted_image.py; the rest of the note was not re-read."
+  details: "The bundle layer now installs only the file whose SHA-256 the content tag hashed, in place of an apk upgrade after GE_CONTENT_VERSION; the tag hashes the file, not the version Alpine offers."

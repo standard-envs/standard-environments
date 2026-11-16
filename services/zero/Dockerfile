@@ -15,9 +15,13 @@ RUN npm ci --omit=dev --no-audit --no-fund
 COPY services/zero/src ./src
 RUN mkdir -p /data /run/ge-zero && chown -R 1000:1000 /app /data /run/ge-zero
 ARG GE_CONTENT_VERSION
-# After GE_CONTENT_VERSION, which hashes in the bundle version Alpine offers, so a new one
-# reruns this; unpinned like web's apt refresh (zero-display-sync.md gives the reasons).
-RUN apk upgrade --no-cache ca-certificates-bundle
+ARG GE_APK_SHA256_CA_CERTIFICATES_BUNDLE
+# Installs only the bundle file whose SHA-256 the content tag hashed and fails on any other,
+# so the image holds what its tag names; the version stays unpinned (zero-display-sync.md).
+RUN apk fetch --no-cache --stdout ca-certificates-bundle > ca-certificates-bundle.apk \
+    && echo "$GE_APK_SHA256_CA_CERTIFICATES_BUNDLE  ca-certificates-bundle.apk" | sha256sum -c - \
+    && apk add --no-cache ./ca-certificates-bundle.apk \
+    && rm ca-certificates-bundle.apk
 USER 1000:1000
 ENV NODE_ENV=production ZERO_REPLICA_FILE=/data/replica.db
 ENTRYPOINT ["node", "--experimental-strip-types", "src/launcher.ts"]

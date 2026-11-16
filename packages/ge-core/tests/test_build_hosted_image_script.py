@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -1549,6 +1550,112 @@ def test_an_unreadable_bundle_stops_the_build(
         mod.alpine_package_digest("ghcr.io/rocicorp/zero:1", "ca-certificates-bundle")
 
 
+def test_the_bundle_step_installs_only_the_file_its_build_arg_names(
+    tmp_path: Path,
+) -> None:
+    """PR 2111 review: run with a stand-in apk, the Dockerfile's bundle step refuses a
+    file whose SHA-256 differs from its build arg and installs one that matches."""
+    mod = _load()
+    stage = ("\n" + mod.IMAGES["zero"].dockerfile.read_text()).rsplit("\nFROM ", 1)[1]
+    lines = iter(stage.splitlines())
+    step = [next(line for line in lines if line.startswith("RUN apk fetch "))[4:]]
+    while step[-1].endswith("\\"):
+        step.append(next(lines))
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    apk = tools / "apk"
+    apk.write_text(
+        '#!/bin/sh\n[ "$1" = fetch ] && printf "bundle bytes" || echo "$*" >> added\n'
+    )
+    apk.chmod(0o755)
+    arg = mod.digest_arg("ca-certificates-bundle")
+    assert f"\nARG {arg}\n" in stage
+
+    def run(served: bytes) -> int:
+        """Run the step with its build arg set to the SHA-256 of *served*."""
+        env = {
+            **os.environ,
+            "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
+            arg: hashlib.sha256(served).hexdigest(),
+        }
+        done = subprocess.run(
+            ["sh", "-ec", "\n".join(step)], cwd=tmp_path, env=env, capture_output=True
+        )
+        return done.returncode
+
+    assert run(b"other bytes") != 0
+    assert not (tmp_path / "added").exists()
+    assert run(b"bundle bytes") == 0
+    assert (tmp_path / "added").read_text().split() == [
+        "add",
+        "--no-cache",
+        "./ca-certificates-bundle.apk",
+    ]
+
+
+def _builds_after_refusals(
+    monkeypatch, mod, served: list[str], refused: int
+) -> tuple[int, list[list[str]]]:
+    """Zero's main() status and buildx commands while Alpine serves *served* in turn
+    and the first *refused* builds fail as the bundle step does."""
+    digests = iter(served)
+    monkeypatch.setattr(mod, "alpine_package_digest", lambda *_a: next(digests))
+    monkeypatch.setattr(mod, "_refuse_if_dirty", lambda *, allow_dirty: None)
+    monkeypatch.setattr(mod, "pushed_reference", lambda _tag: None)
+    monkeypatch.setattr(mod, "local_image_id", lambda _tag: None)
+    monkeypatch.setattr(mod, "drop_older_local_copies", lambda *_a: None)
+    builds: list[list[str]] = []
+    push = _pushing_build(mod, "sha256:" + "c" * 64)
+
+    def build(command: list[str]) -> int:
+        """Refuse the first *refused* builds as the bundle step does; push the rest."""
+        builds.append(command)
+        return 1 if len(builds) <= refused else push(command)
+
+    monkeypatch.setattr(mod.subprocess, "call", build)
+    status = mod.main(
+        ["zero", "--registry", "r.example/p/ge", "--image-version", "sha-abc"]
+        + ["--reuse"]
+    )
+    return status, builds
+
+
+def test_a_bundle_replaced_mid_build_is_read_again_and_built_once_more(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """PR 2111 review: when the bundle step refuses a file Alpine replaced after the tag
+    was named, the script reads it again and builds once with the new hash and tag."""
+    mod = _load()
+    _zero_repo(tmp_path, monkeypatch, mod, None)
+
+    status, builds = _builds_after_refusals(monkeypatch, mod, ["a" * 64, "b" * 64], 1)
+
+    arg = mod.digest_arg("ca-certificates-bundle")
+    assert status == 0
+    assert len(builds) == 2
+    assert f"{arg}={'a' * 64}" in builds[0]
+    assert f"{arg}={'b' * 64}" in builds[1]
+    first, second = (command[command.index("--tag") + 1] for command in builds)
+    assert first != second
+
+
+@pytest.mark.parametrize(
+    ("served", "built"), [(["a" * 64, "b" * 64], 2), (["a" * 64, "a" * 64], 1)]
+)
+def test_a_second_refusal_or_an_unchanged_bundle_builds_no_more(
+    tmp_path: Path, monkeypatch, served: list[str], built: int
+) -> None:
+    """PR 2111 review: one rebuild at most, and only for a bundle that changed; after a
+    second refusal, or a failure with the same bundle, main() fails."""
+    mod = _load()
+    _zero_repo(tmp_path, monkeypatch, mod, None)
+
+    status, builds = _builds_after_refusals(monkeypatch, mod, served, refused=2)
+
+    assert status != 0
+    assert len(builds) == built
+
+
 def test_a_release_already_tagged_is_reused_without_reading_alpine(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
@@ -1578,13 +1685,15 @@ def test_the_last_stage_names_its_base_and_upgrades_past_from_flags(
     tmp_path: Path,
 ) -> None:
     """Review of PR 09b: `FROM --platform=...` still yields the base, and the packages
-    come from the last stage's own `apk upgrade`, so no hand list can drift from it."""
+    come from the last stage's `apk fetch` steps, so no hand list can drift from it."""
     mod = _load()
     dockerfile = tmp_path / "Dockerfile"
     dockerfile.write_text(
-        "FROM python:3.13 AS node\nRUN apk upgrade --no-cache ignored\n"
+        "FROM python:3.13 AS node\nRUN apk fetch --no-cache --stdout ignored > i.apk\n"
         "FROM --platform=linux/amd64 alpine:3.23 AS app\n"
-        "RUN apk upgrade --no-cache ca-certificates-bundle musl\n"
+        "RUN apk fetch --no-cache --stdout ca-certificates-bundle > c.apk \\\n"
+        "    && apk add --no-cache ./c.apk\n"
+        "RUN apk fetch --no-cache --stdout musl > m.apk\n"
     )
 
     base, upgrades = mod.final_stage(dockerfile)
