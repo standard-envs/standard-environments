@@ -2,13 +2,20 @@
 
 import asyncio
 from dataclasses import replace
+from datetime import UTC, datetime
 from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.db.tables.identity import Contributor, Identity, User, UserCapability
+from ge_api.db.tables.identity import (
+    Contributor,
+    Identity,
+    IdentityDeletion,
+    User,
+    UserCapability,
+)
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_core.models.user import ContributorStatus
 from ge_core.ports.identity import Capability, Role
@@ -78,8 +85,12 @@ async def test_existing_identity_does_not_create_or_reset_contributor_standing(
             assert profile.accepted_task_count == 3
 
 
-def _signed_identity(sessions, subject):
-    """The real OIDC adapter over `sessions`, and headers with a token for `subject`."""
+def _signed_identity(sessions, subject, email=None):
+    """The real OIDC adapter over `sessions`, and headers with a token for `subject`
+    that carries `email` as its signed claim when given."""
+    # Review finding shown invalid: these local imports match
+    # test_signed_users_cannot_read_each_others_credentials in this file, and the
+    # ge-core token builder lives in that package's tests, which API tests never import.
     import json
     import time
 
@@ -103,18 +114,16 @@ def _signed_identity(sessions, subject):
         ),
     )
     now = int(time.time())
-    token = jwt.encode(
-        {
-            "iss": "https://api.workos.com/",
-            "sub": subject,
-            "sid": "test-session",
-            "iat": now,
-            "exp": now + 300,
-        },
-        key,
-        algorithm="RS256",
-        headers={"kid": "test-key"},
-    )
+    claims = {
+        "iss": "https://api.workos.com/",
+        "sub": subject,
+        "sid": "test-session",
+        "iat": now,
+        "exp": now + 300,
+    }
+    if email is not None:
+        claims["email"] = email
+    token = jwt.encode(claims, key, algorithm="RS256", headers={"kid": "test-key"})
     return identity, {"Authorization": f"Bearer {token}"}
 
 
@@ -145,6 +154,76 @@ async def test_a_stream_recheck_of_a_deleted_identity_is_refused_and_writes_noth
 
     assert await identity.authenticate(headers) is not None
     assert await _account_rows(sessions) == (2, 1, 2)
+
+
+async def test_a_stream_recheck_writes_neither_the_email_nor_a_profile_lookup(
+    isolated_engine,
+):
+    """A stream re-check leaves the stored email and the profile-lookup claim as they
+    are; the next ordinary sign-in still stores the token's email."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    identity, headers = _signed_identity(sessions, "alice", email="new@example.com")
+    assert await identity.authenticate(headers) is not None
+    async with sessions() as session, session.begin():
+        await session.execute(sa.update(User).values(email="old@example.com"))
+        await session.execute(sa.update(Identity).values(profile_lookup_at=None))
+
+    assert await identity.authenticate_for_stream(headers) is not None
+    async with sessions() as session:
+        stored = await session.execute(
+            sa.select(User.email, Identity.profile_lookup_at).join(Identity)
+        )
+        assert stored.one() == ("old@example.com", None)
+
+    assert await identity.authenticate(headers) is not None
+    async with sessions() as session:
+        assert await session.scalar(sa.select(User.email)) == "new@example.com"
+
+
+@pytest.mark.parametrize("state", ["inactive", "tombstoned"])
+async def test_a_stream_recheck_refuses_a_linked_identity_whose_account_is_closed(
+    isolated_engine, state
+):
+    """A re-check refuses a still-linked identity once its account is deactivated or a
+    provider deletion tombstones the identity, and writes no row."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    identity, headers = _signed_identity(sessions, "alice")
+    assert await identity.authenticate(headers) is not None
+    assert await identity.authenticate_for_stream(headers) is not None
+    async with sessions() as session, session.begin():
+        if state == "inactive":
+            await session.execute(sa.update(User).values(is_active=False))
+        else:
+            session.add(
+                IdentityDeletion(
+                    provider="oidc:https://api.workos.com/:client_test",
+                    subject="alice",
+                    event_id="event_test",
+                    deleted_at=datetime.now(UTC),
+                )
+            )
+
+    assert await identity.authenticate_for_stream(headers) is None
+    assert await _account_rows(sessions) == (1, 1, 1)
+
+
+async def test_a_stream_recheck_reads_the_account_in_one_session(isolated_engine):
+    """The re-check looks up the identity and its account in one transaction, so each
+    re-check of a held stream costs one connection checkout."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    opened = 0
+
+    def counted():
+        """Open a session from `sessions`, counting it."""
+        nonlocal opened
+        opened += 1
+        return sessions()
+
+    identity, headers = _signed_identity(counted, "alice")
+    assert await identity.authenticate(headers) is not None
+    opened = 0
+    assert await identity.authenticate_for_stream(headers) is not None
+    assert opened == 1
 
 
 async def test_sign_in_stores_the_token_email_on_the_account(isolated_engine):

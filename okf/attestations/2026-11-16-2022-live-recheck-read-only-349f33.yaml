@@ -1,17 +1,3 @@
-- note: "okf/architectures/live-events.md"
-  by: "claude/2022-live-recheck-read-only"
-  at: "2026-11-16T13:36:25Z"
-  kind: reread
-  status: pass
-  method: "Re-read the browser-stream bullet ('A stream carries only subject names...') against routers/live.py stream_changes.current_principal, OidcIdentity.authenticate_for_stream and _authenticate in packages/ge-core/src/ge_core/adapters/oidc_identity.py, and DatabasePrincipalRepository.principal_for_identity and principal_for in services/api/src/ge_api/services/identity.py. Did not re-read the other sections."
-  details: "The operator re-check sentence now says the stream's re-check only looks up the account the token's identity already maps to and never takes first sign-in's create branch, so a deleted identity is refused with no row written."
-- note: "okf/runbooks/workos-identity-lifecycle.md"
-  by: "claude/2022-live-recheck-read-only"
-  at: "2026-11-16T13:36:27Z"
-  kind: reread
-  status: pass
-  method: "Re-read the tombstone and first-login paragraph against DatabasePrincipalRepository.resolve (its create branch) and principal_for_identity in services/api/src/ge_api/services/identity.py and OidcIdentity.authenticate and authenticate_for_stream in oidc_identity.py. Did not re-read the other sections."
-  details: "Added that only an ordinary request runs first-login creation, and that a live stream's re-check reads the existing identity and refuses a missing one without writing."
 - note: "okf/architectures/in-app-docs.md"
   by: "claude/2022-live-recheck-read-only"
   at: "2026-11-16T13:36:29Z"
@@ -24,3 +10,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named only because okf/runbooks/workos-identity-lifecycle.md changed. Searched it for first sign-in, first login, account creation, authenticate_for_stream, re-check, stream, resolve( and orphan; its stream mentions are trial and job-log transport, and none names the live re-check or first-login creation. Not otherwise re-read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/2022-live-recheck-read-only"
+  at: "2026-11-16T14:15:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the browser-stream bullet ('A stream carries only subject names...') against routers/live.py stream_changes.current_principal, OidcIdentity.authenticate_for_stream and _authenticate (now returning _VerifiedToken) in packages/ge-core/src/ge_core/adapters/oidc_identity.py, and DatabasePrincipalRepository.principal_for_identity, locked_principal and resolve's email and claim_profile_lookup writes in services/api/src/ge_api/services/identity.py. Did not re-read the other sections."
+  details: "The operator re-check sentence says the re-check only looks up the account the token's identity already maps to and never takes first sign-in's create branch, so a deleted identity is refused with no row written; it never writes the token's email or claims a profile lookup, and reads identity and account in one transaction, one checkout per re-check."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/2022-live-recheck-read-only"
+  at: "2026-11-16T14:15:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read the tombstone and first-login paragraph and the email paragraph against DatabasePrincipalRepository.resolve (its create branch, email update and claim_profile_lookup), principal_for_identity and locked_principal in services/api/src/ge_api/services/identity.py, and OidcIdentity.authenticate and authenticate_for_stream in oidc_identity.py. Did not re-read the other sections."
+  details: "Added that only an ordinary request runs first-login creation, and that a live stream's re-check reads the existing identity and its account in one transaction, refuses a missing one without writing, and leaves users.email and the profile-lookup claim as stored, so a changed email arrives on the next sign-in or identity-sync pass."

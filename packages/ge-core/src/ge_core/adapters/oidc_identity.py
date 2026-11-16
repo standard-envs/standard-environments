@@ -7,6 +7,7 @@ import json
 import re
 import time
 from collections.abc import Callable, Mapping
+from typing import NamedTuple
 from urllib.parse import urlsplit
 
 import httpx
@@ -17,6 +18,13 @@ from ge_core.ports.identity import IdentityUnavailable, Principal, PrincipalRepo
 
 #: One deadline for the whole JWKS fetch; httpx times out per chunk (Macroscope, 239).
 _JWKS_DEADLINE_SECONDS = 5.0
+
+
+class _VerifiedToken(NamedTuple):
+    """A verified token's subject and its signed email claim, if any."""
+
+    subject: str
+    email: str | None
 
 
 def workos_provider(settings: IdentitySettings) -> str:
@@ -147,8 +155,9 @@ class OidcIdentity:
             verified = await self._authenticate(headers)
             if verified is None:
                 return None
-            subject, email = verified
-            return await self._repository.resolve(self._provider, subject, email=email)
+            return await self._repository.resolve(
+                self._provider, verified.subject, email=verified.email
+            )
         except IdentityUnavailable:
             return None
 
@@ -161,12 +170,10 @@ class OidcIdentity:
         if verified is None:
             return None
         return await self._repository.principal_for_identity(
-            self._provider, verified[0]
+            self._provider, verified.subject
         )
 
-    async def _authenticate(
-        self, headers: Mapping[str, str]
-    ) -> tuple[str, str | None] | None:
+    async def _authenticate(self, headers: Mapping[str, str]) -> _VerifiedToken | None:
         """Verify the presented token: its subject and signed email, or None."""
         authorization = next(
             (
@@ -211,7 +218,7 @@ class OidcIdentity:
                 return None
         except (jwt.PyJWTError, ValueError, TypeError):
             return None
-        return subject, _email_claim(claims)
+        return _VerifiedToken(subject, _email_claim(claims))
 
     async def principal_for(self, user_id: str) -> Principal | None:
         return await self._repository.principal_for(user_id)

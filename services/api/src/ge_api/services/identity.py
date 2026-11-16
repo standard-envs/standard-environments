@@ -270,13 +270,15 @@ class DatabasePrincipalRepository:
     ) -> Principal | None:
         """The account an existing identity maps to, with no first-sign-in branch, so
         a missing identity is refused and nothing is written."""
-        async with self._sessions() as session:
+        async with self._sessions() as session, session.begin():
             user_id = await session.scalar(
                 sa.select(Identity.user_id).where(
                     Identity.provider == provider, Identity.subject == subject
                 )
             )
-        return None if user_id is None else await self.principal_for(user_id)
+            if user_id is None:
+                return None
+            return await self.locked_principal(session, user_id)
 
     async def principal_for(self, user_id: str) -> Principal | None:
         async with self._sessions() as session, session.begin():

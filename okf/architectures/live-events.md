@@ -193,7 +193,9 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   becomes inactive, deleted or tombstoned loses all subscriptions. The re-check
   (`authenticate_for_stream`) only looks up the account the token's identity already maps
   to (`principal_for_identity`) and never takes first sign-in's create branch, so a
-  deleted identity is refused with no user, identity or contributor row written. Revocation discards
+  deleted identity is refused with no user, identity or contributor row written. It never
+  writes the token's email or claims a profile lookup either, and it reads the identity and
+  account in one transaction, one connection checkout per re-check. Revocation discards
   private notices silently, leaving the existing
   heartbeat cadence intact so a frame or connection closure cannot reveal private write
   timing. Every content re-read still goes through REST. A per-user subject is only the viewer's own.

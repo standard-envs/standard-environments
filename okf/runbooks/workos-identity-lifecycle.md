@@ -111,7 +111,9 @@ can proceed. Reads stabilize the owner's mapping set with a key-share row lock;
 first-login insertion commits before final principal validation to preserve lock order.
 Only an ordinary request runs first-login creation (`OidcIdentity.authenticate`); a live
 stream's re-check (`authenticate_for_stream`) reads the existing identity and refuses a
-missing one without writing.
+missing one without writing. It reads the identity and its account in one transaction
+and leaves `users.email` and the profile-lookup claim as stored, so a changed email
+reaches the account on the next ordinary sign-in or identity-sync pass.
 Any tombstoned linked identity denies that GE account;
 recovery/linking requires a separate reviewed procedure. GE's `is_active`, roles,
 capabilities, owned data and mappings remain unchanged. Events cannot clear a local
