@@ -1131,8 +1131,12 @@ The counts: `groups` is group steps run, `partitions` is documents built, `held`
 that returned early because a run was still going, `setups` is setups built and `again` is
 1 when a mark arrived during the pass.
 
-The tally is a `ContextVar` set for the length of a pass, so no signature carries it and a
-lap outside a pass does nothing. `lap` there is the one implementation of a lap: the score
+The tally is a `ContextVar` set for the length of a pass, so no signature carries it, a
+lap outside a pass does nothing, and passes open at once in one loop keep their own
+(`test_passes_open_at_once_in_one_loop_keep_their_own_laps_and_counts`). The labels are the
+`Literal` types `Count`, `Phase` and `Step`, which `REBUILD_COUNTS`, `REBUILD_PHASES` and
+`REBUILD_STEPS` are read from, so mypy refuses a call site that misspells one instead of
+letting its time drop out of the line. `lap` there is the one implementation of a lap: the score
 drain's `_lap` (`score_projection.py`) calls it with its own clock. A step that raises is
 still lapped, and a failed group or setup step is still swallowed and logged as before, so
 its line shows the time it spent. `scripts/time_board_rebuild.py` times a build of a 10 by

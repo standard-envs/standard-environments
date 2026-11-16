@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from typing import Literal, get_args
 from uuid import UUID
 
 from ge_core.process_logging import info_line
@@ -16,11 +17,11 @@ from ge_core.process_logging import info_line
 _rebuild_line = info_line(f"{__name__}.rebuild")
 
 #: The counts a pass's line logs after its owner, in order.
-REBUILD_COUNTS = ("again", "groups", "partitions", "held", "setups")
+Count = Literal["again", "groups", "partitions", "held", "setups"]
 #: The phases of a pass, in order, which with `other` sum to its total.
-REBUILD_PHASES = ("groups", "judge", "setups", "watched", "listing")
+Phase = Literal["groups", "judge", "setups", "watched", "listing"]
 #: The kinds of work inside the phases, summed across standard groups and setups.
-REBUILD_STEPS = (
+Step = Literal[
     "lock",
     "leaderboard",
     "selection",
@@ -32,6 +33,11 @@ REBUILD_STEPS = (
     "parts",
     "inputs",
     "setup_wait",
+]
+REBUILD_COUNTS, REBUILD_PHASES, REBUILD_STEPS = (
+    get_args(Count),
+    get_args(Phase),
+    get_args(Step),
 )
 
 
@@ -41,8 +47,8 @@ def lap(
 ) -> Iterator[None]:
     """Add the time *clock* reads inside to *laps[step]*, raised or not."""
     # Review finding shown invalid: the clock argument keeps the score drain on its own
-    # patched clock (seven drain tests, unedited), which one module-level clock would
-    # not follow.
+    # clock (its timing tests patch `score_projection.time`), which one module-level
+    # clock would not follow.
     start = clock()
     try:
         yield
@@ -67,7 +73,7 @@ PASS: ContextVar[PassTally | None] = ContextVar("rebuild_pass", default=None)
 
 
 @contextmanager
-def pass_lap(step: str) -> Iterator[None]:
+def pass_lap(step: Phase | Step) -> Iterator[None]:
     """Add the time spent inside to the current pass's *step*; none outside a pass."""
     tally = PASS.get()
     if tally is None:
@@ -77,7 +83,7 @@ def pass_lap(step: str) -> Iterator[None]:
         yield
 
 
-def pass_count(name: str) -> None:
+def pass_count(name: Count) -> None:
     """Add one to the current pass's count *name*; nothing outside a pass."""
     tally = PASS.get()
     if tally is not None:

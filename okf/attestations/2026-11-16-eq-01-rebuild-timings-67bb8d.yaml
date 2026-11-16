@@ -103,3 +103,10 @@
   status: pass
   method: "Re-read the edited sentences of the pass's timing line section (how total_ms and other_ms are logged, and the step sum within rounding) against timed_pass in pass_timing.py and the new rounding test; the rest of the section was re-read earlier in this PR and not read again."
   details: "total_ms is logged as the sum of the five phases and other_ms, each rounded alone, so the line always adds up; the step sum holds to within rounding (review finding on the rounding)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-01-rebuild-timings"
+  at: "2026-11-16T21:24:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read the added sentences of the pass's timing line section (passes open at once keep their own tallies, the Count, Phase and Step Literal types and the REBUILD_* tuples read from them) against pass_timing.py and the new interleave test; the rest of the section was re-read earlier in this PR and not read again."
+  details: "Names the Literal types the labels are checked by and the interleave test that keeps passes' tallies apart (review round on the labels and the concurrency test)."

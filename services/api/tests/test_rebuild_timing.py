@@ -3,10 +3,12 @@ each kind of work in them, the only record of where a pass's seconds go."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from types import SimpleNamespace
 from typing import Any
+from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
@@ -198,6 +200,44 @@ async def test_the_logged_phases_still_sum_to_the_logged_total_when_each_rounds_
     phases = [fields[f"{p}_ms"] for p in ("groups", "judge", "setups", "other")]
     assert phases == [1, 1, 1, 0]
     assert fields["total_ms"] == 3
+
+
+async def test_passes_open_at_once_in_one_loop_keep_their_own_laps_and_counts(
+    caplog, monkeypatch
+) -> None:
+    """Two passes overlap without nesting, the first ending while the second is open;
+    each line holds only its own laps and counts."""
+    now = _fake_clock(monkeypatch)
+    first_lapped, second_open, first_done = (asyncio.Event() for _ in range(3))
+    one, two = UUID(int=1), UUID(int=2)
+
+    async def first() -> None:
+        """Lap groups, wait for the second pass to open, count a group and end."""
+        with pass_timing.timed_pass("benchmark", one):
+            with pass_timing.pass_lap("groups"):
+                now[0] += 1
+            first_lapped.set()
+            await second_open.wait()
+            pass_timing.pass_count("groups")
+        first_done.set()
+
+    async def second() -> None:
+        """Open while the first is open, then lap judge and count held after it ends."""
+        await first_lapped.wait()
+        with pass_timing.timed_pass("benchmark", two):
+            second_open.set()
+            await first_done.wait()
+            with pass_timing.pass_lap("judge"):
+                now[0] += 2
+            pass_timing.pass_count("held")
+
+    caplog.clear()
+    await asyncio.gather(first(), second())
+
+    lines = {f["owner"]: f for f in map(_fields, _lines(caplog))}
+    a, b = lines[str(one)], lines[str(two)]
+    assert [a["groups_ms"], a["judge_ms"], a["groups"], a["held"]] == [1000, 0, 1, 0]
+    assert [b["groups_ms"], b["judge_ms"], b["groups"], b["held"]] == [0, 2000, 0, 1]
 
 
 async def test_each_step_counts_its_own_time(
