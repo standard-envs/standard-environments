@@ -1,8 +1,5 @@
-"""Seed an isolated `ge_test*` database with the dev identities the dev header signs in.
-
-`mise run dev:db` runs it after migrating; the runbook is
-okf/runbooks/isolated-worktree-dev-stack.md.
-"""
+"""Seed an isolated `ge_test*` database with the dev identities the dev header signs in;
+`mise run dev:db` runs it after migrating (runbook: isolated-worktree-dev-stack)."""
 
 from __future__ import annotations
 

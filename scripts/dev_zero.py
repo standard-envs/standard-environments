@@ -1,8 +1,5 @@
-"""Start this stack's zero-cache on its own `ge_test*` database, or drop what one left.
-
-`mise run dev:zero` and `mise run dev:zero:drop` run it; the runbook is
-okf/runbooks/isolated-worktree-dev-stack.md, section "Zero".
-"""
+"""Start this stack's zero-cache on its own `ge_test*` database, or drop what one left;
+`mise run dev:zero` and `dev:zero:drop` run it; runbook: isolated-worktree-dev-stack."""
 
 from __future__ import annotations
 
@@ -76,8 +73,9 @@ def upstream_url(database_url: str) -> str:
 
 
 def replica_folder(checkout: Path) -> Path:
-    """Where this checkout's zero-cache keeps its replica, beside the file vault."""
-    return checkout / ".ge-data" / "zero"
+    """This checkout's replica folder, beside the file vault and named for the checkout,
+    since a worktree's `.ge-data` may link to the root's."""
+    return checkout / ".ge-data" / "zero" / checkout.name
 
 
 def setup_statements(facts: ServerFacts) -> list[str]:
