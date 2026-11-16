@@ -186,7 +186,7 @@ function CustomBenchmarkDetailView({
       queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.list(identity.userId), exact: true }),
       queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.shared(identity.userId), exact: true }),
       queryClient.invalidateQueries({
-        queryKey: customBenchmarkKeys.detail(identity.userId, benchmarkId, readEpoch),
+        queryKey: customBenchmarkKeys.detail(identity.userId, benchmarkId),
         exact: true,
       }),
     ]);
@@ -249,15 +249,9 @@ function CustomBenchmarkDetailView({
   const list = (listed: boolean) =>
     adminChange(() => setBenchmarkListed(benchmarkId, listed), listed ? "Listing failed" : "Unlisting failed");
 
-  const authorizedData = Number.isFinite(readEpoch) ? benchmark.data : undefined;
-  // The last detail this reader was authorized for keeps the hidden tabs that hold unsaved work
-  // mounted while a moved access boundary re-reads it; a failed re-read drops it.
-  const keptKey = `${identity.userId}:${benchmarkId}`;
-  const [kept, setKept] = useState<{ key: string; data: CustomBenchmark } | null>(null);
-  if (authorizedData && (kept?.key !== keptKey || kept.data !== authorizedData)) setKept({ key: keptKey, data: authorizedData });
-  if (!authorizedData && benchmark.error && kept) setKept(null);
-  const rechecking = !authorizedData && !benchmark.error && kept?.key === keptKey;
-  const data = authorizedData ?? (rechecking ? kept.data : undefined);
+  // A re-read keeps the data on screen, so hidden tabs keep unsaved work; only a refusal drops it.
+  const refused = benchmark.error instanceof CustomBenchmarkRequestError && (benchmark.error.status === 403 || benchmark.error.status === 404);
+  const data = refused ? undefined : benchmark.data;
   const hasPrompts = data?.hasPrompts === true;
   const listed = Boolean(data?.listedAt);
   const archived = data?.archivedAt != null;
@@ -304,7 +298,7 @@ function CustomBenchmarkDetailView({
           </>
         }
         actions={
-          (editable || mayManage || mayPublish) && data && !editing && !rechecking ? (
+          (editable || mayManage || mayPublish) && data && !editing ? (
             confirmArchive ? (
               <>
                 <span className="font-mono text-[11px] text-muted">Archive it?</span>
@@ -383,7 +377,7 @@ function CustomBenchmarkDetailView({
         }
       />
 
-      {sharing && mayShare && !rechecking ? <BenchmarkSharing benchmarkId={benchmarkId} userId={identity.userId} onClose={() => setSharing(false)} /> : null}
+      {sharing && mayShare ? <BenchmarkSharing benchmarkId={benchmarkId} userId={identity.userId} onClose={() => setSharing(false)} /> : null}
       {updatingAll ? <UpdateAllLoader benchmarkId={benchmarkId} onClose={() => setUpdatingAll(false)} /> : null}
 
       {!data ? (
@@ -401,7 +395,7 @@ function CustomBenchmarkDetailView({
           {editable && owned && behind.error ? (
             <LoadError error={behind.error} onRetry={() => void behind.refetch()} />
           ) : null}
-          {archived && !rechecking ? (
+          {archived ? (
             <p
               role="status"
               className="border-b border-border-soft bg-warn-dim px-4 py-2 font-mono text-[11.5px] text-warn"
@@ -409,12 +403,12 @@ function CustomBenchmarkDetailView({
               Archived. Its tasks and runs stay readable; it can no longer be edited or run.
             </p>
           ) : null}
-          {data.locked && owned && !rechecking ? (
+          {data.locked && owned ? (
             <p role="status" className="border-b border-border-soft bg-accent-dim px-4 py-2 font-mono text-[11.5px] text-accent">
               Only an admin changes its fields or tasks now.
             </p>
           ) : null}
-          {listed && !rechecking ? (
+          {listed ? (
             <p role="status" className="border-b border-border-soft px-4 py-2 font-mono text-[11.5px] text-muted">
               On the public site · {data.listingRefreshedAt ? `refreshed ${formatViewerTimestamp(data.listingRefreshedAt)}` : "first refresh pending"}
             </p>
@@ -433,7 +427,7 @@ function CustomBenchmarkDetailView({
           {/* Task QA keeps its own band preference, collapsed until the user opens it. */}
           <BenchmarkDetails key={`${identity.userId}:${benchmarkId}`} storageKey={`ge.benchmark-details:${identity.userId}:${benchmarkId}${view === "qa" ? ":qa" : ""}`}
             defaultCollapsed={view === "qa"} holdOpen={Boolean(editing)} workspaceRef={view === "qa" ? qaWorkspace : undefined}>
-          {rechecking ? null : editing ? (
+          {editing ? (
             <section aria-label="Edit benchmark" className="surface-card m-4 max-w-xl p-4">
               <CustomBenchmarkForm
                 value={editing}
@@ -471,7 +465,7 @@ function CustomBenchmarkDetailView({
 
           {/* Review note (PR 804): a repository benchmark's members stay editable on purpose;
               the next import, or Make current on another import, replaces them again. */}
-          <div className={view === "analyze" || rechecking ? "hidden" : undefined}>
+          <div className={view === "analyze" ? "hidden" : undefined}>
           <RepoBenchmarkPanel
             benchmarkId={benchmarkId}
             canWrite={editable}
@@ -516,17 +510,11 @@ function CustomBenchmarkDetailView({
               </ViewTab>
             ))}
           </div>
-          {rechecking ? (
-            <p role="status" className="px-4 py-3 font-mono text-[11.5px] text-faint">
-              Checking access…
-            </p>
-          ) : null}
-
           {view === "qa" && data && qaAccess.known && !qaMine ? (
             <p role="status" className="px-4 py-3 text-[12.5px] text-muted">Task QA opens for the owner of this benchmark.</p>
           ) : null}
           {qaOpened && (qaMine || qaAccess.failed) ? (
-            <div ref={qaWorkspace} hidden={view !== "qa" || rechecking} data-view="qa" className={view === "qa" && !rechecking ? "min-h-0 flex-1" : undefined}>
+            <div ref={qaWorkspace} hidden={view !== "qa"} data-view="qa" className={view === "qa" ? "min-h-0 flex-1" : undefined}>
               <TaskQa
                 inline
                 benchmarkId={benchmarkId}
@@ -546,7 +534,7 @@ function CustomBenchmarkDetailView({
 
           {/* Prompts stays mounted once opened: its editors hold the only copy of unsaved text. */}
           {promptsOpened && hasPrompts ? (
-            <div hidden={view !== "prompts" || rechecking} data-view="prompts">
+            <div hidden={view !== "prompts"} data-view="prompts">
               <PromptsWorkspace
                 benchmarkId={benchmarkId}
                 devUserId={identity.userId}
@@ -562,16 +550,16 @@ function CustomBenchmarkDetailView({
               />
             </div>
           ) : null}
-          {view === "leaderboard" && !rechecking ? <CustomBenchmarkLeaderboard benchmarkId={benchmarkId} devUserId={identity.userId} canEdit={settingsEditable} canLaunch={launchable} canConvert={published && launchable} /> : null}
-          {view === "scores" && !rechecking ? (
+          {view === "leaderboard" ? <CustomBenchmarkLeaderboard benchmarkId={benchmarkId} devUserId={identity.userId} canEdit={settingsEditable} canLaunch={launchable} canConvert={published && launchable} /> : null}
+          {view === "scores" ? (
             <CustomBenchmarkRounds benchmarkId={benchmarkId} devUserId={identity.userId} />
           ) : null}
-          {view === "analyze" && !rechecking ? <BenchmarkAnalyze source={source} hasPrompts={hasPrompts} canEdit={settingsEditable} canRefine={qaMine && !qaAccess.closed} /> : null}
-      {view === "runs" && !rechecking ? (
+          {view === "analyze" ? <BenchmarkAnalyze source={source} hasPrompts={hasPrompts} canEdit={settingsEditable} canRefine={qaMine && !qaAccess.closed} /> : null}
+      {view === "runs" ? (
             <BenchmarkRuns key={groupId ?? ""} source={source} initialGroupId={groupId} />
           ) : null}
           {/* Tasks stays mounted once read: its table holds the only copy of an unsaved order. */}
-          <div hidden={view !== "tasks" || rechecking}>
+          <div hidden={view !== "tasks"}>
             {/* An archive or field save in flight holds the table and the launcher too. */}
             <fieldset disabled={busy || removal.busy} className="contents">
               {!members.data ? (

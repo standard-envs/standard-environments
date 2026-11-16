@@ -3,7 +3,7 @@ import { ROW_HOLD_MS } from "@/lib/zero-leaderboard-page";
 import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 
 import * as leaderboardApi from "@/data/custom-benchmark-leaderboard";
 import * as roundsApi from "@/data/custom-benchmark-rounds-client";
@@ -112,6 +112,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   routerPush.mockReset();
 });
 
@@ -825,11 +826,14 @@ it("switches tabs by rewriting the URL alone, with no router navigation", async 
   expect(rowNames()).toEqual(["task-2-fork", "task-1-fork"]);
 });
 
-/** Opens Prompts and then Leaderboard over an unsaved order, then withdraws the stored row past its
- *  hold so access is re-read. */
-async function recheckFromLeaderboard() {
+/** A stored page row for this benchmark, as the replica delivers it. */
+const storedRow = (args: Parameters<typeof pageRow>[0]) => ({ ...pageRow(args, { total: 81 }), benchmarkId: BENCHMARK_ID });
+
+/** Opens Prompts and then Leaderboard over an unsaved Tasks order, then holds the next detail read open, so a test
+ *  can start a re-check of access and look at the page while it runs. */
+async function openLeaderboardOverUnsavedWork() {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
-  const replica = pageReplica((args) => ({ ...pageRow(args, { total: 81 }), benchmarkId: BENCHMARK_ID }));
+  const replica = pageReplica(storedRow);
   synced.zero = replica;
   serve([member(1), member(2)]);
   vi.mocked(customBenchmarksApi.fetchCustomBenchmark).mockResolvedValue(customBenchmark({ taskCount: 2, hasPrompts: true }));
@@ -837,7 +841,7 @@ async function recheckFromLeaderboard() {
   vi.spyOn(leaderboardApi, "fetchLeaderboardGroupsSummary").mockImplementation(() => new Promise(() => {}));
   vi.spyOn(leaderboardApi, "fetchBenchmarkLeaderboard").mockImplementation(() => new Promise(() => {}));
   const user = userEvent.setup();
-  renderDetail();
+  const view = renderDetail();
   await user.click(await screen.findByRole("button", { name: "Move task-1-fork down" }));
   await user.click(screen.getByRole("tab", { name: "Prompts" }));
   let answer!: { resolve: (value: customBenchmarksApi.CustomBenchmark) => void; reject: (error: Error) => void };
@@ -845,41 +849,149 @@ async function recheckFromLeaderboard() {
   detail.mockImplementation(() => new Promise((resolve, reject) => { answer = { resolve, reject }; }));
   await user.click(screen.getByRole("tab", { name: "Leaderboard" }));
   expect(await screen.findByRole("table", { name: "Ranked configurations" })).toBeInTheDocument();
-  const reads = detail.mock.calls.length;
+  return { user, view, replica, detail, reads: detail.mock.calls.length, answer: () => answer };
+}
+
+/** Withdraws the stored row past its hold, which moves the access boundary and starts the held detail re-read. */
+async function withdrawStoredRow({ replica, detail, reads }: Awaited<ReturnType<typeof openLeaderboardOverUnsavedWork>>) {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   act(() => replica.publish(() => undefined));
   act(() => { vi.advanceTimersByTime(ROW_HOLD_MS); });
   await waitFor(() => expect(detail.mock.calls.length).toBeGreaterThan(reads));
   vi.useRealTimers();
-  return { user, answer: () => answer };
 }
 
-// 2026-11-11: the re-read unmounted every tab, so Tasks lost the launcher and an unsaved order.
-it("keeps Tasks, its unsaved order and Prompts mounted while access is re-checked", async () => {
-  const { user, answer } = await recheckFromLeaderboard();
-  try {
-    expect(await screen.findByText("Checking access…")).toBeInTheDocument();
-    expect(screen.queryByRole("table", { name: "Ranked configurations" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Benchmark actions" })).not.toBeInTheDocument();
-    // Review finding (2026-11-11): the fields and notes come from the kept detail, so they wait too.
-    expect(screen.queryByText("domain", { selector: "dt" })).not.toBeInTheDocument();
-    // Prompts' editors hold the only copy of unsaved text, so its workspace stays mounted too.
-    expect(document.querySelector('[data-view="prompts"]')).toHaveAttribute("hidden");
-    await act(async () => { answer().resolve(customBenchmark({ taskCount: 2, hasPrompts: true })); });
-    await user.click(await screen.findByRole("tab", { name: /Tasks/ }));
-    expect(rowNames()).toEqual(["task-2-fork", "task-1-fork"]);
-  } finally { vi.unstubAllEnvs(); }
+/** Answers the held detail re-read with the same benchmark, then waits two macrotasks, because TanStack Query
+ *  notifies its subscribers from a `setTimeout(0)`. */
+async function resolveHeldRead({ answer }: Awaited<ReturnType<typeof openLeaderboardOverUnsavedWork>>) {
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+  await act(async () => { answer().resolve(customBenchmark({ taskCount: 2, hasPrompts: true })); await tick(); await tick(); });
+}
+
+/** Records whether `text` is ever added to the document, so a flash inside one commit counts as much as a lasting line. */
+function watchForText(text: string) {
+  let appeared = false;
+  /** Note a batch of records whose added nodes hold the text. */
+  const scan = (records: MutationRecord[]) => { appeared ||= records.some((record) => Array.from(record.addedNodes).some((node) => node.textContent?.includes(text))); };
+  const observer = new MutationObserver(scan);
+  observer.observe(document.body, { childList: true, subtree: true });
+  onTestFinished(() => observer.disconnect());
+  return () => { scan(observer.takeRecords()); return appeared; };
+}
+
+/** Expects the open view, the header's actions, the benchmark's fields, the mounted Prompts view and Tasks' unsaved
+ *  order to stay, and "Checking access" never to have been drawn. */
+async function expectPageHeld(user: ReturnType<typeof userEvent.setup>, appeared: () => boolean) {
+  expect(screen.getByRole("region", { name: "Overall leaderboard" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Benchmark actions" })).toBeInTheDocument();
+  expect(screen.getByText("domain", { selector: "dt" })).toBeInTheDocument();
+  expect(document.querySelector('[data-view="prompts"]')).toHaveAttribute("hidden");
+  expect(screen.queryByText(/Checking access/)).not.toBeInTheDocument();
+  expect(appeared()).toBe(false);
+  await user.click(screen.getByRole("tab", { name: /Tasks/ }));
+  expect(rowNames()).toEqual(["task-2-fork", "task-1-fork"]);
+  expect(screen.getByRole("button", { name: "Save order" })).toBeInTheDocument();
+}
+
+// 2026-11-16: a re-check of access hid every view and printed "Checking access…" until Zero answered.
+it("keeps every view and control while the Zero client is replaced", async () => {
+  const opened = await openLeaderboardOverUnsavedWork();
+  const appeared = watchForText("Checking access");
+  // A new Zero client starts with no rows and completes once the server answers.
+  const replacement = pageReplica(storedRow);
+  replacement.publish(() => undefined, "unknown");
+  synced.zero = replacement;
+  opened.view.rerender(<CustomBenchmarkDetail benchmarkId={BENCHMARK_ID} initialView="tasks" />);
+  await waitFor(() => expect(opened.detail.mock.calls.length).toBeGreaterThan(opened.reads));
+  act(() => replacement.publish(storedRow));
+  await expectPageHeld(opened.user, appeared);
 });
 
-it("drops the kept tabs when the access re-check is refused", async () => {
-  const { answer } = await recheckFromLeaderboard();
-  try {
-    await act(async () => { answer().reject(new Error("Benchmark not found")); });
-    await waitFor(() => expect(screen.queryByText("Checking access…")).not.toBeInTheDocument());
-    expect(screen.queryByRole("table", { name: "Benchmark tasks" })).not.toBeInTheDocument();
-    expect(document.querySelector('[data-view="prompts"]')).toBeNull();
-    expect(screen.queryByRole("tab", { name: /Tasks/ })).not.toBeInTheDocument();
-  } finally { vi.unstubAllEnvs(); }
+it("keeps every view and control while Zero is disconnected with a row shown, and reads no REST meanwhile", async () => {
+  const opened = await openLeaderboardOverUnsavedWork();
+  const appeared = watchForText("Checking access");
+  act(() => opened.replica.disconnect());
+  await expectPageHeld(opened.user, appeared);
+  expect(opened.detail.mock.calls.length).toBe(opened.reads);
+});
+
+it("keeps every view and control while a withdrawn row's re-read is slow", async () => {
+  const opened = await openLeaderboardOverUnsavedWork();
+  const appeared = watchForText("Checking access");
+  await withdrawStoredRow(opened);
+  await expectPageHeld(opened.user, appeared);
+  await resolveHeldRead(opened);
+  expect(rowNames()).toEqual(["task-2-fork", "task-1-fork"]);
+  expect(appeared()).toBe(false);
+});
+
+// A refusal is the only answer that takes the page away; any other failure leaves it and offers a retry.
+it.each([403, 404])("removes the page's content when the re-read is refused with %i", async (status) => {
+  const opened = await openLeaderboardOverUnsavedWork();
+  const appeared = watchForText("Checking access");
+  await withdrawStoredRow(opened);
+  await act(async () => { opened.answer().reject(new customBenchmarksApi.CustomBenchmarkRequestError("Benchmark not found", status)); });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Benchmark not found");
+  expect(screen.queryByRole("table", { name: "Benchmark tasks" })).not.toBeInTheDocument();
+  expect(document.querySelector('[data-view="prompts"]')).toBeNull();
+  expect(screen.queryByRole("tab", { name: /Tasks/ })).not.toBeInTheDocument();
+  expect(appeared()).toBe(false);
+});
+
+it("keeps the page and offers a retry when the re-read fails without a refusal", async () => {
+  const opened = await openLeaderboardOverUnsavedWork();
+  await withdrawStoredRow(opened);
+  await act(async () => { opened.answer().reject(new customBenchmarksApi.CustomBenchmarkRequestError("Server error", 500)); });
+  expect(await screen.findByRole("button", { name: "Retry" })).toBeInTheDocument();
+  await expectPageHeld(opened.user, () => false);
+});
+
+it("changes nothing on screen when the re-read answers 200", async () => {
+  const opened = await openLeaderboardOverUnsavedWork();
+  await withdrawStoredRow(opened);
+  await act(async () => {});
+  const before = document.body.innerHTML;
+  await resolveHeldRead(opened);
+  expect(document.body.innerHTML).toBe(before);
+});
+
+it("shows no benchmark detail of the previous user once the signed-in user changes", async () => {
+  serve([member(1)]);
+  renderDetail();
+  expect(await screen.findByRole("heading", { name: "Tuning set" })).toBeInTheDocument();
+  vi.mocked(customBenchmarksApi.fetchCustomBenchmark).mockImplementation(() => new Promise(() => {}));
+  act(() => identityStore.setIdentity(identityStore.PRESETS.admin));
+  expect(screen.queryByRole("heading", { name: "Tuning set" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("table", { name: "Benchmark tasks" })).not.toBeInTheDocument();
+  expect(screen.getByText("loading…")).toBeInTheDocument();
+});
+
+it("re-reads the benchmark when the boundary moves even while its last read is fresh", async () => {
+  const opened = await openLeaderboardOverUnsavedWork();
+  opened.view.client.setDefaultOptions({ queries: { retry: false, gcTime: 0, staleTime: Infinity } });
+  await withdrawStoredRow(opened);
+  expect(opened.detail.mock.calls.length).toBeGreaterThan(opened.reads);
+});
+
+/** What each view shows once its tab is open. */
+const SHOWN_BY_VIEW: Record<string, () => void> = {
+  Leaderboard: () => expect(screen.getByRole("region", { name: "Overall leaderboard" })).toBeInTheDocument(),
+  Analyze: () => expect(screen.getByText(/refine offered/)).toBeInTheDocument(),
+  Runs: () => expect(screen.getByText(/^runs for /)).toBeInTheDocument(),
+  Tasks: () => expect(rowNames()).toEqual(["task-2-fork", "task-1-fork"]),
+  "Run scores": () => expect(screen.getByText(/No scored runs yet/)).toBeVisible(),
+  Prompts: () => expect(document.querySelector('[data-view="prompts"]')).not.toHaveAttribute("hidden"),
+  "Task QA": () => expect(document.querySelector('[data-view="qa"]')).not.toHaveAttribute("hidden"),
+};
+
+it.each(Object.keys(SHOWN_BY_VIEW))("shows its %s view while access is being re-read", async (tab) => {
+  vi.spyOn(roundsApi, "fetchCustomBenchmarkRounds").mockResolvedValue({ items: [], total: 0, unattributedFailures: new Map(), scoresUpdating: false, scoresStale: false });
+  const opened = await openLeaderboardOverUnsavedWork();
+  const appeared = watchForText("Checking access");
+  await withdrawStoredRow(opened);
+  await opened.user.click(screen.getByRole("tab", { name: new RegExp(`^${tab}`) }));
+  await waitFor(SHOWN_BY_VIEW[tab]);
+  expect(appeared()).toBe(false);
 });
 
 // Code review, PR 577: the Runs tab unmounted the table, the only copy of an

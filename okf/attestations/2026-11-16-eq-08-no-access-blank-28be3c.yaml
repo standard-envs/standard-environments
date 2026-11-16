@@ -1,0 +1,28 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/eq-08-no-access-blank"
+  at: "2026-11-16T20:00:34Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph on the custom benchmark page's detail read against useCustomBenchmark in web/src/data/custom-benchmarks-hooks.ts, the page's refused/data lines in custom-benchmark-detail.tsx, and freshAfter and pageReadResult in web/src/lib/zero-leaderboard-page.ts; custom-benchmark-detail.test.tsx covers each statement (121 tests pass, 14 of them fail on the old code). The rest of the note was not re-read."
+  details: "A Zero reconnect no longer blanks the custom benchmark page: the detail read is keyed by user and benchmark, re-reads in place when the boundary moves, and only a 403, a 404 or a change of user drops the page."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-08-no-access-blank"
+  at: "2026-11-16T20:00:35Z"
+  kind: reread
+  status: pass
+  method: "Read the /benchmarks/custom/{id} bullet and the launcher and view-tab paragraphs (lines 1216 to 1232 and 1290 to 1300) against custom-benchmark-detail.tsx after the change, and searched the body for reconnect, re-check, Checking access, replica, sync-fallback and authoriz: none describes a re-check of access or the detail read's key (the three authoriz matches are backend hints). The rest of the note was not re-read."
+  details: "No text change: nothing in the note described the blank the change removes."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-08-no-access-blank"
+  at: "2026-11-16T20:00:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md changed. Searched both for custom-benchmark-detail, useCustomBenchmark, reconnect and Checking access: no matches. Neither note was otherwise read."
+  details: "The changed paragraph concerns the custom benchmark page's detail read, which neither note describes."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/eq-08-no-access-blank"
+  at: "2026-11-16T20:00:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md changed. Searched both for custom-benchmark-detail, useCustomBenchmark, reconnect and Checking access: no matches. Neither note was otherwise read."
+  details: "The changed paragraph concerns the custom benchmark page's detail read, which neither note describes."

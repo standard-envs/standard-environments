@@ -25,8 +25,7 @@ export const customBenchmarkKeys = {
   community: (userId: string, filters: CommunityFilters = {}) =>
     ["custom-benchmarks", userId, "community", filters.q ?? "", filters.domain ?? "", filters.capability ?? ""] as const,
   list: (devUserId: string) => ["custom-benchmarks", devUserId, "list"] as const,
-  detail: (devUserId: string, benchmarkId: string, readEpoch = 0) =>
-    ["custom-benchmarks", devUserId, benchmarkId, ...(readEpoch > 0 ? ["sync-fallback", readEpoch] : [])] as const,
+  detail: (devUserId: string, benchmarkId: string) => ["custom-benchmarks", devUserId, benchmarkId] as const,
   members: (devUserId: string, benchmarkId: string) =>
     ["custom-benchmarks", devUserId, benchmarkId, "members"] as const,
   behindForks: (devUserId: string, benchmarkId: string) =>
@@ -58,13 +57,25 @@ export function useCustomBenchmarks(devUserId: string, enabled = true) {
   });
 }
 
-/** One of the caller's custom benchmarks. */
+/** One of the caller's custom benchmarks, read again under the same key each time `readEpoch` moves forward,
+ *  so the page keeps its data until that read answers. An infinite epoch starts no read. */
 export function useCustomBenchmark(devUserId: string, benchmarkId: string, readEpoch = 0) {
-  return useBenchmarkQuery({
-    queryKey: customBenchmarkKeys.detail(devUserId, benchmarkId, readEpoch),
-    enabled: Number.isFinite(readEpoch),
+  const queryClient = useQueryClient();
+  const query = useBenchmarkQuery({
+    queryKey: customBenchmarkKeys.detail(devUserId, benchmarkId),
     queryFn: ({ signal }) => fetchCustomBenchmark(benchmarkId, signal),
   });
+  const readAt = useRef(readEpoch);
+  const { refetch } = query;
+  useEffect(() => {
+    if (!Number.isFinite(readEpoch)) return;
+    // A read already in flight began before this boundary, so it cannot answer for it.
+    if (readEpoch > readAt.current) {
+      void queryClient.cancelQueries({ queryKey: customBenchmarkKeys.detail(devUserId, benchmarkId), exact: true }).then(() => refetch());
+    }
+    readAt.current = readEpoch;
+  }, [queryClient, devUserId, benchmarkId, readEpoch, refetch]);
+  return query;
 }
 
 /** Checks only whether the owner's header should offer Update all. */
