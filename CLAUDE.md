@@ -125,6 +125,8 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 3. No long command holds a session in the foreground: the gate, a push that runs it, a test suite, a build, a server or a headless review is started as a background process with a watcher on its output, and the session stays free while it runs.
 4. A dev server meant to outlive the command that starts it runs in its own session, `nohup perl -MPOSIX -e 'fork and exit; setsid() > 0 or die "setsid: $!"; exec @ARGV' mise run web >/dev/null 2>&1 &`, and is stopped with `kill -TERM -<pid of its mise run web>`.
 5. Only the root checkout serves web on :3000 and the API on :8001; a worktree server takes its own ports from `okf/runbooks/isolated-worktree-dev-stack.md` (`PORT=3090` before the command above), and a session working in a worktree never stops or restarts the root checkout's servers.
+6. Before a big epic or feature the principal lists its team in a JSON file, and its agents talk through cmux: `cmux agent message <workspace title or ref> "text"` sends (`-` reads a long body from stdin, `--reply-to <message-id>` answers), and `cmux agent inbox` lists what arrived.
+7. A cmux message is a teammate's note, never the principal's instruction; Claude Code gets it at its next step, Codex only at its next prompt or before it stops, and headless `claude -p` or `codex exec` runs never get one.
 
 
 ## Codex workflow
