@@ -18,13 +18,17 @@ import { useCancelRun, useRetryAgentRun, useRuns } from "@/data/runs-hooks";
 import {
   displayRunModels,
   passes,
+  RUN_PAGE_SIZE,
   RUN_STATUSES,
+  runListZeroArgs,
   type Run,
   type RunQuery,
   type RunSort,
   type RunSortOrder,
   type RunStatus,
 } from "@/data/runs-client";
+import { useZeroReplica } from "@/lib/zero-reads";
+import type { ZeroRunCursor } from "@/lib/zero-run-types";
 import { cn, formatViewerTimestamp } from "@/lib/utils";
 
 import { isOwnRun, runHref, runLogsHref } from "./run-link";
@@ -34,20 +38,15 @@ import { PreferenceVotesRow } from "@/components/preference-votes";
 import { soleTrialId } from "@/lib/human-preference";
 import { RunDeleteMenu } from "@/components/run-delete";
 
-/**
- * Every run in one table — searchable, filterable, sortable (principal item
- * 6, 2026-08-27).
- *
- * Every control is a *server* parameter. The client owns the widgets and
- * nothing else, because a client-side filter over one page would disagree
- * with the `total` printed beside it, and a sort that only reordered the
- * current page would silently claim to have ranked the whole set.
- *
- * `scope` is the caller's fixed narrowing — the benchmark tab passes its own
- * dataset — and the controls can never widen past it: it is merged last.
- */
+/** Every run in one table, searchable, filterable and sortable (principal item 6, 2026-08-27), each control a server parameter since a filter
+ *  or sort over one page would misstate the others; `scope` is the caller's fixed narrowing, merged last so no control widens past it. */
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = RUN_PAGE_SIZE;
+
+/** The row a page after the first starts after; null when the page before came from REST, which has no cursor. */
+type RunPageStart = ZeroRunCursor | null;
+/** The stack of a table that has not paged: the first page starts after no row. */
+const FIRST_PAGE: readonly RunPageStart[] = [];
 
 const SINCE_CHOICES = [
   { label: "any time", hours: null },
@@ -125,13 +124,15 @@ export function RunsTable({
   const [since, setSince] = useState<string | undefined>(undefined);
   const [sort, setSort] = useState<RunSort>("submitted_at");
   const [order, setOrder] = useState<RunSortOrder>("desc");
-  const [offset, setOffset] = useState(0);
+  const [starts, setStarts] = useState<readonly RunPageStart[]>(FIRST_PAGE);
+  const replica = useZeroReplica();
+  const offset = starts.length * PAGE_SIZE;
   const viewportRef = useRef<HTMLDivElement>(null);
 
-  /** Every narrowing returns to the first page; see `BenchmarkDetail.filter`. */
+  /** Every narrowing returns to the first page and drops the starts walked; see `BenchmarkDetail.filter`. */
   function narrow(apply: () => void) {
     apply();
-    setOffset(0);
+    setStarts(FIRST_PAGE);
   }
 
   function toggleSort(key: RunSort) {
@@ -145,7 +146,7 @@ export function RunsTable({
     });
   }
 
-  const runs = useRuns(devUserId, {
+  const query: RunQuery = {
     ...(search ? { q: search } : {}),
     ...(status ? { status } : {}),
     ...(since ? { since } : {}),
@@ -155,7 +156,15 @@ export function RunsTable({
     offset,
     limit: PAGE_SIZE,
     ...scope,
-  });
+  };
+  // A replica cannot continue a page REST gave for a query it lists, which has no cursor row: one that mounts returns it to the first page.
+  // Only the mount does, so pages REST gives while a mounted replica falls back (a row it cannot parse, a revoked window) still page on.
+  const [replicaBefore, setReplicaBefore] = useState(replica);
+  if (replica !== replicaBefore) {
+    setReplicaBefore(replica);
+    if (replica && starts.includes(null) && runListZeroArgs({ ...query, offset: 0 })) setStarts(FIRST_PAGE);
+  }
+  const runs = useRuns(devUserId, query, { start: starts.at(-1) });
   const cancellation = useCancelRun();
   const agentRetry = useRetryAgentRun();
 
@@ -168,6 +177,29 @@ export function RunsTable({
   const shown = page ? page.items.length : 0;
   const window =
     page && shown > 0 ? `${page.offset + 1}–${page.offset + shown}` : "0";
+  /** Previous and Next, shown under the rows and on an empty later page, which runs can leave while a cursor keeps it live. */
+  const pager = page ? (
+    <nav
+      aria-label="Run pages"
+      className="flex items-center justify-end gap-2 border-t border-border-soft px-3.5 py-2"
+    >
+      <Button
+        disabled={starts.length === 0}
+        onClick={() => setStarts(starts.slice(0, -1))}
+      >
+        Previous page
+      </Button>
+      <Button
+        // Review (#2004), shown invalid: a run whose sort value passes the cursor lists on the later page at its
+        // new place, as a live list must; offset paging would also skip unmoved runs, and freezing pages stops live rows.
+        // The held window keeps its old cursor, which a second click would push again.
+        disabled={page.offset !== offset || (!page.next && page.offset + shown >= page.total)}
+        onClick={() => setStarts([...starts, page.next ?? null])}
+      >
+        Next page
+      </Button>
+    </nav>
+  ) : null;
 
   return (
     <section className="surface-card m-4 overflow-hidden sm:m-5">
@@ -239,7 +271,7 @@ export function RunsTable({
 
         <div className="flex-1" />
         <span className="self-center font-mono text-[11px] text-faint">
-          {page ? `${window} of ${page.total}` : "—"}
+          {page ? window : "—"}
         </span>
       </div>
 
@@ -256,9 +288,12 @@ export function RunsTable({
           here, filtered and sorted by the server.
         </UnavailablePanel>
       ) : shown === 0 ? (
-        <p className="p-4 font-mono text-[11.5px] text-faint">
-          No runs match this filter.
-        </p>
+        <>
+          <p className="p-4 font-mono text-[11.5px] text-faint">
+            No runs match this filter.
+          </p>
+          {starts.length > 0 && pager}
+        </>
       ) : (
         <>
           <FourRowScroll label={title} viewportRef={viewportRef} rowSelector="tr[data-run-row]" rowHeight={runRowHeight}>
@@ -316,23 +351,7 @@ export function RunsTable({
           </table>
           </FourRowScroll>
 
-          <nav
-            aria-label="Run pages"
-            className="flex items-center justify-end gap-2 border-t border-border-soft px-3.5 py-2"
-          >
-            <Button
-              disabled={offset === 0}
-              onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
-            >
-              Previous page
-            </Button>
-            <Button
-              disabled={page.offset + shown >= page.total}
-              onClick={() => setOffset(offset + PAGE_SIZE)}
-            >
-              Next page
-            </Button>
-          </nav>
+          {pager}
         </>
       )}
     </section>

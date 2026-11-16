@@ -25,6 +25,11 @@ it("is a link to its view, so the browser can open it in a new tab", () => {
   expect(tab).toHaveAttribute("data-docs-follow-target", "runs");
 });
 
+it("names its view for the docs reader, so a reveal can find the tab that shows a section", /** The tab carries its view in data-docs-view. */ () => {
+  const { tab } = renderRuns();
+  expect(tab).toHaveAttribute("data-docs-view", "runs");
+});
+
 it("switches in place on a plain click", () => {
   const { tab, onSelect } = renderRuns();
   const event = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });

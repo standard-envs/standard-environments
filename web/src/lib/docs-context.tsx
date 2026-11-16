@@ -45,6 +45,22 @@ function isVisible(node: HTMLElement, ignoreWorkspaceInert = false): boolean {
   return true;
 }
 
+/** Whether a toggle or tab is off. */
+function isInactive(item: HTMLElement): boolean {
+  return item.getAttribute("aria-pressed") === "false" || item.getAttribute("aria-selected") === "false";
+}
+
+/** Find the visible control that brings a target on screen, its own toggle or its view's tab, an inactive one first. */
+function revealControl(key: string): HTMLElement | undefined {
+  const target = DOCS_TARGETS.find(/** Find the registered documentation target. */ (item) => item.key === key);
+  const selectors = [`[data-docs-follow-target="${key}"][aria-pressed]`];
+  // Review finding shown invalid: only a benchmark page draws data-docs-view, and a tab for the row's view
+  // on any page is the one to open, so scoping the lookup to a strip would add nothing.
+  if (target && "view" in target) selectors.push(`[data-docs-view="${target.view}"][aria-selected]`);
+  const controls = Array.from(document.querySelectorAll<HTMLElement>(selectors.join(", "))).filter(/** Keep the controls in view. */ (item) => isVisible(item));
+  return controls.find(isInactive) ?? controls[0];
+}
+
 /** Check whether a rendered control intersects its scroll container and the viewport. */
 function inView(node: HTMLElement): boolean {
   const rect = node.getBoundingClientRect();
@@ -112,7 +128,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
   const searchParams = useSearchParams();
   const query = searchParams.toString();
   const [selection, setSelection] = useState({ slug: "", blockId: undefined as string | undefined, pathname: "" });
-  const [pendingTarget, setPendingTarget] = useState<{ key: DocsTargetKey; source: string; arrived: boolean; origin: "manual" | "automatic" }>();
+  const [pendingTarget, setPendingTarget] = useState<{ key: DocsTargetKey; source: string; arrived: boolean; origin: "manual" | "automatic"; openedOn?: string }>();
   const [appNotice, setAppNotice] = useState<string>();
   const [followedTarget, setFollowedTarget] = useState<{ key: DocsTargetKey; source: string; arrived: boolean }>();
   const clearFollowedTarget = useCallback(/** Clear a followed target after it is resolved. */ () => setFollowedTarget(undefined), []);
@@ -263,12 +279,17 @@ export function DocsProvider({ children }: { children: ReactNode }) {
       const currentPath = window.location.pathname;
       if (!pendingPathAllowed(currentPath, pending)) { setPendingTarget(undefined); setAppNotice(undefined); return; }
       if (!pending.arrived && docsTargetHostsPath(pending.key, currentPath)) setPendingTarget({ ...pending, arrived: true });
-      const node = Array.from(document.querySelectorAll<HTMLElement>(`[data-docs-target="${pending.key}"]`)).find(/** Find the first visible matching control. */ (node) => isVisible(node));
+      if (pending.openedOn && pending.openedOn !== currentPath) setPendingTarget(/** Forget a page the reveal has left. */ (current) => current && { ...current, openedOn: undefined });
+      const node =Array.from(document.querySelectorAll<HTMLElement>(`[data-docs-target="${pending.key}"]`)).find(/** Find the first visible matching control. */ (node) => isVisible(node));
       if (!node) {
-        const toggle = Array.from(document.querySelectorAll<HTMLElement>(`[data-docs-follow-target="${pending.key}"][aria-pressed="false"]`)).find(/** Find an inactive tab toggle for this target. */ (item) => isVisible(item));
-        if (toggle) {
-          revealingFocus.current = true;
-          try { toggle.click(); } finally { revealingFocus.current = false; }
+        // One click per visit to a page, spent when its tab is found open too, so a tab the user picks next stays.
+        const control = pending.openedOn === currentPath ? undefined : revealControl(pending.key);
+        if (control) {
+          if (isInactive(control)) {
+            revealingFocus.current = true;
+            try { control.click(); } finally { revealingFocus.current = false; }
+          }
+          setPendingTarget(/** Record the page this reveal found its tab on. */ (current) => current && { ...current, openedOn: currentPath });
         }
         return;
       }

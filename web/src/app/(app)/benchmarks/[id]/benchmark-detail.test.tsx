@@ -106,6 +106,7 @@ import {
   task,
 } from "./benchmark-detail.test-support";
 import { emitChange } from "@/lib/live-events.test-support";
+import { revealInApp } from "@/lib/docs-reveal.test-support";
 
 /** A batch page as the server sends it when it has no totals to report. */
 const NO_RUN_TOTALS = { configurations: [], gradeCounts: {}, scoresUpdating: false, scoresStale: false } as const;
@@ -2044,6 +2045,35 @@ describe("BenchmarkDetail runs tab", () => {
     expect(
       screen.queryByRole("tab", { name: "Results" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("anchors its tab strip for the docs, so a click on any tab follows to the benchmark Tabs guide section", /** The strip is the benchmark-tabs anchor, and each tab names its view. */ async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
+      corpusPage(0, 1),
+    );
+
+    renderDetail(APEX_AGENTS_ID);
+
+    const tablist = await screen.findByRole("tablist", { name: "Benchmark views" });
+    expect(tablist).toHaveAttribute("data-docs-target", "benchmark-tabs");
+    expect(tablist).toHaveAttribute("tabindex", "-1");
+    expect(within(tablist).getByRole("tab", { name: "Analyze" })).toHaveAttribute("data-docs-view", "analyze");
+  });
+
+  it("opens its Analyze tab when the docs reader reveals an Analyze section", /** A reveal from another tab selects the Analyze tab. */ async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
+      corpusPage(0, 1),
+    );
+    window.history.replaceState(null, "", `/benchmarks/${APEX_AGENTS_ID}`);
+
+    renderDetail(APEX_AGENTS_ID);
+    const analyze = await screen.findByRole("tab", { name: "Analyze" });
+    expect(analyze).toHaveAttribute("aria-selected", "false");
+    await revealInApp("analyze-cost");
+
+    expect(analyze).toHaveAttribute("aria-selected", "true");
   });
 
   it("opens the Runs surface directly from a durable receipt URL", async () => {

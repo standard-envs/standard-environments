@@ -45,6 +45,7 @@ export function ViewTab({
       aria-selected={selected}
       href={viewHref(pathname, search, view)}
       data-docs-follow-target={docsFollowTarget}
+      data-docs-view={view}
       onClick={click}
       onKeyDown={keyDown}
       className={className}

@@ -8,10 +8,12 @@
  */
 
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
-import { useZeroConnected, useZeroJobs } from "@/lib/zero-reads";
+import { ZERO_PENDING } from "@/lib/zero-connection";
+import { useZeroActiveRuns, useZeroConnected, useZeroJobs, useZeroReplica, useZeroRunList, useZeroRunsByIds } from "@/lib/zero-reads";
+import type { ZeroRunCursor, ZeroRunRow } from "@/lib/zero-run-types";
 
 import { cancelRun, retryAgentRun } from "./client";
 import {
@@ -19,7 +21,15 @@ import {
   fetchTaskRunBatch,
   fetchRuns,
   isActiveRunStatus,
+  RUN_PAGE_SIZE,
+  runFromZeroRow,
+  runActiveRefusal,
+  runActiveZeroArgs,
+  runListRefusal,
+  runListZeroArgs,
   runStatusSchema,
+  zeroRunCursor,
+  type Run,
   type RunPage,
   type RunQuery,
   type RunTrialSummary,
@@ -132,18 +142,83 @@ function useReplicatedStatus(page: RunPage | null | undefined): { data: RunPage 
 /** The subject that says a list changed: a run moving adds a row to a list filtered to an active
  *  status and reorders one sorted by status, which `user_runs:` leaves out. */
 function runListSubject(devUserId: string, query: RunQuery) {
-  const moves = query.sort === "status" || [query.status ?? []].flat().some(isActiveRunStatus);
-  return moves ? liveSubject.user(devUserId) : liveSubject.userRuns(devUserId);
+  return movesWithStatus(query) ? liveSubject.user(devUserId) : liveSubject.userRuns(devUserId);
 }
 
-/** One page of the viewer's runs, re-read when their runs change or a listed active run
- *  moves; `enabled: false` holds the read and its subscription. */
+/** Whether a run's status moving changes which runs the query lists or their order: a filter to an active status, or a sort by status. */
+function movesWithStatus(query: RunQuery) {
+  return query.sort === "status" || [query.status ?? []].flat().some(isActiveRunStatus);
+}
+
+/** The runs a stored row set holds as REST lists them; undefined where a row the web code cannot parse leaves the page to REST. */
+function runsOfRows(rows: readonly ZeroRunRow[]): Run[] | undefined {
+  try {
+    return rows.map(runFromZeroRow);
+  } catch {
+    return undefined;
+  }
+}
+
+/** A replica window as a page: the first 50 rows, `next` the 50th row's cursor when a 51st row shows another page of the query asked,
+ *  and the offset of the rows held while the next window's first answer loads. */
+function useRunWindow(answer: ReturnType<typeof useZeroRunList>, offset: number, asked: string): RunPage | undefined {
+  const rows = Array.isArray(answer) ? (answer as readonly ZeroRunRow[]) : undefined;
+  const [shown, setShown] = useState<{ rows: readonly ZeroRunRow[]; offset: number; asked: string }>();
+  // New rows are the ones the requested offset and query ask for; held rows keep the offset and query they arrived at.
+  if (rows && shown?.rows !== rows) setShown({ rows, offset, asked });
+  const current = rows && shown?.rows === rows;
+  const shownOffset = current ? shown.offset : offset;
+  // Held rows answering another query carry that query's cursor, which no page of this one starts after.
+  const held = current && shown.asked !== asked;
+  return useMemo(() => {
+    const items = rows && runsOfRows(rows.slice(0, RUN_PAGE_SIZE));
+    if (!rows || !items) return undefined;
+    const next = rows.length > RUN_PAGE_SIZE && !held ? zeroRunCursor(rows[RUN_PAGE_SIZE - 1]!) : undefined;
+    // Review (#2004), shown invalid: `total` here is the rows through the last one, as `RunPage.total` documents; its one reader
+    // is the Next guard, which `next` decides first, and an optional total would push a missing-count case onto every REST caller.
+    return { items, total: shownOffset + items.length, limit: RUN_PAGE_SIZE, offset: shownOffset, ...(next ? { next } : {}) };
+  }, [rows, shownOffset, held]);
+}
+
+/** A search's REST page with the replica's row laid over each run it holds; REST's retry permission and preference are kept.
+ *  A run the replica *delivered* once and no longer holds is withdrawn and leaves; one it never delivered keeps REST's row. */
+function withLiveRows(rest: RunPage, live: readonly ZeroRunRow[], delivered: ReadonlySet<string>): RunPage {
+  const held = new Set(live.map((row) => row.jobId));
+  const byId = new Map(live.flatMap((row) => {
+    const run = runsOfRows([row])?.[0];
+    return run ? [[row.jobId, run] as const] : [];
+  }));
+  // Review (#1993), shown invalid: a run `runs.byIds` never delivered has a stored row that lags its write, not lost access;
+  // REST listed it under the viewer's access just now, and the re-read on the viewer's runs drops it once that changes.
+  const kept = rest.items.filter((run) => held.has(run.jobId) || !delivered.has(run.jobId));
+  return { ...rest, total: rest.total - (rest.items.length - kept.length), items: kept.map((run) => { const fresh = byId.get(run.jobId); return fresh ? { ...fresh, canRetryAgent: run.canRetryAgent, humanPreference: run.humanPreference } : run; }) };
+}
+
+/** *items* with Retry on for the runs the signed-in viewer submitted; `retry_agent_job` refuses the click for a run they may no longer retry. */
+function withViewerRetry(items: readonly Run[], viewerId: string): readonly Run[] {
+  return items.map((run) => ({ ...run, canRetryAgent: viewerId !== "" && run.submittedBy === viewerId }));
+}
+
+/** One page of the viewer's runs: the replica's window, else REST where no replica is mounted or the query is one it cannot list, re-read as their runs
+ *  change or a listed run moves; `enabled: false` holds the read. `start` is the row a later page starts after, null when REST reached the page before. */
 export function useRuns(
   devUserId: string,
   query: RunQuery = {},
-  options: { enabled?: boolean } = {},
+  options: { enabled?: boolean; start?: ZeroRunCursor | null } = {},
 ) {
   const queryKey = runKeys.list(devUserId, query);
+  // A query the page refuses asks nothing: no replica read, no REST page and no subscription.
+  const refusal = runListRefusal(query, options.start, useZeroReplica());
+  const enabled = options.enabled !== false && !refusal;
+  const offset = query.offset ?? 0;
+  // A page after the first opens by its start row; one without a row, or a search, is REST's to read.
+  const reachable = options.start !== null && (offset === 0 || options.start !== undefined);
+  const zeroArgs = reachable ? runListZeroArgs({ ...query, offset: 0 }, options.start ?? undefined) : undefined;
+  const answer = useZeroRunList(zeroArgs, enabled);
+  const window = useRunWindow(answer, offset, JSON.stringify(zeroArgs));
+  // REST answers only with no replica mounted, or for a query none can list: a mounted one is waited for, offline or not yet complete,
+  // and the rows it showed stay.
+  const viaRest = enabled && !window && answer !== ZERO_PENDING;
   const runs = useQuery({
     queryKey,
     // `null` rather than `undefined`: TanStack Query treats an `undefined`
@@ -151,17 +226,36 @@ export function useRuns(
     // legitimate answer this surface has to render.
     queryFn: async ({ signal }) =>
       (await fetchRuns(query, signal)) ?? null,
-    // Keeps `1–50 of 480` steady while the next page loads instead of
+    // Keeps `1–50` steady while the next page loads instead of
     // collapsing the header to a dash on every click.
     placeholderData: (previous) => previous,
-    enabled: options.enabled,
+    enabled: viaRest,
   });
-  const live = useReplicatedStatus(runs.data);
-  // The viewer's runs appearing, finishing or going, plus each run REST still shows moving:
-  // a replica showing it finished must not drop the subject whose notice brings the final read.
-  useLiveSubjects([options.enabled !== false && runListSubject(devUserId, query), ...activeJobSubjects(runs.data, live.staged)], queryKey);
-  // Same result object with the replica's statuses laid over its rows; the data's type is unchanged.
-  return { ...runs, data: live.data } as typeof runs;
+  const rest = viaRest ? runs.data : undefined;
+  // A search's page comes from REST and its rows from the replica; a run that starts to match joins at the next edit.
+  const restItems = rest?.items;
+  const searchIds = useMemo(() => (viaRest && query.q ? (restItems ?? []).map((run) => run.jobId) : []), [viaRest, query.q, restItems]);
+  const searched = useZeroRunsByIds(searchIds, enabled);
+  // The ids `runs.byIds` has delivered for this page's ids, so a run it later withdraws can leave the page.
+  const [delivered, setDelivered] = useState<{ key: string; ids: ReadonlySet<string> }>({ key: "", ids: new Set() });
+  const deliveredKey = useMemo(() => searchIds.join(","), [searchIds]);
+  const deliveredIds = useMemo(() => new Set([...(delivered.key === deliveredKey ? delivered.ids : []), ...(Array.isArray(searched) ? searched.map((row) => row.jobId) : [])]), [delivered, deliveredKey, searched]);
+  // Review (#2004), shown invalid: this adjusts state during render only when the page's ids or the delivered count change,
+  // and the new state makes both match, so it settles in one extra pass, as React documents for state derived from props.
+  if (delivered.key !== deliveredKey || deliveredIds.size !== delivered.ids.size) setDelivered({ key: deliveredKey, ids: deliveredIds });
+  const searchLive = viaRest && Boolean(query.q) && (searched === ZERO_PENDING || Array.isArray(searched));
+  const live = useReplicatedStatus(searchLive ? undefined : rest);
+  // `runs.byIds` reapplies none of a search's filters or order: a status filter or sort keeps each moving run's stage subject, and a reward
+  // sort every listed run's, since a regrade rewrites a finished run's reward; a list keeps each moving run's subject.
+  const searchStages = !searchLive ? [] : query.sort === "reward" ? (rest?.items ?? []).map((run) => liveSubject.jobStage(run.jobId))
+    : movesWithStatus(query) ? activeJobSubjects(rest, () => true) : [];
+  useLiveSubjects(viaRest ? [enabled && runListSubject(devUserId, query), ...(searchLive ? searchStages : activeJobSubjects(rest, live.staged))] : [], queryKey);
+  const windowData = useMemo<RunPage | undefined>(() => window && { ...window, items: withViewerRetry(window.items, devUserId) }, [window, devUserId]);
+  const restData = useMemo(() => (searchLive ? rest && (Array.isArray(searched) ? withLiveRows(rest, searched, deliveredIds) : rest) : live.data), [searchLive, rest, searched, deliveredIds, live.data]);
+  // Same result object with the window or the replica's statuses laid over it; the data's type is unchanged.
+  if (refusal) return { ...runs, data: undefined, error: refusal } as typeof runs;
+  if (windowData) return { ...runs, data: windowData, error: null } as typeof runs;
+  return { ...runs, data: restData } as typeof runs;
 }
 
 /** Fetch expanded tasks together while their view is active; `live` re-reads them as the
@@ -186,9 +280,21 @@ export function useTaskRunBatch(
   return batch;
 }
 
-/** The viewer's queued and running runs, re-read as runs start or end and on each listed run still moving. */
+/** The viewer's queued and running runs: the replica's set, else REST where no replica is mounted or the query is one it cannot list,
+ *  re-read as runs start or end and on each listed run still moving. */
 export function useActiveRuns(devUserId: string, query: RunQuery = {}) {
   const queryKey = runKeys.active(devUserId, query);
+  // A query the page refuses asks nothing, the replica or REST.
+  const refusal = runActiveRefusal(query, useZeroReplica());
+  const answer = useZeroActiveRuns(refusal ? undefined : runActiveZeroArgs(query), true);
+  const rows = Array.isArray(answer) ? (answer as readonly ZeroRunRow[]) : undefined;
+  const window = useMemo<RunPage | undefined>(() => {
+    const items = rows && runsOfRows(rows);
+    return items && { items, total: items.length, limit: items.length, offset: 0 };
+  }, [rows]);
+  // REST answers only with no replica mounted, or for a query none can list: a mounted one is waited for, offline or not yet complete,
+  // and the rows it showed stay.
+  const viaRest = !refusal && !window && answer !== ZERO_PENDING;
   // An empty active list is exactly the state a new run interrupts: it waits on the
   // viewer's runs, and on each listed run still moving.
   const active = useQuery({
@@ -196,10 +302,13 @@ export function useActiveRuns(devUserId: string, query: RunQuery = {}) {
     queryFn: async ({ signal }) =>
       (await fetchActiveRuns(query, signal)) ?? null,
     placeholderData: (previous) => previous,
+    enabled: viaRest,
   });
-  const live = useReplicatedStatus(active.data);
-  useLiveSubjects([runListSubject(devUserId, query), ...activeJobSubjects(active.data, live.staged)], queryKey);
-  // Same result object with the replica's statuses laid over its rows; the data's type is unchanged.
+  const live = useReplicatedStatus(viaRest ? active.data : undefined);
+  useLiveSubjects(viaRest ? [runListSubject(devUserId, query), ...activeJobSubjects(active.data, live.staged)] : [], queryKey);
+  // Same result object with the replica's set or its statuses laid over the rows; the data's type is unchanged.
+  if (refusal) return { ...active, data: undefined, error: refusal } as typeof active;
+  if (window) return { ...active, data: window, error: null } as typeof active;
   return { ...active, data: live.data } as typeof active;
 }
 
