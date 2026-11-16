@@ -210,9 +210,10 @@ def test_the_environment_names_its_own_replica_and_the_stacks_api(
     _start(dev_zero, calls, tmp_path)
 
     env = calls.launched[0]
-    assert env["ZERO_REPLICA_FILE"] == str(
-        tmp_path / ".ge-data" / "zero" / tmp_path.name / "replica.db"
-    )
+    replica = Path(env["ZERO_REPLICA_FILE"])
+    assert replica.name == "replica.db"
+    assert replica.parent.parent == tmp_path / ".ge-data" / "zero"
+    assert replica.parent.name.startswith(f"{tmp_path.name}-")
     assert env["GE_ZERO_AUTHORIZE_URL"] == "http://127.0.0.1:8020/sync/authorize"
     assert env["ZERO_UPSTREAM_DB"] == "postgresql://ge:ge@localhost:5432/ge_test_eq_03"
     ports = (
@@ -304,7 +305,7 @@ def test_one_term_to_the_script_stops_zero_and_waits_for_it(
 
 def _replica(tmp_path: Path) -> Path:
     """A replica file where the start puts one."""
-    replica = tmp_path / ".ge-data" / "zero" / tmp_path.name / "replica.db"
+    replica = _load_dev_zero().replica_folder(tmp_path) / "replica.db"
     replica.parent.mkdir(parents=True)
     replica.write_text("replica")
     return replica
@@ -321,26 +322,28 @@ def _dropping(dropped: list[str], slots: list[str]):
     return drop_slots
 
 
+@pytest.mark.parametrize(
+    ("owner_path", "linked_path"),
+    [("general-environments", "eq-03"), ("team-a/eq-03", "team-b/eq-03")],
+    ids=["root-and-worktree", "same-folder-name"],
+)
 def test_checkouts_sharing_a_linked_data_folder_keep_their_own_replicas(
-    tmp_path: Path,
+    tmp_path: Path, owner_path: str, linked_path: str
 ) -> None:
-    """Review finding (2026-11-16): a worktree whose `.ge-data` links to the root's,
-    as the runbook allows, shared the root's replica and its drop deleted it."""
+    """Review findings (2026-11-16): a checkout whose `.ge-data` links to another's
+    shared its replica, even by folder name, and its drop deleted it."""
     dev_zero = _load_dev_zero()
-    root, worktree = tmp_path / "general-environments", tmp_path / "eq-03"
-    (root / ".ge-data").mkdir(parents=True)
-    worktree.mkdir()
-    (worktree / ".ge-data").symlink_to(root / ".ge-data")
-    kept = root / ".ge-data" / "zero" / "general-environments" / "replica.db"
+    owner, linked = tmp_path / owner_path, tmp_path / linked_path
+    (owner / ".ge-data").mkdir(parents=True)
+    linked.mkdir(parents=True)
+    (linked / ".ge-data").symlink_to(owner / ".ge-data")
+    kept = dev_zero.replica_folder(owner) / "replica.db"
     kept.parent.mkdir(parents=True)
-    kept.write_text("root")
+    kept.write_text("kept")
 
-    assert (
-        dev_zero.drop(worktree, database_url=LOCAL, drop_slots=_dropping([], [])) == 0
-    )
+    assert dev_zero.drop(linked, database_url=LOCAL, drop_slots=_dropping([], [])) == 0
 
-    assert kept.read_text() == "root"
-    assert dev_zero.replica_folder(root).resolve() == kept.parent.resolve()
+    assert kept.read_text() == "kept"
 
 
 def test_drop_refuses_a_database_that_is_not_a_loopback_ge_test_one(

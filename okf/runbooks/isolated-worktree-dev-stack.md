@@ -223,8 +223,9 @@ PORT=3090 GE_API_INTERNAL_URL=http://localhost:8020 \
 The API that mints a sync token is the one that checks it, so the secret never leaves
 that shell. zero-cache asks `http://127.0.0.1:<API port>/sync/authorize` directly,
 with the port from `GE_API_INTERNAL_URL`; a URL that names no port stops the start, and
-its replica lives in `.ge-data/zero/<checkout folder name>/`, so a worktree whose
-`.ge-data` links to the root's still keeps its own. Its log is
+its replica lives in `.ge-data/zero/<checkout folder name>-<12 hex of its path>/`, so a
+worktree whose `.ge-data` links to another checkout's, even one with the same folder
+name, still keeps its own. Its log is
 `logs/zero-<date>.log`. Each start takes one logical slot (`ge_display_0_a` on the first
 start, 2026-11-16) and gets an admin password made for that start, which zero-cache
 requires.
@@ -257,7 +258,7 @@ slot inactive.
 
 **Retire** a stack with `mise run dev:zero:drop` before dropping its database: it drops
 the database's logical replication slots, refusing while one is in use, and deletes
-the checkout's own `.ge-data/zero/<checkout folder name>/`. A slot left behind makes the local Postgres keep WAL for it, and
+the checkout's own folder under `.ge-data/zero/`. A slot left behind makes the local Postgres keep WAL for it, and
 Postgres refuses `DROP DATABASE` while it exists.
 
 ## 3. Dev identity is per browser origin

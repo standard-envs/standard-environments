@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import importlib.util
 import os
 import secrets
@@ -73,9 +74,10 @@ def upstream_url(database_url: str) -> str:
 
 
 def replica_folder(checkout: Path) -> Path:
-    """This checkout's replica folder, beside the file vault and named for the checkout,
-    since a worktree's `.ge-data` may link to the root's."""
-    return checkout / ".ge-data" / "zero" / checkout.name
+    """This checkout's replica folder beside the file vault, named for its folder and
+    path, since a worktree's `.ge-data` may link to another checkout's."""
+    path_id = hashlib.sha256(str(checkout.resolve()).encode()).hexdigest()[:12]
+    return checkout / ".ge-data" / "zero" / f"{checkout.name}-{path_id}"
 
 
 def setup_statements(facts: ServerFacts) -> list[str]:

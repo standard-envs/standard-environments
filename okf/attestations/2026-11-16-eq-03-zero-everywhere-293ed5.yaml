@@ -68,3 +68,10 @@
   status: pass
   method: "Reread the Zero section's edited lines against scripts/dev_zero.py and services/zero/src/launcher.ts after the PR #2089 bot review"
   details: "PR #2089 review round 1 (2026-11-16): replica path is now .ge-data/zero/<checkout folder name>/ (replica_folder), drop deletes only that folder, and a publication change stops Zero (launcher.ts publication watcher) so the developer runs dev:zero again; both now stated."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "opus4"
+  at: "2026-11-16T21:29:05Z"
+  kind: reread
+  status: pass
+  method: "Reread the Zero section's replica and retire lines against replica_folder in scripts/dev_zero.py"
+  details: "PR #2089 review round 2 (2026-11-16): the replica folder is named <checkout folder name>-<12 hex of its path> under .ge-data/zero, so same-named linked checkouts keep separate replicas; retire deletes only that folder."
