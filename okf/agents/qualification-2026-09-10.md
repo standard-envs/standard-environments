@@ -154,3 +154,12 @@ rollback and revocation behaviour this page cites are unchanged. Nothing else on
 page changed.
 
 The source library now lists every installed Harbor factory entry plus the 26 maintained benchmark sources. Native row descriptions report original-source availability independently of runtime qualification; the historical execution evidence above is unchanged.
+
+## Attestation 2026-11-16
+
+The installed-wheel smoke this page cites was failing on main for reasons outside the
+code under test (#2023). Its Atlas LHAW wire test now records the request through an
+`httpx.MockTransport` instead of a loopback server the probe's network guard refuses,
+and the probe's `PATH` now carries a link to the `tmux` binary the real-tmux test runs
+(`PROBE_BINARIES`) and no other host tool. The probe's guards and its no-skip rule are
+unchanged. Nothing else on this page changed.
