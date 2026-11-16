@@ -81,7 +81,7 @@ class Principal(BaseModel):
 
     @property
     def is_owner(self) -> bool:
-        """Only the owner spends platform keys, invites people or changes roles."""
+        """Only the owner spends the owner's keys, invites people or changes roles."""
         return self.role is Role.ADMIN
 
     def has(self, capability: Capability) -> bool:

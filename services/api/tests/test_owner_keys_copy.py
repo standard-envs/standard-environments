@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 from typing import Any
 from unittest.mock import MagicMock
@@ -110,37 +109,71 @@ def test_the_roles_table_says_only_the_owner_runs_on_the_owners_keys() -> None:
     assert _roles_saying_only_the_owner_pays(_getting_started()) == _OWNER_ROLES
 
 
+def _roles_guide(admin: list[str], dev: str) -> dict[str, Any]:
+    """A minimal guide whose roles table has a `dev` row and an `admin` row, the admin
+    cell drawn as one text run per item."""
+
+    def row(*cells: list[str]) -> dict[str, Any]:
+        """One table row holding a cell for each list of text runs."""
+        return {
+            "cells": [
+                {"content": [{"type": "text", "text": t, "styles": {}} for t in runs]}
+                for runs in cells
+            ]
+        }
+
+    rows = [
+        row(["Role"], ["Who has it"], ["What it can do"]),
+        row(["dev"], ["People you invite"], [dev]),
+        row(["admin"], ["The owner"], admin),
+    ]
+    return {
+        "blocks": [{"id": "getting-started-roles-table", "content": {"rows": rows}}]
+    }
+
+
+_CLAUSE = "Only the owner runs on the owner's keys"
+
+
 @pytest.mark.parametrize(
-    ("old", "new", "expected"),
+    ("admin", "dev", "expected"),
     [
-        ("Only the owner runs on the owner's keys, ", "", set()),
-        ("Only the owner runs on the owner's keys, ", "Only the owner pays, ", set()),
-        (
-            "Only the owner runs on the owner's keys, ",
-            "Every admin runs on the owner's keys, ",
+        pytest.param([f"{_CLAUSE}, invites people"], "Runs", {"admin"}, id="on admin"),
+        pytest.param(
+            ["Only the ", "owner runs", " on the owner's keys, invites people"],
+            "Runs",
+            {"admin"},
+            id="split across styled runs",
+        ),
+        pytest.param(["Invites people"], "Runs", set(), id="clause deleted"),
+        pytest.param(
+            ["Only the owner pays, invites people"],
+            "Runs",
             set(),
+            id="reworded vaguely",
         ),
-        (
-            "Only the owner runs on the owner's keys, ",
-            "Only the owner runs on the platform's keys, ",
+        pytest.param(
+            ["Every admin runs on the owner's keys"],
+            "Runs",
             set(),
+            id="says every admin",
         ),
-        (
-            "and every run that is not owner-only",
-            "and every run that is not owner-only. "
-            "Only the owner runs on the owner's keys",
-            _OWNER_ROLES | {"dev"},
+        pytest.param(
+            ["Only the owner runs on the platform's keys"],
+            "Runs",
+            set(),
+            id="names the platform's keys",
         ),
+        pytest.param(["Invites people"], _CLAUSE, {"dev"}, id="moved to dev"),
+        pytest.param([_CLAUSE], _CLAUSE, {"admin", "dev"}, id="also on dev"),
     ],
 )
-def test_the_roles_table_check_fails_when_the_owners_clause_goes_or_moves(
-    old: str, new: str, expected: set[str]
+def test_the_roles_table_check_reports_the_roles_that_carry_the_clause(
+    admin: list[str], dev: str, expected: set[str]
 ) -> None:
-    """Deleting, rewording or moving the clause reports exactly the roles it should."""
-    guide = _getting_started()
-    reworded = json.loads(json.dumps(guide).replace(old, new))
-    assert reworded != guide
-    assert _roles_saying_only_the_owner_pays(reworded) == expected
+    """Deleting, rewording or moving the clause changes the reported roles, however
+    styled runs split it, and the cases hold no seed text."""
+    assert _roles_saying_only_the_owner_pays(_roles_guide(admin, dev)) == expected
 
 
 def _gateway_job(model: str, alias: str | None = None) -> JobSubmission:
