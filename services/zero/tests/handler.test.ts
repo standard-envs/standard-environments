@@ -482,6 +482,21 @@ test('a signed-out request reads one listing\'s page and no runs', async () => {
   assert.equal(ast.table, 'public_benchmark_parts');
   requireScalar(ast, 'listing_id', '=', listing);
   requireScalar(ast, 'part', 'NOT LIKE', 'runs:%');
+  requireScalar(ast, 'part', 'NOT LIKE', 'bytask:%');
+});
+
+test('a signed-out request reads one measure\'s per-task part of one listing', async () => {
+  const ast = await publicAst('publicBenchmark.bytask', {listing, measure: 'cost_usd'});
+  assert.equal(ast.table, 'public_benchmark_parts');
+  requireScalar(ast, 'listing_id', '=', listing);
+  requireScalar(ast, 'part', '=', 'bytask:cost_usd');
+});
+
+test('a per-task measure outside the expected shape is refused', async () => {
+  for (const args of [{}, {listing}, {measure: 'reward'}, {listing: 'x', measure: 'reward'}, {listing, measure: ''}, {listing, measure: '%'}, {listing, measure: 'runs:0'}, {listing, measure: 'Reward'}, {listing, measure: 1}, {listing, measure: 'reward', extra: true}]) {
+    const response = await handleRequest(request('publicBenchmark.bytask', args, SIGNED_OUT), 'http://authorize', noCall);
+    assert.equal(response.status, 400, JSON.stringify(args));
+  }
 });
 
 test('a signed-out answer names no user, matching a connection that gave none', async () => {
@@ -496,7 +511,7 @@ test('a signed-out request reads one chunk of one listing\'s runs', async () => 
 });
 
 test('every public query reads only the public table', async () => {
-  for (const [name, args] of [['publicBenchmark.cards', undefined], ['publicBenchmark.page', {listing}], ['publicBenchmark.runs', {listing, chunk: 0}]] as const) {
+  for (const [name, args] of [['publicBenchmark.cards', undefined], ['publicBenchmark.page', {listing}], ['publicBenchmark.runs', {listing, chunk: 0}], ['publicBenchmark.bytask', {listing, measure: 'reward'}]] as const) {
     const text = JSON.stringify(await publicAst(name, args));
     assert.deepEqual([...text.matchAll(/"table":"([^"]+)"/g)].map(match => match[1]), ['public_benchmark_parts']);
   }

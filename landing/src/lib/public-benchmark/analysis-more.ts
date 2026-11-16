@@ -1,23 +1,20 @@
-// The charts See more opens under the Analysis tile, loaded on its first opening: each model group's cost or total tokens per
-// round as the tile's bars, and its mean score against its cost per round. Every value goes in as text or escaped markup.
-import { ScatterChart } from "echarts/charts";
-import { use } from "echarts/core";
+// The charts See more opens under the Analysis tile, loaded on its first opening: four tiles of the tile's bars, one bar per
+// model group, each tile with a switch when it has more than one measure. Every value goes in as text or escaped markup.
 import { watchFrame } from "../data-table.ts";
 import {
-  analysisLayout, barFill, barOption, card, longestName, modelTable, NAME_CHAR, namePen, nameRich, ROW_UNMEASURED, shortName, slotsBeside,
-  stillMotion, tipFrame, tokens, type BarRow, type ChartModule, type MoreView, type PublicAnalysis, type Tokens,
+  analysisLayout, barOption, longestName, modelTable, NAME_CHAR, namePen, ROW_UNMEASURED, slotsBeside, stillMotion, tokens,
+  type BarRow, type ByTask, type ChartModule, type MoreView, type PublicAnalysis, type Tokens,
 } from "./analysis.ts";
+import { aboutInfo } from "./about.ts";
 import { button, el, redraw } from "./dom.ts";
-import { costText, wholeTokens, type LeaderboardRow } from "./leaderboard.ts";
-
-// The tile's chart chunk registers bars and pies only; the scatter joins the same ECharts core here, so it loads with See more.
-use([ScatterChart]);
+import { costText, formatDuration, sharedNames, taskLabel, wholeTokens, type LeaderboardRow, type PublicMeasureRow } from "./leaderboard.ts";
 
 // Measured at 390px on 2026-11-15: "$229.25" (47px at 600 12px) outran the tile's 40px least slot into its neighbour's value.
-/** Compact costs and counts in three, two and one figures, most first; a bar prints the first that fits its slot. */
+/** Compact costs, counts and shares in three, two and one figures, most first; a bar prints the first that fits its slot. */
 const FIGURES = [3, 2, 1].map(/** The formats with *figures* significant figures. */ figures => ({
   cost: new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumSignificantDigits: figures }),
   count: new Intl.NumberFormat("en-US", { notation: "compact", maximumSignificantDigits: figures }),
+  share: new Intl.NumberFormat("en-US", { style: "percent", maximumSignificantDigits: figures }),
 }));
 
 /** The first of *labels* no wider than *room* px in the bars' value text (600 12px *font*), measured by *pen* or estimated
@@ -27,176 +24,160 @@ function fitted(labels: string[], room: number, pen: CanvasRenderingContext2D | 
   return labels.find(/** Whether *label* fits. */ label => (pen ? pen.measureText(label).width : label.length * NAME_CHAR) <= room) ?? labels.at(-1)!;
 }
 
-/** The Per round switch's measures, Cost first: each a leaderboard field, its button, its words, the labels a bar may print,
- *  most figures first, and how its hover card and table give the exact value. */
-const MEASURES = [
-  {
-    field: "cost_per_round", button: "Cost", words: "Cost per round",
+/** How each kind of figure prints: the labels a bar may print, most figures first, and its exact text for the hover card and table. */
+const UNITS = {
+  cost: {
     labels: /** *value* in three, two and one figures, then "<1¢" under a cent, which one figure still prints too wide. */ (value: number) =>
       [...FIGURES.map(/** *value* in *each*'s figures. */ each => each.cost.format(value)), ...(value > 0 && value < 0.01 ? ["<1¢"] : [])],
     exact: costText,
   },
-  {
-    field: "tokens_per_round", button: "Total tokens", words: "Total tokens per round",
+  tokens: {
     labels: /** *value* in three, two and one figures. */ (value: number) => FIGURES.map(/** *value* in *each*'s figures. */ each => each.count.format(value)),
     exact: /** *value* as the leaderboard's exact token count. */ (value: number) => `${wholeTokens(value)} tokens`,
   },
-] as const;
-type Measure = (typeof MEASURES)[number];
+  share: {
+    labels: /** *value* as a percentage in three, two and one figures. */ (value: number) => FIGURES.map(/** *value* in *each*'s figures. */ each => each.share.format(value)),
+    exact: /** *value* as a percentage to one place. */ (value: number) => `${(value * 100).toFixed(1)}%`,
+  },
+  time: {
+    labels: /** *value* seconds as the app prints a duration. */ (value: number) => [formatDuration(value * 1000)],
+    exact: /** *value* seconds as the app prints a duration. */ (value: number) => formatDuration(value * 1000),
+  },
+  score: {
+    labels: /** *value* in three, two and one figures. */ (value: number) => FIGURES.map(/** *value* in *each*'s figures. */ each => each.count.format(value)),
+    exact: /** *value* in three figures. */ (value: number) => FIGURES[0].count.format(value),
+  },
+} as const;
 
-/** The scatter's least height in px, and the px each point's name and its step up or down need, so a column of names fits. */
-const SCATTER = { min: 360, perName: 32, frame: 64 } as const;
-/** The px at the bottom of the canvas the cost ticks take; no name is placed there. */
-const TICK_BAND = 28;
-/** The px of the dot drawn for each model group. */
-const DOT = 12;
-/** The px kept between a dot and a name moved to its left, and between two names stacked apart. */
-const NAME_GAP = 6;
+/** The rows See more reads: the leaderboard part's, the measures part's, and the last `bytask` part received. */
+interface Sources { board: LeaderboardRow[]; measured: PublicMeasureRow[]; byTask: ByTask }
+/** A model group as the tile colours it, with its figure for one measure, absent when none was recorded. */
+type Figure = readonly [{ model: string; harness: string; reasoning: string }, number | null | undefined];
 
-/** A rectangle on the chart's canvas, in px. */
-interface Box { x: number; y: number; width: number; height: number }
+/** Each leaderboard row's figure in *field*. */
+const board = (field: "cost_per_round" | "tokens_per_round" | "input_tokens_per_round" | "cached_tokens_per_round" | "output_tokens_per_round") =>
+  /** The leaderboard rows' figures. */ (sources: Sources): Figure[] => sources.board.map(/** *row* with its figure. */ row => [row, row[field]]);
+/** Each measures row's one-round total of usage key *key*. */
+const round = (key: string) => /** The measures rows' round totals. */ (sources: Sources): Figure[] =>
+  sources.measured.map(/** *row* with its round total. */ row => [row, row.rounds.find(/** Whether *each* is *key*. */ each => each.key === key)?.total]);
+/** Each measures row's median over its task means of measure *key*. */
+const median = (key: string) => /** The measures rows' medians. */ (sources: Sources): Figure[] =>
+  sources.measured.map(/** *row* with its median. */ row => [row, row.measures.find(/** Whether *each* is *key*. */ each => each.key === key)?.median]);
 
-/** Whether box *a* clears box *b*, keeping 2px between them up and down. */
-const clears = (a: Box, b: Box) => a.x + a.width <= b.x || b.x + b.width <= a.x
-  || a.y + a.height + NAME_GAP / 3 <= b.y || b.y + b.height + NAME_GAP / 3 <= a.y;
-
-/** A line from one point to another on the canvas, in px. */
-interface Line { x1: number; y1: number; x2: number; y2: number }
-
-/** Whether line *line* passes through or touches box *box*, by clipping the line to the box's edges. */
-function crosses(line: Line, box: Box): boolean {
-  const [dx, dy] = [line.x2 - line.x1, line.y2 - line.y1];
-  let [enter, leave] = [0, 1];
-  for (const [p, q] of [[-dx, line.x1 - box.x], [dx, box.x + box.width - line.x1], [-dy, line.y1 - box.y], [dy, box.y + box.height - line.y1]]) {
-    if (p === 0 && q < 0) return false;
-    if (p !== 0) [enter, leave] = p < 0 ? [Math.max(enter, q / p), leave] : [enter, Math.min(leave, q / p)];
-  }
-  return enter <= leave;
+/** One button of a tile's switch: its key, button, words, how it prints, what its hover card adds after the figure, how each
+ *  group's figure is read (null while its part has not arrived), and whether the most comes first. */
+interface Measure {
+  key: string; button: string; words: string; unit: (typeof UNITS)[keyof typeof UNITS]; per: string;
+  read: (sources: Sources) => Figure[] | null; most?: boolean;
 }
 
-/** Whether lines *a* and *b* cross or touch, an end on the other line or a stretch along it included. */
-function meets(a: Line, b: Line): boolean {
-  /** Which side of line *l* point (*x*, *y*) lies on. */
-  const side = (l: Line, x: number, y: number) => Math.sign((l.x2 - l.x1) * (y - l.y1) - (l.y2 - l.y1) * (x - l.x1));
-  const [b1, b2, a1, a2] = [side(a, b.x1, b.y1), side(a, b.x2, b.y2), side(b, a.x1, a.y1), side(b, a.x2, a.y2)];
-  if (b1 * b2 > 0 || a1 * a2 > 0) return false;
-  if (b1 || b2 || a1 || a2) return true;
-  // All four ends on one line: they meet where their spans overlap on both axes.
-  return Math.max(a.x1, a.x2) >= Math.min(b.x1, b.x2) && Math.max(b.x1, b.x2) >= Math.min(a.x1, a.x2)
-    && Math.max(a.y1, a.y2) >= Math.min(b.y1, b.y2) && Math.max(b.y1, b.y2) >= Math.min(a.y1, a.y2);
-}
+/** Per round's measures, Cost first: the leaderboard's cost and token splits, then the measures part's reasoning tokens. */
+const PER_ROUND: Measure[] = [
+  { key: "cost_per_round", button: "Cost", words: "Cost per round", unit: UNITS.cost, per: " per round", read: board("cost_per_round") },
+  ...([
+    ["tokens_per_round", "Total tokens"], ["input_tokens_per_round", "Input tokens"],
+    ["cached_tokens_per_round", "Cached tokens"], ["output_tokens_per_round", "Output tokens"],
+  ] as const).map(/** The token measure read from *field*, its button reading *name*. */ ([field, name]): Measure => ({
+    key: field, button: name, words: `${name} per round`, unit: UNITS.tokens, per: " per round", read: board(field),
+  })),
+  { key: "reasoning_tokens", button: "Reasoning tokens", words: "Reasoning tokens per round", unit: UNITS.tokens, per: " per round", read: round("reasoning_tokens") },
+];
 
-/** A `labelLayout` callback putting each name right or left of its own dot, at most its own height up or down, on a *width*
- *  by *height* canvas, clear of names, *dots* and lines; a name with no such spot calls *missed* and is not placed. */
-function namePlacer(width: number, height: number, dots: () => Box[], missed: () => void) {
-  let names: Box[] = [];
-  let marks: Box[] = [];
-  let lines: Line[] = [];
-  /** Place the name of point *dataIndex*, its dot at *rect* and its label measured at *labelRect*. */
-  return ({ dataIndex, rect, labelRect }: { dataIndex: number; rect: Box; labelRect: Box }) => {
-    // Review note: ECharts calls this per label in data order on every full draw, and each draw here is a `notMerge`
-    // one, so the first label starts a new layout.
-    if (dataIndex === 0) [names, marks, lines] = [[], dots(), []];
-    // A label ECharts has not measured has NaN coordinates, so no spot beside its dot can be checked.
-    if (![rect.x, rect.y, labelRect.x, labelRect.y, labelRect.width, labelRect.height].every(Number.isFinite)) {
-      missed();
-      return {};
-    }
-    const own = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
-    /** Whether *mark* is drawn at this point's own centre. */
-    const here = (mark: Box) => mark.x + mark.width / 2 === own.x && mark.y + mark.height / 2 === own.y;
-    // Two groups at one cost and score share one dot, so neither name can sit beside a dot of its own.
-    if (marks.filter(here).length > 1) {
-      missed();
-      return {};
-    }
-    const left = rect.x - NAME_GAP - labelRect.width;
-    const xs = [...(labelRect.x + labelRect.width <= width ? [labelRect.x] : []), ...(left >= 0 ? [left] : [])];
-    const h = labelRect.height;
-    /** The line from the dot's centre to the near edge of a name at *spot*. */
-    const lineTo = (spot: Box): Line => ({
-      x1: own.x, y1: own.y, x2: spot.x > own.x ? spot.x : spot.x + spot.width, y2: Math.min(Math.max(own.y, spot.y), spot.y + h),
-    });
-    const others = marks.filter(/** Whether *mark* is another point's dot. */ mark => !here(mark));
-    /** The name's spots *shift* px down, right of the dot then left. */
-    const spotsAt = (shift: number) => xs.map(/** The name at *x*, *shift* px down. */ x => ({ ...labelRect, x, y: labelRect.y + shift }));
-    /** Whether a name at *spot* stays on the canvas, off every name, dot and earlier line, with its own line crossing nothing. */
-    const free = (spot: Box) => spot.y >= 0 && spot.y + h <= height
-      && [...names, ...marks].every(/** Whether the name clears *other*. */ other => clears(spot, other))
-      && [...names, ...others].every(/** Whether the line misses *other*. */ other => !crosses(lineTo(spot), other))
-      && lines.every(/** Whether the line misses *line* and the name covers none of it. */ line => !meets(lineTo(spot), line) && !crosses(line, spot));
-    const box = [0, -h / 2, h / 2, -h, h].flatMap(spotsAt).find(free);
-    if (!box) {
-      missed();
-      return {};
-    }
-    names.push(box);
-    lines.push(lineTo(box));
-    return { x: box.x, y: box.y + box.height / 2, align: "left", verticalAlign: "middle" };
-  };
-}
+/** Ranked's measures in the app card's order, each the median of a group's task means per trial. */
+const RANKED: Measure[] = [
+  ...([
+    ["input_tokens", "Input tokens"], ["output_tokens", "Output tokens"], ["cached_tokens", "Cached tokens"], ["reasoning_tokens", "Reasoning tokens"],
+    ["cache_write_tokens", "Cache write tokens"], ["uncached_input_tokens", "Uncached input tokens"],
+  ] as const).map(/** The token median of *key*, its button reading *name*. */ ([key, name]): Measure => ({
+    key, button: name, words: `${name} per trial`, unit: UNITS.tokens, per: " per trial", read: median(key),
+  })),
+  ...([["thinking_share", "Thinking share"], ["cache_hit_rate", "Cache hit rate"]] as const).map(
+    /** The share median of *key*, its button reading *name*. */ ([key, name]): Measure => ({ key, button: name, words: name, unit: UNITS.share, per: "", read: median(key) })),
+  { key: "cost_usd", button: "Cost", words: "Cost per trial", unit: UNITS.cost, per: " per trial", read: median("cost_usd") },
+];
 
-/** One point: a model group's cost per round across, its mean score up, in its tile colour. */
-interface Point {
-  value: [number, number]; model: string; harness: string; reasoning: string; figures: string;
-  itemStyle: ReturnType<typeof barFill>;
-}
+/** Wall time per trial: the median of a group's task means in seconds. */
+const WALL: Measure[] = [{ key: "wall_seconds", button: "Wall time", words: "Wall time per trial", unit: UNITS.time, per: " per trial", read: median("wall_seconds") }];
 
-/** The scatter on a *width* by *height* canvas: a dot per model group in its colour, cost from 0, the score fitted to the dots;
- *  *names* puts each name beside its dot, calling *missed* if one has no room. A hover card gives the figures. */
-function scatterOption(points: Point[], t: Tokens, { width, height, dots, animate, names }:
-  { width: number; height: number; dots: () => Box[]; animate: boolean; names: { missed: () => void } | null }) {
-  const bounded = points.every(/** Whether *point*'s score lies from 0 to 1. */ point => point.value[1] >= 0 && point.value[1] <= 1);
-  /** An axis's labels and dotted gridlines in the tile's muted ink. */
-  const axis = (print: (value: number) => string) => ({
-    axisLabel: { color: t.muted, fontFamily: t.font, fontSize: 11, formatter: print, hideOverlap: true },
-    axisLine: { lineStyle: { color: t.rule } }, axisTick: { show: false }, splitLine: { lineStyle: { color: t.grid, type: "dotted" } },
-  });
+/** Score per $100: a group's mean score over its cost per round, per $100 so RandomBench's groups read 0.085 to 4.3, not
+ *  0.00085 to 0.043; a group with no score, no cost or a $0 cost has none. */
+const SCORE: Measure[] = [{
+  key: "score_per_100", button: "Score per $100", words: "Score per $100", unit: UNITS.score, per: " per $100", most: true,
+  read: /** Each row's mean score per $100 of a round. */ sources => sources.board.map(/** *row* with its score per $100. */ row =>
+    [row, row.mean_score !== null && row.cost_per_round ? (row.mean_score / row.cost_per_round) * 100 : null]),
+}];
+
+/** A task's identity in a `bytask` part: its org and name. */
+const taskKey = (task: { org: string; name: string }) => `${task.org}/${task.name}`;
+
+/** By task's picker: a search box narrowing a select of the shown measure's tasks, the widest spread between groups first,
+ *  opening on the first; `sync` asks for that measure's part through *ask* until it arrives. */
+function taskPicker(doc: Document, ask: (measure: string) => void) {
+  let picked: string | null = null;
+  // Once a measure's part has arrived the tile stays, so a switch to a measure no group has cannot strand its buttons.
+  let arrived = false;
+  let again = () => {};
+  const search = el(doc, "input", "taskSearch");
+  search.type = "search";
+  search.placeholder = "Find a task";
+  search.setAttribute("aria-label", "Find a task");
+  const select = el(doc, "select", "taskSelect");
+  select.setAttribute("aria-label", "Task");
+  select.addEventListener("change", /** Show the task picked. */ () => { picked = select.value; again(); });
+  search.addEventListener("input", /** Narrow the tasks to the search. */ () => again());
+
   return {
-    animation: animate,
-    // ECharts 6 warns that `containLabel` is ignored, but removing it grows the plot about 13px on each side at 1440,
-    // moving the axes (walked 2026-11-15), so it stays.
-    grid: { left: 8, right: 16, top: 20, bottom: 8, containLabel: true },
-    xAxis: { type: "value", min: 0, ...axis(/** Cost tick *value* as a short cost. */ value => FIGURES[0].cost.format(value)) },
-    // A tenth past the lowest and highest score, as the app's Score against cost card fits its axis, so close scores spread out.
-    yAxis: {
-      type: "value", ...axis(/** Score tick *value* to two places. */ value => value.toFixed(2)),
-      ...(bounded ? {
-        min: /** A tenth below the lowest score, rounded down, never under 0. */ (extent: { min: number }) => Math.max(0, (Math.floor(extent.min * 10) - 1) / 10),
-        max: /** A tenth above the highest score, rounded up, never over 1. */ (extent: { max: number }) => Math.min(1, (Math.ceil(extent.max * 10) + 1) / 10),
-      } : { scale: true }),
+    node: el(doc, "div", "taskPick", search, select),
+    /** Whether any measure's part has arrived, after which the tile shows even for a measure no group has. */
+    arrived: () => arrived,
+    /** The picked task and the search, which a redraw compares. */
+    scene: () => `${picked}|${search.value}`,
+    /** List the tasks of *measure*'s part in *sources*, asking for the part while it has not arrived, and keep the pick when
+     *  it is listed, else take the first; *redraw* runs when the visitor picks or searches. */
+    sync(measure: string, sources: Sources, redraw: () => void): void {
+      again = redraw;
+      if (sources.byTask?.measure !== measure) return ask(measure);
+      if (sources.byTask.part) arrived = true;
+      const tasks = sources.byTask.part?.tasks ?? [];
+      const shared = sharedNames(tasks);
+      const query = search.value.trim().toLowerCase();
+      const listed = tasks.flatMap(/** *task* with its spread, or none when no group has a mean on it. */ task => {
+        const means = task.means.filter(/** Whether group *index* has a mean. */ (mean, index): mean is number => mean !== null && task.n[index] > 0);
+        const label = taskLabel(task, shared);
+        return means.length && label.toLowerCase().includes(query) ? [{ key: taskKey(task), label, spread: Math.max(...means) - Math.min(...means) }] : [];
+      }).sort(/** The widest spread first, then the part's org-and-name order. */ (a, b) => b.spread - a.spread);
+      // A search that lists nothing picks nothing, so no bars stay from a task it hides.
+      if (!listed.some(/** Whether *task* is the pick. */ task => task.key === picked)) picked = listed[0]?.key ?? null;
+      select.replaceChildren(...listed.map(/** *task* as an option. */ task => {
+        const option = el(doc, "option", "", task.label);
+        option.value = task.key;
+        option.selected = task.key === picked;
+        return option;
+      }));
     },
-    tooltip: {
-      ...tipFrame(t), trigger: "item",
-      formatter: /** The hover card for dot *point*. */ (point: { data: Point }) => card(point.data.model, `${point.data.harness} · ${point.data.reasoning}`, point.data.figures),
+    /** Each group's mean on the picked task in the `bytask` part of *measure*, joined to its measures row by group key. */
+    read: (measure: string) => /** The groups' means on the picked task. */ (sources: Sources): Figure[] | null => {
+      if (sources.byTask?.measure !== measure) return null;
+      const task = sources.byTask.part?.tasks.find(/** Whether *each* is the pick. */ each => taskKey(each) === picked);
+      if (!task) return [];
+      const rows = new Map(sources.measured.map(/** *row* by its group key. */ row => [row.group, row]));
+      return sources.byTask.part!.groups.flatMap(/** Group *key*'s mean, or none when it has no measures row. */ (key, index) => {
+        const row = rows.get(key);
+        return row ? [[row, task.n[index] > 0 ? task.means[index] : null] as const] : [];
+      });
     },
-    series: [{
-      type: "scatter", id: "points", symbolSize: DOT, itemStyle: { borderColor: t.raised, borderWidth: 2 },
-      label: {
-        show: !!names, position: "right", distance: 6, lineHeight: 14, rich: nameRich(t, "left"),
-        formatter: /** The name beside dot *point*. */ (point: { data: Point }) => shortName(point.data, points),
-      },
-      ...(names ? { labelLayout: namePlacer(width, height - TICK_BAND, dots, names.missed) } : {}),
-      // Review note: ECharts 6.1.0 draws `labelLine` on a scatter series, one connector per named dot, which the
-      // real-chart test in public-analysis-more.test.mjs holds.
-      labelLine: { show: !!names, lineStyle: { color: t.rule } },
-      data: points,
-    }],
   };
 }
 
-/** Draw See more's two tiles into *host* with charts from *charts*: Per round with its Cost and Total tokens switch, then
- *  Score against cost, each redrawn in place by `set` and `redraw`. */
-export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule): MoreView {
-  let rows: LeaderboardRow[] = [];
-  let tile: PublicAnalysis["models"] = [];
-  let measure: Measure = MEASURES[0];
-  let drawn: string | null = null;
-  const pen = namePen(doc);
-
+/** One tile of See more: its title and (i), for *about* or else the picked measure, a switch over *measures* when there
+ *  is more than one, By task's *picker*, the bars and their table, drawn into the chart `start` makes. */
+function barTile(doc: Document, title: string, measures: Measure[], pen: CanvasRenderingContext2D | null,
+  { picker, about }: { picker?: ReturnType<typeof taskPicker>; about?: string } = {}) {
+  let measure = measures[0];
+  const info = aboutInfo(doc);
   const switches = el(doc, "div", "pairChips");
   switches.setAttribute("role", "group");
-  switches.setAttribute("aria-label", "Per round measure");
+  switches.setAttribute("aria-label", `${title} measure`);
   const noBars = el(doc, "div", "");
   const barBox = el(doc, "div", "barChart");
   barBox.setAttribute("aria-hidden", "true");
@@ -204,145 +185,137 @@ export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule)
   const barFrame = el(doc, "div", "barFrame", barBox);
   const barTable = el(doc, "div", "srOnly");
   const column = el(doc, "div", "barColumn", noBars, barFrame, barTable);
-  const pointBox = el(doc, "div", "scatterChart");
-  pointBox.setAttribute("aria-hidden", "true");
-  const pointTable = el(doc, "div", "srOnly");
-  // The hidden table already gives screen readers these figures, so the list is for the eye only.
-  const legend = el(doc, "ol", "pointLegend");
-  legend.setAttribute("aria-hidden", "true");
-  legend.hidden = true;
-  const pointTile = el(doc, "div", "moreTile", el(doc, "h3", "", "Score against cost"), pointBox, legend, pointTable);
-  host.replaceChildren(el(doc, "div", "moreTile", el(doc, "h3", "", "Per round"), switches, column), pointTile);
+  const node = el(doc, "div", "moreTile", el(doc, "h3", "", title, info.node), ...(measures.length > 1 ? [switches] : []), ...(picker ? [picker.node] : []), column);
+  // The box gets a size before its chart starts, so ECharts never starts on a zero-height box.
+  barBox.style.height = `${analysisLayout(ROW_UNMEASURED, 0, { alone: true }).height}px`;
+  let chart: ReturnType<ChartModule["init"]> | null = null;
 
-  // Review note: a row with no complete round draws the summed figures the leaderboard prints in its per-round cells
-  // (render.ts `usageCells`), with no total label, so the charts and the table above them show one number.
-  /** The rows with a value of *measure*, fewest first, each as a bar in its tile colour. */
-  function barRows(): BarRow[] {
-    const slots = slotsBeside(tile, rows);
-    return rows.flatMap(/** Row *index* as a bar, or none when it has no value. */ (row, index) => {
-      const value = row[measure.field];
-      return value === null ? [] : [{ ...row, value, slot: slots.get(index)!, figures: `${measure.exact(value)} per round` }];
-    }).sort(/** Fewest first. */ (a, b) => a.value - b.value);
+  /** *pick*'s groups with a figure, in its order, each as a bar in its tile colour; none while its part has not arrived. */
+  function barRows(pick: Measure, sources: Sources, groups: PublicAnalysis["models"]): BarRow[] {
+    const figures = pick.read(sources) ?? [];
+    const slots = slotsBeside(groups, figures.map(/** *figure*'s group. */ ([group]) => group));
+    return figures.flatMap(/** Group *index* as a bar, or none when it has no figure. */ ([group, value], index) =>
+      value == null ? [] : [{ ...group, value, slot: slots.get(index)!, figures: `${pick.unit.exact(value)}${pick.per}` }])
+      .sort(/** Fewest first, or the most for a measure where more is better. */ (a, b) => (pick.most ? b.value - a.value : a.value - b.value));
   }
 
-  /** The rows with a mean score and a cost per round, cheapest first so names are placed left to right, each as a dot in its tile colour. */
-  function points(t: Tokens): Point[] {
-    const slots = slotsBeside(tile, rows);
-    return rows.flatMap(/** Row *index* as a dot, or none without a mean score and a cost. */ (row, index) => (row.mean_score === null || row.cost_per_round === null ? [] : [{
-      value: [row.cost_per_round, row.mean_score] as [number, number], model: row.model, harness: row.harness, reasoning: row.reasoning,
-      figures: `Mean score ${row.mean_score.toFixed(2)} · ${costText(row.cost_per_round)} per round`, itemStyle: barFill(slots.get(index)!, t),
-    }])).sort(/** Cheapest first. */ (a, b) => a.value[0] - b.value[0]);
+  /** Draw the bars *bars* in tokens *t*, laid out as the tile lays out its own. */
+  function paint(t: Tokens, bars: BarRow[]): void {
+    const layout = analysisLayout(column.clientWidth || ROW_UNMEASURED, bars.length, { longest: longestName(bars, t.font, pen), alone: true });
+    barBox.style.width = `${layout.barsWidth}px`;
+    barBox.style.height = `${layout.height}px`;
+    // A frame that scrolls takes keyboard focus so its arrows scroll it, and a focus stop needs a name.
+    if (layout.scrolls) {
+      barFrame.tabIndex = 0;
+      barFrame.setAttribute("role", "group");
+      barFrame.setAttribute("aria-label", `${measure.words} by model`);
+    } else {
+      for (const name of ["tabindex", "role", "aria-label"]) barFrame.removeAttribute(name);
+    }
+    chart!.resize();
+    /** Bar *value* in as many figures as fit its slot. */
+    const print = (value: number) => fitted([...measure.unit.labels(value)], layout.slot, pen, t.font);
+    // As on the tile, a negative bar (a Score per $100 under a negative mean) leaves the axis to the chart, which holds 0.
+    const axis = bars.every(/** Whether *bar* is 0 or more. */ bar => bar.value >= 0) ? { min: 0 } : {};
+    chart!.setOption(barOption(bars, t, layout, { animate: !stillMotion(doc), print, axis }), true);
   }
 
-  /** Draw both tiles from the held rows: the switch, the tables, then the charts; charts that fail to draw leave the
-   *  tables showing in their place, and the next draw tries them again. */
+  return {
+    node,
+    /** Start the tile's chart from *charts*. */
+    start(charts: ChartModule) { chart = charts.init(barBox); },
+    /** Stop the tile's chart, if it started. */
+    stop() { chart?.dispose(); },
+    /** The picked measure's key and By task's pick, which a redraw compares. */
+    scene: () => `${measure.key}|${picker?.scene() ?? ""}`,
+    /** Draw the switch, table and bars from *sources* in tokens *t*, calling *redraw* when a button picks; a tile none of
+     *  whose measures has a figure hides, and one whose chart cannot draw shows its table instead. Returns whether it drew. */
+    draw(t: Tokens, sources: Sources, groups: PublicAnalysis["models"], again: () => void): boolean {
+      picker?.sync(measure.key, sources, again);
+      node.hidden = picker ? !picker.arrived() : measures.every(/** Whether *each* has no figure at all. */ each => !barRows(each, sources, groups).length);
+      if (node.hidden) return true;
+      // The (i) is the app card's: a fixed key, or else the picked measure's.
+      info.show(about ?? measure.key, about ? title : measure.button);
+      redraw(switches, ...measures.map(/** The switch's chip for *each* measure, pressed when it is shown. */ each => {
+        const chip = button(doc, "pairChip", each.button, /** Show *each* and redraw. */ () => { measure = each; again(); });
+        chip.setAttribute("aria-pressed", String(each === measure));
+        chip.dataset.focus = `${title}:${each.key}`;
+        return chip;
+      }));
+      const bars = barRows(measure, sources, groups);
+      // A measure no group has yet says so in one line, as the tile does for a pair no model has a score on.
+      const arrived = measure.read(sources) !== null;
+      noBars.replaceChildren(...(bars.length || !arrived ? [] : [el(doc, "p", "noPairs", `No model has a ${measure.words.toLowerCase()} yet.`)]));
+      barTable.replaceChildren(modelTable(doc, `${measure.words} by model`, ["Model", measure.words],
+        bars.map(/** *bar* with its exact value as its cell. */ bar => ({ ...bar, cells: [measure.unit.exact(bar.value)] }))));
+      // The chart shows before `paint` measures it, since a hidden box has no size to take.
+      barFrame.hidden = !bars.length;
+      let failed = false;
+      try {
+        if (bars.length) paint(t, bars);
+      } catch (error) {
+        console.error("The Analysis section cannot draw its further charts", error);
+        failed = true;
+      }
+      // As on the tile, a chart that cannot draw is hidden and the screen-reader table shows in its place.
+      if (failed) barFrame.hidden = true;
+      barTable.className = failed ? "scoreTable" : "srOnly";
+      return !failed;
+    },
+  };
+}
+
+/** Draw See more's tiles into *host* with charts from *charts*: Per round, Ranked, Wall time per trial, Score per $100 and
+ *  By task, each redrawn in place by `set` and `redraw`; By task asks for its measure's part through *ask*. */
+export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule, ask: (measure: string) => void = () => {}): MoreView {
+  let sources: Sources = { board: [], measured: [], byTask: null };
+  let groups: PublicAnalysis["models"] = [];
+  let drawn: string | null = null;
+  const pen = namePen(doc);
+  const picker = taskPicker(doc, ask);
+  // By task has Ranked's nine measures, each read for the picked task from its own `bytask` part.
+  const byTask = RANKED.map(/** *each*, read from its `bytask` part. */ each => ({ ...each, read: picker.read(each.key) }));
+  const tiles = [
+    barTile(doc, "Per round", PER_ROUND, pen, { about: "round_total" }), barTile(doc, "Ranked", RANKED, pen),
+    barTile(doc, "Wall time per trial", WALL, pen), barTile(doc, "Score per $100", SCORE, pen),
+    barTile(doc, "By task", byTask, pen, { picker }),
+  ];
+  host.replaceChildren(...tiles.map(/** *tile*'s node. */ tile => tile.node));
+
+  /** Draw every tile from the held rows; a tile that fails to draw leaves its table showing, and the next draw tries again. */
   function draw(): void {
     // A host that is closed, or under a hidden section, has no size to draw into; showing it again fires a resize.
     if (host.closest("[hidden]")) return;
     const t = tokens(host);
     // Opening fires `redraw` and a resize, and drawing resizes the host again; an unchanged scene is drawn only once.
-    const scene = JSON.stringify([host.clientWidth, measure.field, t, rows, tile]);
+    const scene = JSON.stringify([host.clientWidth, tiles.map(/** *tile*'s pick. */ tile => tile.scene()), t, sources, groups]);
     if (scene === drawn) return;
-    redraw(switches, ...MEASURES.map(/** The switch's chip for *each* measure, pressed when it is shown. */ each => {
-      const chip = button(doc, "pairChip", each.button, /** Show *each* and redraw. */ () => { measure = each; draw(); });
-      chip.setAttribute("aria-pressed", String(each === measure));
-      chip.dataset.focus = `measure:${each.field}`;
-      return chip;
-    }));
-    const bars = barRows();
-    // A measure no group has yet says so in one line, as the tile does for a pair no model has a score on.
-    noBars.replaceChildren(...(bars.length ? [] : [el(doc, "p", "noPairs", `No model has a ${measure.words.toLowerCase()} yet.`)]));
-    barTable.replaceChildren(modelTable(doc, `${measure.words} by model`, ["Model", measure.words],
-      bars.map(/** *bar* with its exact value as its cell. */ bar => ({ ...bar, cells: [measure.exact(bar.value)] }))));
-    const dots = points(t);
-    pointTable.replaceChildren(modelTable(doc, "Mean score and cost per round by model", ["Model", "Mean score", "Cost per round"],
-      dots.map(/** *dot* with its mean score and cost as cells. */ dot => ({ ...dot, cells: [dot.value[1].toFixed(2), costText(dot.value[0])] }))));
-    // The charts show before `paint` measures them, since a hidden box has no size to take.
-    barFrame.hidden = !bars.length;
-    pointBox.hidden = false;
-    // With no group holding both a score and a cost there is nothing to plot, so the tile hides, as Analysis does without its part.
-    pointTile.hidden = !dots.length;
-    let failed = false;
-    try {
-      paint(t, bars, dots);
-      drawn = scene;
-    } catch (error) {
-      console.error("The Analysis section cannot draw its further charts", error);
-      failed = true;
-      drawn = null;
-    }
-    // As on the tile, charts that cannot draw are hidden and the screen-reader tables show in their place.
-    if (failed) barFrame.hidden = pointBox.hidden = legend.hidden = true;
-    for (const table of [barTable, pointTable]) table.className = failed ? "scoreTable" : "srOnly";
+    const all = tiles.map(/** Whether *tile* drew. */ tile => tile.draw(t, sources, groups, draw));
+    drawn = all.every(Boolean) ? scene : null;
   }
 
-  /** Draw *bars* and *dots* in tokens *t*: the bars laid out as the tile lays out its own, then the named scatter. */
-  function paint(t: Tokens, bars: BarRow[], dots: Point[]): void {
-    const animate = !stillMotion(doc);
-    // A chart with nothing to show sits in a hidden box, so it is sized and drawn only once its frame or tile shows again.
-    if (bars.length) {
-      const layout = analysisLayout(column.clientWidth || ROW_UNMEASURED, bars.length, { longest: longestName(bars, t.font, pen), alone: true });
-      barBox.style.width = `${layout.barsWidth}px`;
-      barBox.style.height = `${layout.height}px`;
-      // A frame that scrolls takes keyboard focus so its arrows scroll it, and a focus stop needs a name.
-      if (layout.scrolls) {
-        barFrame.tabIndex = 0;
-        barFrame.setAttribute("role", "group");
-        barFrame.setAttribute("aria-label", `${measure.words} by model`);
-      } else {
-        for (const name of ["tabindex", "role", "aria-label"]) barFrame.removeAttribute(name);
-      }
-      barChart.resize();
-      /** Bar *value* in as many figures as fit its slot. */
-      const print = (value: number) => fitted([...measure.labels(value)], layout.slot, pen, t.font);
-      barChart.setOption(barOption(bars, t, layout, { animate, print, axis: { min: 0 } }), true);
-    }
-    if (!dots.length) return;
-
-    const height = Math.max(SCATTER.min, dots.length * SCATTER.perName + SCATTER.frame);
-    pointBox.style.height = `${height}px`;
-    pointChart.resize();
-    /** Each dot's box on the canvas, read while ECharts places the names, after it has laid out the axes. */
-    const dotBoxes = () => dots.map(/** *dot*'s centre on the canvas. */ dot => pointChart.convertToPixel({ seriesIndex: 0 }, dot.value))
-      .filter(/** Whether the centre is on the canvas yet. */ ([x, y]) => Number.isFinite(x) && Number.isFinite(y))
-      .map(/** The dot's box around its centre. */ ([x, y]) => ({ x: x - DOT / 2, y: y - DOT / 2, width: DOT, height: DOT }));
-    const width = pointBox.clientWidth || ROW_UNMEASURED;
-    let missed = false;
-    const canvas = { width, height, dots: dotBoxes, animate };
-    pointChart.setOption(scatterOption(dots, t, { ...canvas, names: { missed: /** Note that a name had no room by its dot. */ () => { missed = true; } } }), true);
-    // If any name has no room beside its own dot, the dots are redrawn unnamed and the list under the chart names every group, cheapest first.
-    if (missed) pointChart.setOption(scatterOption(dots, t, { ...canvas, names: null }), true);
-    legend.hidden = !missed;
-    legend.replaceChildren(...(missed ? dots.map(/** *dot*'s list row: its colour, name, harness line and figures. */ dot => {
-      const swatch = el(doc, "span", "pointSwatch");
-      swatch.style.background = dot.itemStyle.color;
-      return el(doc, "li", "", swatch, el(doc, "span", "pointName", dot.model, el(doc, "span", "", `${dot.harness} · ${dot.reasoning}`)),
-        el(doc, "span", "pointFigures", dot.figures));
-    }) : []));
-  }
-
-  // Both boxes get a size before their charts start, so ECharts never starts on a zero-height box.
-  barBox.style.height = `${analysisLayout(ROW_UNMEASURED, 0, { alone: true }).height}px`;
-  pointBox.style.height = `${SCATTER.min}px`;
-  const barChart = charts.init(barBox);
-  let pointChart: ReturnType<ChartModule["init"]>;
+  const started: typeof tiles = [];
   try {
-    pointChart = charts.init(pointBox);
+    for (const tile of tiles) {
+      tile.start(charts);
+      started.push(tile);
+    }
   } catch (error) {
-    barChart.dispose();
+    for (const tile of started) tile.stop();
     throw error;
   }
   // A closed host reads 0 wide, but watchFrame observes it, so each opening lays the tiles out again at their width.
   watchFrame(draw, host);
 
   return {
-    /** Take the leaderboard's rows and the tile's groups, whose colours they keep, and redraw both charts in place. */
-    set(next: LeaderboardRow[], groups: PublicAnalysis["models"]): void {
-      rows = next;
-      tile = groups;
+    /** Take the leaderboard's rows, the measures part's rows, the tile's groups, whose colours they keep, and the last
+     *  `bytask` part, and redraw. */
+    set(next: LeaderboardRow[], tile: PublicAnalysis["models"], measured: PublicMeasureRow[] = [], byTask: ByTask = null): void {
+      sources = { board: next, measured, byTask };
+      groups = tile;
       draw();
     },
-    /** Redraw both charts, as after a theme switch. */
+    /** Redraw every chart, as after a theme switch. */
     redraw: draw,
   };
 }

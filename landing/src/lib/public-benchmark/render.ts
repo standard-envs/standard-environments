@@ -4,7 +4,11 @@
 import { fitFrame, markEdges, watchFrame } from "../data-table.ts";
 import { loadECharts, loadMoreCharts, mountAnalysis, type ChartLoader, type MoreLoader, type PublicAnalysis } from "./analysis.ts";
 import { button, el, redraw } from "./dom.ts";
-import { costText, wholeTokens, type LeaderboardRow } from "./leaderboard.ts";
+import {
+  costText, formatDuration, sharedNames, taskLabel, wholeTokens, type LeaderboardRow, type PublicByTaskPart, type PublicMeasureRow,
+} from "./leaderboard.ts";
+
+export { formatDuration };
 
 const DASH = "—";
 const NOT_RECORDED = "Not recorded";
@@ -51,17 +55,6 @@ export interface PublicRun {
 export interface PublicCard { name: string; owner: string | null; task_count: number; }
 export interface StoredPart { listingId: string; part: string; content: unknown; }
 export type Connection = "connecting" | "live" | "unavailable";
-
-/** A duration as the app shows one: `850ms`, `1.2s`, `2:03` or `1:02:03`. */
-export function formatDuration(ms: number): string {
-  if (Math.round(ms) < 1000) return `${Math.round(ms)}ms`;
-  if (ms < 59_950) return `${(ms / 1000).toFixed(1)}s`;
-  const total = Math.round(ms / 1000);
-  /** A clock field padded to two digits. */
-  const two = (n: number) => String(n).padStart(2, "0");
-  const hours = Math.floor(total / 3600), minutes = Math.floor(total / 60) % 60;
-  return hours ? `${hours}:${two(minutes)}:${two(total % 60)}` : `${minutes}:${two(total % 60)}`;
-}
 
 /** One formatter per zone: building one per row took 56 ms over 1,468 rows, against 1.2 ms. */
 const timestampFormats = new Map<string | undefined, Intl.DateTimeFormat>();
@@ -123,6 +116,7 @@ export function nextSort(sort: string | null, column: string): string | null {
 /** The stored documents as the page reads them, tasks in member order. */
 function readParts(parts: StoredPart[]): {
   leaderboard: Leaderboard | null; updating: boolean; stale: boolean; tasks: ShownTask[]; analysis: PublicAnalysis | null;
+  measured: PublicMeasureRow[];
 } {
   // Review (PR 1529, parse each part at the client) does not hold: the writer stores only
   // closed Pydantic documents and the tests render parts the real writer built, both in this
@@ -140,6 +134,7 @@ function readParts(parts: StoredPart[]): {
     stale: status?.stale === true,
     tasks: tasks.sort((a, b) => a.ordinal - b.ordinal),
     analysis: content<PublicAnalysis>("analysis") ?? null,
+    measured: content<{ rows: PublicMeasureRow[] }>("measures")?.rows ?? [],
   };
 }
 
@@ -290,18 +285,6 @@ function runsTable(doc: Document, { task, shared, rows, start, onStart }: RunsIn
   return el(doc, "div", "", el(doc, "div", "passPager", previous, next), host);
 }
 
-/** The names more than one org in *tasks* uses; only those tasks show their org, as the app's Analyze board does. */
-function sharedNames(tasks: PublicTask[]): Set<string> {
-  const orgs = new Map<string, Set<string>>();
-  for (const task of tasks) orgs.set(task.name, (orgs.get(task.name) ?? new Set<string>()).add(task.org));
-  const shared = new Set<string>();
-  for (const [name, owners] of orgs) if (owners.size > 1) shared.add(name);
-  return shared;
-}
-
-/** A task as the page names it: its name, after its org only where another org uses the same name. */
-const taskLabel = (task: PublicTask, shared: Set<string>) => (shared.has(task.name) ? `${task.org}/${task.name}` : task.name);
-
 /** The task cell: name and version, its org before them only on a *shared* name, and the title beneath when it differs. */
 function taskCell(doc: Document, task: PublicTask, shared: Set<string>): HTMLTableCellElement {
   const org = shared.has(task.name) ? [el(doc, "span", "taskOrg", `${task.org}/`), el(doc, "wbr", "")] : [];
@@ -354,9 +337,11 @@ export function mountCards(root: HTMLElement) {
 }
 
 /** Build one benchmark's results inside *root*; `showRuns` is told which `runs` parts it needs, and an empty set drops them.
- *  `loadCharts` loads the chart module and `loadMore` See more's charts; tests pass stand-ins. */
-export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => void, loadCharts: ChartLoader = loadECharts,
-  loadMore: MoreLoader = loadMoreCharts) {
+ *  `loadCharts` loads the chart module and `loadMore` See more's charts; tests pass stand-ins. `showByTask` is told which
+ *  measure's `bytask` part By task needs. */
+export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => void,
+  { loadCharts = loadECharts, loadMore = loadMoreCharts, showByTask = () => {} }:
+  { loadCharts?: ChartLoader; loadMore?: MoreLoader; showByTask?: (measure: string) => void } = {}) {
   const doc = root.ownerDocument;
   let leaderboard: Leaderboard | null = null;
   let tasks: ShownTask[] = [];
@@ -398,7 +383,7 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
   sizes.addEventListener("change", () => { pageSize = Number(sizes.value); page = 0; renderTasks(); });
   const pager = el(doc, "nav", "taskPager", position, sizes, previous, next);
   pager.setAttribute("aria-label", "Benchmark task pages");
-  const analysis = mountAnalysis(doc, loadCharts, loadMore);
+  const analysis = mountAnalysis(doc, loadCharts, loadMore, showByTask);
   const results = el(doc, "div", "benchmarkResults", el(doc, "h2", "", "Leaderboard"), boardHost, analysis.section, el(doc, "h2", "", "Tasks"),
     el(doc, "div", "taskToolbar", toggle, pager), taskHost);
   const back = el(doc, "a", "benchmarkBack", "All benchmarks");
@@ -473,12 +458,16 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
       renderStatus();
       renderBoard();
       renderTasks();
-      analysis.set(read.analysis, leaderboard?.rows ?? []);
+      analysis.set(read.analysis, leaderboard?.rows ?? [], read.measured);
     },
     /** Take one `runs` part. */
     setRuns(chunk: number, rows: PublicRun[]): void {
       runs.set(chunk, rows);
       renderTasks();
+    },
+    /** Take the `bytask` part of *measure*, null when the listing has none. */
+    setByTask(measure: string, part: PublicByTaskPart | null): void {
+      analysis.setByTask(measure, part);
     },
     /** Take the socket's state. */
     setConnection(kind: Connection): void {

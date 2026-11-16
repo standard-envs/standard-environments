@@ -1,0 +1,63 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-public-measures"
+  at: "2026-11-15T15:06:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both bodies for public_benchmark, public part, config_keys, analyze_queries, RAW, KEYED, _document, public_sectors and threat; campaigns.md names public_benchmark() only as a visibility rule for campaigns, and neither describes the public parts, the board queries or row keys. Not otherwise re-read."
+  details: "Named only through security-threat-model.md and analyze-board.md, which gained the public measures part, its keyed board read and its hashed row key."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-public-measures"
+  at: "2026-11-15T15:06:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both bodies for public_benchmark, public part, config_keys, analyze_queries, RAW, KEYED, _document, public_sectors and threat; campaigns.md names public_benchmark() only as a visibility rule for campaigns, and neither describes the public parts, the board queries or row keys. Not otherwise re-read."
+  details: "Named only through security-threat-model.md and analyze-board.md, which gained the public measures part, its keyed board read and its hashed row key."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-measures"
+  at: "2026-11-15T15:06:22Z"
+  kind: reread
+  status: pass
+  method: "Re-read against the code: custom-benchmarks.md's public listing section (parts list, analysis and measures paragraphs, hold, start-up ask, shape, source digests); analyze-board.md's sector section and the new measures paragraph against analyze_stats.public_measures, _page_selection, _binds and analyze_queries' KEYED_* and _ONLY; security-threat-model.md's Public Benchmarks page entry against public_benchmark_schemas and analyze_cells.public_keys. Other sections of these notes were not re-read."
+  details: "The public measures part: its rows, measures and rounds, the keyed CELLS/CONFIGS read that leaves the board's own queries byte for byte unchanged, the hashed public row key, its hold and start-up ask, and the shape digest gaining PublicMeasures."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-public-measures"
+  at: "2026-11-15T15:06:22Z"
+  kind: reread
+  status: pass
+  method: "Re-read against the code: custom-benchmarks.md's public listing section (parts list, analysis and measures paragraphs, hold, start-up ask, shape, source digests); analyze-board.md's sector section and the new measures paragraph against analyze_stats.public_measures, _page_selection, _binds and analyze_queries' KEYED_* and _ONLY; security-threat-model.md's Public Benchmarks page entry against public_benchmark_schemas and analyze_cells.public_keys. Other sections of these notes were not re-read."
+  details: "The public measures part: its rows, measures and rounds, the keyed CELLS/CONFIGS read that leaves the board's own queries byte for byte unchanged, the hashed public row key, its hold and start-up ask, and the shape digest gaining PublicMeasures."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/feat-public-measures"
+  at: "2026-11-15T15:06:22Z"
+  kind: reread
+  status: pass
+  method: "Re-read against the code: custom-benchmarks.md's public listing section (parts list, analysis and measures paragraphs, hold, start-up ask, shape, source digests); analyze-board.md's sector section and the new measures paragraph against analyze_stats.public_measures, _page_selection, _binds and analyze_queries' KEYED_* and _ONLY; security-threat-model.md's Public Benchmarks page entry against public_benchmark_schemas and analyze_cells.public_keys. Other sections of these notes were not re-read."
+  details: "The public measures part: its rows, measures and rounds, the keyed CELLS/CONFIGS read that leaves the board's own queries byte for byte unchanged, the hashed public row key, its hold and start-up ask, and the shape digest gaining PublicMeasures."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-measures"
+  at: "2026-11-15T15:43:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the public listing hold passage (held parts, first build, none: marker, start-up ask, shape recorded only when nothing is held) against refresh_listing's waits/held/stale and shape lines and ask_unsourced_listings, and against test_a_held_measures_part_delays_the_shape_until_the_run_ends and test_an_absent_analysis_and_no_measures_on_an_older_shape_record_it_mid_run. Other sections were not re-read."
+  details: "States that a built measures part now delays a mid-run older-shape listing's shape until the run's end, where a none: analysis marker alone recorded it at once, and that the start-up ask is the only reader of the unrecorded shape."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-measures"
+  at: "2026-11-15T16:22:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read the measures passages (custom-benchmarks' measures paragraph, security-threat-model's Public Benchmarks page entry, analyze-board's public measures bullet) against analyze_stats._stored_measures, _board_row_id and public_measures, public_benchmark_schemas.PublicMeasure and _measures, and the five copy tests in test_public_measures.py. Other sections were not re-read."
+  details: "The measures part is copied from the setup's stored board when it has no mark and each stranger row counts the same trials there, else read keyed; it now carries value, task count and median only, no interval or quartile."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/feat-public-measures"
+  at: "2026-11-15T16:22:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read the measures passages (custom-benchmarks' measures paragraph, security-threat-model's Public Benchmarks page entry, analyze-board's public measures bullet) against analyze_stats._stored_measures, _board_row_id and public_measures, public_benchmark_schemas.PublicMeasure and _measures, and the five copy tests in test_public_measures.py. Other sections were not re-read."
+  details: "The measures part is copied from the setup's stored board when it has no mark and each stranger row counts the same trials there, else read keyed; it now carries value, task count and median only, no interval or quartile."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-public-measures"
+  at: "2026-11-15T16:22:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read the measures passages (custom-benchmarks' measures paragraph, security-threat-model's Public Benchmarks page entry, analyze-board's public measures bullet) against analyze_stats._stored_measures, _board_row_id and public_measures, public_benchmark_schemas.PublicMeasure and _measures, and the five copy tests in test_public_measures.py. Other sections were not re-read."
+  details: "The measures part is copied from the setup's stored board when it has no mark and each stranger row counts the same trials there, else read keyed; it now carries value, task count and median only, no interval or quartile."
