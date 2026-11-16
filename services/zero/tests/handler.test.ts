@@ -483,6 +483,7 @@ function requireOpenTo(ast: QueryAST, keys: string[], extras: string[], withheld
   requireScalar(ast, 'job_id', 'NOT IN', withheld);
 }
 
+/** One endpoint round trip per batch, so a page's three runs queries cost one authorization. */
 test('a batch of runs queries makes one authorization call, naming each custom benchmark once', async () => {
   const {calls, asts} = await runsAsts([{name: 'runs.list', args: {scope: {customBenchmarkId: benchmarkId}}},
     {name: 'runs.active', args: {scope: {customBenchmarkId: benchmarkId.toUpperCase()}}}, {name: 'runs.byIds', args: {jobIds: [taskId]}}]);
@@ -490,6 +491,7 @@ test('a batch of runs queries makes one authorization call, naming each custom b
   assert.deepEqual(calls, [{resources: [], run_lists: [{customBenchmarkId: benchmarkId}, {}]}]);
 });
 
+/** The endpoint's answer is the whole grant: no runs query opens a row by anything else. */
 test('a runs query is open to the keys and live shares the endpoint answered, less its withheld runs, and nothing else', async () => {
   const keys = ['audience:public', 'user:verified-account', `bench:${benchmarkId}`];
   const {asts} = await runsAsts([{name: 'runs.list', args: {}}, {name: 'runs.active', args: {}}, {name: 'runs.byIds', args: {jobIds: [taskId]}}],
@@ -500,12 +502,14 @@ test('a runs query is open to the keys and live shares the endpoint answered, le
   }
 });
 
+/** A malformed answer fails closed in the query's shape; `run-paging.test.ts` runs the same case on rows. */
 test('an endpoint answer with no run keys opens no run, so a missing field cannot widen a runs query', async () => {
   const {asts} = await runsAsts([{name: 'runs.list', args: {}}, {name: 'runs.active', args: {}}, {name: 'runs.byIds', args: {jobIds: [taskId]}}],
     {omitKeys: true});
   for (const ast of asts) requireOpenTo(ast, [], []);
 });
 
+/** A benchmark scope narrows only by a grant the endpoint gave, never by the caller's say-so. */
 test('a custom benchmark the endpoint did not grant selects nothing, and a granted one filters by its key', async () => {
   const scope = {customBenchmarkId: benchmarkId, grouped: false, taskId: deniedId};
   for (const granted of [false, true]) {
@@ -522,6 +526,7 @@ test('a custom benchmark the endpoint did not grant selects nothing, and a grant
   assert.deepEqual(requiredKeys(dataset), [`dataset:${taskId}`]);
 });
 
+/** The client holds no keys, so its own evaluation must not drop rows the server already authorized. */
 test('a client evaluating without the server keys keeps the rows the server synced', async () => {
   const {mustGetQuery} = await import('@rocicorp/zero');
   const {handleQueryRequest} = await import('@rocicorp/zero/server');
@@ -534,6 +539,7 @@ test('a client evaluating without the server keys keeps the rows the server sync
   assert.deepEqual(requiredKeys(ast), [`cb:${benchmarkId}`]);
 });
 
+/** Filter parity with `GET /runs`, so a page reads the same runs over either path. */
 test('a runs list takes each filter REST takes, and hides purged runs unless asked', async () => {
   const {asts} = await runsAsts([{name: 'runs.list', args: {statuses: ['failed', 'running'], since: 1000, submittedBy: 'someone', agent: 'codex', gradedOnly: true}},
     {name: 'runs.list', args: {includePurged: true}}, {name: 'runs.list', args: {}}]);
@@ -548,6 +554,7 @@ test('a runs list takes each filter REST takes, and hides purged runs unless ask
   assert.equal(conjuncts(plain.where).some(condition => condition.left?.name === 'graded'), false);
 });
 
+/** Order parity with REST, and a total order, so cursor pages neither skip nor repeat a run. */
 test('a runs page is in REST\'s order on stored columns, ends in the job id, and starts after its cursor', async () => {
   for (const [sort, order, expected] of [
     ['submittedAt', 'desc', [['submitted_at', 'desc']]], ['status', 'asc', [['status_rank', 'asc']]],
@@ -560,6 +567,7 @@ test('a runs page is in REST\'s order on stored columns, ends in the job id, and
   }
 });
 
+/** The in-flight strip shows every live run, so it takes no page size. */
 test('the runs in flight are every pending or running run, newest first, with no limit', async () => {
   const {asts: [active]} = await runsAsts([{name: 'runs.active', args: {submittedBy: 'someone'}}]);
   requireScalar(active, 'status', 'IN', ['pending', 'running']);
@@ -569,6 +577,7 @@ test('the runs in flight are every pending or running run, newest first, with no
   assert.equal(active.limit, undefined);
 });
 
+/** Code rule 12: no cap without a recorded incident, so no id or value a caller names is cut. */
 test('runs queries hold no size bound of their own: every id and every value a caller names is read', async () => {
   const {asts: [byIds, listed]} = await runsAsts([{name: 'runs.byIds', args: {jobIds: Array.from({length: 150}, () => taskId)}},
     {name: 'runs.list', args: {submittedBy: 's'.repeat(300), agent: 'a'.repeat(300)}}]);
@@ -577,6 +586,7 @@ test('runs queries hold no size bound of their own: every id and every value a c
   requireScalar(listed, 'submitted_by', '=', 's'.repeat(300));
 });
 
+/** A malformed query never reaches the endpoint, so it can neither widen a grant nor spend a call. */
 test('runs queries outside the expected shape are refused before authorization', async () => {
   const bad: [string, unknown][] = [['runs.list', {sort: 'name'}], ['runs.list', {scope: {datasetId: 'x'}}], ['runs.list', {unknown: 1}],
     ['runs.list', {scope: {datasetId: taskId, customBenchmarkId: deniedId}}], ['runs.active', {scope: {datasetId: taskId, customBenchmarkId: deniedId}}],

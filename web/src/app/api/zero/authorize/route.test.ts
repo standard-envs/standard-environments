@@ -88,6 +88,7 @@ it("passes a viewer's own run group list through the bridge with own set, answer
   }));
 });
 
+/** The bridge keeps the handler's one-call batch, so a page's runs queries cost one Python authorization. */
 it("passes a batch of runs queries through the bridge as one call with each benchmark scope once", async () => {
   vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
   const { handleRequest } = await import("../../../../../../services/zero/src/handler");
@@ -106,6 +107,7 @@ it("passes a batch of runs queries through the bridge as one call with each benc
   }));
 });
 
+/** Code rule 12: the bridge adds no cap, so every runs selection reaches Python to be judged. */
 it("forwards every runs selection a request names: the bridge sets no count of its own", async () => {
   vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
   const fetch = vi.fn(async () => Response.json({ user_id: "alice", allowed: [], pages: [], run_keys: [] }));

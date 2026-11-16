@@ -55,18 +55,21 @@ async function active(delegate: QueryDelegate, context: object = ctx) {
 const opened = {userId: 'u', runKeys: [`dataset:${DATASET}`, `cb:${BENCHMARK}`], runExtras: [job(1), job(5)]};
 const withheld = {...opened, runWithheld: [job(3), job(5)]};
 
+/** The withheld list beats both grants, so a run awaiting its pass never shows from either. */
 test('a withheld run leaves runs.list whether a key or a live share opened it', async () => {
   const delegate = replica();
   assert.deepEqual((await listed(delegate, {}, opened)).map(r => r.id), [5, 4, 3, 1].map(job));
   assert.deepEqual((await listed(delegate, {}, withheld)).map(r => r.id), [4, 1].map(job));
 });
 
+/** The same withholding on the in-flight strip, which has its own query. */
 test('a withheld run leaves runs.active whether a key or a live share opened it', async () => {
   const delegate = replica([1, 3, 4, 5]);
   assert.deepEqual(await active(delegate, opened), [5, 4, 3, 1].map(job));
   assert.deepEqual(await active(delegate, withheld), [4, 1].map(job));
 });
 
+/** The same withholding when a caller names the run's id outright. */
 test('a withheld run leaves runs.byIds whether a key or a live share opened it', async () => {
   const delegate = replica();
   const asked = [1, 3, 4, 5].map(job);
@@ -74,13 +77,23 @@ test('a withheld run leaves runs.byIds whether a key or a live share opened it',
   assert.deepEqual(await byIds(delegate, asked, withheld), [job(1), job(4)]);
 });
 
+/** The server's context when the endpoint answered no run keys, run against real rows rather than only the query's AST. */
+test('an answer with no run keys and no live shares returns no run from any runs query', async () => {
+  const delegate = replica([1, 2, 3, 4, 5]);
+  const none = {userId: 'u', runKeys: [], runExtras: []};
+  assert.deepEqual(await listed(delegate, {}, none), []);
+  assert.deepEqual(await active(delegate, none), []);
+  assert.deepEqual(await byIds(delegate, [1, 2, 3, 4, 5].map(job), none), []);
+});
+
+/** The ids narrow the visible set, so a search page syncs only its own rows. */
 test('runs.byIds returns exactly the visible runs it is asked for, not every visible run', async () => {
   const delegate = replica();
   assert.deepEqual(await byIds(delegate, [job(2), job(4)]), [job(2), job(4)]);
   assert.deepEqual(await byIds(delegate, [job(3)]), [job(3)]);
 });
 
-// REST parses a UUID in any case, so a valid upper-case one must find the runs the replica stores under its lower-case form.
+/** REST parses a UUID in any case, so an upper-case one must find the runs stored under its lower-case form. */
 test('a task, dataset or custom benchmark written in upper case scopes the list as its lower-case form does', async () => {
   const delegate = replica();
   for (const [scope, expected] of [[{taskId: TASK}, [2, 1]], [{datasetId: DATASET}, [3]], [{customBenchmarkId: BENCHMARK}, [4]]] as const) {
@@ -90,10 +103,12 @@ test('a task, dataset or custom benchmark written in upper case scopes the list 
   }
 });
 
+/** The same case rule for ids a caller names, as REST accepts them. */
 test('run ids written in upper case are asked for by runs.byIds as their lower-case form', async () => {
   assert.deepEqual(await byIds(replica(), [job(2), job(4)].map(id => id.toUpperCase())), [job(2), job(4)]);
 });
 
+/** The same case rule for a cursor's job id, its final tiebreak. */
 test('a cursor whose job id is in upper case pages the same rows as the lower-case one', async () => {
   const delegate = replica();
   for (const order of ['desc', 'asc'] as const) {
@@ -105,7 +120,7 @@ test('a cursor whose job id is in upper case pages the same rows as the lower-ca
   }
 });
 
-// Zero 1.11.3 reads a missing or null cursor field as null (query-builder.js, gatherStartConstraints), so a cursor on a run with no reward pages on.
+/** Zero 1.11.3 reads a missing or null cursor field as null (`gatherStartConstraints`), so a no-reward cursor pages on. */
 test('paging by reward from every row, including the last with a reward and the first without, returns exactly the rows after it', async () => {
   const delegate = replica();
   const expected = {desc: [1, 4, 2, 5, 3], asc: [4, 2, 1, 5, 3]};
