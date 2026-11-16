@@ -1218,22 +1218,20 @@ def test_one_changed_byte_in_any_zero_input_names_a_new_image(
     assert _printed_tag(mod, capsys) != first
 
 
-@pytest.mark.parametrize(
-    "pinned",
-    [
-        "2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301",
-        "d1ad384ea14eee10e0a3180a281ef8b943924993c06d8e47a36017b9bdcc7c55",
-    ],
-)
+@pytest.mark.parametrize("stage", [0, 1])
 def test_a_new_base_digest_names_a_new_image(
-    pinned: str, tmp_path: Path, monkeypatch, capsys
+    stage: int, tmp_path: Path, monkeypatch, capsys
 ) -> None:
-    """The two base images are pinned by digest in the Dockerfile, so moving either
-    one renames the image."""
+    """The two base images are pinned by digest in the Dockerfile, read from it so a
+    base bump needs no edit here, and moving either one renames the image."""
     mod = _load()
     repo = _zero_repo(tmp_path, monkeypatch, mod, ["20261020-r0"])
     dockerfile = repo / "services" / "zero" / "Dockerfile"
-    assert pinned in dockerfile.read_text()
+    digests = re.findall(
+        r"^FROM \S+@sha256:([0-9a-f]{64})\b", dockerfile.read_text(), re.M
+    )
+    assert len(digests) == 2
+    pinned = digests[stage]
     first = _printed_tag(mod, capsys)
 
     _commit(

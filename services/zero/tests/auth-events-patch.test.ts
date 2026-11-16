@@ -62,7 +62,7 @@ async function verifyPackageVersion() {
   const value = await fixture();
   try {
     await writeFile(join(value.packageRoot, 'package.json'), JSON.stringify({version: '1.11.4'}));
-    await assert.rejects(applyAuthEventsProofPatch(value.root), /requires Zero 1.11.3/);
+    await assert.rejects(applyAuthEventsProofPatch(value.root), /requires Zero 1.11.5/);
   } finally {await value.remove();}
 }
 test('a matching source with a different package version is refused', verifyPackageVersion);

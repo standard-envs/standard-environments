@@ -31,8 +31,8 @@ importers:
         specifier: 3.2.7
         version: 3.2.7(tailwind-merge@3.7.0)(tailwindcss@4.3.3)
       '@rocicorp/zero':
-        specifier: 1.11.3
-        version: 1.11.3(@opentelemetry/core@2.12.0(@opentelemetry/api@1.9.1))
+        specifier: 1.11.5
+        version: 1.11.5(@opentelemetry/core@2.12.0(@opentelemetry/api@1.9.1))
       '@tanstack/react-query':
         specifier: 5.105.2
         version: 5.105.2(@types/react@19.3.0)(react@19.3.1)
@@ -2299,8 +2299,8 @@ packages:
     engines: {bun: '>=1.1.0', node: 22.x || 24.x}
     hasBin: true
 
-  '@rocicorp/zero@1.11.3':
-    resolution: {integrity: sha512-xP3yPX5q2zauLaZyPICoV7j/16PsyTixTyv85Kj/aFUT48JIyOHrAjsthHlpZhe46XbSlXHzDGSuqIjuwVJmHQ==}
+  '@rocicorp/zero@1.11.5':
+    resolution: {integrity: sha512-YK4kaKvBoxh2US8SMfnReg090tLxs/eGF17g3uFRohG/TrW4bGXDMarWQh528XZeSaN3n0kOg3o+UmGBdRQmBg==}
     engines: {node: '>=22'}
     hasBin: true
 
@@ -8768,7 +8768,7 @@ snapshots:
     dependencies:
       node-gyp-build: 4.8.4
 
-  '@rocicorp/zero@1.11.3(@opentelemetry/core@2.12.0(@opentelemetry/api@1.9.1))':
+  '@rocicorp/zero@1.11.5(@opentelemetry/core@2.12.0(@opentelemetry/api@1.9.1))':
     dependencies:
       '@badrap/valita': 0.5.5
       '@databases/escape-identifier': 1.0.3
