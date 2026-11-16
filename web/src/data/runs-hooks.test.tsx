@@ -679,6 +679,17 @@ describe("a search the replica keeps live", () => {
     expect(read).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps a reward-sorted search's moving runs on their stage subjects, so a finished run takes its place in REST's order", async () => {
+    const read = vi.spyOn(api, "fetchRuns").mockResolvedValue(page(listed));
+    replica.connected = true;
+    replica.byIds = [stored(1, "running"), stored(2, "running")];
+    const { Wrapper } = liveWrapper();
+    renderHook(() => useRuns(VIEWER, { q: "gpt", sort: "reward" }), { wrapper: Wrapper });
+    await settle();
+    await act(async () => { emitChange([`job_stage:${rowId(1)}`]); await vi.advanceTimersByTimeAsync(1); });
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
   it("hands back the same page on a render that changes none of its inputs", async () => {
     vi.spyOn(api, "fetchRuns").mockResolvedValue(page(listed));
     replica.connected = true;

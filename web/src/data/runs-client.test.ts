@@ -492,6 +492,21 @@ describe("fetchActiveRuns", () => {
     expect(answer?.total).toBe(250);
   });
 
+  it("steps by the page the server gave when it clamps the size asked, so no run in flight is skipped", async () => {
+    const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+    const wires = Array.from({ length: 250 }, (_, n) => runWire({ job_id: id(n) }));
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(page(wires.slice(0, 100), { total: 250, limit: 100 }))
+      .mockResolvedValueOnce(page(wires.slice(100, 200), { total: 250, limit: 100, offset: 100 }))
+      .mockResolvedValueOnce(page(wires.slice(200), { total: 250, limit: 100, offset: 200 })));
+
+    const answer = await fetchActiveRuns({});
+
+    const offsets = vi.mocked(fetch).mock.calls.map((call) => new URLSearchParams(String(call[0]).split("?")[1]).get("offset"));
+    expect(offsets).toEqual(["0", "100", "200"]);
+    expect(answer?.items).toHaveLength(250);
+  });
+
   it("forwards a custom benchmark scope", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([])));
 

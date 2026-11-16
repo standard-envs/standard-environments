@@ -822,7 +822,8 @@ export function fetchActiveRuns(
 async function everyActiveRun(active: RunQuery, signal?: AbortSignal): Promise<RunPage | undefined> {
   const items: Run[] = [];
   const seen = new Set<string>();
-  for (let offset = 0; ; offset += MAX_RUN_PAGE) {
+  // Each step is the rows the server gave, which it may clamp below the size asked (`settings.max_page_size`).
+  for (let offset = 0; ; ) {
     const page = await runsPage(`/runs/active?${runQueryString({ ...active, limit: MAX_RUN_PAGE, offset })}`, signal);
     if (!page) return undefined;
     for (const run of page.items) {
@@ -833,6 +834,7 @@ async function everyActiveRun(active: RunQuery, signal?: AbortSignal): Promise<R
     if (page.items.length === 0 || offset + page.items.length >= page.total) {
       return { items, total: items.length, limit: items.length, offset: 0 };
     }
+    offset += page.items.length;
   }
 }
 
