@@ -3,7 +3,7 @@ import test from 'node:test';
 import {isDeepStrictEqual} from 'node:util';
 import {MAX_REQUEST_BYTES} from '../src/body.ts';
 import {handleRequest} from '../src/handler.ts';
-import {pageKey, queries} from '../src/queries.ts';
+import {pageKey, queries, runByIdsArgs, selectionQuery} from '../src/queries.ts';
 
 const taskId = '00000000-0000-4000-8000-000000000001';
 const deniedId = '00000000-0000-4000-8000-000000000002';
@@ -489,6 +489,13 @@ test('a batch of runs queries makes one authorization call, naming each custom b
     {name: 'runs.active', args: {scope: {customBenchmarkId: benchmarkId.toUpperCase()}}}, {name: 'runs.byIds', args: {jobIds: [taskId]}}]);
   assert.equal(asts.length, 3);
   assert.deepEqual(calls, [{resources: [], run_lists: [{customBenchmarkId: benchmarkId}, {}]}]);
+});
+
+/** `tsc` holds each extractor to its own schema's output, so a lost scope is a compile error, not an empty grant. */
+test('a selection extractor that reads a field its schema lacks does not compile', () => {
+  // @ts-expect-error A by-id ask has no scope, so a scope-reading extractor cannot pair with its schema.
+  const mismatched = selectionQuery(runByIdsArgs, 'run_lists', ({scope}: {scope: {customBenchmarkId?: string}}) => scope);
+  assert.equal(typeof mismatched.select, 'function');
 });
 
 /** The endpoint's answer is the whole grant: no runs query opens a row by anything else. */

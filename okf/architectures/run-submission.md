@@ -3482,7 +3482,12 @@ before the rows the last holder committed
 loses a key is floored too (`test_a_run_that_only_loses_a_key_floors_its_old_key_holders`).
 A floor never reaches a reader who held none of those keys
 (`test_a_floor_reaches_no_reader_who_held_no_key_of_the_old_row`), and a pass that narrows
-nothing writes none (`test_a_pass_that_narrows_nothing_leaves_no_floor`). Zero's side of the
+nothing writes none (`test_a_pass_that_narrows_nothing_leaves_no_floor`). `authorize` also
+floors a run by id for a reader its live shares reach
+(`test_the_authorize_answer_floors_a_run_its_reader_reaches_by_live_share`). Floors are
+matched on the reader's current keys, so a later holder of a key is answered the ids of runs
+that left it; this is accepted, since an id opens nothing (`run_withheld` already sends
+unreadable ids) and every by-id read re-checks the live rule. Zero's side of the
 rule is in `okf/architectures/zero-display-sync.md`.
 
 ## Custom benchmark source (2026-09-30)

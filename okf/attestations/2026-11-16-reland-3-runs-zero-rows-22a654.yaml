@@ -321,3 +321,23 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Binary-decoding floor fix (2026-11-16): named only as dependents of zero-display-sync.md; searched each for zero_millis, decodeTimestamp and computedAt, finding none; not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T10:20:47Z"
+  kind: reread
+  status: pass
+  method: "Read the floor paragraph against run_visibility.run_floors and sync_reads.authorize (live ids from run_extra resources); held by the new authorize-level live-share floor test, red with the live ids dropped."
+  details: "Adds the live-share floor through authorize and the accepted later-key-holder id disclosure."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T10:20:49Z"
+  kind: reread
+  status: pass
+  method: "Read the SELECTION_QUERIES sentence against services/zero/src/queries.ts selectionQuery and handler.ts; held by the @ts-expect-error test in handler.test.ts, red (TS2578) with the extractor untyped."
+  details: "The registry now pairs each schema with its extractor."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/reland-3-runs-zero-rows"
+  at: "2026-11-16T10:20:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run_visibility.py changed (a note comment at run_floors); searched it for run_floors, floor and live share, finding none; not re-read."

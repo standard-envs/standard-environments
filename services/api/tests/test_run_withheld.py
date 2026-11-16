@@ -27,6 +27,7 @@ from ge_api.db.tables import (
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services import run_list_rows as stored
+from ge_api.services import sync_reads
 from ge_api.services.run_visibility import (
     job_visible_to,
     run_floors,
@@ -709,6 +710,32 @@ async def test_a_reader_reaching_a_run_only_by_live_share_is_given_its_floor(
         sa.select(RunListRow.computed_at).where(RunListRow.job_id == job.job_id)
     )
     assert not (await session.execute(run_floors([], []))).all()
+
+
+async def test_the_authorize_answer_floors_a_run_its_reader_reaches_by_live_share(
+    session, users, monkeypatch
+) -> None:
+    """`authorize` passes the reader's live-share ids to `run_floors`: dropping the task
+    floors `signed_in` readers, the later owner-only pass only the share's reader."""
+    job, trial, _task = await _public_run(session)
+    job.task_id = None
+    await session.flush()
+    await _answer_asks(session)
+    keyed = (await _floors(session, NON_OWNER))[str(job.job_id)]
+    trial.owner_only = True
+    await session.flush()
+    await _answer_asks(session)
+    latest = _zero_ms(await _floor_at(session, job.job_id))
+    assert latest > keyed
+    assert (await _floors(session, NON_OWNER))[str(job.job_id)] == keyed
+
+    async def shared(_session, principal):
+        """The run as *principal*'s one live share, as `live_shared_runs` lends it."""
+        return [job.job_id] if principal.user_id == NON_OWNER.user_id else []
+
+    monkeypatch.setattr(sync_reads, "viewer_run_extras", shared)
+
+    assert (await _floors(session, NON_OWNER))[str(job.job_id)] == latest
 
 
 async def test_a_pass_that_narrows_nothing_leaves_no_floor(session, users) -> None:

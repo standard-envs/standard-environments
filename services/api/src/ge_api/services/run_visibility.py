@@ -502,6 +502,9 @@ def withheld_runs(
 def run_floors(keys: Sequence[str], live: Sequence[UUID]) -> sa.Select:
     """Each run whose old row a holder of *keys* or a reader of *live* shares read, and
     the time of the last pass that narrowed it (`RunListFloor`)."""
+    # Review finding (a later key holder learns old run ids) stands as accepted: an id
+    # is opaque and opens nothing, as `run_withheld` already sends unreadable ids, and
+    # every by-id read re-checks the live rule; tracking past holders buys nothing.
     return (
         sa.select(RunListFloor.job_id, sa.func.max(RunListFloor.floor_at))
         .where(

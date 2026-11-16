@@ -98,9 +98,8 @@ export async function handleRequest(request: Request, authorizationURL: string, 
     // registered `namespace.query` names, which no object inherits; held by 'client ASTs and unknown query names'.
     if (query.name in SELECTION_QUERIES) {
       const row = SELECTION_QUERIES[query.name];
-      const parsed = row.args.safeParse(query.args[0]);
-      if (!parsed.success) return Response.json({error: 'Invalid list arguments'}, {status: 400});
-      const selection = row.select(parsed.data);
+      const selection = row.select(query.args[0]);
+      if (!selection) return Response.json({error: 'Invalid list arguments'}, {status: 400});
       selections[row.field].set(JSON.stringify(selection).toLowerCase(), selection);
       continue;
     }

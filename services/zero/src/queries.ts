@@ -68,18 +68,24 @@ export const runActiveArgs = z.object({scope: runScope.default({}), submittedBy:
 export const runByIdsArgs = z.object({jobIds: z.array(lowerUuid).min(1)}).strict();
 /** What a runs query asks the permission endpoint: the custom benchmark it filters to, when it names one. */
 export const runListSelection = z.object({customBenchmarkId: z.uuid().optional()}).strict();
-/** The selection a validated runs query asks for: its custom benchmark, when it names one. */
-const runSelection = (args: unknown): object => {
-  const id = (args as {scope?: {customBenchmarkId?: string}}).scope?.customBenchmarkId;
-  return id ? {customBenchmarkId: id} : {};
-};
-/** Each query answered by a list the permission endpoint builds from a selection, not by named ids: its arguments, the request field that carries the selection and the selection itself. */
-export const SELECTION_QUERIES: Record<string, {args: z.ZodType; field: 'group_lists' | 'run_lists'; select: (args: unknown) => object}> = {
-  'runGroups.forSource': {args: groupListArgs, field: 'group_lists', select: args => args as object},
-  'runGroups.ownForSource': {args: groupListArgs, field: 'group_lists', select: args => ({...(args as object), own: true})},
-  'runs.list': {args: runListArgs, field: 'run_lists', select: runSelection},
-  'runs.active': {args: runActiveArgs, field: 'run_lists', select: runSelection},
-  'runs.byIds': {args: runByIdsArgs, field: 'run_lists', select: runSelection},
+/** The selection a runs query scoped like `GET /runs` asks for: its custom benchmark, when it names one. */
+const runSelection = ({scope}: {scope: z.output<typeof runScope>}): object =>
+  scope.customBenchmarkId ? {customBenchmarkId: scope.customBenchmarkId} : {};
+type SelectionField = 'group_lists' | 'run_lists';
+/** A selection query's row, its schema and extractor typed together: `select` parses the raw arguments, undefined when invalid. */
+export const selectionQuery = <S extends z.ZodType>(args: S, field: SelectionField, pick: (parsed: z.output<S>) => object) => ({
+  field, select: (raw: unknown): object | undefined => {
+    const parsed = args.safeParse(raw);
+    return parsed.success ? pick(parsed.data) : undefined;
+  }});
+/** Each query answered by a list the permission endpoint builds from a selection, not by named ids: the request field that carries it and its parsing extractor. */
+export const SELECTION_QUERIES: Record<string, {field: SelectionField; select: (raw: unknown) => object | undefined}> = {
+  'runGroups.forSource': selectionQuery(groupListArgs, 'group_lists', args => args),
+  'runGroups.ownForSource': selectionQuery(groupListArgs, 'group_lists', args => ({...args, own: true})),
+  'runs.list': selectionQuery(runListArgs, 'run_lists', runSelection),
+  'runs.active': selectionQuery(runActiveArgs, 'run_lists', runSelection),
+  // A by-id ask names its runs, so it selects no custom benchmark.
+  'runs.byIds': selectionQuery(runByIdsArgs, 'run_lists', () => ({})),
 };
 // Review finding (RUN_WINDOW is a cap with no incident) does not hold: a page size refuses nothing, and every later page starts after its cursor row.
 // `GET /runs` pages with `limit` the same way: default 50 and no server maximum (routers/runs.py); the Runs table asks for 50 (PAGE_SIZE in
