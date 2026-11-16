@@ -245,9 +245,10 @@ export function useRuns(
   if (delivered.key !== deliveredKey || deliveredIds.size !== delivered.ids.size) setDelivered({ key: deliveredKey, ids: deliveredIds });
   const searchLive = viaRest && Boolean(query.q) && (searched === ZERO_PENDING || Array.isArray(searched));
   const live = useReplicatedStatus(searchLive ? undefined : rest);
-  // `runs.byIds` reapplies none of a search's filters, so a search whose matches or order move with a run (a status filter, a status or
-  // reward sort) keeps each moving run's stage subject; a list keeps each moving run's subject, and the viewer's runs re-read either.
-  const searchStages = searchLive && (movesWithStatus(query) || query.sort === "reward") ? activeJobSubjects(rest, () => true) : [];
+  // `runs.byIds` reapplies none of a search's filters or order: a status filter or sort keeps each moving run's stage subject, and a reward
+  // sort every listed run's, since a regrade rewrites a finished run's reward; a list keeps each moving run's subject.
+  const searchStages = !searchLive ? [] : query.sort === "reward" ? (rest?.items ?? []).map((run) => liveSubject.jobStage(run.jobId))
+    : movesWithStatus(query) ? activeJobSubjects(rest, () => true) : [];
   useLiveSubjects(viaRest ? [enabled && runListSubject(devUserId, query), ...(searchLive ? searchStages : activeJobSubjects(rest, live.staged))] : [], queryKey);
   const windowData = useMemo<RunPage | undefined>(() => window && { ...window, items: withViewerRetry(window.items, devUserId) }, [window, devUserId]);
   const restData = useMemo(() => (searchLive ? rest && (Array.isArray(searched) ? withLiveRows(rest, searched, deliveredIds) : rest) : live.data), [searchLive, rest, searched, deliveredIds, live.data]);
