@@ -254,9 +254,8 @@ async def test_two_owners_updating_forks_of_each_others_origins_both_commit(
 
 
 async def _seed_catch_up(factory, storage, path: Path) -> tuple[Principal, UUID]:
-    """The editor's fork of an owner's v1, saved with the test.sh change the owner's v2
-    makes and a wording of its own, so updating it records a catch-up; returns the
-    editor and the fork's head."""
+    """A fork of an owner's v1 saved with v2's test.sh change plus its own wording, so
+    an Update records a catch-up; returns the editor and the fork's head."""
     owner = Principal(user_id=f"owner-{uuid4().hex}", role=Role.CONTRIBUTOR)
     editor = Principal(user_id=f"editor-{uuid4().hex}", role=Role.CONTRIBUTOR)
     name = f"race/{uuid4().hex}"

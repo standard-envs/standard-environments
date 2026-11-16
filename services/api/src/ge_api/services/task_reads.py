@@ -170,6 +170,7 @@ def followed_origin() -> sa.ColumnElement[str | None]:
     # Postgres reads max() over the key range as one backward index probe, with no LIMIT
     # added to the page query that embeds this.
     line = aliased(ForkCatchup)
+    # No caller reads another model, so the query names `Task` directly.
     newest = (
         sa.select(sa.func.max(line.from_version))
         .where(

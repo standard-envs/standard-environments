@@ -309,8 +309,9 @@ async def _sources(
         )
         if fork is None:
             raise ForkUpdateMissing(f"no task {fork_task_id}")
-        # A catch-up another Update committed during the wait moves the origin followed;
-        # its line is the one locked, so only the version changes.
+        # A catch-up another Update committed during the wait moves the origin followed
+        # without touching the fork row, so this read cannot be skipped; it records only
+        # a newer version of the same origin line, so the locked identities still hold.
         base = await _followed(session, principal, fork)
     if fork.superseded_by_task_id is not None:
         raise ForkUpdateRefused("a newer version of this fork exists; update that one")
