@@ -1,0 +1,7 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/reland-3-fix-l3"
+  at: "2026-11-16T00:19:05Z"
+  kind: reread
+  status: pass
+  method: "Read only the two paragraphs this round added to the run-list part (the replica-lag limit and what Zero does not give a viewer) against run_list_rows.py PARTS, _readers and the row assembly, publication.json and publication.test.ts, queries.ts runScope and visibleRuns, run_visibility.withheld_runs, and the scratch replica-lag proof logs. The rest of the note was not re-read."
+  details: "Adds the replica-lag known limit (reproduced 2026-11-15 on a running zero-cache with a stand-in authorize, not fixed) and the list of values REST shows that Zero does not: unpublished parts, search_text, task family."
