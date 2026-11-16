@@ -247,7 +247,7 @@ The list and the in-flight strip read REST whenever no replica is mounted or on 
 | A dataset together with a custom benchmark | `BOTH_BENCHMARKS`, `runs-client.ts:667`, in `runListRefusal` `:676` and `runActiveRefusal` `:687` | Shows REST's 422 words and asks no one, with or without a replica | Changing the filter |
 | A page size other than 50, an offset with no cursor row, an in-flight limit or offset, with a replica mounted | the same refusals | Shows an error and asks no one | Changing the query; a replica that starts answering while the table stands on a page REST gave for a query it lists returns it to the first page (`runs-table.tsx`), and a search keeps its REST pages |
 
-Tests: a failed start reaching REST for a runs list is `zero-reads.test.tsx` "reads REST for a runs list only where no replica is mounted"; the skew falling to REST is tested there for the analysis-files read, and the refresh failure for the task and trial reads, not for the run readers; a revoked client reaching REST for the run readers is not tested; the hooks' REST path itself is tested against a mocked replica in `runs-hooks.test.tsx`.
+Tests: a failed start reaching REST for a runs list is `zero-reads.test.tsx` "reads REST for a runs list only where no replica is mounted"; the skew falling to REST is tested there for the analysis-files read, and the refresh failure for the task and trial reads, not for the run readers; a revoked window reaching REST for the runs list is `runs-hooks.test.tsx` "reads REST and shows its page once a window it showed is revoked", and for the in-flight set it is not tested; the hooks' REST path itself is tested against a mocked replica in `runs-hooks.test.tsx`.
 
 ## What the Runs page still reads over REST
 

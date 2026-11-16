@@ -229,6 +229,21 @@ describe("a list the replica answers", () => {
     expect(streamSubjects()).toEqual([]);
   });
 
+  it("reads REST and shows its page once a window it showed is revoked", async () => {
+    const read = vi.spyOn(api, "fetchRuns").mockResolvedValue(page([moving]));
+    replica.connected = true;
+    replica.list = [stored(1)];
+    const { Wrapper } = liveWrapper();
+    const view = renderHook(() => useRuns(VIEWER), { wrapper: Wrapper });
+    await settle();
+    expect(read).not.toHaveBeenCalled();
+    replica.list = { zeroReadRevokedAt: 1 };
+    view.rerender();
+    await settle();
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(view.result.current.data?.items.map((run) => run.jobId)).toEqual(["job-moving"]);
+  });
+
   it("answers an empty window as a page with no runs", async () => {
     const read = vi.spyOn(api, "fetchRuns").mockResolvedValue(page([moving]));
     replica.list = [];
