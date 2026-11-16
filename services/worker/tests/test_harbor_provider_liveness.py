@@ -313,7 +313,7 @@ async def _trace_harbor_single_step_verifier_kind(
         task = SimpleNamespace(
             config=SimpleNamespace(verifier=SimpleNamespace(user="root"))
         )
-        result = SimpleNamespace(verifier=None, verifier_result=None)
+        result = TrialResult.model_construct(verifier=None, verifier_result=None)
         paths = SimpleNamespace(artifacts_dir=Path("/runtime-trace/artifacts"))
         _verifier_timeout_sec = 30.0
 
