@@ -14,6 +14,7 @@ from unittest.mock import ANY
 from uuid import uuid4
 
 import pytest
+from live_stop_support import STOPS, stopped_log, stored_fold, unstamped
 
 import ge_core.live.native_tail as native_tail_module
 import ge_core.live.publisher as publisher_module
@@ -644,36 +645,31 @@ def test_verifier_transition_waits_for_split_utf8_agent_output(tmp_path: Path) -
     ]
 
 
-def test_a_cline_log_ending_on_a_usage_shows_it_before_the_verifier(
-    tmp_path: Path,
+@pytest.mark.parametrize("stop", STOPS)
+def test_the_verifier_hand_off_first_shows_the_steps_the_stored_fold_has(
+    tmp_path: Path, stop: str
 ) -> None:
-    """A run can stop right after a usage, which the tail holds for its call; once the
-    verifier starts, the agent phase is over, so the usage gets its step first."""
-    fixture = Path(__file__).parent / "fixtures" / "cline-cli-stream.jsonl"
-    lines = fixture.read_text().splitlines()
-    cut = next(i for i, line in enumerate(lines) if '"type":"usage"' in line) + 1
-    usage = json.loads(lines[cut - 1])["event"]
-    tokens = usage["inputTokens"] + usage["outputTokens"]
-    trial, transcript = _raw_trial(tmp_path, agent="cline")
-    transcript.write_text("\n".join(lines[:cut]) + "\n")
+    """Once verifier output exists the agent phase is over, so the steps the stored fold
+    has for the agent's bytes come first, whatever the tail still held."""
+    agent, log_name, body = stopped_log(stop)
+    trial, transcript = _raw_trial(tmp_path, agent=Path(log_name).stem)
+    transcript.write_text(body)
     publisher = LiveTrialPublisher()
     job_id = uuid4()
-    publisher.drain(trial, job_id=job_id, agent_name="cline-cli")
-    assert not [step for step in read_steps(trial) if step.get("metrics")]
+    publisher.drain(trial, job_id=job_id, agent_name=agent)
     verifier = trial / "verifier"
     verifier.mkdir()
     (verifier / "test-stdout.txt").write_text("done\n")
 
-    publisher.drain(trial, job_id=job_id, agent_name="cline-cli")
+    publisher.drain(trial, job_id=job_id, agent_name=agent)
 
     steps = read_steps(trial)
     started = [step["message"] for step in steps].index("Verifier started.")
-    agent_steps = steps[:started]
-    assert [s["metrics"]["total_tokens"] for s in agent_steps if s.get("metrics")] == [
-        tokens
-    ]
+    fold = stored_fold(agent, body)
+    assert fold.steps
+    assert [unstamped(s) for s in steps[:started]] == [unstamped(s) for s in fold.steps]
     batch = read_latest_step_batch(trial)
-    assert batch is not None and batch.total_tokens == tokens
+    assert batch is not None and batch.total_tokens == fold.total_tokens
 
 
 def test_verifier_stdout_and_judge_attempt_status_follow_the_agent_stream(

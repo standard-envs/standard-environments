@@ -59,7 +59,7 @@ class NativeTailResult:
     cursor: LiveTailCursor | None
     source_exhausted: bool = False
     has_unread_input: bool = False
-    holds_pending: bool = False  # read lines the projector holds with no step yet
+    holds_pending: bool = False  # read bytes with no step yet, a last record too
 
 
 @dataclass(slots=True)
@@ -491,7 +491,8 @@ class RawTextNativeTailer:
             cursor=_cursor_for(trial, state),
             source_exhausted=consumed_offset == verified.st_size,
             has_unread_input=state.offset < verified.st_size,
-            holds_pending=state.projector is not None and state.projector.has_pending,
+            holds_pending=state.projector is not None
+            and (state.projector.has_pending or bool(state.partial)),
         )
 
     @staticmethod
@@ -509,8 +510,13 @@ class RawTextNativeTailer:
         assert state.projector is not None
         lines, state.partial = _complete_lines(state.partial, chunk)
         unterminated = False
-        if at_eof and state.partial and _final_record_complete(state.partial):
-            # A final record with no trailing newline is complete once the file is.
+        if (
+            at_eof
+            and state.partial
+            and (final or _final_record_complete(state.partial))
+        ):
+            # A final record with no trailing newline is complete once the file is; once
+            # the phase has ended it is folded as it stands, as the stored fold does.
             lines.append(state.partial)
             state.partial = bytearray()
             unterminated = True

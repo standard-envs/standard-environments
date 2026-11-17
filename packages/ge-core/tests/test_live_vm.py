@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
+from live_stop_support import STOPS, stopped_log, stored_fold, unstamped
 
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.live.vm import VmLivePublication
@@ -673,21 +674,21 @@ async def test_transient_read_failure_retries_without_a_new_event(
         await asyncio.wait_for(task, 2)
 
 
-async def test_finish_folds_a_usage_the_agent_tail_still_holds(tmp_path: Path) -> None:
-    """Harbor has exited when finish runs, so a usage held for a call that never came
-    gets its step and tokens before the last push, with or without verifier output."""
+@pytest.mark.parametrize("first_poll", [False, True])
+@pytest.mark.parametrize("stop", STOPS)
+async def test_finish_seals_the_steps_and_total_the_stored_fold_has(
+    tmp_path: Path, stop: str, first_poll: bool
+) -> None:
+    """Harbor has exited when finish runs, so the steps and total the stored fold of the
+    same bytes has reach the last push, ticked live before or not."""
     from ge_core.live_trajectory import read_latest_step_batch, read_steps
 
-    fixture = Path(__file__).parent / "fixtures" / "cline-cli-stream.jsonl"
-    lines = fixture.read_text().splitlines()
-    cut = next(i for i, line in enumerate(lines) if '"type":"usage"' in line) + 1
-    usage = json.loads(lines[cut - 1])["event"]
-    tokens = usage["inputTokens"] + usage["outputTokens"]
+    agent, log_name, body = stopped_log(stop)
     output = tmp_path / "out"
     trial = output / "task__trial"
     (trial / "agent").mkdir(parents=True)
-    (trial / "config.json").write_text(json.dumps({"agent": {"name": "cline-cli"}}))
-    (trial / "agent" / "cline.txt").write_text("\n".join(lines[:cut]) + "\n")
+    (trial / "config.json").write_text(json.dumps({"agent": {"name": agent}}))
+    (trial / "agent" / log_name).write_text(body)
     publication = VmLivePublication(
         LocalNamedObjectStore(tmp_path / "bucket"),
         job_id=uuid4(),
@@ -697,15 +698,18 @@ async def test_finish_folds_a_usage_the_agent_tail_still_holds(tmp_path: Path) -
         scrub=lambda text: text,
         poll_seconds=0.01,
     )
-    await publication.tick()
-    assert not [step for step in read_steps(trial) if step.get("metrics")]
+    if not first_poll:
+        await publication.tick()
 
     await publication.finish()
 
-    steps = read_steps(trial)
-    assert [s["metrics"]["total_tokens"] for s in steps if s.get("metrics")] == [tokens]
+    fold = stored_fold(agent, body)
+    assert fold.steps
+    assert [unstamped(s) for s in read_steps(trial)] == [
+        unstamped(s) for s in fold.steps
+    ]
     batch = read_latest_step_batch(trial)
-    assert batch is not None and batch.total_tokens == tokens
+    assert batch is not None and batch.total_tokens == fold.total_tokens
 
 
 async def test_cancelled_tick_joins_watcher_before_relay(tmp_path: Path) -> None:

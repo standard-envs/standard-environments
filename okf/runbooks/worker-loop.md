@@ -1536,8 +1536,13 @@ to drop. Each one's source is a data row, so the next harness is a row:
   The phase also ends with no verifier output, when a trial is cancelled or fails or
   Harbor exits: `TrialWatcher.reconcile_job` drains with `final=True` before
   `publish_terminal` seals (worker and image-build runs), and `VmLivePublication.finish`
-  ticks with `final=True` before its last push (GCP Batch), so a usage held when the run
-  stopped keeps its step and its tokens in the total.
+  ticks with `final=True` before its last push (GCP Batch). The agent poll of that drain
+  that reads to the end of the file folds everything held, even when it is the first
+  poll of the trial, so a usage, a turn with a delta in flight or an unanswered call
+  keeps its steps and its tokens in the total. A last record with no end yet, from a run
+  stopped mid-write, does not hold either fold back: once every byte is read the fold
+  takes it as it stands, as the stored fold (`_fold_stream`) feeds it like any line, so
+  the live steps equal the stored ones.
   Until 2026-11-17 `flush_idle` gave that usage its own step at once, so a poll ending
   between a Cline call's usage and its call showed one more step and call than the stored
   fold, and the hand-off dropped whatever the tail still held. A turn with content can

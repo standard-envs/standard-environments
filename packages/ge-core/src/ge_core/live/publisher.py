@@ -408,20 +408,24 @@ class LiveTrialPublisher:
             last_step_id=last_step_id,
             published=published,
             model_name=model_name,
+            final=final,
         )
+        # Every byte read but a last record with no end yet counts as exhausted here:
+        # once the phase has ended, the fold takes that record as it stands.
+        read_all = agent_result.holds_pending and not agent_result.has_unread_input
         if (
             agent_result.projection.steps
             or (
                 agent_result.cursor is not None
                 and (published is None or agent_result.cursor != published.cursor)
             )
-            or not agent_result.source_exhausted
+            or not (agent_result.source_exhausted or read_all)
         ):
             return agent_result
         verifier_result = self._verifier_tailer.tail_verifier(
             trial, last_step_id=last_step_id, agent_name=agent_name
         )
-        if verifier_result.cursor is None and not final:
+        if verifier_result.cursor is None:
             return agent_result
         if agent_result.holds_pending:
             folded = self._tail_agent(
@@ -433,12 +437,10 @@ class LiveTrialPublisher:
                 final=True,
             )
             if folded.projection.steps or folded.cursor != agent_result.cursor:
-                # The agent phase has ended, so what the agent tail still held is
-                # shown first; the next poll may hand off to the verifier.
+                # The verifier has started, so the agent phase is over: what the agent
+                # tail still held is shown first, and the next poll hands off.
                 self._verifier_tailer.evict(trial)
                 return folded
-        if verifier_result.cursor is None:
-            return agent_result
         self._tailer.evict(trial)
         self._raw_tailer.evict(trial)
         return verifier_result

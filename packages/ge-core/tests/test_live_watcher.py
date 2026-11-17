@@ -10,6 +10,7 @@ from uuid import UUID
 
 import pytest
 from harbor.models.trial.paths import TrialPaths
+from live_stop_support import STOPS, stopped_log, stored_fold, unstamped
 
 import ge_core.live.native_tail as native_tail_module
 import ge_core.live.watcher as watcher_module
@@ -272,32 +273,33 @@ def test_reconcile_job_drains_final_verifier_evidence_before_sealing(
     ]
 
 
-def test_a_cancelled_trial_ending_on_a_usage_keeps_its_step_and_tokens(
-    tmp_path: Path,
+@pytest.mark.parametrize("first_poll", [False, True])
+@pytest.mark.parametrize("stop", STOPS)
+def test_a_cancelled_trial_seals_the_steps_and_total_the_stored_fold_has(
+    tmp_path: Path, stop: str, first_poll: bool
 ) -> None:
-    """A run cancelled right after a usage, before any verifier output, still seals with
-    that usage on a step and in the total, as the stored fold has it."""
-    fixture = Path(__file__).parent / "fixtures" / "cline-cli-stream.jsonl"
-    lines = fixture.read_text().splitlines()
-    cut = next(i for i, line in enumerate(lines) if '"type":"usage"' in line) + 1
-    usage = json.loads(lines[cut - 1])["event"]
-    tokens = usage["inputTokens"] + usage["outputTokens"]
+    """A run cancelled before its turn ended, with no verifier output, seals the steps
+    and total the stored fold of the same bytes has, polled live before or not."""
+    agent, log_name, body = stopped_log(stop)
     output = tmp_path / "job"
-    trial = _trial(output, "cline-trial", agent="cline-cli", model=None)
+    trial = _trial(output, "stopped-trial", agent=agent, model=None)
     (trial / "agent").mkdir()
-    (trial / "agent" / "cline.txt").write_text("\n".join(lines[:cut]) + "\n")
+    (trial / "agent" / log_name).write_text(body)
     watcher = TrialWatcher()
-    watcher.watch_job(output, job_id=JOB_ID, drain=True)
-    assert not [step for step in read_steps(trial) if step.get("metrics")]
+    if not first_poll:
+        watcher.watch_job(output, job_id=JOB_ID, drain=True)
 
     (meta,) = watcher.reconcile_job(
         output, job_id=JOB_ID, trial_ids={}, state=LiveStreamState.CANCELLED
     )
 
-    steps = read_steps(trial)
-    assert [s["metrics"]["total_tokens"] for s in steps if s.get("metrics")] == [tokens]
+    fold = stored_fold(agent, body)
+    assert fold.steps
+    assert [unstamped(s) for s in read_steps(trial)] == [
+        unstamped(s) for s in fold.steps
+    ]
     assert meta.state is LiveStreamState.CANCELLED
-    assert meta.total_tokens == tokens
+    assert meta.total_tokens == fold.total_tokens
 
 
 def test_reconcile_job_drains_more_than_two_verifier_stdout_chunks(
