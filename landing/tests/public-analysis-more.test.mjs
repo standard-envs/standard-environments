@@ -187,6 +187,7 @@ test("Per round's frame takes focus and a name only while its bars scroll", /** 
   const marks = () => ["tabindex", "role", "aria-label"].map(/** *name*'s value. */ name => frame.getAttribute(name));
   widen(316);
   assert.deepEqual(marks(), ["0", "group", "Cost per round by model"], "ten bars at their least slot scroll at a phone's width");
+  assert.deepEqual([...frame.parentElement.classList], ["tableFade", "barFade"], "its right edge fades as the tile's does");
   measure(root, "Total tokens").click();
   assert.equal(frame.getAttribute("aria-label"), "Total tokens per round by model", "the name follows the switch");
   widen(0);

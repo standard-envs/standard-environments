@@ -1,0 +1,35 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/analysis-bars-scale"
+  at: "2026-11-17T19:38:49Z"
+  kind: reread
+  status: pass
+  method: "Re-read the landing paragraph of the Cloudflare tunnel section (Worker se-landing, deploy-landing.yml on landing/**, the Astro build into landing/dist) against this diff: it changes analysis.ts and analysis-more.ts layout code, one CSS rule in blog.css and benchmarks.css, two tests and DESIGN.md. corepack pnpm build in landing/ built 22 pages and astro check reported 0 errors and 0 warnings. The rest of the runbook was not re-read."
+  details: "The public Analysis tile's ring keeps 28% of the row (300 to 460px) at any bar count; bars thin from 64 to 40px slots, then scroll in a frame with the leaderboard's right-edge fade. No route, var, binding or build step changes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/analysis-bars-scale"
+  at: "2026-11-17T19:38:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read Initial guides (guide order, one block per JSON line, source_refs) against the two edited blocks: analyze.json analyze-sectors-mix-p and custom-benchmarks.json custom-benchmarks-public-page-analysis each gain two sentences in their last text node; no block, target or slug changes. test_docs_seed.py (27) and test_docs_seed_content.py (15) passed. The rest of the note was not re-read."
+  details: "Two guide paragraphs now say the ring keeps one size and the bars thin, then scroll (the public page's frame fading at its right edge)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/analysis-bars-scale"
+  at: "2026-11-17T19:38:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because okf/architectures/analyze-board.md changed. Searched it for ring, rowFit, sector, bars, composition and analyze-board: its hits are the sources line and the Standings panel's tables, neither of which this diff touches. The rest was not read."
+  details: "The Analyze board's composition card sizes its ring from the row's width alone; campaigns are unchanged."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/analysis-bars-scale"
+  at: "2026-11-17T19:38:52Z"
+  kind: reread
+  status: pass
+  method: "Re-read the composition card's sizing paragraph and the leaning-names paragraph against web/src/components/analyze-board/board-charts.ts rowFit (RING_SHARE, RING_MIN, UPRIGHT_HEIGHT, reach at SLOT_MIN) and board-sectors.tsx (ring wrapper minWidth fit.ring, barsWrapper); board-charts.test.ts, board-sectors.test.tsx and echart.test.tsx passed (197), and the four rewritten tests fail on main's rowFit. The rest of the note was not re-read."
+  details: "Beside the bars the ring is 28% of the row, held to 320 to 472 px, at any run group count; the lean comes out of the bars' room, so RING_FLOOR and the stacked fallback are gone and a long name scrolls the bars instead."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/analysis-bars-scale"
+  at: "2026-11-17T19:38:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read the analysisLayout passage against landing/src/lib/public-benchmark/analysis.ts (RING_SHARE, RING, leftOf reserve, fadeFrame, markEdges in place) and analysis-more.ts (fadeFrame, markEdges before the tabindex block); public-analysis, -more, -ranked, data-table and public-benchmark tests passed (196), and the three new tests fail on main's code. The rest of the note was not re-read."
+  details: "The ring is 28% of the row (300 to 460px) at any bar count, the lean comes out of the bars' room, and the bars frame sits in the leaderboard's tableFade host so its right edge fades while bars sit past it; See more's tiles use the same frame."

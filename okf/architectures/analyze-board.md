@@ -1565,16 +1565,17 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   that grows into the space they leave, room for 20 run groups). `SectorMix` measures the
   row's width with a `ResizeObserver` before paint and lays it out from the fit: ring and
   bars side by side, 40 px apart (`ROW_GAP`), when the row holds the ring's 320 px least
-  twice plus the gap (680 px); stacked, ring over bars, below that. A run group's slot is the
-  room for bars (the row less the ring's 320 px and the gap when side by side, the whole row
+  twice plus the gap (680 px); stacked, ring over bars, below that. Beside the bars the ring is
+  28% of the row (`RING_SHARE`), held to 320 to 472 px (`UPRIGHT_HEIGHT`, the row's height), at any
+  run group count (2026-11-17: the owner asked to keep the pie one size and let the bars thin, then scroll,
+  on this card and the public page's Analysis tile). Stacked, it is the row's width or 472 px. A run group's slot is the
+  room for bars (the row less the ring and the gap when side by side, the whole row
   when stacked or without a ring axis) less the plot's 16 px sides, split by `n`, held to 40
   to 64 px; each bar is three quarters of its slot, rounded, and the gap the rest. The bars
   block is the row's last part, exactly `n` slots plus 16 px wide, or the room when its bars
-  need more, and only then (slots at 40 px) its frame scrolls sideways. The ring is the
-  space left of the bars, at most the row's 472 px height (`UPRIGHT_HEIGHT`), centred in
-  that space; stacked, it is the row's width or 472 px. On RandomBench at a 1440 px page (a 1374 px
-  row, measured 2026-11-14) its 12 run groups get 64 px slots and a 472 px ring, 15 a 321 px ring, and 20 fit unscrolled
-  at 49 px slots with the ring at 294 px, the names' lean taking it under 320. The Axis switch, Domain first and pressed on open, sits
+  need more, and only then (slots at 40 px) its frame scrolls sideways. The app draws no edge
+  fade on any scrolling frame, this one included. The ring is centred in the space left of the bars. At a 1440 px page (a 1374 px
+  row, measured 2026-11-14) 11 run groups get 64 px slots and 20 get 46 px slots unscrolled, both beside a 385 px ring. The Axis switch, Domain first and pressed on open, sits
   above the chips, outside the ring (in the ring's hole from 2026-11-14 to 2026-11-15). The switch and
   chips are its controls: a pick redraws the bars and lights the term's slice in the ring
   (`axis.terms.indexOf(term)`, handed to `EChart`'s `highlight`); a switch of axis returns the chips to All, and a
@@ -1656,11 +1657,10 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   chart taller instead (`PLOT_MIN`; `nameReach` counts about 7 px a character plus 15 for the gap and swatch, a 14 px
   line and the 10 px margin). A leaning name reaches left of its bar by about sin 20 degrees of its length, so `rowFit`
   takes each name's length, left to right, and widens the bars by `lean`, what the first names reach past the plot's
-  8 px side; the slots stay as they were and beside the ring the room comes out of the ring's, which can go under its
-  320 px least size by that much, down to `RING_FLOOR`, 280 px (2026-11-14, when the Axis labels sat in the hole and needed a 270 px ring
-  to stay inside it) (measured on RandomBench; the chips' borders touch the slices under 304). A lean that would take
-  the ring lower stacks the row as on a phone: `rowFit` lays it out again stacked, with slots from the whole row, the bars
-  at its width and scrolling when they need more, and the ring the row's width up to 472 px. The grid starts `lean` px in and drops `containLabel` for ECharts 6's
+  8 px side. Beside the ring the lean comes out of the bars' room, never the ring's. `rowFit` splits the slots from that
+  room less the lean at a 40 px slot, the largest lean any slot has, so the ring keeps its size however long a name is
+  and the bars scroll instead. Until 2026-11-17 the lean came out of the ring, down to a 280 px `RING_FLOOR`, and a longer
+  lean stacked the row. Stacked, the slots come from the whole row. The grid starts `lean` px in and drops `containLabel` for ECharts 6's
   `outerBoundsMode: "auto"`, which keeps the names inside the canvas (so never under the ring or past the card) and
   shrinks only the plot's bottom for them. The bar and slot are `rowFit`'s, so `Built.w` is its `chart`, the run
   groups times the slot plus 16 plus `lean`; `EChart` draws a chart that names its
@@ -1675,7 +1675,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   the ranked cards do. A run group with no cell for the term has no bar, and a lineup member
   without one is named under the chart. An empty chart in place of the bars (an empty Lineup) flexes beside the ring
   and, since 2026-11-14, takes the row's width when stacked, as the ring's column does; its wrapper had been 0 px wide
-  on a phone, so the notice never drew. Beside the ring in a row under about 1,032 px (472 + 40 + the notice's 520 px
+  on a phone, so the notice never drew. Beside the ring in a row under about 880 px (the ring's 320 + 40 + the notice's 520 px
   text width) that notice is still clipped. A bar prints its value alone, even over fewer of the
   term's tasks than the chip's count, and every bar's hover card has a Scored tasks line, "n of N". `n_tasks` counts reward cells, which come only from scored
   attempts, so a task the run group ran and only failed is outside it; the wording says

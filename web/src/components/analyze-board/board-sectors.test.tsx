@@ -162,14 +162,14 @@ it("draws one card: the axis switch, then tight term chips, then a row of the ri
   const ringBox = ringChart.parentElement!;
   expect(ringBox.contains(axisSwitch)).toBe(false);
   // A 1376 px row with the first term's two bars: the bars block is exactly as wide as its bars need and is the row's
-  // last part, and the ring is as big as the row's height allows, centred in the space left of the bars.
+  // last part, and the ring is 28% of the row (385 px) at any bar count, centred in the space left of the bars.
   const fit = rowFit(2, 1376, true, barChars());
   const row = ringChart.closest<HTMLElement>("[data-sector-row]")!;
   expect(row.className.split(" ")).toEqual(expect.arrayContaining(["flex", "flex-row", "items-center"]));
   expect(row.style.columnGap).toBe("40px");
   expect(barChart.parentElement!.style.width).toBe(`${fit.bars}px`);
   expect(barChart.parentElement!.nextElementSibling).toBeNull();
-  expect([ringBox.style.width, ringBuilt().h]).toEqual([`${fit.ring}px`, 472]);
+  expect([ringBox.style.width, ringBuilt().h]).toEqual([`${fit.ring}px`, 385]);
   expect(ringBox.parentElement!.className.split(" ")).toEqual(expect.arrayContaining(["flex-1", "justify-center"]));
   // 20 + 8 + 3 sector tasks and 2 unlabelled.
   expect(within(ringBox).getByText("33").nextSibling?.textContent).toBe("tasks");

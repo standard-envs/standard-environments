@@ -1414,44 +1414,44 @@ it("grows the upright chart for a name too long for the row, so the plot keeps i
   expect(named("x".repeat(80)).h).toBe(Math.ceil(26 + 200 + 10 + Math.cos(lean) * (80 * 7 + 6 + 9) + Math.sin(lean) * 7));
 });
 
-it("sizes the card's row by run group count and width: the bars as wide as they need against the right edge, the ring the rest", () => {
+it("sizes the card's row by run group count and width: the ring 28% of the row at any count, the bars thinning beside it", () => {
   // [groups, row width, beside, slot, bar, gap, ring, scrolls]; widths are the row's own, not the page's.
   const table = [
     [1, 390, 0, 64, 48, 16, 390, 0], [5, 390, 0, 64, 48, 16, 390, 0], [11, 390, 0, 40, 30, 10, 390, 1],
     [15, 390, 0, 40, 30, 10, 390, 1], [20, 390, 0, 40, 30, 10, 390, 1], [30, 390, 0, 40, 30, 10, 390, 1],
-    [1, 1024, 1, 64, 48, 16, 472, 0], [5, 1024, 1, 64, 48, 16, 472, 0], [11, 1024, 1, 58, 44, 14, 330, 0],
-    [15, 1024, 1, 43, 32, 11, 323, 0], [20, 1024, 1, 40, 30, 10, 320, 1], [30, 1024, 1, 40, 30, 10, 320, 1],
-    [1, 1440, 1, 64, 48, 16, 472, 0], [5, 1440, 1, 64, 48, 16, 472, 0], [11, 1440, 1, 64, 48, 16, 472, 0],
-    [15, 1440, 1, 64, 48, 16, 424, 0], [20, 1440, 1, 53, 40, 13, 324, 0], [30, 1440, 1, 40, 30, 10, 320, 1],
+    [1, 1024, 1, 64, 48, 16, 320, 0], [5, 1024, 1, 64, 48, 16, 320, 0], [11, 1024, 1, 58, 44, 14, 320, 0],
+    [15, 1024, 1, 43, 32, 11, 320, 0], [20, 1024, 1, 40, 30, 10, 320, 1], [30, 1024, 1, 40, 30, 10, 320, 1],
+    [1, 1440, 1, 64, 48, 16, 403, 0], [5, 1440, 1, 64, 48, 16, 403, 0], [11, 1440, 1, 64, 48, 16, 403, 0],
+    [15, 1440, 1, 64, 48, 16, 403, 0], [20, 1440, 1, 49, 37, 12, 403, 0], [30, 1440, 1, 40, 30, 10, 403, 1],
     [1, 1920, 1, 64, 48, 16, 472, 0], [5, 1920, 1, 64, 48, 16, 472, 0], [11, 1920, 1, 64, 48, 16, 472, 0],
-    [15, 1920, 1, 64, 48, 16, 472, 0], [20, 1920, 1, 64, 48, 16, 472, 0], [30, 1920, 1, 51, 38, 13, 334, 0],
+    [15, 1920, 1, 64, 48, 16, 472, 0], [20, 1920, 1, 64, 48, 16, 472, 0], [30, 1920, 1, 46, 35, 11, 472, 0],
   ];
   for (const [n, width, ...want] of table) {
     const f = rowFit(n, width);
     expect([n, width, Number(f.beside), f.slot, f.bar, f.gap, f.ring, Number(f.scrolls)]).toEqual([n, width, ...want]);
-    // Beside the ring, the ring, the 40 px gap and the bars fill the row exactly, with no band left empty after the bars;
-    // stacked on a phone, each takes the row's width or less.
+    // Beside the ring the bars take the room the ring and the 40 px gap leave, scrolling past it; stacked on a phone,
+    // each takes the row's width or less.
     expect(f.chart).toBe(n * f.slot + 16);
-    expect(f.bars).toBe(Math.min(f.chart, f.beside ? width - 360 : width));
-    if (f.beside) expect(f.ring <= width - 40 - f.bars && (f.ring === 472 || f.ring === width - 40 - f.bars)).toBe(true);
+    expect(f.bars).toBe(Math.min(f.chart, f.beside ? width - 40 - f.ring : width));
+    if (f.beside) expect(f.ring).toBe(Math.min(472, Math.max(320, Math.round(width * 0.28))));
     else expect(f.ring).toBeLessThanOrEqual(width);
   }
-  // A 1440 px page's row is 1376 px wide: 20 run groups fit unscrolled at 50 px a slot, with the ring at its least.
-  expect(rowFit(20, 1376)).toMatchObject({ slot: 50, bar: 38, gap: 12, ring: 320, scrolls: false });
-  expect(rowFit(11, 1376)).toMatchObject({ slot: 64, bar: 48, gap: 16, ring: 472, scrolls: false });
-  // With no ring the bars measure their slots against the whole row; with no bars the ring takes the row.
+  // A 1440 px page's row is 1376 px wide: 20 run groups fit unscrolled at 46 px a slot beside its 385 px ring.
+  expect(rowFit(20, 1376)).toMatchObject({ slot: 46, bar: 35, gap: 11, ring: 385, scrolls: false });
+  expect(rowFit(11, 1376)).toMatchObject({ slot: 64, bar: 48, gap: 16, ring: 385, scrolls: false });
+  // With no ring the bars measure their slots against the whole row; with no bars the ring keeps its size.
   expect(rowFit(30, 1440, false)).toMatchObject({ beside: false, slot: 47, ring: 0, scrolls: false });
-  expect(rowFit(0, 1440)).toMatchObject({ beside: true, bars: 0, chart: 0, ring: 472 });
+  expect(rowFit(0, 1440)).toMatchObject({ beside: true, bars: 0, chart: 0, ring: 403 });
 });
 
-it("reserves a leaning name's reach left of the bars out of the ring's room, never out of the slots", () => {
+it("reserves a leaning name's reach left of the bars out of the bars' room, never out of the ring", () => {
   // A 31 character name first reaches sin 20 deg of its 232 px plus cos 20 deg of half its line left of its tick: 86 px,
-  // past the first half slot and the plot's 8 px side by 46 px at 64 px slots, and by 54 px at 49 px slots.
+  // past the first half slot and the plot's 8 px side by 46 px at 64 px slots, and by 57 px at 43 px slots.
   const long = [31, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20];
-  expect(rowFit(11, 1374, true, long)).toMatchObject({ slot: 64, bar: 48, lean: 46, chart: 11 * 64 + 16 + 46, bars: 766, ring: 472, scrolls: false });
+  expect(rowFit(11, 1374, true, long)).toMatchObject({ slot: 64, bar: 48, lean: 46, chart: 11 * 64 + 16 + 46, bars: 766, ring: 385, scrolls: false });
   const twenty = [31, 31, ...Array(18).fill(20)];
-  expect(rowFit(20, 1374)).toMatchObject({ slot: 49, ring: 338, scrolls: false });
-  expect(rowFit(20, 1374, true, twenty)).toMatchObject({ slot: 49, lean: 54, chart: 20 * 49 + 16 + 54, bars: 1050, ring: 338 - 54, scrolls: false });
+  expect(rowFit(20, 1374)).toMatchObject({ slot: 46, ring: 385, scrolls: false });
+  expect(rowFit(20, 1374, true, twenty)).toMatchObject({ slot: 43, lean: 57, chart: 20 * 43 + 16 + 57, bars: 933, ring: 385, scrolls: false });
   // Stacked on a phone the bars keep the row's width and scroll; a name that ends past the first slots adds nothing.
   expect(rowFit(11, 390, true, long)).toMatchObject({ beside: false, slot: 40, lean: 58, bars: 390, ring: 390, scrolls: true });
   expect(rowFit(11, 1374, true, [6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 31])).toMatchObject({ lean: 0, chart: 11 * 64 + 16 });
@@ -1460,21 +1460,17 @@ it("reserves a leaning name's reach left of the bars out of the ring's room, nev
     expect(rowFit(n, width).slot * Math.cos(Math.PI / 9) - 14).toBeGreaterThan(20);
 });
 
-it("stacks the row once the names' lean would leave the ring under its floor, so the ring never shrinks to nothing", () => {
-  /** Checks `rowFit` stacks a row whose beside layout would leave the ring under its 280 px floor. */
-  // The floor is 280 px: the Axis labels' text needs a 270 px ring to stay inside the ring's hole (measured live).
+it("keeps the ring's size beside the bars however far a long name leans, the bars scrolling instead", () => {
+  /** Checks a long first name never shrinks or stacks the ring: its lean comes out of the bars' room, which then scrolls. */
   for (const n of [8, 10]) for (const width of [680, 800, 1024]) for (const first of [60, 80, 150, 200]) {
     const f = rowFit(n, width, true, [first, ...Array(n - 1).fill(20)]);
-    expect([n, width, first, f.ring >= (f.beside ? 280 : 0)]).toEqual([n, width, first, true]);
-    // Stacked, the ring takes the row's width or its most, and the bars take the row and scroll when they need more.
-    if (!f.beside) expect([f.ring, f.bars, f.scrolls]).toEqual([Math.min(472, width), Math.min(f.chart, width), f.chart > width]);
+    expect([n, width, first, f.beside, f.ring, f.bars, f.scrolls]).toEqual([n, width, first, true, 320, Math.min(f.chart, width - 360), f.chart > width - 360]);
   }
-  // A 150 character first name took the ring to -23 px beside eight bars in a 680 px row; it now stacks.
-  expect(rowFit(8, 680, true, [150, ...Array(7).fill(20)])).toMatchObject({ beside: false, ring: 472 });
-  // At a 1374 px row the rings stay beside the bars: 11 run groups at 472 px, and 20 with two 31 character names at 284 px
-  // (RandomBench's own 20 names lean less and keep 294 px, measured live).
-  expect(rowFit(11, 1374, true, [31, ...Array(10).fill(20)])).toMatchObject({ beside: true, ring: 472 });
-  expect(rowFit(20, 1374, true, [31, 31, ...Array(18).fill(20)])).toMatchObject({ beside: true, ring: 284 });
+  // A 150 character first name took the ring to -23 px beside eight bars in a 680 px row; the ring now keeps 320 px.
+  expect(rowFit(8, 680, true, [150, ...Array(7).fill(20)])).toMatchObject({ beside: true, ring: 320, bars: 320, scrolls: true });
+  // At a 1374 px row the ring keeps 385 px beside 11 run groups and beside 20 with two 31 character names.
+  expect(rowFit(11, 1374, true, [31, ...Array(10).fill(20)])).toMatchObject({ beside: true, ring: 385 });
+  expect(rowFit(20, 1374, true, [31, 31, ...Array(18).fill(20)])).toMatchObject({ beside: true, ring: 385 });
 });
 
 it("opens an upright chart's hover card whole: left of the pointer beside the ring, centred on stacked bars, confined when they scroll", () => {
