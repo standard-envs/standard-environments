@@ -255,7 +255,7 @@ function CustomBenchmarkDetailView({
   // Any other failed re-read keeps the page with Retry, since a blip must not discard unsaved work.
   const refused = accessFailure(benchmark.error);
   const data = refused ? undefined : benchmark.data;
-  // Review, shown invalid: a failed members reread keeps the cached rows beside its notice (below), so the table is on screen.
+  // A failed members reread keeps the cached rows beside its notice (below), so the table is on screen and the page marks.
   useMarkContent(view === "tasks" && members.data !== undefined && data !== undefined);
   const hasPrompts = data?.hasPrompts === true;
   const listed = Boolean(data?.listedAt);

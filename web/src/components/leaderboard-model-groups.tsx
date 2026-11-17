@@ -159,7 +159,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   useBuildingWake(restQuery.data, benchmarkId, restKey);
   const query = pageReadResult(restQuery, live.page, live.freshAfter, live.updatedAt);
   // An empty setup is on screen once the summary confirms it; the opening answer may predate a first save.
-  // Review, shown invalid: an unavailable scope needs no term, since the effect below cancels and clears the page read.
+  // An unavailable scope needs no term here: the effect below cancels and clears the page read, so no data lands.
   useMarkContent((query.data !== undefined && !query.data.building) || (noPage && summaryQuery.data !== undefined));
   // The rules list names each group's effort as its row does, the level its runs ran at rather than the request.
   // A page holds 50 groups and the largest setup has 7 (2026-11-09), so every saved group is on it.

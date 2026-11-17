@@ -172,9 +172,8 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
     const unsubscribe = (view.addListener as (listener: (value: unknown, resultType?: string) => void) => () => void)((value, resultType) => {
       if (!active) return;
       const row = rowFor(args, value);
-      // Review finding shown invalid: first rows time the page view, not a view shown, since the only views kept
-      // mounted behind `hidden` (Prompts, Task QA) read no Zero; a kept-mounted Zero reader would need the
-      // `ViewShown` check that `useMarkContent` makes.
+      // First rows time the page view, not a view shown: the only views kept mounted behind `hidden` (Prompts, Task QA)
+      // read no Zero, and a kept-mounted Zero reader would need the `ViewShown` check that `useMarkContent` makes.
       if (row) markFirstRows();
       // Zero answered that no stored row exists: REST answers (Building or a live read), with no fixed delay.
       // Review (PR 1597), shown invalid: this also fires while a removed row is held, but every REST
