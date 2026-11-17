@@ -146,7 +146,6 @@ async def _lost_sessions(
         if not touches:
             return []
         where.append(sa.or_(*touches))
-    # One check per candidate row, as `_lost_runs` explains in its review note.
     live = await session.scalars(
         sa.select(TaskQaSession)
         .outerjoin(

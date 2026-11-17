@@ -160,6 +160,9 @@ async def lifecycle(monkeypatch, tmp_path):
         AsyncMock(return_value=SimpleNamespace(start_workflow=AsyncMock())),
     )
     monkeypatch.setattr(main, "set_dispatcher_waker", Mock())
+    state.start_passes = SimpleNamespace(
+        stop_lost_access=AsyncMock(), wake_deleted_rows=AsyncMock()
+    )
     for name in (
         "JobActivities",
         "RepoImportActivities",
@@ -172,8 +175,8 @@ async def lifecycle(monkeypatch, tmp_path):
             lambda *_args, **_kwargs: SimpleNamespace(
                 all=lambda: [],
                 wake=Mock(),
-                stop_lost_access=AsyncMock(),
-                wake_deleted_rows=AsyncMock(),
+                stop_lost_access=state.start_passes.stop_lost_access,
+                wake_deleted_rows=state.start_passes.wake_deleted_rows,
             ),
         )
     monkeypatch.setattr(main, "github_app_config", lambda *_: None)
@@ -399,6 +402,27 @@ async def test_shutdown_drains_consumer_before_closing_worker_resources(lifecycl
         "lease released",
         "locks released",
     ]
+
+
+async def test_a_starting_worker_makes_its_lost_access_and_deleted_row_passes(
+    lifecycle,
+):
+    """A start looks once for runs that lost access with no write and for workflows
+    whose row a delete removed, since no 10 s sweep finds either now."""
+    from ge_api.db import background
+
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(lifecycle.entered.wait(), 2)
+        await background.drain_beside()
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 2)
+        lifecycle.start_passes.stop_lost_access.assert_awaited_once()
+        lifecycle.start_passes.wake_deleted_rows.assert_awaited_once()
+    finally:
+        if not running.done():
+            running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
 
 
 @pytest.mark.parametrize(("scope", "starts"), [("control", True), ("shared", False)])

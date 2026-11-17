@@ -68,11 +68,11 @@ async def _delete(client, benchmark: CustomBenchmark):
     return await benchmarks._confirm(client, benchmark, preview.json()["preview_token"])
 
 
-async def test_deleting_a_benchmark_wakes_its_live_sessions_after_the_commit(
+async def test_deleting_a_benchmark_wakes_its_sessions_after_the_commit(
     client, session, users, woken
 ) -> None:
-    """The cascade removes a live session no code deletes one by one, so the delete
-    names it; an idle session is not told, nor is anyone by the preview before."""
+    """The cascade removes sessions no code deletes one by one, so the delete names
+    each, idle ones too, whose workflow may not have read the idle status yet."""
     benchmark, _, _ = await benchmarks._seeded(session)
     live = _chat(benchmark, status="running", generation=2)
     idle = _chat(benchmark, status="idle", generation=1)
@@ -86,7 +86,9 @@ async def test_deleting_a_benchmark_wakes_its_live_sessions_after_the_commit(
 
     assert done.status_code == 200, done.text
     assert await _stored(session, live) is None
-    assert woken == [f"task-qa/{live.session_id}/2"]
+    assert sorted(woken) == sorted(
+        [f"task-qa/{live.session_id}/2", f"task-qa/{idle.session_id}/1"]
+    )
 
 
 async def test_a_session_still_launching_is_told_when_its_benchmark_is_deleted(

@@ -870,8 +870,8 @@ woken, with no timer of its own: the execution's Cloud Run audit entry (`ge-run-
 reconcile's execution listing, a status or generation change on the session row, a write that took
 its access away (its own commit sets `look_at`, `run_access.mark_lost_access`), or the batch status
 sweep finding the credential expired (every `poll_interval_seconds`) sets `look_at`
-(`temporal-orchestration.md`). A benchmark delete that cascades a live session away signals its
-workflow once the delete commits (`run_wakes.wake_sessions_going`). It deletes the generation secret on completion. Lost launch responses recover the saved execution handle. Each turn
+(`temporal-orchestration.md`). A benchmark delete that cascades sessions away signals each
+workflow, whatever the session's status, once the delete commits (`run_wakes.wake_sessions_going`). It deletes the generation secret on completion. Lost launch responses recover the saved execution handle. Each turn
 has the plugin timeout and the remaining runtime limit; Stop allows ten seconds
 for the native interrupt before failing the stalled turn. Stop during startup
 invalidates its capability; a racing launch or subsequent poll cancels that execution. Evidence reads release

@@ -26,19 +26,19 @@ DELETED_ROWS_PASS = "deleted rows start pass"
 
 
 async def wake_sessions_going(session: AsyncSession, benchmark_id: UUID) -> None:
-    """Wake *benchmark_id*'s live sessions after this commit, which cascades them away;
-    each workflow then reads its row gone and stops its run."""
-    # No other delete reaches a live run: benchmark (`_refuse_pinned_reports`) and task
-    # (`task_deletion`) deletes refuse while an analysis exists, and an analysis delete
-    # refuses a queued one (`may_delete`). A session still launching has no `execution`.
-    live = await session.execute(
+    """Wake *benchmark_id*'s sessions after this commit, which cascades them away; an
+    open workflow reads its row gone and stops its run; a closed one is not found."""
+    # Every status: a session that went idle may have a workflow not yet through its
+    # cleanup. No other delete reaches a live run: benchmark (`_refuse_pinned_reports`)
+    # and task (`task_deletion`) deletes refuse while an analysis exists, an analysis
+    # delete refuses a queued one (`may_delete`).
+    sessions = await session.execute(
         sa.select(TaskQaSession.session_id, TaskQaSession.generation).where(
-            TaskQaSession.benchmark_id == benchmark_id,
-            TaskQaSession.status.in_(("starting", "running")),
+            TaskQaSession.benchmark_id == benchmark_id
         )
     )
     wake_runs_on_commit(
-        session.sync_session, [task_qa_workflow_id(*row) for row in live.all()]
+        session.sync_session, [task_qa_workflow_id(*row) for row in sessions.all()]
     )
 
 

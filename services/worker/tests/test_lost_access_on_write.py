@@ -17,7 +17,7 @@ from test_task_qa_activities import _running_pair
 
 from ge_api.analysis_targets import AnalysisStatus, PluginLaunch
 from ge_api.db import session as db_session
-from ge_api.db.tables import Analysis, UserCredential
+from ge_api.db.tables import Analysis, AnalysisRolePick, UserCredential
 from ge_api.db.tables.identity import Identity, User
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.credentials import revoke_credential
@@ -390,4 +390,63 @@ async def test_the_start_pass_of_the_api_marks_a_revocation_whose_mark_was_lost(
     await mark_lost_access_at_start(sessions)
 
     assert await _looks(sessions, analysis_id, session_id) == (False, True)
+    assert wakes == [True]
+
+
+async def test_a_retry_that_succeeds_leaves_no_entry_behind(monkeypatch) -> None:
+    """Each deleted workflow retries under its own key, so a finished retry drops its
+    entry, or the registry grows by one per failed signal."""
+    from ge_api.db import background
+
+    monkeypatch.setattr(background, "FIRST_RETRY_WAIT", 0.0)
+    tries: list[int] = []
+
+    async def attempt() -> None:
+        """Fail the first time, as a refused Temporal does."""
+        tries.append(1)
+        if len(tries) == 1:
+            raise ConnectionError("temporal down")
+
+    background.run_beside_retrying(attempt, "entry test pass", "entry-test-key")
+    await background.drain_beside()
+    await background.drain_beside()
+    await asyncio.sleep(0)
+
+    assert (len(tries), "entry-test-key" in background._retries) == (2, False)
+
+
+async def test_deleting_the_payer_of_a_later_role_marks_the_run(
+    sessions, store, wakes
+) -> None:
+    """A later role can be paid with another account's credential, so deleting that
+    account stops the run though its submitter and first credential are still good."""
+    analysis_id, session_id = await _pair(sessions, store, wakes)
+    async with sessions() as db, db.begin():
+        source = await db.scalar(sa.select(UserCredential))
+        db.add(User(user_id="role-payer", role=Role.CONTRIBUTOR))
+        await db.flush()
+        paid = UserCredential(
+            user_id="role-payer",
+            provider=source.provider,
+            kind=source.kind,
+            label="role payer",
+            secret_ref="role-payer-ref",
+            fingerprint="role-payer-fingerprint",
+            hint="payer",
+        )
+        db.add(paid)
+        await db.flush()
+        db.add(
+            AnalysisRolePick(
+                analysis_id=analysis_id,
+                role="reviewer",
+                agent="codex",
+                model="gpt-6-luna",
+                credential_id=paid.credential_id,
+            )
+        )
+
+    await _delete_user(sessions, "role-payer")
+
+    assert await _looks(sessions, analysis_id, session_id) == (True, False)
     assert wakes == [True]

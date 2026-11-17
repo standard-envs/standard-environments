@@ -602,9 +602,13 @@ the dispatcher clears a look only while it is unchanged. A worker's start makes 
 `mark_lost_access_at_start`, for a probe revocation whose mark a dying process lost; both retry on a
 failure with a doubling wait.
 
-A delete leaves no row to carry a look. A benchmark delete that cascades a live Task QA session
-away names its workflow (`run_wakes.wake_sessions_going`) and the commit signals it, in the API
-process that committed (`set_run_waker`), retried there on a doubling wait. No other delete reaches
+A delete leaves no row to carry a look. A benchmark delete that cascades Task QA sessions away
+names each one's workflow, whatever its status, since an idle session's workflow may not have
+finished its cleanup (`run_wakes.wake_sessions_going`), and the commit signals it, in the API
+process that committed (`set_run_waker`), retried there on a doubling wait, each under its own
+key and dropped from the retry registry when it ends. The signal goes through that API's Temporal
+server, so a session another deployment owns (a localhost sharing the database) is not reached
+until that stack's start passes run. No other delete reaches
 a live run: a benchmark or task delete refuses while saved analyses exist, and an analysis delete
 refuses a queued one. If that process dies between the commit and the signal, its restart is the
 event: the API's start (and each worker's) runs one pass, `wake_open_runs_without_rows`, which

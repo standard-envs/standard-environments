@@ -240,9 +240,8 @@ async def test_lifespan_ends_its_start_pass_before_disposing_the_engine(
 async def test_lifespan_wakes_the_workflows_whose_row_a_delete_removed(
     monkeypatch,
 ) -> None:
-    """A process that died between a delete's commit and its signal left a workflow no
-    row backs; the API's start runs the deleted-rows pass once, on its own sessions, so
-    a worker that kept running is told, and the pass ends before the engine does."""
+    """The API's start runs the deleted-rows pass once, on its own sessions, so a worker
+    that kept running is told; the pass ends before the engine does."""
     loop = asyncio.get_running_loop()
     running_at_dispose: list[list[asyncio.Task[object]]] = []
     asked: list[object] = []
@@ -291,9 +290,8 @@ async def test_lifespan_wakes_the_workflows_whose_row_a_delete_removed(
 async def test_lifespan_marks_the_runs_that_lost_access_with_no_mark(
     monkeypatch,
 ) -> None:
-    """A probe revocation commits before its mark, so the API that died between them
-    leaves a live session with no look; the API's start runs the lost-access pass once,
-    on its own sessions."""
+    """The API's start runs the lost-access pass once, on its own sessions, so a probe
+    revocation whose mark a dead process lost still gets its look."""
     asked: list[object] = []
     started = asyncio.Event()
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Coroutine, Hashable
+from functools import partial
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -36,6 +37,13 @@ def retry_beside(
     task = _beside(_retry(attempt, what, key))
     if task is not None:
         _retries[key] = task
+        task.add_done_callback(partial(_forget_retry, key))
+
+
+def _forget_retry(key: Hashable, task: asyncio.Task[object]) -> None:
+    """Drop *key*'s entry once its retry ends, unless a newer retry replaced it."""
+    if _retries.get(key) is task:
+        del _retries[key]
 
 
 def run_beside_retrying(
