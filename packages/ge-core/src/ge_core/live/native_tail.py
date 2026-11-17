@@ -1182,10 +1182,26 @@ def _final_record_complete(tail: bytes) -> bool:
     # here, and incremental string state would add a lexer to the tail for it.
     first = _edge_byte(tail, range(len(tail)))
     if first != ord("{"):
-        return True
+        # A line the agent stopped writing inside a character waits for the rest.
+        return not _ends_mid_character(tail)
     return _edge_byte(tail, range(len(tail) - 1, -1, -1)) == ord("}") and (
         _is_complete_json(tail)
     )
+
+
+def _ends_mid_character(data: bytes | bytearray) -> bool:
+    """Whether *data* is valid UTF-8 that stops inside its last character. An invalid
+    byte anywhere gives False, so the line is taken and its strict decode fails."""
+    # Review finding shown invalid: decoding the whole held line costs less than the
+    # `json.loads` the `{` branch runs on each poll whose carried tail ends in `}`.
+    # It repeats only on event-driven polls while the line stays cut, never on a timer,
+    # and only a whole-line decode finds a bad byte before the cut.
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    try:
+        decoder.decode(data, final=False)
+    except UnicodeDecodeError:
+        return False
+    return bool(decoder.getstate()[0])
 
 
 def _edge_byte(data: bytes | bytearray, positions: range) -> int | None:
