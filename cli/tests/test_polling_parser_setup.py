@@ -360,18 +360,22 @@ QUIET = {"stdin": subprocess.DEVNULL, "capture_output": True}
 
 @pytest.mark.usefixtures("parser_setup")
 def test_marked():
+    '''Parse with the fixture requested.'''
     javascript.analyze_batch(DOCUMENTS)
 
 
 def test_unmarked():
+    '''Parse without the fixture.'''
     javascript.analyze_batch(DOCUMENTS)
 
 
 def test_unmarked_tuple():
+    '''Launch the worker through a tuple argv.'''
     subprocess.run(("node", WORKER), **QUIET)
 
 
 def test_unmarked_popen():
+    '''Launch the worker through a bare Popen.'''
     subprocess.Popen(["node", WORKER], stdin=subprocess.DEVNULL).wait()
 """
 
