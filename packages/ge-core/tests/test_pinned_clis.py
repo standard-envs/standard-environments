@@ -394,8 +394,8 @@ def test_a_download_names_a_generic_client_not_pythons_default(
 
     pinned_clis._https_fetch("https://downloads.cursor.com/a.tar.gz", dest)
 
-    # Review 2026-11-17: urllib's redirect handler copies a request's own headers to the
-    # next hop, so a redirected download keeps this name; the mock covers that too.
+    # urllib copies a request's own headers to the next hop when it follows a redirect,
+    # so a redirected download keeps this name; this stub follows no redirect.
     (request,) = sent
     assert isinstance(request, pinned_clis.urllib.request.Request), "bare URL"
     assert request.full_url == "https://downloads.cursor.com/a.tar.gz"
