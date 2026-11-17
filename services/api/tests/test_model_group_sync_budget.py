@@ -20,6 +20,7 @@ from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.schemas import BenchmarkLeaderboardPage
 from ge_api.services import analyze_rebuild
 from ge_api.services.analyze_parts import mark_boards
+from ge_api.services.analyze_rebuild import REBUILD_KEY
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.sync_reads import ModelPageSelection, readable_pages
 from ge_core.ports.identity import Capability, Principal, Role
@@ -182,6 +183,8 @@ async def test_sync_model_grants_match_parent_and_dataset_policies(
         session, [stored[name].board_id for name, row in rows.items() if row.dirty]
     )
     starts = _record_starts(monkeypatch)
+    # A read that asked would record its owner here, which no start shows uncommitted.
+    session.sync_session.info.pop(REBUILD_KEY, None)
     selections = [_selection(row) for row in rows.values()]
     selections.append(ModelPageSelection(settings_id=uuid4(), owner="benchmark"))
     # The owner kind a page names must be the one storing it.
@@ -196,7 +199,7 @@ async def test_sync_model_grants_match_parent_and_dataset_policies(
     ]
     # Zero's access check of a marked page asks for no rebuild: its write did.
     await drain_beside()
-    assert starts == []
+    assert (starts, REBUILD_KEY in session.sync_session.info) == ([], False)
 
 
 async def test_sync_model_grants_recheck_share_and_parent_removal(

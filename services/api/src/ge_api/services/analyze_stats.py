@@ -2045,7 +2045,7 @@ async def _rebuild_step(
     marks: Mapping[UUID, tuple[str, str]],
 ) -> bool:
     """Run one rebuild step in its own commit, clearing the marks it saw only if their
-    digest is still there; True when it failed, which keeps them all."""
+    digest is still there; True when it failed, which leaves all its boards marked."""
     held = list(boards)
     kept: set[UUID] = set()
     try:
@@ -2070,6 +2070,12 @@ async def _rebuild_step(
             type(exc).__name__,
             exc,
         )
+        # A judge pairing runs on its groups' marks, which their steps cleared: mark
+        # its boards, so the rerun after this failure runs the step again.
+        unmarked = [board for board in held if board not in marks]
+        if unmarked:
+            async with sessions() as session, session.begin():
+                await mark_boards(session, unmarked)
         return True
     return False
 

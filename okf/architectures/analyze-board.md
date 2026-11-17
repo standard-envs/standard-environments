@@ -224,7 +224,10 @@ the commit (see "Marks and the rebuild"). The writers:
   post-creation writer of `trials.owner_only` or `RunGroup.owner_only` (not exhaustive).
 - **A rebuild fails.** `rebuild_benchmark` and `rebuild_dataset` commit each board apart;
   a board that fails keeps its mark (and the other boards clear theirs), and the pass
-  reports the failure, so its workflow runs the pass again after a wait ("A pass that
+  reports the failure, so its workflow runs the pass again after a wait. A failed step
+  also marks each of its boards that held no mark. The judge pairing usually holds none:
+  it runs on its groups' marks, which their steps already cleared, so without this the
+  rerun would skip it ("A pass that
   fails", below); before 2026-11-16 the next read or permission pass asked again. A mark clears only if its digest is the one the rebuild
   saw, so a `data` or `definition` mark set during the rebuild survives and runs one more
   pass; scores gathered under it stay as a `score` mark (the mark's own section, below). A

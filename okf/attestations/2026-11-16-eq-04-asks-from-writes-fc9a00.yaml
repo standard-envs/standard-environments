@@ -117,3 +117,10 @@
   status: pass
   method: "Read the listing paragraph (lines 375-378) against cli.py _run_asked_passes (drains starts, runs each asked pass, refreshes a benchmark's listing); the rest of the note was not re-read."
   details: "Renamed _refresh_asked_listings to _run_asked_passes."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-04-asks-from-writes"
+  at: "2026-11-17T01:29:58Z"
+  kind: reread
+  status: pass
+  method: "Read the 'A rebuild fails' paragraph (lines 225-234) against analyze_stats.py _rebuild_step (its failure branch now marks each unmarked board it held) and _rebuild_marked (the judge step runs on group marks, judge_marks, missing judge rows or judge_always); the rest of the note was read earlier in this PR's attestations."
+  details: "Added that a failed step marks its boards that held no mark, so the judge pairing's step, run on group marks its groups' steps cleared, runs again on the rerun."

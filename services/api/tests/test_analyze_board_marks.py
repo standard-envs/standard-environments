@@ -633,6 +633,30 @@ def _starter_down_for(tried: list[tuple], failures: int):
     return start
 
 
+async def test_a_failed_step_marks_its_boards_that_held_no_mark(isolated_engine):
+    """The judge step runs on its groups' marks, which their steps cleared; when it
+    fails, its boards get a mark, so the rerun after the failure runs it again."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    marked, unmarked = uuid4(), uuid4()
+    async with factory() as session:
+        await analyze_parts.mark_boards(session, [marked])
+        await session.commit()
+        marks = await analyze_parts.marks_of(session, [marked])
+
+    async def broken(_session) -> None:
+        """Fail as the pairing's statistics would."""
+        raise RuntimeError("pairing failed")
+
+    owner = ("benchmark", uuid4())
+    held = [marked, unmarked]
+    failed = await analyze_stats._rebuild_step(
+        factory, owner, "judge", broken, held, marks
+    )
+    async with factory() as session:
+        after = await analyze_parts.marks_of(session, held)
+    assert (failed, set(after), after[marked]) == (True, set(held), marks[marked])
+
+
 async def test_a_pass_over_an_unchanged_board_writes_nothing(session, users):
     """A pass that finds the same numbers leaves the row, its parts and its stamp."""
     benchmark, stored = await _board(session)
@@ -889,6 +913,8 @@ async def test_a_held_boards_status_says_a_run_is_in_progress_and_asks_no_rebuil
     await analyze_parts.mark_boards(
         session, [stored.board_id], analyze_parts.SCORE, scored
     )
+    # A read that asked would record its owner here, which no start shows uncommitted.
+    session.sync_session.info.pop(REBUILD_KEY, None)
     status = await read(session, principal, benchmark, stored.group_id, None)
     assert (status["run_in_progress"], status["scores_updating"]) == (True, True)
     [(digest, _)] = (await analyze_parts.marks_of(session, [stored.board_id])).values()
@@ -896,7 +922,7 @@ async def test_a_held_boards_status_says_a_run_is_in_progress_and_asks_no_rebuil
     status = await read(session, principal, benchmark, stored.group_id, None)
     assert (status["run_in_progress"], status["scores_updating"]) == (True, True)
     await background.drain_beside()
-    assert asked == []
+    assert (asked, REBUILD_KEY in session.sync_session.info) == ([], False)
     owed = analyze_stats.marked_owners
     assert await owed(session, [stored.board_id], owed=True) == set()
     # The next score makes the mark owed again, for its writer's ask, not the read's.
@@ -911,4 +937,4 @@ async def test_a_held_boards_status_says_a_run_is_in_progress_and_asks_no_rebuil
     status = await read(session, principal, benchmark, stored.group_id, None)
     assert status["run_in_progress"] is False
     await background.drain_beside()
-    assert asked == []
+    assert (asked, REBUILD_KEY in session.sync_session.info) == ([], False)
