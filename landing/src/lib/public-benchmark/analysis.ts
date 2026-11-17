@@ -21,7 +21,9 @@ export interface PublicAnalysis {
   models: AnalysisModel[];
 }
 /** The axis the tile breaks tasks down by. */
-type Axis = "domain" | "capability";
+export type Axis = "domain" | "capability";
+/** The term picked on the shown axis, which the task list lights; All picks none. */
+export type TermPick = { axis: Axis; key: string } | null;
 /** The switch's two buttons, Domain first since the tile opens on it. */
 const AXES: { axis: Axis; name: string }[] = [{ axis: "domain", name: "Domain" }, { axis: "capability", name: "Capability" }];
 /** *analysis*'s terms on *axis*, most tasks first as the writer lists them; a part written before capabilities has none. */
@@ -450,14 +452,17 @@ function chevron(doc: Document): SVGSVGElement {
   return svg;
 }
 
-/** The section, hidden until an `analysis` part arrives, with `set` taking each new one and the leaderboard's rows. */
+/** The section, hidden until an `analysis` part arrives, with `set` taking each new one and the leaderboard's rows;
+ *  *onPick* is told each new pick. */
 export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: MoreLoader = loadMoreCharts,
-  askByTask: (measure: string) => void = () => {}) {
+  askByTask: (measure: string) => void = () => {}, onPick: (pick: TermPick) => void = () => {}) {
   let data: PublicAnalysis | null = null;
   let byTask: ByTask = null;
   let axis: Axis = "domain";
   // The picked term on `axis`, or null for All.
   let picked: string | null = null;
+  // The pick `onPick` was last told, as `axis|key`, or "" for none.
+  let told = "";
   let shown: string | null = null;
   let board: LeaderboardRow[] = [];
   let measuredRows: PublicMeasureRow[] = [];
@@ -582,6 +587,15 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
     return table;
   }
 
+  /** Tell `onPick` the term on screen when it changes: none while All is pressed or no part is drawn. */
+  function tell(): void {
+    const pick: TermPick = data && picked !== null ? { axis, key: picked } : null;
+    const text = pick ? `${pick.axis}|${pick.key}` : "";
+    if (text === told) return;
+    told = text;
+    onPick(pick);
+  }
+
   /** Draw the section from the current part: its switch, chips and tables now, its charts once they have loaded. */
   function render(): void {
     if (!data) return;
@@ -590,6 +604,7 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
     const sum = sectorsOf(analysis, axis).reduce((count, each) => count + each.tasks, 0);
     // What is on screen becomes the pick, so an update that reorders or resizes terms leaves it in place.
     picked = sector?.key ?? null;
+    tell();
     const scored = Boolean(shown?.rows.length);
     total.textContent = String(sum);
     redraw(domainTable, sectorRows(analysis, sum));
@@ -779,6 +794,8 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
         // at once while no part is held, a part that returns redraws into the same charts with `setOption`, and the
         // page mounts once per document, so the two charts and one observer never multiply.
         section.hidden = !data;
+        // A part that goes, or one the section cannot draw, leaves no pick for the task list to light.
+        tell();
         if (data) askCharts();
       }
       // See more redraws in place only when its rows', the tile's groups' or the measures rows' text changes, as the tile does for its part;

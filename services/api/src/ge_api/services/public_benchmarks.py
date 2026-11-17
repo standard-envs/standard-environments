@@ -199,12 +199,18 @@ SHAPE = "shape"
 _FINE = 0.0001
 _DIGITS = 6
 _NOISE = 12
-#: The `SOURCED` parts' current shape and precision; a listing under another is asked
-#: at each control worker start until a pass stores this one, which no run delays.
+#: The `SOURCED` parts' and task rows' shape and precision; a listing under another is
+#: asked at each control worker start until a pass stores this one, which no run delays.
 _SHAPE_DIGEST = _digest(
     [
         _bare(model.model_json_schema(mode="serialization"))
-        for model in (PublicLeaderboard, PublicAnalysis, PublicMeasures, PublicByTask)
+        for model in (
+            PublicLeaderboard,
+            PublicAnalysis,
+            PublicMeasures,
+            PublicByTask,
+            PublicTaskChunk,
+        )
     ]
     + [[_FINE, _DIGITS, _NOISE]]
 )
@@ -258,6 +264,10 @@ def _public_task(member: MemberRow, read: TaskRead) -> PublicTask:
         domain=read.domain,
         capability=read.category,
         graded_trials=member.graded_trial_count,
+        domain_key=next((term.key for term in read.domains if term.primary), None),
+        capability_key=next(
+            (term.key for term in read.capabilities if term.primary), None
+        ),
     )
 
 

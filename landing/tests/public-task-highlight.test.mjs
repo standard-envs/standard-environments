@@ -1,0 +1,138 @@
+// The public Benchmarks page's task list lights the tasks of the term picked in the Analysis tile, on every page.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { analysisPart, axisButton, chip, fixture, page, parts, pressedChip, settle } from "./analysis-page.mjs";
+
+const content = fixture("public-analysis-part.json");
+/** Each term's key once per task it counts, most tasks first, as the part lists them. */
+const spread = sectors => sectors.flatMap(sector => Array(sector.tasks).fill(sector.key));
+const domains = spread(content.domains);
+const capabilities = spread(content.capabilities);
+/** A term's label, as the writer copies it onto the task row. */
+const label = (axis, key) => content.terms[axis][key].label;
+/** One task row per term count, in the writer's shape; strides 7 and 13 share no factor with 330, so every key keeps
+ *  its count and a term's tasks fall on every page. */
+const tasks = () => domains.map((_, ordinal) => {
+  const domain = domains[(ordinal * 7) % domains.length];
+  const capability = capabilities[(ordinal * 13) % capabilities.length];
+  return {
+    org: "dev-contributor", name: `t-${ordinal}`, title: `Task ${ordinal}`, domain: label("domain", domain), ordinal,
+    version: 1, benchmark: "randombench", capability: label("capability", capability), domain_key: domain,
+    graded_trials: 0, capability_key: capability,
+  };
+});
+
+/** The stored parts of a 330-task listing: its *rows* in `tasks` parts of 50 as the writer splits them, and *analysis*. */
+function listing(rows = tasks(), analysis = content) {
+  const stored = parts().filter(/** Every part but the fixture's two-task list and its runs. */ part => !/^(tasks|runs):/.test(part.part));
+  stored.find(/** Whether *part* is the leaderboard. */ part => part.part === "leaderboard").content.task_count = rows.length;
+  const chunks = Map.groupBy(rows, row => Math.floor(row.ordinal / 50));
+  return [...stored, ...[...chunks].map(([chunk, held]) => ({ listingId: "l", part: `tasks:${chunk}`, digest: "d", content: { tasks: held } })), analysisPart(analysis)];
+}
+
+/** The names of the lit rows on the page on screen. */
+const lit = root => [...root.querySelectorAll('table[aria-label="Benchmark tasks"] tbody tr.picked .taskName')].map(cell => cell.textContent);
+/** The names of the rows on the page on screen. */
+const shown = root => [...root.querySelectorAll('table[aria-label="Benchmark tasks"] tbody .taskName')].map(cell => cell.textContent);
+/** The names of the tasks whose *field* is *key*. */
+const named = (field, key) => tasks().filter(task => task[field] === key).map(task => task.name);
+/** Click the page's button reading *text*. */
+const press = (root, text) => [...root.querySelectorAll("button")].find(node => node.textContent === text).click();
+/** Show *size* tasks a page, as the page-size menu does. */
+function perPage(root, size) {
+  const sizes = root.querySelector('select[aria-label="Tasks per page"]');
+  for (const option of sizes.options) option.selected = option.value === String(size);
+  sizes.dispatchEvent(new root.ownerDocument.defaultView.Event("change"));
+}
+
+/** A page drawn from the 330-task listing, its charts loaded. */
+async function loaded(stored = listing()) {
+  const drawn = page();
+  drawn.view.setParts(stored, true);
+  await settle();
+  return drawn;
+}
+
+test("All, picked on load, lights no task", async () => {
+  const { root } = await loaded();
+  assert.match(pressedChip(root), /^All/);
+  assert.equal(shown(root).length, 100);
+  assert.deepEqual(lit(root), []);
+});
+
+test("a domain chip lights exactly that domain's tasks on every page", /** Fails if only the first page lights, or a row lights by another term. */ async () => {
+  const { root } = await loaded();
+  chip(root, "Finance & Accounting").click();
+  const finance = new Set(named("domain_key", "finance_accounting"));
+  assert.equal(finance.size, 26);
+  const seen = [];
+  for (let n = 0; n < 4; n += 1) {
+    if (n) press(root, "Next page");
+    const onPage = shown(root).filter(name => finance.has(name));
+    assert.ok(onPage.length > 0, `page ${n + 1} holds some Finance tasks`);
+    assert.deepEqual(lit(root), onPage, `page ${n + 1} lights its Finance tasks and nothing else`);
+    seen.push(...lit(root));
+  }
+  assert.deepEqual(new Set(seen), finance);
+});
+
+test("a bigger page lights every task of the pick at once", async () => {
+  const { root } = await loaded();
+  chip(root, "Finance & Accounting").click();
+  perPage(root, 500);
+  assert.equal(shown(root).length, 330);
+  assert.deepEqual(lit(root), named("domain_key", "finance_accounting"));
+});
+
+test("switching to Capability unlights the domain's tasks, and a capability chip lights its own", async () => {
+  const { root } = await loaded();
+  perPage(root, 500);
+  chip(root, "Finance & Accounting").click();
+  assert.equal(lit(root).length, 26);
+  axisButton(root, "Capability").click();
+  assert.match(pressedChip(root), /^All/);
+  assert.deepEqual(lit(root), []);
+  chip(root, "Data Analysis & Modeling").click();
+  assert.deepEqual(lit(root), named("capability_key", "data_analysis_modeling"));
+  assert.equal(lit(root).length, 46);
+});
+
+test("picking All again unlights every task", async () => {
+  const { root } = await loaded();
+  perPage(root, 500);
+  chip(root, "Finance & Accounting").click();
+  assert.equal(lit(root).length, 26);
+  chip(root, "All").click();
+  assert.deepEqual(lit(root), []);
+});
+
+test("a rebuild that drops the picked term returns to All and unlights its tasks", /** Fails if rows stay lit for a term the tile no longer shows. */ async () => {
+  const { root, view } = await loaded();
+  perPage(root, 500);
+  chip(root, "Finance & Accounting").click();
+  assert.equal(lit(root).length, 26);
+  const rebuilt = structuredClone(content);
+  rebuilt.domains = rebuilt.domains.filter(sector => sector.key !== "finance_accounting");
+  view.setParts(listing(tasks(), rebuilt), true);
+  await settle();
+  assert.match(pressedChip(root), /^All/);
+  assert.deepEqual(lit(root), []);
+});
+
+test("a listing whose analysis part goes away unlights its tasks", async () => {
+  const { root, view } = await loaded();
+  perPage(root, 500);
+  chip(root, "Finance & Accounting").click();
+  assert.equal(lit(root).length, 26);
+  view.setParts(listing().filter(part => part.part !== "analysis"), true);
+  assert.deepEqual(lit(root), []);
+});
+
+test("rows stored before the keys light nothing and the page still draws", /** Fails if a row with no key lights or throws. */ async () => {
+  const bare = tasks().map(({ domain_key: _d, capability_key: _c, ...task }) => task);
+  const { root } = await loaded(listing(bare));
+  perPage(root, 500);
+  chip(root, "Finance & Accounting").click();
+  assert.equal(shown(root).length, 330);
+  assert.deepEqual(lit(root), []);
+});

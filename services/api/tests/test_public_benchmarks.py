@@ -118,10 +118,10 @@ async def _refresh(session, listing) -> int:
 
 
 def test_the_public_shape_digest_is_pinned():
-    """Moves with the leaderboard, analysis, measures or by-task models, pydantic's
-    schema or the figure precision; each asks each listing a pass: update on purpose."""
+    """Moves with the leaderboard, analysis, measures, by-task or task-row models,
+    pydantic's schema or the figure precision; each asks each listing a pass."""
     assert public_benchmarks._SHAPE_DIGEST == (
-        "0c59dc4c00dba305fa8b5fdfe8e2d79d1a9657e7d77ed89fa1abc09f7889ddf4"
+        "b586e2abcfae93c274b0883d2a5a73d1d2b75c76b183502576912031dfcad886"
     )
 
 
@@ -571,6 +571,52 @@ async def test_a_taxonomy_correction_asks_for_a_pass(session, users):
         )
         assert task.domain != before
         assert session.sync_session.info.get(REBUILD_KEY) == asked
+
+
+async def test_a_task_row_names_its_primary_terms_by_key(session, users):
+    """The page lights a picked chip's rows by the key the ring counts them under: each
+    row's primary domain and capability, null on a member the classifier never read."""
+    listing, _benchmark, tasks, _ = await _listed(session)
+    task = tasks[0]
+    named = f"{task.org}/{task.name}"
+    terms = [
+        ("domain", "finance_accounting", True),
+        ("domain", "mathematics", False),
+        ("capability", "data_analysis_modeling", True),
+        ("capability", "analysis_reasoning", False),
+    ]
+    report = {
+        "format_version": "ge.task-taxonomy-classification/v1",
+        "taxonomy_version": "v1",
+        "classifier_version": TAXONOMY_CLASSIFIER_VERSION,
+        "tasks": [
+            {
+                "harbor_name": named,
+                "source_task_id": task.name,
+                "evidence_digest": "sha256:" + "6" * 64,
+                "provider": "openrouter",
+                "requested_model": "typesafe/jev-1.13",
+                "resolved_model": "typesafe/jev-1.13",
+                "fallback_reason": None,
+                "assignments": [
+                    {"axis": axis, "key": key, "confidence": 0.9, "primary": primary}
+                    for axis, key, primary in terms
+                ],
+            }
+        ],
+    }
+    await persist_controlled_taxonomy(
+        session,
+        tasks=[(named, task)],
+        report=report,
+        report_digest="sha256:" + "7" * 64,
+    )
+    await _refresh(session, listing)
+    rows = (await _parts(session, listing))["tasks:0"]["tasks"]
+    assert [(row["domain_key"], row["capability_key"]) for row in rows] == [
+        ("finance_accounting", "data_analysis_modeling"),
+        (None, None),
+    ]
 
 
 async def test_an_unpublished_benchmark_takes_its_runs_off_listings(session, users):

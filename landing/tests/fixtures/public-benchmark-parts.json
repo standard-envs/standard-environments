@@ -161,7 +161,9 @@
      "version": 1,
      "benchmark": null,
      "capability": null,
-     "graded_trials": 1
+     "domain_key": null,
+     "graded_trials": 1,
+     "capability_key": null
     },
     {
      "org": "dev-contributor",
@@ -172,7 +174,9 @@
      "version": 1,
      "benchmark": null,
      "capability": null,
-     "graded_trials": 1
+     "domain_key": null,
+     "graded_trials": 1,
+     "capability_key": null
     }
    ]
   }

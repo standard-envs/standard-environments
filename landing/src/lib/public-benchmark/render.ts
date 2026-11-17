@@ -2,7 +2,9 @@
 // documents hold and how the app shows each value.
 // Every value goes in as a text node, so a task name holding markup stays text.
 import { fitFrame, markEdges, watchFrame } from "../data-table.ts";
-import { loadECharts, loadMoreCharts, mountAnalysis, type ChartLoader, type MoreLoader, type PublicAnalysis } from "./analysis.ts";
+import {
+  loadECharts, loadMoreCharts, mountAnalysis, type ChartLoader, type MoreLoader, type PublicAnalysis, type TermPick,
+} from "./analysis.ts";
 import { button, el, redraw } from "./dom.ts";
 import {
   costText, formatDuration, sharedNames, taskLabel, wholeTokens, type LeaderboardRow, type PublicByTaskPart, type PublicMeasureRow,
@@ -44,6 +46,8 @@ export interface Leaderboard { name: string; task_count: number; rows: Leaderboa
 export interface PublicTask {
   ordinal: number; org: string; name: string; version: number; title: string; benchmark: string | null;
   domain: string | null; capability: string | null; graded_trials: number;
+  /** The primary registry keys the Analysis ring counts the task under; absent from parts stored before them. */
+  domain_key?: string | null; capability_key?: string | null;
 }
 /** A task and the number of the `tasks` part that stored it, which its `runs` part shares. */
 export interface ShownTask extends PublicTask { chunk: number; }
@@ -355,6 +359,8 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
   let page = 0;
   let pageSize = DEFAULT_PAGE_SIZE;
   let showing = false;
+  // The term picked in the Analysis tile, whose tasks are lit on every page; null for All.
+  let lit: TermPick = null;
   const runs = new Map<number, PublicRun[]>();
   const passStarts = new Map<number, number>();
 
@@ -383,7 +389,7 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
   sizes.addEventListener("change", () => { pageSize = Number(sizes.value); page = 0; renderTasks(); });
   const pager = el(doc, "nav", "taskPager", position, sizes, previous, next);
   pager.setAttribute("aria-label", "Benchmark task pages");
-  const analysis = mountAnalysis(doc, loadCharts, loadMore, showByTask);
+  const analysis = mountAnalysis(doc, loadCharts, loadMore, showByTask, /** Light *pick*'s tasks. */ pick => { lit = pick; renderTasks(); });
   const results = el(doc, "div", "benchmarkResults", el(doc, "h2", "", "Leaderboard"), boardHost, analysis.section, el(doc, "h2", "", "Tasks"),
     el(doc, "div", "taskToolbar", toggle, pager), taskHost);
   const back = el(doc, "a", "benchmarkBack", "All benchmarks");
@@ -426,7 +432,8 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
     toggle.textContent = showing ? "Hide all graded runs" : "Show all graded runs";
     toggle.hidden = runChunks(visible).size === 0;
     const rows = visible.flatMap((task, offset) => {
-      const row = el(doc, "tr", "", el(doc, "td", "", String(start + offset + 1)), taskCell(doc, task, shared),
+      const picked = lit !== null && (lit.axis === "domain" ? task.domain_key : task.capability_key) === lit.key;
+      const row = el(doc, "tr", picked ? "picked" : "", el(doc, "td", "", String(start + offset + 1)), taskCell(doc, task, shared),
         ...[task.benchmark, task.domain, task.capability, task.graded_trials].map(value => el(doc, "td", "", String(value ?? DASH))));
       if (!showing || task.graded_trials === 0) return [row];
       const held = runs.get(task.chunk)?.filter(run => run.ordinal === task.ordinal);

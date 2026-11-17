@@ -181,6 +181,9 @@ class PublicTask(_Closed):
     domain: str | None
     capability: str | None
     graded_trials: int
+    #: The primary registry keys the Analysis ring counts the task under, or null.
+    domain_key: str | None
+    capability_key: str | None
 
 
 class PublicTaskChunk(_Closed):
