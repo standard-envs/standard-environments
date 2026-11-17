@@ -263,6 +263,7 @@ async def _members_by_org(
 ) -> dict[str, list[OrgMemberView]]:
     """Each org's members, named ones first and GitHub-linked ones after, in one query
     per kind however many orgs are asked."""
+    # Keyed by name, the orgs primary key, so no two listed orgs share a key.
     by_org: dict[str, list[OrgMemberView]] = {org.name: [] for org in orgs}
     if not by_org:
         return by_org

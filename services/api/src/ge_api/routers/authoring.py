@@ -212,6 +212,7 @@ async def _draft_detail_responses(
     """Each draft's detail, from one query for submissions and one for run statuses."""
     if not drafts:
         return []
+    # Whole rows: a Submission is 13 small scalar columns, one per draft revision.
     submissions = {
         submission.draft_revision_id: submission
         for submission in await session.scalars(
