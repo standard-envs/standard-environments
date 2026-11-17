@@ -736,8 +736,9 @@ package's pinned setup is separate from runtime and does not enable scanning,
 classify polling sites or prove that a source has no polling. The pre-push gate and
 the tests that read the parser both go through `ensure_parser_installed`
 (`scripts/polling_parser_install.py`), which runs setup only when a declared dependency
-is missing, has an unreadable manifest or is not at its pinned version, or `pnpm-lock.yaml` differs from the lockfile
-pnpm last installed, under a lock on `setup.sh`; the gate calls it
+is missing, has an unreadable manifest or is not at its pinned version, or
+`pnpm-lock.yaml` differs from the lockfile pnpm last installed, under a lock on
+`setup.sh`; the gate calls it
 once before its test lanes, the tests through the `parser_setup` fixture
 (`cli/tests/parser_install.py`). The launcher runs
 mise's install of `.nvmrc`'s Node when it is on disk, else Node from PATH; setup does the same.

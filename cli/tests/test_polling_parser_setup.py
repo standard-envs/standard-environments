@@ -21,6 +21,8 @@ from scripts import run_touched_tests as gate
 from scripts.polling_guard import javascript
 from scripts.polling_parser_install import ensure_parser_installed
 
+# The gate's import graph lists this file as a reader, and the guard below asks every
+# reader to request the fixture; most tests here install into a copy of the package.
 pytestmark = pytest.mark.usefixtures("parser_setup")
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -305,6 +307,8 @@ def _requests_parser_setup(source: str) -> bool:
         )
         for node in ast.walk(tree)
     )
+    # Which tests start Node is not visible statically, so any mark counts; the gate
+    # installs before its lanes, and an unmarked parsing test alone fails loudly.
     return imported and (module_marked or test_marked)
 
 
@@ -347,6 +351,8 @@ def test_only_the_policy_tests_that_parse_javascript_set_the_parser_up(
     name: str, sets_up: bool
 ) -> None:
     """A policy test that never starts Node does not ask for the parser."""
+    # --setup-plan lists what pytest would set up, so a mark applied any other way
+    # counts too; a text match on the source would miss it.
     plan = subprocess.run(
         [sys.executable, "-m", "pytest", "--setup-plan", "-q", "-p", "no:cacheprovider"]
         + [f"cli/tests/test_polling_policy.py::{name}"],

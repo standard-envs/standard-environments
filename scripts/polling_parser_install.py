@@ -20,6 +20,8 @@ def _complete(package: Path, declared: dict[str, str]) -> bool:
         return False
     for name, version in declared.items():
         manifest = package / "node_modules" / name / "package.json"
+        # A missing, cut-short or versionless manifest is not installed; a real fault
+        # (permissions) then surfaces from setup.sh itself, which runs with check=True.
         try:
             if json.loads(manifest.read_text())["version"] != version:
                 return False
