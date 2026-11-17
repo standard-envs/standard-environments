@@ -68,9 +68,9 @@ apply_once() {
   printf '%s' "$token" | docker login -u oauth2accesstoken --password-stdin "$registry" >/dev/null 2>&1 \
     || { report "registry login failed; keeping $current"; return 0; }
   # The running container holds its image, so a disk already full is freed before the pull needs room.
-  # Review findings shown invalid: start.sh racing this poll costs one re-pull (compose up pulls a missing
-  # image), no container means Zero is already down, and a failed swap leaves one unused image that the
-  # next release's pre-pull prune removes.
+  # Left as is: start.sh racing this poll costs one re-pull (compose up pulls a missing image), no container
+  # means Zero is already down, and a failed swap leaves one unused image that the next release's pre-pull
+  # prune removes.
   prune_images
   if start_image "$image"; then
     report "$running"

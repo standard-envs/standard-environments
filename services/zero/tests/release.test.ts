@@ -45,8 +45,8 @@ esac
   writeFileSync(join(directory, 'container'), `${OLD}\n`);
   // Compose takes the image from the environment before .env, and needs zero.env to start.
   // A pull needs room unless the image is on disk, an up needs its image on disk, and prune keeps the container's image.
-  // Compose recreates the one container, so prune -a (it keeps every image a container uses) keeps one image. A review
-  // asked for the real CLI; running prune on a dev machine deletes its images, so only the VM's Docker is unverified.
+  // Compose recreates the one container, so prune -a (it keeps every image a container uses) keeps one image. The real
+  // CLI is not run here: prune on a dev machine deletes its images, so only the VM's Docker is unverified.
   writeFileSync(join(bin, 'docker'), `#!/usr/bin/env bash
 image="\${GE_ZERO_IMAGE:-$(sed -n 's/^GE_ZERO_IMAGE=//p' "$GE_ZERO_CONFIG_DIR/.env")}"
 printf '%s | %s\\n' "$*" "$image" >>"$TEST_STATE/docker-calls"
@@ -282,6 +282,7 @@ test('a full disk is freed before the pull, so the swap moves to the new image',
   assert.match(zero.reports(), /running .*zero@sha256:b/);
 });
 
+/** Deploy waits on the report, so the second prune follows it and leaves the new image alone on disk. */
 test('a good swap prunes before the pull and again after its report, leaving only the new image', t => {
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
   t.after(zero.clean);
@@ -291,6 +292,7 @@ test('a good swap prunes before the pull and again after its report, leaving onl
   assert.deepEqual(zero.images(), [NEW]);
 });
 
+/** A failed removal must not fail the swap Deploy is waiting on. */
 test('a prune that fails is logged, and the swap still reports running', t => {
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
   t.after(zero.clean);
@@ -314,6 +316,7 @@ test('a failed swap frees stale images before the pull but keeps the old image f
   assert.deepEqual(zero.order(), ['prune', 'report']);
 });
 
+/** Prune runs once per swap tried, never on the 30-second poll itself. */
 test('a poll that swaps nothing prunes nothing', t => {
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), NEW);
   t.after(zero.clean);
