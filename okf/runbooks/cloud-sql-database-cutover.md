@@ -338,6 +338,9 @@ itself through the Cloud SQL Python Connector (`ge_api/db/cloud_sql.py`), loggin
 in as the IAM user and database `GE_API_DATABASE_URL` names
 (`postgresql+asyncpg://<approved-iam-user>@/ge`, no host) and acting as
 `GE_API_CLOUD_SQL_IMPERSONATE` through the gcloud Application Default Credentials.
+Since 2026-11-17 `CloudSqlCreator` fetches those tokens in a thread and gives the connector
+only copies, so a token refresh never blocks the event loop
+([GCP control plane](../architectures/gcp-control-plane.md)).
 All three values live in the checkout's `.env` (`.env.local.example`); nothing sits
 in `/tmp` or outside the repository, and a reboot needs no restart step. The offline
 copy check (`verify_database_copy.sh`) keeps its table listings in the cutover's protected

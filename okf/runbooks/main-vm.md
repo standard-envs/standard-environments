@@ -77,7 +77,8 @@ from one reserved address (`terraform output main_vm_egress_ip`, 2026-10-02) and
 only IAP SSH; there is no Cloud NAT. Compose runs the API, web, the main worker (the shared, control and imports queues), `score-worker` and `finish-worker` (one queue each)
 from the two images built on beast. The WorkOS identity sync is a row of the main worker's reconcile loop, with no container of its own. The API and every worker each open Cloud SQL
 in-process with IAM login (`GE_API_CLOUD_SQL_INSTANCE` from `deploy.env`), so there is no proxy
-or socket; web talks only to the API. The worker
+or socket; web talks only to the API. The login's token calls run in a thread, and each
+connection opened logs a `cloud_sql_connect` line (`okf/architectures/gcp-control-plane.md`). The worker
 reaches the Temporal server over VPC peering. A Cloudflare tunnel on the host is
 the only way in from the internet, and SSH goes through IAP with OS Login.
 Nothing here pulls from Docker Hub. PR 506's friends VM became this machine.
