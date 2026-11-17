@@ -6,6 +6,8 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import logging
+import re
 import shutil
 from collections.abc import AsyncIterator
 from datetime import timedelta
@@ -25,6 +27,7 @@ from temporalio.client import (
     ScheduleSpec,
     WorkflowExecutionStatus,
 )
+from temporalio.exceptions import ApplicationError
 from temporalio.service import RPCError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
@@ -482,6 +485,63 @@ async def test_the_secret_gc_sweep_deletes_an_orphan_and_keeps_live_material(
             await store.get(swept)
     assert await store.get(route_ref) == "sk-funded-gateway-key"
     assert await store.get(context.secret_ref) == '["sk-injected-key-0123456789abcdef"]'
+
+
+def _timed_activities(sweep: AsyncMock) -> JobActivities:
+    """Activities over a service whose one sweep, `demo`, is *sweep*."""
+    return JobActivities(
+        SimpleNamespace(demo=sweep),  # type: ignore[arg-type]
+        object(),  # type: ignore[arg-type]
+        TemporalSettings(),
+        host_queue=HOST_QUEUE,
+    )
+
+
+def _run_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """The one-line records `housekeeping` wrote, as their messages."""
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.getMessage().startswith("housekeeping row=")
+    ]
+
+
+async def test_a_housekeeping_run_logs_its_row_its_duration_and_what_it_returned(
+    caplog,
+) -> None:
+    """One INFO line per run, so what a row costs can be read from the log."""
+
+    async def slow() -> int:
+        """A sweep that takes 50 ms and finds seven."""
+        await asyncio.sleep(0.05)
+        return 7
+
+    with caplog.at_level(logging.INFO, logger="ge_worker.activities"):
+        await _timed_activities(AsyncMock(side_effect=slow)).housekeeping("demo")
+
+    (line,) = _run_lines(caplog)
+    found = re.fullmatch(r"housekeeping row=demo ms=(\d+) result=7", line)
+    assert found is not None and int(found[1]) >= 40
+    assert {r.levelno for r in caplog.records if r.getMessage() == line} == {
+        logging.INFO
+    }
+
+
+async def test_a_raising_housekeeping_run_still_logs_its_line_and_still_raises(
+    caplog,
+) -> None:
+    """The failed run is timed too, and the error still reaches the workflow."""
+    sweep = AsyncMock(side_effect=RuntimeError("database gone"))
+
+    with (
+        caplog.at_level(logging.INFO, logger="ge_worker.activities"),
+        pytest.raises(ApplicationError) as raised,
+    ):
+        await _timed_activities(sweep).housekeeping("demo")
+
+    assert raised.value.type == "RuntimeError"
+    (line,) = _run_lines(caplog)
+    assert re.fullmatch(r"housekeeping row=demo ms=\d+ result=error:RuntimeError", line)
 
 
 def test_the_harness_release_catalog_is_synced_hourly_unless_disabled() -> None:
