@@ -5581,7 +5581,7 @@ async def _ask_after_command(kind: str, owner: UUID, run_finished: bool) -> None
     _asked_passes.add((kind, owner))
 
 
-async def _refresh_asked_listings() -> None:
+async def _run_asked_passes() -> None:
     """Run each pass this command's commits asked for, as the worker's does: rebuild the
     owner's marked boards, then refresh a benchmark's listing."""
     await drain_beside()
@@ -5714,7 +5714,7 @@ async def _main(argv: list[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     finally:
-        await _refresh_asked_listings()
+        await _run_asked_passes()
         set_rebuild_starter(None)
         await dispose_engine()
 

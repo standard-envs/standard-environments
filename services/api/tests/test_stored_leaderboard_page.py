@@ -925,9 +925,8 @@ async def test_a_page_stored_without_in_progress_times_is_rebuilt_with_them(
 async def test_a_board_stored_without_unfinished_rows_is_rebuilt_with_them(
     client, session, users, monkeypatch
 ):
-    """The score worker's start marks only a stored board whose rows predate the
-    `unfinished` field, once, asks its owner's rebuild in that commit, and the board's
-    rebuild stores the field."""
+    """The score worker's start marks, once, only a stored board whose rows predate
+    `unfinished`, asks its owner's rebuild in that commit, and the rebuild stores it."""
     from ge_api.db.background import drain_beside
     from ge_api.services import analyze_rebuild
     from ge_api.services.analyze_stats import mark_pages_missing_row_fields

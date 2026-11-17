@@ -182,8 +182,8 @@ async def test_a_process_serving_only_scores_builds_no_job_machinery(
 async def test_the_score_worker_runs_its_start_pass_after_its_projection(
     monkeypatch,
 ) -> None:
-    """GitHub review, PR 2109: a start pass run before the score worker's start-up
-    projection would miss the marks it writes, so the pass waits for it."""
+    """A start pass run before the score worker's start-up projection would miss the
+    marks it writes, so the pass waits for it."""
     from ge_api.services import analyze_rebuild, score_projection
 
     sessions, seen, stops = object(), [], []

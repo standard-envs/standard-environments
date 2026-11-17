@@ -1068,7 +1068,7 @@ pass, its retry and every start still running, then disposes its engine (`stop_b
 the marks keep that work for the next process's start pass. The CLI, a short process, runs
 no start pass and starts no workflow: at the command's end it runs each pass its commits
 asked for, a benchmark's or a dataset's, and refreshes a benchmark's listing
-(`_refresh_asked_listings`). A step that failed there is logged as a warning and its marks
+(`_run_asked_passes`). A step that failed there is logged as a warning and its marks
 wait for the next write or process start. Until 2026-11-16 the CLI dropped a dataset's ask,
 which the 5-minute pass below then recovered. From
 2026-11-14 to 2026-11-16 the worker's housekeeping loop ran that pass every 5 minutes
@@ -1132,7 +1132,7 @@ rebuild lands.
 
 Every pass logs one line, raised or not, from `timed_pass` in `pass_timing.py`: in the
 worker activity (`analyze_rebuild_pass`), in `rebuild_all_marked` (tests and recovery) and
-in the CLI's listing refresh (`_refresh_asked_listings`). It is an `info_line`, so it reaches
+in the CLI's asked passes (`_run_asked_passes`). It is an `info_line`, so it reaches
 the log under the API's WARNING root. It records time and counts and changes nothing a pass
 does or writes.
 

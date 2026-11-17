@@ -75,8 +75,8 @@ async def test_a_command_pass_rebuilds_the_boards_before_the_listing(
 
 
 async def test_a_command_runs_a_dataset_pass_with_no_listing(monkeypatch) -> None:
-    """Devin, PR 2109: no read or timer asks for a dataset's pass any more, so the CLI
-    runs the one its commit asked for; only a benchmark has a listing to refresh."""
+    """No read or timer asks for a dataset's pass, so the CLI runs the one its commit
+    asked for; only a benchmark has a listing to refresh."""
     dataset, calls = uuid4(), []
 
     async def command(_args) -> int:

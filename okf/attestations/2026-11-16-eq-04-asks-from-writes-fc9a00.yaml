@@ -103,3 +103,17 @@
   status: pass
   method: "Read the AnalyzeBoardRebuildWorkflow paragraph's open-at-release sentence against workflows/analyze_rebuild.py run() except branch"
   details: "Round 2: a run open across the release adopts the failed-pass wait at its first live failed pass (analyze-rebuild-failed-pass-wait/<n>); older failed histories still replay"
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-04-asks-from-writes"
+  at: "2026-11-17T01:00:01Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI paragraph (lines 1069-1072) and the pass-timing paragraph (line 1135) against cli.py _run_asked_passes and _ask_after_command after renaming _refresh_asked_listings; the rest of the note was read earlier in this PR's attestations."
+  details: "Renamed _refresh_asked_listings to _run_asked_passes in two sentences; the timing sentence now says 'the CLI's asked passes'."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-04-asks-from-writes"
+  at: "2026-11-17T01:00:02Z"
+  kind: reread
+  status: pass
+  method: "Read the listing paragraph (lines 375-378) against cli.py _run_asked_passes (drains starts, runs each asked pass, refreshes a benchmark's listing); the rest of the note was not re-read."
+  details: "Renamed _refresh_asked_listings to _run_asked_passes."

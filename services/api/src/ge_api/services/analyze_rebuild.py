@@ -115,11 +115,8 @@ async def ask_owed_rebuilds(sessions: async_sessionmaker[AsyncSession]) -> int:
     starter = _starter
     if starter is None:
         return len(owners)
-    # Starting an owner again is harmless: it joins the running workflow as one more ask
-    # (`USE_EXISTING`), and the workflow's `asked` is one flag, so pending asks merge.
-    # Review (PR 04, a retried start loses a run's last-job signal) is accepted: the
-    # retry keeps nothing per owner, so it asks without `run_finished`, and a workflow
-    # already in its gap waits out at most that 30 s before its pass.
+    # Starting an owner again only adds an ask to its running workflow (`USE_EXISTING`);
+    # a retried start carries no `run_finished`, so a run in its gap waits out its 30 s.
     started = await asyncio.gather(
         *(_start(starter, kind, owner_id, False) for kind, owner_id in sorted(owners))
     )

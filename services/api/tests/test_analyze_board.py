@@ -3081,9 +3081,8 @@ async def test_an_unmarked_board_starts_nothing(client, session, users, starts):
 async def test_the_permission_pass_starts_nothing_and_writes_nothing(
     client, session, users, starts
 ):
-    """Zero's `/sync/authorize` asks for no rebuild of a marked board, which already
-    owes its pass; the pass itself writes no row, so the marks it saw are all still
-    there after it."""
+    """Zero's `/sync/authorize` writes no row and asks for no rebuild: a marked board
+    already owes its pass, and every mark it saw is still there after it."""
     benchmark, _, _ = await _scored(session)
     await drain_score_queue(session)
     session.info["score_projector"] = False

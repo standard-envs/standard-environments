@@ -476,7 +476,7 @@ async def test_the_cli_refresh_logs_the_same_line_with_its_listing_phase(
     monkeypatch.setattr(cli, "_asked_passes", {("benchmark", benchmark.benchmark_id)})
     caplog.clear()
 
-    await cli._refresh_asked_listings()
+    await cli._run_asked_passes()
 
     fields = _the_pass(caplog)
     assert len(listings) == 1

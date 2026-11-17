@@ -175,8 +175,8 @@ async def test_lifespan_disposes_engine_when_listener_close_fails(monkeypatch) -
 async def test_lifespan_ends_its_start_pass_before_disposing_the_engine(
     monkeypatch,
 ) -> None:
-    """A start pass still reading at shutdown ends before the engine is disposed, so it
-    never reads a disposed engine or outlives the lifespan's loop."""
+    """The API's start runs the start pass on its own sessions; a pass still reading at
+    shutdown ends before the engine is disposed, so it never reads a disposed engine."""
     loop = asyncio.get_running_loop()
     running_at_dispose: list[list[asyncio.Task[object]]] = []
 
@@ -194,8 +194,13 @@ async def test_lifespan_ends_its_start_pass_before_disposing_the_engine(
         async def close(self) -> None:
             """Nothing to close."""
 
-    async def owed_forever(_sessions) -> int:
-        """A start pass whose read never returns."""
+    asked: list[object] = []
+    started = asyncio.Event()
+
+    async def owed_forever(sessions) -> int:
+        """A start pass whose read never returns; records the sessions it was given."""
+        asked.append(sessions)
+        started.set()
         await asyncio.Event().wait()
         return 0
 
@@ -211,9 +216,9 @@ async def test_lifespan_ends_its_start_pass_before_disposing_the_engine(
     app = create_app(ApiSettings())
 
     async with lifespan(app):
-        pass
+        await asyncio.wait_for(started.wait(), timeout=5)
 
-    assert running_at_dispose == [[]]
+    assert (asked, running_at_dispose) == ([app.state.sessionmaker], [[]])
 
 
 async def test_lifespan_disposes_engine_when_artifact_storage_close_fails(
