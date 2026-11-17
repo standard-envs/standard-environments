@@ -26,6 +26,7 @@ import {
 } from "@/data/prompt-workspaces-hooks";
 import { AnalysisRecommendations } from "@/components/analysis-recommendations";
 import { customBenchmarkSource, type RunGroup } from "@/data/run-groups-client";
+import { useMarkContent } from "@/lib/page-reads";
 import { cn } from "@/lib/utils";
 import { PromptEditor } from "./prompts-workspace-editor";
 import { PromptRebaseRecovery } from "./prompts-workspace-recovery";
@@ -63,6 +64,7 @@ function BenchmarkPromptsWorkspace({
   canPick = true,
 }: PromptsWorkspaceProps) {
   const listing = usePromptListing(devUserId, benchmarkId);
+  useMarkContent(listing.data !== undefined);
   const conflict = listing.data?.rebaseConflict;
   const [recoveryDirty, setRecoveryDirty] = useState(false);
   const recovering = Boolean(conflict) || recoveryDirty;

@@ -1,0 +1,171 @@
+import { renderHook } from "@testing-library/react";
+import { createElement } from "react";
+import { describe, expect, it, vi } from "vitest";
+
+import { beacons } from "@/test/beacons";
+
+/** A fresh copy of the module, since its clock is the page's own and a test must start without one. */
+async function freshModule() {
+  vi.resetModules();
+  return import("./page-reads");
+}
+
+/** Move the document to *url* the way a client navigation does. */
+function visit(url: string) {
+  window.history.pushState({}, "", url);
+}
+
+describe("markContent", () => {
+  it("sends one page_load per navigation, hard on the first load and soft after a path change", async () => {
+    const { markContent, startNavigation } = await freshModule();
+    visit("/runs");
+    startNavigation();
+    markContent();
+    markContent();
+    expect(beacons()).toMatchObject([{ kind: "load", path: "/runs", view: null, nav: "hard" }]);
+
+    visit("/settings?section=plugins");
+    startNavigation();
+    markContent();
+    markContent();
+    expect(beacons()).toHaveLength(2);
+    expect(beacons()[1]).toMatchObject({ kind: "load", path: "/settings", view: "plugins", nav: "soft" });
+  });
+
+  it("counts a changed view of the same path as a navigation, and a changed sort as none", async () => {
+    const { markContent, startNavigation } = await freshModule();
+    visit("/benchmarks/custom/abc?view=leaderboard");
+    startNavigation();
+    markContent();
+    visit("/benchmarks/custom/abc?view=leaderboard&sort=reward");
+    startNavigation();
+    markContent();
+    expect(beacons()).toHaveLength(1);
+
+    visit("/benchmarks/custom/abc?view=runs");
+    startNavigation();
+    markContent();
+    expect(beacons()[1]).toMatchObject({ view: "runs", nav: "soft" });
+  });
+
+  it("times content from the page's own clock and splits a Zero page into its three parts", async () => {
+    const { markConnected, markContent, markFirstRows, markToken, startNavigation } = await freshModule();
+    visit("/runs");
+    startNavigation();
+    markToken();
+    markConnected();
+    markFirstRows();
+    markContent();
+    const [load] = beacons();
+    for (const field of ["contentMs", "tokenMs", "connectedMs", "firstRowsMs"]) {
+      expect(load[field], field).toEqual(expect.any(Number));
+    }
+    expect(load.contentMs as number).toBeGreaterThanOrEqual(load.firstRowsMs as number);
+    expect(load.firstRowsMs as number).toBeGreaterThanOrEqual(load.connectedMs as number);
+  });
+
+  it("has null for the Zero parts on a page that never read from Zero", async () => {
+    const { markContent, startNavigation } = await freshModule();
+    visit("/settings");
+    startNavigation();
+    markContent();
+    expect(beacons()[0]).toMatchObject({ tokenMs: null, connectedMs: null, firstRowsMs: null });
+  });
+
+  it("counts Zero events from before a soft navigation as already there, not as missing", async () => {
+    const { markConnected, markContent, markToken, startNavigation } = await freshModule();
+    visit("/runs");
+    startNavigation();
+    markToken();
+    markConnected();
+    visit("/benchmarks");
+    startNavigation();
+    markContent();
+    expect(beacons()[0]).toMatchObject({ nav: "soft", tokenMs: 0, connectedMs: 0, firstRowsMs: null });
+  });
+});
+
+describe("reportFallback", () => {
+  it("sends one line per page view, read and reason, and again after a navigation", async () => {
+    const { reportFallback, startNavigation } = await freshModule();
+    visit("/runs");
+    startNavigation();
+    reportFallback("runs.list", "not-answering");
+    reportFallback("runs.list", "not-answering");
+    reportFallback("runs.list", "no-row");
+    reportFallback("runs.active", "not-answering");
+    expect(beacons()).toEqual([
+      { kind: "fallback", path: "/runs", view: null, read: "runs.list", reason: "not-answering" },
+      { kind: "fallback", path: "/runs", view: null, read: "runs.list", reason: "no-row" },
+      { kind: "fallback", path: "/runs", view: null, read: "runs.active", reason: "not-answering" },
+    ]);
+
+    visit("/benchmarks");
+    startNavigation();
+    visit("/runs");
+    startNavigation();
+    reportFallback("runs.list", "not-answering");
+    expect(beacons()).toHaveLength(4);
+  });
+
+  it("is dropped, never thrown, when the beacon cannot be sent", async () => {
+    vi.mocked(navigator.sendBeacon).mockImplementation(() => { throw new TypeError("blocked"); });
+    const { reportFallback, startNavigation } = await freshModule();
+    visit("/runs");
+    startNavigation();
+    expect(() => reportFallback("runs.list", "no-url")).not.toThrow();
+  });
+});
+
+describe("a view switch", () => {
+  it("is its own page view even when the new view marks content before the shell has seen the address move", async () => {
+    const { markContent, startNavigation } = await freshModule();
+    visit("/benchmarks/custom/abc?view=tasks");
+    startNavigation();
+    markContent();
+    visit("/benchmarks/custom/abc?view=leaderboard");
+    markContent();
+    expect(beacons().map((body) => [body.path, body.view, body.nav])).toEqual([["/benchmarks/custom/abc", "tasks", "hard"], ["/benchmarks/custom/abc", "leaderboard", "soft"]]);
+  });
+});
+
+describe("a page that stays mounted", () => {
+  it("marks the next page view too when its content was already there", async () => {
+    const { useMarkContent } = await freshModule();
+    visit("/campaigns/first");
+    const { rerender } = renderHook(() => useMarkContent(true));
+    visit("/campaigns/second");
+    rerender();
+    rerender();
+    expect(beacons().map((body) => [body.path, body.nav])).toEqual([["/campaigns/first", "hard"], ["/campaigns/second", "soft"]]);
+  });
+
+  it("reports a read that keeps its reason again for the next page view", async () => {
+    const { useReportFallback } = await freshModule();
+    visit("/benchmarks/custom/abc?view=leaderboard");
+    const { rerender } = renderHook(() => useReportFallback("leaderboards.page", "no-url"));
+    visit("/benchmarks/custom/abc?view=analyze");
+    rerender();
+    rerender();
+    expect(beacons().map((body) => [body.view, body.read, body.reason])).toEqual([["leaderboard", "leaderboards.page", "no-url"], ["analyze", "leaderboards.page", "no-url"]]);
+  });
+
+  it("leaves a view kept mounted behind hidden unable to time the view that replaced it", async () => {
+    const { ViewShown, startNavigation, useMarkContent } = await freshModule();
+    let shown = true;
+    visit("/benchmarks/custom/abc?view=prompts");
+    const { rerender } = renderHook(() => useMarkContent(true), { wrapper: ({ children }) => createElement(ViewShown.Provider, { value: shown }, children) });
+    shown = false;
+    visit("/benchmarks/custom/abc?view=leaderboard");
+    startNavigation();
+    rerender();
+    rerender();
+    expect(beacons().map((body) => body.view)).toEqual(["prompts"]);
+
+    shown = true;
+    visit("/benchmarks/custom/abc?view=prompts");
+    startNavigation();
+    rerender();
+    expect(beacons().map((body) => [body.view, body.nav])).toEqual([["prompts", "hard"], ["prompts", "soft"]]);
+  });
+});

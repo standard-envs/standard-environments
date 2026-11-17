@@ -1,11 +1,14 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import { pageKey } from "../../../services/zero/src/queries";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { groupChangedAt, pageForRead, ROW_HOLD_MS, useRestFollowsStoredRow, useZeroLeaderboardPage, type ZeroPageInput } from "./zero-leaderboard-page";
 import { PAGE_BENCHMARK, pageReplica, pageRow } from "./zero-leaderboard-page.test-support";
-import { ZeroReadStartingContext } from "./zero-connection";
+import { ZeroNoClientContext, ZeroReadStartingContext } from "./zero-connection";
+import { markContent, startNavigation } from "./page-reads";
+import { fallbacks, loads, visitFresh } from "@/test/beacons";
+import type { LeaderboardReason } from "./zero-fallback.test-support";
 import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
 
 const synced = vi.hoisted(() => ({ zero: undefined as unknown }));
@@ -51,6 +54,14 @@ it("draws a ready row on first open, in rank order, with the time it was calcula
   expect(out().ids).toEqual(groupPage.items.map((row) => row.rank));
   expect(out().computed).toBe(new Date(1000).toISOString());
   expect(out().freshAfter).toBe(false);
+});
+
+it("times a stored page's first rows from the row the replica delivers", () => {
+  visitFresh("/benchmarks/custom/abc?view=leaderboard");
+  synced.zero = pageReplica((args) => pageRow(args));
+  render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
+  markContent();
+  expect(loads()[0].firstRowsMs).toEqual(expect.any(Number));
 });
 
 it("hands the page the updating flag the stored row carries, so a Zero-served page says so", () => {
@@ -638,4 +649,83 @@ it("never shows another setup's row for a model page", /** A row naming a differ
   synced.zero = pageReplica(/** Answer with a different setup's row. */ () => modelRow("44444444-4444-4444-8444-444444444444"));
   render(<Probe input={{ settingsId: SETUP, owner: "benchmark" }} />);
   expect(out().ids).toBeUndefined();
+});
+
+describe("fallback reasons", () => {
+  let cases = 0;
+  beforeEach(() => {
+    // A fresh path is a fresh page view, so an earlier case's reports do not hide this one's.
+    cases += 1;
+    window.history.pushState({}, "", `/leaderboard-case-${cases}`);
+    startNavigation();
+  });
+
+  /** The two reasons only a stored page gives, each driven through the real hook with the state that makes it. */
+  const CASES: Record<LeaderboardReason, () => void> = {
+    "no-row": () => {
+      synced.zero = pageReplica(() => undefined);
+      render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
+    },
+    uncut: () => {
+      synced.zero = pageReplica((args) => pageRow(args));
+      render(<Probe input={{ benchmarkId: PAGE_BENCHMARK, sort: ["mean_score:desc", "rank:asc"] }} />);
+    },
+  };
+
+  it.each(Object.keys(CASES) as LeaderboardReason[])("reports %s once, under the query that holds the page", (reason) => {
+    CASES[reason]();
+    expect(fallbacks()).toEqual([`leaderboards.page: ${reason}`]);
+  });
+
+  it("names the query it opened, for each owner kind", () => {
+    const replica = pageReplica(() => undefined);
+    synced.zero = replica;
+    const kinds = [[{ datasetId: DATASET, groupId: DATASET_GROUP }, "leaderboards.datasetPage", "analyze_dataset_stats"],
+      [{ settingsId: SETUP, owner: "benchmark" }, "leaderboards.modelPage", "analyze_model_stats"],
+      [{ settingsId: SETUP, owner: "dataset" }, "leaderboards.datasetModelPage", "analyze_dataset_model_stats"]] as const;
+    for (const [input, name, table] of kinds) {
+      render(<Probe input={input} />);
+      expect(fallbacks().at(-1)).toBe(`${name}: no-row`);
+      expect(replica.requests.at(-1)).toMatchObject({ table });
+      cleanup();
+    }
+  });
+
+  it("reports a row taken away past the hold as withdrawn, not as no-row", () => {
+    vi.useFakeTimers();
+    const replica = pageReplica((args) => pageRow(args));
+    synced.zero = replica;
+    render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
+    act(() => replica.publish(() => undefined));
+    expect(fallbacks()).toEqual([]);
+    act(() => { vi.advanceTimersByTime(ROW_HOLD_MS); });
+    expect(fallbacks()).toEqual(["leaderboards.page: withdrawn"]);
+  });
+
+  it("reports a replica that cannot connect as not-answering", () => {
+    const replica = pageReplica(() => undefined);
+    replica.connecting("ConnectTimeout");
+    synced.zero = replica;
+    render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
+    expect(fallbacks()).toEqual(["leaderboards.page: not-answering"]);
+  });
+
+  it("reports the build's missing URL, and the reason the provider has no client", () => {
+    vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "");
+    const view = render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
+    expect(fallbacks()).toEqual(["leaderboards.page: no-url"]);
+    view.unmount();
+    vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+    render(<ZeroNoClientContext.Provider value="skew"><Probe input={{ benchmarkId: PAGE_BENCHMARK }} /></ZeroNoClientContext.Provider>);
+    expect(fallbacks()).toEqual(["leaderboards.page: no-url", "leaderboards.page: skew"]);
+  });
+
+  it("reports nothing while a replica is on its way, for a disabled read, or while a row is shown", () => {
+    synced.zero = pageReplica((args) => pageRow(args));
+    const view = render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
+    synced.zero = undefined;
+    view.unmount();
+    render(<ZeroReadStartingContext.Provider value><Probe input={{ benchmarkId: PAGE_BENCHMARK }} /></ZeroReadStartingContext.Provider>);
+    expect(fallbacks()).toEqual([]);
+  });
 });

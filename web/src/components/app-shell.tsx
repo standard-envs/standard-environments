@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { BookOpen, Boxes, Command, Sparkles } from "lucide-react";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, type ReactNode } from "react";
 
 import { CommandPalette, openCommandPalette } from "@/components/command-palette";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -20,6 +20,7 @@ import { DocsProvider, useDocs } from "@/lib/docs-context";
 import { DocsDock, isDocsEditorRoute, useDocsNarrow } from "@/components/docs/docs-dock";
 import { clearDocsRecovery, setDocsRecoveryIdentity } from "@/components/docs/docs-editor-recovery";
 import { sendPageView } from "@/data/page-views-client";
+import { startNavigation } from "@/lib/page-reads";
 import { SITE_NAME } from "@/lib/site";
 
 /** Share documentation state across the header, reader and app routes. */
@@ -49,6 +50,9 @@ function ShellContent({ children }: { children: ReactNode }) {
   const nextRole = ROLES[(ROLES.indexOf(identity.role) + 1) % ROLES.length]!;
   // One page view per signed-in page, on first load and on each client navigation.
   useEffect(() => sendPageView(pathname), [pathname]);
+  // The page's clock starts in a layout effect, which runs before every page effect, so content already cached is timed.
+  const search = useSearchParams().toString();
+  useLayoutEffect(() => startNavigation(), [pathname, search]);
 
   return (
     <div className="app-atmosphere grid h-screen w-full grid-cols-1 min-w-0 max-w-full grid-rows-[auto_1fr] min-h-0 overflow-clip">

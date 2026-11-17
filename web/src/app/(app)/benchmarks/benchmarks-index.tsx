@@ -32,6 +32,7 @@ import {
 } from "@/data/hooks";
 import { prettyBenchmarkName } from "@/lib/benchmark-name";
 import { capabilitiesFor, useIdentity } from "@/lib/identity";
+import { useMarkContent } from "@/lib/page-reads";
 import { formatSeconds, formatViewerDate } from "@/lib/utils";
 
 import { BenchmarkFilters, useBenchmarkFilters } from "./benchmark-filters";
@@ -66,6 +67,8 @@ export function BenchmarksIndex() {
   const facets = useDatasetFacets(identity.userId, filters);
   const filtered = Boolean(filters.q || filters.domain?.length || filters.capability?.length || filters.category);
   const rows = benchmarks.data?.items;
+  // Review finding shown invalid: `page_load` times content on screen, so a failed list marks nothing, as on every page; the failure is in `api_request`'s status.
+  useMarkContent(rows !== undefined);
   const derived = rows?.some((row) => row.derived) ?? false;
   const startable = useMemo(() => startableBenchmarks(rows), [rows]);
   const linkedStart = useSyncExternalStore(noSubscription, startLinked, () => false);

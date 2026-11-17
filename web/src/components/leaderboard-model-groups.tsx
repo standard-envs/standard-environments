@@ -10,6 +10,7 @@ import { type GroupOwnerKind } from "@/data/leaderboard-group-owners";
 import { effortLabel } from "@/lib/effort-label";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import { useBuildingWake } from "@/lib/live-events";
+import { useMarkContent } from "@/lib/page-reads";
 import { duplicateGroupName, fetchModelGroupDefault, fetchModelGroupPage, fetchModelGroupSettings, fetchModelGroupSummary, modelGroupAudienceSchema, modelGroupKey, type ModelGroupAudience } from "@/data/leaderboard-model-groups";
 import { qaEvidenceChoicesKey } from "@/data/task-qa-client";
 import { BenchmarkFreshness } from "./benchmark-freshness";
@@ -157,6 +158,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   useRestFollowsStoredRow(restKey, live);
   useBuildingWake(restQuery.data, benchmarkId, restKey);
   const query = pageReadResult(restQuery, live.page, live.freshAfter, live.updatedAt);
+  useMarkContent(query.data !== undefined || noPage);
   // The rules list names each group's effort as its row does, the level its runs ran at rather than the request.
   // A page holds 50 groups and the largest setup has 7 (2026-11-09), so every saved group is on it.
   const shownEfforts = useMemo(() => new Map((query.data?.items ?? []).flatMap((row) => ("model_group_id" in row ? [[String(row.model_group_id), effortLabel(row.configuration)] as const] : []))), [query.data]);

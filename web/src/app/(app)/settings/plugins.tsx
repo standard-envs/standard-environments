@@ -1,5 +1,6 @@
 "use client";
 
+import { useMarkContent } from "@/lib/page-reads";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -100,6 +101,7 @@ export function Plugins() {
     queryKey: [...PLUGINS_KEY, identity.userId, capabilities.isAdmin],
     queryFn: ({ signal }) => (capabilities.isAdmin ? fetchPluginSettings(signal) : fetchOwnPluginPicks(signal)),
   });
+  useMarkContent(plugins.data !== undefined);
   // A name the viewer's list lacks, or one not loaded yet, shows the tiles by design
   // ("shows the tiles when the URL names a plugin the viewer cannot see").
   if (params.get("plugin") === HARBOR_CHECKS.plugin) {

@@ -15,6 +15,7 @@ import { fetchTrialSetObservability, loadRunTraces } from "@/data/run-observabil
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import groupsSummary from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
 import { labelFor } from "@/components/analyze-board/board-model";
+import { loads, visitFresh } from "@/test/beacons";
 
 /** Loaded parent submitters authorize model rows without extra ownership reads. */
 it("uses the parent run list for model-row ownership without fetching each full run", async () => {
@@ -682,6 +683,13 @@ it("shows a public benchmark's stored board on Metrics and exports its lineup by
   expect(fetchTrialSetObservability).toHaveBeenCalledWith(`row:${xhigh.id}`, [...xhigh.trial_ids].sort(), expect.any(AbortSignal));
   expect(buildExport).toHaveBeenLastCalledWith(expect.any(Array), expect.objectContaining({ runIds: [] }));
   expect(vi.mocked(buildExport).mock.lastCall![0].flatMap((report) => report.executions.map((e) => e.lineage))).toEqual(xhigh.trial_ids.map(() => undefined));
+});
+
+it("times a public benchmark's Metrics view once the rows its board is built from are read", async () => {
+  visitFresh(`/?view=analyze&compare=${FIRST}`);
+  mount("dataset");
+  expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeInTheDocument();
+  expect(loads()).toHaveLength(1);
 });
 
 it("shows a public benchmark with no saved group a create prompt and reads no page or board", async () => {

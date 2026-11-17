@@ -76,7 +76,7 @@ export class BenchmarkCache {
   /** Read through the worker's cross-tab request coordinator. */
   async fetch(url: string, signal?: AbortSignal | null): Promise<Response> {
     signal?.throwIfAborted();
-    const request = this.call<WireResponse>({ operation: "fetch", url: new URL(url, location.origin).href });
+    const request = this.call<WireResponse>({ operation: "fetch", url: new URL(url, location.origin).href, referrer: location.href });
     const wire = await abortable(request, signal);
     return new Response(wire.body, { status: wire.status, statusText: wire.statusText, headers: wire.headers });
   }

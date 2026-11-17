@@ -1,5 +1,6 @@
 "use client";
 
+import { useMarkContent } from "@/lib/page-reads";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
@@ -161,6 +162,7 @@ export function Repositories() {
   const { identity } = useIdentity();
   const userId = identity.userId;
   const sources = useRepoSources();
+  useMarkContent(sources.data !== undefined);
   const [error, setError] = useState<string | null>(null);
   // Held per user, so switching identity never shows another account's repositories.
   const [received, setReceived] = useState<{

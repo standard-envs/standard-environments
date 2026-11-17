@@ -57,6 +57,7 @@ import { customBenchmarkSource } from "@/data/run-groups-client";
 import { useChatAccess } from "@/data/chat-access";
 import { accessFailure } from "@/lib/benchmark-cache/provider";
 import { useIdentity } from "@/lib/identity";
+import { useMarkContent, ViewShown } from "@/lib/page-reads";
 import { CUSTOM_BENCHMARK_VIEWS } from "@/lib/benchmark-views";
 import { type BenchmarkView as View, replaceUrl, useUrlParam, useUrlView } from "@/lib/url-view";
 import { ViewTab } from "@/components/view-tab";
@@ -149,6 +150,7 @@ function CustomBenchmarkDetailView({
   if (view === "qa" && !qaOpened) setQaOpened(true);
   // Member pages are needed only when Tasks or the Task QA evidence picker opens.
   const members = useCustomBenchmarkMembers(identity.userId, benchmarkId, view === "tasks" || qaOpened);
+  useMarkContent(view === "tasks" && members.data !== undefined);
   // Run counts move only when a run group over this benchmark settles; members are reread
   // then, never on a timer, since a reread walks every member page.
   useMembersRefreshOnSettle(identity.userId, source, benchmarkId);
@@ -517,39 +519,43 @@ function CustomBenchmarkDetailView({
           ) : null}
           {qaOpened && (qaMine || qaAccess.failed) ? (
             <div ref={qaWorkspace} hidden={view !== "qa"} data-view="qa" className={view === "qa" ? "min-h-0 flex-1" : undefined}>
-              <TaskQa
-                inline
-                benchmarkId={benchmarkId}
-                availableTasks={(members.data ?? []).map(({ task }) => ({ id: task.id, title: task.title }))}
-                availableTasksPending={!members.data && members.isPending}
-                availableTasksError={!members.data ? members.error?.message : undefined}
-                onRetryAvailableTasks={() => void members.refetch()}
-                issueId={issue}
-                onIssueLeft={() => {
-                  const url = new URL(window.location.href);
-                  url.searchParams.delete("issue");
-                  replaceUrl(`${url.pathname}${url.search}`);
-                }}
-              />
+              <ViewShown.Provider value={view === "qa"}>
+                <TaskQa
+                  inline
+                  benchmarkId={benchmarkId}
+                  availableTasks={(members.data ?? []).map(({ task }) => ({ id: task.id, title: task.title }))}
+                  availableTasksPending={!members.data && members.isPending}
+                  availableTasksError={!members.data ? members.error?.message : undefined}
+                  onRetryAvailableTasks={() => void members.refetch()}
+                  issueId={issue}
+                  onIssueLeft={() => {
+                    const url = new URL(window.location.href);
+                    url.searchParams.delete("issue");
+                    replaceUrl(`${url.pathname}${url.search}`);
+                  }}
+                />
+              </ViewShown.Provider>
             </div>
           ) : null}
 
           {/* Prompts stays mounted once opened: its editors hold the only copy of unsaved text. */}
           {promptsOpened && hasPrompts ? (
             <div hidden={view !== "prompts"} data-view="prompts">
-              <PromptsWorkspace
-                benchmarkId={benchmarkId}
-                devUserId={identity.userId}
-                onLaunched={(groups) => {
-                  const url = new URL(window.location.href);
-                  // New launches are unfinished; keep completed comparisons while showing progress.
-                  if (groups[0]) url.searchParams.set("group", groups[0].groupId);
-                  window.history.replaceState(null, "", `${url.pathname}${url.search}`);
-                  selectView("runs");
-                }}
-                readOnly={!settingsEditable}
-                canPick={data.canShare === true}
-              />
+              <ViewShown.Provider value={view === "prompts"}>
+                <PromptsWorkspace
+                  benchmarkId={benchmarkId}
+                  devUserId={identity.userId}
+                  onLaunched={(groups) => {
+                    const url = new URL(window.location.href);
+                    // New launches are unfinished; keep completed comparisons while showing progress.
+                    if (groups[0]) url.searchParams.set("group", groups[0].groupId);
+                    window.history.replaceState(null, "", `${url.pathname}${url.search}`);
+                    selectView("runs");
+                  }}
+                  readOnly={!settingsEditable}
+                  canPick={data.canShare === true}
+                />
+              </ViewShown.Provider>
             </div>
           ) : null}
           {view === "leaderboard" ? <CustomBenchmarkLeaderboard benchmarkId={benchmarkId} devUserId={identity.userId} canEdit={settingsEditable} canLaunch={launchable} canConvert={published && launchable} /> : null}

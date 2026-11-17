@@ -9,6 +9,7 @@ import { fetchAnalyzeBoard, fetchAnalyzeBoardStatus } from "@/data/analyze-board
 import { buildExport } from "@/data/analysis-export";
 import { configurationKey } from "@/data/observability";
 import { PRESETS } from "@/lib/identity-store";
+import { loads, visitFresh } from "@/test/beacons";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import groupsSummary from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
@@ -58,6 +59,23 @@ it("opens Metrics on the setup's board once the benchmark has a saved model grou
   expect(screen.getByRole("button", { name: "Model groups" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.queryByLabelText("Leaderboard group")).not.toBeInTheDocument();
   expect(await screen.findByText(/when this setup's scores last changed/)).toBeInTheDocument();
+});
+
+it("times Metrics when the Model groups choice settles, not when the Standard rows it may replace arrive", async () => {
+  remember("custom", "models");
+  visitFresh("/?view=analyze");
+  withSetup();
+  const answered = vi.mocked(fetchCustomBenchmarkJson).getMockImplementation()!;
+  let settle!: () => void;
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path, init) => path.includes("/model-groups/summary")
+    ? new Promise((resolve) => { settle = () => resolve(settings()); }) : answered(path, init));
+  mount("custom");
+  await waitFor(() => expect(vi.mocked(fetchCustomBenchmarkJson).mock.calls.some(([path]) => String(path).includes("/leaderboard?"))).toBe(true));
+  await waitFor(() => expect(settle).toBeTypeOf("function"));
+  expect(loads()).toEqual([]);
+  settle();
+  expect(await screen.findByText(/when this setup's scores last changed/)).toBeInTheDocument();
+  await waitFor(() => expect(loads()).toHaveLength(1));
 });
 
 it("opens Standard when the viewer chose Standard, without reading the model setup", /** A remembered Standard choice opens Standard and reads no model setup. */ async () => {

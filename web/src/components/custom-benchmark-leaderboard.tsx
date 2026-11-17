@@ -14,6 +14,7 @@ import { ComparisonScope, useLeaderboardComparison } from "@/components/leaderbo
 import { RowRoundProgress, incompleteRowRounds } from "@/components/round-completion";
 import { ScoresStatus } from "@/components/scores-status";
 import { useLeaderboardSort } from "@/lib/leaderboard-sort";
+import { useMarkContent } from "@/lib/page-reads";
 
 /** Rank configurations by fractional mean score over complete benchmark rounds. */
 function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, canLaunch = canEdit, canConvert = false }: {
@@ -27,6 +28,7 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
 }) {
   const { sort, setSort } = useLeaderboardSort();
   const { settings, query, groupsQuery, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored } = useLeaderboardComparison({ benchmarkId, devUserId, canEdit, sort });
+  useMarkContent(navigationRestored && query.data !== undefined);
   if (!navigationRestored || query.isPending) return <section aria-label="Overall leaderboard" className="space-y-4 p-4">{settings}<p className="text-muted">Loading leaderboard…</p></section>;
   if (query.isError && (!query.data || accessFailure(query.error))) {
     return (
