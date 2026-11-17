@@ -3,10 +3,15 @@ that fit smallest first, and the row that stops that count is the binding metric
 
 from __future__ import annotations
 
+from collections import Counter
+from dataclasses import replace
+
 from test_gcp_batch_placement import SUBNET, FakeCapacity, _quotas, _settings
 
+from ge_core.gcp_batch.machine_types import launched_on
 from ge_core.gcp_batch.placement import (
     BOOT_DISK_METRIC,
+    GLOBAL_CPUS_METRIC,
     PlacementCandidate,
     QuotaPacing,
     binding_metric,
@@ -48,7 +53,7 @@ async def _fit(capacity: FakeCapacity, needs: list[LaunchNeed]):
         capacity,
         machine_type="e2-standard-4",
         vm_count=len(needs),
-        needs=needs,
+        needs=Counter(needs),
     )
     return found[0] if found else None
 
@@ -81,6 +86,19 @@ async def test_siblings_that_all_fit_are_a_full_fit():
     assert (fitted.available_vm_count, fitted.pacing) == (3, None)
 
 
+async def test_the_project_wide_cpu_cap_counts_each_siblings_own_size():
+    """The region holds all three, but the project has 12 vCPUs left: 4 + 4 fit and
+    the 8-vCPU sibling does not, so CPUS_ALL_REGIONS paces the wave at two."""
+    capacity = _capacity(cpus=100.0)
+    capacity.project[GLOBAL_CPUS_METRIC] = (64.0, 52.0)
+    fitted = await _fit(capacity, [EIGHT, LaunchNeed(), LaunchNeed()])
+    assert fitted is not None
+    assert fitted.available_vm_count == 2
+    assert fitted.pacing == QuotaPacing(
+        metric=GLOBAL_CPUS_METRIC, headroom=12.0, limit=64.0
+    )
+
+
 async def test_a_sibling_left_out_does_not_hold_back_one_that_fits():
     """A 4-vCPU sibling with a 500 GB disk misses 100 GB of SSD, yet the 8-vCPU one
     with 50 GB fits in 10 vCPUs: one VM starts, and SSD names the shortfall."""
@@ -103,14 +121,17 @@ async def test_the_binding_metric_prices_the_smallest_sibling():
     holding a 4-vCPU sibling is not held at zero by CPUS."""
     capacity = _capacity(cpus=6.0)
     held = await binding_metric(
-        _one_region(), capacity, requested_machine_type=None, needs=[EIGHT, EIGHT]
+        _one_region(),
+        capacity,
+        requested_machine_type=None,
+        needs=Counter([EIGHT, EIGHT]),
     )
     assert held.metric == "CPUS"
     open_ = await binding_metric(
         _one_region(),
         capacity,
         requested_machine_type=None,
-        needs=[EIGHT, LaunchNeed()],
+        needs=Counter([EIGHT, LaunchNeed()]),
     )
     assert open_.metric is None and open_.eligible_now
 
@@ -152,7 +173,7 @@ async def test_a_family_too_small_for_every_sibling_is_not_eligible():
         _n2_and_e2_capacity(64.0),
         requested_machine_type=None,
         vm_count=2,
-        needs=[sixty_four, sixty_four],
+        needs=Counter([sixty_four, sixty_four]),
     )
     assert [(e.index, e.available_vm_count) for e in found] == [(0, 1)]
 
@@ -166,7 +187,7 @@ async def test_a_group_no_family_can_launch_is_still_placed_for_its_refusals():
         _n2_and_e2_capacity(64.0),
         requested_machine_type=None,
         vm_count=2,
-        needs=[huge, huge],
+        needs=Counter([huge, huge]),
     )
     assert [e.available_vm_count for e in found] == [2, 2]
 
@@ -178,3 +199,59 @@ async def test_a_sibling_naming_its_type_counts_that_type_fitted_to_the_candidat
     fitted = await _fit(_capacity(cpus=20.0), [named, named])
     assert fitted is not None
     assert fitted.available_vm_count == 1
+
+
+#: 16 vCPUs and 128 GiB, declared: alone it launches e2-highmem-16, as e2-highmem
+#: tops out there, but n2-highmem-32 on N2, which also holds the host reserve.
+BIG = LaunchNeed(cpus=16, memory_mib=131072, declared=True)
+
+
+def test_a_launched_sibling_counts_the_type_its_follow_fits():
+    """Launched on e2-standard-4, BIG's follow onto n2-standard-4 fits e2-highmem-16
+    to n2-highmem-16; not yet launched it sizes to n2-highmem-32 there."""
+    launched = replace(BIG, submitted_on="e2-standard-4")
+    assert launched_on(BIG, "e2-standard-4") == "e2-highmem-16"
+    assert launched_on(BIG, "n2-standard-4") == "n2-highmem-32"
+    assert launched_on(launched, "n2-standard-4") == "n2-highmem-16"
+
+
+def test_a_launched_sibling_that_kept_the_groups_type_takes_each_type():
+    """A 4-vCPU, 8 GiB task launched on e2-standard-4 as it was follows onto
+    n2-standard-8 unchanged; not yet launched it sizes down to n2-standard-4."""
+    four = LaunchNeed(cpus=4, memory_mib=8192, declared=True)
+    assert launched_on(four, "e2-standard-4") == "e2-standard-4"
+    assert launched_on(four, "n2-standard-8") == "n2-standard-4"
+    kept = replace(four, submitted_on="e2-standard-4")
+    assert launched_on(kept, "n2-standard-8") == "n2-standard-8"
+
+
+async def test_a_re_pick_fits_a_launched_sibling_at_its_follow():
+    """A sibling launched on E2 (no E2 room left) re-picks to N2 with 16 vCPUs: its
+    follow, n2-highmem-16, fits; n2-highmem-32 would leave no candidate."""
+    settings = _settings(
+        placements=[
+            PlacementCandidate(
+                region=region,
+                zones=[f"{region}-b"],
+                subnetwork=SUBNET,
+                machine_types=[machine_type],
+            )
+            for region, machine_type in (
+                ("us-east1", "e2-standard-4"),
+                ("us-east4", "n2-standard-4"),
+            )
+        ]
+    )
+    quotas = _quotas("us-east1", cpus=0.0) | _quotas("us-east4", cpus=16.0)
+    quotas[("us-east4", "N2_CPUS")] = (16.0, 0.0)
+    capacity = FakeCapacity(
+        quotas, {"us-east1-b": {"e2-standard-4"}, "us-east4-b": {"n2-standard-4"}}
+    )
+    found = await group_eligible_candidates(
+        settings,
+        capacity,
+        requested_machine_type=None,
+        vm_count=1,
+        needs=Counter([replace(BIG, submitted_on="e2-standard-4")]),
+    )
+    assert [(f.region, f.available_vm_count) for f in found] == [("us-east4", 1)]

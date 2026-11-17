@@ -11,7 +11,8 @@ depends_on = None
 
 
 def upgrade() -> None:
-    """One typed row per job the worker has derived a need for; no row is rewritten."""
+    """One typed row per job the worker has derived a need for; its launch only adds the
+    type it launched on."""
     op.create_table(
         "job_launch_needs",
         sa.Column(
@@ -22,11 +23,12 @@ def upgrade() -> None:
         ),
         sa.Column("cpus", sa.Integer(), nullable=False),
         sa.Column("memory_mib", sa.Integer(), nullable=False),
-        sa.Column("at_once", sa.Integer(), nullable=False),
+        sa.Column("trials", sa.Integer(), nullable=False),
         sa.Column("declared", sa.Boolean(), nullable=False),
         sa.Column("reserve", sa.Boolean(), nullable=False),
         sa.Column("floor", sa.Text(), nullable=True),
         sa.Column("boot_disk_gb", sa.Integer(), nullable=False),
+        sa.Column("submitted_on", sa.Text(), nullable=True),
         sa.CheckConstraint(
             "cpus >= 0 AND memory_mib >= 0 AND boot_disk_gb >= 0",
             name="sizes_non_negative",

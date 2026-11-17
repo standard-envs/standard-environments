@@ -31,6 +31,7 @@ import logging
 import math
 import shutil
 import time
+from collections import Counter
 from collections.abc import (
     AsyncIterator,
     Awaitable,
@@ -1358,7 +1359,7 @@ class JobService:
                     0.0,
                     0.0,
                 )
-            needs = await self._group_needs(job)
+            needs = await self._group_needs(job, runner)
             disk = _requested_boot_disk(kwargs)
             eligible = await group_eligible_candidates(
                 settings,
@@ -1390,12 +1391,16 @@ class JobService:
 
         return pick
 
-    async def _group_needs(self, job: JobSubmission) -> list[LaunchNeed] | None:
+    async def _group_needs(
+        self, job: JobSubmission, runner: JobRunner
+    ) -> Mapping[LaunchNeed, int] | None:
         """*job*'s siblings' kept needs, read in a short session of its own; None
         outside a run group."""
         async with self._sessionmaker() as session:
             group_id = await store.run_group_id(session, job.job_id)
-            return None if group_id is None else await _sibling_needs(session, group_id)
+            if group_id is None:
+                return None
+            return await _sibling_needs(session, group_id, runner)
 
     async def _with_observer(
         self,
@@ -1511,7 +1516,7 @@ class JobService:
                 gcp, requested = phase_placement(
                     self._services.settings.gcpbatch, spec.environment_kwargs
                 )
-                needs = await _sibling_needs(session, group_id)
+                needs = await _sibling_needs(session, group_id, runner)
                 first = await self._first_eligible_placement(
                     runner,
                     settings=gcp,
@@ -1603,7 +1608,7 @@ class JobService:
         provisioning_model: str = "STANDARD",
         boot_disk_gb: int | None = None,
         stockouts: Mapping[tuple[str, str], datetime] | None = None,
-        needs: Sequence[LaunchNeed] | None = None,
+        needs: Mapping[LaunchNeed, int] | None = None,
     ) -> EligibleCandidate:
         """Headroom must cover every sibling (KTD3) on the machine type the runner
         will try at each candidate (Devin r10); no client means declared order."""
@@ -2330,6 +2335,8 @@ class JobService:
             await session.flush()
         if job.cancel_requested_at is not None:
             await self._finish_cancellation(session, job)
+        if placed := spec.environment_kwargs.get("placement_machine_type"):
+            await self._keep_submitted_on(job.job_id, str(placed))
         logger.info(
             "launched job %s ref=%s output=%s",
             job.job_id,
@@ -5842,6 +5849,16 @@ class JobService:
                 row.due_at = None
             await session.commit()
 
+    async def _keep_submitted_on(self, job_id: UUID, machine_type: str) -> None:
+        """Note the group's type a launched run-group child sized itself on, in a short
+        session of its own, so its group's later picks price its follow."""
+        try:
+            async with self._sessionmaker() as session:
+                await store.record_submitted_on(session, job_id, machine_type)
+                await session.commit()
+        except Exception as exc:  # noqa: BLE001 -- a missed note never fails a launch
+            logger.warning("launched type of job %s not kept: %r", job_id, exc)
+
     async def _keep_launch_need(self, job_id: UUID, run_id: str) -> None:
         """Keep a run-group child's launch need once its images bind, derived with no
         transaction open, so a pick reads each sibling's need and derives none."""
@@ -7165,11 +7182,21 @@ def _requested_boot_disk(kwargs: Mapping[str, Any]) -> int | None:
     return int(requested) if requested else None
 
 
-async def _sibling_needs(session: AsyncSession, group_id: UUID) -> list[LaunchNeed]:
-    """Every sibling's kept launch need; one with none kept yet counts at the group's
-    own type and disk, as every sibling did before needs were kept."""
-    stored = await store.run_group_launch_needs(session, group_id)
-    return [need or LaunchNeed() for need in stored.values()]
+async def _sibling_needs(
+    session: AsyncSession, group_id: UUID, runner: JobRunner
+) -> Counter[LaunchNeed]:
+    """How many siblings hold each kept need at the trials per VM its row allows now;
+    one with none kept counts at the group's own type and disk, as before."""
+    at_once = getattr(runner, "at_once", None)
+    unkept, shapes = await store.run_group_launch_needs(session, group_id)
+    needs: Counter[LaunchNeed] = Counter()
+    if unkept:
+        needs[LaunchNeed()] += unkept
+    for need, stamp, siblings in shapes:
+        if at_once is not None:
+            need = replace(need, at_once=at_once(need.trials, stamp))
+        needs[need] += siblings
+    return needs
 
 
 def _provisioning_model(kwargs: Mapping[str, Any], settings: GcpBatchSettings) -> str:

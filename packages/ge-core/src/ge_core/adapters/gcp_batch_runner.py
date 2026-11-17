@@ -112,12 +112,13 @@ from ge_core.gcp_batch.registry import (
 from ge_core.gcp_batch.shape import (
     DeclaredTask,
     LaunchNeed,
+    at_once_of,
     declared_task,
     run_seconds,
     sized_from_peak,
     sizes,
+    trial_count,
     trial_waves,
-    trials_at_once,
     type_memory_mib,
 )
 from ge_core.gcp_batch.shape import (
@@ -129,6 +130,7 @@ from ge_core.harbor.compose_networks import resolved_bounded_compose
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR, EvidenceCleanupResult
 from ge_core.harbor.guarded_environment import CONTAINER_CPUS_ENV, CONTAINER_MEMORY_ENV
 from ge_core.harbor.image_sources import EXECUTED_COMPOSE_FILE
+from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
 from ge_core.metering.shapes import machine_shape
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import (
@@ -2769,6 +2771,11 @@ class GcpBatchRunner:
             )
         return {**platform_images, **images}
 
+    def at_once(self, trials: int, stated: Any) -> int:
+        """How many of a job's *trials* share one VM: the *stated* stamp its row holds,
+        else the runner's own concurrency; a group's fit applies it at each pick."""
+        return at_once_of(trials, stated, self._n_concurrent_trials)
+
     async def launch_need(self, spec: JobSpec) -> LaunchNeed | None:
         """The VM need and disk `submit` gives *spec*, for a group's quota check; None
         when its shape is refused or a read fell back to a default, so none is kept."""
@@ -2784,6 +2791,8 @@ class GcpBatchRunner:
             )
         except GcpBatchRefused:
             return None
+        # An unread need is not kept, so its sibling counts at the group's disk as on
+        # main; a partial lower bound would persist under ON CONFLICT DO NOTHING.
         return shape.need if shape.need_read else None
 
     async def _submit_shape(
@@ -2902,7 +2911,8 @@ class GcpBatchRunner:
         # A CPU type the launch names is also the floor: tasks raise it, never lower it.
         floor = _cpu_machine_type(kwargs) if _job_named_machine_type(kwargs) else None
         in_place = bool(kwargs.get(GRADED_IN_PLACE))
-        at_once = trials_at_once(spec.harbor_job_config, self._n_concurrent_trials)
+        trials = trial_count(spec.harbor_job_config)
+        at_once = self.at_once(trials, spec.harbor_job_config.get(LANE_RESERVATION_KEY))
 
         def phase_need(
             phase: str, cpus: int, memory_mib: int, compose: tuple[int, int] = (0, 0)
@@ -2917,6 +2927,7 @@ class GcpBatchRunner:
                 cpus=max(cpus, compose[0]),
                 memory_mib=max(memory_mib, compose[1]),
                 at_once=at_once,
+                trials=trials,
                 declared=bool(cpus and memory_mib),
                 reserve=compose[1] > memory_mib,
                 floor=floor,
@@ -2982,10 +2993,14 @@ class GcpBatchRunner:
         for reference in sorted(set(images.values())):
             counter = getattr(clients.images, "compressed_bytes_for", None)
             try:
-                image_bytes += (await counter(reference) or 0) if counter else 0
+                size = await counter(reference) if counter else 0
             except Exception:  # noqa: BLE001 -- an unreadable size keeps the default disk
                 logger.warning("image size of %s unreadable", reference)
                 read = False
+                continue
+            # A registry that cannot say (a timeout, a non-200) leaves the disk a guess.
+            read = read and size is not None
+            image_bytes += size or 0
         # The configured type, not a named GPU one, sets the ceiling: no job names an A3
         # type (0 of 8,168) and the longest task declares 24 h (checked 2026-10-29).
         short = provisioning_model == "FLEX_START" or (

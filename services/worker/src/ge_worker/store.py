@@ -18,7 +18,7 @@ in flight. At-least-once, not exactly-once: ingestion is idempotent (`ingest.py`
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import asdict, fields
+from dataclasses import fields
 from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple
 from uuid import UUID
@@ -671,30 +671,49 @@ def _siblings_needing_vms(group_id: UUID, *columns: Any) -> sa.Select[Any]:
     )
 
 
+#: A need's kept fields: trials per VM are read from the job's row at each pick,
+#: since a claim's lane reservation can still lower them after the need is kept.
+KEPT_NEED_FIELDS = tuple(f.name for f in fields(LaunchNeed) if f.name != "at_once")
+
+
 async def run_group_launch_needs(
     session: AsyncSession, group_id: UUID
-) -> dict[UUID, LaunchNeed | None]:
-    """Each sibling `run_group_vm_count` counts, with its stored launch need; None
-    where none is stored yet."""
-    names = [field.name for field in fields(LaunchNeed)]
+) -> tuple[int, list[tuple[LaunchNeed, Any, int]]]:
+    """How many siblings `run_group_vm_count` counts have no need kept yet, and the
+    rest as one row per kept need and current lane stamp, with its sibling count."""
+    kept = [getattr(JobLaunchNeed, name) for name in KEPT_NEED_FIELDS]
+    # Unkept siblings group as one row, whatever their stamps; grouping by the label
+    # keeps the stamp's bound key out of a second copy of the expression.
+    stamp = sa.type_coerce(
+        sa.case(
+            (JobLaunchNeed.job_id.is_(None), sa.null()),
+            else_=JobSubmission.harbor_job_config[LANE_RESERVATION_KEY],
+        ),
+        JSONB,
+    ).label("lane_stamp")
     rows = await session.execute(
         _siblings_needing_vms(
             group_id,
-            RunGroupAttemptCurrentExecution.job_id,
-            *(getattr(JobLaunchNeed, name) for name in names),
+            *kept,
+            stamp,
+            sa.func.count(sa.distinct(RunGroupAttemptCurrentExecution.job_id)).label(
+                "siblings"
+            ),
         )
         .outerjoin(
             JobLaunchNeed,
             JobLaunchNeed.job_id == RunGroupAttemptCurrentExecution.job_id,
         )
-        .distinct()
+        .group_by(*kept, sa.literal_column("lane_stamp"))
     )
-    return {
-        row.job_id: None
-        if row.boot_disk_gb is None
-        else LaunchNeed(**{name: getattr(row, name) for name in names})
-        for row in rows
-    }
+    unkept, shapes = 0, []
+    for row in rows:
+        if row.boot_disk_gb is None:
+            unkept += row.siblings
+            continue
+        need = LaunchNeed(**{name: getattr(row, name) for name in KEPT_NEED_FIELDS})
+        shapes.append((need, row.lane_stamp, row.siblings))
+    return unkept, shapes
 
 
 async def record_launch_needs(
@@ -704,10 +723,32 @@ async def record_launch_needs(
     `job_id` so concurrent idempotent inserts cannot deadlock."""
     if not needs:
         return
+    kept = [
+        {
+            "job_id": job,
+            **{name: getattr(needs[job], name) for name in KEPT_NEED_FIELDS},
+        }
+        for job in sorted(needs)
+    ]
     await session.execute(
         pg_insert(JobLaunchNeed)
-        .values([{"job_id": job, **asdict(needs[job])} for job in sorted(needs)])
+        .values(kept)
         .on_conflict_do_nothing(index_elements=["job_id"])
+    )
+
+
+async def record_submitted_on(
+    session: AsyncSession, job_id: UUID, machine_type: str
+) -> None:
+    """Note the group's type *job_id* launched on, in a conditional write that changes
+    its kept need only when the type differs; a job with none kept changes nothing."""
+    await session.execute(
+        sa.update(JobLaunchNeed)
+        .where(
+            JobLaunchNeed.job_id == job_id,
+            JobLaunchNeed.submitted_on.is_distinct_from(machine_type),
+        )
+        .values(submitted_on=machine_type)
     )
 
 

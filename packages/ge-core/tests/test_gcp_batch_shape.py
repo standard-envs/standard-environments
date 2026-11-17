@@ -672,12 +672,14 @@ async def test_a_refused_shape_leaves_the_quota_check_its_own_disk(
         await h.runner.submit(spec)
 
 
-@pytest.mark.parametrize("unread", ["missing", "corrupt", "image size", "no store"])
+@pytest.mark.parametrize(
+    "unread", ["missing", "corrupt", "image size", "unknown size", "no store"]
+)
 async def test_a_launch_read_that_falls_back_leaves_no_need_to_keep(
     tmp_path, monkeypatch, unread
 ):
-    """A task file missing or unparsable, an image size unread, or no store to read
-    from gives no need to keep, so the group derives it again; `submit` still runs."""
+    """A task file missing or unparsable, an image size unread or unknown, or no store
+    to read from gives no need to keep; `submit` still runs."""
     from ge_core.gcp_batch.testing import FakeImages, Harness
 
     async def read(_storage, digest, _patterns):
@@ -686,11 +688,11 @@ async def test_a_launch_read_that_falls_back_leaves_no_need_to_keep(
             raise (FileNotFoundError if unread == "missing" else ValueError)(digest)
         return {"task.toml": PAYMENTS}
 
-    async def compressed_bytes_for(reference: str) -> int:
-        """1 GiB, or a registry that cannot answer."""
+    async def compressed_bytes_for(reference: str) -> int | None:
+        """1 GiB, or a registry that cannot answer: raising, or saying nothing."""
         if unread == "image size":
             raise ConnectionError(reference)
-        return GIB
+        return None if unread == "unknown size" else GIB
 
     monkeypatch.setattr("ge_core.adapters.gcp_batch_runner.read_bundle_files", read)
     h, quota = Harness(tmp_path), Harness(tmp_path / "quota")

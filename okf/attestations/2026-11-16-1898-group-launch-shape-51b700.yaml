@@ -82,3 +82,17 @@
   status: pass
   method: "Added packages/ge-core/src/ge_core/gcp_batch/machine_types.py beside placement.py in each note's frontmatter list (capacity-model sources, skill2env-authoring covers), since the machine-type parsers and quota-row map moved there and placement.py re-exports them; searched each body for placement, quota metric, family, machine type and vCPU and read the hits, none of which names where the parsers live. The rest of each note was not re-read."
   details: "Review round 1: the machine-type parsers, QUOTA_METRIC_BY_FAMILY, machine_shape and the per-sibling sizing rule moved from placement.py into gcp_batch/machine_types.py; only the frontmatter lists changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/1898-group-launch-shape"
+  at: "2026-11-17T06:29:16Z"
+  kind: reread
+  status: pass
+  method: "Read the run-group placement paragraph against store.run_group_launch_needs (its GROUP BY over KEPT_NEED_FIELDS and the lane stamp, count(DISTINCT job_id), the CASE folding unkept siblings into one row) and record_submitted_on, ge_worker.service._sibling_needs, _group_needs, _group_eligible_from and _keep_submitted_on, shape.trial_count and at_once_of, GcpBatchRunner.at_once, launch_need and _derived_shape's image-size read, and machine_types.launched_on, launches and placeable; the rest of the note was not re-read."
+  details: "Review round 3: a kept need carries the job's trial count, and each pick applies the runner's at_once to it with the row's current lane stamp, so a claim that lowers the stamp after ADMIT is counted; the pick's read returns one row per kept shape and stamp plus one for unkept siblings, and the fit takes each shape with its sibling count; a launch records the type it launched on with a conditional UPDATE so a resized sibling counts at its follow's fit_to; an image size the registry returns as None is an unread need."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/1898-group-launch-shape"
+  at: "2026-11-17T06:37:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sentence on launched siblings against machine_types.launched_on and GcpBatchRunner._status, which wraps a group follow in _SizedSiblingObserver only for a derived handle (_chosen); the rest of the note was not re-read."
+  details: "Review round 3: a sibling that launched on the group's type without resizing now counts as each candidate type, as its unwrapped follow launches it, rather than its need sized anew."

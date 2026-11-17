@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from functools import partial
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
@@ -529,7 +529,7 @@ async def group_eligible_candidates(
     provisioning_model: str = "STANDARD",
     boot_disk_gb: int | None = None,
     stockouts: Mapping[tuple[str, str], datetime] | None = None,
-    needs: Sequence[LaunchNeed] | None = None,
+    needs: Mapping[LaunchNeed, int] | None = None,
 ) -> list[EligibleCandidate]:
     """Ranked by available_vm_count descending (183) among unmarked candidates;
     stocked-out ones stay eligible behind them, oldest mark first (2026-09-28)."""
@@ -674,7 +674,7 @@ async def eligible_candidates(
     vm_count: int,
     provisioning_model: str = "STANDARD",
     boot_disk_gb: int | None = None,
-    needs: Sequence[LaunchNeed] | None = None,
+    needs: Mapping[LaunchNeed, int] | None = None,
 ) -> list[EligibleCandidate]:
     """Ranked by capacity (183), filtered to zones offering `machine_type` with room
     for one VM or more (180: partial fits are eligible)."""
@@ -866,7 +866,7 @@ async def binding_metric(
     requested_machine_type: str | None,
     provisioning_model: str = "STANDARD",
     boot_disk_gb: int | None = None,
-    needs: Sequence[LaunchNeed] | None = None,
+    needs: Mapping[LaunchNeed, int] | None = None,
 ) -> BindingMetric:
     """The metric holding every candidate at zero (183, fpFEO): a real metric means
     raise it, `UNKNOWN_METRIC` means wait, None means stockout with quota to spare."""

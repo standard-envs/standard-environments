@@ -5,10 +5,13 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.engine import Result
+from sqlalchemy.orm import ORMExecuteState, Session
 from test_placement_decision import (
     FakeCapacity,
     PlacementFakeRunner,
@@ -23,9 +26,11 @@ from test_placement_decision import (
 from ge_api.db.tables import JobLaunchNeed, JobSandboxImage
 from ge_core.config import GcpBatchSettings
 from ge_core.gcp_batch.placement import BOOT_DISK_METRIC, PlacementCandidate
-from ge_core.gcp_batch.shape import LaunchNeed
+from ge_core.gcp_batch.shape import LaunchNeed, at_once_of, trial_count
+from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
 from ge_core.ports.runner import JobSpec
 from ge_worker import store
+from ge_worker.studio_admission import reserve_lanes
 
 
 def _two_regions(machine_type: str) -> GcpBatchSettings:
@@ -63,6 +68,23 @@ class NeedsRunner(PlacementFakeRunner):
         if isinstance(need, Exception):
             raise need
         return LaunchNeed(**need)
+
+
+class TrialsRunner(NeedsRunner):
+    """A gcpbatch fake running four trials per VM unless a job's row allows fewer, as
+    the runner's own concurrency does."""
+
+    def at_once(self, trials: int, stated: Any) -> int:
+        """How many of a job's *trials* share a VM; four is this runner's own."""
+        return at_once_of(trials, stated, 4)
+
+    async def launch_need(self, spec: JobSpec) -> LaunchNeed:
+        """The table's need with *spec*'s trials, at the trials per VM it allows now."""
+        need = await super().launch_need(spec)
+        config = spec.harbor_job_config
+        trials = trial_count(config)
+        at_once = self.at_once(trials, config.get(LANE_RESERVATION_KEY))
+        return replace(need, trials=trials, at_once=at_once)
 
 
 class ImageSizedRunner(NeedsRunner):
@@ -208,11 +230,12 @@ async def test_a_pick_derives_no_need_and_counts_an_unadmitted_sibling_at_group_
 async def test_a_re_pick_reads_the_same_amount_however_large_the_group(
     session, users
 ) -> None:
-    """A re-pick over 2 or 8 siblings, one admitted, reads no task files and runs the
-    same database statements: the kept needs come back in one query."""
+    """A re-pick over 2 or 8 siblings of one shape, all but one admitted, reads no task
+    files and runs the same statements returning the same rows: one row a shape."""
 
-    async def reads(size: int) -> int:
-        """The statements one re-pick over *size* siblings sends to the database."""
+    async def reads(size: int) -> tuple[int, int]:
+        """The statements one re-pick over *size* siblings sends to the database, and
+        the rows they return."""
         _, jobs = await _seed_group(session, count=size)
         await session.commit()
         runner = NeedsRunner(
@@ -220,24 +243,35 @@ async def test_a_re_pick_reads_the_same_amount_however_large_the_group(
             needs={j.job_id: {"boot_disk_gb": 50} for j in jobs},
         )
         service = _service(session, runner, gcp=_two_regions("e2-standard-4"))
-        await _admit(service, session, jobs[0])
+        await _admit(service, session, *jobs[:-1])
         await session.refresh(jobs[0], ["sandbox_gpus", "sandbox_images"])
         runner.derived.clear()
         statements: list[str] = []
+        rows: list[int] = []
 
         def note(_conn: Any, _cursor: Any, statement: str, *_rest: Any) -> None:
             """Count each statement the pick sends to the database."""
             statements.append(statement)
 
+        def returned(state: ORMExecuteState) -> Result[Any] | None:
+            """Count the rows each select the pick runs returns, handing them on."""
+            if not state.is_select:
+                return None
+            frozen = state.invoke_statement().freeze()
+            rows.append(len(frozen.rewrite_rows()))
+            return frozen()
+
         engine = (await session.connection()).sync_connection
         sa.event.listen(engine, "before_cursor_execute", note)
+        sa.event.listen(Session, "do_orm_execute", returned)
         try:
             fitted, *_ = await service._group_eligible_from(jobs[0], runner)(0, size)
         finally:
+            sa.event.remove(Session, "do_orm_execute", returned)
             sa.event.remove(engine, "before_cursor_execute", note)
         assert fitted is not None and fitted.available_vm_count == size
         assert runner.derived == []
-        return len(statements)
+        return len(statements), sum(rows)
 
     assert await reads(2) == await reads(8)
 
@@ -311,22 +345,99 @@ async def test_a_re_pick_sizes_each_sibling_from_its_stored_need(
 
 
 async def test_a_stored_need_reads_back_every_field(session, users) -> None:
-    """Every field a need sizes by is kept: a stored need reads back as derived."""
-    group_id, jobs = await _seed_group(session, count=1)
+    """Every field a need sizes by is kept and reads back as derived, with the row's
+    lane stamp; trials per VM are not kept, since a claim can still lower them."""
+    group_id, jobs = await _seed_group(session, count=2)
+    jobs[0].harbor_job_config = {**jobs[0].harbor_job_config, LANE_RESERVATION_KEY: 2}
     need = LaunchNeed(
         cpus=6,
         memory_mib=12288,
-        at_once=3,
+        trials=6,
         declared=True,
         reserve=True,
         floor="n2-highmem-16",
         boot_disk_gb=70,
+        submitted_on="n2-standard-4",
     )
-    await store.record_launch_needs(session, {jobs[0].job_id: need})
+    await store.record_launch_needs(session, {jobs[0].job_id: replace(need, at_once=3)})
     await session.commit()
-    assert await store.run_group_launch_needs(session, group_id) == {
-        jobs[0].job_id: need
-    }
+    assert await store.run_group_launch_needs(session, group_id) == (1, [(need, 2, 1)])
+
+
+async def test_a_re_pick_counts_the_trials_per_vm_a_lane_reservation_left(
+    session, users
+) -> None:
+    """Two-attempt 2-vCPU siblings admitted two trials per VM keep e2-standard-4; once a
+    lane reservation stamps one trial, each sizes to e2-standard-2 and both fit 4."""
+    _, jobs = await _seed_group(session, count=2)
+    for job in jobs:
+        job.harbor_job_config = {**job.harbor_job_config, "n_attempts": 2}
+    await session.commit()
+    runner = TrialsRunner(
+        capacity=FakeCapacity({"us-east1": {"CPUS": 4.0}, "us-east4": {"CPUS": 0.0}}),
+        needs={
+            j.job_id: {
+                "cpus": 2,
+                "memory_mib": 4096,
+                "declared": True,
+                "boot_disk_gb": 50,
+            }
+            for j in jobs
+        },
+    )
+    service = _service(session, runner, gcp=_two_regions("e2-standard-4"))
+    await _admit(service, session, *jobs)
+    await session.refresh(jobs[0], ["sandbox_gpus", "sandbox_images"])
+    pick = service._group_eligible_from(jobs[0], runner)
+    before, *_ = await pick(0, 2)
+    assert before is not None and (before.index, before.available_vm_count) == (0, 1)
+    for job in jobs:
+        reserve_lanes(job, 1)
+    await session.commit()
+    await session.refresh(jobs[0], ["sandbox_gpus", "sandbox_images"])
+    after, *_ = await pick(0, 2)
+    assert after is not None and (after.index, after.available_vm_count) == (0, 2)
+
+
+async def test_a_launched_sibling_is_priced_at_its_follow_on_a_re_pick(
+    session, users
+) -> None:
+    """A 16-vCPU, 128 GiB sibling launched on e2-standard-4 keeps that type; when E2
+    fills, the re-pick counts its follow, n2-highmem-16, in N2's 16 vCPUs."""
+    _, [job] = await _seed_group(session, count=1)
+    await session.commit()
+    capacity = FakeCapacity({"us-east1": {"CPUS": 64.0}, "us-east4": {"N2_CPUS": 16.0}})
+    runner = NeedsRunner(
+        capacity=capacity,
+        needs={
+            job.job_id: {
+                "cpus": 16,
+                "memory_mib": 131072,
+                "declared": True,
+                "boot_disk_gb": 50,
+            }
+        },
+    )
+    gcp = GcpBatchSettings(
+        machine_type="e2-standard-4",
+        placements=[
+            PlacementCandidate(
+                region="us-east1", zones=["us-east1-b"], machine_types=["e2-standard-4"]
+            ),
+            PlacementCandidate(
+                region="us-east4", zones=["us-east4-a"], machine_types=["n2-standard-4"]
+            ),
+        ],
+    )
+    service = _service(session, runner, gcp=gcp)
+    await _admit(service, session, job)
+    await _launch(service, session, job)
+    kept = await session.get(JobLaunchNeed, job.job_id)
+    assert kept is not None and kept.submitted_on == "e2-standard-4"
+    capacity.headroom["us-east1"] = {"CPUS": 0.0}
+    await session.refresh(job, ["sandbox_gpus", "sandbox_images"])
+    fitted, *_ = await service._group_eligible_from(job, runner)(0, 1)
+    assert fitted is not None and (fitted.index, fitted.available_vm_count) == (1, 1)
 
 
 async def test_a_re_pick_reads_its_siblings_once(session, users, monkeypatch) -> None:

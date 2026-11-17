@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from ge_core.gcp_batch.gpus import gpu_of, machine_of
@@ -159,6 +159,13 @@ def launched_on(need: LaunchNeed, machine_type: str) -> str | None:
     # A GPU shape keeps its own size, as the runner never sizes one.
     if gpu_of(machine_type) is not None:
         return machine_type
+    if need.floor is None and need.submitted_on is not None:
+        derived = launch_type(need, need.submitted_on)
+        # A launched job counts as its follow launches: a resized one fits its own type
+        # (`_SizedSiblingObserver`), one that kept the group's type takes each type.
+        if derived is not None and derived != need.submitted_on:
+            return fit_to(machine_type, derived) or machine_type
+        return machine_type
     if need.floor is None:
         return launch_type(need, machine_type)
     derived = launch_type(need, need.floor)
@@ -173,23 +180,22 @@ def launches(
     machine_type: str,
     disk_gb: int,
     vm_count: int,
-    needs: Sequence[LaunchNeed] | None,
+    needs: Mapping[LaunchNeed, int] | None,
 ) -> Launches:
     """Each distinct launch on *machine_type*, smallest first, leaving out a sibling no
-    type there holds; without *needs*, all *vm_count* launch *machine_type*."""
+    type there holds; without *needs* (each with its sibling count), all *vm_count*."""
     if not needs:
         return [((machine_type, disk_gb), vm_count)]
-    counts = Counter(
-        (launched, need.boot_disk_gb or disk_gb)
-        for need in needs
-        if (launched := launched_on(need, machine_type)) is not None
-    )
+    counts: Counter[tuple[str, int]] = Counter()
+    for need, siblings in needs.items():
+        if (launched := launched_on(need, machine_type)) is not None:
+            counts[(launched, need.boot_disk_gb or disk_gb)] += siblings
     return sorted(counts.items(), key=lambda s: (machine_vcpus(s[0][0]), s[0][1]))
 
 
 def placeable(
-    needs: Sequence[LaunchNeed] | None, machine_types: Iterable[str]
-) -> Sequence[LaunchNeed] | None:
+    needs: Mapping[LaunchNeed, int] | None, machine_types: Iterable[str]
+) -> Mapping[LaunchNeed, int] | None:
     """*needs*, or None when no type of *machine_types* holds any of them: each then
     counts at the placed type, so its own `submit` refuses it rather than it waiting."""
     types = list(machine_types)
