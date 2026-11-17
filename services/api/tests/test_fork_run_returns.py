@@ -23,8 +23,9 @@ from test_dataset_reads_api import (
     _score,
 )
 from test_fork_origin import _fork_into_benchmark
-from test_fork_update import DOCKERFILE, FIXED_DOCKERFILE, _image, _origin, _update
+from test_fork_update import DOCKERFILE, FIXED_DOCKERFILE, _origin, _update
 from test_fork_update_catchup import _push
+from test_fork_updates_edge_cases import _image
 
 from ge_api.db.tables import (
     JobSubmission,
@@ -37,6 +38,7 @@ from ge_api.db.tables import (
 from ge_api.services import analyze_stats
 from ge_api.services.authoring import create_or_resume_fork_draft, write_draft_file
 from ge_api.services.dataset_leaderboard import community_scope, eligible_round_trials
+from ge_api.services.fork_run_returns import revalidate_returns
 from ge_api.services.private_versions import save_private_version
 from ge_api.services.run_visibility import (
     pinned_version_of,
@@ -53,7 +55,12 @@ from ge_core.ports.runner import RunStatus
 
 
 async def _fork(
-    session: AsyncSession, parent: Task, *, seed: str = "fork", version: int = 1
+    session: AsyncSession,
+    parent: Task,
+    *,
+    seed: str = "fork",
+    version: int = 1,
+    digest: str | None = None,
 ) -> Task:
     """A fork as `fork_task` writes it: the owner's private `<parent>-fork`, version 1,
     with the parent's digest as lineage and the parent's provenance."""
@@ -61,7 +68,7 @@ async def _fork(
         org=CURATOR,
         name=f"{parent.name}-fork",
         version=version,
-        digest=_digest(seed),
+        digest=digest or _digest(seed),
         archive_digest=_digest(f"{seed}-archive"),
         contributor_id=CURATOR,
         title=parent.title,
@@ -584,6 +591,62 @@ async def test_an_updated_fork_is_returned_only_when_it_binds_images_as_its_pare
     else:
         assert "images" in answer.json()["detail"]
         assert (await session.scalars(sa.select(TaskRunReturn))).all() == []
+
+
+@pytest.mark.parametrize("named", ["fork", "parent"])
+@pytest.mark.parametrize(
+    ("parent_links", "fork_links", "kept"),
+    [
+        pytest.param("", "", True, id="neither bound"),
+        pytest.param("a", "a", True, id="the same row"),
+        pytest.param("ab", "ba", True, id="the same rows in another order"),
+        pytest.param("a", "ab", False, id="the fork has another"),
+        pytest.param("ab", "a", False, id="the parent has another"),
+        pytest.param("a", "c", False, id="the same reference on another row"),
+        pytest.param("", "a", False, id="only the fork is bound"),
+        pytest.param("a", "", False, id="only the parent is bound"),
+    ],
+)
+async def test_revalidating_drops_a_return_only_when_its_tasks_bind_different_images(
+    session, users, named, parent_links, fork_links, kept
+) -> None:
+    """A return naming the task goes exactly when its fork and parent are bound to
+    different image rows, and then its family is queued for a rebuild."""
+    dataset = await _publication(session, name="source", seed="source", task_count=1)
+    parent = await _member(session, dataset, ordinal=0, seed="source")
+    fork = await _fork(session, parent)
+    rows = {
+        "a": await _image(session, "python:3.12-slim", "1"),
+        "b": await _image(session, "debian:12-slim", "2"),
+        "c": await _image(session, "python:3.12-slim", "3"),
+    }
+    for task, keys in ((parent, parent_links), (fork, fork_links)):
+        session.add_all(
+            TaskEnvironmentImage(task_id=task.task_id, image_id=rows[key].image_id)
+            for key in keys
+        )
+    session.add(
+        TaskRunReturn(
+            fork_task_id=fork.task_id,
+            fork_digest=fork.digest,
+            parent_task_id=parent.task_id,
+            parent_org=parent.org,
+            parent_name=parent.name,
+            parent_version=parent.version,
+        )
+    )
+    await session.flush()
+    await session.execute(sa.delete(ScoreRefreshQueue))
+
+    assert await revalidate_returns(session, [uuid4()]) == set()
+    named_task = fork if named == "fork" else parent
+    removed = await revalidate_returns(session, [named_task.task_id])
+    await session.flush()
+
+    assert removed == (set() if kept else {fork.task_id})
+    held = await session.scalar(sa.select(sa.func.count()).select_from(TaskRunReturn))
+    assert held == (1 if kept else 0)
+    assert await _queued(session, parent) == (0 if kept else 1)
 
 
 async def test_reading_a_family_stays_on_the_family_indexes(session) -> None:

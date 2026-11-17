@@ -124,3 +124,17 @@
   status: pass
   method: "Re-read the added sentences on when a version's bindings are written against every inherit_image_bindings and _link_images caller (forks.py 302-309, private_versions.py 55 and 216, fork_updates.py 636-649, review.py 539-542, ingest.py 763 and 796-803, repo_imports.py 847, bundles and upload_sessions created guards), fork_run_returns.bound_images and void_returns, and test_a_re_run_that_adds_an_image_link_voids_the_return_naming_that_task (three cases)."
   details: "A version's image bindings are written only as the version is created, except by the corpus re-import of an already indexed task, which can add a link to a fork or its parent; that re-import now voids the returns naming the task and queues their family, so a return never outlives the bindings it was made on."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1974-fork-update-followups"
+  at: "2026-11-17T04:56:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Returning a fork's runs paragraph (the binding-writers list, the corpus re-import exception and the revalidate sentences, the crash gap) against fork_run_returns.return_runs and revalidate_returns, ingest.py:773 and :811 and ingest_dataset's closing revalidate, test_fork_run_return_race.py (both orders, the 422) and the corpus re-import cases; and the one line naming test_fork_updates_edge_cases.py. The rest of the note was not re-read."
+  details: "Returns are revalidated after each side's own commit by one lock-free conditional DELETE, so whichever of a return and an image re-import commits second removes the stale return and return_runs answers 422; the lanes it touches (docker, gke, gcpbatch) are named."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/1974-fork-update-followups"
+  at: "2026-11-17T04:56:26Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited-fork pick paragraph's test citations and the covers list against services/api/tests/test_fork_lineage.py, which now holds the unedited_forks cases moved out of test_benchmark_builder_tools.py. The other sections were not re-read."
+  details: "The unedited-forks and deleted-version cases are cited from test_fork_lineage.py; no behavior changed."
