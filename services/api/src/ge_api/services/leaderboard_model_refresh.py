@@ -28,6 +28,10 @@ from ge_api.services.analyze_parts import (
     marks_of,
     scored_changes,
 )
+
+# Review (PR 04b, this import closes a loop through analyze_stats) does not hold: this
+# module already imported analyze_rebuild (`request_rebuilds`), analyze_stats imports it
+# at load too, and it loads only leaf modules, so no import order cycles.
 from ge_api.services.analyze_rebuild import RebuildPass
 from ge_api.services.leaderboard_model_groups import store_model_group_settings
 from ge_api.services.model_setup_tables import (
