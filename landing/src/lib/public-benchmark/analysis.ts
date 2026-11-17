@@ -97,7 +97,7 @@ const BAR_SHARE = 0.75;
 /** The smallest and largest ring beside the bars, in px; the largest keeps the tile from towering over the page. */
 const RING = { min: 300, max: 460 } as const;
 /** The ring's share of the row beside the bars, at any bar count. Measured live on 2026-11-17, 13 models drew a
- *  352px ring in a 1254px row, and this share keeps that size as bars join. */
+ *  352px ring in a 1254px row; this share gives that row a 351px ring as bars join. */
 const RING_SHARE = 0.28;
 /** The smallest plot in px, so a small ring never crushes the bars. */
 const PLOT_MIN = 240;
