@@ -174,7 +174,7 @@ as CheaperInference's does, under the same `GE_CHEAPERINFERENCE_BYOK_ENABLED`
 switch, with the same OpenAI-compatible Harbor channel and no new credential
 channel; its models are `deepseek/<model>`. DeepSeek is run-surface only; the
 judge dropdown does not offer it. Its static prices include DeepSeek's peak cache-hit
-rate (`ProviderPrice.input_cache_read_usd_per_million`, read 2026-10-18), which reaches
+rate (`ProviderPrice.input_cache_read_usd_per_million`, read 2026-10-18 and unchanged on the 2026-11-17 re-read, when `verified_on` moved to that day), which reaches
 both the catalog route price and the gateway registration.
 
 **Own-key upstreams (2026-10-22):** a stored Anthropic, OpenAI or OpenRouter API key

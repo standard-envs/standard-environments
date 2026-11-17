@@ -367,7 +367,10 @@ and reads `api_base`, `catalog_path` and `litellm_provider` from its provider's
 such row: `https://api.deepseek.com`, `/models`, litellm's native `deepseek`
 provider, and two models recorded live on 2026-09-22 (`deepseek-flash`,
 `deepseek-v4-pro`) priced at DeepSeek's published peak rates, since its
-`/models` lists no prices. `OpenAICompatibleModelsCatalog`
+`/models` lists no prices. Both rows were re-read on 2026-11-17 against DeepSeek's
+pricing page: all six figures were unchanged, and `verified_on` moved from
+2026-10-18 to 2026-11-17. Left at 2026-10-18, both passed the 30-day window on
+2026-11-17 and own-key launches were refused. `OpenAICompatibleModelsCatalog`
 (`provider_http_catalogs.py`) lists any such row: it reads each entry's `name`,
 `effort.supported_levels`, context window and modalities, and prices a listed
 model from the row. Each `ProviderPrice` carries `verified_on`, the day the

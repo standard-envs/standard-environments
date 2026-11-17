@@ -621,20 +621,20 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 judge_admits=admits_own_key_judge,
                 delivery=DeliveryMode.LITELLM_BYOK,
                 #: Peak USD/1M (cache miss, output, cache hit) from
-                #: api-docs.deepseek.com/quick_start/pricing, 2026-10-18; off-peak half.
+                #: api-docs.deepseek.com/quick_start/pricing, 2026-11-17; off-peak half.
                 static_prices=(
                     ProviderPrice(
                         "deepseek-flash",
                         Decimal("0.30"),
                         Decimal("1.20"),
-                        date(2026, 10, 18),
+                        date(2026, 11, 17),
                         input_cache_read_usd_per_million=Decimal("0.006"),
                     ),
                     ProviderPrice(
                         "deepseek-v4-pro",
                         Decimal("1.32"),
                         Decimal("3.96"),
-                        date(2026, 10, 18),
+                        date(2026, 11, 17),
                         input_cache_read_usd_per_million=Decimal("0.044"),
                     ),
                 ),
