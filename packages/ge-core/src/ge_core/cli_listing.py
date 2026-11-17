@@ -123,11 +123,13 @@ class ListingRow:
     per_version: bool = True
 
     def __post_init__(self) -> None:
-        """Refuse a CLI row missing the name, argv or output format it runs with."""
+        """Refuse a CLI row missing what it runs with, or half an auth-token pair."""
         if self.kind is ListingKind.CLI and (
             not self.name or not self.argv or self.output is None
         ):
             raise ValueError(f"{self.harness}: a CLI row needs a name, argv and output")
+        if bool(self.auth_token_env) != bool(self.auth_token_field):
+            raise ValueError(f"{self.harness}: an auth token needs its env and field")
 
 
 def pinned_signin(pinned: PinnedCli | None) -> dict[str, Any]:
@@ -494,8 +496,8 @@ async def _run(
 
 def _access_token(
     row: ListingRow, secret: str | None, kind: CredentialKind
-) -> str | None:
-    """The login file's access token, when this row lists with that env var."""
+) -> tuple[str, str] | None:
+    """The env var and access token, when this row lists a login that way."""
     if (
         secret is None
         or kind is not CredentialKind.OAUTH_SUBSCRIPTION
@@ -508,7 +510,9 @@ def _access_token(
     except (json.JSONDecodeError, TypeError, ValueError, RecursionError):
         return None
     token = document.get(row.auth_token_field) if isinstance(document, dict) else None
-    return token if isinstance(token, str) and token else None
+    if not isinstance(token, str) or not token:
+        return None
+    return row.auth_token_env, token
 
 
 def _seeded(row: ListingRow, secret: str | None, kind: CredentialKind) -> str | None:
@@ -593,6 +597,9 @@ async def list_with_cli(
     """List with `binary` in a fresh private home under `home_root`, seeded with
     the sign-in; the home is removed whatever happens. Failures are reasons."""
     seeded = _seeded(row, secret, kind)
+    # A caller-supplied cap covers both calls. Otherwise `--version` keeps the
+    # shared cap and only the list uses the row's, so a hang is not two of them.
+    version_timeout = TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
     timeout = row.timeout_seconds if timeout_seconds is None else timeout_seconds
     try:
         home = make_home(home_root, row, seeded)
@@ -601,9 +608,12 @@ async def list_with_cli(
     env = child_env(row, home)
     if secret and kind is CredentialKind.API_KEY and row.api_key_env:
         env[row.api_key_env] = secret
-    if token := _access_token(row, secret, kind):
-        assert row.auth_token_env is not None
-        env[row.auth_token_env] = token
+    # Review (2026-11-17), shown invalid: an expired access token is not
+    # refreshed here. No Cursor refresh call was measured, and the CLI's
+    # "Authentication required" is credential_unusable, so the user signs in
+    # again. A platform refresh would be a new credential flow.
+    if carried := _access_token(row, secret, kind):
+        env[carried[0]] = carried[1]
 
     def rotation() -> str | None:
         """The sign-in the CLI rotated during this run, whatever the run's outcome."""
@@ -624,7 +634,7 @@ async def list_with_cli(
                 (str(binary), "--version"),
                 env=env,
                 cwd=home,
-                timeout=timeout,
+                timeout=version_timeout,
                 cap=max_output_bytes,
             )
             if version.returncode == 0:
@@ -646,9 +656,10 @@ async def list_with_cli(
         if listed.returncode != 0:
             # stderr may carry account identifiers; report the class, not text.
             blob = listed.stderr
-            if any(
-                phrase and phrase.encode() in blob
-                for phrase in (row.signin_refusal, row.api_key_refusal)
+            sign_in = row.signin_refusal
+            api_key = row.api_key_refusal
+            if (seeded is not None and sign_in and sign_in.encode() in blob) or (
+                api_key and api_key.encode() in blob
             ):
                 return failed(CatalogUnavailableReason.CREDENTIAL_UNUSABLE)
             return failed(CatalogUnavailableReason.INVALID_RESPONSE)

@@ -92,8 +92,10 @@ UNVERSIONED = "*"
 #: A stored list older than this is still read, and the main VM is asked for a fresh
 #: one, so a model a provider ships appears without a manual refresh (2026-10-07).
 RELIST_AFTER = timedelta(hours=6)
-#: 2026-11-17: a failed cursor list stayed on the launcher, which refuses the
-#: harness before a card (and its refresh) exists. An older failure is listed again.
+#: 2026-11-17: the launcher showed a stored invalid_response and refused the
+#: harness before a card existed. A page read of that one reason, older than
+#: this, asks again. Not a timer: the read is the page load, as RELIST_AFTER is.
+#: Review (2026-11-17): credential_unusable is not retried; the user signs in.
 FAILED_LIST_RETRY = timedelta(seconds=30)
 
 
@@ -212,7 +214,10 @@ async def user_listed_catalog(
         if queued:
             return unavailable(CatalogUnavailableReason.LISTING)
         failed_at = datetime.fromisoformat(entry["listed_at"])
-        if failed_at + FAILED_LIST_RETRY < await database_now(session):
+        if (
+            entry["reason"] == CatalogUnavailableReason.INVALID_RESPONSE.value
+            and failed_at + FAILED_LIST_RETRY < await database_now(session)
+        ):
             await _request_listing_now(
                 session,
                 user_id=credential.user_id,

@@ -78,8 +78,8 @@ keeps no state on its host and Harbor already installs the picked release per tr
    `API key is invalid`, is `credential_unusable`. One invocation may run 90
    seconds: a fresh-home `agent models` took 31.33s on 2026-11-17, and the
    shared 30s cap stored `provider_timeout` before the list was printed.
-   A stored failure that left no good list, older than 30 seconds, is asked
-   again and reads as `listing`
+   A stored `invalid_response` that left no good list, older than 30 seconds,
+   is asked again and reads as `listing`. A dead sign-in stays `credential_unusable`.
    (2026-11-17: the launcher showed the failure and refused the harness before
    a card, and its refresh, existed).
 3. **A reader asks; the consumer answers.** A read with no entry enqueues a request in

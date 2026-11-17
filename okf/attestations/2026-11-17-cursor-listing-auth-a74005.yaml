@@ -10,3 +10,9 @@
   kind: reread
   status: pass
   method: "Read the cursor listing paragraphs against cli_listing.py, pinned_clis.toml and the failed-list branch in user_listed_catalog. Did not re-read the rest of either note."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "grok/cursor-listing-auth"
+  at: "2026-11-17T17:02:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the cursor paragraph after narrowing the retry to invalid_response. Did not re-read the rest of the note."

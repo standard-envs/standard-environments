@@ -788,11 +788,22 @@ def test_a_repeated_cursor_slug_is_refused() -> None:
         )
 
 
-def test_cursor_listing_waits_past_the_shared_cap() -> None:
-    """A fresh-home list measured at 31.33s on 2026-11-17 needs more than 30s."""
+async def test_a_row_timeout_stops_a_slow_list(tmp_path) -> None:
+    """The list uses the row's timeout, so a short one stops a slow CLI."""
+    from dataclasses import replace
+
     row = listing_row("cursor-cli")
     assert row is not None
-    assert row.timeout_seconds == 90
+    binary = _fake_cli(tmp_path, "cursor", "sleep 2\n", "2026.11.13-eacade1")
+
+    result = await _list(
+        replace(row, timeout_seconds=0.2),
+        binary,
+        tmp_path,
+        secret='{"accessToken":"header.payload.sig"}',
+    )
+
+    assert result.reason is CatalogUnavailableReason.PROVIDER_TIMEOUT
 
 
 async def test_a_cursor_login_lists_with_its_access_token(tmp_path) -> None:
