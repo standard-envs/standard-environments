@@ -65,6 +65,22 @@ it.each(["task", "trial"])("retains a %s revocation marker when the sync connect
   }
 });
 
+it("asks for the viewer once per display read", () => {
+  const asked: number[] = [];
+  /** Count the identity reads each display hook makes in one render. */
+  function Probe() {
+    const before = sync.identityReads;
+    useZeroTaskDisplay("task", true);
+    const afterTask = sync.identityReads;
+    useZeroTrialDisplay("trial", "agent/trajectory.json", true);
+    asked.push(afterTask - before, sync.identityReads - afterTask);
+    return null;
+  }
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  expect(asked).not.toHaveLength(0);
+  expect(new Set(asked)).toEqual(new Set([1]));
+});
+
 it.each(["task", "trial"])("preserves %s subscription cleanup and resource isolation", async (kind) => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));

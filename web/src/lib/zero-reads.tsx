@@ -134,24 +134,23 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
 
 type DisplayView = { addListener(listener: (row: unknown, resultType?: string) => void): () => void; destroy(): void };
 
-/** The deadline's key for one read: the viewer and the read id, so a viewer switch waits afresh while a viewer's first client does not. */
+/** The key for one read: the viewer and the read id, so a viewer switch waits afresh while a viewer's first client does not; a display read's snapshot goes by it too. */
 function useDeadlineKey(id: string | undefined): string {
   return JSON.stringify([useIdentity().identity.userId, id ?? ""]);
 }
 
 /** A display read that REST answers once its replica has been silent past the deadline. */
 function useZeroDisplay(resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string) {
-  return useZeroPendingDeadline(useZeroDisplayAnswer(resourceKey, materialize, enabled, read), useDeadlineKey(resourceKey), false, read);
+  const key = useDeadlineKey(resourceKey);
+  return useZeroPendingDeadline(useZeroDisplayAnswer(key, resourceKey, materialize, enabled, read), key, false, read);
 }
 
-/** Bind display snapshots and revocation markers to one identity, resource, and replica lifecycle. */
-function useZeroDisplayAnswer(resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string) {
+/** Bind display snapshots and revocation markers to one viewer-and-resource key and replica lifecycle. */
+function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string) {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
   const wait = useZeroWait(zero);
   const noClient = useZeroNoClientReason();
-  const { identity } = useIdentity();
-  const key = JSON.stringify([identity.userId, resourceKey]);
   const [snapshot, setSnapshot] = useState<{ zero: Zero<Schema>; key: string; row: unknown; complete?: boolean; revokedAt?: number; providerRevokedAt?: number }>();
   useEffect(() => {
     if (!zero || !enabled || !resourceKey) return;
