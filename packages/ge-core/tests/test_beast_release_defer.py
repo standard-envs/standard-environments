@@ -300,6 +300,22 @@ def test_a_listing_that_stalls_twice_is_tried_again_and_the_release_goes_on(
     assert box.pending is None
 
 
+def test_an_open_run_in_a_retried_listing_still_defers_the_release(box: Box) -> None:
+    """IDs from a successful retry reach the caller: the release defers, no restart."""
+    box.running(["dataset-publish-1"])
+    (box.fake / "list-fails-until").write_text("1")
+
+    result = box.run(NEW)
+
+    assert result.returncode == 0, result.stderr
+    assert len(box.calls("temporal workflow list")) == 2
+    assert len(_tries(result)) == 1
+    assert "::notice title=Worker restart deferred::dataset-publish-1" in result.stdout
+    assert box.pending == NEW
+    assert not box.calls("git")
+    assert not box.calls("systemctl --user restart")
+
+
 def test_a_listing_that_always_stalls_gives_up_after_four_tries_with_evidence(
     box: Box,
 ) -> None:
