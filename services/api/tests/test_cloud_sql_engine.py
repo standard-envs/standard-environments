@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from time import perf_counter
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, NamedTuple
 
 import pytest
 from aiohttp import web
@@ -507,9 +507,17 @@ def test_the_connectors_credentials_refuse_a_token_that_has_since_expired() -> N
     assert given.token is None
 
 
-def _connect_lines(caplog: pytest.LogCaptureFixture) -> list[tuple[str, ...]]:
-    """`connect_ms`, `token_fetch_ms` and `outcome` from each `cloud_sql_connect` line,
-    in order; a line in any other shape fails the test."""
+class _ConnectLine(NamedTuple):
+    """One `cloud_sql_connect` line's fields, as the creator logs them."""
+
+    connect_ms: float
+    token_fetch_ms: float
+    outcome: str
+
+
+def _connect_lines(caplog: pytest.LogCaptureFixture) -> list[_ConnectLine]:
+    """The fields of each `cloud_sql_connect` line, in order; a line in any other
+    shape fails the test."""
     lines = [
         re.fullmatch(
             r"cloud_sql_connect connect_ms=([\d.]+) token_fetch_ms=([\d.]+) "
@@ -520,7 +528,9 @@ def _connect_lines(caplog: pytest.LogCaptureFixture) -> list[tuple[str, ...]]:
         if record.name == "ge_api.db.cloud_sql"
     ]
     assert all(lines)
-    return [line.groups() for line in lines if line]
+    return [
+        _ConnectLine(float(line[1]), float(line[2]), line[3]) for line in lines if line
+    ]
 
 
 async def test_each_open_logs_its_time_and_the_token_fetch_in_it(
@@ -543,10 +553,10 @@ async def test_each_open_logs_its_time_and_the_token_fetch_in_it(
     assert len(lines) == 2
     first, second = lines
     # The logged wait covers every token call the fetch made, each `delay` seconds.
-    assert float(first[1]) >= service.attempts * service.delay * 1000
-    assert float(second[1]) == 0
-    assert float(first[0]) >= float(first[1])
-    assert first[2] == second[2] == "ConnectionRefusedError"
+    assert first.token_fetch_ms >= service.attempts * service.delay * 1000
+    assert second.token_fetch_ms == 0
+    assert first.connect_ms >= first.token_fetch_ms
+    assert first.outcome == second.outcome == "ConnectionRefusedError"
 
 
 async def test_an_open_whose_fetch_failed_or_was_cancelled_logs_its_wait(
@@ -573,8 +583,8 @@ async def test_an_open_whose_fetch_failed_or_was_cancelled_logs_its_wait(
     lines = _connect_lines(caplog)
     assert len(lines) == 2
     failed, gone = lines
-    assert failed[2] == "RefreshError" and float(failed[1]) >= 200
-    assert gone[2] == "CancelledError" and float(gone[1]) >= 50
+    assert failed.outcome == "RefreshError" and failed.token_fetch_ms >= 200
+    assert gone.outcome == "CancelledError" and gone.token_fetch_ms >= 50
 
 
 class _FakeConnector:
@@ -616,10 +626,10 @@ async def test_a_successful_open_logs_ok_with_its_token_wait(
         await creator.close()
     lines = _connect_lines(caplog)
     assert len(lines) == 1
-    ((connect_ms, fetch_ms, outcome),) = lines
-    assert outcome == "ok"
-    assert float(fetch_ms) >= service.attempts * service.delay * 1000
-    assert float(connect_ms) >= float(fetch_ms)
+    (line,) = lines
+    assert line.outcome == "ok"
+    assert line.token_fetch_ms >= service.attempts * service.delay * 1000
+    assert line.connect_ms >= line.token_fetch_ms
 
 
 async def test_an_instance_in_env_connects_in_process_as_the_urls_iam_user(
