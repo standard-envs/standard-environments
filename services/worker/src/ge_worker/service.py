@@ -1360,7 +1360,9 @@ class JobService:
                     0.0,
                 )
             needs = await self._group_needs(job, runner)
-            disk = _requested_boot_disk(kwargs)
+            # A sibling with no kept need counts at the disk the deciding job's handle
+            # names, or its own `disk_gb` before it has one.
+            disk = await _handle_boot_disk(runner, job.job_id, kwargs)
             eligible = await group_eligible_candidates(
                 settings,
                 capacity,
@@ -1527,7 +1529,9 @@ class JobService:
                     provisioning_model=_provisioning_model(
                         spec.environment_kwargs, gcp
                     ),
-                    boot_disk_gb=_requested_boot_disk(spec.environment_kwargs),
+                    boot_disk_gb=await _kept_boot_disk(
+                        session, job.job_id, spec.environment_kwargs
+                    ),
                     needs=needs,
                 )
                 seeded = await store.seed_placement_decision(
@@ -7182,6 +7186,26 @@ def _requested_boot_disk(kwargs: Mapping[str, Any]) -> int | None:
     return int(requested) if requested else None
 
 
+async def _kept_boot_disk(
+    session: AsyncSession, job_id: UUID, kwargs: Mapping[str, Any]
+) -> int | None:
+    """The disk *job_id*'s kept need names, else the job's own (415); a seed counts
+    its siblings with no kept need at it."""
+    disk = await session.scalar(
+        sa.select(JobLaunchNeed.boot_disk_gb).where(JobLaunchNeed.job_id == job_id)
+    )
+    return disk or _requested_boot_disk(kwargs)
+
+
+async def _handle_boot_disk(
+    runner: JobRunner, job_id: UUID, kwargs: Mapping[str, Any]
+) -> int | None:
+    """The disk *job_id*'s runner handle launches with, else the job's own (415)."""
+    read = getattr(runner, "handle_boot_disk", None)
+    disk = await read(job_id) if read is not None else None
+    return disk or _requested_boot_disk(kwargs)
+
+
 async def _sibling_needs(
     session: AsyncSession, group_id: UUID, runner: JobRunner
 ) -> Counter[LaunchNeed]:
@@ -7189,14 +7213,42 @@ async def _sibling_needs(
     one with none kept counts at the group's own type and disk, as before."""
     at_once = getattr(runner, "at_once", None)
     unkept, shapes = await store.run_group_launch_needs(session, group_id)
+
+    def sized(need: LaunchNeed, stamp: Any) -> LaunchNeed:
+        """*need* at the trials per VM its row's lane *stamp* allows now."""
+        if at_once is None:
+            return need
+        return replace(need, at_once=at_once(need.trials, stamp))
+
     needs: Counter[LaunchNeed] = Counter()
     if unkept:
         needs[LaunchNeed()] += unkept
     for need, stamp, siblings in shapes:
-        if at_once is not None:
-            need = replace(need, at_once=at_once(need.trials, stamp))
-        needs[need] += siblings
-    return needs
+        needs[sized(need, stamp)] += siblings
+    read = getattr(runner, "handle_launch_type", None)
+    if read is None:
+        return +needs
+    for job_id, need, stamp in await store.run_group_unnoted_launches(
+        session, group_id
+    ):
+        try:
+            launched = await read(job_id)
+        except Exception as exc:  # noqa: BLE001 -- an unread handle keeps the kept need
+            logger.warning("launch type of job %s unread: %r", job_id, exc)
+            continue
+        if launched is None:
+            continue
+        machine_type, resized = launched
+        # A launch whose type note was lost follows as its handle says: a resized one
+        # fits its own type, as a named floor does, one that was not takes each type.
+        noted = (
+            replace(need, floor=machine_type)
+            if resized
+            else replace(need, submitted_on=machine_type)
+        )
+        needs[sized(need, stamp)] -= 1
+        needs[sized(noted, stamp)] += 1
+    return +needs
 
 
 def _provisioning_model(kwargs: Mapping[str, Any], settings: GcpBatchSettings) -> str:

@@ -115,3 +115,31 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because placement.py and machine_types.py changed (the new hosting filter). Searched both notes for sibling, group_eligible, placeable, launches, hosting and family: capacity-model covers lock and launch throughput, and skill2env-authoring only lists machine_types.py among its sources; neither describes group eligibility. Not read beyond those searches."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/1898-group-launch-shape"
+  at: "2026-11-17T08:07:46Z"
+  kind: reread
+  status: pass
+  method: "Read the round-5 sentences in Run-group placement waves against service._sibling_needs, _kept_boot_disk, _handle_boot_disk and the re-pick in _group_eligible_from, store.run_group_unnoted_launches and run_group_launch_needs, and GcpBatchRunner.handle_boot_disk and handle_launch_type; the rest of the note was not re-read."
+  details: "Review round 5: a sibling with no kept need counts at the deciding job's handle disk on a re-pick and the seeding job's kept disk on the seed; a launch whose submitted_on note is missing is read from its handle (unresized as submitted_on, resized as floor); the unread seeding job and pick cost go to #2153."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/1898-group-launch-shape"
+  at: "2026-11-17T08:07:48Z"
+  kind: reread
+  status: pass
+  method: "Read the phase 1 disk paragraph's unkept-sibling sentences against service._handle_boot_disk, _kept_boot_disk and GcpBatchRunner.handle_boot_disk; the rest of the note was not re-read."
+  details: "Review round 5: the unkept sibling's disk is the deciding job's handle disk on a re-pick and its kept need's on the seed, else its disk_gb."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/1898-group-launch-shape"
+  at: "2026-11-17T08:07:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for _sibling_fit, _MetricFit, _fit_count, GLOBAL_METRICS and GLOBAL_CPUS_METRIC: only its sources list names the module, now with quota_fit.py added; the body was not read."
+  details: "Review round 5 moved the sibling fit helpers unchanged from placement.py to gcp_batch/quota_fit.py."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/1898-group-launch-shape"
+  at: "2026-11-17T08:07:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for _sibling_fit, _MetricFit, _fit_count, GLOBAL_METRICS and GLOBAL_CPUS_METRIC: only its covers list names the module, now with quota_fit.py added; the body was not read."
+  details: "Review round 5 moved the sibling fit helpers unchanged from placement.py to gcp_batch/quota_fit.py."

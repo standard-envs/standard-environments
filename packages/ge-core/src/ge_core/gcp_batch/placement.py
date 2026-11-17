@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from functools import partial
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
@@ -30,7 +30,6 @@ from ge_core.gcp_batch.machine_types import (
     PREEMPTIBLE_METRIC,
     QUOTA_METRIC_BY_FAMILY,
     SHARED_CORE_VCPUS,
-    Launches,
     PlacementConfigError,
     hosting,
     launches,
@@ -39,6 +38,12 @@ from ge_core.gcp_batch.machine_types import (
     machine_vcpus,
     placeable,
     quota_metric_for,
+)
+from ge_core.gcp_batch.quota_fit import (
+    GLOBAL_CPUS_METRIC,
+    _fit_count,
+    _MetricFit,
+    _sibling_fit,
 )
 from ge_core.gcp_batch.shape import LaunchNeed
 from ge_core.gcp_batch.transport import compute_rest_transport
@@ -100,10 +105,6 @@ BOOT_DISK_METRIC = "SSD_TOTAL_GB"
 #: A VM with a public address draws one from the region's pool (575 a region,
 #: read 2026-11-10); a VM behind NAT draws none.
 ADDRESS_METRIC = "IN_USE_ADDRESSES"
-#: The project-wide cap every region draws on; short here means short everywhere.
-GLOBAL_CPUS_METRIC = "CPUS_ALL_REGIONS"
-#: Project-wide caps: short here means short in every region at once.
-GLOBAL_METRICS = frozenset({GLOBAL_CPUS_METRIC, GLOBAL_GPUS_METRIC})
 #: `binding_metric`'s answer when a transient read left the sweep unconfirmed
 #: (fobcR, fodP9): callers wait on it rather than refuse.
 UNKNOWN_METRIC = "UNKNOWN"
@@ -326,25 +327,6 @@ class GoogleCapacityClient:
         except NotFound:
             return False
         return True
-
-
-class _MetricFit(NamedTuple):
-    """One quota row converted into a VM count (180): how many `per_vm`-sized
-    shares its headroom admits right now."""
-
-    metric: str
-    headroom: float
-    limit: float
-    fit: int
-    #: What one VM draws from the row, so siblings of other sizes can share it.
-    per_vm: float = 0.0
-
-
-def _fit_count(headroom: float, per_vm: float) -> int:
-    """VMs `headroom` admits at `per_vm` cost each, never negative."""
-    if per_vm <= 0:
-        return 0
-    return max(0, int(headroom // per_vm))
 
 
 class _CapacityReadFailed(Exception):
@@ -647,37 +629,6 @@ def _launch_rows(
         )
     )
     return [*regional, *_global_rows(project, launched)]
-
-
-def _sibling_fit(
-    siblings: Launches, rows: Callable[[str, int], list[_MetricFit]]
-) -> tuple[int, _MetricFit | None]:
-    """How many siblings fit, smallest first and past any that do not, and the row
-    that refused the first sibling left out, or None when every sibling fits."""
-    used: dict[str, float] = {}
-    taken, binding = 0, None
-    for (machine_type, disk_gb), count in siblings:
-        drawn = rows(machine_type, disk_gb)
-        fits = [
-            row._replace(
-                fit=_fit_count(row.headroom - used.get(row.metric, 0.0), row.per_vm)
-            )
-            for row in drawn
-        ]
-        # A tie prefers a global metric (fobSy): it binds every other region
-        # too, so it is the one worth raising, not whichever row sorts first.
-        short = min(
-            fits, key=lambda f: (f.fit, f.metric not in GLOBAL_METRICS), default=None
-        )
-        took = count if short is None else min(short.fit, count)
-        # Review finding shown invalid: a row's headroom is its limit less usage, as
-        # before; the wave size says how many siblings that headroom took.
-        if took < count and binding is None:
-            binding = short
-        taken += took
-        for row in drawn:
-            used[row.metric] = used.get(row.metric, 0.0) + row.per_vm * took
-    return taken, binding
 
 
 async def eligible_candidates(

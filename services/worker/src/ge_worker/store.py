@@ -716,6 +716,37 @@ async def run_group_launch_needs(
     return unkept, shapes
 
 
+async def run_group_unnoted_launches(
+    session: AsyncSession, group_id: UUID
+) -> list[tuple[UUID, LaunchNeed, Any]]:
+    """Each launched sibling whose kept need names no floor and no type it launched on,
+    with that need and its current lane stamp; none once every launch is noted."""
+    kept = [getattr(JobLaunchNeed, name) for name in KEPT_NEED_FIELDS]
+    stamp = sa.type_coerce(JobSubmission.harbor_job_config[LANE_RESERVATION_KEY], JSONB)
+    rows = await session.execute(
+        _siblings_needing_vms(
+            group_id, JobLaunchNeed.job_id, *kept, stamp.label("lane_stamp")
+        )
+        .join(
+            JobLaunchNeed,
+            JobLaunchNeed.job_id == RunGroupAttemptCurrentExecution.job_id,
+        )
+        .where(
+            JobLaunchNeed.submitted_on.is_(None),
+            JobLaunchNeed.floor.is_(None),
+            JobSubmission.external_ref.is_not(None),
+        )
+    )
+    return [
+        (
+            row.job_id,
+            LaunchNeed(**{name: getattr(row, name) for name in KEPT_NEED_FIELDS}),
+            row.lane_stamp,
+        )
+        for row in rows
+    ]
+
+
 async def record_launch_needs(
     session: AsyncSession, needs: Mapping[UUID, LaunchNeed]
 ) -> None:

@@ -2795,6 +2795,20 @@ class GcpBatchRunner:
         # main; a partial lower bound would persist under ON CONFLICT DO NOTHING.
         return shape.need if shape.need_read else None
 
+    async def handle_boot_disk(self, job_id: UUID) -> int | None:
+        """The boot disk *job_id*'s handle launches with; None before it has one."""
+        typed = await self.read_typed_handle(job_id)
+        return None if typed is None else self._boot_disk_of(typed)
+
+    async def handle_launch_type(self, job_id: UUID) -> tuple[str, bool] | None:
+        """The type *job_id*'s handle launches its agent on, and whether its task sized
+        that type; None before it has one."""
+        typed = await self.read_typed_handle(job_id)
+        if typed is None:
+            return None
+        agent = self._machine_type_of(typed, BatchPhase.AGENT)
+        return agent, typed.machine_type_derived
+
     async def _submit_shape(
         self,
         spec: JobSpec,

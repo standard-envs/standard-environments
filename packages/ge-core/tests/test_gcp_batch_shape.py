@@ -595,7 +595,7 @@ async def test_declared_storage_alone_sizes_the_boot_disk(tmp_path, monkeypatch)
 
 async def test_a_quota_check_reads_the_disk_the_launch_gives(tmp_path, monkeypatch):
     """A group's quota check reads the disk the launch gives, 120 GB for 100 GiB of
-    declared storage, before submit."""
+    declared storage, before submit and from the handle after."""
     from ge_core.gcp_batch.handle import GcpBatchHandle
     from ge_core.gcp_batch.testing import Harness
 
@@ -605,11 +605,13 @@ async def test_a_quota_check_reads_the_disk_the_launch_gives(tmp_path, monkeypat
     )
     h = Harness(tmp_path)
     spec = h.spec()
+    assert await h.runner.handle_boot_disk(spec.job_id) is None
     need = await h.runner.launch_need(spec)
     handle = await h.launch(spec)
     assert need is not None and handle.external_ref is not None
     typed = GcpBatchHandle.model_validate_json(handle.external_ref)
     assert need.boot_disk_gb == typed.boot_disk_gb == 120
+    assert await h.runner.handle_boot_disk(spec.job_id) == 120
 
 
 async def test_a_quota_check_prices_the_type_the_launch_sizes_to(tmp_path, monkeypatch):

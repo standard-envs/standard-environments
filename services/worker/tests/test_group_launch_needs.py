@@ -25,11 +25,13 @@ from test_placement_decision import (
 
 from ge_api.db.tables import JobLaunchNeed, JobSandboxImage
 from ge_core.config import GcpBatchSettings
+from ge_core.gcp_batch.machine_types import launched_on
 from ge_core.gcp_batch.placement import BOOT_DISK_METRIC, PlacementCandidate
 from ge_core.gcp_batch.shape import LaunchNeed, at_once_of, trial_count
 from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
 from ge_core.ports.runner import JobSpec
 from ge_worker import store
+from ge_worker.service import _sibling_needs
 from ge_worker.studio_admission import reserve_lanes
 
 
@@ -53,21 +55,38 @@ class NeedsRunner(PlacementFakeRunner):
     exception in the table is raised, as a failed task read would be."""
 
     def __init__(
-        self, *, capacity: FakeCapacity, needs: dict[UUID, dict[str, Any] | Exception]
+        self,
+        *,
+        capacity: FakeCapacity,
+        needs: dict[UUID, dict[str, Any] | Exception | None],
+        handle_disks: dict[UUID, int] | None = None,
+        handle_types: dict[UUID, tuple[str, bool]] | None = None,
     ):
         """Quota from *capacity*; each job's need, or the exception it raises, from
-        *needs*."""
+        *needs*; each launched job's handle disk and agent type from the last two."""
         super().__init__(capacity=capacity)
         self.needs = needs
+        self.handle_disks = handle_disks or {}
+        self.handle_types = handle_types or {}
         self.derived: list[UUID] = []
 
-    async def launch_need(self, spec: JobSpec) -> LaunchNeed:
-        """The need `submit` would derive for *spec*, recording each derivation."""
+    async def launch_need(self, spec: JobSpec) -> LaunchNeed | None:
+        """The need `submit` would derive for *spec*, or None for a read that fell back,
+        recording each derivation."""
         self.derived.append(spec.job_id)
         need = self.needs[spec.job_id]
         if isinstance(need, Exception):
             raise need
-        return LaunchNeed(**need)
+        return None if need is None else LaunchNeed(**need)
+
+    async def handle_boot_disk(self, job_id: UUID) -> int | None:
+        """The disk *job_id*'s stored handle launches with; None before it has one."""
+        return self.handle_disks.get(job_id)
+
+    async def handle_launch_type(self, job_id: UUID) -> tuple[str, bool] | None:
+        """The agent type *job_id*'s stored handle launches and whether its task sized
+        it; None before it has one."""
+        return self.handle_types.get(job_id)
 
 
 class TrialsRunner(NeedsRunner):
@@ -81,6 +100,7 @@ class TrialsRunner(NeedsRunner):
     async def launch_need(self, spec: JobSpec) -> LaunchNeed:
         """The table's need with *spec*'s trials, at the trials per VM it allows now."""
         need = await super().launch_need(spec)
+        assert need is not None
         config = spec.harbor_job_config
         trials = trial_count(config)
         at_once = self.at_once(trials, config.get(LANE_RESERVATION_KEY))
@@ -120,6 +140,30 @@ async def test_a_seed_counts_each_siblings_own_disk(session, users) -> None:
     assert decision is not None
     assert (decision.candidate_index, decision.region) == (1, "us-east4")
     assert decision.quota_paced_group_size is None
+
+
+async def test_a_seed_counts_an_unread_sibling_at_the_seeding_jobs_kept_disk(
+    session, users
+) -> None:
+    """The seeding job kept 140 GB and its sibling's read fell back: the sibling counts
+    140 GB too, so us-east1's 200 GB holds one VM and us-east4 is seeded."""
+    group_id, jobs = await _seed_group(session, count=2)
+    await session.commit()
+    runner = NeedsRunner(
+        capacity=FakeCapacity(
+            {
+                "us-east1": {BOOT_DISK_METRIC: 200.0},
+                "us-east4": {BOOT_DISK_METRIC: 1000.0},
+            }
+        ),
+        needs={jobs[0].job_id: {"boot_disk_gb": 140}, jobs[1].job_id: None},
+    )
+    service = _service(session, runner, gcp=_two_regions("e2-standard-4"))
+    await _admit(service, session, *jobs)
+    await _launch(service, session, jobs[0])
+    decision = await _decision(session, group_id)
+    assert decision is not None
+    assert (decision.candidate_index, decision.region) == (1, "us-east4")
 
 
 async def test_a_seed_counts_each_sibling_at_the_type_its_task_sizes_up_to(
@@ -289,7 +333,7 @@ async def test_a_need_is_derived_with_no_transaction_open(
     class Watching(NeedsRunner):
         """Notes the transaction state and owned-session depth while it derives."""
 
-        async def launch_need(self, spec: JobSpec) -> LaunchNeed:
+        async def launch_need(self, spec: JobSpec) -> LaunchNeed | None:
             """Derive as the table says, noting where it runs."""
             seen.append((session.in_transaction(), locked[0]))
             return await super().launch_need(spec)
@@ -399,6 +443,38 @@ async def test_a_re_pick_counts_the_trials_per_vm_a_lane_reservation_left(
     assert after is not None and (after.index, after.available_vm_count) == (0, 2)
 
 
+async def test_a_re_pick_counts_each_siblings_own_lane_stamp(session, users) -> None:
+    """Three two-attempt 2-vCPU siblings keep e2-standard-4; one trial stamped on one
+    sizes only it to e2-standard-2, so 6 vCPUs hold two VMs, not one or three."""
+    _, jobs = await _seed_group(session, count=3)
+    for job in jobs:
+        job.harbor_job_config = {**job.harbor_job_config, "n_attempts": 2}
+    await session.commit()
+    runner = TrialsRunner(
+        capacity=FakeCapacity({"us-east1": {"CPUS": 6.0}, "us-east4": {"CPUS": 0.0}}),
+        needs={
+            j.job_id: {
+                "cpus": 2,
+                "memory_mib": 4096,
+                "declared": True,
+                "boot_disk_gb": 50,
+            }
+            for j in jobs
+        },
+    )
+    service = _service(session, runner, gcp=_two_regions("e2-standard-4"))
+    await _admit(service, session, *jobs)
+    await session.refresh(jobs[0], ["sandbox_gpus", "sandbox_images"])
+    pick = service._group_eligible_from(jobs[0], runner)
+    before, *_ = await pick(0, 3)
+    assert before is not None and (before.index, before.available_vm_count) == (0, 1)
+    reserve_lanes(jobs[2], 1)
+    await session.commit()
+    await session.refresh(jobs[0], ["sandbox_gpus", "sandbox_images"])
+    after, *_ = await pick(0, 3)
+    assert after is not None and (after.index, after.available_vm_count) == (0, 2)
+
+
 async def test_a_launched_sibling_is_priced_at_its_follow_on_a_re_pick(
     session, users
 ) -> None:
@@ -438,6 +514,113 @@ async def test_a_launched_sibling_is_priced_at_its_follow_on_a_re_pick(
     await session.refresh(job, ["sandbox_gpus", "sandbox_images"])
     fitted, *_ = await service._group_eligible_from(job, runner)(0, 1)
     assert fitted is not None and (fitted.index, fitted.available_vm_count) == (1, 1)
+
+
+async def test_a_launched_sibling_with_no_kept_need_counts_its_handles_disk(
+    session, users
+) -> None:
+    """Admission keeps no need for a sibling whose read fell back; launched on 140 GB,
+    the re-pick counts its handle's disk and leaves us-east1's 100 GB for us-east4."""
+    _, [job] = await _seed_group(session, count=1)
+    await session.commit()
+    runner = NeedsRunner(
+        capacity=FakeCapacity(
+            {
+                "us-east1": {BOOT_DISK_METRIC: 100.0},
+                "us-east4": {BOOT_DISK_METRIC: 200.0},
+            }
+        ),
+        needs={job.job_id: None},
+        handle_disks={job.job_id: 140},
+    )
+    service = _service(session, runner, gcp=_two_regions("e2-standard-4"))
+    await _admit(service, session, job)
+    await _launch(service, session, job)
+    assert await session.get(JobLaunchNeed, job.job_id) is None
+    await session.refresh(job, ["sandbox_gpus", "sandbox_images"])
+    fitted, *_ = await service._group_eligible_from(job, runner)(0, 1)
+    assert fitted is not None and fitted.region == "us-east4"
+
+
+def _lose_type_notes(monkeypatch) -> None:
+    """Make every launch's type note fail, as a lost database connection would."""
+
+    async def refused(session, job_id: UUID, machine_type: str) -> None:
+        """The note's write, refused."""
+        raise ConnectionError("connection lost")
+
+    monkeypatch.setattr(store, "record_submitted_on", refused)
+
+
+async def test_a_launch_whose_type_note_failed_follows_its_handles_type(
+    session, users, monkeypatch
+) -> None:
+    """A 4-vCPU, 8 GiB sibling launched unresized on e2-standard-4 lost its note: its
+    handle's type has it follow us-east4's e2-standard-8 at 8 vCPUs, past its 6."""
+    _, [job] = await _seed_group(session, count=1)
+    await session.commit()
+    capacity = FakeCapacity({"us-east1": {"CPUS": 64.0}, "us-east4": {"CPUS": 6.0}})
+    runner = NeedsRunner(
+        capacity=capacity,
+        needs={
+            job.job_id: {
+                "cpus": 4,
+                "memory_mib": 8192,
+                "declared": True,
+                "boot_disk_gb": 50,
+            }
+        },
+        handle_types={job.job_id: ("e2-standard-4", False)},
+    )
+    gcp = GcpBatchSettings(
+        machine_type="e2-standard-4",
+        placements=[
+            PlacementCandidate(
+                region="us-east1", zones=["us-east1-b"], machine_types=["e2-standard-4"]
+            ),
+            PlacementCandidate(
+                region="us-east4", zones=["us-east4-a"], machine_types=["e2-standard-8"]
+            ),
+        ],
+    )
+    service = _service(session, runner, gcp=gcp)
+    _lose_type_notes(monkeypatch)
+    await _admit(service, session, job)
+    await _launch(service, session, job)
+    kept = await session.get(JobLaunchNeed, job.job_id)
+    assert kept is not None and kept.submitted_on is None
+    capacity.headroom["us-east1"] = {"CPUS": 0.0}
+    await session.refresh(job, ["sandbox_gpus", "sandbox_images"])
+    fitted, metric, *_ = await service._group_eligible_from(job, runner)(0, 1)
+    assert (fitted, metric) == (None, "CPUS")
+
+
+async def test_a_resized_launch_whose_type_note_failed_follows_its_own_type(
+    session, users, monkeypatch
+) -> None:
+    """An 8-vCPU sibling its task resized to e2-standard-8 lost its note: its handle
+    keeps it at e2-standard-8 on the group's e2-standard-4, not that type."""
+    group_id, [job] = await _seed_group(session, count=1)
+    await session.commit()
+    runner = NeedsRunner(
+        capacity=FakeCapacity({"us-east1": {"CPUS": 64.0}}),
+        needs={
+            job.job_id: {
+                "cpus": 8,
+                "memory_mib": 16384,
+                "declared": True,
+                "boot_disk_gb": 50,
+            }
+        },
+        handle_types={job.job_id: ("e2-standard-8", True)},
+    )
+    service = _service(session, runner, gcp=_two_regions("e2-standard-4"))
+    _lose_type_notes(monkeypatch)
+    await _admit(service, session, job)
+    await _launch(service, session, job)
+    needs = await _sibling_needs(session, group_id, runner)
+    [(need, siblings)] = needs.items()
+    assert siblings == 1 and launched_on(need, "e2-standard-4") == "e2-standard-8"
 
 
 async def test_a_re_pick_reads_its_siblings_once(session, users, monkeypatch) -> None:

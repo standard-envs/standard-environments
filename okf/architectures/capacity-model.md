@@ -19,6 +19,7 @@ sources:
   - resource: "services/worker/src/ge_worker/workflows/payloads.py"
   - resource: "packages/ge-core/src/ge_core/gcp_batch/placement.py"
   - resource: "packages/ge-core/src/ge_core/gcp_batch/machine_types.py"
+  - resource: "packages/ge-core/src/ge_core/gcp_batch/quota_fit.py"
   - resource: "okf/architectures/gcp-control-plane.md"
   - resource: "okf/architectures/temporal-orchestration.md"
   - resource: "okf/research/sandbox-pricing-2026-10.md"
