@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ast
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 
 import asyncpg
@@ -12,7 +14,7 @@ from sqlalchemy.engine import URL, make_url
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 from test_cloud_sql_engine import _GoogleCredentials, _TokenService
 
-from ge_api.db import cloud_sql, session
+from ge_api.db import cloud_sql, plan_mode, session
 from ge_api.db.plan_mode import PlanMode, plan_as
 from ge_api.settings import ApiSettings
 
@@ -190,3 +192,17 @@ async def test_a_failed_pinned_read_raises_its_own_error_then_the_rollback_ends_
         assert getattr(error.value.orig, "sqlstate", None) == "22012"
         await held.rollback()
         assert await held.scalar(sa.text("SHOW plan_cache_mode")) == DEFAULT
+
+
+def test_the_plan_mode_module_keeps_docstrings_to_two_lines() -> None:
+    """Code rule 2 holds every docstring the plan pin added to two lines."""
+    assert plan_mode.__file__ is not None
+    tree = ast.parse(Path(plan_mode.__file__).read_text())
+    for node in ast.walk(tree):
+        if isinstance(
+            node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
+        ):
+            docstring = ast.get_docstring(node)
+            if docstring is not None:
+                lines = docstring.splitlines()
+                assert len(lines) <= 2, (getattr(node, "name", "<module>"), lines)
