@@ -616,6 +616,18 @@ def test_the_steps_carry_every_usage_the_run_total_counts(harness: str) -> None:
     assert (projection.total_tokens or 0) == SHAPED[harness]["usage_tokens"]
 
 
+def test_no_row_opens_a_turn_on_an_event_that_carries_a_usage() -> None:
+    """A usage is counted before its event's opening flush, so a saved total would hold
+    it past the cursor; no registry rule may both open a turn and carry a usage."""
+    both = [
+        f"{name}:{kind}"
+        for name, shape in HARNESS_SHAPES.items()
+        for kind, rule in shape.rules.items()
+        if rule.opens and rule.usage
+    ]
+    assert both == []
+
+
 def test_cline_reports_each_call_and_its_run_result_is_their_sum() -> None:
     """Each of cline's `usage` events is one call and the closing `run_result` is their
     sum, so every call keeps its own step and the sum adds no step and no tokens."""

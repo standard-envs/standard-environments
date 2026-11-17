@@ -571,6 +571,8 @@ class UniversalProjector:
         if event.usage is not None:
             if self.pending_usage is not None and not self.saw_content:
                 self._flush(steps)  # a usage still waiting with no content is a call
+            # A usage on an event that opens a turn counts before that flush, so a saved
+            # total would hold it past the cursor; no row has one, and a test says so.
             self._add_usage(event.usage)
         if event.role == "ignore":
             return
