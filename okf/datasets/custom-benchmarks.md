@@ -1131,7 +1131,8 @@ Then it locks the draft and writes the fork line's next version directly, with n
 `index_prepared_bundle(..., forked_from_digest=target.digest, extend_line=True)`. `extend_line` lets a
 row with a lineage digest take an identity that already has versions, which forking refuses.
 `_prepare` writes the target's entry, mode included, at every path whose chosen entry has the
-target's bytes there (all but the mode equal), so a `fork` path or kept conflict that differs from
+target's bytes there (all but the mode equal; task.toml compared under the fork's name, as `_merge`
+compares it), so a `fork` path or kept conflict that differs from
 the target only in its mode takes the target's mode. The preview's sources and conflicts and the
 shared unedited check do not change. State is `draft` when the new version holds any file the owner
 edited (a `fork` path or a kept conflict) that is not the target's entry; otherwise `fork_state` gives what a fresh fork of the target would get (`accepted` from an accepted
@@ -1145,7 +1146,7 @@ follows the update as after a save: it gets a revision holding the new version's
 digest ignores file modes, so a draft that only changed a mode would have been dropped. When the merged digest is the fork's own (the fork already made every change the origin made, or
 every conflict kept the fork's copy), the save writes no version.
 Harbor's digest ignores file modes and files outside its hashed folders, so when the stored
-manifests differ, `_unsaved_paths` compares the decoded entries (content, size, mode) path by path.
+manifests differ, `_differs_from_fork` compares the decoded entries (content, size, mode) path by path, stopping at the first difference.
 A fork stored in the older version-2 format decodes every file as 0644 and holds the same entries
 as its version-3 merge, so it catches up unchanged. When any entry differs, no new version could
 hold the merge, since `tasks.digest` is unique, so the fork's own row takes it, a version saved
@@ -1156,7 +1157,9 @@ index, so the update needs no stronger lock than FOR NO KEY UPDATE), and a clean
 through `_follow_draft` as after a save. Runs already launched keep the manifest their run group
 pinned, and a grading retry that named the earlier manifest still binds its grader to this
 version on Batch ingest (`okf/architectures/two-vm-gcp-batch.md`;
-`test_a_regrade_keeps_its_version_after_an_update_moves_its_manifest`). In both cases it then records a `fork_catchups` row
+`test_a_regrade_keeps_its_version_after_an_update_moves_its_manifest`). A gate queued before
+the update materialises the manifest its job config pins (`gate.prepare_gate_run`), and its
+quality check the one its oracle rung pinned (`draft_quality._quality_subject`). In both cases it then records a `fork_catchups` row
 `(org, name, forked_from_digest, from_version, origin_digest)` keyed by its lookup (a CHECK keeps `from_version` at 1 or above, as `tasks.version` is), returns the fork
 with 200 (version, state, images, labels and memberships untouched; a new version answers 201, and both carry the task read, which `openapi.json` declares for each) and logs
 "now follows origin vN (no new version)". Lineage stays fixed: trigger
@@ -1190,8 +1193,8 @@ opens the same dialog instead (third slice, below), so a row never shows both, a
 keeps the inline button. It fetches the preview when its dialog opens, fetches it
 again after a refused save (keeping only kept conflicts the new preview still offers, and refreshing
 the page's chip and the benchmark rows, as a save does), and closes and opens the new version's task page
-after the save. When the save returns the fork's own id, the dialog stays open and says "The update
-is saved onto this version, so it now follows origin vN without a new version." Close and Escape cannot dismiss it while the save is pending, so success still
+after the save. When the save returns the fork's own id, the dialog stays open and says "This version
+now follows origin vN without a new version." Close and Escape cannot dismiss it while the save is pending, so success still
 opens the new version; both work again after a refusal. Each Keep my copy checkbox names its file
 path for assistive technology. A refusal stays shown above the list, even when the reread plan
 fails to load. The dialog renders on

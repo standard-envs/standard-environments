@@ -1,6 +1,5 @@
-"""Tie a version saved from a draft to its revision's Harbor content, not its stored
-manifest, so a fork update can write the origin's modes onto that version.
-Revision ID: cfba8154769b. Revises: c8e4a1d7b2f6."""
+"""Tie a version saved from a draft to its revision's Harbor content, not its manifest,
+so a fork update can write the origin's modes onto it. Revision ID: cfba8154769b."""
 
 from __future__ import annotations
 

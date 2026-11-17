@@ -614,11 +614,14 @@ async def prepare_gate_run(
     if run is None:
         raise GateRunRefused(f"job {job.job_id} has no gate subject recorded")
     draft: TaskDraft | None = None
+    reference = job.harbor_job_config["tasks"][0]["path"]
     if run.task_id is not None:
         task = await session.get(Task, run.task_id)
         if task is None or not task.archive_digest:
             raise GateRunRefused(f"gate run {job.job_id} names a task with no bundle")
-        storage_digest = task.archive_digest
+        # A fork Update may since have stored the task's modes onto another manifest;
+        # the job runs the one it pinned at enqueue.
+        storage_digest = task_reference_digest(reference) or task.archive_digest
     else:
         revision = await session.get(DraftRevision, run.draft_revision_id)
         if revision is None:
@@ -632,7 +635,7 @@ async def prepare_gate_run(
             )
         storage_digest = revision.manifest_digest
 
-    target = resolve_task_path(job.harbor_job_config["tasks"][0]["path"], bundle_root)
+    target = resolve_task_path(reference, bundle_root)
     if remote:
         # The Batch runner materialises its own copy from the digest; the
         # control plane checks identity from the manifest and writes nothing.

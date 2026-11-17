@@ -349,6 +349,11 @@ async def _sources(
     return fork, base, target
 
 
+def _holding(entry: LayerEntry, data: bytes) -> LayerEntry:
+    """*entry* holding *data*: a task.toml as it reads under the fork's name."""
+    return replace(entry, digest=digest_bytes(data), size=len(data))
+
+
 async def _merge(
     storage: ObjectStorage, fork: Task, base: Task, target: Task
 ) -> ForkUpdatePlan:
@@ -376,10 +381,7 @@ async def _merge(
     def renamed(task: Task) -> dict[str, LayerEntry]:
         """*task*'s entries with its task.toml as it reads under the fork's name."""
         held = dict(entries[task.task_id])
-        toml = named[task.task_id]
-        held[TASK_TOML] = replace(
-            held[TASK_TOML], digest=digest_bytes(toml), size=len(toml)
-        )
+        held[TASK_TOML] = _holding(held[TASK_TOML], named[task.task_id])
         return held
 
     return ForkUpdatePlan(
@@ -600,8 +602,10 @@ async def _prepare(
         )
         rename = rename or (path == TASK_TOML and not mine)
         entry, origin = merge.fork if mine else merge.origin, merge.origin
-        # Where the chosen entry has the newer origin version's bytes, write that
-        # version's entry, mode included; every entry swapped in is the origin's own.
+        if path == TASK_TOML and origin is not None:
+            origin = _holding(origin, plan.origin_toml)
+        # Where the chosen entry has the newer origin version's bytes (task.toml under
+        # the fork's name, as _merge compares it), write that version's entry and mode.
         if entry and origin and replace(entry, mode=origin.mode) == origin:
             entry = origin
         # Only a file counts as the owner's edit: the task digest hashes files alone
@@ -687,17 +691,17 @@ async def _catch_up(session: AsyncSession, fork: Task, target: Task) -> Task:
     return fork
 
 
-async def _unsaved_paths(
+async def _differs_from_fork(
     storage: ObjectStorage, plan: ForkUpdatePlan, prepared: PreparedBundle
-) -> list[str]:
-    """The paths whose stored entry (content, size, mode) differs between the merge and
-    the fork; a manifest's format version is none of these."""
+) -> bool:
+    """Whether any path's stored entry (content, size, mode) differs between the merge
+    and the fork; a manifest's format version is none of these."""
     own = {path: merge.fork for path, merge in plan.paths.items() if merge.fork}
     merged = {
         entry.path: entry
         for entry in await bundle_entries(storage, prepared.archive_digest)
     }
-    return sorted(p for p in own.keys() | merged.keys() if own.get(p) != merged.get(p))
+    return any(own.get(p) != merged.get(p) for p in own.keys() | merged.keys())
 
 
 async def apply_update(
@@ -733,7 +737,7 @@ async def apply_update(
     if prepared.digest == fork.digest:
         # The task digest skips modes and files outside its hashed folders, so a merge
         # differing only there goes onto this version, since tasks.digest is unique.
-        if prepared.archive_digest != fork.archive_digest and await _unsaved_paths(
+        if prepared.archive_digest != fork.archive_digest and await _differs_from_fork(
             storage, plan, prepared
         ):
             # Review finding shown invalid: this manifest holds only this version's

@@ -23,13 +23,15 @@ from test_fork_update import (
 from ge_api.db.tables import CustomBenchmarkTask, ForkCatchup, Task, TaskDraft
 from ge_api.services.bundles import ingest_bundle
 from ge_api.testing import SHARED_TASK_BUNDLE_DIR, as_user, write_bundle
-from ge_core.bundle import bundle_entries
+from ge_core.bundle import bundle_entries, read_bundle_files
 from ge_core.layer_manifest import CONTENT_TYPE, LEGACY_VERSION, _encode
 from ge_core.ports.identity import Principal, Role
 
 TEST_SH = "tests/test.sh"
 FIXED_TEST_SH = (SHARED_TASK_BUNDLE_DIR / TEST_SH).read_text() + "true\n"
 SOLVE_SH = "solution/solve.sh"
+TASK_TOML = "task.toml"
+NOTES = "NOTES.md"
 SCRIPTS = (TEST_SH, SOLVE_SH)
 
 
@@ -450,6 +452,40 @@ async def test_an_origin_only_mode_change_reaches_the_forks_own_version(
     assert (await _modes(bundle_storage, edited))[TEST_SH] == 0o755
 
 
+async def test_an_origin_change_to_a_file_the_digest_skips_reaches_the_forks_version(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """NOTES.md lies outside the hashed files, so the merge keeps the task digest; the
+    update still writes the origin's new NOTES.md onto the fork's own version."""
+    origin = await _origin(
+        session, bundle_storage, tmp_path / "v1", {NOTES: "First notes.\n"}
+    )
+    fork_id, _ = await _fork_into_benchmark(client, origin)
+    edited_id = await _save(
+        client, await _edit(client, fork_id, "instruction.md", "Shared wording.\n")
+    )
+    edited = await session.get(Task, UUID(edited_id))
+    assert edited is not None
+    await session.refresh(edited)
+    before = (edited.digest, edited.archive_digest)
+    await _origin(
+        session,
+        bundle_storage,
+        tmp_path / "v2",
+        {"instruction.md": "Shared wording.\n", NOTES: "Revised notes.\n"},
+    )
+
+    applied = await _update(client, edited_id)
+
+    assert applied.status_code == 200, applied.text
+    assert applied.json()["task_id"] == edited_id
+    head = await _current(session, client, edited_id)
+    assert head.digest == before[0] and head.archive_digest != before[1]
+    assert head.archive_digest is not None
+    notes = await read_bundle_files(bundle_storage, head.archive_digest, [NOTES])
+    assert notes == {NOTES: b"Revised notes.\n"}
+
+
 async def _pushed_at_0644(session, client, storage, root: Path) -> Task:
     """A fork of an origin whose scripts are 0755, pushed with origin v2's test.sh fix
     and every file at 0644, as the forks in production were; returns that version."""
@@ -549,6 +585,43 @@ async def test_a_new_version_takes_the_origins_mode_where_it_has_the_origins_byt
     assert new is not None and new.version == 3
     modes = await _modes(bundle_storage, new)
     assert (modes[TEST_SH], modes[SOLVE_SH]) == (0o755, 0o755)
+    assert applied.json()["state"] == "accepted"
+
+
+async def test_a_renamed_task_toml_differing_only_in_mode_takes_the_origins_mode(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """task.toml is compared as it reads under the fork's name, so a 0644 copy of the
+    origin's executable one takes 0755 and counts as no edit of the owner's."""
+    executable = (*SCRIPTS, TASK_TOML)
+    origin = await _origin(
+        session, bundle_storage, tmp_path / "v1", executable=executable
+    )
+    fork_id, _ = await _fork_into_benchmark(client, origin)
+    fork = await session.get(Task, UUID(fork_id))
+    assert fork is not None
+    pushed = await _push(
+        session,
+        bundle_storage,
+        tmp_path / "push",
+        fork.qualified_name,
+        {TEST_SH: FIXED_TEST_SH},
+    )
+    assert (await _modes(bundle_storage, pushed))[TASK_TOML] == 0o644
+    await _origin(
+        session,
+        bundle_storage,
+        tmp_path / "v2",
+        {TEST_SH: FIXED_TEST_SH, DOCKERFILE: FIXED_DOCKERFILE},
+        executable=executable,
+    )
+
+    applied = await _update(client, str(pushed.task_id))
+
+    assert applied.status_code == 201, applied.text
+    new = await session.get(Task, UUID(applied.json()["task_id"]))
+    assert new is not None
+    assert (await _modes(bundle_storage, new))[TASK_TOML] == 0o755
     assert applied.json()["state"] == "accepted"
 
 

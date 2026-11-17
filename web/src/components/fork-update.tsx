@@ -228,8 +228,7 @@ export function ForkUpdateDialog({
       ) : null}
       {followed !== null ? (
         <p role="status" className="font-mono text-[11.5px] text-ok">
-          The update is saved onto this version, so it now follows origin
-          v{followed} without a new version.
+          This version now follows origin v{followed} without a new version.
         </p>
       ) : null}
       {plan && followed === null ? (
