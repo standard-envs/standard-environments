@@ -75,3 +75,24 @@
   status: pass
   method: "Re-read the compute usage consumer passage in each note against compute_usage_stored.py (drain_asks, store_numbers, store_month, compute_usage_stored) after the held-lock fix; searched each note for the consumer's retry wording. The rest of each note was not re-read."
   details: "A pass that finds another worker holding its rewrite lock now counts as failed, so the consumer retries it on its doubling backoff and a holder that exits before its commit strands no ask."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-35a-usage-row"
+  at: "2026-11-17T08:24:48Z"
+  kind: reread
+  status: pass
+  method: "Re-read the registry paragraph in live-events.md (row counts and the Sweep signature) against schedules.housekeeping, counting 16 rows with defaults and 19 with every gated row on, and the Sweep example in workos-identity-lifecycle.md against its row in schedules.py; searched okf for every other Sweep( mention and row count. The rest of each note was not re-read."
+  details: "The registry paragraph now says 13 unconditional rows and six gated, and both notes show the Sweep signature with kind and reason."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/eq-35a-usage-row"
+  at: "2026-11-17T08:24:48Z"
+  kind: reread
+  status: pass
+  method: "Re-read the registry paragraph in live-events.md (row counts and the Sweep signature) against schedules.housekeeping, counting 16 rows with defaults and 19 with every gated row on, and the Sweep example in workos-identity-lifecycle.md against its row in schedules.py; searched okf for every other Sweep( mention and row count. The rest of each note was not re-read."
+  details: "The registry paragraph now says 13 unconditional rows and six gated, and both notes show the Sweep signature with kind and reason."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/eq-35a-usage-row"
+  at: "2026-11-17T08:25:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because workos-identity-lifecycle.md changed. Searched this note for Sweep(, housekeeping, reconcile row, workos-identity, sync_workos, identity sync and OUTSIDE_SYSTEM: five matches, all naming the identity sync cadence (300 s) or the workos-identity row, none stating the Sweep signature, a kind or a row count. The note was not re-read beyond those matches."
+  details: "No text in this note describes the Sweep signature or the registry's row shape that this PR changed."

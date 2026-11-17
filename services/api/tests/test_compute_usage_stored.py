@@ -1013,6 +1013,46 @@ async def test_a_holder_that_exits_leaves_asks_the_skipping_worker_retries_itsel
     )
 
 
+async def test_an_ask_of_each_kind_sends_the_notice_that_ends_a_failure_wait(
+    isolated_engine, monkeypatch
+) -> None:
+    """No reconcile row remains, so each ask table's insert trigger is the only prompt
+    wake: a committed ask of each kind ends a long failure wait through the database."""
+    wakes = WorkerWakes()
+    wakes.resync()
+    monkeypatch.setattr(stored, "worker_wakes", wakes)
+    monkeypatch.setattr(stored, "ask_for_stale_rows", AsyncMock())
+    monkeypatch.setattr(stored, "FIRST_BACKOFF_SECONDS", 60.0)
+    passes: asyncio.Queue[None] = asyncio.Queue()
+
+    async def _failing(_factory) -> bool:  # noqa: ANN001
+        """Count the pass and fail it, so the consumer waits out a long backoff."""
+        passes.put_nowait(None)
+        return True
+
+    monkeypatch.setattr(stored, "drain_asks", _failing)
+    asks = (
+        "INSERT INTO compute_usage_number_asks (attempt_id) VALUES (gen_random_uuid())",
+        "INSERT INTO compute_usage_day_asks (allocation_service, allocation_date) "
+        "VALUES ('Compute Engine', '2026-11-10')",
+        "INSERT INTO compute_usage_month_asks (month) VALUES ('2026-11')",
+    )
+    stop = asyncio.Event()
+    async with isolated_engine.connect() as listening:
+        raw = (await listening.get_raw_connection()).driver_connection
+        await raw.add_listener(LIVE_CHANNEL, wakes.receive)
+        running = asyncio.create_task(stored.compute_usage_stored(object(), stop))
+        try:
+            await asyncio.wait_for(passes.get(), 5)
+            for ask in asks:
+                async with isolated_engine.begin() as writer:
+                    await writer.execute(sa.text(ask))
+                await asyncio.wait_for(passes.get(), 5)
+        finally:
+            stop.set()
+            await asyncio.wait_for(running, 5)
+
+
 async def test_the_consumer_passes_on_a_notice_and_retries_only_a_failure(
     monkeypatch, wakes
 ) -> None:

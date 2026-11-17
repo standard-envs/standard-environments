@@ -913,11 +913,12 @@ authorization and durable evidence rules.
   one recurring timer: it sleeps to each tick (the finest row, 10 s by default), starts the
   registry rows whose period it crossed as `HousekeepingWorkflow` children without
   awaiting them, and signals the dispatcher every 30 s. The registry
-  holds 18 unconditional rows and six that settings gate (`remote-lane-reconcile`,
+  holds 13 unconditional rows and six that settings gate (`remote-lane-reconcile`,
   `secret-gc` and `harness-release-sync` on by default, `usage-close` off, `workos-identity`
   when the WorkOS key and client id are set, `plugin-trigger-renew` when
   `plugin_trigger_project` is set). An owner that
-  needs lost-notice recovery adds a `Sweep(row id, cadence, method)` line and a method,
+  needs lost-notice recovery adds a `Sweep(row id, cadence, method, kind, reason)` line
+  (the kinds are in `okf/architectures/temporal-orchestration.md`) and a method,
   never a timer of its own. `JobDispatcherWorkflow` holds no timer: it waits for a
   `wake` signal or its earliest stored `look_at`/`due_at`, and the loop's 30 s signal is the
   recovery for a lost wake (a missing dispatcher is started by the `wake_dispatcher` row).
