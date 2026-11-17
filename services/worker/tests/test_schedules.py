@@ -622,8 +622,8 @@ def test_every_row_in_every_deployment_names_its_kind_and_reason() -> None:
 
 
 def test_the_rows_that_are_a_clock_over_our_own_event_are_the_listed_ones() -> None:
-    """A row that re-sends a message this system lost is not added quietly: the next
-    one fails here, and a row's removal shortens the list in the same PR."""
+    """Adding a row that re-sends a message this system lost fails here, and removing
+    one shortens the list in the same PR."""
     own = {row.schedule_id for row in _every_row() if Kind.OWN_EVENT in row.kind}
 
     assert own == OWN_EVENT_ROWS, (

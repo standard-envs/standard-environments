@@ -169,7 +169,8 @@ def housekeeping(
             timedelta(seconds=max(settings.poll_interval_seconds, 1)),
             "sweep_batch_status",
             Kind.OWN_EVENT | Kind.OUTSIDE_SYSTEM,
-            "Batch sends no message on a stall; lost access and deletes are our own.",
+            "Batch sends no message on a stall; lost access and deletes are this "
+            "system's own events.",
         ),
     ]
     if settings.reconcile_interval_seconds > 0:
@@ -213,7 +214,7 @@ def housekeeping(
                 timedelta(hours=6),
                 "close_usage_attempts",
                 Kind.OWN_EVENT,
-                "A job's finish should close its usage attempts; this closes the rest.",
+                "A job's finish closes its usage attempts; this closes any left open.",
             )
         )
     if identity_sync is not None:
