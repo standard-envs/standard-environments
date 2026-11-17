@@ -12,3 +12,10 @@
   status: unknown
   method: "Dependency-only: Searched campaigns.md for analyze_statistics, group_statistics, task_corr, chance, bootstrap, rank interval, clean and statistics: only its sources list names analyze-board.md (line 12) and no sentence describes the statistics. The body was not read."
   details: "Named by the impact check only because analyze-board.md changed; nothing in campaigns.md restates a statistic."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-13-statistics-array"
+  at: "2026-11-17T06:18:04Z"
+  kind: reread
+  status: pass
+  method: "Re-read the parity-test sentence in the timing-script paragraph against test_analyze_statistics_parity.py (IRT_FIELDS, irt_gap, record, gap) and the Rasch fit's optimizer call in analyze_statistics.py. The rest of the note was not re-read."
+  details: "Adds the Rasch fit's tolerance comparison after the Linux run moved irt_difficulty on one fixture; no statistic's value changes."

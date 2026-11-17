@@ -1,15 +1,18 @@
 """`group_statistics` returns what it returned before PR 13 rewrote its hot spots, on
-eleven seeded fixtures; run this file as a script to record the values again."""
+eleven seeded fixtures; as a script it takes `record` or `gap` (the default)."""
 
 import hashlib
 import json
 import math
+import platform
 import random
+import sys
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
+import scipy
 from analyze_statistics_support import FIXTURES
 
 from ge_api.services.analyze_statistics import (
@@ -26,6 +29,11 @@ GOLDEN = Path(__file__).parent / "fixtures" / "analyze_statistics_golden.json"
 DIGITS = 9
 #: Fields compared with every digit: the marks and the chance count of duplicate tasks.
 EXACT = ("task_corr_marks",)
+#: The Rasch fit stops L-BFGS-B at its default tolerance, so its logits move with the
+#: platform's libm and BLAS; these two fields are compared by `irt_gap`, not by digest.
+IRT_FIELDS = ("irt_ability", "irt_difficulty")
+#: Largest accepted `irt_gap`; provisional until set from the gap measured on Linux.
+IRT_RTOL = 1e-3
 
 
 def _rounded(value: Any) -> Any:
@@ -40,7 +48,7 @@ def _rounded(value: Any) -> Any:
 
 
 def digests(out: dict[str, Any]) -> dict[str, str]:
-    """Per top-level field, the sha256 of its JSON with sorted keys."""
+    """Per top-level field but the Rasch fit's, the sha256 of its JSON, keys sorted."""
     return {
         field: hashlib.sha256(
             json.dumps(
@@ -50,7 +58,26 @@ def digests(out: dict[str, Any]) -> dict[str, str]:
             ).encode()
         ).hexdigest()
         for field, value in out.items()
+        if field not in IRT_FIELDS
     }
+
+
+def irt_gap(got: Any, want: Any) -> float:
+    """Largest |got - want| / max(|want|, 1) over the floats of two trees; infinite when
+    their shape, keys, or any other value differ."""
+    if isinstance(want, dict):
+        if not isinstance(got, dict) or got.keys() != want.keys():
+            return math.inf
+        return max((irt_gap(got[k], v) for k, v in want.items()), default=0.0)
+    if isinstance(want, list):
+        if not isinstance(got, list) or len(got) != len(want):
+            return math.inf
+        return max((irt_gap(g, w) for g, w in zip(got, want, strict=True)), default=0.0)
+    if isinstance(want, float):
+        if not isinstance(got, float):
+            return math.inf
+        return abs(got - want) / max(abs(want), 1.0)
+    return 0.0 if got == want else math.inf
 
 
 def _assert_plain(value: Any, path: str = "out") -> None:
@@ -75,6 +102,31 @@ def test_every_statistic_equals_the_one_recorded_before_the_rewrite(name):
     strings, bools, marks and chance exactly, other floats to nine digits."""
     recorded = json.loads(GOLDEN.read_text())["fixtures"][name]
     assert digests(group_statistics(*FIXTURES[name]())) == recorded
+
+
+@pytest.mark.parametrize("name", sorted(FIXTURES))
+def test_the_rasch_fit_stays_within_its_tolerance_of_the_recorded_values(name):
+    """Both irt fields keep their keys and non-float values, and every float is within
+    `IRT_RTOL` of the one recorded before PR 13."""
+    recorded = json.loads(GOLDEN.read_text())["irt"][name]
+    out = group_statistics(*FIXTURES[name]())
+    assert irt_gap({f: out[f] for f in IRT_FIELDS}, recorded) <= IRT_RTOL
+
+
+@pytest.mark.parametrize(("shift", "accepted"), [(0.5, True), (2.0, False)])
+def test_the_irt_gap_rejects_a_value_moved_past_the_tolerance(shift, accepted):
+    """One difficulty moved by half the tolerance passes, by twice it fails, and a
+    dropped task fails."""
+    want = json.loads(GOLDEN.read_text())["irt"]["10x147"]
+    got = json.loads(json.dumps(want))
+    task = sorted(got["irt_difficulty"])[0]
+    base = want["irt_difficulty"][task]["difficulty"]
+    got["irt_difficulty"][task]["difficulty"] = base + shift * IRT_RTOL * max(
+        abs(base), 1
+    )
+    assert (irt_gap(got, want) <= IRT_RTOL) is accepted
+    del got["irt_difficulty"][task]
+    assert irt_gap(got, want) > IRT_RTOL
 
 
 @pytest.mark.parametrize("name", sorted(FIXTURES))
@@ -133,13 +185,31 @@ def test_counting_every_pair_together_gives_what_counting_each_pair_gave(
 
 
 def record() -> None:
-    """Write the digests of today's output for every fixture to the golden file."""
-    fixtures = {n: digests(group_statistics(*f())) for n, f in sorted(FIXTURES.items())}
-    GOLDEN.write_text(
-        json.dumps({"digits": DIGITS, "fixtures": fixtures}, indent=1, sort_keys=True)
-        + "\n"
-    )
+    """Write the digests and the irt values of today's output for every fixture to the
+    golden file."""
+    outs = {n: group_statistics(*f()) for n, f in sorted(FIXTURES.items())}
+    golden = {
+        "digits": DIGITS,
+        "fixtures": {n: digests(out) for n, out in outs.items()},
+        "irt": {n: {f: out[f] for f in IRT_FIELDS} for n, out in outs.items()},
+    }
+    GOLDEN.write_text(json.dumps(golden, indent=1, sort_keys=True) + "\n")
+
+
+def gap() -> None:
+    """Print, per fixture, the largest `irt_gap` between this platform's irt values and
+    the recorded ones, then the platform."""
+    recorded = json.loads(GOLDEN.read_text())["irt"]
+    worst = 0.0
+    for name, make in sorted(FIXTURES.items()):
+        out = group_statistics(*make())
+        gaps = {f: irt_gap(out[f], recorded[name][f]) for f in IRT_FIELDS}
+        worst = max(worst, *gaps.values())
+        print(f"{name:10s}" + "".join(f" {f} {g:.3e}" for f, g in gaps.items()))
+    print(f"largest {worst:.3e}  tolerance {IRT_RTOL:.0e}  {platform.platform()}")
+    versions = f"numpy {np.__version__} scipy {scipy.__version__}"
+    print(f"{platform.machine()} python {platform.python_version()} {versions}")
 
 
 if __name__ == "__main__":
-    record()
+    {"record": record, "gap": gap}[sys.argv[1] if len(sys.argv) > 1 else "gap"]()
