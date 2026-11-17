@@ -1321,9 +1321,12 @@ The tally is a `ContextVar` set for the length of a pass. No signature carries i
 outside a pass does nothing, and passes open at once in one loop keep their own tallies
 (`test_passes_open_at_once_in_one_loop_keep_their_own_laps_and_counts`). The labels are the
 `Literal` types `Count`, `Phase` and `Step`, and `REBUILD_COUNTS`, `REBUILD_PHASES` and
-`REBUILD_STEPS` are read from them. The tally's counter is keyed by `Count` too, so mypy
-rejects a call site, or a direct `tally.counts[...]` assignment, that misspells a label
-instead of letting its time drop out of the line. `lap` in `pass_timing.py` is the one
+`REBUILD_STEPS` are read from them. The tally's counter is keyed by `Counted`, the union of
+`Count` and the housekeeping rows' count labels, so mypy rejects a call site, or a direct
+`tally.counts[...]` assignment, that misspells a label instead of letting its time drop out
+of the line. Since 2026-11-17 `timed_row` opens the same kind of tally, in the same `PASS`
+variable, for each run of three housekeeping rows, and `temporal-orchestration.md` lists
+their labels and line. `lap` in `pass_timing.py` is the one
 implementation of a lap, and the score drain's `_lap` (`score_projection.py`) calls it with
 its own clock. A step that raises is still lapped, and a failed group or setup step is still
 swallowed and logged as before, so the pass's line shows the time the failed step spent.

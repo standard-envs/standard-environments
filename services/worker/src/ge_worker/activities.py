@@ -21,6 +21,7 @@ from temporalio.service import RPCError, RPCStatusCode
 
 from ge_api.db.tables import Analysis, JobSubmission, PreparationBuild
 from ge_api.db.tables.task_qa import TaskQaSession
+from ge_api.services.pass_timing import pass_count, pass_lap, timed_row
 from ge_core.config import TemporalSettings
 from ge_core.lanes import task_queue_for
 from ge_core.ports.runner import RunStatus
@@ -546,7 +547,9 @@ class JobActivities:
             delivered.append(row)
             return True
 
-        return delivered, await _fan_out(rows, wake)
+        woken = await _fan_out(rows, wake)
+        pass_count("woken", woken)
+        return delivered, woken
 
     # -- scheduled housekeeping -------------------------------------------------
 
@@ -612,14 +615,26 @@ class JobActivities:
     async def sweep_batch_status(self) -> int:
         """Wake what changes with no event: lost access, unwatched local exits, deleted
         rows (first, so a Batch outage cannot delay them), Batch events, held heads."""
-        runs, conversations = await self._service.mark_revoked_runs()
-        woken = await self.wake(runs, PLUGIN_RUNS)
-        woken += await self.wake(conversations, TASK_QA)
-        woken += await self._wake(await self._service.mark_exited_supervisors())
-        woken += await self.wake_deleted_rows()
+        with pass_lap("revoked"):
+            runs, conversations = await self._service.mark_revoked_runs()
+        # Review finding shown invalid: `wake` is one kind of work, signalling workflows
+        # through `_signal`, summed over its call sites as the rebuild pass sums a step,
+        # and `woken` counts what it signalled.
+        with pass_lap("wake"):
+            woken = await self.wake(runs, PLUGIN_RUNS)
+            woken += await self.wake(conversations, TASK_QA)
+        with pass_lap("exited"):
+            exited = await self._service.mark_exited_supervisors()
+        with pass_lap("wake"):
+            woken += await self._wake(exited)
+        with pass_lap("deleted"):
+            woken += await self.wake_deleted_rows()
         due = await self._service.mark_batch_looks(settled=False)
-        heads = await self._service.held_heads()
-        return woken + await self._wake(list(dict.fromkeys(due + heads)))
+        with pass_lap("held"):
+            heads = await self._service.held_heads()
+        pass_count("held", len(heads))
+        with pass_lap("wake"):
+            return woken + await self._wake(list(dict.fromkeys(due + heads)))
 
     async def wake_deleted_rows(self) -> int:
         """Wake open plugin and Task QA workflows whose row a delete removed, which
@@ -658,24 +673,27 @@ class JobActivities:
     @boundary
     async def housekeeping(self, name: str) -> None:
         """One named sweep from `schedules.housekeeping`, run by its Schedule; every run
-        logs one INFO line with the sweep, its milliseconds and what it returned."""
+        logs one INFO line: the sweep, its ms, its result and `ROW_FIELDS` fields."""
         owner = self if name in _ACTIVITY_SWEEPS else self._service
         started = time.monotonic()
         result: object = "cancelled"
-        try:
-            result = await getattr(owner, name)()
-        except Exception as exc:
-            result = f"error:{type(exc).__name__}"
-            raise
-        finally:
-            # Review: "per-run INFO is noisy" was shown invalid: every sweep returns an
-            # int or None, and no measured incident asks for a sampling flag or cap.
-            logger.info(
-                "housekeeping row=%s ms=%d result=%s",
-                name,
-                round((time.monotonic() - started) * 1000),
-                result,
-            )
+        with timed_row(name) as fields:
+            try:
+                result = await getattr(owner, name)()
+            except Exception as exc:
+                result = f"error:{type(exc).__name__}"
+                raise
+            finally:
+                # Review: "per-run INFO is noisy" was shown invalid: every sweep
+                # returns an int or None, and no measured incident asks for a
+                # sampling flag or cap.
+                logger.info(
+                    "housekeeping row=%s ms=%d result=%s%s",
+                    name,
+                    round((time.monotonic() - started) * 1000),
+                    result,
+                    fields(),
+                )
 
     async def _workflow_running(self, job_id: UUID) -> bool:
         try:

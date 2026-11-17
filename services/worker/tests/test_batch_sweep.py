@@ -3,22 +3,31 @@ sweep and reconcile wake rows whose Batch job moved without an event (U6)."""
 
 from __future__ import annotations
 
+import itertools
 import logging
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from temporalio.exceptions import ApplicationError
+from test_look_at import _Client
 from test_run_group_concurrency import _seed_capped_group
 
 from ge_api.db.tables import JobSubmission
+from ge_api.services import pass_timing
+from ge_core.adapters.gcp_batch_runner import ReconcileReport
+from ge_core.config import TemporalSettings
 from ge_core.gcp_batch.handle import BatchPhase
 from ge_core.gcp_batch.testing import Harness
 from ge_core.ports.runner import RunHandle, RunStatus
+from ge_worker.activities import JobActivities, job_workflow_id
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
 
@@ -287,3 +296,138 @@ async def test_the_reconcile_looks_at_each_running_creation_row_once(
     service._services.kind_runners = {GENERATION_KIND: object()}
     assert creation.job_id not in await service.mark_batch_looks(settled=False)
     assert creation.job_id in await service.mark_batch_looks(settled=True)
+
+
+def _ticking(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Move `pass_timing`'s clock 1 ms per read, so a step that ran reads above 0."""
+    ticks = itertools.count()
+    monkeypatch.setattr(
+        pass_timing, "time", SimpleNamespace(monotonic=lambda: next(ticks) / 1000)
+    )
+
+
+def _timed(row: str, result: str, counts: str, steps: tuple[str, ...]) -> str:
+    """A pattern for the whole line of a run of *row*: the unchanged `row= ms= result=`
+    prefix, then *counts* as written and each of *steps* above 0 ms."""
+    ran = "".join(rf" {step}_ms=[1-9]\d*" for step in steps)
+    return rf"housekeeping row={row} ms=\d+ result={result} {counts}{ran}"
+
+
+async def _housekeeping_line(
+    activities: JobActivities, row: str, caplog: pytest.LogCaptureFixture
+) -> str:
+    """Run *row* as its Schedule does and return the one line the run logged."""
+    with caplog.at_level(logging.INFO, logger="ge_worker.activities"):
+        await activities.housekeeping(row)
+    (line,) = [
+        record.getMessage()
+        for record in caplog.records
+        if record.getMessage().startswith("housekeeping row=")
+    ]
+    return line
+
+
+async def test_a_sweep_run_logs_each_step_and_what_it_read(
+    session: AsyncSession,
+    batch: SimpleNamespace,
+    held: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The batch sweep's line adds its counts and each step's milliseconds, so the log
+    shows which step slows the sweep while trials run."""
+    await batch.h.launch(batch.h.spec())  # listed, though no row here runs it
+    service = _service(session, {"gcpbatch": batch.runner})
+    # No local lane, as on a stack that runs only Batch.
+    service._services.runner = None
+    service._services.settings.runner = SimpleNamespace(
+        environment=SimpleNamespace(value="local")
+    )
+    client = _Client()
+    client.failures[job_workflow_id(held.alone.job_id)] = 1  # held 2, woken 1
+    activities = JobActivities(service, client, TemporalSettings(), host_queue=None)
+    _ticking(monkeypatch)
+
+    line = await _housekeeping_line(activities, "sweep_batch_status", caplog)
+
+    steps: tuple[str, ...] = ("revoked", "exited", "deleted", "batch_rows")
+    steps += ("batch_list", "batch_marks", "held", "wake")
+    counts = "live=2 listed=3 due=0 held=2 woken=1"
+    assert re.fullmatch(_timed("sweep_batch_status", "1", counts, steps), line), line
+    assert client.signals == [job_workflow_id(held.first.job_id)]
+
+
+async def test_a_sweep_the_batch_list_fails_still_logs_what_it_reached(
+    session: AsyncSession,
+    batch: SimpleNamespace,
+    held: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A run that raises keeps its fields: the counts so far and each step that ran,
+    the failed Batch list included; the error still reaches the workflow."""
+    service = _service(session, {"gcpbatch": batch.runner})
+    service._services.runner = None
+    service._services.settings.runner = SimpleNamespace(
+        environment=SimpleNamespace(value="local")
+    )
+    outage = AsyncMock(side_effect=RuntimeError("Batch unavailable"))
+    monkeypatch.setattr(batch.runner, "batch_views", outage)
+    activities = JobActivities(service, _Client(), TemporalSettings(), host_queue=None)
+    _ticking(monkeypatch)
+
+    with (
+        caplog.at_level(logging.INFO, logger="ge_worker.activities"),
+        pytest.raises(ApplicationError) as raised,
+    ):
+        await activities.housekeeping("sweep_batch_status")
+
+    assert raised.value.type == "RuntimeError"
+    (line,) = [
+        record.getMessage()
+        for record in caplog.records
+        if record.getMessage().startswith("housekeeping row=")
+    ]
+    reached = ("revoked", "exited", "deleted", "batch_rows", "batch_list")
+    ran = "".join(rf" {step}_ms=[1-9]\d*" for step in reached)
+    assert re.fullmatch(
+        r"housekeeping row=sweep_batch_status ms=\d+ result=error:RuntimeError"
+        rf" live=2 listed=0 due=0 held=0 woken=0{ran}"
+        r" batch_marks_ms=0 held_ms=0 wake_ms=[1-9]\d*",
+        line,
+    ), line
+
+
+async def test_a_reconcile_run_logs_each_step_and_what_it_read(
+    session: AsyncSession,
+    batch: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The remote-lane reconcile's line adds the rows each lane is handed and the Batch
+    jobs listed, so the log shows when a growing estate is what slows the pass."""
+    from ge_worker import runner_build_events
+
+    for _ in range(3):
+        await batch.h.launch(batch.h.spec())  # listed, though no row here runs them
+    ended, elsewhere = _ungrouped(), _ungrouped()
+    ended.status = RunStatus.SUCCEEDED
+    elsewhere.deployment = "another-stack"
+    session.add_all([ended, elsewhere])
+    await session.flush()
+    monkeypatch.setattr(runner_build_events, "publish_build_reconcile", AsyncMock())
+    monkeypatch.setattr(
+        batch.runner, "reconcile", AsyncMock(return_value=ReconcileReport())
+    )
+    service = _service(session, {"gcpbatch": batch.runner})
+    activities = JobActivities(service, _Client(), TemporalSettings(), host_queue=None)
+    _ticking(monkeypatch)
+
+    line = await _housekeeping_line(activities, "reconcile_remote_lanes", caplog)
+
+    steps: tuple[str, ...] = ("publish", "lane_rows", "lane_reconcile", "batch_rows")
+    steps += ("batch_list", "batch_marks", "cloud_run", "refinements")
+    counts = "lanes=1 active=3 known=4 live=2 listed=5 due=2"
+    assert re.fullmatch(
+        _timed("reconcile_remote_lanes", "None", counts, steps), line
+    ), line

@@ -512,7 +512,33 @@ rule 11). A row holding work of two kinds names both until a later PR splits it.
 removes one shortens the list.
 `JobActivities.housekeeping` writes one INFO line per run, `housekeeping row=<method> ms=<n>
 result=<value>` (`result=error:<ExceptionType>` when the sweep raises, and the error still
-reaches the workflow), so a row's cost can be read from the log.
+reaches the workflow), so a row's cost can be read from the log. Since 2026-11-17 the three
+rows that cost the most while trials run keep that prefix and add fields after `result=`:
+first the counts that scale the row, then each step's milliseconds. `timed_row` and
+`ROW_FIELDS` in `pass_timing.py` write them from the same kind of tally the rebuild pass
+keeps, and every other row's line is unchanged.
+
+- `sweep_batch_status`: `live` (this stack's running Batch rows looked at), `listed` (Batch
+  jobs the list returned), `due` (rows marked for a look), `held` (held rows retried, the
+  oldest of each run group) and `woken` (workflows signalled), then `revoked_ms`,
+  `exited_ms`, `deleted_ms`, `batch_rows_ms`, `batch_list_ms` (the GCP Batch list call),
+  `batch_marks_ms`, `held_ms` and `wake_ms`.
+- `register_completed_rounds`: `trials` (trials the one-day re-key read), `datasets` and
+  `rounds` (complete rounds checked), then `rekey_ms`, `datasets_ms` (reading each dataset's
+  task count) and, summed over the datasets, `lock_ms`, `rounds_ms` (the complete-round
+  aggregate), `stored_ms`, `apply_ms`, `flush_ms` and `commit_ms`.
+- `reconcile_remote_lanes`: `lanes`, then `active` and `known` (the rows each lane's
+  `reconcile` is handed; `known` is every row the lane ever ran, in every deployment), then
+  `live`, `listed` and `due` from `mark_batch_looks(settled=True)`, whose Batch list
+  includes finished jobs, then `publish_ms`, `lane_rows_ms`, `lane_reconcile_ms`,
+  `batch_rows_ms`, `batch_list_ms`, `batch_marks_ms`, `cloud_run_ms` and `refinements_ms`.
+
+The steps do not overlap, so `ms` minus their sum is the time spent outside them. A step
+that raises still shows its time, and the counts show what was counted before the raise.
+Timing adds no query or remote call, since each lap wraps code the row runs anyway. The
+reconcile tick starts no row whose last run is still going (`_start_row` returns 0 on
+`WorkflowAlreadyStartedError`) and queues nothing, so a row that runs longer than its period
+runs less often than its period says.
 
 `schedules.housekeeping(settings)` lists the rows: gateway-route sweep (which also deletes the
 gateway entries of revoked own-key logins and of replaced keys, `sweep_stale_login_models`), log-context
