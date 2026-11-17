@@ -639,7 +639,6 @@ async def ingest_dataset(
         " (dry run)" if dry_run else "",
     )
 
-    repaired: list[UUID] = []
     try:
         for index, entry in enumerate(selected, start=1):
             outcome = await _ingest_one_task(
@@ -657,8 +656,6 @@ async def ingest_dataset(
             )
             report.outcomes.append(outcome)
             report.bytes_stored += outcome.size_bytes
-            if outcome.repaired_task_id is not None:
-                repaired.append(outcome.repaired_task_id)
             # Checked before the commit, so a batch containing a mismatch is never
             # made durable -- the abort must leave the index short, not wrong.
             _abort_on_systematic_mismatch(report)
@@ -707,12 +704,14 @@ async def ingest_dataset(
 
         # Only a run that commits its own batches revalidates, once after its last
         # commit; a caller that owns the commit gets `report.repaired_task_ids`.
-        if commit_every and repaired:
-            await _revalidate_repaired(session, repaired, failed=False)
+        ids = report.repaired_task_ids
+        if commit_every and ids:
+            await _revalidate_repaired(session, ids, failed=False)
     except Exception:
         # A run that stops partway still revalidates what its committed batches linked.
-        if commit_every and repaired:
-            await _revalidate_repaired(session, repaired, failed=True)
+        ids = report.repaired_task_ids
+        if commit_every and ids:
+            await _revalidate_repaired(session, ids, failed=True)
         raise
 
     report.elapsed_seconds = time.monotonic() - started

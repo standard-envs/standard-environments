@@ -110,3 +110,10 @@
   status: unknown
   method: "Dependency-only: named only because docs_seed/custom-benchmarks.json changed. Searched this note for custom-benchmarks and custom benchmarks; only the Tabs heading binding (line 61) matches and that block id is unchanged; did not read the rest."
   details: "One bullet of the run-returns guide section changed wording (per-import check, an import that stops partway); the binding and seed mechanics this note describes did not change."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1974-return-revalidate-fixes"
+  at: "2026-11-17T09:25:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sentence listing where a version's image bindings are written and the revalidate sentence, and checked the two ingest.py citations against ingest._ingest_one_task: :793 is the _link_images call in the already-indexed branch and :832 the one for a new task, after the accumulator was replaced by report.repaired_task_ids and moved them one line. The rest of the note was not re-read this time."
+  details: "The citations now read ingest.py:793 and :832; ingest_dataset revalidates the tasks named by report.repaired_task_ids, the same ids as before, so no behavior described changed."
