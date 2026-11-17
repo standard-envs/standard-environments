@@ -1,7 +1,5 @@
-"""The one rule for a launched plugin run or live Task QA session that has lost its
-access: a write that takes access away asks it for what the write touched, and a worker
-starting asks it for everything. The look it sets rides the write's own commit, so the
-dispatcher wakes the workflow with no sweep."""
+"""The one rule for a run or session that lost its access: a write applies it to the
+rows it touched, a starting worker to all; the look it sets commits with the write."""
 
 from __future__ import annotations
 
@@ -22,11 +20,11 @@ from ge_api.services.task_qa import session_revoked
 
 @dataclass(frozen=True)
 class Scope:
-    """What a write changed: only rows touching these accounts, credentials or plugins
-    are checked. `expired` adds sessions whose credential's `expires_at` has passed,
-    a time and not a write. A plugin run reads only its accounts, so only `users`
-    reaches it, and a revoked credential cancels its own runs in the revoke."""
+    """What a write changed: only rows touching these are checked. `expired` adds the
+    sessions whose credential's `expires_at` has passed, a time and no write."""
 
+    # A plugin run reads only its accounts, so only `users` reaches one; a credential
+    # revoke cancels its own runs, so `credentials` reaches only sessions.
     users: frozenset[str] = frozenset()
     credentials: frozenset[UUID] = frozenset()
     plugins: frozenset[str] = frozenset()
@@ -36,10 +34,8 @@ class Scope:
 async def mark_lost_access(
     session: AsyncSession, *, deployment: str | None = None, scope: Scope | None = None
 ) -> tuple[list[UUID], list[UUID]]:
-    """Set `look_at` on the launched plugin runs and live Task QA sessions that lost
-    access, within *scope* (every one with none) and *deployment* (every one with none);
-    the runs' ids, then the sessions'. The caller commits; the commit asks for a
-    dispatcher pass, and the pass delivers a nudge a lost process never sent."""
+    """Set `look_at` on the launched runs and live sessions that lost access, within
+    *scope* and *deployment* (all with none); returns run ids, then session ids."""
     runs = await _lost_runs(session, deployment, scope)
     conversations = await _lost_sessions(session, deployment, scope)
     for model, key, ids in (
@@ -50,6 +46,8 @@ async def mark_lost_access(
             await session.execute(
                 sa.update(model).where(key.in_(ids)).values(look_at=sa.func.now())
             )
+    # The caller commits; the commit asks for a dispatcher pass, which sends a nudge a
+    # lost process never did.
     if runs or conversations:
         wake_dispatcher_on_commit(session.sync_session)
     return runs, conversations

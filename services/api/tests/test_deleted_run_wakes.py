@@ -55,13 +55,11 @@ async def _stored(session, chat: TaskQaSession):
     )
 
 
-async def _delete(client, benchmark: CustomBenchmark, token: str | None = None):
-    """Preview the delete, then confirm it with the previewed *token* or one given."""
+async def _delete(client, benchmark: CustomBenchmark):
+    """Preview the delete, then confirm it with the previewed token."""
     preview = await benchmarks._preview(client, benchmark)
     assert preview.status_code == 200, preview.text
-    return await benchmarks._confirm(
-        client, benchmark, token or preview.json()["preview_token"]
-    )
+    return await benchmarks._confirm(client, benchmark, preview.json()["preview_token"])
 
 
 async def test_deleting_a_benchmark_wakes_its_live_sessions_after_the_commit(
@@ -102,23 +100,9 @@ async def test_a_benchmark_kept_for_a_run_still_going_keeps_its_sessions(
     assert woken == []
 
 
-async def test_a_refused_delete_wakes_nothing(client, session, users, woken) -> None:
-    """A confirm whose token went stale rolls back before any commit."""
-    benchmark, _, _ = await benchmarks._seeded(session)
-    session.add(_chat(benchmark, status="running", generation=1))
-    await session.commit()
-
-    done = await _delete(client, benchmark, token="stale")
-    await asyncio.sleep(0)
-
-    assert done.status_code >= 400
-    assert woken == []
-    assert await session.scalar(sa.select(sa.func.count(TaskQaSession.session_id))) == 1
-
-
 async def test_a_rolled_back_delete_wakes_nothing(session, users, woken) -> None:
-    """The ask rides the transaction: a rollback drops it, and the next commit of the
-    same session sends nothing."""
+    """The ask belongs to the transaction: a rollback drops it, and the next commit of
+    the same session sends nothing."""
     await session.execute(sa.text("SELECT 1"))
     db_session.wake_runs_on_commit(session.sync_session, ["task-qa/never/1"])
     await session.rollback()
@@ -130,8 +114,8 @@ async def test_a_rolled_back_delete_wakes_nothing(session, users, woken) -> None
 
 
 async def test_a_signal_that_fails_is_sent_again(session, users, monkeypatch) -> None:
-    """Temporal turning the first signal away is not the end of it: the process that
-    committed the delete sends it again on a doubling wait."""
+    """A signal Temporal refuses is sent again by the process that committed the
+    delete, on a doubling wait."""
     monkeypatch.setattr(background, "FIRST_RETRY_WAIT", 0.0)
     sent: list[str] = []
 

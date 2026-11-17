@@ -18,6 +18,7 @@ import logging
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from functools import partial
 from typing import Any
 
 import restless
@@ -31,7 +32,7 @@ from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from ge_api.authoring_schemas import AuthoringErrorCode, AuthoringErrorRead
-from ge_api.db.background import stop_beside
+from ge_api.db.background import run_beside_retrying, stop_beside
 from ge_api.db.session import (
     dispose_engine,
     get_sessionmaker,
@@ -348,9 +349,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         set_dispatcher_waker(
             TemporalDatasetWorkflowClient(core_settings.job_temporal).wake_dispatcher
         )
-        set_run_waker(
-            TemporalDatasetWorkflowClient(core_settings.job_temporal).wake_workflow
-        )
+        run_client = TemporalDatasetWorkflowClient(core_settings.job_temporal)
+        set_run_waker(run_client.wake_workflow)
         set_rebuild_starter(
             TemporalDatasetWorkflowClient(
                 core_settings.job_temporal
@@ -363,6 +363,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         ask_owed_beside(app.state.sessionmaker)
         # Start the drain if a dead process lost its start and a change still waits.
         ask_waiting_beside(app.state.sessionmaker)
+        # Tell a workflow whose row a delete removed when its process died before the
+        # signal; a worker that kept running is told here.
+        run_beside_retrying(
+            partial(run_client.wake_deleted_rows, app.state.sessionmaker),
+            "deleted rows start pass",
+        )
         logger.info(
             "started environment=%s storage=%s identity=%s runner=%s",
             core_settings.environment_name,

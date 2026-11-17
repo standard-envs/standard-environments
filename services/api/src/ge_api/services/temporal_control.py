@@ -38,6 +38,8 @@ from ge_core.runner_publications import (
 )
 
 if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
     from ge_core.adapters.factory import Services
 
 
@@ -352,6 +354,16 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
         client = await self._client()
         await client.get_workflow_handle(self._settings.dispatcher_workflow_id).signal(
             "wake"
+        )
+
+    async def wake_deleted_rows(
+        self, sessions: async_sessionmaker[AsyncSession]
+    ) -> int:
+        """Wake open run workflows whose row a delete removed, for the API's start."""
+        from ge_api.services.run_wakes import wake_open_runs_without_rows
+
+        return await wake_open_runs_without_rows(
+            await self._client(), self._settings.control_task_queue, sessions
         )
 
     async def wake_workflow(self, workflow_id: str) -> None:

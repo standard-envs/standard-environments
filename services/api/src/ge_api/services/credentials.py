@@ -1031,9 +1031,8 @@ async def preflight_probe(
 async def _persist_revocation(
     session: AsyncSession, credential_id: UUID, moment: datetime
 ) -> None:
-    """The refusal raised next rolls the request back; the revocation must not
-    go with it, nor the look it sets on the sessions the credential carried. A
-    caller-owned transaction (tests) keeps the flushed row."""
+    """The refusal raised next rolls the request back, which must not undo the
+    revocation or its looks. A caller-owned transaction (tests) keeps the row."""
     bind = session.bind
     if not isinstance(bind, AsyncEngine):
         return

@@ -601,9 +601,10 @@ A delete leaves no row to carry a look. A benchmark delete that cascades a live 
 away names its workflow (`run_wakes.wake_sessions_going`) and the commit signals it, in the API
 process that committed (`set_run_waker`), retried there on a doubling wait. No other delete reaches
 a live run: a benchmark or task delete refuses while saved analyses exist, and an analysis delete
-refuses a queued one. If that process dies between the commit and the signal, the workflow waits for
-the next worker start, whose pass `wake_deleted_rows` lists this deployment's open control-queue
-workflows once and wakes those with no row, retried on a failure.
+refuses a queued one. If that process dies between the commit and the signal, its restart is the
+event: the API's start (and each worker's) runs one pass, `wake_open_runs_without_rows`, which
+lists this deployment's open control-queue run workflows once and wakes those with no row,
+retried on a failure with a doubling wait; a worker that kept running is told by the API's start.
 
 A plugin run or Task QA generation only waits while its row is live: `queued`, or `starting` and
 `running`. Events and the Cloud Run reconcile match only those rows, so a poll that finds a row

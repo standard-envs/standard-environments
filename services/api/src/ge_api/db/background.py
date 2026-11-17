@@ -38,6 +38,23 @@ def retry_beside(
         _retries[key] = task
 
 
+def run_beside_retrying(
+    attempt: Callable[[], Awaitable[object]], what: str, key: Hashable | None = None
+) -> None:
+    """Run *attempt* in the background; a failure is logged, and `retry_beside` runs it
+    again on a doubling wait under *key* (default *what*) until one succeeds."""
+
+    async def first() -> None:
+        """Run *attempt* once, asking for its retry when it fails."""
+        try:
+            await attempt()
+        except Exception:
+            retry_beside(attempt, what, what if key is None else key)
+            raise
+
+    run_beside(first, what)
+
+
 def _beside(work: Coroutine[Any, Any, object]) -> asyncio.Task[object] | None:
     """Run *work* as a tracked task, or close it unrun with no running loop."""
     try:

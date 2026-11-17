@@ -927,7 +927,8 @@ authorization and durable evidence rules.
   (`run_access.mark_lost_access`), so the 30 s signal recovers a lost nudge; a worker start makes
   one unscoped pass for what no write said. A benchmark delete that cascades a live Task QA
   session away signals its workflow after the commit (`set_run_waker`), retried in that process;
-  the next worker start's `wake_deleted_rows` covers a process that died first.
+  the API's start, and each worker's, runs `wake_open_runs_without_rows` once for a process that
+  died first (`run_beside_retrying`, a doubling wait on failure).
 - WorkOS identity sync no longer has a timer of its own (the `identity-sync` compose
   service and its shell loop are deleted). A signed `user.deleted` webhook
   (`web/src/app/api/workos/webhook/route.ts` relays it to

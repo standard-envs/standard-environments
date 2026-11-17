@@ -20,6 +20,7 @@ import ge_core.adapters.factory as storage_factory
 from ge_api import cli
 from ge_api.deps import get_api_config
 from ge_api.main import create_app, lifespan
+from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_api.settings import ApiSettings
 from ge_api.testing import configure_test_database_url, test_database_url
 from ge_core.adapters.local_runner import LocalHarborRunner
@@ -234,6 +235,57 @@ async def test_lifespan_ends_its_start_pass_before_disposing_the_engine(
         [app.state.sessionmaker],
         [[]],
     )
+
+
+async def test_lifespan_wakes_the_workflows_whose_row_a_delete_removed(
+    monkeypatch,
+) -> None:
+    """A process that died between a delete's commit and its signal left a workflow no
+    row backs; the API's start runs the deleted-rows pass once, on its own sessions, so
+    a worker that kept running is told, and the pass ends before the engine does."""
+    loop = asyncio.get_running_loop()
+    running_at_dispose: list[list[asyncio.Task[object]]] = []
+    asked: list[object] = []
+    started = asyncio.Event()
+
+    class Listener:
+        """A LISTEN connection that never connects."""
+
+        connected = False
+
+        def __init__(self, *_args, **_kwargs) -> None:
+            """Take the real listener's arguments."""
+
+        async def start(self) -> None:
+            """Nothing to start."""
+
+        async def close(self) -> None:
+            """Nothing to close."""
+
+    async def pass_forever(_client, sessions) -> int:
+        """A pass whose listing never returns; records the sessions it was given."""
+        asked.append(sessions)
+        started.set()
+        await asyncio.Event().wait()
+        return 0
+
+    async def dispose_engine() -> None:
+        """Record this loop's background starts still running."""
+        running_at_dispose.append(
+            [task for task in background._running if task.get_loop() is loop]
+        )
+
+    monkeypatch.setattr(main_module, "TaskShareAuthorizationListener", Listener)
+    monkeypatch.setattr(main_module, "dispose_engine", dispose_engine)
+    monkeypatch.setattr(
+        TemporalDatasetWorkflowClient, "wake_deleted_rows", pass_forever, raising=False
+    )
+    app = create_app(ApiSettings())
+
+    async with lifespan(app):
+        await asyncio.wait_for(started.wait(), timeout=5)
+
+    assert (asked, running_at_dispose) == ([app.state.sessionmaker], [[]])
 
 
 async def test_lifespan_disposes_engine_when_artifact_storage_close_fails(

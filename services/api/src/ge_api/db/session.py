@@ -30,7 +30,7 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.orm import Session, SessionTransaction
 
-from ge_api.db.background import retry_beside, run_beside
+from ge_api.db.background import run_beside, run_beside_retrying
 from ge_api.db.cloud_sql import CloudSqlCreator
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_core.scrubber import scrub
@@ -65,8 +65,8 @@ def set_run_waker(waker: Callable[[str], Awaitable[None]] | None) -> None:
 
 
 def wake_runs_on_commit(session: Session, workflow_ids: Iterable[str]) -> None:
-    """Tell these run workflows their row is gone, once this commit lands; a deleted
-    row holds no look, so the commit is the only thing that remembers the ask."""
+    """Signal these run workflows once this commit lands, since their rows are gone; a
+    deleted row holds no look to carry the ask."""
     session.info.setdefault(_RUNS_KEY, set()).update(workflow_ids)
 
 
@@ -194,26 +194,17 @@ def _wake_after_commit(session: Session) -> None:
 
 @event.listens_for(Session, "after_commit")
 def _wake_runs_after_commit(session: Session) -> None:
-    """Tell each run workflow whose row this commit deleted; nothing stored holds the
-    ask, so a failed signal is sent again by this process on a doubling wait."""
+    """Signal each run workflow whose row this commit deleted; no stored row holds the
+    ask, so this process resends a failed signal on a doubling wait."""
     # A released savepoint also fires after_commit: the signal waits for the outermost.
     if session.get_nested_transaction() is not None:
         return
     waker = _run_waker
     for workflow_id in sorted(session.info.pop(_RUNS_KEY, ())):
         if waker is not None:
-            run_beside(partial(_signal_run, waker, workflow_id), "run workflow wake")
-
-
-async def _signal_run(
-    waker: Callable[[str], Awaitable[None]], workflow_id: str
-) -> None:
-    """Signal one workflow; a failure asks for this process's retry of that signal."""
-    try:
-        await waker(workflow_id)
-    except Exception:
-        retry_beside(partial(waker, workflow_id), "run workflow wake", workflow_id)
-        raise
+            run_beside_retrying(
+                partial(waker, workflow_id), "run workflow wake", workflow_id
+            )
 
 
 @event.listens_for(Session, "after_commit")

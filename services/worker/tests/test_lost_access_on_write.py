@@ -212,7 +212,6 @@ async def test_a_starting_worker_stops_a_run_no_write_marked(sessions, store) ->
 async def test_a_start_pass_that_fails_is_run_again(monkeypatch) -> None:
     """A refused pass is not lost: it runs again on a doubling wait until it holds."""
     from ge_api.db import background
-    from ge_worker.main import _start_pass
 
     monkeypatch.setattr(background, "FIRST_RETRY_WAIT", 0.0)
     attempts: list[int] = []
@@ -223,7 +222,9 @@ async def test_a_start_pass_that_fails_is_run_again(monkeypatch) -> None:
         if len(attempts) == 1:
             raise ConnectionError("temporal down")
 
-    await _start_pass(attempt, "lost access test pass")
+    background.run_beside_retrying(attempt, "lost access test pass")
+    # The first drain ends the failed pass, which starts the retry the second ends.
+    await background.drain_beside()
     await background.drain_beside()
 
     assert len(attempts) == 2
@@ -233,7 +234,7 @@ async def test_a_refused_wake_for_a_deleted_row_raises_for_the_start_pass(
     sessions,
 ) -> None:
     """No row holds a deleted run's wake, so the start pass that sends it must raise on
-    a refusal, which `_start_pass` retries, and a second try that holds returns."""
+    a refusal, which `run_beside_retrying` retries; a second try that holds returns."""
     from uuid import uuid4
 
     from test_look_at import _activities
