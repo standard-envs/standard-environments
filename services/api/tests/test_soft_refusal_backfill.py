@@ -624,6 +624,25 @@ async def test_a_stop_harbor_typed_scores_0_for_a_harness_without_a_reader(
     assert await _rewards(session, trial_id) == {"reward": (0.0, "scored")}
 
 
+async def test_an_untyped_failure_on_a_harness_without_a_reader_is_not_a_candidate(
+    session, users, tmp_path
+) -> None:
+    """Review (10e3fa381): an opencode trial whose stored failure is no refusal is not
+    read, so it is neither repaired nor listed as a trial the pass could not read."""
+    trial = await _codex_trial(session, tmp_path)
+    trial.agent_name = "opencode"
+    await session.flush()
+    assert trial.harbor_payload["_ge_attempt_failure"]["message"] == _CODEX_FAILURE
+
+    async def unread(_trial_id: UUID) -> None:
+        """Nothing is retained, so a candidate here would be reported unread."""
+        return None
+
+    report = await backfill_soft_refusals(session, unread)
+
+    assert (report.repaired, report.failed_trial_ids) == ([], [])
+
+
 async def test_a_dry_run_leaves_a_failed_job_failed(session, users, tmp_path) -> None:
     """Review (71938848f): a preview of a stop in a failed job keeps the job's status
     and errors, while the applied repair promotes it, so the preview proves nothing."""
