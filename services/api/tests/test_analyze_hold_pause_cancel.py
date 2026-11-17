@@ -12,13 +12,20 @@ from test_analyze_hold_during_run import LATE, STATISTICS, _drained, _going_run
 from test_custom_benchmark_leaderboard import _launch
 from test_custom_benchmark_rounds_api import (
     FINISHED,
+    OWNER,
     STRANGER,
     _benchmark,
     _group,
     _trial,
 )
 from test_public_benchmarks import _listed, _parts, _refresh, _second_run
-from test_watched_groups import _fail_retryably, _slot
+from test_watched_groups import (
+    _benchmark_url,
+    _fail_retryably,
+    _saved_group,
+    _slot,
+    _watch,
+)
 
 from ge_api.db.tables import (
     RunGroupAttemptCurrentExecution,
@@ -30,6 +37,7 @@ from ge_api.services import (
     analyze_rebuild,
     run_group_retries,
     score_projection,
+    watched_groups,
 )
 from ge_api.services.analyze_rebuild import (
     rebuild_all_marked,
@@ -217,6 +225,35 @@ async def test_a_paused_run_ends_when_its_last_launched_job_is_requeued(
     await requeue(session, running)
     owner = ("benchmark", benchmark.benchmark_id)
     assert await _drained(session) == ({owner}, {owner})
+
+
+@pytest.mark.parametrize(
+    "requeue", [_interrupted, _stopped_by_the_pause, _launch_failed]
+)
+async def test_the_requeue_that_ends_a_paused_run_asks_its_watched_owner(
+    client, session, users, monkeypatch, requeue
+):
+    """A requeue that ends a paused run asks its watched owner as a run's end does. The
+    board's ask names the same owner, so the test checks the watched ask's answer."""
+    benchmark, _, run, running = await _paused_run(session, running=True)
+    group = await _saved_group(client, session, benchmark)
+    watch = await _watch(client, _benchmark_url(benchmark, group), OWNER)
+    assert watch.status_code == 200
+    running.attempts, running.started_at = 1, datetime.now(UTC)
+    await _pause(session, run)
+    answers = []
+    ask = watched_groups.finished_watched_owners
+
+    async def watched(*args, **kwargs):
+        """Keep the answer of the drain's watched ask, then return it."""
+        answers.append(await ask(*args, **kwargs))
+        return answers[-1]
+
+    monkeypatch.setattr(watched_groups, "finished_watched_owners", watched)
+    await requeue(session, running)
+    owner = ("benchmark", benchmark.benchmark_id)
+    assert await _drained(session) == ({owner}, {owner})
+    assert answers == [[owner]]
 
 
 async def test_a_resumed_run_holds_its_scores_again(session, users, monkeypatch):
