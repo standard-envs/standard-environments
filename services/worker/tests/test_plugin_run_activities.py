@@ -1982,12 +1982,12 @@ async def test_a_grok_launch_refreshes_a_session_under_five_hours_left(
     assert "refresh_token" not in entry
 
 
-@pytest.mark.parametrize("hours_left", [1, 20])
+@pytest.mark.parametrize("hours_left", [3, 20])
 async def test_a_grok_launch_refuses_a_due_session_an_edit_replaced_before_its_claim(
     sessions, store, tmp_path, monkeypatch, hours_left
 ) -> None:
-    """A session an edit commits between the launch's transactions that is due for
-    refresh (under five hours) is refused and starts nothing; one with more is run."""
+    """A session an edit commits between the launch's transactions with under five
+    hours left (grok's lead, not OpenAI's one) is refused; one with more is run."""
     from ge_worker import plugin_runs
 
     analysis_id = await _seed_grok(
@@ -2010,7 +2010,7 @@ async def test_a_grok_launch_refuses_a_due_session_an_edit_replaced_before_its_c
             lambda: activities.launch(str(analysis_id), "cas:x/y"),
         )
 
-    if hours_left == 1:
+    if hours_left == 3:
         with pytest.raises(CredentialUnusable, match="start it again"):
             await launch()
         assert (jobs.runs, secrets.versions) == ([], {})

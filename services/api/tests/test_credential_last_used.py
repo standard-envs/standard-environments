@@ -440,13 +440,19 @@ async def test_a_claim_refuses_a_due_sign_in_an_edit_replaced_after_the_launch_r
 
 
 @pytest.mark.parametrize(
-    "case", ["a replacement with days left", "an unchanged due ref", "an API key"]
+    "case",
+    [
+        "a replacement with days left",
+        "a replacement due only under another provider's lead",
+        "an unchanged due ref",
+        "an API key",
+    ],
 )
 async def test_a_claim_hands_over_what_the_prepare_would_not_have_refreshed(
     isolated_engine, store, case
 ) -> None:
-    """A replacement with plenty of token, a ref the launch already saw (its prepare
-    refreshed it) and an API key are handed over as before, and stamped."""
+    """A replacement with plenty of token or only another provider's lead to spare, a
+    ref the launch already saw and an API key are handed over as before, and stamped."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     now = int(datetime.now(UTC).timestamp())
     if case == "an API key":
@@ -468,7 +474,9 @@ async def test_a_claim_hands_over_what_the_prepare_would_not_have_refreshed(
         credential_id, prepared = await _committed_sign_in(
             factory, store, now + 864_000
         )
-        await _edit(factory, store, credential_id, now + 864_001)
+        # Three hours is due under xAI's five-hour lead but not under OpenAI's one.
+        left = 10_800 if "another" in case else 864_001
+        await _edit(factory, store, credential_id, now + left)
 
     async with factory() as claimer, claimer.begin():
         claimed = await claim_credential_use(

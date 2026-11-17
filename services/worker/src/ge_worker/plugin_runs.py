@@ -468,8 +468,12 @@ class PluginRunActivities:
             timeout = execution_timeout(found)
         # No transaction is held across the Secret Manager and Cloud Run calls.
         async with deps.sessions() as session, session.begin():
-            # In id order, as a submission locks the credentials it names.
+            # Review finding shown invalid: roles sharing a credential read its row one
+            # after another, each after its own refresh, so the last role's ref is the
+            # newest. A refusal fails the launch like a revoke between the two
+            # transactions: the workflow's `finally` runs finish, which revokes keys.
             prepared = {item.credential_id: item.secret_ref for item in launches}
+            # In id order, as a submission locks the credentials it names.
             refs = {
                 credential_id: await claim_credential_use(
                     session, credential_id, prepared_ref=prepared[credential_id]
