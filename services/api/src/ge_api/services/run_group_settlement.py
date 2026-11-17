@@ -24,9 +24,8 @@ from ge_core.retry_policy import RETRY_POLICY_REGISTRY, SystemErrorKind
 # imports private names across its modules (`bundles._write_gate`).
 _FINAL = {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}
 
-#: 182: derived from the single shared registry (ge_core.retry_policy), never
-#: duplicated -- a (failure_reason, failure_stage) pair the group scheduler
-#: and operator endpoint both treat as retryable.
+#: 182: retryable (failure_reason, failure_stage) pairs for both the group scheduler
+#: and the operator endpoint, derived from the single registry (ge_core.retry_policy).
 _RETAINED_SYSTEM_FAILURES: dict[tuple[str, str], SystemErrorKind] = {
     (reason, stage): row.kind
     for reason, row in RETRY_POLICY_REGISTRY.items()
