@@ -788,6 +788,58 @@ def test_a_repeated_cursor_slug_is_refused() -> None:
         )
 
 
+def test_cursor_listing_waits_past_the_shared_cap() -> None:
+    """A fresh-home list measured at 31.33s on 2026-11-17 needs more than 30s."""
+    row = listing_row("cursor-cli")
+    assert row is not None
+    assert row.timeout_seconds == 90
+
+
+async def test_a_cursor_login_lists_with_its_access_token(tmp_path) -> None:
+    """A login's access token is CURSOR_AUTH_TOKEN, not the file alone."""
+    row = listing_row("cursor-cli")
+    assert row is not None
+    binary = _fake_cli(
+        tmp_path,
+        "cursor",
+        'test -n "$CURSOR_AUTH_TOKEN" || exit 1\n'
+        'test -z "$CURSOR_API_KEY" || exit 1\n'
+        "printf '%s\\n' 'Available models' 'auto - Auto'\n",
+        "2026.11.13-eacade1",
+    )
+
+    result = await _list(
+        row,
+        binary,
+        tmp_path,
+        secret='{"accessToken":"header.payload.sig"}',
+    )
+
+    assert result.reason is None
+    assert result.models[0].provider_model_id == "auto"
+
+
+async def test_cursor_auth_refusal_is_an_unusable_credential(tmp_path) -> None:
+    """A fresh home that cannot sign in is not an unreadable catalog."""
+    row = listing_row("cursor-cli")
+    assert row is not None
+    binary = _fake_cli(
+        tmp_path,
+        "cursor",
+        "echo 'Error: Authentication required.' >&2; exit 1\n",
+        "2026.11.13-eacade1",
+    )
+
+    result = await _list(
+        row,
+        binary,
+        tmp_path,
+        secret='{"accessToken":"header.payload.sig"}',
+    )
+
+    assert result.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+
+
 def test_an_unparseable_cursor_line_is_refused() -> None:
     """A line that is not an id is not a model and not a header."""
     from ge_core.cli_listing import parse_cursor_models

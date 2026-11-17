@@ -492,6 +492,33 @@ async def test_a_failed_listing_reads_unavailable_with_its_reason(
     assert catalog.reason == reason
 
 
+async def test_an_old_failed_list_is_asked_for_again(
+    session, secret_store, users, monkeypatch
+) -> None:
+    """A failure the launcher cannot refresh is listed again on the next read."""
+    from ge_api.services import model_catalogs
+
+    monkeypatch.setattr(model_catalogs, "FAILED_LIST_RETRY", timedelta(seconds=-1))
+    credential = await _codex_key(session, secret_store, users)
+    await _release(session, "codex", "0.159.3", age=1)
+    await record_listing(
+        session,
+        user_id=users["contributor"],
+        harness="codex",
+        credential_id=credential.credential_id,
+        version="0.159.3",
+        models=[],
+        reason="invalid_response",
+        reported_version=None,
+    )
+
+    catalog = await user_listed_catalog(session, CODEX, credential, version="0.159.3")
+
+    assert catalog.reason is CatalogUnavailableReason.LISTING
+    stored = await read_listing(session, user_id=users["contributor"], harness="codex")
+    assert stored.requested
+
+
 async def test_a_failed_entry_being_relisted_reads_listing(
     session, secret_store, users
 ) -> None:
