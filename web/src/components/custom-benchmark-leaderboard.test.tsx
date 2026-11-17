@@ -896,6 +896,11 @@ const MARK_STATES: Record<string, () => Promise<void>> = {
     render(boardPage().ui);
     await screen.findByText(BUILDING_PAGE);
   },
+  "leaderboard with its saved task source unavailable": async () => {
+    serveBoard(ok(page({ source_unavailable: true, items: [], total: 0 })));
+    render(boardPage().ui);
+    await screen.findByText(/saved task source is unavailable/);
+  },
   "leaderboard cached with a retained ordinary failure": async () => {
     serveBoard(ok(page()), refused(500));
     const { client, ui } = boardPage();

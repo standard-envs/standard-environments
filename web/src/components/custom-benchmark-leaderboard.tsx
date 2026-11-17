@@ -29,6 +29,8 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
   const { sort, setSort } = useLeaderboardSort();
   const { settings, query, groupsQuery, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored } = useLeaderboardComparison({ benchmarkId, devUserId, canEdit, sort });
   const view = queryView(query, { keepsData: (error) => !accessFailure(error) });
+  // Review, shown invalid: a `source_unavailable` answer is the page's view, its notice and revision picker, so it marks;
+  // leaving it unmarked would time the viewer's later revision pick, not the page.
   useMarkContent(navigationRestored && view === "content" && !query.data?.building);
   if (!navigationRestored || query.isPending) return <section aria-label="Overall leaderboard" className="space-y-4 p-4">{settings}<p className="text-muted">Loading leaderboard…</p></section>;
   if (query.isError && (!query.data || accessFailure(query.error))) {

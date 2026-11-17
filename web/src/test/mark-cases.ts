@@ -35,6 +35,7 @@ export const MARK_CASES: MarkCase[] = [
   { page: "custom-benchmark-leaderboard", state: "leaderboard read failed", marks: 0 },
   { page: "custom-benchmark-leaderboard", state: "leaderboard cached with a retained access failure", marks: 0 },
   { page: "custom-benchmark-leaderboard", state: "leaderboard building", marks: 0 },
+  { page: "custom-benchmark-leaderboard", state: "leaderboard with its saved task source unavailable", marks: 1 },
   { page: "custom-benchmark-leaderboard", state: "leaderboard cached with a retained ordinary failure", marks: 1 },
   { page: "custom-benchmark-leaderboard", state: "leaderboard read", marks: 1 },
   { page: "custom-benchmark-detail", state: "members read, benchmark detail pending", marks: 0 },
