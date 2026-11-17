@@ -184,6 +184,8 @@ name = "cursor"
 version = "2026.11.13-eacade1"
 # Linux reads the login here; a Mac login file is the same JSON at ~/.cursor/auth.json.
 signin_file = ".config/cursor/auth.json"
+# Measured 2026-11-17: `agent models` in a fresh home prints this and exits 1.
+signin_refusal = "Authentication required"
 harbor_agent = "cursor-cli"
 
 [cli.artifacts.linux-x86_64]

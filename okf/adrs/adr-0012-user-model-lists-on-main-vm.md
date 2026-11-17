@@ -72,6 +72,16 @@ keeps no state on its host and Harbor already installs the picked release per tr
    for the listed rows, and no laptop or `mise` task installs a vendor CLI.
    cursor-cli lists the same way (2026-11-16): `agent models` for that sign-in,
    stored once under `*` because the account decides the list, not the binary.
+   A login is passed as `CURSOR_AUTH_TOKEN` from the file's `accessToken`
+   (measured 2026-11-17: a fresh home does not read a Mac keychain, and the
+   file alone exits 1 with `Authentication required`). That text, and
+   `API key is invalid`, is `credential_unusable`. One invocation may run 90
+   seconds: a fresh-home `agent models` took 31.33s on 2026-11-17, and the
+   shared 30s cap stored `provider_timeout` before the list was printed.
+   A stored `invalid_response` that left no good list, older than 30 seconds,
+   is asked again and reads as `listing`. A dead sign-in stays `credential_unusable`.
+   (2026-11-17: the launcher showed the failure and refused the harness before
+   a card, and its refresh, existed).
 3. **A reader asks; the consumer answers.** A read with no entry enqueues a request in
    its own transaction and returns `listing`. A read of a good list older than six
    hours (`RELIST_AFTER`) returns it and enqueues a fresh listing too, so a model a

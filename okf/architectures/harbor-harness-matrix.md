@@ -898,7 +898,9 @@ prefix, credential provider `cursor`, kinds `oauth_subscription` and `api_key`, 
 surface only). An API key is `CURSOR_API_KEY`. A login file is the JSON `agent login`
 writes (`accessToken`, and `refreshToken` when present); the Mac CLI keeps it at
 `~/.cursor/auth.json` when it writes a file, and a trial seeds it at
-`~/.config/cursor/auth.json`. A key and a login file are not sent together. The
+`~/.config/cursor/auth.json`. Listing also sets `CURSOR_AUTH_TOKEN` from that
+file's `accessToken`, because a fresh home does not read a Mac keychain
+(measured 2026-11-17). A key and a login file are not sent together. The
 gateway stays refused: there is no base-URL seam. The model list is that sign-in's
 `agent models` output, stored like the other CLI lists ([ADR-0012](../adrs/adr-0012-user-model-lists-on-main-vm.md)),
 one list per sign-in because the account, not the binary, decides it. The

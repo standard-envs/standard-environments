@@ -96,9 +96,17 @@ class ListingRow:
     api_key_field: str | None = None
     #: An API key is this environment variable, not a field of the sign-in file.
     api_key_env: str | None = None
+    #: An oauth login's access token is this environment variable.
+    auth_token_env: str | None = None
+    #: The JSON field of the login file that `auth_token_env` carries.
+    auth_token_field: str | None = None
     env: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     #: Text on stderr meaning the CLI refused the seeded sign-in.
     signin_refusal: str | None = None
+    #: Text on stderr meaning an API key was refused. Checked with or without a file.
+    api_key_refusal: str | None = None
+    #: How long one CLI invocation may run. The shared cap is `TIMEOUT_SECONDS`.
+    timeout_seconds: float = TIMEOUT_SECONDS
     #: A subscription run that leaves no such file under HOME listed the bundled
     #: catalog because the sign-in is dead (U1, codex 0.159.3: exit 0, no cache).
     #: Reviewed (PR 625): the image bakes each CLI's newest release at build
@@ -115,11 +123,13 @@ class ListingRow:
     per_version: bool = True
 
     def __post_init__(self) -> None:
-        """Refuse a CLI row missing the name, argv or output format it runs with."""
+        """Refuse a CLI row missing what it runs with, or half an auth-token pair."""
         if self.kind is ListingKind.CLI and (
             not self.name or not self.argv or self.output is None
         ):
             raise ValueError(f"{self.harness}: a CLI row needs a name, argv and output")
+        if bool(self.auth_token_env) != bool(self.auth_token_field):
+            raise ValueError(f"{self.harness}: an auth token needs its env and field")
 
 
 def pinned_signin(pinned: PinnedCli | None) -> dict[str, Any]:
@@ -179,9 +189,14 @@ LISTING_ROWS: Mapping[str, ListingRow] = MappingProxyType(
                 argv=("models",),
                 output=ListingFormat.CURSOR_MODELS,
                 api_key_env="CURSOR_API_KEY",
-                # Review (2026-11-17), shown invalid: no refusal text or
-                # rotation was measured, and this login is not refreshed, so a
-                # dead sign-in stays a failed listing.
+                # Measured 2026-11-17: a fresh home needs CURSOR_AUTH_TOKEN or
+                # CURSOR_API_KEY. "Authentication required" is the refusal.
+                auth_token_env="CURSOR_AUTH_TOKEN",
+                auth_token_field="accessToken",
+                api_key_refusal="API key is invalid",
+                # 2026-11-17: a fresh-home `agent models` took 31.33s, so the
+                # shared 30s cap stored provider_timeout before any models.
+                timeout_seconds=90,
                 # The account's list, not the binary's: one stored list per sign-in.
                 per_version=False,
                 **pinned_signin(pinned_cli("cursor")),
@@ -479,6 +494,27 @@ async def _run(
     return _Exit(proc.returncode, stdout, stderr)
 
 
+def _access_token(
+    row: ListingRow, secret: str | None, kind: CredentialKind
+) -> tuple[str, str] | None:
+    """The env var and access token, when this row lists a login that way."""
+    if (
+        secret is None
+        or kind is not CredentialKind.OAUTH_SUBSCRIPTION
+        or not row.auth_token_env
+        or not row.auth_token_field
+    ):
+        return None
+    try:
+        document = json.loads(secret)
+    except (json.JSONDecodeError, TypeError, ValueError, RecursionError):
+        return None
+    token = document.get(row.auth_token_field) if isinstance(document, dict) else None
+    if not isinstance(token, str) or not token:
+        return None
+    return row.auth_token_env, token
+
+
 def _seeded(row: ListingRow, secret: str | None, kind: CredentialKind) -> str | None:
     """The sign-in file's contents for `secret` under `kind`."""
     if secret is None:
@@ -555,12 +591,16 @@ async def list_with_cli(
     secret: str | None,
     kind: CredentialKind,
     home_root: Path,
-    timeout_seconds: float = TIMEOUT_SECONDS,
+    timeout_seconds: float | None = None,
     max_output_bytes: int = MAX_OUTPUT_BYTES,
 ) -> ListingResult:
     """List with `binary` in a fresh private home under `home_root`, seeded with
     the sign-in; the home is removed whatever happens. Failures are reasons."""
     seeded = _seeded(row, secret, kind)
+    # A caller-supplied cap covers both calls. Otherwise `--version` keeps the
+    # shared cap and only the list uses the row's, so a hang is not two of them.
+    version_timeout = TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
+    timeout = row.timeout_seconds if timeout_seconds is None else timeout_seconds
     try:
         home = make_home(home_root, row, seeded)
     except OSError:
@@ -568,6 +608,9 @@ async def list_with_cli(
     env = child_env(row, home)
     if secret and kind is CredentialKind.API_KEY and row.api_key_env:
         env[row.api_key_env] = secret
+    # The platform does not refresh a Cursor access token; the user signs in again.
+    if carried := _access_token(row, secret, kind):
+        env[carried[0]] = carried[1]
 
     def rotation() -> str | None:
         """The sign-in the CLI rotated during this run, whatever the run's outcome."""
@@ -588,7 +631,7 @@ async def list_with_cli(
                 (str(binary), "--version"),
                 env=env,
                 cwd=home,
-                timeout=timeout_seconds,
+                timeout=version_timeout,
                 cap=max_output_bytes,
             )
             if version.returncode == 0:
@@ -598,7 +641,7 @@ async def list_with_cli(
                 (str(binary), *row.argv),
                 env=env,
                 cwd=home,
-                timeout=timeout_seconds,
+                timeout=timeout,
                 cap=max_output_bytes,
             )
         except TimeoutError:
@@ -608,10 +651,14 @@ async def list_with_cli(
         except OSError:
             return failed(CatalogUnavailableReason.PROVIDER_UNAVAILABLE)
         if listed.returncode != 0:
-            refusal = row.signin_refusal
-            if seeded is not None and refusal and refusal.encode() in listed.stderr:
-                return failed(CatalogUnavailableReason.CREDENTIAL_UNUSABLE)
             # stderr may carry account identifiers; report the class, not text.
+            blob = listed.stderr
+            sign_in = row.signin_refusal
+            api_key = row.api_key_refusal
+            if (seeded is not None and sign_in and sign_in.encode() in blob) or (
+                api_key and api_key.encode() in blob
+            ):
+                return failed(CatalogUnavailableReason.CREDENTIAL_UNUSABLE)
             return failed(CatalogUnavailableReason.INVALID_RESPONSE)
         assert row.output is not None
         try:

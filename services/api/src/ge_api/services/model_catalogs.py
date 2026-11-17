@@ -92,6 +92,9 @@ UNVERSIONED = "*"
 #: A stored list older than this is still read, and the main VM is asked for a fresh
 #: one, so a model a provider ships appears without a manual refresh (2026-10-07).
 RELIST_AFTER = timedelta(hours=6)
+#: 2026-11-17: a stored invalid_response stayed on the launcher, which refuses
+#: the harness before a card exists. An older one is asked again on the next read.
+FAILED_LIST_RETRY = timedelta(seconds=30)
 
 
 class ListingVersionRefused(ValueError):
@@ -206,11 +209,22 @@ async def user_listed_catalog(
         # launcher's poll deadline tells the user the main VM has not listed it.
         return unavailable(CatalogUnavailableReason.LISTING)
     if entry["reason"] is not None:
-        return unavailable(
-            CatalogUnavailableReason.LISTING
-            if queued
-            else CatalogUnavailableReason(entry["reason"])
-        )
+        if queued:
+            return unavailable(CatalogUnavailableReason.LISTING)
+        failed_at = datetime.fromisoformat(entry["listed_at"])
+        if (
+            entry["reason"] == CatalogUnavailableReason.INVALID_RESPONSE.value
+            and failed_at + FAILED_LIST_RETRY < await database_now(session)
+        ):
+            await _request_listing_now(
+                session,
+                user_id=credential.user_id,
+                harness=harness,
+                credential_id=credential.credential_id,
+                version=key,
+            )
+            return unavailable(CatalogUnavailableReason.LISTING)
+        return unavailable(CatalogUnavailableReason(entry["reason"]))
     listed_at = datetime.fromisoformat(entry["listed_at"])
     newest = max(last_attempt(listed) for listed in entries.values())
     if not queued and newest + RELIST_AFTER < await database_now(session):
