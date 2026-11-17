@@ -617,6 +617,9 @@ class JobActivities:
         rows (first, so a Batch outage cannot delay them), Batch events, held heads."""
         with pass_lap("revoked"):
             runs, conversations = await self._service.mark_revoked_runs()
+        # Review finding shown invalid: `wake` is one kind of work, signalling workflows
+        # through `_signal`, summed over its call sites as the rebuild pass sums a step,
+        # and `woken` counts what it signalled.
         with pass_lap("wake"):
             woken = await self.wake(runs, PLUGIN_RUNS)
             woken += await self.wake(conversations, TASK_QA)

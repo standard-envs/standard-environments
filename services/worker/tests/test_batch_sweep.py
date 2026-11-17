@@ -16,6 +16,7 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from temporalio.exceptions import ApplicationError
 from test_look_at import _Client
 from test_run_group_concurrency import _seed_capped_group
 
@@ -354,6 +355,47 @@ async def test_a_sweep_run_logs_each_step_and_what_it_read(
     counts = "live=2 listed=3 due=0 held=2 woken=1"
     assert re.fullmatch(_timed("sweep_batch_status", "1", counts, steps), line), line
     assert client.signals == [job_workflow_id(held.first.job_id)]
+
+
+async def test_a_sweep_the_batch_list_fails_still_logs_what_it_reached(
+    session: AsyncSession,
+    batch: SimpleNamespace,
+    held: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A run that raises keeps its fields: the counts so far and each step that ran,
+    the failed Batch list included; the error still reaches the workflow."""
+    service = _service(session, {"gcpbatch": batch.runner})
+    service._services.runner = None
+    service._services.settings.runner = SimpleNamespace(
+        environment=SimpleNamespace(value="local")
+    )
+    outage = AsyncMock(side_effect=RuntimeError("Batch unavailable"))
+    monkeypatch.setattr(batch.runner, "batch_views", outage)
+    activities = JobActivities(service, _Client(), TemporalSettings(), host_queue=None)
+    _ticking(monkeypatch)
+
+    with (
+        caplog.at_level(logging.INFO, logger="ge_worker.activities"),
+        pytest.raises(ApplicationError) as raised,
+    ):
+        await activities.housekeeping("sweep_batch_status")
+
+    assert raised.value.type == "RuntimeError"
+    (line,) = [
+        record.getMessage()
+        for record in caplog.records
+        if record.getMessage().startswith("housekeeping row=")
+    ]
+    reached = ("revoked", "exited", "deleted", "batch_rows", "batch_list")
+    ran = "".join(rf" {step}_ms=[1-9]\d*" for step in reached)
+    assert re.fullmatch(
+        r"housekeeping row=sweep_batch_status ms=\d+ result=error:RuntimeError"
+        rf" live=2 listed=0 due=0 held=0 woken=0{ran}"
+        r" batch_marks_ms=0 held_ms=0 wake_ms=[1-9]\d*",
+        line,
+    ), line
 
 
 async def test_a_reconcile_run_logs_each_step_and_what_it_read(

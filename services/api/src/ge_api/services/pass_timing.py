@@ -73,6 +73,8 @@ LaneStep = Literal[
 Counted = Count | SweepCount | RoundCount | LaneCount
 Lapped = Phase | Step | SweepStep | RoundStep | LaneStep
 #: The housekeeping methods whose line adds fields after `result=`: counts, then steps.
+# Review finding shown invalid: renaming a timed row fails its test, which calls
+# `housekeeping` by the method name and fullmatches the line's fields.
 ROW_FIELDS: dict[str, tuple[tuple[Counted, ...], tuple[Lapped, ...]]] = {
     "sweep_batch_status": (get_args(SweepCount), get_args(SweepStep)),
     "register_completed_rounds": (get_args(RoundCount), get_args(RoundStep)),
@@ -105,9 +107,10 @@ class PassTally:
 
 
 #: The tally of the pass or timed housekeeping run this task is in, absent outside one.
-# Review finding shown invalid: a `run_beside` task copies this context, but the only
-# task a pass starts is the rebuild starter, a workflow start that runs no lapped step.
-PASS: ContextVar[PassTally | None] = ContextVar("rebuild_pass", default=None)
+# Review finding shown invalid: a task a pass or timed run starts copies this context,
+# but none laps or counts. A pass's one `run_beside` task is the rebuild starter, a
+# workflow start, and a timed run's `_fan_out` tasks only signal, counted after them.
+PASS: ContextVar[PassTally | None] = ContextVar("pass_tally", default=None)
 
 
 @contextmanager
@@ -134,6 +137,8 @@ def timed_row(method: str) -> Iterator[Callable[[], str]]:
     ` name=value` fields its line adds after `result=`, empty for an untimed method."""
     fields = ROW_FIELDS.get(method)
     if fields is None:
+        # Review finding shown invalid: the `row=demo` tests in `test_schedules.py`
+        # fullmatch an untimed row's line, so any suffix here fails them.
         yield lambda: ""
         return
     counts, steps = fields
