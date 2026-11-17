@@ -587,6 +587,39 @@ class _FakeConnector:
         self.closed = True
 
 
+async def test_a_successful_open_logs_ok_with_its_token_wait(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A successful open logs one `outcome=ok` line with its token wait inside its
+    whole time, so the lines count every open (PR 2196 review)."""
+    caplog.set_level(logging.INFO, logger="ge_api.db.cloud_sql")
+    fake = _FakeConnector()
+
+    async def create(**kwargs: Any) -> _FakeConnector:
+        """A connector whose every open succeeds."""
+        return fake
+
+    monkeypatch.setattr(cloud_sql, "create_async_connector", create)
+    creator = _creator(monkeypatch, _TokenService(delay=0.05))
+    try:
+        assert await creator() == "connection"
+    finally:
+        await creator.close()
+    lines = [
+        re.fullmatch(
+            r"cloud_sql_connect connect_ms=([\d.]+) token_fetch_ms=([\d.]+) "
+            r"outcome=(\w+)",
+            record.getMessage(),
+        )
+        for record in caplog.records
+        if record.name == "ge_api.db.cloud_sql"
+    ]
+    assert all(lines) and len(lines) == 1
+    ((connect_ms, fetch_ms, outcome),) = (line.groups() for line in lines if line)
+    assert outcome == "ok"
+    assert float(fetch_ms) >= 100 and float(connect_ms) >= float(fetch_ms)
+
+
 async def test_an_instance_in_env_connects_in_process_as_the_urls_iam_user(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

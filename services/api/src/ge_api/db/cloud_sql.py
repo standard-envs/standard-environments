@@ -107,6 +107,8 @@ class CloudSqlCreator:
         impersonate: str,
         ip_type: str | None = None,
     ) -> None:
+        """Take the IAM user and database from *database_url*, which must name both;
+        tokens and the connector are made on the first open."""
         url = make_url(database_url)
         if not url.username or not url.database:
             raise ValueError(
