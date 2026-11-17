@@ -2,6 +2,7 @@
 
 import importlib
 import inspect
+import re
 import tomllib
 from pathlib import Path
 
@@ -345,6 +346,39 @@ def test_cli_guide_says_se_runs_from_a_checkout_with_the_python_it_declares():
     setup = _inline(_block("cli", "cli-set-up-code")["content"])
     assert "uv sync" in setup and "uv run se doctor" in setup
     assert "docker" in _inline(_block("cli", "cli-set-up-p-2")["content"])
+
+
+def _in_order(blocks: list[dict]) -> list[dict]:
+    """A guide's blocks in reading order, each followed by its children."""
+    return [
+        b for block in blocks for b in (block, *_in_order(block.get("children", [])))
+    ]
+
+
+def test_every_guide_that_runs_se_links_the_cli_setup_before_its_first_command():
+    """A reader learns where `se` comes from before the first `$ se` command, and the
+    guides the issue names (push, API keys, harness push) are among those checked."""
+    checked = set()
+    for guide in load_seed_guides():
+        blocks = _in_order(guide["blocks"])
+        runs = [
+            i
+            for i, b in enumerate(blocks)
+            if b["type"] == "codeBlock"
+            and re.search(r"^\$ se\b", _inline(b["content"]), re.M)
+        ]
+        if guide["slug"] == "cli" or not runs:
+            continue
+        checked.add(guide["slug"])
+        links = [
+            item["href"]
+            for b in blocks[: runs[0]]
+            if isinstance(b["content"], list)
+            for item in b["content"]
+            if item["type"] == "link"
+        ]
+        assert "/docs/cli" in links, guide["slug"]
+    assert {"validate-and-push", "settings-api-keys", "harnesses"} <= checked
 
 
 def test_plugins_guide_says_how_skill_refinement_is_reached():
