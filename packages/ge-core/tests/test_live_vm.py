@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
+from live_stop_support import STOPS, stopped_log, stored_fold, unstamped
 
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.live.vm import VmLivePublication
@@ -69,10 +70,10 @@ async def test_a_trial_append_failure_retries_without_another_source_write(
     class Observed(VmLivePublication):
         """Record relay visibility after failed and successful publication attempts."""
 
-        async def tick(self) -> int:
+        async def tick(self, *, final: bool = False) -> int:
             """Observe the real watcher and relay even when local publication fails."""
             try:
-                return await super().tick()
+                return await super().tick(final=final)
             finally:
                 snapshot = []
                 for name in ("a__trial", "b__trial"):
@@ -220,9 +221,9 @@ async def test_a_single_event_drains_the_current_transcript_burst(
     class Observed(VmLivePublication):
         """Record the actual relay data after the startup publication completes."""
 
-        async def tick(self) -> int:
+        async def tick(self, *, final: bool = False) -> int:
             """Use the real bounded tailers and store, with no later filesystem wake."""
-            written = await super().tick()
+            written = await super().tick(final=final)
             steps, _ = await reader.steps(trial.name, after_sequence=0, after_step=0)
             snapshots.put_nowait(steps)
             return written
@@ -381,7 +382,8 @@ class _FlakyPublication(VmLivePublication):
         self.calls = 0
         self._stop = stop
 
-    async def tick(self) -> int:
+    async def tick(self, *, final: bool = False) -> int:
+        """Fail the first attempt, then stop the loop."""
         self.calls += 1
         if self.calls == 1:
             raise RuntimeError("object store hiccup")
@@ -460,7 +462,7 @@ class _ObservedPublication(VmLivePublication):
         super().__init__(*args, **kwargs)
         self.snapshots: asyncio.Queue[tuple[str, str]] = asyncio.Queue()
 
-    async def tick(self) -> int:
+    async def tick(self, *, final: bool = False) -> int:
         """Record the source content visible to each publication attempt."""
         source = self._output_dir / "trial" / "agent" / "stream"
         await self.snapshots.put(
@@ -639,10 +641,10 @@ async def test_transient_read_failure_retries_without_a_new_event(
     class Observed(VmLivePublication):
         """Record whether each actual watcher and relay tick succeeded."""
 
-        async def tick(self) -> int:
+        async def tick(self, *, final: bool = False) -> int:
             """Notify the test after each completed attempt."""
             try:
-                result = await super().tick()
+                result = await super().tick(final=final)
             except Exception:
                 results.put_nowait(False)
                 raise
@@ -670,6 +672,52 @@ async def test_transient_read_failure_retries_without_a_new_event(
     finally:
         stop.set()
         await asyncio.wait_for(task, 2)
+
+
+@pytest.mark.parametrize("first_poll", [False, True])
+@pytest.mark.parametrize("stop", STOPS)
+async def test_finish_seals_the_steps_and_total_the_stored_fold_has(
+    tmp_path: Path, stop: str, first_poll: bool
+) -> None:
+    """Harbor has exited when finish runs, so the steps and total the stored fold of the
+    same bytes has reach the last push, ticked live before or not."""
+    from ge_core.live_relay import LiveRelayReader
+    from ge_core.live_trajectory import read_latest_step_batch, read_steps
+
+    agent, log_name, body = stopped_log(stop)
+    output = tmp_path / "out"
+    trial = output / "task__trial"
+    (trial / "agent").mkdir(parents=True)
+    (trial / "config.json").write_text(json.dumps({"agent": {"name": agent}}))
+    (trial / "agent" / log_name).write_bytes(body)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    job_id = uuid4()
+    publication = VmLivePublication(
+        store,
+        job_id=job_id,
+        phase="agent",
+        output_dir=output,
+        harbor_log=tmp_path / "harbor.log",
+        scrub=lambda text: text,
+        poll_seconds=0.01,
+    )
+    if not first_poll:
+        await publication.tick()
+
+    await publication.finish()
+
+    fold = stored_fold(agent, body)
+    assert fold.steps
+    assert [unstamped(s) for s in read_steps(trial)] == [
+        unstamped(s) for s in fold.steps
+    ]
+    batch = read_latest_step_batch(trial)
+    assert batch is not None and batch.total_tokens == fold.total_tokens
+    reader = LiveRelayReader(store, job_id=job_id, phase="agent")
+    pushed, _ = await reader.steps(trial.name, after_sequence=0, after_step=0)
+    assert [unstamped(s) for s in pushed] == [unstamped(s) for s in fold.steps]
+    batches = await reader.batches(trial.name, after_sequence=0)
+    assert batches[-1][1].total_tokens == fold.total_tokens
 
 
 async def test_cancelled_tick_joins_watcher_before_relay(tmp_path: Path) -> None:

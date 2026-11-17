@@ -163,7 +163,10 @@ class LiveTrialPublisher:
         model_name: str | None = None,
         scrub: Scrub = shape_scrub,
         task_dir: Path | None = None,
+        final: bool = False,
     ) -> LiveStreamMeta:
+        """Publish one batch under the trial's lock; *final* says the agent phase ended,
+        so what the agent tail holds is folded."""
         with live_publication_lock(trial):
             return self._publish_locked(
                 trial,
@@ -172,6 +175,7 @@ class LiveTrialPublisher:
                 model_name=model_name,
                 scrub=scrub,
                 task_dir=task_dir,
+                final=final,
             )
 
     def drain(
@@ -183,8 +187,10 @@ class LiveTrialPublisher:
         model_name: str | None = None,
         scrub: Scrub = shape_scrub,
         task_dir: Path | None = None,
+        final: bool = False,
     ) -> LiveStreamMeta:
-        """Publish until the bounded agent-to-verifier stream stops advancing."""
+        """Publish until the bounded agent-to-verifier stream stops advancing; *final*
+        as in `publish`."""
         previous = _batch_progress(read_latest_step_batch(trial))
         latest: LiveStreamMeta | None = None
         for _ in range(_MAX_FINAL_DRAIN_POLLS):
@@ -195,6 +201,7 @@ class LiveTrialPublisher:
                 model_name=model_name,
                 scrub=scrub,
                 task_dir=task_dir,
+                final=final,
             )
             current = _batch_progress(read_latest_step_batch(trial))
             if current == previous and trial not in self._retry_trials:
@@ -212,6 +219,7 @@ class LiveTrialPublisher:
         model_name: str | None,
         scrub: Scrub,
         task_dir: Path | None = None,
+        final: bool = False,
     ) -> LiveStreamMeta:
         """Append one crash-recoverable batch, then advance visible metadata."""
         stream_ref, previous, published, last_step_id = self._durable_state(
@@ -232,6 +240,7 @@ class LiveTrialPublisher:
                 agent_name=agent_name,
                 last_step_id=last_step_id,
                 model_name=safe_configured_model,
+                final=final,
             )
             if result.has_unread_input:
                 # Consume known bytes; a fully read unfinished turn needs another event.
@@ -382,6 +391,7 @@ class LiveTrialPublisher:
         agent_name: str,
         last_step_id: int,
         model_name: str | None = None,
+        final: bool = False,
     ) -> NativeTailResult:
         """Pin Codex to its first durable shape, with a raw-text floor."""
         published = read_latest_step_batch(trial)
@@ -398,24 +408,42 @@ class LiveTrialPublisher:
             last_step_id=last_step_id,
             published=published,
             model_name=model_name,
+            final=final,
         )
+        # Every byte read but a last record with no end yet counts as exhausted here:
+        # once the phase has ended, the fold takes that record as it stands.
+        read_all = agent_result.holds_pending and not agent_result.has_unread_input
         if (
             agent_result.projection.steps
             or (
                 agent_result.cursor is not None
                 and (published is None or agent_result.cursor != published.cursor)
             )
-            or not agent_result.source_exhausted
+            or not (agent_result.source_exhausted or read_all)
         ):
             return agent_result
         verifier_result = self._verifier_tailer.tail_verifier(
             trial, last_step_id=last_step_id, agent_name=agent_name
         )
-        if verifier_result.cursor is not None:
-            self._tailer.evict(trial)
-            self._raw_tailer.evict(trial)
-            return verifier_result
-        return agent_result
+        if verifier_result.cursor is None:
+            return agent_result
+        if agent_result.holds_pending:
+            folded = self._tail_agent(
+                trial,
+                agent_name=agent_name,
+                last_step_id=last_step_id,
+                published=published,
+                model_name=model_name,
+                final=True,
+            )
+            if folded.projection.steps or folded.cursor != agent_result.cursor:
+                # The verifier has started, so the agent phase is over: what the agent
+                # tail still held is shown first, and the next poll hands off.
+                self._verifier_tailer.evict(trial)
+                return folded
+        self._tailer.evict(trial)
+        self._raw_tailer.evict(trial)
+        return verifier_result
 
     def _tail_agent(
         self,
@@ -425,8 +453,10 @@ class LiveTrialPublisher:
         last_step_id: int,
         published: LiveStepBatch | None,
         model_name: str | None = None,
+        final: bool = False,
     ) -> NativeTailResult:
-        """Tail the agent's structured source, else its `agent/<name>.txt`."""
+        """Tail the agent's structured source, else its `agent/<name>.txt`; *final*
+        folds what the agent-txt tail still holds."""
         profile = live_profile_for(agent_name)
         if profile is not None and profile.source is LiveSource.SESSIONS_DIR:
             # The rollout tree is the structured source; `agent/<name>.txt` is
@@ -446,6 +476,7 @@ class LiveTrialPublisher:
                     last_step_id=last_step_id,
                     agent_name=agent_name,
                     model_name=model_name,
+                    final=final,
                 )
             structured = self._tailer.tail(trial, last_step_id=last_step_id)
             if structured.cursor is not None:
@@ -456,6 +487,7 @@ class LiveTrialPublisher:
                 last_step_id=last_step_id,
                 agent_name=agent_name,
                 model_name=model_name,
+                final=final,
             )
             if not raw.projection.steps:
                 return NativeTailResult(
@@ -463,6 +495,7 @@ class LiveTrialPublisher:
                     None,
                     source_exhausted=raw.source_exhausted,
                     has_unread_input=raw.has_unread_input,
+                    holds_pending=raw.holds_pending,
                 )
             return raw
         self._tailer.evict(trial)
@@ -471,6 +504,7 @@ class LiveTrialPublisher:
             last_step_id=last_step_id,
             agent_name=agent_name,
             model_name=model_name,
+            final=final,
         )
 
     def publish_terminal(

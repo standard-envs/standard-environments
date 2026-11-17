@@ -10,6 +10,7 @@ from uuid import UUID
 
 import pytest
 from harbor.models.trial.paths import TrialPaths
+from live_stop_support import STOPS, stopped_log, stored_fold, unstamped
 
 import ge_core.live.native_tail as native_tail_module
 import ge_core.live.watcher as watcher_module
@@ -270,6 +271,35 @@ def test_reconcile_job_drains_final_verifier_evidence_before_sealing(
         "verifier output\n",
         "Judge quality scored after 2 attempts (1 retry).",
     ]
+
+
+@pytest.mark.parametrize("first_poll", [False, True])
+@pytest.mark.parametrize("stop", STOPS)
+def test_a_cancelled_trial_seals_the_steps_and_total_the_stored_fold_has(
+    tmp_path: Path, stop: str, first_poll: bool
+) -> None:
+    """A run cancelled before its turn ended, with no verifier output, seals the steps
+    and total the stored fold of the same bytes has, polled live before or not."""
+    agent, log_name, body = stopped_log(stop)
+    output = tmp_path / "job"
+    trial = _trial(output, "stopped-trial", agent=agent, model=None)
+    (trial / "agent").mkdir()
+    (trial / "agent" / log_name).write_bytes(body)
+    watcher = TrialWatcher()
+    if not first_poll:
+        watcher.watch_job(output, job_id=JOB_ID, drain=True)
+
+    (meta,) = watcher.reconcile_job(
+        output, job_id=JOB_ID, trial_ids={}, state=LiveStreamState.CANCELLED
+    )
+
+    fold = stored_fold(agent, body)
+    assert fold.steps
+    assert [unstamped(s) for s in read_steps(trial)] == [
+        unstamped(s) for s in fold.steps
+    ]
+    assert meta.state is LiveStreamState.CANCELLED
+    assert meta.total_tokens == fold.total_tokens
 
 
 def test_reconcile_job_drains_more_than_two_verifier_stdout_chunks(

@@ -48,8 +48,9 @@ class VmLivePublication:
         self._watcher = TrialWatcher()
         self._push = LiveRelayPush(store, job_id=job_id, phase=phase)
 
-    async def tick(self) -> int:
-        """Tail, fold, publish locally, then push the delta; objects written."""
+    async def tick(self, *, final: bool = False) -> int:
+        """Tail, fold, publish locally, then push the delta; objects written. *final*
+        says Harbor has exited, so held agent lines are folded."""
         worker = asyncio.create_task(
             asyncio.to_thread(
                 self._watcher.watch_job,
@@ -58,6 +59,7 @@ class VmLivePublication:
                 scrub=self._scrub,
                 drain=True,
                 raise_on_error=True,
+                final=final,
             )
         )
         try:
@@ -123,7 +125,7 @@ class VmLivePublication:
     async def finish(self) -> None:
         """Harbor has exited: publish and push whatever it wrote last."""
         try:
-            await self.tick()
+            await self.tick(final=True)
         except Exception:  # noqa: BLE001 -- telemetry cannot sink a phase
             logger.warning("final live publication failed safely", exc_info=True)
         finally:

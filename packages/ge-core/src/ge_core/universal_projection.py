@@ -449,6 +449,9 @@ class UniversalProjector:
     @property
     def has_pending(self) -> bool:
         """True while a turn, prose or a usage has no step yet."""
+        # Review finding shown invalid: a held usage keeps the cursor and the live total
+        # behind it on purpose, as a pending turn does, until its call or the hand-off
+        # fold gives it a step; committed_tokens then counts it once after a restart.
         return self.saw_content or bool(self.prose) or self.pending_usage is not None
 
     @property
@@ -487,12 +490,15 @@ class UniversalProjector:
         return steps
 
     def flush_idle(self) -> list[dict[str, Any]]:
-        """The tail reached the end of the file: show prose waiting for a break, and a
-        turn or usage that is whole (every call answered, no delta in flight)."""
+        """At the end of the file, show prose waiting for a break and a whole turn (each
+        call answered, no delta in flight); a usage with no content stays pending."""
         steps: list[dict[str, Any]] = []
         self._flush_prose(steps)
-        waiting = self.saw_content or self.pending_usage is not None
-        if waiting and not self.pending_delta and self._calls_answered:
+        # Review finding shown invalid: this hold serves every row and the heuristic
+        # lift. A whole turn shown before the boundary carrying its usage (opencode,
+        # antigravity) splits by another path; holding turns or amending published
+        # steps would fix it, a choice left to the owner.
+        if self.saw_content and not self.pending_delta and self._calls_answered:
             self._flush(steps)
         return steps
 

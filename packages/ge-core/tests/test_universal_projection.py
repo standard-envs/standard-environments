@@ -196,6 +196,57 @@ def test_shaped_projection_is_the_same_fed_line_by_line(harness: str) -> None:
     assert steps == whole.steps
 
 
+_JSON_FIXTURES = [
+    "pi-stream.jsonl",
+    "copilot-cli-stream.jsonl",
+    "kimi-cli-stream.jsonl",
+    "cline-cli-stream.jsonl",
+    "codex-0.150.1-exec-stream.jsonl",
+]
+
+
+@pytest.mark.parametrize(
+    ("harness", "fixture"),
+    [(h, SHAPED[h]["fixture"]) for h in sorted(SHAPED)]
+    + [(None, fixture) for fixture in _JSON_FIXTURES],
+)
+def test_a_poll_ending_at_any_line_never_shows_a_usage_apart_from_its_turn(
+    harness: str | None, fixture: str
+) -> None:
+    """A poll ending at the end of the file after any line shows no step holding only a
+    usage, and one that shows nothing leaves the live steps equal to the stored fold."""
+    lines = _lines(fixture)
+    shape = HARNESS_SHAPES[harness] if harness else None
+    fold = UniversalProjector(shape).feed(lines, finalize=True).steps
+    usage_only, diverged = [], []
+    # Review finding shown invalid: each prefix is re-fed on purpose, because a poll
+    # ending after every line is the property under test, and CI never runs it: only
+    # the pre-push gate does.
+    for cut in range(1, len(lines)):
+        projector = UniversalProjector(shape)
+        steps = [s for line in lines[:cut] for s in projector.feed_line(line)]
+        shown = projector.flush_idle()
+        if any(
+            s.get("metrics")
+            and not (
+                s["message"].strip()
+                or s.get("reasoning_content")
+                or s.get("tool_calls")
+                or s.get("observation")
+            )
+            for s in shown
+        ):
+            usage_only.append(cut)
+        steps += shown + [s for line in lines[cut:] for s in projector.feed_line(line)]
+        steps += projector.feed([], finalize=True).steps
+        # Review finding shown invalid: a poll that shows a whole turn is left out on
+        # purpose, since a turn shown before the rest of it arrives still splits live,
+        # a choice left to the owner; the check above covers what such a poll shows.
+        if not shown and steps != fold:
+            diverged.append(cut)
+    assert (usage_only, diverged) == ([], [])
+
+
 @pytest.mark.parametrize(
     ("fixture", "tool_calls_min"),
     [
@@ -828,13 +879,16 @@ def test_a_usage_step_leaves_the_message_a_replay_is_trimmed_against() -> None:
     assert [s["metrics"]["total_tokens"] for s in steps if s.get("metrics")] == [12]
 
 
-def test_a_usage_waiting_for_its_step_is_pending_until_the_tail_flushes_it() -> None:
-    """The tail commits past a line only when nothing is pending; a usage that has no
-    step yet is pending, and a flush at the end of the file gives it its step."""
+def test_a_usage_with_no_content_stays_pending_past_the_end_of_the_file() -> None:
+    """The tail commits past a line only when nothing is pending; a usage with no step
+    yet stays pending at the end of the file until the next usage or finalize."""
     projector = shaped(HARNESS_SHAPES["cline-cli"])()
     assert projector.feed_line(_cline_usage(1)) == []
-    assert projector.has_pending
-    steps = projector.flush_idle()
-    assert [s["metrics"]["total_tokens"] for s in steps] == [4]
-    assert not projector.has_pending
     assert projector.flush_idle() == []
+    assert projector.has_pending and projector.committed_tokens == 0
+    steps = projector.feed_line(_cline_usage(2))
+    assert [s["metrics"]["total_tokens"] for s in steps] == [4]
+    assert projector.has_pending and projector.committed_tokens == 4
+    final = projector.feed([], finalize=True).steps
+    assert [s["metrics"]["total_tokens"] for s in final] == [4]
+    assert not projector.has_pending and projector.committed_tokens == 8

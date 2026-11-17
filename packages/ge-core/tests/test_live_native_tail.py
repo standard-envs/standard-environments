@@ -16,6 +16,7 @@ from ge_core.live.native_tail import (
     NativeTailResult,
     RawTextNativeTailer,
     TailLimitError,
+    decode_final_record,
 )
 from ge_core.live_trajectory import (
     LiveStepBatch,
@@ -1544,6 +1545,62 @@ def test_a_saved_total_survives_a_poll_that_holds_the_next_usage(
     assert _metered(resumed) == [u3]
 
 
+def test_a_poll_ending_after_a_cline_usage_keeps_it_with_the_call_that_follows(
+    tmp_path: Path,
+) -> None:
+    """Cline writes an iteration's usage before its reasoning and call; a poll ending
+    between them still puts the usage on that call's step, as the stored fold does."""
+    lines = (FIXTURES / "cline-cli-stream.jsonl").read_text().splitlines()
+    cut = next(i for i, line in enumerate(lines) if '"type":"usage"' in line) + 1
+    trial, log = _raw_trial(tmp_path, agent="cline")
+    log.write_text("\n".join(lines[:cut]) + "\n")
+    tailer = RawTextNativeTailer()
+    first = tailer.tail(trial, last_step_id=0, agent_name="cline-cli")
+    last_step_id = len(first.projection.steps)
+    _save_poll(trial, first, last_step_id)
+    with log.open("a") as stream:
+        stream.write("\n".join(lines[cut:]) + "\n")
+    rest = tailer.tail(trial, last_step_id=last_step_id, agent_name="cline-cli")
+    steps = first.projection.steps + rest.projection.steps
+
+    usage_only = [
+        s
+        for s in steps
+        if s.get("metrics")
+        and not (s["message"] or s.get("reasoning_content") or s.get("tool_calls"))
+    ]
+    usage = json.loads(lines[cut - 1])["event"]
+    first_call = next(s for s in steps if s.get("tool_calls"))
+    assert usage_only == []
+    assert first_call["metrics"]["total_tokens"] == (
+        usage["inputTokens"] + usage["outputTokens"]
+    )
+
+
+def test_a_held_cline_usage_waits_for_its_call_until_a_final_poll(
+    tmp_path: Path,
+) -> None:
+    """A poll that reads no new line keeps holding a usage for the call that follows;
+    only a final poll, made once the agent phase is over, gives the usage its step."""
+    lines = (FIXTURES / "cline-cli-stream.jsonl").read_text().splitlines()
+    cut = next(i for i, line in enumerate(lines) if '"type":"usage"' in line) + 1
+    usage = json.loads(lines[cut - 1])["event"]
+    tokens = usage["inputTokens"] + usage["outputTokens"]
+    trial, log = _raw_trial(tmp_path, agent="cline")
+    log.write_text("\n".join(lines[:cut]) + "\n")
+    tailer = RawTextNativeTailer()
+
+    first = tailer.tail(trial, last_step_id=0, agent_name="cline-cli")
+    quiet = tailer.tail(trial, last_step_id=0, agent_name="cline-cli")
+    final = tailer.tail(trial, last_step_id=0, agent_name="cline-cli", final=True)
+
+    assert first.projection.steps == quiet.projection.steps == []
+    assert quiet.projection.total_tokens == 0
+    assert [s["metrics"]["total_tokens"] for s in final.projection.steps] == [tokens]
+    assert final.projection.total_tokens == tokens
+    assert final.cursor is not None and final.cursor.offset == log.stat().st_size
+
+
 def test_structured_tail_forwards_blank_lines_as_paragraph_breaks(
     tmp_path: Path,
 ) -> None:
@@ -1789,3 +1846,13 @@ def test_the_configured_model_prices_a_grok_log_before_it_names_one(
 
     assert models[-1] == "grok-4.7"
     assert result.projection.agent["model_name"] == "grok-4.7"
+
+
+def test_a_final_record_loses_only_a_character_its_end_cuts_short():
+    """The end of the file may cut a character short; any other invalid byte raises."""
+    assert decode_final_record(b"stopped \xe2\x80") == "stopped "
+    assert decode_final_record(bytearray("stopped \u2014".encode())) == "stopped \u2014"
+    with pytest.raises(UnicodeDecodeError):
+        decode_final_record(b"stopped \xff")
+    with pytest.raises(UnicodeDecodeError):
+        decode_final_record(b"\xe2\x80 stopped")
