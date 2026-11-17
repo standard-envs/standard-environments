@@ -14,7 +14,11 @@ import sqlalchemy as sa
 
 from ge_api.db.tables import Job, JobSubmission, Trial, TrialReward
 from ge_api.services.run_outputs import JobOutputReference, StoredTree
-from ge_api.services.soft_refusal_backfill import REPAIR_KEY, backfill_soft_refusals
+from ge_api.services.soft_refusal_backfill import (
+    REPAIR_KEY,
+    backfill_soft_refusals,
+    refusal_readers,
+)
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
@@ -586,6 +590,85 @@ async def test_a_stop_harbor_typed_scores_0_without_its_output(
     job = await session.get(JobSubmission, job_id)
     await session.refresh(job)
     assert (job.status, job.last_error) == (RunStatus.SUCCEEDED, None)
+
+
+async def _opencode_trial(session, root: Path, failure: str) -> Trial:
+    """The Codex split run stored as opencode wrote one (agent_info, config and version
+    as on the stored opencode trials), holding *failure* and no retained output."""
+    trial = await _codex_trial(session, root)
+    model = "openrouter/deepseek/deepseek-v4.1-flash-1017"
+    trial.agent_name, trial.agent_version, trial.model_name = (
+        "opencode",
+        "1.19.5",
+        model,
+    )
+    payload = trial.harbor_payload
+    trial.harbor_payload = {
+        **payload,
+        "config": {"agent": {"name": "opencode", "model_name": f"openai/{model}"}},
+        "agent_info": {
+            "name": "opencode",
+            "version": "1.19.5",
+            "model_info": {"name": model, "provider": "openai"},
+        },
+        "_ge_attempt_failure": {**payload["_ge_attempt_failure"], "message": failure},
+    }
+    job = await session.get(JobSubmission, trial.job_id)
+    job.last_error = job.terminal_error = failure
+    await session.flush()
+    agent = root / "jobs" / str(trial.job_id) / trial.trial_name / "agent"
+    (agent / "codex.txt").unlink()
+    return trial
+
+
+# Review (09ae0a556, review history in test docstrings), shown invalid: this repo's
+# tests open 165 docstrings with the review that asked for them (Code rule 1).
+@pytest.mark.parametrize(
+    "failure",
+    # `exception_detail` writes the type alone when Harbor recorded no message.
+    [_TYPED_STOP, "AgentSafetyRefusalError"],
+    ids=["with-message", "type-only"],
+)
+async def test_a_stop_harbor_typed_scores_0_for_a_harness_without_a_reader(
+    session, users, tmp_path, failure
+) -> None:
+    """Review (4b48e20d9, Code rule 8): only reader harnesses were candidates, so an
+    opencode stop Harbor had typed stayed failed though repairing it reads no file."""
+    trial = await _opencode_trial(session, tmp_path, failure)
+    trial_id = trial.trial_id
+    assert "opencode" not in refusal_readers()
+
+    async def unread(_trial_id: UUID) -> None:
+        """No reader exists for opencode, so nothing may be opened."""
+        raise AssertionError("a typed stop is repaired without its files")
+
+    report = await backfill_soft_refusals(session, unread)
+
+    assert [r.trial_id for r in report.repaired] == [trial_id]
+    await session.refresh(trial)
+    assert trial.harbor_payload["_ge_score_reason"] == "refusal"
+    assert await _rewards(session, trial_id) == {"reward": (0.0, "scored")}
+    config = trial.evaluation_config or {}
+    assert (config.get("harness"), config.get("harness_version")) == (
+        "opencode",
+        "1.19.5",
+    )
+
+
+async def test_an_untyped_failure_on_a_harness_without_a_reader_is_not_a_candidate(
+    session, users, tmp_path
+) -> None:
+    """Review (10e3fa381): an opencode trial whose stored failure is no refusal is not
+    read, so it is neither repaired nor listed as a trial the pass could not read."""
+    await _opencode_trial(session, tmp_path, _CODEX_FAILURE)
+
+    async def unread(_trial_id: UUID) -> None:
+        """Nothing is retained, so a candidate here would be reported unread."""
+        return None
+
+    report = await backfill_soft_refusals(session, unread)
+
+    assert (report.repaired, report.failed_trial_ids) == ([], [])
 
 
 async def test_a_dry_run_leaves_a_failed_job_failed(session, users, tmp_path) -> None:

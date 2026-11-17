@@ -308,9 +308,10 @@ the part of its teed output its harness wrote (`harness_error_events`), and
 harness's output mixes harness errors with model text, so its stored output is not read.
 
 `attempt-outcome-backfill --include-soft-refusals` repairs them. It runs alone and pages
-with `--job-id`, `--limit` and `--after`. Its candidates are trials of every harness in
+with `--job-id`, `--limit` and `--after`. Its candidates are trials of any harness whose
+stored attempt failure names `AgentSafetyRefusalError`, and trials of every harness in
 `refusal_readers()` (each pinned Harbor agent with an output file and a
-`harness_error_events` filter) that carry no `_ge_refusal_repair`, are not labelled
+`harness_error_events` filter), that carry no `_ge_refusal_repair`, are not labelled
 `refusal`, and hold no top-level `AgentSafetyRefusalError`. A split run's top-level record
 holds no agent exception, so the label is checked as well as the exception type. A trial
 Harbor already typed a refusal needs nothing from this pass, even when its evidence does not

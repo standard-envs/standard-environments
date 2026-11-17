@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-refusals-typed-any-harness"
+  at: "2026-11-17T20:33:34Z"
+  kind: reread
+  status: pass
+  method: "Re-read the soft-refusal backfill section (candidates, stored_failure path, reader path) against backfill_soft_refusals' candidate query and repair loop in soft_refusal_backfill.py at this branch's head; other sections not re-read."
+  details: "Candidates now include any harness whose stored attempt failure names AgentSafetyRefusalError, not only reader harnesses."

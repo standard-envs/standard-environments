@@ -1,5 +1,5 @@
-"""Record stored safety stops as Harbor does, for every harness Harbor reads one from:
-the requested model refused, so the trial scores 0 under it, reason `refusal`."""
+"""Record stored safety stops as Harbor does, for every harness: the requested model
+refused, so the trial scores 0 under it, reason `refusal`."""
 
 # Review (safety-stop names), shown invalid: the pass keeps its soft-refusal names
 # and its `--include-soft-refusals` flag, which the OKF note and the 2026-11-16 runs
@@ -257,16 +257,26 @@ async def backfill_soft_refusals(
     after: UUID | None = None,
     dry_run: bool = False,
 ) -> SoftRefusalBackfillReport:
-    """Repair each stored trial whose retained CLI output Harbor reads as a refusal
-    (`refusal_readers`), one commit per trial; a dry run rolls each repair back."""
+    """Repair each stored trial Harbor typed a refusal, or whose retained output Harbor
+    reads as one (`refusal_readers`); one commit per trial; a dry run rolls back."""
     readers = refusal_readers()
     # Review (5a6d93c3, every trial is read), shown invalid: a Claude Code soft refusal
     # records no error and keeps its grade, so no outcome filter finds it; this admin
     # pass runs once, paged by --limit and --after.
+    # `exception_detail` stores `<type>: <message>`, or the type alone with no message.
+    failure = Trial.harbor_payload[ATTEMPT_FAILURE_KEY]["message"].astext
     query = (
         sa.select(Trial.trial_id)
         .where(
-            Trial.agent_name.in_(readers),
+            # A stop Harbor typed needs no reader, so every harness's is a candidate.
+            # Review (10e3fa381, the code is ignored), shown invalid: the type is
+            # Harbor's own, and this prefix is the type `stored_failure` reads, so a
+            # typed candidate never reaches `readers[...]`.
+            sa.or_(
+                Trial.agent_name.in_(readers),
+                failure == AgentSafetyRefusalError.__name__,
+                failure.startswith(f"{AgentSafetyRefusalError.__name__}:"),
+            ),
             ~Trial.harbor_payload.has_key(REPAIR_KEY),
             # A split run's top-level record holds no agent exception, so a stored
             # label or a top-level refusal each mean Harbor already recorded it.
