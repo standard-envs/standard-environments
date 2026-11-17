@@ -361,16 +361,28 @@ async def _cli_import(path: Path) -> int:
 
 
 async def test_a_single_transaction_cli_import_revalidates_after_its_own_commit(
-    pair, api_app, client, cli_database
+    pair, api_app, client, cli_database, monkeypatch
 ) -> None:
     """With `--commit-every 0` the CLI owns the commit, so it revalidates the repaired
     tasks after it, and the return the new link made stale goes."""
+    real = cli.revalidate_returns
+    seen: list[set[UUID]] = []
+
+    async def recorder(session: AsyncSession, task_ids: Iterable[UUID]) -> set[UUID]:
+        """Record the fork's images as a second session sees them, then revalidate."""
+        async with pair.factory() as reader:
+            seen.append(await bound_images(reader, pair.fork_id))
+        return await real(session, task_ids)
+
+    monkeypatch.setattr(cli, "revalidate_returns", recorder)
     async with pair.factory() as returning:
         made = await _post_return(api_app, client, returning, pair.fork_id)
     assert made.status_code == 200, made.text
 
     assert await _cli_import(pair.again) == 0
     assert await _settled(pair) == ([], True)
+    linked = (await _bound(pair))[0]
+    assert linked and seen == [linked]
 
 
 async def test_a_single_transaction_cli_import_that_stops_saves_nothing(
