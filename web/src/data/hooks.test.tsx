@@ -3689,6 +3689,29 @@ describe("useWorkspace with a live trial", () => {
     expect(transcript.steps.at(-1)?.detail).toBe(answerStep.message);
   });
 
+  it("lets a closing step that only holds a result demote the answer before it", () => {
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "antigravity-cli" },
+        steps: [
+          answerStep,
+          {
+            step_id: 20,
+            source: "agent",
+            observation: { results: [{ source_call_id: "c9", content: "exit 0" }] },
+          },
+        ],
+      },
+      "complete",
+    );
+
+    expect(transcript.steps.map((s) => s.kind)).toEqual(["think", "tool"]);
+    expect(transcript.steps.at(-1)?.result).toBe("[c9] exit 0");
+    expect(transcript.finalAnswer).toBe(answerStep.message);
+  });
+
   it("still lets a closing step that only reasons demote the answer before it", () => {
     const transcript = transcriptFromAtif(
       liveRef,

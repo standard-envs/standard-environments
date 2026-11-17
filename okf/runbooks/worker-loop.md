@@ -1504,19 +1504,18 @@ to drop. Each one's source is a data row, so the next harness is a row:
   from there. A sealed multi-step trace is read as Harbor wrote it, so antigravity-cli
   reports reasoning only when Harbor's `antigravity_cli` conversion records it (its stream
   totals keep input, output and cache reads only).
-- **A usage with no content.** The fold (`UniversalProjector._flush`) puts a usage that
-  reaches a flush with no text, thinking or call before it on an agent step of its own,
-  with an empty message and `llm_call_count` 1, for every harness in `HARNESS_SHAPES` and
-  the heuristic lift: antigravity-cli's first response is the one in the retained
-  fixtures. Every counter summed over the steps then equals the run's `total_tokens`, and
-  such a step counts as a turn. A usage whose counts equal the running total of the usages
-  before it is their summary, not a call (`_add_usage`): it gets no step and adds no
-  tokens, and a usage repeated unchanged after a single call is one such case. Cline's five
-  `usage` events are its calls (`iterations` 5) and each rides on its iteration's step; its
-  closing `run_result` is their sum, so it is skipped, and it is a step of its own only when
-  no call's usage came before it. A `total…` field is a running total, and read as no count,
-  only when it equals the sum so far of the count beside it (`totalInputTokens` after every
-  `inputTokens`, `_calls_only`); a `total_prompt_tokens` with no such sum behind it counts. Before
+- **A usage with no content.** The fold (`UniversalProjector._flush`) puts a usage on an
+  agent step of its own, with an empty message and `llm_call_count` 1, when no content
+  (message, reasoning, call or result) is pending at flush, for every harness in
+  `HARNESS_SHAPES` and the heuristic lift: antigravity-cli's first response is the one
+  in the retained fixtures. Every counter summed over the steps then equals the run's
+  `total_tokens`, and such a step counts as a turn. Every usage is a call, whatever its
+  counts equal to: two responses that report the same counts, or one whose counts are the
+  sum of the calls before it, each get a step and each count. The one summary is declared
+  in the registry: the cline-cli row reads each `usage` event as a call, drops its
+  `total…` keys (`cumulative="total"`, run totals so far), and does not read
+  `run_result.usage`, the sum of those events. Nothing depends on earlier per-field totals,
+  so a live-tail restart that restores only `total_tokens` cannot count a run twice. Before
   2026-11-16 a usage with no content was dropped from the steps and only the run total
   kept it, and Cline's per-call events were not read. `EXTRACTOR_VERSION` stays 7,
   so a trace stored earlier keeps its sums until a re-extraction; one never saved folds

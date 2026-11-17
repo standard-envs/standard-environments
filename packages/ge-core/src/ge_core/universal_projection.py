@@ -110,6 +110,7 @@ class EventRule:
     model: str | None = None
     version: str | None = None
     usage: str | None = None
+    cumulative: str | None = None  # usage keys with this prefix are run totals; dropped
     delta: bool = False  # text and thinking append to the pending turn
     opens: bool = False  # flush the pending turn before applying this event
     boundary: bool = False  # flush the pending turn after applying this event
@@ -361,6 +362,10 @@ def shaped_lift(shape: EventShape, obj: Mapping[str, Any]) -> _Event | None:
         event.version = version if isinstance(version, str) and version else None
     if rule.usage:
         usage = resolve_path(obj, rule.usage)
+        if isinstance(usage, dict) and rule.cumulative is not None:
+            usage = {
+                k: v for k, v in usage.items() if not k.startswith(rule.cumulative)
+            }
         event.usage = usage if isinstance(usage, dict) else None
     if rule.role == "ignore":
         return event
@@ -618,11 +623,7 @@ class UniversalProjector:
 
     def _add_usage(self, usage: dict[str, Any]) -> None:
         """Keep an event's usage for its step and add its numeric fields to the run's
-        totals; one equal to the earlier events' sum is their total, not a call."""
-        usage = _calls_only(usage, self.total_usage)
-        counts = _counts(usage)
-        if counts and counts == _counts(self.total_usage):
-            return
+        totals."""
         self.pending_usage = usage
         total = self.total_usage or {}
         # Every numeric field is summed as the agent CLI reported it, for the cost
@@ -727,44 +728,6 @@ class UniversalProjector:
 #: Words a usage key uses for tokens the model spent reasoning: `thinking_tokens` (agy),
 #: `reasoning` (pi, OpenCode), `thoughts` (the Gemini CLI records Harbor reads).
 _REASONING_WORDS = ("reason", "think", "thought")
-
-
-def _number(value: Any) -> bool:
-    """Is *value* an int or float and not a bool?"""
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
-
-
-def _calls_only(
-    usage: dict[str, Any], totals: Mapping[str, Any] | None
-) -> dict[str, Any]:
-    """*usage* less each `total…` field equal to the sum so far of the count beside it
-    (`totalInputTokens` after every `inputTokens`); a total with no such proof stays."""
-    flat = {key.lower().replace("_", ""): key for key in usage}
-    kept = dict(usage)
-    for key, value in usage.items():
-        bare = key.lower().replace("_", "")
-        named = (
-            flat.get(bare.removeprefix("total")) if bare.startswith("total") else None
-        )
-        if named is None or named == key:
-            continue
-        count = usage[named]
-        if (
-            _number(value)
-            and _number(count)
-            and value == (totals or {}).get(named, 0) + count
-        ):
-            del kept[key]
-    return kept
-
-
-def _counts(usage: Mapping[str, Any] | None) -> dict[str, int]:
-    """The nonzero integer fields of *usage*."""
-    return {
-        key: value
-        for key, value in (usage or {}).items()
-        if isinstance(value, int) and not isinstance(value, bool) and value
-    }
 
 
 def _usage_total(usage: Mapping[str, Any]) -> int | None:

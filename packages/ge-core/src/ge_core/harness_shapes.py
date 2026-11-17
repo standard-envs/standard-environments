@@ -55,7 +55,8 @@ HARNESS_SHAPES: dict[str, EventShape] = {
             ),
         },
     ),
-    # Cline CLI: agent_event wrapper; content_end carries a finished block.
+    # Cline CLI: agent_event wrapper; content_end is a finished block. A usage event is
+    # one call (`total…` keys are run totals); run_result.usage is their sum, unread.
     "cline-cli": EventShape(
         kind=("type", "event.type", "event.contentType"),
         rules={
@@ -71,8 +72,10 @@ HARNESS_SHAPES: dict[str, EventShape] = {
             ),
             "agent_event.iteration_end": EventRule(boundary=True),
             "agent_event.done": EventRule(text="event.text", boundary=True),
-            "agent_event.usage": EventRule(role="ignore", usage="event"),
-            "run_result": EventRule(role="ignore", usage="usage", model="model.id"),
+            "agent_event.usage": EventRule(
+                role="ignore", usage="event", cumulative="total"
+            ),
+            "run_result": EventRule(role="ignore", model="model.id"),
         },
     ),
     # Kimi CLI: JSON-RPC events; ContentPart streams text and thinking.

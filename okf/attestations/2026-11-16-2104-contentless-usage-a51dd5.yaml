@@ -40,3 +40,17 @@
   status: pass
   method: "Re-read the 'A usage with no content' bullet's new sentences against UniversalProjector._add_usage, _calls_only and _counts in universal_projection.py, the cline-cli rows in harness_shapes.py (agent_event.usage is read as a call, run_result as the sum), the retained cline-cli-stream.jsonl (five usage events, run_result iterations 5, totalInputTokens equal to the sum of inputTokens so far) and test_universal_projection.py and test_live_native_tail.py; projected every retained stream fixture before and after and diffed the sums. Did not re-read the rest of the note against the code."
   details: "The bullet says a usage repeated unchanged after a single call is dropped as the sum of that call, that cline's five usage events are its calls and run_result is their sum, and that a total field is a running total only when it equals the sum so far of the count beside it (_calls_only), replacing the key-name rule."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2104-contentless-usage"
+  at: "2026-11-17T01:36:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'A usage with no content' bullet's rewritten summary sentences against UniversalProjector._add_usage (repeat and summary or usage_calls >= 2, usage_calls counts only usages with a nonzero count), heuristic_lift's summary flag (iterations count or a result, run_result or done kind), EventRule.summary in harness_shapes.py (cline run_result), and tests test_two_real_calls_with_identical_counts_are_both_counted, test_a_usage_of_zeros_is_not_a_call_before_an_identical_pair, test_a_usage_the_data_marks_as_a_summary_is_dropped_after_one_call and test_a_cline_run_result_after_one_call_is_that_calls_sum."
+  details: "The bullet now says a usage equal to the running total is dropped on equality alone after two calls with counts, and after exactly one only when the data marks it a summary; a usage of all zeros is no call; cline's run_result carries the summary flag."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2104-contentless-usage"
+  at: "2026-11-17T01:58:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read the rewritten 'A usage with no content' bullet against UniversalProjector._flush and _add_usage (every usage is a call, no equality test), EventRule.cumulative and shaped_lift (the usage keys with the row's prefix are dropped), the cline-cli rows in harness_shapes.py (agent_event.usage reads each call with cumulative=total; run_result reads no usage), _restore_raw_tail_state in live/native_tail.py (restores only total_tokens), and the tests test_every_usage_is_a_call_whatever_its_counts_equal, test_a_cline_usage_event_is_one_call_and_its_run_totals_are_not_counted, test_a_cline_run_result_usage_is_never_counted and test_a_cline_tail_restarted_before_its_run_result_counts_the_run_once. Checked that a result counts as content (_apply sets saw_content)."
+  details: "The bullet now says every usage is a call whatever its counts equal; the cline-cli row declares its usage events' total keys cumulative and leaves run_result.usage unread, so a live-tail restart cannot count the run twice; the usage step is emitted when no content (message, reasoning, call or result) is pending at flush."
