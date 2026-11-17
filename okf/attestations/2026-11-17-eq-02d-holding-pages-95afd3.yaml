@@ -57,5 +57,5 @@
   at: "2026-11-17T14:49:58Z"
   kind: reread
   status: pass
-  method: "Re-read the page_load paragraph of the Page read budget section (lines 423-455) against the diff: the ten pages now marking through queryView with keepsData true (web/src, 10 useMarkContent lines), the four explicit conditions (credentials-settings-section.tsx, benchmark-analyze.tsx, task-qa/workspace.tsx, failed-runs.tsx) and compute-usage's month list and books. Did not re-read the rest of the note."
-  details: "Replaced the last sentence of the page_load paragraph: it now names the ten pages marking by queryView and the four holding the rule by an explicit condition."
+  method: "Re-read the page_load paragraph of the Page read budget section (lines 423-455) against the diff: the nine pages now marking through queryView with keepsData true (ten call sites in web/src, since Compute usage marks its month list and its books separately), the four explicit conditions (credentials-settings-section.tsx, benchmark-analyze.tsx, task-qa/workspace.tsx, failed-runs.tsx) and compute-usage's month list and books. Did not re-read the rest of the note."
+  details: "Replaced the last sentence of the page_load paragraph: it now names the nine pages marking by queryView and the four holding the rule by an explicit condition."

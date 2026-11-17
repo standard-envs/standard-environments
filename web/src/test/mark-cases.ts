@@ -90,6 +90,8 @@ export const MARK_CASES: MarkCase[] = [
   { page: "settings-credentials", state: "credentials read failed", marks: 0 },
   { page: "settings-credentials", state: "credentials loading", marks: 0 },
   { page: "settings-credentials", state: "self-hosted servers loading", marks: 0 },
+  { page: "settings-credentials", state: "self-hosted servers read failed", marks: 1 },
+  { page: "settings-credentials", state: "saved usage read failed", marks: 1 },
   { page: "settings-credentials", state: "credentials and servers read", marks: 1 },
   { page: "benchmark-analyze", state: "public rows pending", marks: 0 },
   { page: "benchmark-analyze", state: "public rows read", marks: 1 },

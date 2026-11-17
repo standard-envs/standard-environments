@@ -449,7 +449,8 @@ line tags, the page and view shapes, and every fallback reason.
   mark. A Model groups page whose saved tasks are unavailable marks nothing, even with a page cached or stored. The Analyze view (its rows page, or its run list on the Analysis workspace, once the Model
   groups choice has settled), Settings Credentials, Settings Failed runs and the Task QA workspace's own panels
   hold the rule by an explicit condition, since no one query decides their view; the Failed runs form and a Task QA
-  start panel mark at once.
+  start panel mark at once. Settings Credentials marks once both vault reads settle, and a failed self-hosted servers
+  or saved usage read draws its notice beside the page without blocking the mark.
 - `read_fallback {path, view, read, reason, user}` is sent once per page view, read and reason
   when a Zero-gated read answers from REST. Reasons are the registry's keys: `no-url`,
   `mint-failed`, `connect-failed`, `skew`, `revoked`, `not-answering`, `no-row`, `withdrawn`,
