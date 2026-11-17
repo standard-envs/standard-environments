@@ -5,6 +5,7 @@ export type MarkCase = { page: string; state: string; marks: 0 | 1 };
  *  is present and no loading or failure branch is showing. Each page's own test runs its rows. */
 export const MARK_CASES: MarkCase[] = [
   { page: "benchmarks-index", state: "rows cached with a retained access failure", marks: 0 },
+  { page: "benchmarks-index", state: "rows cached with a retained ordinary failure", marks: 1 },
   { page: "benchmarks-index", state: "rows with no failure", marks: 1 },
   { page: "campaign-board", state: "stored data cached with a retained error", marks: 0 },
   { page: "campaign-board", state: "campaign read, tiles pending", marks: 0 },
@@ -41,6 +42,8 @@ export const MARK_CASES: MarkCase[] = [
   { page: "custom-benchmark-detail", state: "members read, benchmark detail pending", marks: 0 },
   { page: "custom-benchmark-detail", state: "members read, benchmark detail refused", marks: 0 },
   { page: "custom-benchmark-detail", state: "members and benchmark detail read", marks: 1 },
+  { page: "custom-benchmark-detail", state: "members cached with a retained failure", marks: 1 },
+  { page: "custom-benchmark-detail", state: "benchmark detail cached with a retained ordinary failure", marks: 1 },
   { page: "custom-benchmark-rounds", state: "rounds pending", marks: 0 },
   { page: "custom-benchmark-rounds", state: "rounds read failed", marks: 0 },
   { page: "custom-benchmark-rounds", state: "rounds cached with a retained failure", marks: 0 },

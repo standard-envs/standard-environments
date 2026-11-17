@@ -1569,6 +1569,20 @@ const MARK_STATES: Record<string, () => Promise<void>> = {
       failed: () => screen.findByRole("alert"),
     });
   },
+  "rows cached with a retained ordinary failure": async () => {
+    vi.spyOn(datasetApi, "fetchDatasets")
+      .mockResolvedValueOnce(collection(APEX_AGENTS))
+      .mockRejectedValue(Object.assign(new Error("Server error"), { status: 500 }));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await openWithRetainedFailure({
+      ui: <QueryClientProvider client={client}><BenchmarksPage /></QueryClientProvider>,
+      client,
+      key: ["datasets"],
+      url: "/benchmarks",
+      loaded: () => screen.findByRole("heading", { level: 2, name: "Apex Agents" }),
+      failed: () => screen.findByRole("alert"),
+    });
+  },
   "rows with no failure": async () => {
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
     renderPage();

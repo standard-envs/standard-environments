@@ -16,6 +16,7 @@ describe("pageLabel", () => {
     expect(pageLabel("https://ge.test/runs")).toEqual({ page: "/runs", view: null });
     expect(pageLabel("https://ge.test/runs?view=Two%20Words")).toEqual({ page: "/runs", view: null });
     expect(pageLabel("https://ge.test/runs?view=")).toEqual({ page: "/runs", view: null });
+    expect(pageLabel("https://ge.test/runs?view=runs%0A")).toEqual({ page: "/runs", view: null });
   });
 
   it.each([null, undefined, "", "not a url", "/runs"])("has no label for %j, which is no absolute URL", (url) => {

@@ -63,6 +63,21 @@ export function renderDetail(view: "tasks" | "runs" | "analyze" | "scores" | "pr
   };
 }
 
+/** The Tasks view over a client that keeps its reads once the page closes, for a test that opens the page again. */
+export function reopenableDetail() {
+  installFakeEventSource();
+  if (!vi.isMockFunction(personNamesApi.fetchPersonNames)) {
+    vi.spyOn(personNamesApi, "fetchPersonNames").mockResolvedValue(new Map());
+  }
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const ui = (
+    <LiveQueryProvider client={client}>
+      <CustomBenchmarkDetail benchmarkId={BENCHMARK_ID} initialView="tasks" />
+    </LiveQueryProvider>
+  );
+  return { client, ui };
+}
+
 /** Answers the benchmark and its members reads with these rows. */
 export function serve(members: readonly CustomBenchmarkMember[], archived = false) {
   if (!vi.isMockFunction(customBenchmarksApi.fetchBehindForksSummary)) {

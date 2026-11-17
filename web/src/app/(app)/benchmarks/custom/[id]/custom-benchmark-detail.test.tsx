@@ -2,6 +2,7 @@ import { pageReplica, pageRow } from "@/lib/zero-leaderboard-page.test-support";
 import { ROW_HOLD_MS } from "@/lib/zero-leaderboard-page";
 import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
+import { openWithRetainedFailure } from "@/test/retained-failure";
 import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -92,6 +93,7 @@ import {
   groupPage,
   member,
   renderDetail,
+  reopenableDetail,
   rowNames,
   runGroupWith,
   serve,
@@ -2389,6 +2391,36 @@ const MARK_STATES: Record<string, () => Promise<void>> = {
     serve([member(1)]);
     renderDetail();
     await screen.findByRole("table", { name: "Benchmark tasks" });
+  },
+  "members cached with a retained failure": async () => {
+    serve([member(1)]);
+    const { client, ui } = reopenableDetail();
+    await openWithRetainedFailure({
+      ui,
+      client,
+      key: customBenchmarkKeys.members(identityStore.PRESETS.contributor.userId, BENCHMARK_ID),
+      url: `/benchmarks/custom/${BENCHMARK_ID}?view=tasks`,
+      loaded: async () => {
+        await screen.findByRole("table", { name: "Benchmark tasks" });
+        vi.mocked(customBenchmarksApi.fetchCustomBenchmarkMembers).mockRejectedValue(new Error("Members unavailable"));
+      },
+      failed: () => screen.findByRole("alert"),
+    });
+  },
+  "benchmark detail cached with a retained ordinary failure": async () => {
+    serve([member(1)]);
+    const { client, ui } = reopenableDetail();
+    await openWithRetainedFailure({
+      ui,
+      client,
+      key: customBenchmarkKeys.detail(identityStore.PRESETS.contributor.userId, BENCHMARK_ID),
+      url: `/benchmarks/custom/${BENCHMARK_ID}?view=tasks`,
+      loaded: async () => {
+        await screen.findByRole("table", { name: "Benchmark tasks" });
+        vi.mocked(customBenchmarksApi.fetchCustomBenchmark).mockRejectedValue(new customBenchmarksApi.CustomBenchmarkRequestError("Server error", 500));
+      },
+      failed: () => screen.findByRole("alert"),
+    });
   },
 };
 
