@@ -552,9 +552,12 @@ def _field(
         "anova_p": num(stats.f.sf(f, dfm, dfe)) if f is not None else None,
         "holm_family": holm_family,
     }
-    draws = np.empty((RESAMPLES, k))
-    for i in range(RESAMPLES):
-        draws[i] = stats.rankdata(-x[rng.integers(0, n, n)].mean(0), method="min")
+    # One draw of every resample's tasks is the stream one draw per resample gave.
+    picks = rng.integers(0, n, (RESAMPLES, n))
+    draws, step = np.empty((RESAMPLES, k)), max(1, 2_000_000 // (n * k))
+    for lo in range(0, RESAMPLES, step):
+        boot = x[picks[lo : lo + step]].mean(1)
+        draws[lo : lo + step] = stats.rankdata(-boot, axis=1, method="min")
     point = stats.rankdata(-x.mean(0), method="min")
     ranks = {
         c: {
