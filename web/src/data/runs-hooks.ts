@@ -272,6 +272,9 @@ export function useRuns(
   const live = useReplicatedStatus(searchLive ? undefined : rest);
   // `runs.byIds` reapplies none of a search's filters or order: a status filter or sort keeps each moving run's stage subject, and a list keeps each moving run's subject.
   // A page sorted by reward, search or list, also keeps every listed run's, with or without a replica answering, since a regrade rewrites a finished run's reward.
+  // Review findings (the order subjects follow `rest`, which `placeholderData` keeps from the previous query; they overlap `activeJobSubjects`), shown invalid:
+  // the other sets read the same `rest`, and dropping subjects while a page loads reopens the stream twice per change; filtering to finished runs would drop the
+  // active runs' stage subjects from a reward-sorted search the replica answers, where `searchStageSubjects` holds none, and `useLiveReads` already de-duplicates.
   const searchStages = searchLive ? searchStageSubjects(query, rest) : [];
   useLiveSubjects(viaRest ? [...(enabled ? runListSubjects(devUserId, query) : []), ...orderStageSubjects(query, rest), ...(searchLive ? searchStages : activeJobSubjects(rest, live.staged))] : [], queryKey);
   const windowData = useMemo<RunPage | undefined>(() => window && { ...window, items: withViewerRetry(window.items, devUserId) }, [window, devUserId]);

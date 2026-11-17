@@ -834,4 +834,34 @@ describe("a reward-sorted page REST answers keeps every listed run on its stage 
     await settle();
     expect(streamSubjects()).toEqual(subjects);
   });
+
+  it("keeps a moving run on its own subjects beside a finished run's stage subject on a reward-sorted list", async () => {
+    vi.spyOn(api, "fetchRuns").mockResolvedValue(page([{ jobId: rowId(1), status: "running" }, finished(2)]));
+    const { Wrapper } = liveWrapper();
+    renderHook(() => useRuns(VIEWER, { sort: "reward" }), { wrapper: Wrapper });
+    await settle();
+    expect(streamSubjects()).toEqual([`job:${rowId(1)}`, stageOf(1), stageOf(2), RUNS]);
+  });
+
+  it("holds each listed run once on a reward-sorted search with a status filter, the replica answering and no job subject", async () => {
+    vi.spyOn(api, "fetchRuns").mockResolvedValue(page([{ jobId: rowId(1), status: "running" }, finished(2)]));
+    replica.connected = true;
+    replica.byIds = [stored(1, "running"), stored(2, "succeeded")];
+    const { Wrapper } = liveWrapper();
+    renderHook(() => useRuns(VIEWER, { q: "gpt", sort: "reward", status: "running" }), { wrapper: Wrapper });
+    await settle();
+    expect(streamSubjects()).toEqual([stageOf(1), stageOf(2), `user:${VIEWER}`, RUNS]);
+  });
+
+  it("drops a run's stage subject when a re-read replaces the page", async () => {
+    const read = vi.spyOn(api, "fetchRuns").mockResolvedValue(page([finished(1)]));
+    const { Wrapper } = liveWrapper();
+    renderHook(() => useRuns(VIEWER, { sort: "reward" }), { wrapper: Wrapper });
+    await settle();
+    expect(streamSubjects()).toEqual([stageOf(1), RUNS]);
+    read.mockResolvedValue(page([finished(2)]));
+    await act(async () => { emitChange([RUNS]); await vi.advanceTimersByTimeAsync(1); });
+    await settle();
+    expect(streamSubjects()).toEqual([stageOf(2), RUNS]);
+  });
 });
