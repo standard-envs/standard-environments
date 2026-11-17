@@ -4,6 +4,7 @@ until the soft-refusal pass records them as Harbor does: 0 under the requested m
 from __future__ import annotations
 
 import json
+import os
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from uuid import UUID, uuid4
@@ -632,6 +633,27 @@ async def test_a_two_trial_job_succeeds_once_both_stops_are_repaired(
 
     assert [r.trial_id for r in rest.repaired] == [second.trial_id]
     assert (job.status, job.last_error) == (RunStatus.SUCCEEDED, None)
+
+
+def test_reader_discovery_loads_agents_with_the_local_litellm_map(monkeypatch) -> None:
+    """Red before: agent classes loaded with the remote LiteLLM cost map allowed, so the
+    admin pass could wait on a network refresh before reading any trial."""
+    from harbor.agents.factory import AgentFactory
+
+    from ge_api.services.soft_refusal_backfill import refusal_readers
+
+    monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "false")
+    original = AgentFactory.get_agent_class.__func__
+
+    def guarded(cls, name):
+        """Load the class only while the bundled map is selected."""
+        assert os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] == "true"
+        return original(cls, name)
+
+    monkeypatch.setattr(AgentFactory, "get_agent_class", classmethod(guarded))
+
+    assert set(refusal_readers()) == {"codex", "claude-code"}
+    assert os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] == "false"
 
 
 async def test_a_trial_already_scored_as_a_refusal_is_not_read(

@@ -44,6 +44,7 @@ from ge_core.harbor.attempt_outcome import (
     TIMEOUT_ZERO_KEY,
     refusal_scored_zero,
 )
+from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.models.trial import RewardStatus
 from ge_core.scrubber import scrub as shape_scrub
 
@@ -100,7 +101,9 @@ def refusal_readers() -> dict[str, tuple[type[BaseInstalledAgent], str]]:
     # move that breaks either fails test_soft_refusal_backfill before it ships.
     readers: dict[str, tuple[type[BaseInstalledAgent], str]] = {}
     for name in AgentFactory._AGENT_MAP:
-        agent = AgentFactory.get_agent_class(name)
+        # Some agent modules import LiteLLM, which otherwise fetches its cost map.
+        with local_litellm_model_cost_map():
+            agent = AgentFactory.get_agent_class(name)
         if not issubclass(agent, BaseInstalledAgent):
             continue
         filename = agent._OUTPUT_FILENAME
@@ -114,6 +117,9 @@ async def _repair(
 ) -> SoftRefusal | None:
     """Rewrite one trial as Harbor records the refusal; None when another run already
     repaired it. Raises when its evidence does not count or Harbor records no 0."""
+    # Review (e682ceb, concurrent repairs miss promotion), shown invalid: this lock is
+    # FOR NO KEY UPDATE, which conflicts with itself, so two repairs of one job run in
+    # turn and the second's later reads see the first's committed trial.
     submissions = await _locked_submissions(session, [trial_id])
     trial = await session.scalar(
         sa.select(Trial)

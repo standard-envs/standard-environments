@@ -416,17 +416,26 @@ _BIOLOGY_STOP = (
     "biological risk, and you can read more about our approach in our blog post: "
     "https://openai.com/index/preparing-for-future-ai-capabilities-in-biology"
 )
-_CODEX_STOPPED = "".join(
-    json.dumps(event) + "\n"
-    for event in (
-        {"type": "thread.started", "thread_id": "t1"},
+#: Both harness events `codex exec --json` writes a provider stop in.
+_CODEX_STOP_EVENTS = pytest.mark.parametrize(
+    "stop",
+    [
         {"type": "turn.failed", "error": {"message": _BIOLOGY_STOP}},
-    )
+        {"type": "error", "message": _BIOLOGY_STOP},
+    ],
+    ids=["turn.failed", "error"],
 )
 
 
+def _codex_stopped(stop: dict[str, Any]) -> str:
+    """A `codex exec --json` stream that starts a thread, then carries *stop*."""
+    events = ({"type": "thread.started", "thread_id": "t1"}, stop)
+    return "".join(json.dumps(event) + "\n" for event in events)
+
+
+@_CODEX_STOP_EVENTS
 async def test_the_pinned_codex_raises_the_refusal_for_a_biology_stop(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stop: dict[str, Any]
 ) -> None:
     """Red on 5f779de2: OpenAI's biology stop matched no needle, so the run raised
     `NonZeroAgentExitCodeError` and was graded; every category is now a refusal."""
@@ -443,7 +452,7 @@ async def test_the_pinned_codex_raises_the_refusal_for_a_biology_stop(
         if "CODEX_RUNTIME_ID" in command:
             return ExecResult(return_code=0, stdout="CODEX_RUNTIME_ID 500 500\n")
         if "codex exec" in command:
-            return ExecResult(return_code=1, stdout=_CODEX_STOPPED, stderr="")
+            return ExecResult(return_code=1, stdout=_codex_stopped(stop), stderr="")
         return ExecResult(return_code=0, stdout="", stderr="")
 
     environment = AsyncMock()
@@ -456,8 +465,9 @@ async def test_the_pinned_codex_raises_the_refusal_for_a_biology_stop(
         )
 
 
+@_CODEX_STOP_EVENTS
 async def test_the_pinned_harbor_scores_a_codex_timeout_after_a_stop_0(
-    tmp_path: Path,
+    tmp_path: Path, stop: dict[str, Any]
 ) -> None:
     """Red on 5f779de2: only Claude Code read its synced logs for a refusal, so a Codex
     timeout after a stop went to the verifier; it now scores 0 unverified."""
@@ -467,7 +477,7 @@ async def test_the_pinned_harbor_scores_a_codex_timeout_after_a_stop_0(
 
     async def sync(_target: Any) -> None:
         """The output reaches the host only when the logs sync, as on a remote VM."""
-        (tmp_path / "codex.txt").write_text(_CODEX_STOPPED)
+        (tmp_path / "codex.txt").write_text(_codex_stopped(stop))
 
     trial = _single_step_trial(
         tmp_path,
