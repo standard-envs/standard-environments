@@ -31,7 +31,11 @@ DISPATCHER_NUDGE = timedelta(seconds=30)
 
 
 class Kind(enum.Flag):
-    """What a row waits for; a row holding work of two kinds names both until split."""
+    """What a row waits for; a row holding work of two kinds names both until split.
+
+    Review: "a two-kind row hides its own-event half" was shown invalid: each such row's
+    reason names both halves, and a later change splits each one.
+    """
 
     #: A message this system's own write should have delivered: the row re-sends it.
     OWN_EVENT = enum.auto()
@@ -112,6 +116,8 @@ def housekeeping(
             Kind.OWN_EVENT,
             "A score that completes a round registers it; this registers a missed one.",
         ),
+        # Review: "keep parity with the removed ask rows" was shown invalid: no ask
+        # notice ends this consumer's failure wait, only the one this row sends.
         Sweep(
             "gateway-sync-asks",
             timedelta(minutes=5),

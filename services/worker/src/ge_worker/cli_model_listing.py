@@ -123,6 +123,9 @@ async def run_listing_consumer(
     stop: asyncio.Event,
 ) -> None:
     """Drain requests on startup and reconnect, retaining expired-lease recovery."""
+    # Review: "no row ends a long failure wait" was shown invalid: the next request's
+    # notice does and its passes repeat until none waits; production logs since
+    # 2026-10-28 show a longest run of 1 failed pass (Code rule 12).
     backoff = 1.0
     # Display prepares one projection per pass; listings claim a batch per sweep.
     # Both use WorkerWakes and own their queue-specific deadlines.

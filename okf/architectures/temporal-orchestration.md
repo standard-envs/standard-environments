@@ -508,8 +508,8 @@ with no kind or a blank reason cannot be built. `schedules.Kind` is a flag set w
 it), `OUTSIDE_SYSTEM` (a system that sends no message) and `KNOWN_TIME` (a lease or expiry, Code
 rule 11). A row holding work of two kinds names both until a later PR splits it.
 `test_the_rows_that_are_a_clock_over_our_own_event_are_the_listed_ones` holds the exact list of
-`OWN_EVENT` rows, so adding one fails the test and the failure message points at the spec; each
-Tier 7 PR shortens the list.
+`OWN_EVENT` rows, so adding one fails the test until someone lists it on purpose; each PR that
+removes one shortens the list.
 `JobActivities.housekeeping` writes one INFO line per run, `housekeeping row=<method> ms=<n>
 result=<value>` (`result=error:<ExceptionType>` when the sweep raises, and the error still
 reaches the workflow), so a row's cost can be read from the log.

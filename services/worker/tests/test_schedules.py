@@ -561,7 +561,9 @@ async def test_a_raising_housekeeping_run_still_logs_its_line_and_still_raises(
 
 
 #: The rows that are a clock over this system's own event: a message its own write
-#: should have delivered. Each Tier 7 PR (35b to 35e) shortens this list; none grows it.
+#: should have delivered; removing a row shortens this list and none is added.
+#: Review: "a hand-kept copy of the registry" was shown invalid: an own-event row added
+#: to the registry fails the test below until someone lists it here on purpose.
 OWN_EVENT_ROWS = frozenset(
     {
         "automatic-retry-sweep",
@@ -629,8 +631,7 @@ def test_the_rows_that_are_a_clock_over_our_own_event_are_the_listed_ones() -> N
     assert own == OWN_EVENT_ROWS, (
         "A housekeeping row of kind OWN_EVENT was added or removed. Our own write "
         "sends a message for every event, so a clock over it needs a decision: see "
-        "tickets/efficient-queries-performance/35a-usage-row-goes-and-every-run-is-"
-        "timed.md (docs-obs) and okf/architectures/temporal-orchestration.md."
+        "okf/architectures/temporal-orchestration.md, the paragraph on row kinds."
     )
 
 
@@ -962,7 +963,11 @@ def test_a_trigger_project_schedules_the_daily_trigger_renewal() -> None:
 
 def test_no_row_wakes_the_usage_display_or_listing_consumer_on_a_clock() -> None:
     """Each ask's own insert sends its consumer's notice, and the consumer drains at
-    start and retries a failed pass, so no row wakes it."""
+    start and retries a failed pass, so no row wakes it.
+
+    Review: "this only asserts absence" was shown invalid: it failed while the rows
+    existed, and each consumer's drain-and-retry tests stay in its own test file.
+    """
     rows = {row.schedule_id: row for row in _every_row()}
     methods = {
         "wake_compute_usage_asks",

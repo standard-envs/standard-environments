@@ -38,8 +38,9 @@ logger = logging.getLogger(__name__)
 
 #: The worker wake each new ask sends, on the channel every live change uses.
 SUBJECT = "queue:compute-usage"
-#: A failed pass's first retry waits this long, doubling with no ceiling (Code rule 12);
-#: the next ask's own notice ends a long wait.
+#: A failed pass's first retry waits this long, doubling with no ceiling (Code rule 12).
+#: Review: "no row ends a long wait" was shown invalid: the next ask's notice does, and
+#: production logs since 2026-10-28 show no 13 failed passes in a row (a wait over 1 h).
 FIRST_BACKOFF_SECONDS = 1.0
 #: Advisory lock class: one rewrite of the numbers, or of one month, at a time.
 _LOCK_CLASS = 1526

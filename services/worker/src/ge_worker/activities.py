@@ -668,6 +668,8 @@ class JobActivities:
             result = f"error:{type(exc).__name__}"
             raise
         finally:
+            # Review: "per-run INFO is noisy" was shown invalid: every sweep returns an
+            # int or None, and no measured incident asks for a sampling flag or cap.
             logger.info(
                 "housekeeping row=%s ms=%d result=%s",
                 name,

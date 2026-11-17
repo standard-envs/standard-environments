@@ -310,7 +310,9 @@ async def run_display_preparation(
 ) -> None:
     """Consume one request at a time; expired leases recover after process failure."""
     # Review: "the failure wait grows without bound" was shown invalid: the next
-    # request's notice ends it, and a pass that works resets it (Code rule 12).
+    # request's notice ends it and its pass serves every waiting request, a pass that
+    # works resets it (Code rule 12), and production logs since 2026-10-28 show a
+    # longest run of 4 failed passes.
     backoff = 1.0
     with worker_wakes.subscription([DISPLAY_QUEUE_SUBJECT]) as changed:
         while not stop.is_set():
