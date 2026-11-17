@@ -681,6 +681,7 @@ async def test_finish_seals_the_steps_and_total_the_stored_fold_has(
 ) -> None:
     """Harbor has exited when finish runs, so the steps and total the stored fold of the
     same bytes has reach the last push, ticked live before or not."""
+    from ge_core.live_relay import LiveRelayReader
     from ge_core.live_trajectory import read_latest_step_batch, read_steps
 
     agent, log_name, body = stopped_log(stop)
@@ -689,9 +690,11 @@ async def test_finish_seals_the_steps_and_total_the_stored_fold_has(
     (trial / "agent").mkdir(parents=True)
     (trial / "config.json").write_text(json.dumps({"agent": {"name": agent}}))
     (trial / "agent" / log_name).write_bytes(body)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    job_id = uuid4()
     publication = VmLivePublication(
-        LocalNamedObjectStore(tmp_path / "bucket"),
-        job_id=uuid4(),
+        store,
+        job_id=job_id,
         phase="agent",
         output_dir=output,
         harbor_log=tmp_path / "harbor.log",
@@ -710,6 +713,11 @@ async def test_finish_seals_the_steps_and_total_the_stored_fold_has(
     ]
     batch = read_latest_step_batch(trial)
     assert batch is not None and batch.total_tokens == fold.total_tokens
+    reader = LiveRelayReader(store, job_id=job_id, phase="agent")
+    pushed, _ = await reader.steps(trial.name, after_sequence=0, after_step=0)
+    assert [unstamped(s) for s in pushed] == [unstamped(s) for s in fold.steps]
+    batches = await reader.batches(trial.name, after_sequence=0)
+    assert batches[-1][1].total_tokens == fold.total_tokens
 
 
 async def test_cancelled_tick_joins_watcher_before_relay(tmp_path: Path) -> None:
