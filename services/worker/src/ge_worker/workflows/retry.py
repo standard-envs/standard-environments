@@ -1,6 +1,5 @@
 """Activity retry policies: a worker restart is never a step's failure. A capped policy
-lives here only, `RESTART_EXEMPT` names each activity using one, with the reason, and
-`wait_after_failure` is how a workflow waits before running a failed pass again."""
+lives here only, and `RESTART_EXEMPT` names each activity using one, with the reason."""
 
 from __future__ import annotations
 

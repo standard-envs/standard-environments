@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 
 from temporalio import workflow
-from temporalio.exceptions import ActivityError
+from temporalio.exceptions import ActivityError, is_cancelled_exception
 
 with workflow.unsafe.imports_passed_through():
     from ge_worker.workflows.retry import THREE_ATTEMPTS, wait_after_failure
@@ -16,6 +16,9 @@ with workflow.unsafe.imports_passed_through():
 PASSES_PER_EXECUTION = 100
 #: The wait after each pass, so a run's job ends share the next one. 207 production
 #: passes on RandomBench, the largest owner, took a median 36 s and at most 272 s.
+# Review (PR 04a, this and `FIRST_FAILURE_WAIT` state one 30 s fact) does not hold: this
+# gap batches job ends after a clean pass, the other backs off a failed one in both
+# workflows; they are equal by choice, and changing one need not change the other.
 REBUILD_GAP = timedelta(seconds=30)
 #: Runs begun before the gap replay the path they took, with no timer.
 GAPPED_PASSES = "analyze-rebuild-gap"
@@ -102,7 +105,10 @@ class AnalyzeBoardRebuildWorkflow:
                     retry_policy=THREE_ATTEMPTS,
                     result_type=bool,
                 )
-            except ActivityError:
+            except ActivityError as error:
+                # A cancelled run ends, before any wait or the old path's ask check.
+                if is_cancelled_exception(error):
+                    raise
                 # A failed step or three failed tries left a mark owed: wait, rerun.
                 # Review (PR 04, a permanent error now loops) does not hold: point 9
                 # reruns every failed pass, each logs a WARNING, and the doubling wait

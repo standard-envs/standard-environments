@@ -17,10 +17,11 @@ from temporalio import activity, workflow
 from temporalio.client import (
     Client,
     WorkflowExecutionStatus,
+    WorkflowFailureError,
     WorkflowHistory,
 )
 from temporalio.common import WorkflowIDConflictPolicy
-from temporalio.exceptions import ApplicationError
+from temporalio.exceptions import ApplicationError, CancelledError
 from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
 from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
@@ -310,6 +311,21 @@ async def test_the_wait_doubles_per_failed_pass_and_resets_after_a_clean_one() -
     async with _running(passes) as client:
         await (await _start(client, str(uuid4()))).result()
     assert passes.waits() == [30, 60, 30, 30]
+
+
+async def test_cancelling_the_run_during_a_pass_ends_it() -> None:
+    """A cancel during a pass reaches the run as a cancelled activity: the run ends
+    cancelled instead of counting it as a failed pass and waiting."""
+    passes = Passes([])
+    passes.gate.clear()
+    async with _running(passes) as client:
+        handle = await _start(client, str(uuid4()))
+        await _passes_reach(passes, 1)
+        await handle.cancel()
+        with pytest.raises(WorkflowFailureError) as ended:
+            await asyncio.wait_for(handle.result(), 10)
+    assert isinstance(ended.value.cause, CancelledError)
+    assert len(passes.calls) == 1
 
 
 async def test_an_ask_ends_the_wait_after_a_failed_pass_at_once() -> None:

@@ -1386,7 +1386,8 @@ when it serves scores. A pass out of its three tries no longer fails the drain: 
 30 s, twice as long per failed pass in a row, ended by an ask (`wait_after_failure`, shared
 with the Analyze rebuild), with the count carried through continue-as-new
 (`failed_passes`, behind the `score-drain-asks-and-failed-pass-wait` patch, adopted per
-pass by a run open across the release).
+pass by a run open across the release). A cancel during a pass ends the drain instead.
+
 
 Each row the projection inserts has a foreign key to a `trials` or `job_submissions` row.
 The key check takes `FOR KEY SHARE` on that row, and only `FOR UPDATE` blocks it. So a

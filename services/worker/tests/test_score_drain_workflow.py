@@ -16,8 +16,13 @@ from unittest.mock import AsyncMock
 
 import pytest
 from temporalio import activity, workflow
-from temporalio.client import Client, WorkflowHandle, WorkflowHistory
-from temporalio.exceptions import ApplicationError
+from temporalio.client import (
+    Client,
+    WorkflowFailureError,
+    WorkflowHandle,
+    WorkflowHistory,
+)
+from temporalio.exceptions import ApplicationError, CancelledError
 from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
 from temporalio.worker import (
     Interceptor,
@@ -244,6 +249,21 @@ async def test_the_wait_doubles_per_failed_pass_and_resets_after_a_clean_one() -
         drain = await _ask(client)
         await _result(drain)
     assert passes.waits() == [30, 60, 0, 30]
+
+
+async def test_cancelling_the_drain_during_a_pass_ends_it() -> None:
+    """A cancel during a pass reaches the run as a cancelled activity: the drain ends
+    cancelled instead of counting it as a failed pass and waiting."""
+    passes = Passes([])
+    passes.gate.clear()
+    async with _running(passes) as client:
+        drain = await _ask(client)
+        await _passes_reach(passes, 1)
+        await drain.cancel()
+        with pytest.raises(WorkflowFailureError) as ended:
+            await asyncio.wait_for(drain.result(), 10)
+    assert isinstance(ended.value.cause, CancelledError)
+    assert passes.calls == 1
 
 
 async def test_an_ask_ends_the_wait_after_a_failed_pass_at_once() -> None:

@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 
 from temporalio import workflow
-from temporalio.exceptions import ActivityError
+from temporalio.exceptions import ActivityError, is_cancelled_exception
 
 with workflow.unsafe.imports_passed_through():
     from ge_worker.workflows.retry import THREE_ATTEMPTS, wait_after_failure
@@ -67,9 +67,13 @@ class ScoreDrainWorkflow:
                     retry_policy=THREE_ATTEMPTS,
                     result_type=bool,
                 )
-            except ActivityError:
-                # Three failed tries left changes queued: wait, then run the pass again.
-                if not adopt(passes):
+            except ActivityError as error:
+                # A cancelled run ends; three failed tries left changes queued, so wait
+                # and run the pass again.
+                # Review (PR 04a, each commit's ask ends the wait) does not hold: an
+                # ask is new work (design point 4), and on main a failed run let the
+                # next commit start a new one at once: no ask passes sooner than before.
+                if is_cancelled_exception(error) or not adopt(passes):
                     raise
                 failed += 1
                 await wait_after_failure(failed, lambda: self.asked)

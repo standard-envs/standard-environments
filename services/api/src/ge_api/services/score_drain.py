@@ -46,6 +46,9 @@ def start_score_drain() -> None:
     """Start the drain in the background; a failed start is logged, never raised, and
     the rows stay queued for the start pass's retry."""
     starter = _starter
+    # Review (PR 04a, a commit with no running loop skips the start unretried) does not
+    # hold: each process naming a starter commits on async sessions inside its loop, and
+    # `test_a_failed_start_is_retried_until_it_succeeds` starts from a real commit.
     if starter is not None:
         run_beside(partial(_start, starter), "score drain start")
 
@@ -82,6 +85,9 @@ async def ask_waiting_drain(sessions: async_sessionmaker[AsyncSession]) -> bool:
     starter = _starter
     if not waits or starter is None:
         return False
+    # Review (PR 04a, a failed start in the retry re-arms it and leaves it asked again)
+    # does not hold: `_retry` clears that ask before each attempt, and this raise is the
+    # attempt's own failure, which doubles the wait as `ask_owed_rebuilds` does.
     if not await _start(starter):
         raise RuntimeError("score drain start failed")
     return True
