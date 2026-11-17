@@ -15,10 +15,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 from datetime import datetime
-from functools import cache
+from functools import cache, partial
 from typing import Any, Final
 
 from sqlalchemy import event, inspect, text
@@ -30,7 +30,7 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.orm import Session, SessionTransaction
 
-from ge_api.db.background import run_beside
+from ge_api.db.background import retry_beside, run_beside
 from ge_api.db.cloud_sql import CloudSqlCreator
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_core.scrubber import scrub
@@ -41,7 +41,9 @@ _engine: AsyncEngine | None = None
 _cloud_sql: CloudSqlCreator | None = None
 _sessionmaker: async_sessionmaker[AsyncSession] | None = None
 _waker: Callable[[], Awaitable[None]] | None = None
+_run_waker: Callable[[str], Awaitable[None]] | None = None
 _WAKE_KEY = "ge_wake_job_dispatcher"
+_RUNS_KEY = "ge_wake_run_workflows"
 _FAILED_KEY = "ge_failed_job_lines"
 
 
@@ -54,6 +56,18 @@ def set_dispatcher_waker(waker: Callable[[], Awaitable[None]] | None) -> None:
 def wake_dispatcher_on_commit(session: Session) -> None:
     """Ask for a dispatcher pass after this commit, for a change no job row shows."""
     session.info[_WAKE_KEY] = True
+
+
+def set_run_waker(waker: Callable[[str], Awaitable[None]] | None) -> None:
+    """The process's signal to one run workflow by id; None turns it off."""
+    global _run_waker
+    _run_waker = waker
+
+
+def wake_runs_on_commit(session: Session, workflow_ids: Iterable[str]) -> None:
+    """Tell these run workflows their row is gone, once this commit lands; a deleted
+    row holds no look, so the commit is the only thing that remembers the ask."""
+    session.info.setdefault(_RUNS_KEY, set()).update(workflow_ids)
 
 
 @cache
@@ -128,6 +142,7 @@ def _forget_job_changes(session: Session) -> None:
     # A rolled-back savepoint also fires after_rollback: the outer ask still stands.
     if session.get_nested_transaction() is None:
         session.info.pop(_WAKE_KEY, None)
+        session.info.pop(_RUNS_KEY, None)
 
 
 @event.listens_for(Session, "after_soft_rollback")
@@ -175,6 +190,30 @@ def _wake_after_commit(session: Session) -> None:
         return
     if session.info.pop(_WAKE_KEY, False) and _waker is not None:
         run_beside(_waker, "job dispatcher wake")
+
+
+@event.listens_for(Session, "after_commit")
+def _wake_runs_after_commit(session: Session) -> None:
+    """Tell each run workflow whose row this commit deleted; nothing stored holds the
+    ask, so a failed signal is sent again by this process on a doubling wait."""
+    # A released savepoint also fires after_commit: the signal waits for the outermost.
+    if session.get_nested_transaction() is not None:
+        return
+    waker = _run_waker
+    for workflow_id in sorted(session.info.pop(_RUNS_KEY, ())):
+        if waker is not None:
+            run_beside(partial(_signal_run, waker, workflow_id), "run workflow wake")
+
+
+async def _signal_run(
+    waker: Callable[[str], Awaitable[None]], workflow_id: str
+) -> None:
+    """Signal one workflow; a failure asks for this process's retry of that signal."""
+    try:
+        await waker(workflow_id)
+    except Exception:
+        retry_beside(partial(waker, workflow_id), "run workflow wake", workflow_id)
+        raise
 
 
 @event.listens_for(Session, "after_commit")

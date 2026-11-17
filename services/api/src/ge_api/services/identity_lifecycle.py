@@ -139,6 +139,17 @@ class IdentityLifecycle:
                     )
                     .on_conflict_do_nothing()
                 )
+            if rows:
+                # Local import: `run_access` reaches `identity`, which imports this.
+                from ge_api.services.run_access import Scope, mark_lost_access
+
+                gone = await session.scalars(
+                    sa.select(Identity.user_id).where(
+                        Identity.provider == self._provider,
+                        Identity.subject.in_([row.data.id for row in rows]),
+                    )
+                )
+                await mark_lost_access(session, scope=Scope(users=frozenset(gone)))
             if cursor is None:
                 cursor = IdentityEventCursor(provider=self._provider)
                 session.add(cursor)

@@ -43,7 +43,6 @@ from ge_core.models.credential import CredentialKind
 from ge_core.plugin_session import SESSION_ORDER_ENV, SessionOrder
 from ge_core.run_plugins import DEFAULT_ROLE
 from ge_worker import task_qa as task_qa_module
-from ge_worker.activities import JOBS, PLUGIN_RUNS, TASK_QA, JobActivities
 from ge_worker.service import JobService
 from ge_worker.task_qa import TaskQaActivities
 
@@ -186,30 +185,6 @@ async def test_the_cloud_run_listing_holds_no_database_transaction(
     async with sessions() as db:
         assert (await db.get(Analysis, analysis_id)).look_at is not None
         assert (await db.get(TaskQaSession, session_id)).look_at is not None
-
-
-async def test_the_sweep_stops_lost_access_before_it_calls_batch() -> None:
-    """A Batch outage cannot hold back a revocation or a local exit; each table gets
-    its own wake."""
-    run, conversation, local = uuid4(), uuid4(), uuid4()
-    calls: list[Any] = []
-    activities: Any = JobActivities.__new__(JobActivities)
-    activities._service = SimpleNamespace(
-        mark_revoked_runs=AsyncMock(return_value=([run], [conversation])),
-        mark_exited_supervisors=AsyncMock(return_value=[local]),
-        mark_batch_looks=AsyncMock(side_effect=ConnectionError("batch down")),
-    )
-
-    async def wake(ids: list[Any], table: Any = JOBS) -> int:
-        """Record each table's wake."""
-        calls.append((ids, table))
-        return len(ids)
-
-    activities.wake = wake
-    activities.wake_deleted_rows = AsyncMock(return_value=0)
-    with pytest.raises(ConnectionError):
-        await activities.sweep_batch_status()
-    assert calls == [([run], PLUGIN_RUNS), ([conversation], TASK_QA), ([local], JOBS)]
 
 
 async def test_generation_order_keeps_capability_out_of_cloud_run_env(
@@ -499,7 +474,6 @@ async def test_dispatch_retries_same_generation_and_recovers_missing_config(
     sessions, store, tmp_path, monkeypatch
 ):
     """Reconciliation reuses workflow IDs and isolates deployment and missing config."""
-    from unittest.mock import AsyncMock
 
     from ge_worker import task_qa
 
@@ -534,7 +508,6 @@ async def test_poll_revocation_and_rotation_cleanup(
     sessions, store, tmp_path, monkeypatch
 ):
     """Revocation cancels compute, and a rotation failure still deletes its secret."""
-    from unittest.mock import AsyncMock
 
     import sqlalchemy as sa
 
@@ -687,7 +660,6 @@ async def test_refreshed_signin_is_published_from_generation_envelope(
 
 async def test_workflow_always_retires_generation(monkeypatch):
     """Empty launches and failed polls both execute durable generation cleanup."""
-    from unittest.mock import AsyncMock
 
     from ge_core.adapters.cloud_run_jobs import ExecutionState
     from ge_worker.plugin_runs import Seen

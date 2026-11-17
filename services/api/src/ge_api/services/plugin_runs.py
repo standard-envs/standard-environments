@@ -756,6 +756,7 @@ async def save_settings(
     await session.flush()
     if own:
         await _write_own_picks(session, principal.user_id, found, given)
+        await _mark_sessions_the_settings_stop(session, name)
         return row
     if not found.manifest.roles:
         _write_pick(row, pick)
@@ -770,7 +771,16 @@ async def save_settings(
         _write_pick(saved_role, given.get(spec.name, PluginPick(None, None, None)))
         saved_role.updated_at = row.updated_at
     await session.flush()
+    await _mark_sessions_the_settings_stop(session, name)
     return row
+
+
+async def _mark_sessions_the_settings_stop(session: AsyncSession, name: str) -> None:
+    """Mark the live sessions of plugin *name* its saved settings no longer allow."""
+    # Local import: `run_access` reads this module for the accounts a run acts for.
+    from ge_api.services.run_access import Scope, mark_lost_access
+
+    await mark_lost_access(session, scope=Scope(plugins=frozenset({name})))
 
 
 @dataclass(frozen=True)

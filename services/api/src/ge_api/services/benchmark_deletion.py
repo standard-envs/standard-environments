@@ -38,6 +38,7 @@ from ge_api.services.owned_run_deletion import (
 )
 from ge_api.services.run_groups import request_group_cancel
 from ge_api.services.run_outputs import LiveRelayStore
+from ge_api.services.run_wakes import wake_sessions_going
 from ge_api.services.task_access import is_published
 from ge_core.ports.identity import ADMIN_ROLES, Principal
 
@@ -300,6 +301,7 @@ async def delete_benchmark(
     if remaining:
         benchmark.archived_at = benchmark.archived_at or datetime.now(UTC)
     else:
+        await wake_sessions_going(session, benchmark_id)
         await session.execute(
             sa.delete(RunGroup).where(RunGroup.custom_benchmark_id == benchmark_id)
         )

@@ -34,6 +34,7 @@ from ge_api.services.analyses import analysis_facts
 from ge_api.services.authoring import AuthoringNotFound, get_draft
 from ge_api.services.credentials import credential_health
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
+from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.jobs import JobSubmissionRefused
 from ge_api.services.plugin_runs import (
     PluginRunRefused,
@@ -624,6 +625,18 @@ async def runtime_allowed(
         raise HTTPException(
             403, "The conversation owner or credential owner is inactive"
         )
+
+
+async def session_revoked(db: AsyncSession, row: TaskQaSession) -> bool:
+    """Whether the session's owner, credential or plugin settings no longer allow it."""
+    principal = await DatabasePrincipalRepository.read_principal(db, row.owner_id)
+    if principal is None:
+        return True
+    try:
+        await runtime_allowed(db, row, principal)
+    except HTTPException:
+        return True
+    return False
 
 
 def artifact_download(

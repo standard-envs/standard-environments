@@ -21,6 +21,7 @@ from temporalio.service import RPCError, RPCStatusCode
 
 from ge_api.db.tables import Analysis, JobSubmission, PreparationBuild
 from ge_api.db.tables.task_qa import TaskQaSession
+from ge_api.services.run_access import Scope
 from ge_core.config import TemporalSettings
 from ge_core.lanes import task_queue_for
 from ge_core.ports.runner import RunStatus
@@ -610,30 +611,33 @@ class JobActivities:
         return True
 
     async def sweep_batch_status(self) -> int:
-        """Wake what changes with no event: lost access, unwatched local exits, deleted
-        rows (first, so a Batch outage cannot delay them), Batch events, held heads."""
-        runs, conversations = await self._service.mark_revoked_runs()
-        woken = await self.wake(runs, PLUGIN_RUNS)
-        woken += await self.wake(conversations, TASK_QA)
+        """Wake what changes with no event: an expired credential, unwatched local
+        exits, Batch events, held heads; a write that takes access away marks its own
+        rows, and a delete tells its workflows."""
+        _, conversations = await self._service.mark_revoked_runs(Scope(expired=True))
+        woken = await self.wake(conversations, TASK_QA)
         woken += await self._wake(await self._service.mark_exited_supervisors())
-        woken += await self.wake_deleted_rows()
         due = await self._service.mark_batch_looks(settled=False)
         heads = await self._service.held_heads()
         return woken + await self._wake(list(dict.fromkeys(due + heads)))
 
+    async def stop_lost_access(self) -> int:
+        """Wake every run and session of this deployment that lost its access, the one
+        pass a starting worker makes for what no write said."""
+        runs, conversations = await self._service.mark_revoked_runs()
+        return await self.wake(runs, PLUGIN_RUNS) + await self.wake(
+            conversations, TASK_QA
+        )
+
     async def wake_deleted_rows(self) -> int:
-        """Wake open plugin and Task QA workflows whose row a delete removed, which
-        sends no event and may leave no tombstone; each poll then stops its run."""
+        """Wake open plugin and Task QA workflows whose row a delete removed and the
+        API never told; a failed listing or wake raises, for the start pass to retry."""
         query = (
             f"TaskQueue = '{self._temporal.control_task_queue}'"
             " AND ExecutionStatus = 'Running'"
             " AND WorkflowType IN ('PluginRunWorkflow', 'TaskQaWorkflow')"
         )
-        try:
-            listed = [run.id async for run in self._client.list_workflows(query)]
-        except RPCError as exc:
-            logger.warning("listing open runs failed: %s", scrub(exc.message))
-            return 0
+        listed = [run.id async for run in self._client.list_workflows(query)]
         if not listed:
             return 0
         # Both ids carry the row's key second: `plugin-run/<id>`, `task-qa/<id>/<n>`.
@@ -652,7 +656,12 @@ class JobActivities:
                 )
             )
         gone = [(run, None) for run, key in keys.items() if key not in kept]
-        return (await self._signal(gone, str))[1]
+        delivered, woken = await self._signal(gone, str)
+        if len(delivered) < len(gone):
+            raise RuntimeError(
+                f"{len(gone) - len(delivered)} of {len(gone)} wakes failed"
+            )
+        return woken
 
     @activity.defn(name="housekeeping")
     @boundary

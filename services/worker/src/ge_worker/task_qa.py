@@ -10,7 +10,6 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from fastapi import HTTPException
 from temporalio import activity
 from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy
@@ -24,13 +23,18 @@ from ge_api.services.credentials import (
     refresh_subscription_credential_if_due,
 )
 from ge_api.services.identity import DatabasePrincipalRepository
-from ge_api.services.task_qa import ACTIVE_TURNS, append_event, runtime_allowed
+from ge_api.services.task_qa import (
+    ACTIVE_TURNS,
+    append_event,
+    runtime_allowed,
+    session_revoked,
+)
 from ge_core.adapters.cloud_run_jobs import ExecutionState
 from ge_core.models.credential import CredentialKind, agent_secret
 from ge_core.pinned_clis import pinned_cli
 from ge_core.plugin_exec import CredentialKind as RuntimeCredential
 from ge_core.plugin_session import SESSION_ORDER_ENV, SessionOrder
-from ge_core.run_plugins import DEFAULT_ROLE
+from ge_core.run_plugins import DEFAULT_ROLE, task_qa_workflow_id
 from ge_worker.metering import (
     close_cloud_run,
     cloud_run_recorder,
@@ -46,23 +50,6 @@ from ge_worker.plugin_runs import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-async def session_revoked(db: Any, row: TaskQaSession) -> bool:
-    """Whether the session's owner, credential or plugin settings no longer allow it."""
-    principal = await DatabasePrincipalRepository.read_principal(db, row.owner_id)
-    if principal is None:
-        return True
-    try:
-        await runtime_allowed(db, row, principal)
-    except HTTPException:
-        return True
-    return False
-
-
-def task_qa_workflow_id(session_id: UUID | str, generation: int) -> str:
-    """The one workflow that follows a session's generation."""
-    return f"task-qa/{session_id}/{generation}"
 
 
 class TaskQaActivities:

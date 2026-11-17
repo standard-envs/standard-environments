@@ -135,11 +135,8 @@ from ge_api.services.jobs import (
     publish_org,
     shipped_regrade_root,
 )
-from ge_api.services.plugin_runs import (
-    extra_role_payers,
-    freeze_judge_route,
-    parties_active,
-)
+from ge_api.services.plugin_runs import freeze_judge_route
+from ge_api.services.run_access import Scope, mark_lost_access
 from ge_api.services.run_group_retries import (
     AutomaticRetryBatchResult,
     schedule_automatic_run_group_retries,
@@ -345,7 +342,6 @@ from ge_worker.studio_admission import (
     reserve_lanes,
     studio_admission_for_tick,
 )
-from ge_worker.task_qa import session_revoked
 from ge_worker.workflows.payloads import JobLook, Phase
 
 #: Prefix of a `last_error` written by a failed status poll; cleared on recovery.
@@ -6191,63 +6187,17 @@ class JobService:
             return False
         return at < now - timedelta(seconds=EVENT_DELIVERY_SECONDS)
 
-    async def mark_revoked_runs(self) -> tuple[list[UUID], list[UUID]]:
-        """Set `look_at` on launched plugin runs and Task QA sessions whose people or
-        credential lost access, which sends no event; each poll then stops its run."""
-        # Review note: one access check per live row, each sweep. Production has held 86
-        # plugin runs and 15 Task QA sessions ever, one submitter in 30 days, none live
-        # (read 2026-10-30), so batching the checks would save nothing measured.
+    async def mark_revoked_runs(
+        self, scope: Scope | None = None
+    ) -> tuple[list[UUID], list[UUID]]:
+        """Set `look_at` on this deployment's launched plugin runs and Task QA sessions
+        that lost access within *scope* (all with none), by `run_access`'s one rule."""
         async with self._sessionmaker() as session:
-            launched = await session.execute(
-                sa.select(
-                    Analysis.analysis_id, Analysis.submitted_by, UserCredential.user_id
-                )
-                .outerjoin(
-                    UserCredential,
-                    UserCredential.credential_id == Analysis.credential_id,
-                )
-                .where(
-                    Analysis.deployment == self.deployment,
-                    Analysis.status == AnalysisStatus.QUEUED,
-                    Analysis.execution.is_not(None),
-                    Analysis.look_at.is_(None),
-                )
+            marked = await mark_lost_access(
+                session, deployment=self.deployment, scope=scope
             )
-            runs = [
-                row.analysis_id
-                for row in launched.all()
-                if not await parties_active(
-                    session,
-                    row.submitted_by,
-                    row.user_id,
-                    *await extra_role_payers(session, row.analysis_id),
-                )
-            ]
-            live = await session.scalars(
-                sa.select(TaskQaSession).where(
-                    TaskQaSession.deployment == self.deployment,
-                    TaskQaSession.status.in_(("starting", "running")),
-                    TaskQaSession.execution.is_not(None),
-                    TaskQaSession.look_at.is_(None),
-                )
-            )
-            conversations = [
-                row.session_id
-                for row in live.all()
-                if await session_revoked(session, row)
-            ]
-            for model, key, ids in (
-                (Analysis, Analysis.analysis_id, runs),
-                (TaskQaSession, TaskQaSession.session_id, conversations),
-            ):
-                if ids:
-                    await session.execute(
-                        sa.update(model)
-                        .where(key.in_(ids))
-                        .values(look_at=sa.func.now())
-                    )
             await session.commit()
-        return runs, conversations
+        return marked
 
     async def mark_cloud_run_looks(self) -> list[Any]:
         """Set `look_at` on running plugin runs and Task QA sessions whose Cloud Run

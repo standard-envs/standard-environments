@@ -36,6 +36,7 @@ from ge_api.db.session import (
     dispose_engine,
     get_sessionmaker,
     set_dispatcher_waker,
+    set_run_waker,
 )
 from ge_api.performance import TimedFastAPI
 from ge_api.routers import (
@@ -347,6 +348,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         set_dispatcher_waker(
             TemporalDatasetWorkflowClient(core_settings.job_temporal).wake_dispatcher
         )
+        set_run_waker(
+            TemporalDatasetWorkflowClient(core_settings.job_temporal).wake_workflow
+        )
         set_rebuild_starter(
             TemporalDatasetWorkflowClient(
                 core_settings.job_temporal
@@ -377,6 +381,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         cpu_line.set()
         set_dispatcher_waker(None)
+        set_run_waker(None)
         set_rebuild_starter(None)
         set_score_drain_starter(None)
         # The start pass and every background start end before the engine does.

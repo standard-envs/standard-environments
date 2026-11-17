@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from temporalio.client import Client
 from temporalio.worker import Worker
 
-from ge_api.db.background import stop_beside
+from ge_api.db.background import retry_beside, run_beside, stop_beside
 from ge_api.db.session import (
     dispose_engine,
     get_sessionmaker,
@@ -104,6 +104,20 @@ from ge_worker.workflows.score_drain import ScoreDrainWorkflow
 from ge_worker.workflows.task_qa import TaskQaWorkflow
 
 logger = logging.getLogger("ge_worker")
+#: The start pass that stops what lost its access with no write to say so, in logs and
+#: as the key of its one retry.
+LOST_ACCESS_PASS = "lost access start pass"
+DELETED_ROWS_PASS = "deleted rows start pass"
+
+
+async def _start_pass(attempt: Callable[[], Awaitable[object]], what: str) -> None:
+    """Run *attempt* once; a failure is logged and `retry_beside` runs it again on a
+    doubling wait until it succeeds."""
+    try:
+        await attempt()
+    except Exception:  # noqa: BLE001 -- retried after a failure-only backoff
+        logger.exception("%s failed", what)
+        retry_beside(attempt, what, what)
 
 
 async def run() -> None:
@@ -453,6 +467,13 @@ async def serve(settings: WorkerSettings) -> None:
             ask_waiting_beside(sessionmaker, score_leftovers)
             # A local supervisor's exit wakes its job's workflow (KTD7).
             service.watch_supervisors(asyncio.get_running_loop(), activities.wake)
+            # One pass each per start: a write's nudge a dying process lost, an account
+            # turned off by hand, or a delete's signal that never went out.
+            for attempt, what in (
+                (activities.stop_lost_access, LOST_ACCESS_PASS),
+                (activities.wake_deleted_rows, DELETED_ROWS_PASS),
+            ):
+                run_beside(partial(_start_pass, attempt, what), what)
             # One pass per start: a deploy that moved the runner contract starts its
             # image build now, before any job asks for it.
             runner_images = (

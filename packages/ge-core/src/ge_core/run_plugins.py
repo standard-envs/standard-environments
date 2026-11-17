@@ -70,6 +70,11 @@ def plugin_run_workflow_id(analysis_id: UUID | str) -> str:
     return f"plugin-run/{analysis_id}"
 
 
+def task_qa_workflow_id(session_id: UUID | str, generation: int) -> str:
+    """The one workflow that follows a Task QA session's generation."""
+    return f"task-qa/{session_id}/{generation}"
+
+
 def plugins_root() -> Path | None:
     """`GE_PLUGINS_ROOT`, else the checkout's (or image's `/app`) `packages/plugins`;
     not in `ge_core.config`, whose bytes the runner contract hashes."""

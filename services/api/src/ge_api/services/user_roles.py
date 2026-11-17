@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables.identity import Contributor, User
 from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.run_access import Scope, mark_lost_access
 from ge_core.models.user import ContributorStatus
 from ge_core.ports.identity import Role
 
@@ -68,6 +69,8 @@ async def set_role(session: AsyncSession, user_id: str, role: Role) -> Role:
     user.role = role
     if role in _AUTHORING_ROLES:
         await provision_contributor(session, user_id)
+    # A plugin switch that admits Admins only reads this role, so a session may stop.
+    await mark_lost_access(session, scope=Scope(users=frozenset({user_id})))
     return before
 
 

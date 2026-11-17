@@ -44,6 +44,7 @@ from ge_api.adapters.harbor_roster import (
     native_agent_definitions,
 )
 from ge_api.analysis_targets import AnalysisStatus
+from ge_api.db.session import wake_dispatcher_on_commit
 from ge_api.db.tables import (
     Analysis,
     AnalysisRolePick,
@@ -1031,14 +1032,18 @@ async def _persist_revocation(
     session: AsyncSession, credential_id: UUID, moment: datetime
 ) -> None:
     """The refusal raised next rolls the request back; the revocation must not
-    go with it. A caller-owned transaction (tests) keeps the flushed row."""
+    go with it, nor the look it sets on the sessions the credential carried. A
+    caller-owned transaction (tests) keeps the flushed row."""
     bind = session.bind
     if not isinstance(bind, AsyncEngine):
         return
-    async with bind.connect() as connection:
+    # Local import: `run_access` reaches this module through `task_qa`.
+    from ge_api.services.run_access import Scope, mark_lost_access
+
+    async with AsyncSession(bind) as own:
         try:
-            await connection.execute(sa.text("SET LOCAL lock_timeout = '2s'"))
-            await connection.execute(
+            await own.execute(sa.text("SET LOCAL lock_timeout = '2s'"))
+            await own.execute(
                 sa.update(UserCredential)
                 .where(
                     UserCredential.credential_id == credential_id,
@@ -1046,9 +1051,12 @@ async def _persist_revocation(
                 )
                 .values(revoked_at=moment)
             )
-            await connection.commit()
+            await mark_lost_access(
+                own, scope=Scope(credentials=frozenset({credential_id}))
+            )
+            await own.commit()
         except sa.exc.DBAPIError as exc:
-            await connection.rollback()
+            await own.rollback()
             logger.warning(
                 "revocation of %s not persisted independently: %s",
                 credential_id,
@@ -1853,7 +1861,9 @@ async def revoke_credential(
     credential.revoked_at = revoked_at
     for job in active_jobs:
         job.cancel_requested_at = job.cancel_requested_at or revoked_at
-    # A plugin run spending it stops too: the worker's next look cancels its execution.
+    # A plugin run spending it stops too: its row's trigger sets the look that wakes the
+    # workflow, and the commit asks for that pass. A session on it is marked likewise.
+    wake_dispatcher_on_commit(session.sync_session)
     await session.execute(
         sa.update(Analysis)
         .where(
@@ -1869,6 +1879,9 @@ async def revoke_credential(
         )
         .values(status=AnalysisStatus.CANCELLED, ended_at=revoked_at)
     )
+    from ge_api.services.run_access import Scope, mark_lost_access
+
+    await mark_lost_access(session, scope=Scope(credentials=frozenset({credential_id})))
     await drop_credential_listings(
         session, user_id=user_id, credential_id=credential_id
     )

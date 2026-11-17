@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 from temporalio.client import WorkflowExecutionStatus, WorkflowFailureError
 from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 from temporalio.exceptions import ApplicationError, WorkflowAlreadyStartedError
-from temporalio.service import RPCError
+from temporalio.service import RPCError, RPCStatusCode
 
 from ge_api.services import dataset_queue
 from ge_api.services.dataset_catalog import (
@@ -353,6 +353,15 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
         await client.get_workflow_handle(self._settings.dispatcher_workflow_id).signal(
             "wake"
         )
+
+    async def wake_workflow(self, workflow_id: str) -> None:
+        """Tell one open run workflow to read its row now; a closed one is done."""
+        client = await self._client()
+        try:
+            await client.get_workflow_handle(workflow_id).signal("wake")
+        except RPCError as exc:
+            if exc.status is not RPCStatusCode.NOT_FOUND:
+                raise
 
 
 _CLIENTS: dict[str, TemporalDatasetWorkflowClient] = {}
