@@ -14,7 +14,7 @@ import {
 import type { CustomBenchmarkRound } from "@/data/custom-benchmark-rounds-client";
 import { useCustomBenchmarkRounds } from "@/data/custom-benchmarks-hooks";
 import { ScoresStatus } from "@/components/scores-status";
-import { useMarkContent } from "@/lib/page-reads";
+import { queryView, useMarkContent } from "@/lib/page-reads";
 import { cn, formatSeconds, formatViewerDate } from "@/lib/utils";
 
 const HEADINGS = [
@@ -78,7 +78,7 @@ export function CustomBenchmarkRounds({
   readonly devUserId: string;
 }) {
   const rounds = useCustomBenchmarkRounds(devUserId, benchmarkId);
-  useMarkContent(rounds.data !== undefined);
+  useMarkContent(queryView(rounds) === "content");
   if (rounds.isPending) {
     return <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>;
   }

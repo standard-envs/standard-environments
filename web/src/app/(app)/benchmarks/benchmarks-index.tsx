@@ -32,7 +32,7 @@ import {
 } from "@/data/hooks";
 import { prettyBenchmarkName } from "@/lib/benchmark-name";
 import { capabilitiesFor, useIdentity } from "@/lib/identity";
-import { useMarkContent } from "@/lib/page-reads";
+import { queryView, useMarkContent } from "@/lib/page-reads";
 import { formatSeconds, formatViewerDate } from "@/lib/utils";
 
 import { BenchmarkFilters, useBenchmarkFilters } from "./benchmark-filters";
@@ -68,7 +68,8 @@ export function BenchmarksIndex() {
   const filtered = Boolean(filters.q || filters.domain?.length || filters.capability?.length || filters.category);
   const rows = benchmarks.data?.items;
   // Review finding shown invalid: `page_load` times content on screen, so a failed list marks nothing, as on every page; the failure is in `api_request`'s status.
-  useMarkContent(rows !== undefined);
+  const view = queryView(benchmarks, { keepsData: (error) => !accessFailure(error) });
+  useMarkContent(view === "content");
   const derived = rows?.some((row) => row.derived) ?? false;
   const startable = useMemo(() => startableBenchmarks(rows), [rows]);
   const linkedStart = useSyncExternalStore(noSubscription, startLinked, () => false);
@@ -114,10 +115,10 @@ export function BenchmarksIndex() {
         <BenchmarkFilters filters={filters} update={update} facets={facets.data} facetsLoading={facets.isPending} />
         {facets.error ? <p role="alert" className="mt-3 text-xs text-err">Domain and capability options could not be loaded. <button type="button" className="underline" onClick={() => void facets.refetch()}>Retry</button></p> : null}
 
-        {benchmarks.data && !accessFailure(benchmarks.error) ? <BenchmarkFreshness query={benchmarks} /> : null}
-        {benchmarks.error && (!benchmarks.data || accessFailure(benchmarks.error)) ? (
+        {view === "content" ? <BenchmarkFreshness query={benchmarks} /> : null}
+        {view === "failed" ? (
           <p role="alert" className="mt-5 font-mono text-[11.5px] text-err">
-            {benchmarks.error.message}
+            {benchmarks.error?.message}
           </p>
         ) : !rows ? (
           <p className="mt-5 font-mono text-[11.5px] text-faint">loading…</p>

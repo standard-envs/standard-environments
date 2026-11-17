@@ -1,11 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
 import * as reviewsApi from "@/data/human-reviews-client";
 import { usePersonNames } from "@/data/person-names-hooks";
 import type { Run, RunPage } from "@/data/runs-client";
 import * as hooks from "@/data/runs-hooks";
+
+import { loads, visitFresh } from "@/test/beacons";
+import { markCases } from "@/test/mark-cases";
 
 import { RunsActivity } from "./runs-activity";
 import { RunsTable } from "./runs-table";
@@ -346,4 +349,38 @@ it("fits four void trials with their gaps and keeps later trial links", () => {
   expect(viewport).toHaveAttribute("tabindex", "0");
   expect(within(viewport).getAllByRole("listitem")).toHaveLength(6);
   expect(within(viewport).getByRole("link", { name: "void trial 30000004" })).toHaveAttribute("href", `/trials/${trials[4]!.trialId}`);
+});
+
+/** How each row of the mark table is arranged: the runs read answers as the row names. */
+const MARK_STATES: Record<string, () => void> = {
+  "runs pending": () => {
+    vi.mocked(hooks.useRuns).mockReturnValue({ data: undefined, error: null } as ReturnType<typeof hooks.useRuns>);
+  },
+  "runs read failed": () => {
+    vi.mocked(hooks.useRuns).mockReturnValue({ data: undefined, error: new Error("runs unavailable") } as ReturnType<typeof hooks.useRuns>);
+  },
+  "runs cached with a retained failure": () => {
+    vi.mocked(hooks.useRuns).mockReturnValue({ data: page([run(1)]), error: new Error("runs unavailable") } as ReturnType<typeof hooks.useRuns>);
+  },
+  "runs endpoint not deployed": () => {
+    vi.mocked(hooks.useRuns).mockReturnValue({ data: null, error: null } as ReturnType<typeof hooks.useRuns>);
+  },
+  "no runs match": () => {
+    vi.mocked(hooks.useRuns).mockReturnValue({ data: page([]), error: null } as ReturnType<typeof hooks.useRuns>);
+  },
+  "runs read": () => {
+    vi.mocked(hooks.useRuns).mockReturnValue({ data: page([run(1)]), error: null } as ReturnType<typeof hooks.useRuns>);
+  },
+};
+
+it("has an arrangement for every runs-table row of the mark table", () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("runs-table").map((row) => row.state).sort());
+});
+
+it.each(markCases("runs-table"))("sends $marks page_load with $state", async ({ state, marks }) => {
+  visitFresh("/runs");
+  MARK_STATES[state]!();
+  render(<RunsTable devUserId="viewer" {...MINE} />);
+  if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
+  else expect(loads()).toEqual([]);
 });

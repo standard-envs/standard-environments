@@ -1,4 +1,5 @@
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -11,6 +12,9 @@ import * as runGroupsApi from "@/data/run-groups-client";
 import type { Run } from "@/data/runs-client";
 import * as runsApi from "@/data/runs-client";
 import * as identityStore from "@/lib/identity-store";
+import { loads, visitFresh } from "@/test/beacons";
+import { markCases } from "@/test/mark-cases";
+import { openWithRetainedFailure } from "@/test/retained-failure";
 
 import { BenchmarkDetail } from "./benchmark-detail";
 
@@ -105,7 +109,7 @@ import {
   selectionButton,
   task,
 } from "./benchmark-detail.test-support";
-import { emitChange } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, LiveQueryProvider } from "@/lib/live-events.test-support";
 import { revealInApp } from "@/lib/docs-reveal.test-support";
 
 /** A batch page as the server sends it when it has no totals to report. */
@@ -2322,4 +2326,69 @@ describe("BenchmarkDetail runs tab", () => {
       "membership unavailable",
     );
   });
+});
+
+/** The Tasks view of the Apex benchmark in a fresh query client, as each mark row opens it. */
+function tasksPage() {
+  installFakeEventSource();
+  vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const ui = (
+    <LiveQueryProvider client={client}>
+      <BenchmarkDetail datasetId={APEX_AGENTS_ID} initialDomain="" initialView="tasks" />
+    </LiveQueryProvider>
+  );
+  return { client, ui };
+}
+
+/** A tasks page of these tasks, as the corpus read returns it. */
+const tasksOf = (items: ReturnType<typeof task>[]): CorpusTaskPage => ({ items, total: items.length, limit: 50, offset: 0 });
+
+/** How each row of the mark table is arranged: the tasks read answers as the row names. */
+const MARK_STATES: Record<string, () => Promise<void>> = {
+  "tasks pending": async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockReturnValue(new Promise(() => undefined));
+    render(tasksPage().ui);
+    await screen.findByText("loading…");
+  },
+  "tasks read failed": async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockRejectedValue(new Error("tasks unavailable"));
+    render(tasksPage().ui);
+    await screen.findByText("tasks unavailable");
+  },
+  "tasks cached with a retained failure": async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage")
+      .mockResolvedValueOnce(tasksOf([task(1)]))
+      .mockRejectedValue(new Error("tasks unavailable"));
+    const { client, ui } = tasksPage();
+    await openWithRetainedFailure({
+      ui,
+      client,
+      key: ["corpus-tasks"],
+      url: `/benchmarks/${APEX_AGENTS_ID}`,
+      loaded: () => screen.findByRole("checkbox", { name: "Select Task 1" }),
+      failed: () => screen.findByText("tasks unavailable"),
+    });
+  },
+  "no tasks match": async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(tasksOf([]));
+    render(tasksPage().ui);
+    await screen.findByText("No tasks match this filter.");
+  },
+  "tasks read": async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(tasksOf([task(1)]));
+    render(tasksPage().ui);
+    await screen.findByRole("checkbox", { name: "Select Task 1" });
+  },
+};
+
+it("has an arrangement for every benchmark-detail row of the mark table", () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("benchmark-detail").map((row) => row.state).sort());
+});
+
+it.each(markCases("benchmark-detail"))("sends $marks Tasks page_load with $state", async ({ state, marks }) => {
+  visitFresh(`/benchmarks/${APEX_AGENTS_ID}`);
+  await MARK_STATES[state]();
+  if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
+  else expect(loads()).toEqual([]);
 });

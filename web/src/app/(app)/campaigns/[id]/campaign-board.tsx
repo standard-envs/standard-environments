@@ -175,9 +175,9 @@ export function CampaignBoard({
   // viewer still had access, and the reread follows at once. Every replica read compares with
   // `<`, and `<=` could hold this page on loading after a reread in that same millisecond.
   const reauthorizing = revoked !== undefined && stored.dataUpdatedAt < revoked;
-  useMarkContent(!!stored.data && !reauthorizing && tilesLoaded);
   // A board with no tiles has nothing true to say, so a failed read replaces it whole.
   const failure = stored.error ?? (tilesLoaded ? null : storedTiles.error);
+  useMarkContent(!failure && !!stored.data && !reauthorizing && tilesLoaded);
   if (failure) {
     return <p role="alert" className="p-5 font-mono text-[11.5px] text-err">{failure.message}</p>;
   }

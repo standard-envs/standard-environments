@@ -12,6 +12,9 @@ import { stubAgentRoster } from "@/data/roster.test-support";
 import * as download from "@/lib/download";
 import * as identityStore from "@/lib/identity-store";
 import { paletteForEntity } from "@/components/ui/entity-chip";
+import { loads, visitFresh } from "@/test/beacons";
+import { markCases } from "@/test/mark-cases";
+import { openWithRetainedFailure } from "@/test/retained-failure";
 
 /** The page's URL as Next's router would hold it: push changes it and re-renders readers. */
 const nav = vi.hoisted(() => {
@@ -1090,4 +1093,85 @@ it("offers an external plugin only the launch levels its card names, and lists n
   expect(screen.getByRole("group", { name: "How the reviewer role runs" })).toBeInTheDocument();
   expect(screen.queryByText("Recent runs")).not.toBeInTheDocument();
   expect(runs).not.toHaveBeenCalled();
+});
+
+/** The Plugins page at *search* in a fresh query client, as each mark row opens it. */
+function pluginsAt(search: string) {
+  nav.go(`/settings?${search}`);
+  visitFresh(`/settings?${search}`);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><Plugins /></QueryClientProvider>);
+  return client;
+}
+
+/** The URL search of the plugin list and of the Harbor checks view. */
+const LIST = "section=plugins";
+const HARBOR = "section=plugins&plugin=harbor-checks";
+
+/** Waits until the plugin list read has landed in *client*, so a row can name a page that has it. */
+async function listCached(client: QueryClient): Promise<void> {
+  await waitFor(() => expect(client.getQueriesData({ queryKey: ["settings", "plugins"] }).some(([, data]) => data !== undefined)).toBe(true));
+}
+
+/** How each row of the mark table is arranged: the plugin list and the saved pick answer as the row names. */
+const MARK_STATES: Record<string, () => Promise<void>> = {
+  "plugin list pending": async () => {
+    vi.spyOn(pluginsApi, "fetchPluginSettings").mockReturnValue(new Promise(() => undefined));
+    pluginsAt(LIST);
+    await screen.findByRole("heading", { name: "Plugins" });
+  },
+  "plugin list failed": async () => {
+    vi.spyOn(pluginsApi, "fetchPluginSettings").mockRejectedValue(new Error("plugins unavailable"));
+    pluginsAt(LIST);
+    await screen.findByText("Could not read the plugins.");
+  },
+  "plugin list read": async () => {
+    vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([UNSET]);
+    await listCached(pluginsAt(LIST));
+  },
+  "plugin list cached with a retained failure": async () => {
+    vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValueOnce([UNSET]).mockRejectedValue(new Error("plugins unavailable"));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    nav.go(`/settings?${LIST}`);
+    visitFresh(`/settings?${LIST}`);
+    await openWithRetainedFailure({
+      ui: <QueryClientProvider client={client}><Plugins /></QueryClientProvider>,
+      client,
+      key: ["settings", "plugins"],
+      url: `/settings?${LIST}`,
+      loaded: () => listCached(client),
+      failed: () => screen.findByText("Could not read the plugins."),
+    });
+  },
+  "Harbor view: plugin list read, saved pick pending": async () => {
+    vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([UNSET]);
+    vi.spyOn(pluginsApi, "fetchHarborChecksPick").mockReturnValue(new Promise(() => undefined));
+    await listCached(pluginsAt(HARBOR));
+  },
+  "Harbor view: saved pick read failed": async () => {
+    vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([UNSET]);
+    vi.spyOn(pluginsApi, "fetchHarborChecksPick").mockRejectedValue(new Error("pick unavailable"));
+    pluginsAt(HARBOR);
+    await screen.findByText("Could not read your Harbor checks settings.");
+  },
+  "Harbor view: saved pick read": async () => {
+    vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([UNSET]);
+    pluginsAt(HARBOR);
+    await screen.findByRole("form", { name: "Harbor checks settings" });
+  },
+  "Harbor view: plugin list failed, saved pick read": async () => {
+    vi.spyOn(pluginsApi, "fetchPluginSettings").mockRejectedValue(new Error("plugins unavailable"));
+    pluginsAt(HARBOR);
+    await screen.findByRole("form", { name: "Harbor checks settings" });
+  },
+};
+
+it("has an arrangement for every settings-plugins row of the mark table", () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("settings-plugins").map((row) => row.state).sort());
+});
+
+it.each(markCases("settings-plugins"))("sends $marks page_load with $state", async ({ state, marks }) => {
+  await MARK_STATES[state]!();
+  if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
+  else expect(loads()).toEqual([]);
 });

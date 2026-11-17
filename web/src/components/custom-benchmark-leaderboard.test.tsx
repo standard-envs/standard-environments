@@ -8,6 +8,9 @@ import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects }
 import { qaEvidenceChoicesKey } from "@/data/task-qa-client";
 import { analyzeBoardKey } from "@/data/analyze-board";
 import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
+import { loads, visitFresh } from "@/test/beacons";
+import { markCases } from "@/test/mark-cases";
+import { openWithRetainedFailure } from "@/test/retained-failure";
 import { CustomBenchmarkLeaderboard } from "./custom-benchmark-leaderboard";
 
 const ID = "11111111-0000-4000-8000-0000000000aa";
@@ -852,4 +855,71 @@ it("returns to the first page when the sort changes", async () => {
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes("offset=50"))).toBe(true));
   fireEvent.click(screen.getByRole("button", { name: "Rounds" }));
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes("offset=0") && url.includes(`sort=${encodeURIComponent("rounds:desc")}`))).toBe(true));
+});
+
+/** The Standard leaderboard in a fresh query client, as each mark row opens it. */
+function boardPage() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const ui = <QueryClientProvider client={client}><CustomBenchmarkLeaderboard benchmarkId={ID} devUserId="owner" canEdit /></QueryClientProvider>;
+  return { client, ui };
+}
+
+/** An answer to a read: *body* as success, or the refusal with *status*. */
+const ok = (body: object) => () => new Response(JSON.stringify(body));
+const refused = (status: number) => () => new Response(JSON.stringify({ detail: "Not allowed" }), { status });
+
+/** Answer the nth leaderboard page read with the nth of *answers*, the last one repeating; every other read gets the default page. */
+function serveBoard(...answers: (() => Response | Promise<Response>)[]) {
+  let reads = 0;
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => (/\/leaderboard(?:\?|$)/.test(String(url)) ? answers[Math.min(reads++, answers.length - 1)]!() : new Response(JSON.stringify(page())))));
+}
+
+/** How each row of the mark table is arranged: the leaderboard read answers as the row names. */
+const MARK_STATES: Record<string, () => Promise<void>> = {
+  "leaderboard pending": async () => {
+    serveBoard(() => new Promise<Response>(() => undefined));
+    render(boardPage().ui);
+    await screen.findByText("Loading leaderboard…");
+  },
+  "leaderboard read failed": async () => {
+    serveBoard(refused(500));
+    render(boardPage().ui);
+    await screen.findByRole("alert");
+  },
+  "leaderboard cached with a retained access failure": async () => {
+    serveBoard(ok(page()), refused(403));
+    const { client, ui } = boardPage();
+    await openWithRetainedFailure({ ui, client, key: customBenchmarkKeys.leaderboard("owner", ID), url: `/benchmarks/custom/${ID}?view=leaderboard`, loaded: () => screen.findAllByText("0.1400"), failed: () => screen.findByRole("alert") });
+  },
+  "leaderboard building": async () => {
+    serveBoard(ok(page({ items: [], total: 0, building: true })));
+    render(boardPage().ui);
+    await screen.findByText(BUILDING_PAGE);
+  },
+  "leaderboard with its saved task source unavailable": async () => {
+    serveBoard(ok(page({ source_unavailable: true, items: [], total: 0 })));
+    render(boardPage().ui);
+    await screen.findByText(/saved task source is unavailable/);
+  },
+  "leaderboard cached with a retained ordinary failure": async () => {
+    serveBoard(ok(page()), refused(500));
+    const { client, ui } = boardPage();
+    await openWithRetainedFailure({ ui, client, key: customBenchmarkKeys.leaderboard("owner", ID), url: `/benchmarks/custom/${ID}?view=leaderboard`, loaded: () => screen.findAllByText("0.1400"), failed: () => screen.findAllByText("0.1400") });
+  },
+  "leaderboard read": async () => {
+    serveBoard(ok(page()));
+    render(boardPage().ui);
+    await screen.findAllByText("0.1400");
+  },
+};
+
+it("has an arrangement for every custom-benchmark-leaderboard row of the mark table", () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("custom-benchmark-leaderboard").map((row) => row.state).sort());
+});
+
+it.each(markCases("custom-benchmark-leaderboard"))("sends $marks page_load with $state", async ({ state, marks }) => {
+  visitFresh(`/benchmarks/custom/${ID}?view=leaderboard`);
+  await MARK_STATES[state]!();
+  if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
+  else expect(loads()).toEqual([]);
 });

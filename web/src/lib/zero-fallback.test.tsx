@@ -1,3 +1,4 @@
+import type { Row } from "@rocicorp/zero";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import type { ComponentType } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -5,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { markContent, startNavigation, type FallbackReason } from "./page-reads";
 import registry from "./page-reads.json";
 import { fallbacks, loads } from "@/test/beacons";
+import type { Schema } from "../../../services/zero/src/schema";
 import type { DeadlineReason, LeaderboardReason } from "./zero-fallback.test-support";
 import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroAnalysisFiles, useZeroJobs, useZeroReadClient, useZeroRunGroupList, useZeroTrialDisplay } from "./zero-reads";
 
@@ -163,6 +165,28 @@ it("reports nothing while a replica is on its way, or for a read that REST only 
   expect(fallbacks()).toEqual([]);
 });
 
+/** A read beside a button that revokes the replica, as the provider does when its client is rejected. */
+function Revoked({ useRead }: { useRead: () => unknown }) {
+  const invalidate = useInvalidateZeroReadClient();
+  const client = useZeroReadClient();
+  const answer = useRead();
+  return <><button type="button" onClick={() => client && invalidate(client)}>revoke</button><span data-testid="answer">{JSON.stringify(answer ?? null)}</span></>;
+}
+
+it.each([
+  ["a trial display with no trial", [], () => useZeroTrialDisplay(undefined, "a.md", true)],
+  ["a trial display of a trial", ["trials.display: revoked"], () => useZeroTrialDisplay("t1", "a.md", true)],
+  ["a file walk with no analysis", [], () => useZeroAnalysisFiles(undefined, true)],
+  ["a file walk of an analysis", ["analyses.files: revoked"], () => useZeroAnalysisFiles("a1", true)],
+] as const)("under a revoked provider, %s reports %j", async (_read, reported, useRead) => {
+  render(<ZeroReadProvider><Revoked useRead={useRead} /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.options).toHaveLength(1));
+  act(() => screen.getByRole("button").click());
+  await act(async () => { await Promise.resolve(); });
+  expect(fallbacks()).toEqual(reported);
+  expect(screen.getByTestId("answer").textContent).toContain("zeroReadRevokedAt");
+});
+
 /** A benchmark's run groups, read as a list. */
 function ListRead() {
   return <span>{String(useZeroRunGroupList({ kind: "custom", id: "b1" }, true) === undefined)}</span>;
@@ -178,11 +202,23 @@ function FilesRead() {
   return <span>{String(useZeroAnalysisFiles("a1", true))}</span>;
 }
 
+/** A trial artifact's display row with every column the replica publishes, typed from its schema. */
+const DISPLAY_ROW: Row<Schema["tables"]["trialDisplay"]> = {
+  trialId: "t1", artifactPath: "a.md", revision: "r1", sourceRevision: "s1", projectorVersion: 1, scrubVersion: 1,
+  scrubFingerprint: "f1", scrubOwnerId: null, scrubGeneration: 1, state: "ready", metadata: null, chunkCount: 1, totalBytes: 12, reason: null, updatedAt: 1,
+};
+
+/** An analysis file row with every column the replica publishes, typed from its schema. */
+const FILE_ROW: Row<Schema["tables"]["analysisFiles"]> = { analysisId: "a1", path: "a.md", digest: `sha256:${"a".repeat(64)}`, sizeBytes: 12, narrative: false };
+
+/** A run group's summary row with every column the replica publishes, typed from its schema. */
+const GROUP_ROW: Row<Schema["tables"]["runGroupSummaries"]> = { groupId: "g1", datasetId: null, customBenchmarkId: "b1", createdAt: 1, summary: {} };
+
 /** Each kind of Zero read that times a page's first rows, with the rows its replica delivers. */
 const FIRST_ROWS: Record<string, [ComponentType, unknown]> = {
-  list: [ListRead, [{ groupId: "g1", summary: {} }]],
-  row: [DisplayRead, { trialId: "t1", name: "a.md" }],
-  walk: [FilesRead, [{ path: "a.md" }]],
+  list: [ListRead, [GROUP_ROW]],
+  row: [DisplayRead, DISPLAY_ROW],
+  walk: [FilesRead, [FILE_ROW]],
 };
 
 it.each(Object.keys(FIRST_ROWS))("times a page from the first rows a %s read gets, and the token and connection before them", async (kind) => {

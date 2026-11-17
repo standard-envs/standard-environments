@@ -150,7 +150,6 @@ function CustomBenchmarkDetailView({
   if (view === "qa" && !qaOpened) setQaOpened(true);
   // Member pages are needed only when Tasks or the Task QA evidence picker opens.
   const members = useCustomBenchmarkMembers(identity.userId, benchmarkId, view === "tasks" || qaOpened);
-  useMarkContent(view === "tasks" && members.data !== undefined);
   // Run counts move only when a run group over this benchmark settles; members are reread
   // then, never on a timer, since a reread walks every member page.
   useMembersRefreshOnSettle(identity.userId, source, benchmarkId);
@@ -256,6 +255,8 @@ function CustomBenchmarkDetailView({
   // Any other failed re-read keeps the page with Retry, since a blip must not discard unsaved work.
   const refused = accessFailure(benchmark.error);
   const data = refused ? undefined : benchmark.data;
+  // A failed members reread keeps the cached rows beside its notice (below), so the table is on screen and the page marks.
+  useMarkContent(view === "tasks" && members.data !== undefined && data !== undefined);
   const hasPrompts = data?.hasPrompts === true;
   const listed = Boolean(data?.listedAt);
   const archived = data?.archivedAt != null;
