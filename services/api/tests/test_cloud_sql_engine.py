@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import logging
 import re
 import time
@@ -280,6 +281,36 @@ async def test_opens_waiting_on_a_failed_fetch_share_its_error_and_its_one_call(
         await creator.close()
     assert all(isinstance(result, RefreshError) for result in opened)
     assert service.attempts == 1
+
+
+async def test_a_fetch_that_fails_after_every_open_left_logs_no_lost_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A fetch that fails once every open waiting on it was cancelled has its error
+    taken, so asyncio logs no 'Task exception was never retrieved' (PR 2196 review)."""
+    loop = asyncio.get_running_loop()
+    reported: list[str] = []
+    loop.set_exception_handler(
+        lambda _loop, context: reported.append(context["message"])
+    )
+    service = _TokenService(delay=0.2)
+    service.failure = RefreshError("iam credentials unavailable")
+    creator = _creator(monkeypatch, service)
+    try:
+        opens = [asyncio.create_task(creator()) for _ in range(3)]
+        await asyncio.sleep(0.05)
+        for task in opens:
+            task.cancel()
+        await asyncio.gather(*opens, return_exceptions=True)
+        # The shared fetch fails here, after every open has gone.
+        await asyncio.sleep(0.4)
+        gc.collect()
+        await asyncio.sleep(0)
+    finally:
+        loop.set_exception_handler(None)
+        await creator.close()
+    assert service.attempts == 1
+    assert reported == []
 
 
 async def test_a_cancelled_open_leaves_its_fetch_to_the_next_open(

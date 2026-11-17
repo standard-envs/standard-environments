@@ -160,6 +160,8 @@ class CloudSqlCreator:
         started = perf_counter()
         if self._fetching is None:
             self._fetching = asyncio.ensure_future(self._fetch_tokens())
+            # Taken here too: a shield whose open was cancelled drops its own callback.
+            self._fetching.add_done_callback(lambda t: t.cancelled() or t.exception())
         # Shielded, so an open cancelled meanwhile leaves the fetch to the next open.
         await asyncio.shield(self._fetching)
         return (perf_counter() - started) * 1000
