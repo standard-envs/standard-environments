@@ -742,6 +742,20 @@ describe("fallback reasons", () => {
     expect(fallbacks()).toEqual(["leaderboards.page: withdrawn"]);
   });
 
+  it("reports a connected replica silent for the deadline as slow, once, and not as no-row", () => {
+    vi.useFakeTimers();
+    const replica = pageReplica(() => undefined);
+    replica.publish(() => undefined, "unknown");
+    synced.zero = replica;
+    render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
+    act(() => { vi.advanceTimersByTime(ZERO_WAIT_DEADLINE_MS - 1); });
+    expect(fallbacks()).toEqual([]);
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(fallbacks()).toEqual(["leaderboards.page: slow"]);
+    act(() => { vi.advanceTimersByTime(ZERO_WAIT_DEADLINE_MS); });
+    expect(fallbacks()).toEqual(["leaderboards.page: slow"]);
+  });
+
   it("reports a replica that cannot connect as not-answering", () => {
     const replica = pageReplica(() => undefined);
     replica.connecting("ConnectTimeout");

@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import * as api from "@/data/runs-client";
 import { useActiveRuns, useRuns } from "@/data/runs-hooks";
 import { installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
+import { fallbacks, visitFresh } from "@/test/beacons";
 import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
 import { ZeroReadProvider, useZeroAnalysisFiles, useZeroBoardParts, useZeroReplica, useZeroRows, useZeroRunList, useZeroTrialDisplay } from "./zero-reads";
 import { connectTo, openRows, pickRow, resetSync, runRow, sync } from "./zero-reads.test-support";
@@ -29,11 +30,11 @@ const slowReplica = () => {
 };
 /** Show a read's answer: pending, REST, its rows' ids or paths, or its one row as JSON (which holds a revocation marker's name). */
 const shownRead = (answer: unknown) => (answer === ZERO_PENDING ? "pending" : answer === undefined ? "rest" : Array.isArray(answer) ? answer.map((row) => row.jobId ?? row.path).join(",") || "empty" : JSON.stringify(answer));
-/** The three producers that share the deadline, each with rows it can be given and the text those rows show. */
+/** The three producers that share the deadline, each with rows it can be given, the text those rows show and the name its fallback reports under. */
 const READS = [
-  { name: "list (useZeroRows)", useRead: () => useZeroRunList({ scope: {} }, true), rows: [runRow("a1")], shows: "a1" },
-  { name: "trial display (useZeroDisplay)", useRead: () => useZeroTrialDisplay("t1", "agent/trajectory.json", true), rows: { sourceRevision: "r1" }, shows: "r1" },
-  { name: "analysis files (useZeroAnalysisFiles)", useRead: () => useZeroAnalysisFiles("a1", true), rows: [{ analysisId: "a1", path: "a.md", digest: "sha256:x", sizeBytes: 3, narrative: true }], shows: "a.md" },
+  { name: "list (useZeroRows)", useRead: () => useZeroRunList({ scope: {} }, true), rows: [runRow("a1")], shows: "a1", reported: "runs.list" },
+  { name: "trial display (useZeroDisplay)", useRead: () => useZeroTrialDisplay("t1", "agent/trajectory.json", true), rows: { sourceRevision: "r1" }, shows: "r1", reported: "trials.display" },
+  { name: "analysis files (useZeroAnalysisFiles)", useRead: () => useZeroAnalysisFiles("a1", true), rows: [{ analysisId: "a1", path: "a.md", digest: "sha256:x", sizeBytes: 3, narrative: true }], shows: "a.md", reported: "analyses.files" },
 ];
 /** The deadline's cases by read state, viewer, client and lifecycle, one row per test below (the leaderboard page's are in its own file). */
 const DEADLINE_CASES = {
@@ -56,6 +57,8 @@ const DEADLINE_CASES = {
   "17": "disabled, then enabled: REST while disabled, a fresh wait once enabled, each time",
   "18": "the Runs list: exactly one REST read at the deadline, then the replica's rows with no other",
   "19": "the runs refusals and the replica flag: they do not change at the deadline",
+  "20": "the fallback: reported once as slow under the read's own name, and only when the deadline passes",
+  "21": "rows shown before the deadline: nothing is reported",
 } as const;
 /** The table rows that have a test, filled as the tests below register. */
 const covered = new Set<string>();
@@ -474,6 +477,44 @@ deadlineCase("19", async () => {
     expect(fetchActive).not.toHaveBeenCalled();
   } finally {
     vi.restoreAllMocks();
+    vi.useRealTimers();
+  }
+});
+
+deadlineCaseEach("20", async ({ useRead, reported }) => {
+  visitFresh("/deadline-slow");
+  slowReplica();
+  try {
+    /** Show what one read returns. */
+    function Probe() { return <span data-testid="read">{shownRead(useRead())}</span>; }
+    render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.listeners).toHaveLength(1));
+    await elapse(ZERO_WAIT_DEADLINE_MS - MARGIN_MS);
+    expect(fallbacks()).toEqual([]);
+    await elapse(2 * MARGIN_MS);
+    expect(screen.getByTestId("read")).toHaveTextContent("rest");
+    expect(fallbacks()).toEqual([`${reported}: slow`]);
+    // Later renders of the same page view add nothing.
+    await elapse(ZERO_WAIT_DEADLINE_MS);
+    expect(fallbacks()).toEqual([`${reported}: slow`]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+deadlineCaseEach("21", async ({ useRead, rows }) => {
+  visitFresh("/deadline-rows");
+  slowReplica();
+  try {
+    /** Show what one read returns. */
+    function Probe() { return <span data-testid="read">{shownRead(useRead())}</span>; }
+    render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.listeners).toHaveLength(1));
+    await elapse(1_000);
+    act(() => sync.listeners[0](rows, "complete"));
+    await elapse(ZERO_WAIT_DEADLINE_MS + MARGIN_MS);
+    expect(fallbacks()).toEqual([]);
+  } finally {
     vi.useRealTimers();
   }
 });

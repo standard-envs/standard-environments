@@ -141,7 +141,7 @@ function useDeadlineKey(id: string | undefined): string {
 
 /** A display read that REST answers once its replica has been silent past the deadline. */
 function useZeroDisplay(resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string) {
-  return useZeroPendingDeadline(useZeroDisplayAnswer(resourceKey, materialize, enabled, read), useDeadlineKey(resourceKey));
+  return useZeroPendingDeadline(useZeroDisplayAnswer(resourceKey, materialize, enabled, read), useDeadlineKey(resourceKey), false, read);
 }
 
 /** Bind display snapshots and revocation markers to one identity, resource, and replica lifecycle. */
@@ -203,11 +203,13 @@ export function useZeroTaskDisplay(taskId: string | undefined, enabled: boolean)
 /** One replicated file row of an analysis. */
 export type ZeroAnalysisFile = { path: string; digest: string; sizeBytes: number };
 type FileView = { addListener(listener: (rows: unknown, resultType: string) => void): () => void; destroy(): void };
+/** The name the analysis files read reports its REST fallback under. */
+const ANALYSIS_FILES_READ = "analyses.files";
 
 /** Every file of an analysis, walked a replica page at a time; pending until each page is complete, undefined (REST answers) once
  *  the walk has waited the deadline, and a revocation marker once rows it had are taken away. */
 export function useZeroAnalysisFiles(analysisId: string | undefined, enabled: boolean): ZeroAnalysisFile[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  return useZeroPendingDeadline(useZeroAnalysisFilesAnswer(analysisId, enabled), useDeadlineKey(analysisId));
+  return useZeroPendingDeadline(useZeroAnalysisFilesAnswer(analysisId, enabled), useDeadlineKey(analysisId), false, ANALYSIS_FILES_READ);
 }
 
 /** The walk's answer before the deadline ends a pending one: files, a revocation marker, pending or undefined. */
@@ -269,7 +271,7 @@ function useZeroAnalysisFilesAnswer(analysisId: string | undefined, enabled: boo
     return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: "not-answering" };
   };
   const { answer, reason } = settle();
-  useReportFallback("analyses.files", reason);
+  useReportFallback(ANALYSIS_FILES_READ, reason);
   return answer;
 }
 
@@ -297,7 +299,7 @@ export function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schem
   // Review finding (`keepWhilePending` holds a silent replica's old window) stands for held rows: they are rows shown, which the spec
   // keeps through a silent replica. A held empty window shows nothing, so `KEPT_EMPTY` still runs the deadline.
   const answer = useZeroRowsAnswer(id, open, pick, enabled, options);
-  return useZeroPendingDeadline(answer, useDeadlineKey(id), answer === KEPT_EMPTY);
+  return useZeroPendingDeadline(answer, useDeadlineKey(id), answer === KEPT_EMPTY, options.read);
 }
 
 /** The empty window `keepWhilePending` holds for an id still waiting; the one array the deadline takes for no rows shown. */

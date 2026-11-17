@@ -1,0 +1,7 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/eq-09a-slow-replica"
+  at: "2026-11-17T12:17:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the four changed sentences (reasons paragraph, deadline table row, Tests sentence) against useZeroPendingDeadline (zero-connection.ts), its three callers in zero-reads.tsx (useZeroDisplay, useZeroAnalysisFiles, useZeroRows) and the leaderboard reason chain (zero-leaderboard-page.ts), and against the new row 20 and 21 tests in zero-reads-deadline.test.tsx and the slow case in zero-leaderboard-page.test.tsx; not re-read: the note's other sections, which this commit does not touch."
+  details: "The per-read deadline now logs its REST fallback as slow, once per page view and read, instead of nothing (rows, display, analysis files) or no-row (leaderboard); the table of deadline cases grew from 19 to 21."

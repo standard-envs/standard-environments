@@ -218,7 +218,7 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
   if (!enabled || !args || row || !fallbackReady) reason = undefined;
   else if (!process.env.NEXT_PUBLIC_GE_ZERO_URL) reason = "no-url";
   else if (!wait) reason = zero ? "not-answering" : noClient;
-  else reason = freshAfter > 0 ? "withdrawn" : "no-row";
+  else reason = freshAfter > 0 ? "withdrawn" : slow?.reason ?? "no-row";
   useReportFallback(args ? pageRead(args).name : undefined, reason);
   return { row, updatedAt: row?.computedAt, fallbackReady, freshAfter: enabled ? freshAfter : 0 };
 }
