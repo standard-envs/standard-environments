@@ -234,9 +234,9 @@ Each usage day is reported once, so a line that ramps up over several days is re
 day that reaches the floor and three times the week before it. The Spot Preemptible N2 core and
 RAM lines did so for the 12th, after `gcpbatch` defaulted to Spot (#1729): $3.74 and $2.33
 against averages of $0.50 and $0.31, in the pass of 2026-11-13 00:30 UTC. Nothing was broken.
-The pass of 2026-11-17 12:31 UTC reported one jump: Cloud KMS "Cryptographic operations with a software
-symmetric key" for the 16th, $1.03 against a 7-day average of $0.19. Nothing was broken. The cause is a
-candidate only: #1899 (merged 2026-11-15) routes trial file reads through the KMS-backed secret store to
+The pass of 2026-11-17 12:31 UTC reported one jump, as its log line records it: Cloud KMS "Cryptographic
+operations with a software symmetric key" for the 16th, $1.03 against a 7-day average of $0.19. The
+alert's documentation says nothing is broken. The cause is a candidate only: #1899 (merged 2026-11-15) routes trial file reads through the KMS-backed secret store to
 build each run's exact scrubber, which can add KMS operations. The operation count was not readable here.
 
 ## The month close and the owner's page
