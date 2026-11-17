@@ -30,7 +30,12 @@ from ge_api.db.tables import (
     RunGroupJob,
     ScoreRefreshQueue,
 )
-from ge_api.services import analyze_parts, analyze_rebuild, analyze_stats
+from ge_api.services import (
+    analyze_parts,
+    analyze_rebuild,
+    analyze_stats,
+    score_projection,
+)
 from ge_api.services.analyze_rebuild import (
     REBUILD_KEY,
     RUN_FINISHED_KEY,
@@ -674,6 +679,32 @@ async def test_a_savepoint_rolled_back_in_a_cancel_keeps_its_ask(
     await session.commit()
     owner = ("benchmark", benchmark.benchmark_id)
     assert started == [({owner}, {owner})]
+
+
+async def test_a_pause_that_rolls_back_builds_nothing_at_the_next_commit(
+    session, users, monkeypatch
+):
+    """A pause whose commit fails paused nothing, so the session's next commit builds
+    nothing for its run, and the run's score mark stays held."""
+    benchmark, _, run, _ = await _paused_run(session, running=False)
+    [board] = await _boards(session, benchmark)
+    group_id, board_id, submitter = run.group_id, board.board_id, _submitter(run)
+    await session.commit()
+    started = _starts(monkeypatch)
+
+    def fail(sync_session):
+        """Fail the score projection, which runs before the pause's run is asked for."""
+        raise RuntimeError("projection failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(score_projection, "project_on_commit", fail)
+        with pytest.raises(RuntimeError, match="projection failed"):
+            await pause_run_group(session, group_id, submitter)
+    await session.rollback()
+    await session.commit()
+    assert started == []
+    marks = await analyze_parts.marks_of(session, [board_id])
+    assert [why for _, why in marks.values()] == [analyze_parts.SCORE]
 
 
 async def test_a_run_sharing_one_family_holds_the_board_until_that_run_ends(
