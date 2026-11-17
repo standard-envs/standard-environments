@@ -537,22 +537,44 @@ async def test_gate_history_allows_only_exact_passing_draft_promotion(
             )
 
     _, forged_revision = await _revision(session, harbor_digest=DIGEST_C)
-    async with _rejected(session, "23503"):
-        session.add(
-            Task(
-                org="acme",
-                name=f"forged-source-{uuid4().hex}",
-                version=1,
-                digest=forged_revision.harbor_digest,
-                archive_digest=revision.manifest_digest,
-                source_draft_revision_id=forged_revision.revision_id,
-                contributor_id="dev-contributor",
-                title="Forged promoted source",
-                domain="office",
-                visibility=TaskVisibility.PRIVATE,
-            )
+
+    def forged(digest: str) -> Task:
+        """A version naming the forged revision, stored as the first revision's."""
+        return Task(
+            org="acme",
+            name=f"forged-source-{uuid4().hex}",
+            version=1,
+            digest=digest,
+            archive_digest=revision.manifest_digest,
+            source_draft_revision_id=forged_revision.revision_id,
+            contributor_id="dev-contributor",
+            title="Forged promoted source",
+            domain="office",
+            visibility=TaskVisibility.PRIVATE,
         )
+
+    async with _rejected(session, "23503"):
+        session.add(forged(DIGEST_D))
         await session.flush()
+    # A fork update may store other modes for a draft's Harbor content, so the row
+    # stands, but no passing gate run of its revision is sealed onto that manifest.
+    other_manifest = forged(forged_revision.harbor_digest)
+    session.add(other_manifest)
+    await session.flush()
+    forged_history_id = await _insert_history(
+        session,
+        revision_id=forged_revision.revision_id,
+        digest=forged_revision.harbor_digest,
+        outcome="passing",
+    )
+    async with _rejected(session, "23000"):
+        await session.execute(
+            sa.text(
+                "UPDATE gate_history SET task_id = :task_id "
+                "WHERE history_id = :history_id"
+            ),
+            {"task_id": other_manifest.task_id, "history_id": forged_history_id},
+        )
 
     _, nonpassing_revision = await _revision(session, harbor_digest=DIGEST_D)
     nonpassing_history_id = await _insert_history(

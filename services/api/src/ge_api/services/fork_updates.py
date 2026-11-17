@@ -598,11 +598,17 @@ async def _prepare(
             if merge.under is not None
             else merge.source in (None, "fork") or path in keep
         )
+        rename = rename or (path == TASK_TOML and not mine)
+        entry, origin = merge.fork if mine else merge.origin, merge.origin
+        # Bytes the newer origin version holds at this path are written as its entry,
+        # mode included, so every entry this changes is that origin version's own.
+        if entry and origin and replace(entry, mode=origin.mode) == origin:
+            entry = origin
         # Only a file counts as the owner's edit: the task digest hashes files alone
         # (collect_hashed_files), so a directory with no file under it changes no task.
-        owned = owned or (merge.is_file and mine and merge.source is not None)
-        rename = rename or (path == TASK_TOML and not mine)
-        entry = merge.fork if mine else merge.origin
+        owned = owned or (
+            merge.is_file and mine and merge.source is not None and entry != origin
+        )
         if entry is not None:
             chosen[path] = entry
     _complete_folders(chosen)
@@ -673,7 +679,7 @@ async def _catch_up(session: AsyncSession, fork: Task, target: Task) -> Task:
         )
     )
     logger.info(
-        "fork %s v%d now follows origin v%d (content unchanged)",
+        "fork %s v%d now follows origin v%d (no new version)",
         fork.qualified_name,
         fork.version,
         target.version,
@@ -694,21 +700,6 @@ async def _unsaved_paths(
     return sorted(p for p in own.keys() | merged.keys() if own.get(p) != merged.get(p))
 
 
-def _unsavable(plan: ForkUpdatePlan, paths: list[str]) -> ForkUpdateRefused:
-    """The refusal naming the paths where a merge differs from the fork outside the task
-    digest, which no version can hold since that digest is unique."""
-    keep = (
-        f"; keep your copy to follow origin v{plan.target.version}"
-        if set(paths) <= plan.conflicts
-        else ""
-    )
-    return ForkUpdateRefused(
-        f"the update would change only {', '.join(paths)}, in ways a version's content "
-        f"digest does not record (such as a file mode), so no new version can hold it"
-        f"{keep}"
-    )
-
-
 async def apply_update(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -719,7 +710,7 @@ async def apply_update(
     keep_fork: Collection[str] = (),
 ) -> Task:
     """Save the update as the fork line's next version, forked from the newer origin
-    version, or record that the fork follows it when the merge is its own files."""
+    version, or onto the fork's version, which then follows it, when the task is its."""
     fork, base, target = await _sources(session, principal, fork_task_id, lock=True)
     if target.version != to_version:
         raise ForkUpdateRefused(
@@ -740,12 +731,16 @@ async def apply_update(
     # _prepare writes one content-addressed manifest over objects already stored, and
     # the digest compared here is read from that stored view, so it is not known first.
     if prepared.digest == fork.digest:
-        # The task digest skips modes and files outside its hashed folders, so compare
-        # stored entries, whichever manifest version holds the fork's.
-        if prepared.archive_digest != fork.archive_digest and (
-            paths := await _unsaved_paths(storage, plan, prepared)
+        # The task digest skips modes and files outside its hashed folders, so a merge
+        # differing only there is stored onto this version, as no new one could hold it.
+        if prepared.archive_digest != fork.archive_digest and await _unsaved_paths(
+            storage, plan, prepared
         ):
-            raise _unsavable(plan, paths)
+            fork.archive_digest = prepared.stored.digest
+            if draft is not None:
+                await _follow_draft(
+                    session, principal, draft, fork, fork.archive_digest
+                )
         return await _catch_up(session, fork, target)
     held = await session.scalar(
         sa.select(Task.version).where(Task.digest == prepared.digest)
