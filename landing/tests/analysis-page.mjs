@@ -94,3 +94,11 @@ export const pressedChip = root => termChips(root).find(node => node.getAttribut
 export const biggest = root => termChips(root)[1]?.click();
 /** The Analysis row's width at a 390, 1024 and 1440px wide page, as Chrome lays the page out. */
 export const ROW = { 390: 316, 1024: 880, 1440: 1254 };
+/** WCAG contrast of two hex colours. */
+export const contrast = (a, b) => {
+  /** A hex colour's relative luminance. */
+  const lum = hex => [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16) / 255)
+    .map(c => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+};

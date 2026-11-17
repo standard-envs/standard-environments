@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { parseHTML } from "linkedom";
 import { analysisLayout } from "../src/lib/public-benchmark/analysis.ts";
 import { mountPage } from "../src/lib/public-benchmark/render.ts";
-import { ROW, addMeans, analysisPart, axisButton, biggest, chartOf, chip, chips, fakeCharts, fixture, outlinedSlices, page, parts, pressedChip, rows, section, sectorAt, sectorsIn, settle, termChips } from "./analysis-page.mjs";
+import { ROW, addMeans, analysisPart, axisButton, biggest, chartOf, chip, chips, contrast, fakeCharts, fixture, outlinedSlices, page, parts, pressedChip, rows, section, sectorAt, sectorsIn, settle, termChips } from "./analysis-page.mjs";
 
 test("with no analysis part the section is not on the page", async () => {
   const { root, view, charts } = page();
@@ -857,14 +857,6 @@ test("rows one to eight take the sector hues, nine to sixteen a solid second ste
   assert.ok(!appHues("light").includes(bar.series[0].label.color));
 });
 
-/** WCAG contrast of two hex colours. */
-const contrast = (a, b) => {
-  /** A hex colour's relative luminance. */
-  const lum = hex => [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16) / 255)
-    .map(c => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
-  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
-  return (hi + 0.05) / (lo + 0.05);
-};
 /** The tile colour (`--raised`) for *mode* in `tokens.css`. */
 const tile = mode => readFileSync(new URL("../src/styles/tokens.css", import.meta.url), "utf8")
   .match(/--raised:\s*(#[0-9a-f]{6})/gi)[mode === "dark" ? 1 : 0].match(/#[0-9a-f]{6}/i)[0];
