@@ -539,7 +539,8 @@ async def test_gate_history_allows_only_exact_passing_draft_promotion(
     _, forged_revision = await _revision(session, harbor_digest=DIGEST_C)
 
     def forged(digest: str) -> Task:
-        """A version naming the forged revision, stored as the first revision's."""
+        """A version naming the forged revision, stored with the first revision's
+        manifest."""
         return Task(
             org="acme",
             name=f"forged-source-{uuid4().hex}",
@@ -556,8 +557,8 @@ async def test_gate_history_allows_only_exact_passing_draft_promotion(
     async with _rejected(session, "23503"):
         session.add(forged(DIGEST_D))
         await session.flush()
-    # A fork update may store other modes for a draft's Harbor content, so the row
-    # stands, but no passing gate run of its revision is sealed onto that manifest.
+    # A fork update may store other modes for a draft's Harbor content, so the row is
+    # allowed, but its revision's passing gate run is not promoted onto that manifest.
     other_manifest = forged(forged_revision.harbor_digest)
     session.add(other_manifest)
     await session.flush()

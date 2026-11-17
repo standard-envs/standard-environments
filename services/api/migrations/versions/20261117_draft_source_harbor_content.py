@@ -18,7 +18,8 @@ CONTENT = "fk_tasks_source_draft_revision_digest"
 
 
 def upgrade() -> None:
-    """Swap the exact link for one on the Harbor digest, which every row meets."""
+    """Replace the FK on (revision, digest, manifest) with one on (revision, digest),
+    which every row already meets."""
     op.drop_constraint(EXACT, "tasks", type_="foreignkey")
     op.create_foreign_key(
         CONTENT,
@@ -36,8 +37,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Restore the exact link; refused once a fork update has written new modes onto
-    a version saved from a draft, which then no longer holds its revision's manifest."""
+    """Restore the FK that also covers the manifest; refused once a fork update has
+    written new modes onto a version saved from a draft."""
     op.execute(
         """
         DO $$ BEGIN

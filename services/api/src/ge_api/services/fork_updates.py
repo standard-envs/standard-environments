@@ -600,8 +600,8 @@ async def _prepare(
         )
         rename = rename or (path == TASK_TOML and not mine)
         entry, origin = merge.fork if mine else merge.origin, merge.origin
-        # Bytes the newer origin version holds at this path are written as its entry,
-        # mode included, so every entry this changes is that origin version's own.
+        # Where the chosen entry has the newer origin version's bytes, write that
+        # version's entry, mode included; every entry swapped in is the origin's own.
         if entry and origin and replace(entry, mode=origin.mode) == origin:
             entry = origin
         # Only a file counts as the owner's edit: the task digest hashes files alone
@@ -710,7 +710,7 @@ async def apply_update(
     keep_fork: Collection[str] = (),
 ) -> Task:
     """Save the update as the fork line's next version, forked from the newer origin
-    version, or onto the fork's version, which then follows it, when the task is its."""
+    version, or onto the fork's own version when the merge has its task content."""
     fork, base, target = await _sources(session, principal, fork_task_id, lock=True)
     if target.version != to_version:
         raise ForkUpdateRefused(
@@ -732,7 +732,7 @@ async def apply_update(
     # the digest compared here is read from that stored view, so it is not known first.
     if prepared.digest == fork.digest:
         # The task digest skips modes and files outside its hashed folders, so a merge
-        # differing only there is stored onto this version, as no new one could hold it.
+        # differing only there goes onto this version, since tasks.digest is unique.
         if prepared.archive_digest != fork.archive_digest and await _unsaved_paths(
             storage, plan, prepared
         ):
