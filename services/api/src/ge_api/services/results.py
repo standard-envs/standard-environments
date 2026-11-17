@@ -79,6 +79,7 @@ from ge_api.db.tables import (
     TrialReward,
     UserCredential,
 )
+from ge_api.services.bundles import harbor_content_digest_from_entries
 from ge_api.services.effective_effort import record_default_efforts
 from ge_api.services.evaluation_config import (
     JUDGE_ENV_NAMES,
@@ -184,7 +185,7 @@ from ge_api.services.retained_metrics import (
 )
 from ge_api.services.trial_policy import agent_step_count, timeout_grade_evidence
 from ge_core.adapters.model_catalogs import ModelCatalogService
-from ge_core.bundle import task_reference_digest
+from ge_core.bundle import DIGEST_FILES, open_bundle, task_reference_digest
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
@@ -740,7 +741,7 @@ async def _task_trees(
 
 
 async def _configured_task_digests(
-    session: AsyncSession, job_id: UUID
+    session: AsyncSession, job_id: UUID, storage: ObjectStorage | None
 ) -> frozenset[str] | None:
     """The Harbor task digests of the versions the job's config names, which a Batch
     grader may run; None when the job or its tasks are unknown (same-version rule)."""
@@ -756,12 +757,37 @@ async def _configured_task_digests(
     }
     if not archives:
         return None
-    digests = frozenset(
-        await session.scalars(
-            sa.select(Task.digest).where(Task.archive_digest.in_(archives))
+    rows = (
+        await session.execute(
+            sa.select(Task.archive_digest, Task.digest).where(
+                Task.archive_digest.in_(archives)
+            )
         )
-    )
-    return digests or None
+    ).all()
+    digests = {digest for _, digest in rows}
+    # A fork Update may move a version off the manifest a job named; that stored
+    # manifest still holds the version's Harbor content, so its digest names it.
+    held = set()
+    for archive in archives - {archive for archive, _ in rows}:
+        if storage is not None and (
+            stored := await _stored_task_digest(storage, archive)
+        ):
+            held.add(stored)
+    if held:
+        digests |= set(
+            await session.scalars(sa.select(Task.digest).where(Task.digest.in_(held)))
+        )
+    return frozenset(digests) or None
+
+
+async def _stored_task_digest(storage: ObjectStorage, archive: str) -> str | None:
+    """A stored manifest's Harbor digest, or None when it cannot be read."""
+    try:
+        async with open_bundle(storage, archive, DIGEST_FILES) as opened:
+            return harbor_content_digest_from_entries(opened.root, opened.entries)
+    except (OSError, ValueError, LayerManifestError) as exc:
+        logger.warning("task %s unreadable for its Harbor digest: %s", archive, exc)
+        return None
 
 
 def _task_dir(
@@ -1188,7 +1214,9 @@ async def ingest_job_result(
         # Filesystem/provider classification may block, but every DB operation
         # below remains on this task and in its original transaction order.
         task_trees = await _task_trees(session, job_id, task_storage)
-        expected_task_digests = await _configured_task_digests(session, job_id)
+        expected_task_digests = await _configured_task_digests(
+            session, job_id, task_storage
+        )
         batch = await asyncio.to_thread(
             _read_trial_results,
             output_dir,

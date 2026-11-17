@@ -29,3 +29,35 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because db/tables/tasks.py, one of its sources, changed: the source-draft foreign key now covers (source_draft_revision_id, digest). Searched the note for source_draft, draft_revision, foreign key, fk_tasks and archive_digest: none. The note was not otherwise read."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/2181-fork-update-mode"
+  at: "2026-11-17T17:44:09Z"
+  kind: reread
+  status: pass
+  method: "Read the grader-phase evidence passage (batch_evidence._trial_reason and results._configured_task_digests) against results._configured_task_digests and _stored_task_digest, batch_evidence._trial_reason's grader_bound rule, and test_a_regrade_keeps_its_version_after_an_update_moves_its_manifest. Other sections not re-read."
+  details: "Ingest resolves a named manifest no current row points at through its stored Harbor digest, kept only when a version holds that digest."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/2181-fork-update-mode"
+  at: "2026-11-17T17:44:10Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence in the fork Update catch-up paragraph against results._configured_task_digests and the new test_jobs_api regrade test. Other sections not re-read."
+  details: "A grading retry naming the pre-Update manifest still binds its grader to the version."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/2181-fork-update-mode"
+  at: "2026-11-17T17:44:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because results.py changed (the Batch grader's configured-version resolution). Searched the body for regrade, grader, archive_digest, task version, _configured and batch_evidence: its hits describe grader outcome and refusal handling, which this change leaves alone. The rest of the note was not read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2181-fork-update-mode"
+  at: "2026-11-17T17:44:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because results.py changed. Searched the body for _configured_task_digests, batch_task_digest_mismatch, archive_digest and regrade versions; the one hit (line 1572) says which version a counted regrade grades, which this change does not alter. The rest of the note was not read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/2181-fork-update-mode"
+  at: "2026-11-17T17:44:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because test_jobs_api.py changed (one added regrade test and one call given storage). Searched the body for regrade, retry-grading, archive and test_jobs_api: no setup step reads them. The rest of the note was not read."

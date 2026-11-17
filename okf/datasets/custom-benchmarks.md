@@ -1154,7 +1154,9 @@ saves, above): its `archive_digest`
 moves to the merged manifest under the row lock `_sources` already holds (the column is in no unique
 index, so the update needs no stronger lock than FOR NO KEY UPDATE), and a clean draft follows it
 through `_follow_draft` as after a save. Runs already launched keep the manifest their run group
-pinned. In both cases it then records a `fork_catchups` row
+pinned, and a grading retry that named the earlier manifest still binds its grader to this
+version on Batch ingest (`okf/architectures/two-vm-gcp-batch.md`;
+`test_a_regrade_keeps_its_version_after_an_update_moves_its_manifest`). In both cases it then records a `fork_catchups` row
 `(org, name, forked_from_digest, from_version, origin_digest)` keyed by its lookup (a CHECK keeps `from_version` at 1 or above, as `tasks.version` is), returns the fork
 with 200 (version, state, images, labels and memberships untouched; a new version answers 201, and both carry the task read, which `openapi.json` declares for each) and logs
 "now follows origin vN (no new version)". Lineage stays fixed: trigger

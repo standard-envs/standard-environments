@@ -370,7 +370,10 @@ tree. A trial from before 2026-10-15 has no records: since 2026-10-18 (harbor-pa
 separate steps are regraded, so it is no longer refused. The grader-phase evidence check (`batch_evidence._trial_reason`) then
 requires that the regraded source trial is the agent's own run of the task it
 recorded, and that the grader ran a task version the job's config names (live
-ingest passes `results._configured_task_digests`; a caller without them keeps the
+ingest passes `results._configured_task_digests`, which maps each named manifest to
+its version's Harbor digest, reading the stored manifest when a fork Update has since
+stored that version's modes onto another one (`_stored_task_digest`), and keeps only
+digests some version holds; a caller without them keeps the
 grader-equals-agent rule), so the grader may run another version, and it compares
 every step's `steps/<name>/artifacts/manifest.json` for a multi-step trial
 (`regrade_policy.recorded_units`). A
