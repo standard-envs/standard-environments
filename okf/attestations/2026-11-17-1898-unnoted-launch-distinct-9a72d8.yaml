@@ -5,3 +5,24 @@
   status: pass
   method: "Read the unnoted-launch sentences in Run-group placement waves against store.run_group_unnoted_launches, store._siblings_needing_vms and service._sibling_needs; the rest of the note was not re-read."
   details: "The unnoted-launch query now returns one row per launched sibling, however many slots (one per target and sample) it holds."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/1898-unnoted-launch-distinct"
+  at: "2026-11-17T09:56:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for fit_to, launched_on and _SizedSiblingObserver: it names gcp_batch/machine_types.py only in its file list; the body was not read."
+  details: "This change adds only a 3-line review note above launched_on's resized-launch return; no behaviour changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/1898-unnoted-launch-distinct"
+  at: "2026-11-17T09:56:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for fit_to, launched_on and _SizedSiblingObserver: it names gcp_batch/machine_types.py only in its file list; the body was not read."
+  details: "This change adds only a 3-line review note above launched_on's resized-launch return; no behaviour changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/1898-unnoted-launch-distinct"
+  at: "2026-11-17T09:56:34Z"
+  kind: reread
+  status: pass
+  method: "Read the grouped-read and unnoted-launch sentences of Run-group placement waves against ge_worker/launch_needs.py and store.py's re-exports; the rest of the note was not re-read."
+  details: "The kept launch-need reads and writes moved unchanged into ge_worker/launch_needs.py, which store re-exports; the note names the module and lists it in sources."
