@@ -5,7 +5,7 @@ import type { Zero } from "@rocicorp/zero";
 
 import { schema, type Schema } from "../../../services/zero/src/schema";
 import type { ZeroRunActiveArgs, ZeroRunListArgs, ZeroRunRow } from "./zero-run-types";
-import { ZERO_PENDING, ZeroNoClientContext, ZeroReadStartingContext, useZeroConnection, useZeroConnectionWait, useZeroNoClientReason, useZeroWait } from "./zero-connection";
+import { ZERO_PENDING, ZeroNoClientContext, ZeroReadStartingContext, useZeroConnection, useZeroConnectionWait, useZeroNoClientReason, useZeroPendingDeadline, useZeroWait } from "./zero-connection";
 import { markFirstRows, markToken, useReportFallback, type FallbackReason } from "./page-reads";
 import { ANALYSIS_FILE_PAGE, queries } from "../../../services/zero/src/queries";
 import type { BoardPart } from "@/data/analyze-board";
@@ -134,8 +134,13 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
 
 type DisplayView = { addListener(listener: (row: unknown, resultType?: string) => void): () => void; destroy(): void };
 
-/** Bind display snapshots and revocation markers to one identity, resource, and replica lifecycle. */
+/** A display read that REST answers once its replica has been silent past the deadline. */
 function useZeroDisplay(resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string) {
+  return useZeroPendingDeadline(useZeroDisplayAnswer(resourceKey, materialize, enabled, read), resourceKey ?? "");
+}
+
+/** Bind display snapshots and revocation markers to one identity, resource, and replica lifecycle. */
+function useZeroDisplayAnswer(resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string) {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
   const wait = useZeroWait(zero);
@@ -197,6 +202,11 @@ type FileView = { addListener(listener: (rows: unknown, resultType: string) => v
 /** Every file of an analysis, walked a replica page at a time; undefined until each page is
  *  complete, and a revocation marker once rows it had are taken away, so REST answers instead. */
 export function useZeroAnalysisFiles(analysisId: string | undefined, enabled: boolean): ZeroAnalysisFile[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  return useZeroPendingDeadline(useZeroAnalysisFilesAnswer(analysisId, enabled), analysisId ?? "");
+}
+
+/** The walk's answer before the deadline ends a pending one: files, a revocation marker, pending or undefined. */
+function useZeroAnalysisFilesAnswer(analysisId: string | undefined, enabled: boolean): ZeroAnalysisFile[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
   const wait = useZeroWait(zero);
@@ -278,7 +288,12 @@ type ZeroRowsOptions = { readonly keepWhilePending?: boolean; readonly read?: st
 
 /** The replica's rows once complete, kept through a reconnect. Pending while a replica will answer (the id before's rows with `keepWhilePending`); undefined, so REST answers,
  *  when none will or it answers none (pending with `emptyIsPending`). With `emptyIsAnswer` an empty answer is `[]`; otherwise it is a revocation once shown rows go. */
-export function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, { emptyIsPending = false, keepWhilePending = false, emptyIsAnswer = false, read: readName }: ZeroRowsOptions = {}): Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+export function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, options: ZeroRowsOptions = {}): Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  return useZeroPendingDeadline(useZeroRowsAnswer(id, open, pick, enabled, options), id ?? "");
+}
+
+/** The rows' answer before the deadline ends a pending one: rows, a revocation marker, pending or undefined. */
+function useZeroRowsAnswer<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, { emptyIsPending = false, keepWhilePending = false, emptyIsAnswer = false, read: readName }: ZeroRowsOptions): Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
   const { wait, connected, epoch } = useZeroConnectionWait(zero);

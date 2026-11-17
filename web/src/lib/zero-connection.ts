@@ -5,6 +5,32 @@ import { markConnected, type FallbackReason } from "./page-reads";
 /** Returned while a replica will answer and has not yet; a page waits instead of reading REST. */
 export const ZERO_PENDING = "pending";
 
+// 2026-11-16: a connected replica held the Runs page on "loading…" for 14 s; a normal load takes about 1 s.
+export const ZERO_WAIT_DEADLINE_MS = 3_000;
+
+/** Why a read fell back to REST: its replica, connected or still starting, had delivered nothing within the deadline. */
+export const ZERO_SLOW = "slow";
+
+/** Why a read gave up waiting for its replica, and how long it waited. */
+export type ZeroSlow = { readonly reason: typeof ZERO_SLOW; readonly waitedMs: number };
+
+/** The fallback once a read waiting under *key* has waited the deadline; one timer, cleared when the wait ends. */
+export function useZeroSlow(waiting: boolean, key: string): ZeroSlow | undefined {
+  const [slow, setSlow] = useState<{ key: string; fallback: ZeroSlow }>();
+  useEffect(() => {
+    if (!waiting) return undefined;
+    const started = Date.now();
+    const timer = setTimeout(() => setSlow({ key, fallback: { reason: ZERO_SLOW, waitedMs: Date.now() - started } }), ZERO_WAIT_DEADLINE_MS);
+    return () => { clearTimeout(timer); setSlow(undefined); };
+  }, [waiting, key]);
+  return waiting && slow?.key === key ? slow.fallback : undefined;
+}
+
+/** *answer*, or undefined (REST answers) once a read still pending under *key* has waited past the deadline. */
+export function useZeroPendingDeadline<Answer>(answer: Answer, key: string): Answer | undefined {
+  return useZeroSlow(answer === ZERO_PENDING, key) ? undefined : answer;
+}
+
 // True while a replica for this viewer is on its way (token fetch, first connect); `ZeroReadProvider` sets it.
 export const ZeroReadStartingContext = createContext(false);
 

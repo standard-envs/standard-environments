@@ -1,0 +1,32 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/eq-09a-slow-replica"
+  at: "2026-11-17T03:43:26Z"
+  kind: reread
+  status: pass
+  method: "Re-read zero-display-sync.md lines 1-12, the leaderboard fallback paragraph (64-112) and the whole Runs-page section (236-262), and grepped the rest for wait, pending, fallback and timer; re-read live-events.md lines 905-960 (the allowed-waits list) and grepped it for Zero. Checked each against web/src/lib/zero-connection.ts, zero-reads.tsx and zero-leaderboard-page.ts as changed. Did not read the other sections of either note."
+  details: "Adds the 3 s deadline (ZERO_WAIT_DEADLINE_MS, 2026-11-16): a table row and tests line in zero-display-sync.md, a sentence on the leaderboard page's fallbackReady, three corrected line numbers, and the one-shot deadline in live-events.md's allowed waits."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-09a-slow-replica"
+  at: "2026-11-17T03:43:26Z"
+  kind: reread
+  status: pass
+  method: "Re-read zero-display-sync.md lines 1-12, the leaderboard fallback paragraph (64-112) and the whole Runs-page section (236-262), and grepped the rest for wait, pending, fallback and timer; re-read live-events.md lines 905-960 (the allowed-waits list) and grepped it for Zero. Checked each against web/src/lib/zero-connection.ts, zero-reads.tsx and zero-leaderboard-page.ts as changed. Did not read the other sections of either note."
+  details: "Adds the 3 s deadline (ZERO_WAIT_DEADLINE_MS, 2026-11-16): a table row and tests line in zero-display-sync.md, a sentence on the leaderboard page's fallbackReady, three corrected line numbers, and the one-shot deadline in live-events.md's allowed waits."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/eq-09a-slow-replica"
+  at: "2026-11-17T03:43:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for useZeroRows, ZERO_PENDING, useZeroWait, useZeroConnectionWait, fallbackReady, useZeroAnalysisFiles, useZeroLeaderboardPage, zero-connection, useZeroSlow and ZERO_WAIT: no match in any. Did not read the notes."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-09a-slow-replica"
+  at: "2026-11-17T03:43:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for useZeroRows, ZERO_PENDING, useZeroWait, useZeroConnectionWait, fallbackReady, useZeroAnalysisFiles, useZeroLeaderboardPage, zero-connection, useZeroSlow and ZERO_WAIT: no match in any. Did not read the notes."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/eq-09a-slow-replica"
+  at: "2026-11-17T03:43:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for useZeroRows, ZERO_PENDING, useZeroWait, useZeroConnectionWait, fallbackReady, useZeroAnalysisFiles, useZeroLeaderboardPage, zero-connection, useZeroSlow and ZERO_WAIT: no match in any. Did not read the notes."

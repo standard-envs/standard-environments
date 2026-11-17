@@ -1,0 +1,75 @@
+import { act, renderHook } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS, useZeroPendingDeadline, useZeroSlow } from "./zero-connection";
+
+beforeEach(() => { vi.useFakeTimers(); });
+afterEach(() => { vi.useRealTimers(); });
+
+/** Advance the fake clock by *ms*, letting the state its timers set settle. */
+const elapse = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
+
+it("says nothing before the deadline, then the reason and the time waited, once", () => {
+  const { result } = renderHook(() => useZeroSlow(true, "runs"));
+  elapse(ZERO_WAIT_DEADLINE_MS - 1);
+  expect(result.current).toBeUndefined();
+  elapse(1);
+  expect(result.current).toEqual({ reason: "slow", waitedMs: ZERO_WAIT_DEADLINE_MS });
+  const first = result.current;
+  elapse(10 * ZERO_WAIT_DEADLINE_MS);
+  expect(result.current).toBe(first);
+});
+
+it("leaves no timer and no fallback when rows end the wait before the deadline", () => {
+  const { result, rerender } = renderHook(({ waiting }) => useZeroSlow(waiting, "runs"), { initialProps: { waiting: true } });
+  elapse(ZERO_WAIT_DEADLINE_MS - 1);
+  rerender({ waiting: false });
+  expect(vi.getTimerCount()).toBe(0);
+  elapse(ZERO_WAIT_DEADLINE_MS);
+  expect(result.current).toBeUndefined();
+});
+
+it("clears its timer when the read unmounts during the wait", () => {
+  const view = renderHook(() => useZeroSlow(true, "runs"));
+  expect(vi.getTimerCount()).toBe(1);
+  view.unmount();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("gives each read its own deadline: a new key starts the wait again, with no render that says slow", () => {
+  const rendered: unknown[] = [];
+  const { result, rerender } = renderHook(({ key }) => { const slow = useZeroSlow(true, key); rendered.push(slow); return slow; }, { initialProps: { key: "a" } });
+  elapse(ZERO_WAIT_DEADLINE_MS);
+  expect(result.current).toBeDefined();
+  rendered.length = 0;
+  rerender({ key: "b" });
+  expect(rendered.length).toBeGreaterThan(0);
+  expect(rendered.every((slow) => slow === undefined)).toBe(true);
+  expect(result.current).toBeUndefined();
+  elapse(ZERO_WAIT_DEADLINE_MS - 1);
+  expect(result.current).toBeUndefined();
+  elapse(1);
+  expect(result.current).toMatchObject({ reason: "slow" });
+});
+
+it("starts a fresh wait each time the same read goes pending again", () => {
+  const { result, rerender } = renderHook(({ waiting }) => useZeroSlow(waiting, "runs"), { initialProps: { waiting: true } });
+  elapse(ZERO_WAIT_DEADLINE_MS);
+  expect(result.current).toBeDefined();
+  rerender({ waiting: false });
+  rerender({ waiting: true });
+  expect(result.current).toBeUndefined();
+  elapse(ZERO_WAIT_DEADLINE_MS - 1);
+  expect(result.current).toBeUndefined();
+});
+
+it("turns a pending answer into REST's undefined past the deadline and passes every other answer through", () => {
+  const { result, rerender } = renderHook(({ answer }: { answer: string | typeof ZERO_PENDING }) => useZeroPendingDeadline(answer, "runs"), { initialProps: { answer: ZERO_PENDING } });
+  expect(result.current).toBe(ZERO_PENDING);
+  elapse(ZERO_WAIT_DEADLINE_MS - 1);
+  expect(result.current).toBe(ZERO_PENDING);
+  elapse(1);
+  expect(result.current).toBeUndefined();
+  rerender({ answer: "rows" });
+  expect(result.current).toBe("rows");
+});

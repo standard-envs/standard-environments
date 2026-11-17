@@ -965,7 +965,10 @@ authorization and durable evidence rules.
   `web/src/lib/zero-reads.tsx` renews its sync credential after 4 min, retries failed or
   revoked connections after 30 s and skewed ones after 30 s, then 60, doubling up to the
   longest delay a timer takes (back to 30 once a client runs a whole refresh unskewed), and gives each token mint Zero's own 10 s connect
-  deadline. Those are credential renewal, failure backoff, one-shot deadline and recovery waits; classify them by expiry and retry behavior, not as blind
+  deadline. `web/src/lib/zero-connection.ts` gives each read that waits for the replica one more one-shot deadline,
+  `ZERO_WAIT_DEADLINE_MS` (3 s, 2026-11-16, after a connected replica held the Runs page on "loading…" for 14 s): `useZeroSlow` arms it while
+  the read is pending, and rows, a new read id or an unmount clear it. When it passes, REST answers once, and the replica's rows replace REST's
+  when they arrive. Those are credential renewal, failure backoff, one-shot deadline and recovery waits; classify them by expiry and retry behavior, not as blind
   reads of unchanged application state.
 - `infra/main-vm/ge-release.sh` reads the release object every 30 s, and
   `infra/main-vm/set-release.sh` reads its generation-bound guest report every 5 s. The

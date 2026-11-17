@@ -11,7 +11,7 @@ import { AUTH_RECHECK_SECONDS } from "../../../services/zero/src/auth-recheck";
 import { useIdentity } from "@/lib/identity";
 import { useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
 import { markFirstRows, useReportFallback, type FallbackReason } from "@/lib/page-reads";
-import { useZeroNoClientReason, useZeroWait } from "@/lib/zero-connection";
+import { useZeroNoClientReason, useZeroSlow, useZeroWait } from "@/lib/zero-connection";
 
 /** Rows a Zero page shows at once, as the REST route's `limit`. */
 const PAGE_SIZE = 50;
@@ -207,8 +207,10 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
     const disconnectedPriorRow = !connected && snapshot.row !== undefined;
     freshAfter = clientReplaced || disconnectedPriorRow ? Infinity : snapshot.removedAt;
   }
-  // REST waits while a replica will answer (`useZeroWait`), and answers once Zero says there is no row.
-  const fallbackReady = Number.isFinite(freshAfter) && (!enabled || !process.env.NEXT_PUBLIC_GE_ZERO_URL || !wait || fallbackKey === key || freshAfter > 0);
+  // The wait ends at the deadline, unless a row is shown or a revocation owes a read made after it (`freshAfter` above zero).
+  const slow = useZeroSlow(enabled && !!process.env.NEXT_PUBLIC_GE_ZERO_URL && !row && wait && fallbackKey !== key && freshAfter <= 0, key);
+  // REST waits while a replica will answer (`useZeroWait`) up to the deadline, and answers once Zero says there is no row.
+  const fallbackReady = Number.isFinite(freshAfter) && (!enabled || !process.env.NEXT_PUBLIC_GE_ZERO_URL || !wait || !!slow || fallbackKey === key || freshAfter > 0);
   // Why REST answers in this page's place, in the order `fallbackReady` tests them; a disabled read is REST by design.
   let reason: FallbackReason | undefined;
   if (!enabled || !args || row || !fallbackReady) reason = undefined;
