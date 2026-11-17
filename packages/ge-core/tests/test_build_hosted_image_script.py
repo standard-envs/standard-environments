@@ -1332,7 +1332,8 @@ def test_an_uncommitted_dockerfile_or_ignore_edit_names_a_new_image(
 
 # Review note (PR 2111: "remove review-history labels from test docstrings"): a
 # `PR <n> review:` prefix is how this file marks a test added for a review finding
-# (Code rule 1), and the PR number it names cannot go stale.
+# (Code rule 1), and the PR number it names cannot go stale. This one note covers
+# every such docstring in the file (Code rule 3: state a fact once).
 def test_a_zero_command_without_its_bundle_digest_is_refused(tmp_path: Path) -> None:
     """PR 2111 review: the bundle step refuses a build without its file's SHA-256, so
     build_command refuses to write a Zero command that lacks one."""
@@ -1677,7 +1678,7 @@ def test_a_second_refusal_or_an_unchanged_bundle_builds_no_more(
 def test_a_release_already_tagged_is_reused_without_reading_alpine(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
-    """Review of PR 09b: Deploy finds the `sha-` tag Build images pushed and reuses it
+    """PR 2081 review: Deploy finds the `sha-` tag Build images pushed and reuses it
     as before, so it needs neither Alpine's index nor another tag write."""
     mod = _load()
     _zero_repo(tmp_path, monkeypatch, mod, ["20261020-r0"])
@@ -1702,7 +1703,7 @@ def test_a_release_already_tagged_is_reused_without_reading_alpine(
 def test_the_last_stage_names_its_base_and_fetched_packages_past_from_flags(
     tmp_path: Path,
 ) -> None:
-    """Review of PR 09b: `FROM --platform=...` still yields the base, and the packages
+    """PR 2081 review: `FROM --platform=...` still yields the base, and the packages
     come from the last stage's `apk fetch` steps, so no hand list can drift from it."""
     mod = _load()
     dockerfile = tmp_path / "Dockerfile"
