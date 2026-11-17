@@ -847,6 +847,27 @@ it("an expiry on one read does not skip the wait of the next", async () => {
   }
 });
 
+it("an empty window kept for a silent next window shows until the deadline, then REST answers", async () => {
+  slowReplica();
+  try {
+    /** Show what one window of the list returns, keeping the last window until its own first answer. */
+    function Probe({ id }: { id: string }) { return <span data-testid="rows">{shownRuns(useZeroRows<{ jobId: string }>(id, openRows, pickRow, true, { emptyIsAnswer: true, keepWhilePending: true }))}</span>; }
+    const view = render(<ZeroReadProvider><Probe id="a" /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.listeners).toHaveLength(1));
+    act(() => sync.listeners[0]([], "complete"));
+    expect(screen.getByTestId("rows")).toHaveTextContent("empty");
+    view.rerender(<ZeroReadProvider><Probe id="b" /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.listeners).toHaveLength(2));
+    expect(screen.getByTestId("rows")).toHaveTextContent("empty");
+    await elapse(ZERO_WAIT_DEADLINE_MS - MARGIN_MS);
+    expect(screen.getByTestId("rows")).toHaveTextContent("empty");
+    await elapse(2 * MARGIN_MS);
+    expect(screen.getByTestId("rows")).toHaveTextContent("rest");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("keeps the REST read on screen when the first client mounts after the deadline", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");

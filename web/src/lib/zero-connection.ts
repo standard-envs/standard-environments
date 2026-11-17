@@ -30,9 +30,9 @@ export function useZeroSlow(waiting: boolean, key: string): ZeroSlow | undefined
   return waiting && slow?.key === key ? slow.fallback : undefined;
 }
 
-/** *answer*, or undefined (REST answers) once a read still pending under *key* has waited past the deadline. */
-export function useZeroPendingDeadline<Answer>(answer: Answer, key: string): Answer | undefined {
-  return useZeroSlow(answer === ZERO_PENDING, key) ? undefined : answer;
+/** *answer*, or undefined (REST answers) once a read pending under *key*, or one shown *alsoWaiting* for it, has waited past the deadline. */
+export function useZeroPendingDeadline<Answer>(answer: Answer, key: string, alsoWaiting = false): Answer | undefined {
+  return useZeroSlow(answer === ZERO_PENDING || alsoWaiting, key) ? undefined : answer;
 }
 
 // True while a replica for this viewer is on its way (token fetch, first connect); `ZeroReadProvider` sets it.

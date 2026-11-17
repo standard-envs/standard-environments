@@ -296,10 +296,14 @@ type ZeroRowsOptions = { readonly keepWhilePending?: boolean; readonly read?: st
 /** The replica's rows once complete, kept through a reconnect. Pending while a replica will answer (the id before's rows with `keepWhilePending`); undefined, so REST answers,
  *  when none will or it answers none (pending with `emptyIsPending`). With `emptyIsAnswer` an empty answer is `[]`; otherwise it is a revocation once shown rows go. */
 export function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, options: ZeroRowsOptions = {}): Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  // Review finding (`keepWhilePending` holds a silent replica's old window), shown invalid: held rows are rows shown, which the spec
-  // keeps through a silent replica; only a read with nothing to show reads REST at the deadline.
-  return useZeroPendingDeadline(useZeroRowsAnswer(id, open, pick, enabled, options), useDeadlineKey(id));
+  // Review finding (`keepWhilePending` holds a silent replica's old window) stands for held rows: they are rows shown, which the spec
+  // keeps through a silent replica. A held empty window shows nothing, so `KEPT_EMPTY` still runs the deadline.
+  const answer = useZeroRowsAnswer(id, open, pick, enabled, options);
+  return useZeroPendingDeadline(answer, useDeadlineKey(id), answer === KEPT_EMPTY);
 }
+
+/** The empty window `keepWhilePending` holds for an id still waiting; the one array the deadline takes for no rows shown. */
+const KEPT_EMPTY: never[] = [];
 
 /** The rows' answer before the deadline ends a pending one: rows, a revocation marker, pending or undefined. */
 function useZeroRowsAnswer<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, { emptyIsPending = false, keepWhilePending = false, emptyIsAnswer = false, read: readName }: ZeroRowsOptions): Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
@@ -338,7 +342,8 @@ function useZeroRowsAnswer<Row>(id: string | undefined, open: (zero: Zero<Schema
     const mine = read?.zero === zero && read.id === id;
     // Rows shown stay through a disconnect and the reconnect's re-sync, until a complete answer replaces them.
     if (mine && read.rows) return { answer: read.rows };
-    const kept = keepWhilePending && read?.zero === zero ? (read.id === id ? read.held : read.rows ?? read.held) : undefined;
+    const heldRows = keepWhilePending && read?.zero === zero ? (read.id === id ? read.held : read.rows ?? read.held) : undefined;
+    const kept = heldRows && !heldRows.length ? KEPT_EMPTY : heldRows;
     if (!connected) return wait ? { answer: kept ?? ZERO_PENDING } : { answer: undefined, reason: "not-answering" };
     if (!mine || read.epoch !== epoch || !read.complete) return { answer: kept ?? ZERO_PENDING };
     if (read.revokedAt !== undefined) return { answer: { zeroReadRevokedAt: read.revokedAt }, reason: "withdrawn" };
