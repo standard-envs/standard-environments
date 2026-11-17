@@ -9,9 +9,8 @@ from uuid import UUID
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from ge_api.services.analyze_rebuild import rebuild_owner
+from ge_api.services.analyze_rebuild import LISTING, rebuild_owner
 from ge_api.services.pass_timing import pass_lap, timed_pass
-from ge_api.services.public_benchmarks import refresh_listed
 from ge_worker.activity_heartbeat import heartbeating
 from ge_worker.workflows.analyze_rebuild import AnalyzeRebuildInput
 
@@ -39,21 +38,14 @@ class AnalyzeRebuildActivities:
             async with heartbeating():
                 rebuilt = await rebuild_owner(self.sessions, request.kind, owner)
                 tally.counts["again"] = int(rebuilt.again)
-                try:
-                    # Review (PR 04, a failed pass still launches watched groups) does
-                    # not hold: main did too, a watched group on a marked board raises
-                    # instead of launching, and a launched group's digest skips it on
-                    # the rerun.
-                    if not rebuilt.again and self.launch_watched is not None:
-                        with pass_lap("watched"):
-                            await self.launch_watched(request.kind, owner)
-                finally:
-                    # Review (PR 1529, refresh after score-follow passes) does not hold:
-                    # since #1525 the score drain asks for this pass for every benchmark
-                    # it marked (score_projection), so a scored run reaches the listing.
-                    if request.kind == "benchmark":
-                        with pass_lap("listing"):
-                            await refresh_listed(self.sessions, owner)
+                # Review (PR 04, a failed pass still launches watched groups) does not
+                # hold: main did too, a watched group on a marked board raises instead
+                # of launching, and a launched group's digest skips it on the rerun.
+                # A listing's pass only refreshes it and launches no watched group.
+                launch = None if request.kind == LISTING else self.launch_watched
+                if not rebuilt.again and launch is not None:
+                    with pass_lap("watched"):
+                        await launch(request.kind, owner)
                 if rebuilt.failed:
                     raise ApplicationError(
                         "a rebuild step failed and kept its marks",

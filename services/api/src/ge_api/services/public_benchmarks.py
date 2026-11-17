@@ -14,8 +14,9 @@ from uuid import UUID
 import sqlalchemy as sa
 from pydantic import JsonValue
 from sqlalchemy.dialects.postgresql import array, insert
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from sqlalchemy.orm import InstrumentedAttribute
+from sqlalchemy.ext.asyncio import AsyncSession, async_session, async_sessionmaker
+from sqlalchemy.orm import InstrumentedAttribute, Session
+from sqlalchemy.util import await_only
 
 from ge_api.db.base import in_arrays, text_array
 from ge_api.db.tables import (
@@ -61,7 +62,12 @@ from ge_api.schemas import (
     TaskRead,
 )
 from ge_api.services.analyze_parts import Part
-from ge_api.services.analyze_rebuild import request_rebuilds
+from ge_api.services.analyze_rebuild import (
+    LISTING,
+    REBUILD_KEY,
+    RUN_FINISHED_KEY,
+    request_rebuilds,
+)
 from ge_api.services.analyze_stats import (
     page_selection,
     public_measures,
@@ -1052,8 +1058,8 @@ async def refresh_listed(
 
 
 async def ask_unsourced_listings(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Ask a pass, marking no board, for each listing missing a `SOURCED` digest or on
-    an older `SHAPE`, so a deployment adding a part or field reaches it; a count."""
+    """Ask the refresh of each listing missing a `SOURCED` digest or on an older
+    `SHAPE`, so a deployment adding a part or field reaches it; a count."""
     # A pass that raises keeps no digest, so its listing is asked again each deployment,
     # as a board whose build fails is; a pass that commits keeps them all (`SOURCED`).
     async with sessions() as session, session.begin():
@@ -1067,5 +1073,62 @@ async def ask_unsourced_listings(sessions: async_sessionmaker[AsyncSession]) -> 
                 )
             )
         )
-        request_rebuilds(session, [("benchmark", listed_id) for listed_id in listed])
+        request_rebuilds(session, [(LISTING, listed_id) for listed_id in listed])
     return len(listed)
+
+
+async def behind_listings(session: AsyncSession) -> set[tuple[str, UUID]]:
+    """Each listing never refreshed, or whose board changed after its last refresh, as
+    the start pass's owners, so it recovers a refresh start that was lost or failed."""
+    behind = await session.scalars(
+        sa.select(PublicBenchmark.benchmark_id)
+        .outerjoin(
+            AnalyzeModelStats,
+            AnalyzeModelStats.settings_id == PublicBenchmark.settings_id,
+        )
+        .where(
+            PublicBenchmark.refreshed_at.is_(None)
+            | (AnalyzeModelStats.computed_at > PublicBenchmark.refreshed_at)
+        )
+    )
+    return {(LISTING, benchmark_id) for benchmark_id in behind}
+
+
+async def ask_setup_listing(session: AsyncSession, settings_id: UUID) -> None:
+    """Ask the refresh of the listing that reads this setup's board, once this session's
+    commit lands; a setup no listing reads asks nothing."""
+    listed = await session.scalars(
+        sa.select(PublicBenchmark.benchmark_id).where(
+            PublicBenchmark.settings_id == settings_id
+        )
+    )
+    request_rebuilds(session, [(LISTING, benchmark_id) for benchmark_id in listed])
+
+
+def ask_listings_on_commit(sync_session: Session) -> None:
+    """`before_commit` listener: ask the refresh of each listed benchmark this commit
+    asks a pass for, beside that pass; a savepoint release fires it and is skipped."""
+    session = async_session(sync_session)
+    if session is None or sync_session.in_nested_transaction():
+        return
+    info = sync_session.info
+    asked = {owner for kind, owner in info.get(REBUILD_KEY, ()) if kind == "benchmark"}
+    if not asked:
+        return
+    listed = set(
+        await_only(
+            session.scalars(
+                sa.select(PublicBenchmark.benchmark_id).where(
+                    PublicBenchmark.benchmark_id.in_(asked)
+                )
+            )
+        )
+    )
+    # A run's last job skips its listing's gap too, as it skips the benchmark's.
+    ended = {
+        owner
+        for kind, owner in info.get(RUN_FINISHED_KEY, ())
+        if kind == "benchmark" and owner in listed
+    }
+    request_rebuilds(session, [(LISTING, owner) for owner in ended], run_finished=True)
+    request_rebuilds(session, [(LISTING, owner) for owner in listed - ended])

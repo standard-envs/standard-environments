@@ -1,0 +1,33 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-07-listing-own-event"
+  at: "2026-11-17T05:27:47Z"
+  kind: reread
+  status: pass
+  method: "Re-read against this branch's analyze_rebuild.py, public_benchmarks.py, analyze_stats.py, cli.py, db/session.py and the worker activity: the listing paragraph under Marks and the rebuild, the CLI and control-worker start sentences, the step-failed sentence and the timing-line phases. The rest of the note was not re-read."
+  details: "A public listing's refresh is its own owner kind (listing) with its own workflow, asked by a commit asking a listed benchmark's pass, the setup stamp and listing-only changes; setups build first; the start pass recovers listings behind their board; the CLI runs listings last."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-07-listing-own-event"
+  at: "2026-11-17T05:27:48Z"
+  kind: reread
+  status: pass
+  method: "Re-read the added listing-ask paragraph after the analyze-rebuild-ask sentence against ask_listings_on_commit, ask_setup_listing and behind_listings on this branch. The rest of the note was not re-read."
+  details: "Listing refreshes are asked as their own analyze-rebuild owner and recovered by the start pass."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-07-listing-own-event"
+  at: "2026-11-17T05:27:48Z"
+  kind: reread
+  status: pass
+  method: "Re-read the public site's listing section against public_benchmarks.py, custom_benchmarks.refresh_listings, benchmark_publishing.set_listed, leaderboard_model_refresh._stamp_built and cli._run_asked_passes on this branch. The rest of the note was not re-read."
+  details: "The listing's refresh runs in its own workflow; commit, stamp and listing-only asks; setups first; the CLI refreshes the listing last."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-07-listing-own-event"
+  at: "2026-11-17T05:27:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board.md changed. Searched the note for listing, refresh_listed, analyze-rebuild, rebuild_owner, behind_listings and public_benchmarks: no match about the listing refresh. The note was not read in full."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/eq-07-listing-own-event"
+  at: "2026-11-17T05:27:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because live-events.md changed. Searched the note for listing, refresh_listed, analyze-rebuild, rebuild_owner, behind_listings and public_benchmarks: no match. The note was not read in full."

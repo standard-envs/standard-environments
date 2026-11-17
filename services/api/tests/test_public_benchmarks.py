@@ -48,7 +48,7 @@ from ge_api.db.tables import (
 from ge_api.public_benchmark_schemas import PublicAnalysis, PublicLeaderboard
 from ge_api.schemas import LeaderboardRoundUsage
 from ge_api.services import public_benchmarks
-from ge_api.services.analyze_rebuild import REBUILD_KEY
+from ge_api.services.analyze_rebuild import LISTING, REBUILD_KEY
 from ge_api.services.benchmark_publishing import set_published
 from ge_api.services.controlled_taxonomy import persist_controlled_taxonomy
 from ge_api.services.custom_benchmarks import repoint_members, set_member_order
@@ -578,7 +578,7 @@ async def test_a_taxonomy_correction_asks_for_a_pass(session, users):
             }
         ],
     }
-    for asked in ({("benchmark", listing.benchmark_id)}, None):
+    for asked in ({(LISTING, listing.benchmark_id)}, None):
         session.sync_session.info.pop(REBUILD_KEY, None)
         await persist_controlled_taxonomy(
             session,
@@ -629,7 +629,7 @@ async def test_an_unpublished_benchmark_takes_its_runs_off_listings(session, use
     await set_published(session, admin, other.benchmark_id, published=False)
     await _refresh(session, listing)
     assert (await _parts(session, listing))["runs:0"] == before
-    assert ("benchmark", listing.benchmark_id) in session.sync_session.info[REBUILD_KEY]
+    assert (LISTING, listing.benchmark_id) in session.sync_session.info[REBUILD_KEY]
 
 
 async def test_a_dataset_publication_asks_every_listing_for_a_pass(
@@ -641,7 +641,7 @@ async def test_a_dataset_publication_asks_every_listing_for_a_pass(
     session.sync_session.info.pop(REBUILD_KEY, None)
     report = await publisher_factory(valid_storage()).publish(canonical_import)
     assert report.status == "accepted"
-    assert ("benchmark", listing.benchmark_id) in session.sync_session.info[REBUILD_KEY]
+    assert (LISTING, listing.benchmark_id) in session.sync_session.info[REBUILD_KEY]
 
 
 async def test_a_followed_version_asks_for_a_pass(session, users):

@@ -13,13 +13,16 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.background import retry_beside, run_beside
-from ge_api.services.pass_timing import timed_pass
+from ge_api.services.pass_timing import pass_lap, timed_pass
 
 logger = logging.getLogger(__name__)
 
 #: Where a session keeps the owners whose rebuild its commit asks for.
 REBUILD_KEY = "ge_analyze_rebuilds"
 RUN_FINISHED_KEY = "ge_analyze_rebuilds_run_finished"
+#: The kind of a public listing's refresh, keyed by its benchmark. It runs in its own
+#: workflow, so no pass over the benchmark's boards delays it.
+LISTING = "listing"
 #: The start pass's name in logs, and the key of its one retry.
 START_PASS = "analyze rebuild start pass"
 Owner = tuple[str, UUID]
@@ -110,15 +113,17 @@ def _retry_start_pass() -> None:
 
 
 async def ask_owed_rebuilds(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Start each owner still owing a pass, by a board mark or a dirty model setup, and
-    count them; a failed read, or a failed start once all are tried, raises."""
+    """Start each owner still owing a pass, by a board mark, a dirty model setup or a
+    listing behind its board, and count them; a failed read or start raises."""
     from ge_api.services.analyze_stats import marked_owners
+    from ge_api.services.public_benchmarks import behind_listings
 
     # A build clears a held board's setup `dirty`, so a setup is dirty only while it
     # owes a pass, and model setups need no `owed` filter of their own.
     try:
         async with sessions() as session:
             owners = await marked_owners(session, owed=True)
+            owners |= await behind_listings(session)
     except Exception:
         _retry_start_pass()
         raise
@@ -158,10 +163,16 @@ def ask_owed_beside(
 async def rebuild_owner(
     sessions: async_sessionmaker[AsyncSession], kind: str, owner_id: UUID
 ) -> RebuildPass:
-    """One pass over an owner's marked boards and setups: whether a mark arrived during
-    it, and whether a step failed and kept its marks."""
+    """One pass over an owner's marked boards and setups, or a listing's refresh:
+    whether a mark arrived during it, and whether a step failed and kept its marks."""
     from ge_api.services.analyze_stats import BOARD_OWNERS
+    from ge_api.services.public_benchmarks import refresh_listed
 
+    if kind == LISTING:
+        # A failed refresh raises, so its workflow waits and runs it again.
+        with pass_lap("listing"):
+            await refresh_listed(sessions, owner_id)
+        return RebuildPass()
     [owner] = [row for row in BOARD_OWNERS if row.kind == kind]
     return await owner.rebuild(sessions, owner_id)
 

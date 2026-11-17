@@ -24,7 +24,7 @@ from ge_api.db.tables import (
     Task,
 )
 from ge_api.db.tables.identity import User
-from ge_api.services.analyze_rebuild import request_rebuilds
+from ge_api.services.analyze_rebuild import LISTING, request_rebuilds
 from ge_api.services.benchmark_access import (
     benchmark_access,
     benchmark_grant,
@@ -539,7 +539,7 @@ async def update_custom_benchmark(
 async def refresh_listings(
     session: AsyncSession, where: sa.ColumnElement[bool]
 ) -> None:
-    """Ask for a pass over each listing whose benchmark *where* picks: its card and task
+    """Ask the refresh of each listing whose benchmark *where* picks: its card and task
     list copy names and taxonomy labels that no score change rewrites."""
     listed = await session.scalars(
         sa.select(PublicBenchmark.benchmark_id)
@@ -549,7 +549,7 @@ async def refresh_listings(
         )
         .where(where)
     )
-    if owners := [("benchmark", benchmark_id) for benchmark_id in listed]:
+    if owners := [(LISTING, benchmark_id) for benchmark_id in listed]:
         request_rebuilds(session, owners)
 
 

@@ -151,6 +151,16 @@ def _project_scores(session: Session) -> None:
     project_on_commit(session)
 
 
+# Registered after `_project_scores`, so a pass the projection asks has its listing
+# asked too.
+@event.listens_for(Session, "before_commit")
+def _ask_listings(session: Session) -> None:
+    """Ask the refresh of each listed benchmark this transaction asks a pass for."""
+    from ge_api.services.public_benchmarks import ask_listings_on_commit
+
+    ask_listings_on_commit(session)
+
+
 @event.listens_for(Session, "after_commit")
 def _log_job_failures(session: Session) -> None:
     """The production job-failure alert counts these lines (infra/control-plane/dev)."""

@@ -75,7 +75,11 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import SandboxSelection
 from ge_api.services.analysis_findings import backfill_findings
-from ge_api.services.analyze_rebuild import rebuild_owner, set_rebuild_starter
+from ge_api.services.analyze_rebuild import (
+    LISTING,
+    rebuild_owner,
+    set_rebuild_starter,
+)
 from ge_api.services.analyze_stats import mark_default_effort_pages
 from ge_api.services.api_keys import ApiKeyRefused, ApiKeyRepository
 from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
@@ -233,8 +237,7 @@ from ge_api.services.ingest import (
 from ge_api.services.job_deployment import retag_job_deployment
 from ge_api.services.job_logs import lane_output_storage_for
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
-from ge_api.services.pass_timing import pass_lap, timed_pass
-from ge_api.services.public_benchmarks import refresh_listed
+from ge_api.services.pass_timing import timed_pass
 from ge_api.services.reasoning_effort_backfill import (
     READ_CONCURRENCY,
     backfill_reasoning_efforts,
@@ -5582,17 +5585,15 @@ async def _ask_after_command(kind: str, owner: UUID, run_finished: bool) -> None
 
 
 async def _run_asked_passes() -> None:
-    """Run each pass this command's commits asked for, as the worker's does: rebuild the
-    owner's marked boards, then refresh a benchmark's listing."""
+    """Run each pass this command's commits asked for, as the worker's does; a listing's
+    refresh runs last, so it reads the boards the other passes stored."""
     await drain_beside()
-    for kind, owner in sorted(_asked_passes):
+    last = sorted(_asked_passes, key=lambda asked: (asked[0] == LISTING, asked))
+    for kind, owner in last:
         try:
             with timed_pass(kind, owner) as tally:
                 rebuilt = await rebuild_owner(get_sessionmaker(), kind, owner)
                 tally.counts["again"] = int(rebuilt.again)
-                if kind == "benchmark":
-                    with pass_lap("listing"):
-                        await refresh_listed(get_sessionmaker(), owner)
             if rebuilt.failed:
                 raise RuntimeError("a rebuild step failed and kept its marks")
         except Exception as exc:  # noqa: BLE001 -- the command's own commits stand
