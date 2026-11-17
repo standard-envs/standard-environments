@@ -39,6 +39,7 @@ from ge_core.ports.runner import RunStatus
 from ge_worker import service as worker_service
 from ge_worker.activities import JobActivities, job_workflow_id
 from ge_worker.schedules import (
+    Kind,
     Sweep,
     ensure_reconcile,
     housekeeping,
@@ -170,7 +171,9 @@ async def test_the_tick_schedule_of_the_previous_design_is_deleted_too(
     temporal,
 ) -> None:
     """A stack that ran the Schedule-started tick has no second timer after startup."""
-    sweep = Sweep("tick", timedelta(seconds=10), "sweep_batch_status")
+    sweep = Sweep(
+        "tick", timedelta(seconds=10), "sweep_batch_status", Kind.OWN_EVENT, "A tick."
+    )
     tick = _legacy_schedule(sweep, "ge-runs-control", PROD, "ReconcileWorkflow")
     await temporal.client.create_schedule("reconcile.prod", tick)
     for _ in range(100):
@@ -255,7 +258,13 @@ def test_a_disabled_estate_sweep_is_never_a_row_of_the_reconcile() -> None:
 
 async def test_legacy_cli_listing_schedule_is_removed(temporal) -> None:
     """The retired 30-second CLI listing Schedule is deleted by the same cleanup."""
-    legacy = Sweep("cli-model-listing", timedelta(seconds=30), "list_cli_models")
+    legacy = Sweep(
+        "cli-model-listing",
+        timedelta(seconds=30),
+        "list_cli_models",
+        Kind.OWN_EVENT,
+        "A retired listing row.",
+    )
     await _make_legacy(temporal.client, [legacy], PROD)
 
     await ensure_reconcile(
@@ -313,7 +322,15 @@ async def test_two_deployments_on_one_server_keep_their_own_reconcile(temporal) 
     stack's startup never deletes another's, and pre-deployment ones go."""
     settings = WorkerSettings(reconcile_interval_seconds=300)
     # A Schedule from before deployments existed fires at a queue nobody polls.
-    bare = [Sweep("credential-refresh", timedelta(minutes=5), "refresh_credentials")]
+    bare = [
+        Sweep(
+            "credential-refresh",
+            timedelta(minutes=5),
+            "refresh_credentials",
+            Kind.KNOWN_TIME,
+            "A token's known expiry.",
+        )
+    ]
     await _make_legacy(temporal.client, bare, PROD, bare=True)
     await ensure_reconcile(
         temporal.client,
@@ -542,6 +559,83 @@ async def test_a_raising_housekeeping_run_still_logs_its_line_and_still_raises(
     assert raised.value.type == "RuntimeError"
     (line,) = _run_lines(caplog)
     assert re.fullmatch(r"housekeeping row=demo ms=\d+ result=error:RuntimeError", line)
+
+
+#: The rows that are a clock over this system's own event: a message its own write
+#: should have delivered. Each Tier 7 PR (35b to 35e) shortens this list; none grows it.
+OWN_EVENT_ROWS = frozenset(
+    {
+        "automatic-retry-sweep",
+        "batch-status-sweep",
+        "campaign-reconcile",
+        "cli-listing-asks",
+        "compute-usage-asks",
+        "display-preparation-asks",
+        "gateway-route-sweep",
+        "gateway-sync-asks",
+        "human-review-repair",
+        "image-build-progress",
+        "live-preview-sweep",
+        "log-context-purge",
+        "round-registry",
+        "usage-close",
+    }
+)
+
+
+def _every_row() -> tuple[Sweep, ...]:
+    """The registry with every conditional row on, as the fullest deployment has it."""
+    settings = WorkerSettings(
+        reconcile_interval_seconds=300,
+        plugin_trigger_project="proj-1",
+        usage_close_enabled=True,
+    )
+    return housekeeping(settings, identity_sync=timedelta(minutes=5))
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"kind": Kind(0), "reason": "an empty kind"},
+        {"reason": "no kind at all"},
+        {"kind": Kind.OWN_EVENT},
+        {"kind": Kind.OWN_EVENT, "reason": "   "},
+    ],
+    ids=["empty kind", "no kind", "no reason", "blank reason"],
+)
+def test_a_row_with_no_kind_or_no_reason_cannot_be_built(fields) -> None:
+    """The next row added names what it waits for, or the registry will not load."""
+    with pytest.raises((TypeError, ValueError)):
+        Sweep("new-row", timedelta(minutes=5), "sweep_new_row", **fields)
+
+
+def test_every_row_in_every_deployment_names_its_kind_and_reason() -> None:
+    """All of them, conditional rows included, so no deployment's registry holds a row
+    this check never saw."""
+    rows = _every_row()
+
+    assert len({row.schedule_id for row in rows}) == len(rows)
+    for row in rows:
+        assert row.kind and row.reason.strip(), row.schedule_id
+    assert {"remote-lane-reconcile", "plugin-trigger-renew", "secret-gc"} <= {
+        row.schedule_id for row in rows
+    }
+    assert {"usage-close", "workos-identity", "harness-release-sync"} <= {
+        row.schedule_id for row in rows
+    }
+
+
+def test_the_rows_that_are_a_clock_over_our_own_event_are_the_listed_ones() -> None:
+    """A row that re-sends a message this system lost is not added quietly: the next
+    one fails here, and a row's removal shortens the list in the same PR."""
+    own = {row.schedule_id for row in _every_row() if Kind.OWN_EVENT in row.kind}
+
+    assert own == OWN_EVENT_ROWS, (
+        "A housekeeping row of kind OWN_EVENT was added or removed. Our own write "
+        "sends a message for every event, so a clock over it needs a decision: see "
+        "tickets/efficient-queries-performance/35a-usage-row-goes-and-every-run-is-"
+        "timed.md (docs-obs) and okf/architectures/temporal-orchestration.md."
+    )
 
 
 def test_the_harness_release_catalog_is_synced_hourly_unless_disabled() -> None:
