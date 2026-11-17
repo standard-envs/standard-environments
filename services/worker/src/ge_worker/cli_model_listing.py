@@ -33,6 +33,7 @@ from ge_api.services.user_cli_models import (
 )
 from ge_api.services.worker_wakes import worker_wakes
 from ge_core.cli_listing import (
+    ListingCause,
     ListingKind,
     ListingResult,
     ListingRow,
@@ -198,7 +199,12 @@ async def _list_one(deps: ListingDeps, claim: ListingClaim) -> bool:
     provider = MODEL_PROVIDERS[row.provider_id]
     if credential.provider is not provider.credential_provider:
         await _write(
-            sessions, claim, _failed(CatalogUnavailableReason.CREDENTIAL_UNUSABLE)
+            sessions,
+            claim,
+            _failed(
+                CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
+                ListingCause.WRONG_PROVIDER,
+            ),
         )
         return False
     binary: Path | None = None
@@ -223,17 +229,24 @@ async def _list_one(deps: ListingDeps, claim: ListingClaim) -> bool:
                     http=deps.http,
                 )
         except (CredentialUnusable, OAuthRefreshRefused) as exc:
-            # The row keeps only the class; this names the cause (no token text).
-            logger.warning(
-                "listing refresh refused credential=%s: %s", claim.credential_id, exc
-            )
+            # The refusal's message is written by our code, never token text, and
+            # says why.
             await _write(
-                sessions, claim, _failed(CatalogUnavailableReason.CREDENTIAL_UNUSABLE)
+                sessions,
+                claim,
+                _failed(
+                    CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
+                    ListingCause.REFRESH_REFUSED,
+                ),
+                detail=str(exc),
             )
             return False
-        except OAuthRefreshUnavailable:
+        except OAuthRefreshUnavailable as exc:
             await _write(
-                sessions, claim, _failed(CatalogUnavailableReason.PROVIDER_UNAVAILABLE)
+                sessions,
+                claim,
+                _failed(CatalogUnavailableReason.PROVIDER_UNAVAILABLE),
+                detail=str(exc),
             )
             return False
     lock = (
@@ -244,8 +257,15 @@ async def _list_one(deps: ListingDeps, claim: ListingClaim) -> bool:
     async with lock:
         started = await _read_sign_in(sessions, deps.store, claim)
         if started is None:
+            # `_write` never records a revoked credential, so what it records here
+            # is a live credential whose secret the vault no longer holds.
             await _write(
-                sessions, claim, _failed(CatalogUnavailableReason.CREDENTIAL_UNUSABLE)
+                sessions,
+                claim,
+                _failed(
+                    CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
+                    ListingCause.SIGNIN_MISSING,
+                ),
             )
             return False
         result = await _list(deps, row, binary, claim, credential.kind, started)
@@ -350,9 +370,11 @@ def _stored_version(claim: ListingClaim, result: ListingResult) -> str:
     return result.reported_version or claim.version
 
 
-def _failed(reason: CatalogUnavailableReason) -> ListingResult:
+def _failed(
+    reason: CatalogUnavailableReason, cause: ListingCause | None = None
+) -> ListingResult:
     """A listing that never ran, recorded with why."""
-    return ListingResult(reason=reason)
+    return ListingResult(reason=reason, cause=cause)
 
 
 async def _write(
@@ -361,9 +383,11 @@ async def _write(
     result: ListingResult,
     *,
     secret_ref: str | None = None,
+    detail: str | None = None,
 ) -> None:
-    """Record `result` only while the credential is live and holds the secret it
-    listed with; its row is locked first, as revoke and replace lock it."""
+    """Record `result` while the credential is live and holds the secret it listed
+    with, locking its row as revoke and replace do, and log each recorded failure."""
+    version = _stored_version(claim, result)
     async with sessions() as session, session.begin():
         live = sa.select(UserCredential.credential_id).where(
             UserCredential.credential_id == claim.credential_id,
@@ -381,10 +405,24 @@ async def _write(
             credential_id=claim.credential_id,
             # A per-release list is named by the binary's version. An
             # unversioned list stays at the requested key, which is `*`.
-            version=_stored_version(claim, result),
+            version=version,
             models=[model_to_json(model) for model in result.models],
             reason=None if result.reason is None else result.reason.value,
             reported_version=result.reported_version,
+            cause=None if result.cause is None else result.cause.value,
+        )
+    if result.reason is not None:
+        # The line holds ids and our own words, never token, vault or stderr text.
+        logger.warning(
+            "listing failed harness=%s version=%s credential=%s reason=%s "
+            "cause=%s exit=%s detail=%s",
+            claim.harness,
+            version,
+            claim.credential_id,
+            result.reason.value,
+            None if result.cause is None else result.cause.value,
+            result.exit_status,
+            detail,
         )
 
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import shlex
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -148,6 +149,17 @@ async def http():
         yield client
 
 
+def _failure_lines(caplog, credential_id: UUID) -> list[str]:
+    """The sweep's WARNING lines that name this credential."""
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "ge_worker.cli_model_listing"
+        and record.levelno == logging.WARNING
+        and str(credential_id) in record.getMessage()
+    ]
+
+
 def _deps(isolated_engine, store, tmp_path, install, http) -> ListingDeps:
     """The sweep's dependencies over the test database, with `install` as the CLI."""
     return ListingDeps(
@@ -213,9 +225,10 @@ async def _agy(sessions, store, **kwargs) -> UUID:
 
 
 async def test_one_sweep_lists_a_requested_agy_pair_and_clears_it(
-    isolated_engine, sessions, store, tmp_path, http
+    isolated_engine, sessions, store, tmp_path, http, caplog
 ) -> None:
-    """One sweep lists a requested agy pair and clears it."""
+    """One sweep lists a requested agy pair, clears it and logs no failure."""
+    caplog.set_level(logging.WARNING, logger="ge_worker.cli_model_listing")
     credential_id = await _agy(sessions, store)
     cli = FakeCli(tmp_path, _agy_listing(), "1.2.14")
 
@@ -228,12 +241,13 @@ async def test_one_sweep_lists_a_requested_agy_pair_and_clears_it(
     async with sessions() as session:
         row = await read_listing(session, user_id="lister", harness="antigravity-cli")
     entry = row.versions["1.2.14"][str(credential_id)]
-    assert entry["reason"] is None
+    assert entry["reason"] is None and entry["cause"] is None
     assert entry["reported_version"] == "1.2.14"
     # The listing folds agy's tiers into one base (2026-10-02).
     assert entry["models"][0]["id"] == "gemini-3.8-flash"
     assert entry["models"][0]["efforts"] == ["high", "medium", "low"]
     assert row.requested == []
+    assert _failure_lines(caplog, credential_id) == []
 
 
 async def test_a_cursor_list_is_stored_under_the_unversioned_key(
@@ -332,9 +346,10 @@ async def test_a_lease_that_expired_twice_is_recorded_failed(
 
 
 async def test_a_cli_failure_writes_its_reason_and_no_request_remains(
-    isolated_engine, sessions, store, tmp_path, http
+    isolated_engine, sessions, store, tmp_path, http, caplog
 ) -> None:
-    """A cli failure writes its reason and no request remains."""
+    """A cli failure writes its reason and cause, logs once, and no request remains."""
+    caplog.set_level(logging.WARNING, logger="ge_worker.cli_model_listing")
     credential_id = await _agy(sessions, store)
     stderr = FIXTURES / "agy-1.2.14-models-signed-out.stderr"
     cli = FakeCli(tmp_path, f"cat {shlex.quote(str(stderr))} >&2; exit 1", "1.2.14")
@@ -344,9 +359,16 @@ async def test_a_cli_failure_writes_its_reason_and_no_request_remains(
     async with sessions() as session:
         row = await read_listing(session, user_id="lister", harness="antigravity-cli")
     entry = row.versions["1.2.14"][str(credential_id)]
-    assert entry["reason"] == "credential_unusable"
+    assert (entry["reason"], entry["cause"]) == (
+        "credential_unusable",
+        "signin_refused",
+    )
     assert entry["models"] == []
     assert row.requested == []
+    [line] = _failure_lines(caplog, credential_id)
+    assert "harness=antigravity-cli version=1.2.14" in line
+    assert "reason=credential_unusable cause=signin_refused exit=1" in line
+    assert "Please sign in" not in line, "stderr is never logged"
 
 
 async def test_a_request_for_a_revoked_sign_in_is_dropped_unrun(
@@ -697,14 +719,18 @@ def _codex_expiring(refresh_token: str = "rt-seeded", *, seconds: int = 600) -> 
 
 
 @pytest.mark.parametrize(
-    ("status", "reason"),
-    [(400, "credential_unusable"), (503, "provider_unavailable")],
+    ("status", "reason", "cause"),
+    [
+        (400, "credential_unusable", "refresh_refused"),
+        (503, "provider_unavailable", None),
+    ],
 )
 async def test_a_refresh_the_provider_refuses_is_recorded_and_the_cli_never_runs(
-    isolated_engine, sessions, store, tmp_path, status, reason
+    isolated_engine, sessions, store, tmp_path, status, reason, cause, caplog
 ) -> None:
     """Review finding (2026-10-02): the pre-listing refresh and its reasons had no
     test; a token due within the hour is refreshed before the CLI may use it."""
+    caplog.set_level(logging.WARNING, logger="ge_worker.cli_model_listing")
     credential_id = await _seed(
         sessions,
         store,
@@ -727,18 +753,27 @@ async def test_a_refresh_the_provider_refuses_is_recorded_and_the_cli_never_runs
     assert not ran.exists()
     async with sessions() as session:
         row = await read_listing(session, user_id="lister", harness="codex")
-    assert row.versions["0.159.3"][str(credential_id)]["reason"] == reason
+    entry = row.versions["0.159.3"][str(credential_id)]
+    assert (entry["reason"], entry["cause"]) == (reason, cause)
     assert row.requested == []
+    [line] = _failure_lines(caplog, credential_id)
+    assert f"reason={reason} cause={cause} exit=None" in line
+    # The refresh error's message gives the endpoint's HTTP status, never a token.
+    assert f"HTTP {status}" in line and "rt-seeded" not in line
 
 
 @pytest.mark.parametrize(
-    ("harness", "reason"),
-    [("goose", "listing_unsupported"), ("codex", "credential_unusable")],
+    ("harness", "reason", "cause"),
+    [
+        ("goose", "listing_unsupported", None),
+        ("codex", "credential_unusable", "wrong_provider"),
+    ],
 )
 async def test_a_request_no_row_or_provider_can_serve_is_recorded_unrun(
-    isolated_engine, sessions, store, tmp_path, http, harness, reason
+    isolated_engine, sessions, store, tmp_path, http, harness, reason, cause, caplog
 ) -> None:
     """A CLI with no listing row, or an agy sign-in asked to list codex, never runs."""
+    caplog.set_level(logging.WARNING, logger="ge_worker.cli_model_listing")
     credential_id = await _seed(
         sessions,
         store,
@@ -754,7 +789,13 @@ async def test_a_request_no_row_or_provider_can_serve_is_recorded_unrun(
     assert cli.calls == []
     async with sessions() as session:
         row = await read_listing(session, user_id="lister", harness=harness)
-    assert row.versions["1.0.0"][str(credential_id)]["reason"] == reason
+    entry = row.versions["1.0.0"][str(credential_id)]
+    assert (entry["reason"], entry["cause"]) == (reason, cause)
+    [line] = _failure_lines(caplog, credential_id)
+    assert (
+        f"harness={harness} version=1.0.0 credential={credential_id} "
+        f"reason={reason} cause={cause} exit=None"
+    ) in line
 
 
 async def test_a_sign_in_missing_from_the_vault_is_recorded_unusable(
@@ -776,6 +817,83 @@ async def test_a_sign_in_missing_from_the_vault_is_recorded_unusable(
         row = await read_listing(session, user_id="lister", harness="antigravity-cli")
     entry = row.versions["1.2.14"][str(credential_id)]
     assert entry["reason"] == "credential_unusable"
+
+
+async def test_the_two_silent_unusable_verdicts_each_log_the_check_that_made_them(
+    isolated_engine, sessions, store, tmp_path, http, caplog
+) -> None:
+    """2026-11-17: a live codex sign-in stored `credential_unusable` with no log line,
+    so a cache-less run and a missing secret could not be told apart."""
+    caplog.set_level(logging.WARNING, logger="ge_worker.cli_model_listing")
+    codex = await _seed(
+        sessions,
+        store,
+        harness="codex",
+        version="0.169.1",
+        provider=CredentialProvider.OPENAI,
+        secret=_codex_auth(),
+        user_id="codex-user",
+    )
+    agy = await _agy(sessions, store, user_id="agy-user")
+    async with sessions() as session:
+        gone = (await session.get(UserCredential, agy)).secret_ref
+        refs = {gone, (await session.get(UserCredential, codex)).secret_ref}
+    await store.delete(gone)
+    # codex prints its built-in list when it cannot fetch the account's list.
+    bundled = FIXTURES / "codex-0.159.3-debug-models-bundled.json"
+    cli = FakeCli(tmp_path, f"cat {shlex.quote(str(bundled))}", "codex-cli 0.169.1")
+
+    await run_listing_sweep(_deps(isolated_engine, store, tmp_path, cli, http), limit=2)
+
+    async with sessions() as session:
+        listed = await read_listing(session, user_id="codex-user", harness="codex")
+        unread = await read_listing(
+            session, user_id="agy-user", harness="antigravity-cli"
+        )
+    assert listed.versions["0.169.1"][str(codex)]["cause"] == "account_list_failed"
+    assert unread.versions["1.2.14"][str(agy)]["cause"] == "signin_missing"
+    [cacheless] = _failure_lines(caplog, codex)
+    [vaultless] = _failure_lines(caplog, agy)
+    assert "harness=codex version=0.169.1" in cacheless
+    assert "reason=credential_unusable cause=account_list_failed exit=0" in cacheless
+    assert "harness=antigravity-cli version=1.2.14" in vaultless
+    assert "reason=credential_unusable cause=signin_missing exit=None" in vaultless
+    for line in (cacheless, vaultless):
+        assert "rt-seeded" not in line
+        assert not any(ref in line for ref in refs)
+
+
+async def test_a_sign_in_its_models_api_refuses_logs_that_check(
+    isolated_engine, sessions, store, tmp_path, caplog
+) -> None:
+    """claude-code and grok-build list through a models API, so a 401 is a refusal."""
+    caplog.set_level(logging.WARNING, logger="ge_worker.cli_model_listing")
+    secret = "sk-ant-oat01-" + "A9x_Kd3" * 8
+    credential_id = await _seed(
+        sessions,
+        store,
+        harness="claude-code",
+        version="*",
+        provider=CredentialProvider.ANTHROPIC,
+        secret=secret,
+    )
+    cli = FakeCli(tmp_path, "exit 99", "never")
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(401))
+    ) as api:
+        await run_listing_sweep(
+            _deps(isolated_engine, store, tmp_path, cli, api), limit=2
+        )
+
+    async with sessions() as session:
+        row = await read_listing(session, user_id="lister", harness="claude-code")
+    entry = row.versions["*"][str(credential_id)]
+    assert entry["cause"] == "provider_refused"
+    [line] = _failure_lines(caplog, credential_id)
+    assert "harness=claude-code version=*" in line
+    assert "reason=credential_unusable cause=provider_refused exit=None" in line
+    assert secret not in line
 
 
 async def test_a_rotation_refused_because_the_sign_in_was_replaced_writes_nothing(

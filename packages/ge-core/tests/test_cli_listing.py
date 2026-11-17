@@ -16,6 +16,7 @@ from ge_core import cli_listing
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.cli_listing import (
     LISTING_ROWS,
+    ListingCause,
     ListingKind,
     baked_binary,
     list_models_api,
@@ -174,6 +175,7 @@ async def test_a_sign_in_refusal_on_stderr_is_credential_unusable(tmp_path) -> N
     result = await _list(AGY, binary, tmp_path, secret="tok")
 
     assert result.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+    assert (result.cause, result.exit_status) == (ListingCause.SIGNIN_REFUSED, 1)
     assert result.models == ()
 
 
@@ -270,6 +272,7 @@ async def test_a_codex_subscription_that_wrote_no_cache_is_a_dead_sign_in(
     result = await _list(CODEX, binary, tmp_path, secret=_subscription_auth())
 
     assert result.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+    assert (result.cause, result.exit_status) == (ListingCause.ACCOUNT_LIST_FAILED, 0)
     assert result.models == ()
 
 
@@ -306,6 +309,8 @@ async def test_a_listing_that_is_not_json_is_an_invalid_response(tmp_path) -> No
     result = await _list(CODEX, binary, tmp_path, secret=_subscription_auth())
 
     assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
+    # Exit 0 rules out cli_failed, and the registry has no cause for unparseable output.
+    assert (result.cause, result.exit_status) == (None, 0)
 
 
 # -- the baked CLI ---------------------------------------------------------
@@ -369,6 +374,7 @@ async def test_a_rejected_anthropic_token_is_credential_unusable(tmp_path) -> No
         )
 
     assert result.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+    assert result.cause is ListingCause.PROVIDER_REFUSED
 
 
 def test_each_row_names_its_provider_row_and_a_listable_release() -> None:
@@ -647,6 +653,7 @@ async def test_a_failure_without_the_refusal_reads_invalid_response(tmp_path) ->
     result = await _list(AGY, binary, tmp_path, secret="tok")
 
     assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
+    assert (result.cause, result.exit_status) == (ListingCause.CLI_FAILED, 3)
 
 
 async def test_the_home_is_removed_after_a_timeout(tmp_path) -> None:

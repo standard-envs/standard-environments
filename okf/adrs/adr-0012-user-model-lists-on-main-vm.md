@@ -64,7 +64,10 @@ keeps no state on its host and Harbor already installs the picked release per tr
 1. **A list is a stored fact.** Cloud SQL `user_cli_models` holds one row per
    `(user_id, harness)`. Its `versions` JSONB maps a release (`*` for an
    unversioned list) to each sign-in's entry: models, failure reason, `listed_at`
-   and the version the CLI reported. A write replaces the entry in place. Every
+   and the version the CLI reported. Since 2026-11-17 an entry also stores `cause`,
+   the `ListingCause` check that failed the listing, for reasons that several checks
+   can write. A failed relisting that keeps the last good list stores no reason and
+   no cause. No reader reads `cause` yet. A write replaces the entry in place. Every
    reader (picker, judges, admission, a laptop in Shared mode) reads these rows.
 2. **Only the main VM lists.** The worker's CLI listing consumer, enabled by
    `GE_CLI_MODEL_LISTING_ENABLED` (production only), is the one place a vendor CLI
@@ -120,8 +123,13 @@ keeps no state on its host and Harbor already installs the picked release per tr
 5. **With the user's own sign-in only.** Each run gets a fresh 0700 home holding
    only that credential. A due subscription token is refreshed first under the
    credential's refresh lock (ADR-0008), and a rotated sign-in is written back to
-   the vault. A refused refresh stores `credential_unusable` and, since 2026-10-23,
-   logs the refusal's message (never token text) on the worker. A sign-in's entries are dropped when it is revoked or replaced.
+   the vault. A refused refresh stores `credential_unusable` with cause
+   `refresh_refused`. Since 2026-11-17 the worker logs one WARNING for each failed
+   listing it records. The line names the harness, version, credential, reason, cause
+   and exit status, and for a refresh, the error's own message (logged since
+   2026-10-23). It never holds token, vault or stderr text. A request whose two
+   leases expired, which `claim_listings` records as `listing_timed_out`, logs no
+   line. A sign-in's entries are dropped when it is revoked or replaced.
 6. **The next CLI is a row.** `LISTING_ROWS` in `ge_core/cli_listing.py` names each
    harness's command, parser, sign-in file and whether it lists per release; a
    provider row's `effort_suffix_pattern` folds a CLI that lists one slug per tier
@@ -139,7 +147,10 @@ keeps no state on its host and Harbor already installs the picked release per tr
   release, older than the catalog's newest; the vendor CLIs are exempt from the
   14-day dependency age (principal, 2026-09-30).
 - A codex subscription whose run leaves no `models_cache.json` reads
-  `credential_unusable`. A codex API key lists the CLI's bundled catalog, since
+  `credential_unusable` with cause `account_list_failed`. Codex 0.169.1 prints its
+  built-in list whenever its fetch of the account's list fails, so that cause does
+  not prove the sign-in is dead (2026-11-17). A codex API key lists the CLI's
+  bundled catalog, since
   only a subscription fetches a live one.
 - agy has a release row since Harbor `b881e89d` (PR #609), whose installer reads
   the picked version and checks its recorded digests.

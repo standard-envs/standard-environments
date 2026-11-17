@@ -53,12 +53,14 @@ def _entry(
     reason: str | None,
     reported_version: str | None,
     listed_at: datetime,
+    cause: str | None = None,
 ) -> dict[str, Any]:
     """One sign-in's listing at one version, as stored in `versions`."""
     return {
         "models": list(models),
         "listed_at": listed_at.isoformat(),
         "reason": reason,
+        "cause": cause,
         "reported_version": reported_version,
     }
 
@@ -183,6 +185,7 @@ async def record_listing(
     models: Sequence[dict[str, Any]],
     reason: str | None,
     reported_version: str | None,
+    cause: str | None = None,
 ) -> None:
     """Store this sign-in's list at `version` (a failure keeps a good list) and drop
     its queued request; takes the row `FOR UPDATE`, after any credential lock."""
@@ -190,7 +193,11 @@ async def record_listing(
     assert row is not None
     now = await database_now(session)
     entry = _entry(
-        models=models, reason=reason, reported_version=reported_version, listed_at=now
+        models=models,
+        reason=reason,
+        reported_version=reported_version,
+        listed_at=now,
+        cause=cause,
     )
     kept = _kept_list(row.versions, version, str(credential_id))
     if kept is not None and _keeps_last_list(kept[1], reason):

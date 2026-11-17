@@ -38,6 +38,7 @@ from ge_core.ports.secrets import SecretStore
 
 __all__ = [
     "LISTING_ROWS",
+    "ListingCause",
     "ListingFormat",
     "ListingKind",
     "ListingResult",
@@ -75,6 +76,27 @@ class ListingFormat(StrEnum):
     CODEX_MODELS_JSON = "codex_models_json"
     TAB_SEPARATED = "tab_separated"
     CURSOR_MODELS = "cursor_models"
+
+
+class ListingCause(StrEnum):
+    """Which check failed a listing, when several checks can write the same reason."""
+
+    #: The CLI exited 0 without writing the account marker, so it printed its
+    #: built-in list.
+    ACCOUNT_LIST_FAILED = "account_list_failed"
+    #: The CLI's stderr contained the row's sign-in or API-key refusal text.
+    SIGNIN_REFUSED = "signin_refused"
+    #: The provider's models API refused the sign-in (HTTP 401 or 403).
+    PROVIDER_REFUSED = "provider_refused"
+    #: The refresh before the listing was refused, by the token endpoint or a
+    #: local check.
+    REFRESH_REFUSED = "refresh_refused"
+    #: The vault holds no secret at the live credential's `secret_ref`.
+    SIGNIN_MISSING = "signin_missing"
+    #: The sign-in's provider differs from the one the harness's listing row uses.
+    WRONG_PROVIDER = "wrong_provider"
+    #: The CLI exited non-zero without either of the row's refusal texts.
+    CLI_FAILED = "cli_failed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,6 +239,10 @@ class ListingResult:
 
     models: tuple[CatalogModel, ...] = ()
     reason: CatalogUnavailableReason | None = None
+    #: Which check wrote `reason`, when more than one check can write it.
+    cause: ListingCause | None = None
+    #: The listing run's exit status, or None when no CLI run finished.
+    exit_status: int | None = None
     #: The bare version the CLI reported, or None for an API listing.
     reported_version: str | None = None
     #: The sign-in file as the CLI left it, when it rotated the vault's copy.
@@ -618,13 +644,20 @@ async def list_with_cli(
             return None
         return rotated_signin(row, home, seeded)
 
-    def failed(reason: CatalogUnavailableReason) -> ListingResult:
+    def failed(
+        reason: CatalogUnavailableReason, cause: ListingCause | None = None
+    ) -> ListingResult:
         """A failed result that still hands back a sign-in the CLI rotated."""
         return ListingResult(
-            reason=reason, reported_version=reported, rotated_signin=rotation()
+            reason=reason,
+            cause=cause,
+            exit_status=exit_status,
+            reported_version=reported,
+            rotated_signin=rotation(),
         )
 
     reported: str | None = None
+    exit_status: int | None = None
     try:
         try:
             version = await _run(
@@ -650,6 +683,7 @@ async def list_with_cli(
             return failed(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
         except OSError:
             return failed(CatalogUnavailableReason.PROVIDER_UNAVAILABLE)
+        exit_status = listed.returncode
         if listed.returncode != 0:
             # stderr may carry account identifiers; report the class, not text.
             blob = listed.stderr
@@ -658,8 +692,13 @@ async def list_with_cli(
             if (seeded is not None and sign_in and sign_in.encode() in blob) or (
                 api_key and api_key.encode() in blob
             ):
-                return failed(CatalogUnavailableReason.CREDENTIAL_UNUSABLE)
-            return failed(CatalogUnavailableReason.INVALID_RESPONSE)
+                return failed(
+                    CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
+                    ListingCause.SIGNIN_REFUSED,
+                )
+            return failed(
+                CatalogUnavailableReason.INVALID_RESPONSE, ListingCause.CLI_FAILED
+            )
         assert row.output is not None
         try:
             models = _PARSERS[row.output](listed.stdout, provider)
@@ -672,11 +711,17 @@ async def list_with_cli(
             and kind is CredentialKind.OAUTH_SUBSCRIPTION
             and not (home / row.account_marker).is_file()
         ):
-            return failed(CatalogUnavailableReason.CREDENTIAL_UNUSABLE)
+            return failed(
+                CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
+                ListingCause.ACCOUNT_LIST_FAILED,
+            )
         if not models:
             return failed(CatalogUnavailableReason.INVALID_RESPONSE)
         return ListingResult(
-            models=models, reported_version=reported, rotated_signin=rotation()
+            models=models,
+            exit_status=exit_status,
+            reported_version=reported,
+            rotated_signin=rotation(),
         )
     finally:
         shutil.rmtree(home, ignore_errors=True)
@@ -701,4 +746,11 @@ async def list_models_api(
     if not catalog.models and catalog.reason is None:
         # An empty 200 would otherwise overwrite the sign-in's last good list
         return ListingResult(reason=CatalogUnavailableReason.INVALID_RESPONSE)
-    return ListingResult(models=catalog.models, reason=catalog.reason)
+    # Only a 401 or 403 yields credential_unusable here, since registration already
+    # rejects the malformed grok session that the adapter would also refuse.
+    refused = catalog.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+    return ListingResult(
+        models=catalog.models,
+        reason=catalog.reason,
+        cause=ListingCause.PROVIDER_REFUSED if refused else None,
+    )
