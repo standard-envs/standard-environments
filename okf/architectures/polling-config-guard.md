@@ -27,8 +27,9 @@ construction and uses the pinned JavaScript parser for JavaScript, TypeScript an
 Astro configuration. Terraform uses its own bounded comment, string and heredoc
 masking; it is not parsed as JavaScript. Its tests request the shared `parser_setup`
 fixture (`cli/tests/parser_install.py`), which installs the parser's packages through
-`scripts/polling_parser_install.py` only when a declared dependency is missing or not at
-its pinned version, or `pnpm-lock.yaml` differs from the lockfile pnpm last installed.
+`scripts/polling_parser_install.py` only when a declared dependency is missing, has an
+unreadable manifest or is not at its pinned version, or `pnpm-lock.yaml` differs from
+the lockfile pnpm last installed.
 
 Literal workflow job and composite-action steps use the supported shell or Python
 scanner selected by their configuration. Other interpreters require manual review. Compose
