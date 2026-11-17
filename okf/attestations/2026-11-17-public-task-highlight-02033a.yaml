@@ -1,0 +1,53 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/public-task-highlight"
+  at: "2026-11-17T00:37:49Z"
+  kind: reread
+  status: pass
+  method: "Read the shape-digest paragraph, the tasks-part row fields and the Analysis section paragraph against public_benchmarks._SHAPE_DIGEST (now over PublicLeaderboard, PublicAnalysis, PublicMeasures, PublicByTask, PublicTaskChunk), _public_task (domain_key, capability_key from the read's primary terms), ask_unsourced_listings, and landing analysis.ts (tell/onPick) and render.ts (renderTasks picked class); test_a_task_row_names_its_primary_terms_by_key and the pinned digest test failed before and pass after, as do the 8 tests in landing/tests/public-task-highlight.test.mjs. The rest of the note was not re-read."
+  details: "Task rows carry domain_key and capability_key (2026-11-16); PublicTaskChunk joins the shape digest, so a task-row field asks every listing one pass at start-up (runs chunks still are not hashed, since a shape pass does not rebuild them); a picked Analysis term lights its task rows on every page and page size, All lights none, and rows stored before the keys never light."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/public-task-highlight"
+  at: "2026-11-17T00:37:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the landing paragraph of the Cloudflare tunnel section (Worker se-landing, deploy-landing.yml on landing/**, the Astro build into landing/dist, /benchmarks/ read over a signed-out socket to ZERO_ORIGIN) against this diff: it changes the benchmark page's analysis.ts, render.ts, benchmarks.css, DESIGN.md and tests, and adds no route, var, binding or build step; corepack pnpm build in landing/ built 22 pages and exited 0, and astro check reported 0 errors. The rest of the runbook was not re-read."
+  details: "No text change: the public benchmark page lights a picked term's task rows, which the runbook does not describe."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/public-task-highlight"
+  at: "2026-11-17T00:37:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs_seed/custom-benchmarks.json changed (two sentences added to the custom-benchmarks-public-page-analysis and custom-benchmarks-public-page-tasks blocks). Searched this note for custom-benchmarks, block ids and Update from repo: it describes guide structure, seeding and update paths, and names no block of this guide; no guide, block id, target or media was added. test_docs_seed.py passed (27). The rest of the note was not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/public-task-highlight"
+  at: "2026-11-17T00:37:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/datasets/custom-benchmarks.md changed (task-row key fields, PublicTaskChunk in the shape digest, lit task rows). Searched this note for custom-benchmarks.md, ask_unsourced_listings, PublicTask, listing and public: analyze-board's ask_unsourced_listings sentence says a listing under an older shape of the public models is asked a pass, naming no model list, so it still holds; benchmark-builder links the note for catalog search and lists no listing part fields. The rest of the note was not read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/public-task-highlight"
+  at: "2026-11-17T00:37:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/datasets/custom-benchmarks.md changed (task-row key fields, PublicTaskChunk in the shape digest, lit task rows). Searched this note for custom-benchmarks.md, ask_unsourced_listings, PublicTask, listing and public: analyze-board's ask_unsourced_listings sentence says a listing under an older shape of the public models is asked a pass, naming no model list, so it still holds; benchmark-builder links the note for catalog search and lists no listing part fields. The rest of the note was not read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/public-task-highlight"
+  at: "2026-11-17T00:47:33Z"
+  kind: reread
+  status: pass
+  method: "Re-read the task-row field sentence against _task_documents (primary keyed by family and axis from _member_labels, the ring's newest-version labels) and _public_task; test_a_doubled_familys_rows_take_its_newest_versions_keys failed before (the v1 row carried its own mathematics primary) and passes after, and the 36 tests of test_public_benchmarks.py pass. The rest of the note was not re-read."
+  details: "Pre-push review: a row's keys are now its family's newest member version's primaries, as the Analysis ring labels the family, so every row of a doubled family carries the same keys."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/public-task-highlight"
+  at: "2026-11-17T01:28:19Z"
+  kind: reread
+  status: pass
+  method: "Re-read the analysis part paragraph, the shape-digest paragraph, the tasks-part row sentence and the Analysis tile paragraph against PublicAnalysisSector.task_keys, _analysis (copies _axis term task_keys), _SHAPE_DIGEST (back to main's models: no PublicTaskChunk), _public_task (no key fields), and landing analysis.ts tell (picked sector's task_keys, list-compare dedupe) and render.ts (lit Set by org/name). test_public_analysis_families.py (2 tests) failed before with KeyError and passes after; the 75 tests of the five public listing and sector suites pass; the 9 landing highlight tests and 201 landing tests pass. The rest of the note was not re-read."
+  details: "Review round 1: the lit tasks now come from each analysis term's task_keys, the board's own _axis members, so a held part lights what its ring counts; task rows carry no key fields again and PublicTaskChunk is out of the shape digest."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/public-task-highlight"
+  at: "2026-11-17T01:44:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read the shape-digest paragraph against public_benchmarks._SHAPE_DIGEST (PublicLeaderboard, PublicAnalysis, PublicMeasures, PublicByTask; no PublicTaskChunk on this branch) and ask_unsourced_listings. The rest of the note was not re-read."
+  details: "Review round 2 (Greptile): the paragraph lists PublicByTask among the hashed models and again says tasks and runs parts are not covered, the sentence round 1 left saying PublicTaskChunk was hashed."

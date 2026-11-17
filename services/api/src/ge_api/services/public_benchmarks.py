@@ -637,6 +637,7 @@ def _analysis(
             PublicAnalysisSector(
                 key=term["key"],
                 tasks=term["tasks"],
+                task_keys=term["task_keys"],
                 thin=term["thin"],
                 means=means({"cells": cells[term["key"]]}),
             )

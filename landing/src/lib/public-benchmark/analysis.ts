@@ -7,8 +7,9 @@ import type { LeaderboardRow, PublicByTaskPart, PublicMeasureRow } from "./leade
 
 interface AnalysisTerm { label: string; definition: string; }
 interface AnalysisMean { mean: number; scored: number; }
-/** One term of an axis: its tasks and, once the writer scores them, each model's mean on them, null under five tasks. */
-interface AnalysisSector { key: string; tasks: number; thin?: boolean; means?: (AnalysisMean | null)[]; }
+/** One term of an axis: its tasks and, once the writer scores them, each model's mean on them, null under five tasks;
+ *  `task_keys` names each task it counts by `org/name`, absent from parts stored before them. */
+interface AnalysisSector { key: string; tasks: number; task_keys?: string[]; thin?: boolean; means?: (AnalysisMean | null)[]; }
 interface AnalysisModel { model: string; harness: string; reasoning: string; unfinished: boolean; }
 // The worker's `PublicAnalysis` writes this part and the tests' fixture is one it built, so this shape is the stored one.
 // The tile picks one axis at a time, so it leaves the part's `pairs` field unread and the type leaves it out.
@@ -22,6 +23,8 @@ export interface PublicAnalysis {
 }
 /** The axis the tile breaks tasks down by. */
 type Axis = "domain" | "capability";
+/** The `org/name` of each task the picked term counts, which the task list lights; null while All is pressed. */
+type TermPick = readonly string[] | null;
 /** The switch's two buttons, Domain first since the tile opens on it. */
 const AXES: { axis: Axis; name: string }[] = [{ axis: "domain", name: "Domain" }, { axis: "capability", name: "Capability" }];
 /** *analysis*'s terms on *axis*, most tasks first as the writer lists them; a part written before capabilities has none. */
@@ -450,14 +453,17 @@ function chevron(doc: Document): SVGSVGElement {
   return svg;
 }
 
-/** The section, hidden until an `analysis` part arrives, with `set` taking each new one and the leaderboard's rows. */
+/** The section, hidden until an `analysis` part arrives, with `set` taking each new one and the leaderboard's rows;
+ *  *onPick* is told each new pick. */
 export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: MoreLoader = loadMoreCharts,
-  askByTask: (measure: string) => void = () => {}) {
+  askByTask: (measure: string) => void = () => {}, onPick: (pick: TermPick) => void = () => {}) {
   let data: PublicAnalysis | null = null;
   let byTask: ByTask = null;
   let axis: Axis = "domain";
   // The picked term on `axis`, or null for All.
   let picked: string | null = null;
+  // The tasks `onPick` was last told, null for none.
+  let told: TermPick = null;
   let shown: string | null = null;
   let board: LeaderboardRow[] = [];
   let measuredRows: PublicMeasureRow[] = [];
@@ -582,6 +588,19 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
     return table;
   }
 
+  /** Tell `onPick` the tasks of the term on screen when they change: none while All is pressed or no part is drawn. */
+  function tell(): void {
+    const sector = data && picked !== null ? sectorsOf(data, axis).find(/** Whether *each* is the pick. */ each => each.key === picked) : undefined;
+    const pick: TermPick = sector ? sector.task_keys ?? [] : null;
+    const last = told;
+    // Review (pre-push, an O(n) compare where identity would do) does not hold: Zero may hand `set` a fresh copy of an
+    // unchanged part, so identity would redraw the task list on every leaderboard update; the compare reads a term's
+    // keys once per draw, and a rebuild that reorders them costs one redraw.
+    if (pick === last || (pick && last && pick.length === last.length && pick.every(/** Whether the last list told has *name* in the same place. */ (name, at) => name === last[at]))) return;
+    told = pick;
+    onPick(pick);
+  }
+
   /** Draw the section from the current part: its switch, chips and tables now, its charts once they have loaded. */
   function render(): void {
     if (!data) return;
@@ -590,6 +609,7 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
     const sum = sectorsOf(analysis, axis).reduce((count, each) => count + each.tasks, 0);
     // What is on screen becomes the pick, so an update that reorders or resizes terms leaves it in place.
     picked = sector?.key ?? null;
+    tell();
     const scored = Boolean(shown?.rows.length);
     total.textContent = String(sum);
     redraw(domainTable, sectorRows(analysis, sum));
@@ -779,6 +799,10 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
         // at once while no part is held, a part that returns redraws into the same charts with `setOption`, and the
         // page mounts once per document, so the two charts and one observer never multiply.
         section.hidden = !data;
+        // A part that goes, or one the section cannot draw, leaves no pick for the task list to light. Review (pre-push,
+        // a throwing render lights the list for a moment) does not hold: `render`'s `tell` and this one run in one
+        // synchronous pass, so nothing paints between them, and `render` returns before telling once the part goes.
+        tell();
         if (data) askCharts();
       }
       // See more redraws in place only when its rows', the tile's groups' or the measures rows' text changes, as the tile does for its part;

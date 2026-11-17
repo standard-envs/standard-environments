@@ -73,6 +73,8 @@ class PublicAnalysisSector(_Closed):
 
     key: str
     tasks: int
+    #: The `org/name` of each task `tasks` counts, which the page lights on a pick.
+    task_keys: list[str]
     thin: bool
     means: list[PublicAnalysisMean | None]
 
