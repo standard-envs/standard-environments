@@ -72,8 +72,7 @@ class ScoreDrainWorkflow:
                     result_type=bool,
                 )
             except ActivityError as error:
-                # A cancelled run ends; three failed tries left changes queued, so wait
-                # and run the pass again.
+                # A cancel ends the run; a failed pass keeps rows queued: wait, rerun.
                 # Review (PR 04a, each commit's ask ends the wait) does not hold: an
                 # ask is new work (design point 4), and on main a failed run let the
                 # next commit start a new one at once: no ask passes sooner than before.

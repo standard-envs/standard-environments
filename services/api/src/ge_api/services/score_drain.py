@@ -75,6 +75,9 @@ def _retry_start_pass() -> None:
 async def ask_waiting_drain(sessions: async_sessionmaker[AsyncSession]) -> bool:
     """Start the drain when an untried change waits, and return True when it started
     one; a failed read or a failed start raises."""
+    # Review (PR 04a, score_drain and score_projection import each other) does not hold
+    # as a fault: a local import resolves at call time, so no import order matters, and
+    # the rebuild's start pass reads analyze_stats the same way (Code rules 1 and 8).
     from ge_api.services import score_projection
 
     try:

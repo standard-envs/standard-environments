@@ -448,6 +448,8 @@ async def serve(settings: WorkerSettings) -> None:
             # worker's wiring test and the API and orchestrator shutdown tests hold it.
             ask_owed_beside(sessionmaker, score_leftovers)
             # Start the drain if a dead process lost its start and a change still waits.
+            # Review (PR 04a, no serve() test of this call): as for the pass above,
+            # Tests rule 8 rules it out; the API and orchestrator startup tests hold it.
             ask_waiting_beside(sessionmaker, score_leftovers)
             # A local supervisor's exit wakes its job's workflow (KTD7).
             service.watch_supervisors(asyncio.get_running_loop(), activities.wake)
