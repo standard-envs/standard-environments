@@ -6,6 +6,8 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import logging
+import re
 import shutil
 from collections.abc import AsyncIterator
 from datetime import timedelta
@@ -25,6 +27,7 @@ from temporalio.client import (
     ScheduleSpec,
     WorkflowExecutionStatus,
 )
+from temporalio.exceptions import ApplicationError
 from temporalio.service import RPCError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
@@ -33,9 +36,9 @@ from ge_api.db.tables import JobSubmission
 from ge_api.settings import ApiSettings
 from ge_core.config import IdentitySettings, TemporalSettings
 from ge_core.ports.runner import RunStatus
-from ge_worker import service as worker_service
 from ge_worker.activities import JobActivities, job_workflow_id
 from ge_worker.schedules import (
+    Kind,
     Sweep,
     ensure_reconcile,
     housekeeping,
@@ -167,7 +170,9 @@ async def test_the_tick_schedule_of_the_previous_design_is_deleted_too(
     temporal,
 ) -> None:
     """A stack that ran the Schedule-started tick has no second timer after startup."""
-    sweep = Sweep("tick", timedelta(seconds=10), "sweep_batch_status")
+    sweep = Sweep(
+        "tick", timedelta(seconds=10), "sweep_batch_status", Kind.OWN_EVENT, "A tick."
+    )
     tick = _legacy_schedule(sweep, "ge-runs-control", PROD, "ReconcileWorkflow")
     await temporal.client.create_schedule("reconcile.prod", tick)
     for _ in range(100):
@@ -252,7 +257,13 @@ def test_a_disabled_estate_sweep_is_never_a_row_of_the_reconcile() -> None:
 
 async def test_legacy_cli_listing_schedule_is_removed(temporal) -> None:
     """The retired 30-second CLI listing Schedule is deleted by the same cleanup."""
-    legacy = Sweep("cli-model-listing", timedelta(seconds=30), "list_cli_models")
+    legacy = Sweep(
+        "cli-model-listing",
+        timedelta(seconds=30),
+        "list_cli_models",
+        Kind.OWN_EVENT,
+        "A retired listing row.",
+    )
     await _make_legacy(temporal.client, [legacy], PROD)
 
     await ensure_reconcile(
@@ -310,7 +321,15 @@ async def test_two_deployments_on_one_server_keep_their_own_reconcile(temporal) 
     stack's startup never deletes another's, and pre-deployment ones go."""
     settings = WorkerSettings(reconcile_interval_seconds=300)
     # A Schedule from before deployments existed fires at a queue nobody polls.
-    bare = [Sweep("credential-refresh", timedelta(minutes=5), "refresh_credentials")]
+    bare = [
+        Sweep(
+            "credential-refresh",
+            timedelta(minutes=5),
+            "refresh_credentials",
+            Kind.KNOWN_TIME,
+            "A token's known expiry.",
+        )
+    ]
     await _make_legacy(temporal.client, bare, PROD, bare=True)
     await ensure_reconcile(
         temporal.client,
@@ -482,6 +501,141 @@ async def test_the_secret_gc_sweep_deletes_an_orphan_and_keeps_live_material(
             await store.get(swept)
     assert await store.get(route_ref) == "sk-funded-gateway-key"
     assert await store.get(context.secret_ref) == '["sk-injected-key-0123456789abcdef"]'
+
+
+def _timed_activities(sweep: AsyncMock) -> JobActivities:
+    """Activities over a service whose one sweep, `demo`, is *sweep*."""
+    return JobActivities(
+        SimpleNamespace(demo=sweep),  # type: ignore[arg-type]
+        object(),  # type: ignore[arg-type]
+        TemporalSettings(),
+        host_queue=HOST_QUEUE,
+    )
+
+
+def _run_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """The one-line records `housekeeping` wrote, as their messages."""
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.getMessage().startswith("housekeeping row=")
+    ]
+
+
+# Review: "keep this file under 1,000 lines" was shown invalid: no repo rule limits a
+# file's length (test_jobs_api.py runs 11,841 lines), and the logging tests use this
+# file's own helpers.
+async def test_a_housekeeping_run_logs_its_row_its_duration_and_what_it_returned(
+    caplog,
+) -> None:
+    """One INFO line per run, so what a row costs can be read from the log."""
+
+    async def slow() -> int:
+        """A sweep that takes 50 ms and finds seven."""
+        await asyncio.sleep(0.05)
+        return 7
+
+    with caplog.at_level(logging.INFO, logger="ge_worker.activities"):
+        await _timed_activities(AsyncMock(side_effect=slow)).housekeeping("demo")
+
+    (line,) = _run_lines(caplog)
+    found = re.fullmatch(r"housekeeping row=demo ms=(\d+) result=7", line)
+    assert found is not None and int(found[1]) >= 40
+    assert {r.levelno for r in caplog.records if r.getMessage() == line} == {
+        logging.INFO
+    }
+
+
+async def test_a_raising_housekeeping_run_still_logs_its_line_and_still_raises(
+    caplog,
+) -> None:
+    """The failed run is timed too, and the error still reaches the workflow."""
+    sweep = AsyncMock(side_effect=RuntimeError("database gone"))
+
+    with (
+        caplog.at_level(logging.INFO, logger="ge_worker.activities"),
+        pytest.raises(ApplicationError) as raised,
+    ):
+        await _timed_activities(sweep).housekeeping("demo")
+
+    assert raised.value.type == "RuntimeError"
+    (line,) = _run_lines(caplog)
+    assert re.fullmatch(r"housekeeping row=demo ms=\d+ result=error:RuntimeError", line)
+
+
+#: The rows that are a clock over this system's own event: a message its own write
+#: should have delivered; removing a row shortens this list and none is added.
+#: Review: "a hand-kept copy of the registry" was shown invalid: an own-event row added
+#: to the registry fails the test below until someone lists it here on purpose.
+OWN_EVENT_ROWS = frozenset(
+    {
+        "automatic-retry-sweep",
+        "batch-status-sweep",
+        "campaign-reconcile",
+        "gateway-route-sweep",
+        "gateway-sync-asks",
+        "human-review-repair",
+        "image-build-progress",
+        "live-preview-sweep",
+        "log-context-purge",
+        "round-registry",
+        "usage-close",
+    }
+)
+
+
+def _every_row() -> tuple[Sweep, ...]:
+    """The registry with every conditional row on, as the fullest deployment has it."""
+    settings = WorkerSettings(
+        reconcile_interval_seconds=300,
+        plugin_trigger_project="proj-1",
+        usage_close_enabled=True,
+    )
+    return housekeeping(settings, identity_sync=timedelta(minutes=5))
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"kind": Kind(0), "reason": "an empty kind"},
+        {"reason": "no kind at all"},
+        {"kind": Kind.OWN_EVENT},
+        {"kind": Kind.OWN_EVENT, "reason": "   "},
+    ],
+    ids=["empty kind", "no kind", "no reason", "blank reason"],
+)
+def test_a_row_with_no_kind_or_no_reason_cannot_be_built(fields) -> None:
+    """The next row added names what it waits for, or the registry will not load."""
+    with pytest.raises((TypeError, ValueError)):
+        Sweep("new-row", timedelta(minutes=5), "sweep_new_row", **fields)
+
+
+def test_every_row_in_every_deployment_names_its_kind_and_reason() -> None:
+    """All of them, conditional rows included, so no deployment's registry holds a row
+    this check never saw."""
+    rows = _every_row()
+
+    assert len({row.schedule_id for row in rows}) == len(rows)
+    for row in rows:
+        assert row.kind and row.reason.strip(), row.schedule_id
+    assert {"remote-lane-reconcile", "plugin-trigger-renew", "secret-gc"} <= {
+        row.schedule_id for row in rows
+    }
+    assert {"usage-close", "workos-identity", "harness-release-sync"} <= {
+        row.schedule_id for row in rows
+    }
+
+
+def test_the_rows_that_are_a_clock_over_our_own_event_are_the_listed_ones() -> None:
+    """Adding a row that re-sends a message this system lost fails here, and removing
+    one shortens the list in the same PR."""
+    own = {row.schedule_id for row in _every_row() if Kind.OWN_EVENT in row.kind}
+
+    assert own == OWN_EVENT_ROWS, (
+        "A housekeeping row of kind OWN_EVENT was added or removed. Our own write "
+        "sends a message for every event, so a clock over it needs a decision: see "
+        "okf/architectures/temporal-orchestration.md, the paragraph on row kinds."
+    )
 
 
 def test_the_harness_release_catalog_is_synced_hourly_unless_disabled() -> None:
@@ -810,55 +964,35 @@ def test_a_trigger_project_schedules_the_daily_trigger_renewal() -> None:
     }
 
 
-async def test_lost_compute_usage_asks_are_woken_by_one_reconcile_row(
-    monkeypatch,
-) -> None:
-    """The compute usage consumer's backoff has no ceiling, so asks a failing pass
-    left are woken by the shared reconcile every 5 minutes, never a timer of its own."""
-    rows = {row.schedule_id: row for row in housekeeping(WorkerSettings())}
-    assert rows["compute-usage-asks"].every == timedelta(minutes=5)
-    assert rows["compute-usage-asks"].method == "wake_compute_usage_asks"
+def test_no_row_wakes_the_usage_display_or_listing_consumer_on_a_clock() -> None:
+    """Each ask's own insert sends its consumer's notice, and the consumer drains at
+    start and retries a failed pass, so no row wakes it.
 
-    wake = AsyncMock(side_effect=[False, True])
-    monkeypatch.setattr(worker_service, "wake_for_waiting_asks", wake)
-    service = SimpleNamespace(_sessionmaker=object())
+    Review: "this only asserts absence" was shown invalid: it failed while the rows
+    existed, and each consumer's drain-and-retry tests stay in its own test file.
+    """
+    rows = {row.schedule_id: row for row in _every_row()}
+    methods = {
+        "wake_compute_usage_asks",
+        "wake_display_preparation_asks",
+        "wake_cli_listing_asks",
+    }
 
-    assert await JobService.wake_compute_usage_asks(service) == 0  # type: ignore[arg-type]
-    assert await JobService.wake_compute_usage_asks(service) == 1  # type: ignore[arg-type]
-    wake.assert_awaited_with(service._sessionmaker)
-
-
-def test_each_queue_with_no_backoff_ceiling_has_one_reconcile_row() -> None:
-    """The display, CLI listing and gateway-sync consumers back off with no ceiling, so
-    each has a 5-minute reconcile row naming a `JobService` method that exists."""
-    rows = {row.schedule_id: row for row in housekeeping(WorkerSettings())}
-    for schedule_id, method in (
-        ("display-preparation-asks", "wake_display_preparation_asks"),
-        ("cli-listing-asks", "wake_cli_listing_asks"),
-        ("gateway-sync-asks", "wake_gateway_sync_asks"),
-    ):
-        assert rows[schedule_id].every == timedelta(minutes=5)
-        assert rows[schedule_id].method == method
-        assert inspect.iscoroutinefunction(getattr(JobService, method))
-
-
-@pytest.mark.parametrize("lists", [False, True])
-async def test_the_listing_wake_runs_only_where_this_deployment_lists(
-    monkeypatch, lists: bool
-) -> None:
-    """Only the main VM runs the listing consumer, so elsewhere no wake is sent."""
-    wake = AsyncMock(return_value=True)
-    monkeypatch.setattr(worker_service, "wake_for_waiting_listings", wake)
-    settings = SimpleNamespace(cli_model_listing_enabled=lists)
-    service = SimpleNamespace(
-        _sessionmaker=object(), _services=SimpleNamespace(settings=settings)
+    assert rows.keys().isdisjoint(
+        {"compute-usage-asks", "display-preparation-asks", "cli-listing-asks"}
     )
+    assert methods.isdisjoint({row.method for row in rows.values()})
+    assert not any(hasattr(JobService, method) for method in methods)
 
-    assert await JobService.wake_cli_listing_asks(service) == int(lists)  # type: ignore[arg-type]
-    if lists:
-        wake.assert_awaited_once_with(service._sessionmaker)
-    else:
-        wake.assert_not_awaited()
+
+def test_the_gateway_sync_consumer_keeps_its_one_reconcile_row() -> None:
+    """Its failure wait ignores ask notices on purpose, so only the reconcile's own
+    notice ends it: a 5-minute row naming a `JobService` method that exists."""
+    rows = {row.schedule_id: row for row in housekeeping(WorkerSettings())}
+
+    assert rows["gateway-sync-asks"].every == timedelta(minutes=5)
+    assert rows["gateway-sync-asks"].method == "wake_gateway_sync_asks"
+    assert inspect.iscoroutinefunction(JobService.wake_gateway_sync_asks)
 
 
 def test_no_row_re_asks_analyze_rebuilds_on_a_timer() -> None:

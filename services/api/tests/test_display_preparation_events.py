@@ -436,6 +436,34 @@ async def test_failed_database_operation_retries_without_a_new_notification(
     assert delays == [1, 2, 4, 8, 16, 32, 64]
 
 
+async def test_a_new_request_ends_a_failure_wait_before_it_expires(queue, monkeypatch):
+    """No reconcile row remains, so a committed request's notice is what ends a long
+    failure wait and starts the next pass."""
+    original = preparation.prepare_one_display
+    original_wait = preparation._wait_for_display_change
+    failed = False
+
+    async def fail_once(*args):
+        """Fail the first pass, then serve requests as production does."""
+        nonlocal failed
+        if not failed:
+            failed = True
+            raise OSError("connection refused")
+        return await original(*args)
+
+    async def long_wait(event, stop, delay):
+        """Stretch a failure wait to 60 s so only a notice can end it in time."""
+        await original_wait(event, stop, None if delay is None else 60.0)
+
+    monkeypatch.setattr(preparation, "prepare_one_display", fail_once)
+    monkeypatch.setattr(preparation, "_wait_for_display_change", long_wait)
+    start(queue)
+    delay, _ = await asyncio.wait_for(queue.waits.get(), 5)
+    assert delay == 60.0
+    await enqueue(queue)
+    await asyncio.wait_for(queue.worked.wait(), 5)
+
+
 async def test_a_failed_retry_delay_doubles_with_no_ceiling(queue, monkeypatch):
     """A request on its tenth attempt waits 2**10 s, not a capped 300 (Code rule 12)."""
     monkeypatch.setattr(preparation, "MAX_ATTEMPTS", 12)
@@ -459,42 +487,6 @@ async def test_a_failed_retry_delay_doubles_with_no_ceiling(queue, monkeypatch):
     queue.worked.clear()
     await asyncio.wait_for(queue.idle.wait(), 2)
     assert 2**10 - 5 < queue.delay <= 2**10
-
-
-@pytest.mark.parametrize(
-    ("row", "wakes"),
-    [
-        ({"delay": 3600}, False),
-        ({"attempts": preparation.MAX_ATTEMPTS}, False),
-        ({"attempts": preparation.MAX_ATTEMPTS, "lease": True}, True),
-        ({"attempts": preparation.MAX_ATTEMPTS - 1}, True),
-    ],
-    ids=[
-        "not due",
-        "exhausted",
-        "exhausted with a lease",
-        "due retry with attempts left",
-    ],
-)
-async def test_the_reconcile_wakes_the_consumer_only_for_a_claimable_request(
-    queue, row, wakes
-):
-    """The `display-preparation-asks` pass sends the queue's notice for a request a
-    claim could take, so a request delayed by a long backoff is taken in a period."""
-    assert await preparation.wake_for_due_display_jobs(queue.factory) is False
-    await asyncio.sleep(0.2)
-    assert queue.notices.empty()
-    await enqueue(queue, **row)
-    await asyncio.wait_for(queue.notices.get(), 2)
-    await asyncio.sleep(0.2)
-    while not queue.notices.empty():
-        queue.notices.get_nowait()
-    assert await preparation.wake_for_due_display_jobs(queue.factory) is wakes
-    if wakes:
-        await asyncio.wait_for(queue.notices.get(), 2)
-    else:
-        await asyncio.sleep(0.2)
-        assert queue.notices.empty()
 
 
 async def test_failed_preparation_retries_at_its_persisted_deadline(queue):

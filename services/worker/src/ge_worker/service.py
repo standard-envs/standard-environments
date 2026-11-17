@@ -83,7 +83,6 @@ from ge_api.plugins.registry import lifecycle_for
 from ge_api.services.campaign_reconcile import reconcile_campaigns
 from ge_api.services.comparison_verdicts import reconcile_comparisons
 from ge_api.services.completed_rounds import register_completed_rounds
-from ge_api.services.compute_usage_stored import wake_for_waiting_asks
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -102,7 +101,6 @@ from ge_api.services.credentials import (
 from ge_api.services.dataset_images import (
     image_liveness_from_settings,
 )
-from ge_api.services.display_preparation import wake_for_due_display_jobs
 from ge_api.services.gate import (
     GATE_KIND,
     prepare_gate_run,
@@ -308,11 +306,7 @@ from ge_core.scrubber import Scrubber
 from ge_core.scrubber import scrub as shape_scrub
 from ge_core.task_tree import ManifestPath
 from ge_worker import store
-from ge_worker.cli_model_listing import (
-    ListingDeps,
-    run_listing_sweep,
-    wake_for_waiting_listings,
-)
+from ge_worker.cli_model_listing import ListingDeps, run_listing_sweep
 from ge_worker.control_lease import ControlLease
 from ge_worker.image_build import (
     IMAGE_BUILD_KIND,
@@ -6597,25 +6591,8 @@ class JobService:
             await session.commit()
             return refreshed
 
-    async def wake_compute_usage_asks(self) -> int:
-        """One `compute-usage-asks` pass: wake the compute usage consumer when asks
-        wait, so asks a failing pass left drain within minutes; the wakes sent."""
-        return int(await wake_for_waiting_asks(self._sessionmaker))
-
-    # Review: "gate the display and gateway-sync wakes like the listing one" was shown
-    # invalid: a notice no consumer hears is dropped, so each costs one read a period.
-    async def wake_display_preparation_asks(self) -> int:
-        """One `display-preparation-asks` pass: wake the display consumer when a request
-        is due, so a request delayed by a long backoff is picked up; the wakes sent."""
-        return int(await wake_for_due_display_jobs(self._sessionmaker))
-
-    async def wake_cli_listing_asks(self) -> int:
-        """One `cli-listing-asks` pass: wake the listing consumer when a claim could
-        lease a request, on a deployment that lists (the main VM); the wakes sent."""
-        if not self._services.settings.cli_model_listing_enabled:
-            return 0
-        return int(await wake_for_waiting_listings(self._sessionmaker))
-
+    # Review: "gate the wake on a gateway-sync consumer running" was shown invalid: a
+    # notice no consumer hears is dropped, so the wake costs one read a period.
     async def wake_gateway_sync_asks(self) -> int:
         """One `gateway-sync-asks` pass: wake the gateway-sync consumer when asks wait,
         so asks a failing pass left drain; the wakes sent."""

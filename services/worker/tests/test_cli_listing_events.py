@@ -7,7 +7,6 @@ import time
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from uuid import uuid4
 
 import asyncpg
 import pytest
@@ -21,11 +20,9 @@ from test_cli_model_listing import (
     _deps,
 )
 
-from ge_api.db.clock import database_now
 from ge_api.db.tables import User, UserCliModels
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.user_cli_models import (
-    claim_listings,
     read_listing,
     request_listing,
 )
@@ -447,8 +444,8 @@ async def test_locked_ready_request_uses_failure_backoff_then_recovers(queue, lo
 
 
 async def test_a_failing_pass_keeps_doubling_its_wait_with_no_ceiling(monkeypatch):
-    """A pass that keeps failing waits 1, 2, 4 ... s with no ceiling (Code rule 12); a
-    request in a long wait is woken by the reconcile's `cli-listing-asks` row."""
+    """A pass that keeps failing waits 1, 2, 4 ... s with no ceiling (Code rule 12); the
+    next request's own notice ends a long wait."""
     wakes = WorkerWakes()
     wakes.resync()
     monkeypatch.setattr(listing, "worker_wakes", wakes)
@@ -469,72 +466,33 @@ async def test_a_failing_pass_keeps_doubling_its_wait_with_no_ceiling(monkeypatc
     assert waited == [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0]
 
 
-async def settle(queue):
-    """Drain the notices a setup write committed."""
-    await asyncio.wait_for(queue.notices.get(), HANG_GUARD)
-    await asyncio.sleep(0.2)
-    while not queue.notices.empty():
-        queue.notices.get_nowait()
+async def test_a_new_request_ends_a_failure_wait_before_it_expires(queue, monkeypatch):
+    """No reconcile row remains, so a committed request's notice is what ends a long
+    failure wait and starts the next sweep."""
+    original = listing.run_listing_sweep
+    original_wait = listing._wait_for_listing_change
+    failed = False
 
+    async def fail_once(*args, **kwargs):
+        """Fail the first sweep, then list requests as production does."""
+        nonlocal failed
+        if not failed:
+            failed = True
+            raise RuntimeError("queue gone")
+        return await original(*args, **kwargs)
 
-async def expire_leases(pending):
-    """End every live lease by moving its deadline into the past, as the clock would."""
-    async with pending() as session, session.begin():
-        past = (await database_now(session) - timedelta(seconds=1)).isoformat()
-        for row in await session.scalars(sa.select(UserCliModels)):
-            row.requested = [
-                {**request, "claimed_until": request["claimed_until"] and past}
-                for request in row.requested
-            ]
+    async def long_wait(changed, stop, delay):
+        """Stretch a failure wait to 60 s so only a notice can end it in time."""
+        await original_wait(changed, stop, None if delay is None else 60.0)
 
-
-async def test_the_reconcile_wakes_the_consumer_only_while_a_listing_waits(queue):
-    """The `cli-listing-asks` pass sends the queue's notice for a request a claim could
-    lease, so a request delayed by a long backoff is picked up within one period."""
-    pending = queue.deps.sessions
-    assert await listing.wake_for_waiting_listings(pending) is False
-    await asyncio.sleep(0.2)
-    assert queue.notices.empty()
+    monkeypatch.setattr(listing, "run_listing_sweep", fail_once)
+    monkeypatch.setattr(listing, "_wait_for_listing_change", long_wait)
+    queue.start()
+    delay, _, _ = await asyncio.wait_for(queue.idle.get(), HANG_GUARD)
+    assert delay == 60.0
     await enqueue(queue)
-    await settle(queue)
-    assert await listing.wake_for_waiting_listings(pending) is True
-    notice = await asyncio.wait_for(queue.notices.get(), HANG_GUARD)
-    assert notice == listing.LISTING_QUEUE_SUBJECT
-    async with pending() as session, session.begin():
-        await claim_listings(session, lease=listing.LISTING_LEASE, limit=1)
-    await settle(queue)
-    assert await listing.wake_for_waiting_listings(pending) is False
-    await expire_leases(pending)
-    await settle(queue)
-    assert await listing.wake_for_waiting_listings(pending) is True
-    notice = await asyncio.wait_for(queue.notices.get(), HANG_GUARD)
-    assert notice == listing.LISTING_QUEUE_SUBJECT
-
-
-async def test_the_reconcile_leaves_a_request_its_principal_holds_to_the_lease(queue):
-    """A request queued behind another of its principal's live lease is not claimable,
-    so the pass sends no notice for it until that lease ends."""
-    pending = queue.deps.sessions
-    await enqueue(queue)
-    async with pending() as session, session.begin():
-        await request_listing(
-            session,
-            user_id="lister",
-            harness="codex",
-            credential_id=uuid4(),
-            version="0.159.3",
-        )
-    await settle(queue)
-    async with pending() as session, session.begin():
-        claims = await claim_listings(session, lease=listing.LISTING_LEASE, limit=2)
-    assert len(claims) == 1
-    await settle(queue)
-    assert await listing.wake_for_waiting_listings(pending) is False
-    await expire_leases(pending)
-    await settle(queue)
-    assert await listing.wake_for_waiting_listings(pending) is True
-    notice = await asyncio.wait_for(queue.notices.get(), HANG_GUARD)
-    assert notice == listing.LISTING_QUEUE_SUBJECT
+    await asyncio.wait_for(queue.completed.get(), HANG_GUARD)
+    assert queue.cli.calls == ["antigravity-cli"]
 
 
 def _queue_read_error(driver_error: Exception) -> sa.exc.DBAPIError:

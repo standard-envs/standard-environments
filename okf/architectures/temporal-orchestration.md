@@ -498,9 +498,21 @@ Measured on the local server (`ge-polling-rt-worker` tick-cost script, Temporal 
 and 5 events plus the Schedule's own wake-up when a Schedule started a new workflow each time;
 a child costs about 8 writes and an activity 4 more, so with default settings the roughly 21,000
 children a day, not the 8,640 ticks, are most of the load. An owner who needs lost-notice
-recovery adds a `Sweep(row id, cadence, method)` line to `schedules.housekeeping` and a
-`JobService` method (or one on `JobActivities` named in `_ACTIVITY_SWEEPS`); a test fails when a
-method does not resolve.
+recovery adds a `Sweep(row id, cadence, method, kind, reason)` line to `schedules.housekeeping`
+and a `JobService` method (or one on `JobActivities` named in `_ACTIVITY_SWEEPS`); a test fails
+when a method does not resolve.
+
+Every row names its `kind` (since PR 35a, 2026-11-17) and gives a one-sentence `reason`; a row
+with no kind or a blank reason cannot be built. `schedules.Kind` is a flag set with three members:
+`OWN_EVENT` (a message this system's own write should have delivered; the row re-sends or repairs
+it), `OUTSIDE_SYSTEM` (a system that sends no message) and `KNOWN_TIME` (a lease or expiry, Code
+rule 11). A row holding work of two kinds names both until a later PR splits it.
+`test_the_rows_that_are_a_clock_over_our_own_event_are_the_listed_ones` holds the exact list of
+`OWN_EVENT` rows, so adding one fails the test until someone lists it on purpose; each PR that
+removes one shortens the list.
+`JobActivities.housekeeping` writes one INFO line per run, `housekeeping row=<method> ms=<n>
+result=<value>` (`result=error:<ExceptionType>` when the sweep raises, and the error still
+reaches the workflow), so a row's cost can be read from the log.
 
 `schedules.housekeeping(settings)` lists the rows: gateway-route sweep (which also deletes the
 gateway entries of revoked own-key logins and of replaced keys, `sweep_stale_login_models`), log-context
@@ -529,9 +541,12 @@ harness-version freeze pins the newest npm release, the trigger renewal
 7 days), and the round registry
 (`round-registry`, every 5 minutes), which
 runs `register_completed_rounds` to give each complete community round a stored id
-(run-outcome-classification.md), and the compute usage ask wake (`compute-usage-asks`, every
-5 minutes), which runs `wake_compute_usage_asks` to send `queue:compute-usage` while any ask
-waits, since that consumer's failure backoff has no ceiling. The score drain has no row since PR 04a
+(run-outcome-classification.md). The compute usage, display preparation and CLI listing
+consumers have no row since PR 35a (2026-11-17): each ask's own insert sends its consumer's
+notice, the consumer drains what waits at start and after a reconnect, retries a failed pass on a
+backoff that doubles with no ceiling, and the next ask ends a long wait. The gateway-sync
+consumer keeps `gateway-sync-asks`, since its failure wait ignores ask notices on purpose
+(`okf/architectures/live-events.md`). The score drain has no row since PR 04a
 (2026-11-17): a start signals a running drain for one more pass, a failed start retries the
 process's start pass, each process asks once at start while a change waits, a failed
 pass waits and runs again, and the run continues as new when the server suggests it, since
@@ -549,8 +564,7 @@ commit; this covers credential replacement, lease claims and completed results.
 The consumer waits without holding a database session. An empty queue has no timer;
 a pending lease sets one timer for its actual earliest expiry. Failed database
 operations, including a locked ready row, back off from one second, doubling with no
-ceiling; the `cli-listing-asks` registry row wakes the consumer every 5 minutes while an
-unleased request belongs to a principal with no active listing lease.
+ceiling; no registry row wakes the consumer, and the next request's notice ends a long wait.
 Claims select eligible JSON requests before the row limit, retain `SKIP LOCKED`,
 ten-minute leases and the two-attempt timeout, and keep the existing credential
 refresh, revocation, secret-rotation and last-good-list rules. No stored-list TTL

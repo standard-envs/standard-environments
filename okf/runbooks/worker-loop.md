@@ -429,9 +429,8 @@ listener reconnect, and runs at most `GE_WORKER_CLI_MODEL_LISTING_CONCURRENCY`
 `requested` changes wake it, including credential replacement, claims and results.
 An empty queue holds no database session or timer. Pending leases wake at their
 earliest actual expiry; database failures and row contention back off from one second,
-doubling with no ceiling, until a notice ends the wait; the `cli-listing-asks` registry
-row sends it every 5 minutes while an unleased request belongs to a principal with no
-active listing lease. Claims keep
+doubling with no ceiling, until a notice ends the wait; no registry row wakes it (the
+`cli-listing-asks` row went with PR 35a, 2026-11-17). Claims keep
 ten-minute leases, two attempts and existing credential
 refresh and write fences. Startup removes the retired `cli-model-listing`
 Schedule; its activity method remains for old workflow histories. No stored-model
@@ -457,9 +456,10 @@ map. It subscribes to `queue:compute-usage`, asks at its first pass for every at
 month with no stored row or one of an older version, and drains at startup, on reconnect
 and on each notice. It has no rest after work: an empty queue holds no session or timer,
 and only a failed pass waits, from one second doubling with no ceiling (Code rule 12),
-cut short by a new notice. Asks a long wait leaves are woken by the reconcile's
-`compute-usage-asks` row (`wake_compute_usage_asks`, every 5 minutes), which sends the
-notice whenever any compute usage ask waits.
+cut short by a new notice; a pass that finds another worker holding its rewrite lock counts as
+failed, so a holder that exits before its commit strands no ask. No registry row wakes it
+(the `compute-usage-asks` row went with PR 35a, 2026-11-17): after an outage the next try can be as far off as the outage was long,
+and the next ask on the books ends the wait at once.
 
 The control worker also runs the stored run row consumer (`run_list_rows`,
 `okf/architectures/run-submission.md` "Stored run rows") beside it, in the same `consumers`
@@ -1286,9 +1286,9 @@ A worker serving the `control` queue also runs one serial display-preparation co
 It leases `display_projection_jobs` for 300 seconds and stops with the worker. Source
 updates preserve a new queue generation while a lease is active, so the consumer
 cannot acknowledge content it did not prepare. Failures back off, doubling with no
-ceiling, and stop after five attempts; the `display-preparation-asks` registry row wakes
-the consumer every 5 minutes while a request is due, and the display retry endpoint can
-explicitly re-enqueue a failed projection.
+ceiling, and stop after five attempts; no registry row wakes the consumer (the
+`display-preparation-asks` row went with PR 35a, 2026-11-17), and the display retry endpoint
+can explicitly re-enqueue a failed projection.
 
 `ge-ingest display-backfill --kind task|trial --limit 100` enqueues one UUID-ordered
 page and prints its next cursor; pass that UUID with `--after` for the next page.

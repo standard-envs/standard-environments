@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
+import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -656,9 +657,25 @@ class JobActivities:
     @activity.defn(name="housekeeping")
     @boundary
     async def housekeeping(self, name: str) -> None:
-        """One named sweep from `schedules.housekeeping`, run by its Schedule."""
+        """One named sweep from `schedules.housekeeping`, run by its Schedule; every run
+        logs one INFO line with the sweep, its milliseconds and what it returned."""
         owner = self if name in _ACTIVITY_SWEEPS else self._service
-        await getattr(owner, name)()
+        started = time.monotonic()
+        result: object = "cancelled"
+        try:
+            result = await getattr(owner, name)()
+        except Exception as exc:
+            result = f"error:{type(exc).__name__}"
+            raise
+        finally:
+            # Review: "per-run INFO is noisy" was shown invalid: every sweep returns an
+            # int or None, and no measured incident asks for a sampling flag or cap.
+            logger.info(
+                "housekeeping row=%s ms=%d result=%s",
+                name,
+                round((time.monotonic() - started) * 1000),
+                result,
+            )
 
     async def _workflow_running(self, job_id: UUID) -> bool:
         try:
