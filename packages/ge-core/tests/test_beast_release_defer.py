@@ -70,6 +70,7 @@ case "$1 $2" in
     [[ "$n" != "$(cat "$HOME/fake/list-fails-at" 2>/dev/null)" ]] || exit 1
     [[ "$n" -gt "$(cat "$HOME/fake/list-fails-until" 2>/dev/null || echo 0)" ]] || {
       echo "Error: failed reaching server: context deadline exceeded" >&2; exit 1; }
+    [[ ! -e "$HOME/fake/list-warns" ]] || echo "Warning: a deprecated flag" >&2
     f="$HOME/fake/running.$n"; [[ -e "$f" ]] || f="$HOME/fake/running"
     jq -nR '[inputs | select(length > 0)
       | {execution: {workflowId: ., runId: (. + "-run")}}]' <"$f" ;;
@@ -336,6 +337,17 @@ def test_a_listing_that_answers_first_time_makes_one_call(box: Box) -> None:
     assert not box.calls("tailscale")
 
 
+def test_a_warning_the_cli_prints_on_a_good_listing_reaches_the_log(box: Box) -> None:
+    """Capturing a try's stderr must not swallow what a successful listing prints."""
+    (box.fake / "list-warns").write_text("")
+
+    result = box.run(NEW)
+
+    assert result.returncode == 0, result.stderr
+    assert "Warning: a deprecated flag" in result.stderr
+    assert not _tries(result)
+
+
 def test_the_final_failure_without_tailscale_still_exits_70(box: Box) -> None:
     """A host with no tailscale on its PATH still gets four tries and exit 70."""
     (box.home / ".local" / "bin" / "tailscale").unlink()
@@ -346,6 +358,7 @@ def test_the_final_failure_without_tailscale_still_exits_70(box: Box) -> None:
     assert result.returncode == 70
     assert len(box.calls("temporal workflow list")) == 4
     assert len(_tries(result)) == 4
+    assert "not found" not in result.stderr
 
 
 def test_a_stranded_pending_commit_is_warned_about_and_replaced(box: Box) -> None:
@@ -601,7 +614,8 @@ def test_a_missing_temporal_cli_is_named_and_fails_before_any_change(box: Box) -
     result = box.run(NEW)
 
     assert result.returncode == 70
-    assert "temporal is not on PATH" in result.stderr
+    assert result.stderr.count("temporal is not on PATH") == 1
+    assert not box.calls("sleep")
     assert not box.calls("git")
     assert not box.calls("systemctl --user restart")
 

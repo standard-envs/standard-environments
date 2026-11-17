@@ -54,7 +54,8 @@ in_flight() {
     | "\($run.workflowId)\t\($run.runId)"' <<<"${listing}"
 }
 # The deploy's listing tries 4 times, waiting 2 s and doubling: Deploys 43986114007 and
-# 44003231752 (2026-11-17) each lost a call to a 5 s stall (cause not found). Failure-only.
+# 44003231752 (2026-11-17, UTC) each lost a call to a 5 s stall (cause not found). Failure-only.
+# The retry claims no cause: the server never saw those calls, and none is found.
 listing_tries=4
 listing_wait=2
 # What tailscale sees of the Temporal endpoint; printed once the last try fails.
@@ -64,26 +65,23 @@ listing_evidence() {
   host="$(env_value ENDPOINT || true)"
   { tailscale status --peers=false; tailscale ping -c 1 "${host%:*}"; } >&2 2>&1 || true
 }
-# in_flight, tried again on failure with one stderr line per failed try; the apply unit's
-# release keeps one try, since its exit 70 is the unit's own retry (RestartSec).
+# in_flight, tried again on failure with one stderr line per failed try. The apply unit's
+# release gets one try (its exit 70 is the unit's retry); a missing temporal gets one too.
 in_flight_retried() {
-  local try=1 pause="${listing_wait}" out err errfile
-  [[ -z "${GE_RELEASE_APPLYING:-}" ]] || { in_flight; return; }
-  errfile="$(mktemp)"
-  until out="$(in_flight 2>"${errfile}")"; do
-    err="$(<"${errfile}")"
+  local try=1 pause="${listing_wait}" err
+  [[ -z "${GE_RELEASE_APPLYING:-}" ]] && command -v temporal >/dev/null || { in_flight; return; }
+  # fd 3 is this function's stdout, so the listing passes through while stderr is captured.
+  until err="$(in_flight 2>&1 >&3)"; do
     echo "release.sh: listing try ${try} of ${listing_tries} failed: ${err//$'\n'/ }" >&2
     if ((try == listing_tries)); then
-      rm -f "${errfile}"
       listing_evidence
       return 1
     fi
     sleep "${pause}"
     pause=$((pause * 2))
     try=$((try + 1))
-  done
-  rm -f "${errfile}"
-  printf '%s' "${out}"
+  done 3>&1
+  [[ -z "${err}" ]] || echo "${err}" >&2
 }
 
 if [[ "${1:-}" == "--apply" ]]; then

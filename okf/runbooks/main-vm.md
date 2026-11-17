@@ -688,7 +688,7 @@ Set up once:
    done for the pushing account.
    `release.sh` also needs the Temporal CLI: `temporal` 1.8.2 in `~/.local/bin` (the
    `[temporal_cli]` pin in `infra/temporal/release.toml`; download its `url`, check its
-   `sha256`, extract `temporal`). Without it every deploy exits 70, naming the missing CLI on each of its four tries.
+   `sha256`, extract `temporal`). Without it every deploy exits 70, naming the missing CLI.
 2. Create the environment `production` and set the repository variables from
    `terraform output`: `GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER`
    (`deploy_workload_identity_provider`), `GCP_DEPLOYER_SERVICE_ACCOUNT`
@@ -831,7 +831,7 @@ fourth, `release.sh` prints `tailscale status --peers=false` and `tailscale ping
 host>` (when `tailscale` is on the PATH) and exits 70. Deploys 43986114007 and 44003231752
 (2026-11-17) each lost the call to a 5 s `context deadline exceeded` that Temporal's server
 never saw. The cause of those stalls is not found. The unit's own release keeps one try,
-because its exit 70 restarts the unit.
+because its exit 70 restarts the unit, and a missing `temporal` is not tried again.
 
 It reaches the hosted server over the tailnet with its own `beast-orchestrator` pair
 (`tls.sh client beast-orchestrator ~/.config/ge/temporal`). Put the overrides in
