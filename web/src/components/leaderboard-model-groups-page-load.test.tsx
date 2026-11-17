@@ -50,6 +50,7 @@ const MARK_STATES: Record<string, () => Promise<void>> = {
       return new Response(JSON.stringify(page()));
     };
     vi.stubGlobal("fetch", vi.fn(async (url: string) => respond(String(url))));
+    // Built by hand, not through `mount`: openWithRetainedFailure needs the client and the unrendered element, and `mount` renders at once.
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 60_000 } } });
     const ui = <QueryClientProvider client={client}><LeaderboardGrouping benchmarkId={ID} devUserId="owner" ownerKind="custom" isAdmin={false} canEdit standard={<p>Original Standard leaderboard</p>} /></QueryClientProvider>;
     await openWithRetainedFailure({ ui, client, key: [...modelGroupKey("custom", "owner", ID, "custom"), "page"], url: `/benchmarks/custom/${ID}?view=leaderboard`,

@@ -1,3 +1,5 @@
+// okf/architectures/prompt-workspaces.md lists the other Prompts test files, not this one: it states no page_load rule,
+// which okf/architectures/gcp-control-plane.md owns, so these rows are not a source for that note.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";

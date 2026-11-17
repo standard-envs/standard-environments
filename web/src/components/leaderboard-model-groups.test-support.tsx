@@ -32,7 +32,8 @@ export function page(overrides: Record<string, unknown> = {}) {
 
 const DEFAULT_OPENING = { audience: "custom", settings_ids: { custom: SETUP, public: SETUP } };
 
-/** The opening-view answer, as the API's `/default` read returns it; a test assigns `answer`. */
+/** The opening-view answer, as the API's `/default` read returns it; a test assigns `answer`,
+ *  and every file that does calls `resetOpening` in its `afterEach`. */
 export const opening: { answer: object } = { answer: DEFAULT_OPENING };
 
 /** Give the next test the default opening answer. */
