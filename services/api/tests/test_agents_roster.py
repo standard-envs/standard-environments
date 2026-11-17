@@ -4639,6 +4639,24 @@ async def test_agy_offers_its_cataloged_github_releases_newest_first(
     assert versions["newest_version"] == "1.2.14"
 
 
+async def test_cursor_offers_its_cataloged_lab_versions_newest_first(
+    client: httpx.AsyncClient, api_app, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """Cursor joins the same picker: a cataloged lab version is a pin the trial installs."""
+    _enable_harness_versions(api_app, window=20)
+    await _catalog_releases(
+        session,
+        "cursor-cli",
+        [("2026.11.13-eacade1", 1, False), ("2026.11.01-aaaaaaa", 13, False)],
+    )
+
+    items = await _roster_items(client, users["contributor"])
+
+    versions = items["cursor-cli"]["harness_versions"]
+    assert versions["versions"] == ["2026.11.13-eacade1", "2026.11.01-aaaaaaa"]
+    assert versions["newest_version"] == "2026.11.13-eacade1"
+
+
 async def test_a_release_row_with_no_catalog_rows_has_an_empty_list(
     client: httpx.AsyncClient, api_app, session: AsyncSession, users: dict[str, str]
 ) -> None:

@@ -786,6 +786,12 @@ Upstream's base did not move, and `packages/rewardkit` is identical at both comm
   `AgentTimeoutError` and graded 1, and a run that exits 0 after either one does not raise. The
   fallback cases and the controls pass.
 
+## 2026-11-17 pin move for a Cursor lab version
+
+The pin moved from `01f41f181` to `5f779de2d` (`cursor-auth-file`). Upstream's base did
+not move. `cursor_cli.install` downloads `downloads.cursor.com/lab/<version>/...` when
+a version is set, and still runs `https://cursor.com/install` when it is not.
+
 ## 2026-11-16 pin move for a Cursor login file
 
 The pin moved from `d81a1977` to `01f41f181` (`cursor-auth-file` on the fork, not yet the

@@ -53,14 +53,14 @@ def _pinned_listing_row(pinned: PinnedCli) -> dict[str, Any] | None:
 
 async def baked_rows(http: httpx.AsyncClient) -> list[dict[str, Any]]:
     """One `pinned_clis` row per CLI listing row, at its newest release; a CLI with
-    no release catalog bakes its digest-pinned package instead of being skipped."""
+    no linux build in that catalog bakes its digest-pinned package instead."""
     rows: list[dict[str, Any]] = []
     for listing in LISTING_ROWS.values():
         release_row = harness_release(listing.harness)
         pinned = pinned_cli(listing.name)
         if listing.kind is not ListingKind.CLI:
             continue
-        if release_row is None:
+        if release_row is None or release_row.artifact is None:
             pinned_row = None if pinned is None else _pinned_listing_row(pinned)
             if pinned_row is not None:
                 rows.append(pinned_row)

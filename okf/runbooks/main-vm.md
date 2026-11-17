@@ -469,8 +469,8 @@ in `infra/main-vm/env.example` and go in the env secret).
 
 It also carries `codex` and `agy` in `/usr/local/bin`, root-owned so they never
 self-update, each at its newest release when the image was built, and `cursor`
-from the digest-pinned package in `pinned_clis.toml` because cursor-cli has no
-release row. `build_hosted_image.py`
+from the digest-pinned package in `pinned_clis.toml` because its channel
+names a version and no digest. `build_hosted_image.py`
 resolves those releases from npm and GitHub (`ge_core/baked_clis.py`, the harness
 release catalog's newest-live rule) into `baked_clis.toml`, and the image installs,
 digest-checks and version-checks them in their own layer above the wheels, which is

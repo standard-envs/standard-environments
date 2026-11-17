@@ -16,6 +16,8 @@ claude-code = { DISABLE_AUTOUPDATER = "1" }
 codex = {}
 gemini-cli = {}
 grok-build = {}
+# No switch was measured (2026-11-17). A pin installs one lab package.
+cursor-cli = {}
 
 [[cli]]
 name = "codex"

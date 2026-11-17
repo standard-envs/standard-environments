@@ -26,7 +26,7 @@ from ge_core.harbor.harness_releases import (
 from ge_core.pinned_clis import UPDATE_OFF
 
 #: Pinned installers whose ``install()`` never reads the requested version.
-_IGNORES_VERSION = ("aider", "cursor-cli")
+_IGNORES_VERSION = ("aider",)
 _UNSAFE = ("1.2.3;id", "$(id)", "1.2.3 && id", "1.2.3\nid", "`id`", "1.2.3|sh")
 
 
@@ -47,13 +47,14 @@ def _row(**overrides: object) -> HarnessRelease:
     return HarnessRelease(**{**fields, **overrides})  # type: ignore[arg-type]
 
 
-def test_the_rows_are_three_npm_harnesses_agy_from_github_and_grok_by_channel() -> None:
+def test_the_rows_are_the_npm_harnesses_agy_and_the_two_channel_pointers() -> None:
     assert set(HARNESS_RELEASES) == {
         "claude-code",
         "codex",
         "gemini-cli",
         "antigravity-cli",
         "grok-build",
+        "cursor-cli",
     }
     assert {
         row.harness: (row.source, row.package) for row in HARNESS_RELEASES.values()
@@ -63,6 +64,7 @@ def test_the_rows_are_three_npm_harnesses_agy_from_github_and_grok_by_channel() 
         "gemini-cli": (ReleaseSource.NPM, "@google/gemini-cli"),
         "antigravity-cli": (ReleaseSource.GITHUB, "google-antigravity/antigravity-cli"),
         "grok-build": (ReleaseSource.CHANNEL, "https://x.ai/cli/stable"),
+        "cursor-cli": (ReleaseSource.CHANNEL, "https://cursor.com/install"),
     }
 
 
@@ -98,9 +100,10 @@ def test_each_installer_reads_its_version_kwarg_and_installs_the_package(
             prefix = asset.split("linux")[0]
             assert prefix in module, asset
     elif row.source is ReleaseSource.CHANNEL:
-        # The installer comes from the pointer's own directory, so the two agree.
+        # The installer names the pointer, or the install script beside it.
         module = inspect.getsource(inspect.getmodule(agent))  # type: ignore[arg-type]
-        assert f"{row.package.rsplit('/', 1)[0]}/install.sh" in module
+        install_script = f"{row.package.rsplit('/', 1)[0]}/install.sh"
+        assert row.package in module or install_script in module
     else:
         assert row.package in install
     if row.digests_kwarg is not None:
@@ -330,6 +333,8 @@ def test_a_captured_version_is_cut_to_the_bare_version_or_unknown(
 
 @pytest.mark.parametrize("harness", sorted(HARNESS_RELEASES))
 def test_a_printed_v_records_a_version_the_release_row_admits(harness: str) -> None:
-    """A CLI printing `v0.156.1` records the release a `0.156.1` pin names, so its
-    round can be replayed and its pin checked."""
-    assert HARNESS_RELEASES[harness].admits(bare_version(f"{harness} v0.156.1"))
+    """A CLI printing `v` plus its release records the pin, so a round can be replayed."""
+    sample = {
+        "cursor-cli": "2026.11.13-eacade1",
+    }.get(harness, "0.156.1")
+    assert HARNESS_RELEASES[harness].admits(bare_version(f"{harness} v{sample}"))

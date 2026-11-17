@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from ge_core.adapters.channel_releases import (
+    _MAX_CHANNEL_BYTES,
     fetch_channel_pointer,
     stable_channel_releases,
 )
@@ -69,6 +70,38 @@ def test_only_a_channel_pointer_keeps_releases_it_no_longer_names():
     }
 
 
+async def test_the_cursor_install_script_names_its_embedded_lab_version():
+    """The script is the pointer: one lab version, dated by the day it starts with."""
+    cursor = harness_release("cursor-cli")
+    assert cursor is not None
+    script = (
+        'DOWNLOAD_URL="https://downloads.cursor.com/lab/2026.11.13-eacade1/'
+        '${OS}/${ARCH}/agent-cli-package.tar.gz"\n'
+        'FINAL_DIR="$HOME/.local/share/cursor-agent/versions/2026.11.13-eacade1"\n'
+    )
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """The install script, which publishes no Last-Modified."""
+        assert str(request.url) == "https://cursor.com/install"
+        return httpx.Response(200, text=script)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        releases = await fetch_releases(cursor, http)
+
+    assert [(r.version, r.published_at, r.artifact) for r in releases] == [
+        ("2026.11.13-eacade1", datetime(2026, 11, 13, tzinfo=UTC), None)
+    ]
+
+
+async def test_an_install_script_that_names_two_versions_is_refused():
+    """Two lab versions in one pointer is not a single current release."""
+    cursor = harness_release("cursor-cli")
+    assert cursor is not None
+    script = "2026.11.13-eacade1\n2026.11.14-abcdef1\n"
+    with pytest.raises(ValueError):
+        stable_channel_releases({"text": script, "last_modified": None}, row=cursor)
+
+
 async def test_an_endless_pointer_stops_at_the_longest_admissible_version():
     """A pointer longer than any admissible version is refused mid-download."""
     sent = 0
@@ -90,4 +123,4 @@ async def test_an_endless_pointer_stops_at_the_longest_admissible_version():
     async with httpx.AsyncClient(transport=transport) as http:
         with pytest.raises(ValueError):
             await fetch_channel_pointer(GROK.package, http=http)
-    assert sent < 10
+    assert sent * 1024 <= _MAX_CHANNEL_BYTES + 1024

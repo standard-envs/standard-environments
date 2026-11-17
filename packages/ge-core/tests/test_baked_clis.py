@@ -43,8 +43,8 @@ async def test_each_listing_cli_bakes_its_newest_release() -> None:
     """codex from npm and agy from GitHub, each at its newest live release."""
     rows = {row["name"]: row for row in await _rows()}
 
-    # claude-code and grok list over HTTP. cursor has no release row, so it
-    # bakes the digest-pinned package instead of being skipped.
+    # claude-code and grok list over HTTP. cursor's channel names no linux
+    # digest, so the image bakes the digest-pinned package.
     assert set(rows) == {"codex", "agy", "cursor"}
     pinned = pinned_cli("cursor")
     assert pinned is not None
