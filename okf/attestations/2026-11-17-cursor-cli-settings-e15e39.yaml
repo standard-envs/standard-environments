@@ -19,3 +19,115 @@
   status: pass
   method: "Read the new Cursor section and the 2026-11-16 pin section against credential.py, cli_listing.py, harness_hosts.py and cursor_cli.run. Did not re-read the rest of each note."
   details: "Cursor is a Settings sign-in (API key and login file) and the Harbor pin is 01f41f181 so a login file is seeded."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "grok/cursor-cli-settings"
+  at: "2026-11-17T11:07:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cursor-cli, CURSOR_API_KEY, and a claim that credential_provider or HARNESS_RELEASES is a closed list. Hits are historical (deepseek, xai, the ALTER TYPE pattern). harness-release-catalog.md already says cursor-cli has no release row because install() ignores version. The rest of each note was not read."
+  details: "Cursor settings and the Harbor pin do not change these notes' claims."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "grok/cursor-cli-settings"
+  at: "2026-11-17T11:07:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cursor-cli, CURSOR_API_KEY, and a claim that credential_provider or HARNESS_RELEASES is a closed list. Hits are historical (deepseek, xai, the ALTER TYPE pattern). harness-release-catalog.md already says cursor-cli has no release row because install() ignores version. The rest of each note was not read."
+  details: "Cursor settings and the Harbor pin do not change these notes' claims."
+- note: "okf/architectures/platform-gateway.md"
+  by: "grok/cursor-cli-settings"
+  at: "2026-11-17T11:07:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cursor-cli, CURSOR_API_KEY, and a claim that credential_provider or HARNESS_RELEASES is a closed list. Hits are historical (deepseek, xai, the ALTER TYPE pattern). harness-release-catalog.md already says cursor-cli has no release row because install() ignores version. The rest of each note was not read."
+  details: "Cursor settings and the Harbor pin do not change these notes' claims."
+- note: "okf/architectures/task-qa.md"
+  by: "grok/cursor-cli-settings"
+  at: "2026-11-17T11:07:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cursor-cli, CURSOR_API_KEY, and a claim that credential_provider or HARNESS_RELEASES is a closed list. Hits are historical (deepseek, xai, the ALTER TYPE pattern). harness-release-catalog.md already says cursor-cli has no release row because install() ignores version. The rest of each note was not read."
+  details: "Cursor settings and the Harbor pin do not change these notes' claims."
+- note: "okf/architectures/docs-authoring.md"
+  by: "grok/cursor-cli-settings"
+  at: "2026-11-17T11:07:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cursor-cli, CURSOR_API_KEY, and a claim that credential_provider or HARNESS_RELEASES is a closed list. Hits are historical (deepseek, xai, the ALTER TYPE pattern). harness-release-catalog.md already says cursor-cli has no release row because install() ignores version. The rest of each note was not read."
+  details: "Cursor settings and the Harbor pin do not change these notes' claims."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "grok/cursor-cli-settings"
+  at: "2026-11-17T11:07:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cursor-cli, CURSOR_API_KEY, and a claim that credential_provider or HARNESS_RELEASES is a closed list. Hits are historical (deepseek, xai, the ALTER TYPE pattern). harness-release-catalog.md already says cursor-cli has no release row because install() ignores version. The rest of each note was not read."
+  details: "Cursor settings and the Harbor pin do not change these notes' claims."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "grok/cursor-cli-settings"
+  at: "2026-11-17T11:07:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cursor-cli, CURSOR_API_KEY, and a claim that credential_provider or HARNESS_RELEASES is a closed list. Hits are historical (deepseek, xai, the ALTER TYPE pattern). harness-release-catalog.md already says cursor-cli has no release row because install() ignores version. The rest of each note was not read."
+  details: "Cursor settings and the Harbor pin do not change these notes' claims."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "grok/cursor-cli-settings"
+  at: "2026-11-17T11:07:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cursor-cli, CURSOR_API_KEY, and a claim that credential_provider or HARNESS_RELEASES is a closed list. Hits are historical (deepseek, xai, the ALTER TYPE pattern). harness-release-catalog.md already says cursor-cli has no release row because install() ignores version. The rest of each note was not read."
+  details: "Cursor settings and the Harbor pin do not change these notes' claims."
+- note: "okf/architectures/auth-byok-spec-review.md"
+  by: "grok/cursor-cli-settings"
+  at: "2026-11-17T11:07:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cursor-cli, CURSOR_API_KEY, and a claim that credential_provider or HARNESS_RELEASES is a closed list. Hits are historical (deepseek, xai, the ALTER TYPE pattern). harness-release-catalog.md already says cursor-cli has no release row because install() ignores version. The rest of each note was not read."
+  details: "Cursor settings and the Harbor pin do not change these notes' claims."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "grok/cursor-cli-settings"
+  at: "2026-11-17T11:07:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cursor-cli, CURSOR_API_KEY, and a claim that credential_provider or HARNESS_RELEASES is a closed list. Hits are historical (deepseek, xai, the ALTER TYPE pattern). harness-release-catalog.md already says cursor-cli has no release row because install() ignores version. The rest of each note was not read."
+  details: "Cursor settings and the Harbor pin do not change these notes' claims."
+- note: "okf/architectures/run-submission.md"
+  by: "grok/cursor-cli-settings"
+  at: "2026-11-17T11:07:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cursor-cli, CURSOR_API_KEY, and a claim that credential_provider or HARNESS_RELEASES is a closed list. Hits are historical (deepseek, xai, the ALTER TYPE pattern). harness-release-catalog.md already says cursor-cli has no release row because install() ignores version. The rest of each note was not read."
+  details: "Cursor settings and the Harbor pin do not change these notes' claims."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "grok/cursor-cli-settings"
+  at: "2026-11-17T11:07:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cursor-cli, CURSOR_API_KEY, and a claim that credential_provider or HARNESS_RELEASES is a closed list. Hits are historical (deepseek, xai, the ALTER TYPE pattern). harness-release-catalog.md already says cursor-cli has no release row because install() ignores version. The rest of each note was not read."
+  details: "Cursor settings and the Harbor pin do not change these notes' claims."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "grok/cursor-cli-settings"
+  at: "2026-11-17T11:07:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cursor-cli, CURSOR_API_KEY, and a claim that credential_provider or HARNESS_RELEASES is a closed list. Hits are historical (deepseek, xai, the ALTER TYPE pattern). harness-release-catalog.md already says cursor-cli has no release row because install() ignores version. The rest of each note was not read."
+  details: "Cursor settings and the Harbor pin do not change these notes' claims."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "grok/cursor-cli-settings"
+  at: "2026-11-17T11:07:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cursor-cli, CURSOR_API_KEY, and a claim that credential_provider or HARNESS_RELEASES is a closed list. Hits are historical (deepseek, xai, the ALTER TYPE pattern). harness-release-catalog.md already says cursor-cli has no release row because install() ignores version. The rest of each note was not read."
+  details: "Cursor settings and the Harbor pin do not change these notes' claims."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "grok/cursor-cli-settings"
+  at: "2026-11-17T11:07:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cursor-cli, CURSOR_API_KEY, and a claim that credential_provider or HARNESS_RELEASES is a closed list. Hits are historical (deepseek, xai, the ALTER TYPE pattern). harness-release-catalog.md already says cursor-cli has no release row because install() ignores version. The rest of each note was not read."
+  details: "Cursor settings and the Harbor pin do not change these notes' claims."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "grok/cursor-cli-settings"
+  at: "2026-11-17T11:07:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cursor-cli, CURSOR_API_KEY, and a claim that credential_provider or HARNESS_RELEASES is a closed list. Hits are historical (deepseek, xai, the ALTER TYPE pattern). harness-release-catalog.md already says cursor-cli has no release row because install() ignores version. The rest of each note was not read."
+  details: "Cursor settings and the Harbor pin do not change these notes' claims."

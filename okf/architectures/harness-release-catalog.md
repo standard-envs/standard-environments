@@ -41,7 +41,8 @@ covers:
 
 Release rows carry no hosts (2026-10-19). A vendor CLI's reviewed setup and sign-in hosts
 are a `REVIEWED_HOSTS` row in `harness_hosts.py`, which needs no release feed: Claude Code,
-Codex, Gemini CLI, Antigravity CLI and Grok Build have one. Setup hosts add to what
+Codex, Gemini CLI, Antigravity CLI, Grok Build and Cursor CLI have one. Cursor's inference
+host is `api2.cursor.sh`, measured from a signed-in `agent models` on 2026-11-16. Setup hosts add to what
 `harness_hosts` derives, and inference hosts are opened beside the run's route; a vendor CLI
 with neither a row nor an accepted provider is refused on an on-demand task. An explicitly
 offline verifier retains its own network policy.
