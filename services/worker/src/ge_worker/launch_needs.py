@@ -1,5 +1,5 @@
-"""Each run-group child's kept launch need: the sibling reads a group pick folds,
-and the writes its ADMIT step and its launch make."""
+"""Reads and writes the launch needs kept for run-group children: the sibling queries
+behind a group's placement pick, and the writes made at ADMIT and at each launch."""
 
 from __future__ import annotations
 
