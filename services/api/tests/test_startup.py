@@ -1,7 +1,10 @@
 """The HTTP control plane does not require the optional execution binary."""
 
 import asyncio
+import json
+import logging
 import os
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -20,6 +23,7 @@ import ge_core.adapters.factory as storage_factory
 from ge_api import cli
 from ge_api.deps import get_api_config
 from ge_api.main import create_app, lifespan
+from ge_api.performance import SLOW_STEP_CPU_SECONDS
 from ge_api.settings import ApiSettings
 from ge_api.testing import configure_test_database_url, test_database_url
 from ge_core.adapters.local_runner import LocalHarborRunner
@@ -723,3 +727,32 @@ async def test_lifespan_wires_workos_recovery_into_oidc_authentication(
                 assert repository._sessions is app.state.sessionmaker
     finally:
         get_settings.cache_clear()
+
+
+async def test_the_lifespan_times_the_steps_of_every_task_started_under_it(
+    tmp_path: Path, monkeypatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A task the running API starts logs `loop_slow_step` when one step holds the loop,
+    and the API leaves the loop's task factory as it found it on shutdown."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+
+    async def busy() -> None:
+        """Hold the loop past the threshold in one step."""
+        until = time.thread_time() + SLOW_STEP_CPU_SECONDS + 0.05
+        while time.thread_time() < until:
+            pass
+
+    monkeypatch.setenv("GE_DATA_DIR", str(tmp_path / "data"))
+    get_settings.cache_clear()
+    try:
+        async with lifespan(create_app(ApiSettings())):
+            await asyncio.create_task(busy())
+    finally:
+        get_settings.cache_clear()
+    coros = [
+        json.loads(record.getMessage().removeprefix("loop_slow_step "))["coro"]
+        for record in caplog.records
+        if record.getMessage().startswith("loop_slow_step ")
+    ]
+    assert any(coro.endswith(".busy") for coro in coros)
+    assert asyncio.get_running_loop().get_task_factory() is None

@@ -1,6 +1,7 @@
 """Request timing stays isolated and never buffers a streaming response."""
 
 import asyncio
+import gc
 import json
 import logging
 import subprocess
@@ -16,7 +17,13 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api import leaderboard_admission
-from ge_api.performance import RequestTimingMiddleware, measure_stage
+from ge_api.performance import (
+    SLOW_STEP_CPU_SECONDS,
+    RequestTimingMiddleware,
+    TimedFastAPI,
+    measure_stage,
+    time_loop_steps,
+)
 from ge_api.testing import as_user
 
 
@@ -399,3 +406,117 @@ async def test_leaderboard_queue_timing_measures_admission_only(
     timing = json.loads(record.message.removeprefix("api_request "))
     assert timing["queue_ms"] == 250.0
     assert timing["duration_ms"] == 1250.0
+
+
+def _slow_steps(caplog) -> list[dict]:
+    """The fields of each `loop_slow_step` line, in the order they were logged."""
+    return [
+        json.loads(record.getMessage().removeprefix("loop_slow_step "))
+        for record in caplog.records
+        if record.name == "uvicorn.error.ge_api.performance"
+        and record.getMessage().startswith("loop_slow_step ")
+    ]
+
+
+def _hold_the_loop(seconds: float) -> None:
+    """Spend *seconds* of this thread's CPU without yielding to the loop."""
+    until = time.thread_time() + seconds
+    while time.thread_time() < until:
+        pass
+
+
+async def test_a_step_that_holds_the_loop_logs_one_line_naming_its_coroutine(caplog):
+    """A task step over `SLOW_STEP_CPU_SECONDS` of CPU logs one `loop_slow_step` line
+    naming its coroutine and where it stopped; the task's fast last step logs none."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+
+    async def busy() -> None:
+        """Hold the loop past the threshold, then end in a fast step."""
+        _hold_the_loop(SLOW_STEP_CPU_SECONDS + 0.05)
+        await asyncio.sleep(0)
+
+    stop = time_loop_steps(asyncio.get_running_loop())
+    try:
+        await asyncio.create_task(busy())
+    finally:
+        stop()
+    (line,) = _slow_steps(caplog)
+    assert set(line) == {"cpu_ms", "wall_ms", "gc_ms", "task", "route", "coro", "at"}
+    assert line["coro"].endswith(".busy")
+    assert ".busy:" in line["at"][0]
+    assert line["cpu_ms"] >= (SLOW_STEP_CPU_SECONDS + 0.05) * 1000
+    assert line["route"] is None
+
+
+async def test_steps_under_the_threshold_log_nothing_however_many_there_are(caplog):
+    """Five steps of 0.3 x the threshold each log nothing, though together they pass
+    it, since the line measures one step, never a task's total."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+
+    async def steady() -> None:
+        """Compute in five short steps, yielding to the loop between them."""
+        for _ in range(5):
+            _hold_the_loop(SLOW_STEP_CPU_SECONDS * 0.3)
+            await asyncio.sleep(0)
+
+    stop = time_loop_steps(asyncio.get_running_loop())
+    try:
+        await asyncio.create_task(steady())
+    finally:
+        stop()
+    assert _slow_steps(caplog) == []
+
+
+async def test_a_collection_inside_a_slow_step_is_counted_in_its_gc_ms(caplog):
+    """A GC pass the loop thread runs inside a slow step counts in that step's `gc_ms`,
+    so the line shows when the collector caused a stall."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    collected_ms: list[float] = []
+
+    async def collects() -> None:
+        """Make cyclic garbage, collect it, then hold the loop past the threshold."""
+        garbage: list[list[object]] = [[] for _ in range(200_000)]
+        for item in garbage:
+            item.append(item)
+        del garbage
+        started = time.perf_counter()
+        gc.collect()
+        collected_ms.append((time.perf_counter() - started) * 1000)
+        _hold_the_loop(SLOW_STEP_CPU_SECONDS + 0.05)
+        await asyncio.sleep(0)
+
+    stop = time_loop_steps(asyncio.get_running_loop())
+    try:
+        await asyncio.create_task(collects())
+    finally:
+        stop()
+    (line,) = _slow_steps(caplog)
+    assert line["gc_ms"] >= collected_ms[0] * 0.8 > 0
+
+
+async def test_a_slow_step_inside_a_request_names_its_route_template(caplog):
+    """A slow step in a request's task carries the route template, never the path, so
+    the line names no id the URL held."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    app = TimedFastAPI()
+
+    @app.get("/things/{thing_id}")
+    async def thing(thing_id: str) -> dict[str, str]:
+        """Hold the loop past the threshold, as a slow handler would."""
+        _hold_the_loop(SLOW_STEP_CPU_SECONDS + 0.05)
+        await asyncio.sleep(0)
+        return {"thing": thing_id}
+
+    stop = time_loop_steps(asyncio.get_running_loop())
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            # Uvicorn runs each request in a task of its own, as this does.
+            response = await asyncio.create_task(client.get("/things/thing-7f3a"))
+    finally:
+        stop()
+    assert response.status_code == 200
+    (line,) = _slow_steps(caplog)
+    assert line["route"] == "/things/{thing_id}"
+    assert "thing-7f3a" not in json.dumps(line)

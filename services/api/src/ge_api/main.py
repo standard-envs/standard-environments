@@ -14,6 +14,7 @@ predictable rather than accidental.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -37,7 +38,7 @@ from ge_api.db.session import (
     get_sessionmaker,
     set_dispatcher_waker,
 )
-from ge_api.performance import TimedFastAPI
+from ge_api.performance import TimedFastAPI, time_loop_steps
 from ge_api.routers import (
     activity,
     agents,
@@ -283,6 +284,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     catalog_search: CatalogSearchHolder | None = None
     listener = None
     cpu_line = start_cpu_line()
+    # Installed before the catalog warm-up and every later task, so start-up is timed.
+    stop_timing_steps = time_loop_steps(asyncio.get_running_loop())
     try:
         # Cold trace restores must not occupy authoring and execution slots.
         artifact_storage = build_object_storage(core_settings)
@@ -376,6 +379,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         cpu_line.set()
+        stop_timing_steps()
         set_dispatcher_waker(None)
         set_rebuild_starter(None)
         set_score_drain_starter(None)

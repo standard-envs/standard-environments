@@ -1,11 +1,15 @@
-"""Per-request timings, the caller and the asking page; never SQL or a query string."""
+"""Per-request timings, the caller and the asking page, and event-loop steps that hold
+the loop; never SQL, a query string or an argument."""
 
 from __future__ import annotations
 
+import asyncio
+import gc
 import json
 import logging
 import re
-from collections.abc import Iterator
+import threading
+from collections.abc import Callable, Coroutine, Generator, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -27,6 +31,11 @@ PAGE_SHAPE = re.compile(r"^/[^?#]*$")
 VIEW_SHAPE = re.compile(r"^[a-z0-9-]+$")
 
 
+#: A task step holding the loop thread for more CPU than this logs `loop_slow_step`; a
+#: logging threshold that limits nothing (stalls of 1.4-2.4 s measured 2026-11-17).
+SLOW_STEP_CPU_SECONDS = 0.2
+
+
 @dataclass
 class RequestTimings:
     """Counters shared only by tasks belonging to one HTTP request."""
@@ -42,6 +51,9 @@ class RequestTimings:
 _timings: ContextVar[RequestTimings | None] = ContextVar(
     "request_timings", default=None
 )
+# Set once per request and never reset. Uvicorn gives each request its own task, so a
+# slow step that ended its request still names the route.
+_request_scope: ContextVar[Scope | None] = ContextVar("request_scope", default=None)
 
 
 def record_user(user_id: str) -> None:
@@ -139,6 +151,7 @@ class RequestTimingMiddleware:
             return
         timings = RequestTimings()
         token = _timings.set(timings)
+        _request_scope.set(scope)
         started = perf_counter()
         # The loop thread's CPU time while this request is open, counting every task.
         # A stall with little of it was a wait; near `duration_ms`, the loop was busy.
@@ -202,3 +215,126 @@ class TimedFastAPI(FastAPI):
     def build_middleware_stack(self) -> ASGIApp:
         """Measure the full stack, including Starlette's outer error handler."""
         return RequestTimingMiddleware(super().build_middleware_stack())
+
+
+# Seconds the loop thread has spent in GC passes since `time_loop_steps` began.
+_gc_seconds = 0.0
+_gc_started = 0.0
+_loop_thread: int | None = None
+
+
+def _count_gc(phase: str, info: dict[str, int]) -> None:
+    """Add each GC pass the loop thread runs to `_gc_seconds`; a pass on another thread
+    is not counted."""
+    global _gc_seconds, _gc_started
+    if threading.get_ident() != _loop_thread:
+        return
+    if phase == "start":
+        _gc_started = perf_counter()
+    else:
+        _gc_seconds += perf_counter() - _gc_started
+
+
+def _stopped_at(coro: Any) -> list[str]:
+    """The coroutine frames *coro* is suspended in, outermost first, each as
+    `module.qualname:line`; empty once *coro* has finished."""
+    frames = []
+    while (frame := getattr(coro, "cr_frame", None)) is not None:
+        module = frame.f_globals.get("__name__")
+        frames.append(f"{module}.{frame.f_code.co_qualname}:{frame.f_lineno}")
+        coro = getattr(coro, "cr_await", None)
+    return frames
+
+
+def _log_slow_step(coro: Any, cpu: float, wall: float, gc_seconds: float) -> None:
+    """Write one `loop_slow_step` line: names and code locations, never a value."""
+    task = asyncio.current_task()
+    scope = _request_scope.get()
+    logger.warning(
+        "loop_slow_step %s",
+        json.dumps(
+            {
+                "cpu_ms": round(cpu * 1000, 2),
+                "wall_ms": round(wall * 1000, 2),
+                "gc_ms": round(gc_seconds * 1000, 2),
+                "task": task.get_name() if task is not None else None,
+                "route": (
+                    None
+                    if scope is None
+                    else getattr(scope.get("route"), "path", "unmatched")
+                ),
+                "coro": getattr(coro, "__qualname__", type(coro).__qualname__),
+                "at": _stopped_at(coro),
+            }
+        ),
+    )
+
+
+class _TimedSteps(Coroutine[Any, Any, Any]):
+    """A task's coroutine with each step timed on the loop thread's CPU clock; a step
+    over `SLOW_STEP_CPU_SECONDS` is logged."""
+
+    __slots__ = ("_coro",)
+
+    def __init__(self, coro: Coroutine[Any, Any, Any]) -> None:
+        """Wrap *coro*, which its task now steps through this object."""
+        self._coro = coro
+
+    def __next__(self) -> Any:
+        """Run one step resumed with None, the call a task makes for most steps."""
+        return self._step(self._coro.send, None)
+
+    def send(self, value: Any) -> Any:
+        """Run one step resumed with *value*."""
+        return self._step(self._coro.send, value)
+
+    def throw(self, *error: Any) -> Any:
+        """Run one step that raises *error* inside the coroutine, as cancelling does."""
+        return self._step(self._coro.throw, *error)
+
+    def close(self) -> None:
+        """Close the wrapped coroutine."""
+        self._coro.close()
+
+    def __await__(self) -> Generator[Any, None, Any]:
+        """Await the wrapped coroutine untimed; a task steps it, never awaits it."""
+        return self._coro.__await__()
+
+    def __getattr__(self, name: str) -> Any:
+        """The wrapped coroutine's attributes, such as the `cr_*` state anyio reads."""
+        return getattr(self._coro, name)
+
+    def _step(self, run: Callable[..., Any], *args: Any) -> Any:
+        """Call *run* with *args*, logging the step if it held the loop too long."""
+        cpu, wall, gc_seconds = thread_time(), perf_counter(), _gc_seconds
+        try:
+            return run(*args)
+        finally:
+            spent = thread_time() - cpu
+            if spent > SLOW_STEP_CPU_SECONDS:
+                _log_slow_step(
+                    self._coro, spent, perf_counter() - wall, _gc_seconds - gc_seconds
+                )
+
+
+def time_loop_steps(loop: asyncio.AbstractEventLoop) -> Callable[[], None]:
+    """Time every step of each task *loop* starts from now on, and the loop thread's GC
+    passes; the call it returns undoes both."""
+    global _loop_thread
+    _loop_thread = threading.get_ident()
+    gc.callbacks.append(_count_gc)
+
+    def timed_task(
+        loop: asyncio.AbstractEventLoop, coro: Any, **kwargs: Any
+    ) -> asyncio.Task[Any]:
+        """A task that steps *coro* through `_TimedSteps`."""
+        return asyncio.Task(_TimedSteps(coro), loop=loop, **kwargs)
+
+    loop.set_task_factory(timed_task)
+
+    def stop() -> None:
+        """Start tasks plainly again and stop counting GC passes."""
+        loop.set_task_factory(None)
+        gc.callbacks.remove(_count_gc)
+
+    return stop
