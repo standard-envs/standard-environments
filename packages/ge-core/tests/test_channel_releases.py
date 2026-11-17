@@ -93,6 +93,25 @@ async def test_the_cursor_install_script_names_its_embedded_lab_version():
     ]
 
 
+async def test_a_longer_token_is_not_read_as_its_prefix():
+    """A prerelease or a `-preview` suffix is not the stable version inside it."""
+    grok = harness_release("grok-build")
+    cursor = harness_release("cursor-cli")
+    assert grok is not None and cursor is not None
+    with pytest.raises(ValueError):
+        stable_channel_releases(
+            {"text": "1.0.62-alpha.3\n", "last_modified": None}, row=grok
+        )
+    with pytest.raises(ValueError):
+        stable_channel_releases(
+            {
+                "text": "lab/2026.11.13-eacade1-preview/agent\n",
+                "last_modified": None,
+            },
+            row=cursor,
+        )
+
+
 async def test_an_install_script_that_names_two_versions_is_refused():
     """Two lab versions in one pointer is not a single current release."""
     cursor = harness_release("cursor-cli")

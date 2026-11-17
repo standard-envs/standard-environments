@@ -454,6 +454,9 @@ def pinned_cli(name: str) -> PinnedCli | None:
         (
             row
             for row in PINNED_CLIS
+            # Review (2026-11-17), shown invalid: replace() can change
+            # run.harbor_agent and leave the top-level field. The alias test
+            # resolves `new-harness` only through this second check.
             if row.harbor_agent == name
             or (row.run is not None and row.run.harbor_agent == name)
         ),

@@ -872,3 +872,36 @@ async def test_a_grok_release_stays_pickable_after_the_stable_pointer_moves_on(
     async with sessions() as session:
         live = [row.version for row in await newest_releases(session, "grok-build")]
     assert live == ["1.0.63", "1.0.62"]
+
+
+async def test_a_same_day_release_seen_later_is_the_newest(isolated_engine):
+    """Two builds dated the same day sort by when the channel first named each."""
+    sessions = _sessions(isolated_engine)
+    day = datetime(2026, 11, 13, tzinfo=UTC)
+    later = day + timedelta(hours=4)
+    async with sessions() as session, session.begin():
+        session.add_all(
+            [
+                HarnessReleaseRow(
+                    harness="cursor-cli",
+                    version="2026.11.13-aaaaaaa",
+                    published_at=day,
+                    source="channel",
+                    first_seen_at=day,
+                    last_seen_at=day,
+                ),
+                HarnessReleaseRow(
+                    harness="cursor-cli",
+                    version="2026.11.13-bbbbbbb",
+                    published_at=day,
+                    source="channel",
+                    first_seen_at=later,
+                    last_seen_at=later,
+                ),
+            ]
+        )
+
+    async with sessions() as session:
+        live = [row.version for row in await newest_releases(session, "cursor-cli")]
+
+    assert live == ["2026.11.13-bbbbbbb", "2026.11.13-aaaaaaa"]

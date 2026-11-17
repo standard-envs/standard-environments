@@ -51,7 +51,9 @@ def _one_version(text: str, row: HarnessRelease) -> str:
     if "\n" not in text and len(stripped) <= MAX_VERSION_CHARS:
         raise ValueError(f"{row.package} names no admissible release")
     shape = row.version_shape.removeprefix("^").removesuffix("$")
-    found = {item for item in re.findall(shape, text) if row.admits(item)}
+    # The match must be a whole token. A suffix such as `-preview` is not a release.
+    token = rf"(?<![A-Za-z0-9._+-])(?:{shape})(?![A-Za-z0-9._+-])"
+    found = {item for item in re.findall(token, text) if row.admits(item)}
     if len(found) != 1:
         raise ValueError(f"{row.package} names no admissible release")
     return next(iter(found))
