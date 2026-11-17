@@ -2334,11 +2334,12 @@ graded-count statement of `task_graded_counts` runs under `force_custom_plan` fo
 caller: the benchmark members list (`GET /custom-benchmarks/{id}/tasks`), dataset reads
 and catalog search. The `candidate_runs` page statement of `POST /runs/by-tasks` runs
 under `force_generic_plan`, because its custom plan scans every stored run once per asked
-task. Each pin costs two statements. The live fallback `list_graded_runs_by_tasks` is not
-pinned: on a local 330-task seed it took 85 s as sent and over 120 s as a generic plan
-(2026-11-17), so neither plan helps it. It answers only while no run-list build has
-finished, a shape is stale or a run's ask waits. The other reads of `GET /runs` were not
-measured. `okf/runbooks/cloud-sql-database-cutover.md` holds the production figures and
+task; a keyed-window rewrite of that statement also flipped plans (106 to 524 ms at 330
+ids on a local seed, 2026-11-17), so the pin stays. Each pin costs two statements. The
+live fallback `list_graded_runs_by_tasks` is not pinned: on a local 330-task seed it took
+85 s as sent and over 120 s as a generic plan (2026-11-17), so neither plan helps it. It
+answers only while no run-list build has finished, a shape is stale or a run's ask waits.
+The other reads of `GET /runs` were not measured. `okf/runbooks/cloud-sql-database-cutover.md` holds the production figures and
 the pins' revert.
 
 ## Campaign contributions (2026-10-31)

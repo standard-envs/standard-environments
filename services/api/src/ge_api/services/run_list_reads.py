@@ -546,10 +546,8 @@ async def graded_runs_by_tasks(
             task_id: ([run_read(row, principal) for row in rows], more)
             for task_id, (rows, more) in live.items()
         }
-    # Its custom plan scans every stored run once per asked task (production 2026-11-17:
-    # 3,411 ms against 130 ms generic), and `auto` plans the first five runs that way.
-    # The pin costs two statements; a keyed-window rewrite of this page flipped plans
-    # too (106 to 524 ms at 330 ids on a local seed).
+    # Its custom plan scans every stored run once per asked task (production: 3,411 ms
+    # against 130 ms generic), which `auto` picks for a connection's first five runs.
     async with plan_as(session, "force_generic_plan"):
         page = await session.execute(_graded_page(viewer, requested, limit, offset))
     fetched = page.all()

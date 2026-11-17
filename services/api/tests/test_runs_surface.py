@@ -2862,10 +2862,8 @@ async def test_task_trial_count_distinguishes_five_trials_from_one_job(
 async def test_the_graded_counts_statement_is_planned_for_its_values(
     session, corpus
 ) -> None:
-    """Its generic plan runs 1.7 times as long as its custom one (production 2026-11-17,
-    1,687 ms against 1,035 ms), so `auto` must not move it there. This asserts the
-    mode in force as that statement is sent, red without the pin; the timings are
-    evidence, not an assertion."""
+    """Its generic plan takes 1.7 times its custom one (production 2026-11-17: 1,687 ms
+    against 1,035 ms), so `auto` must not move it there; this asserts the mode sent."""
     principal = Principal(user_id=RUNNER, role=Role.CONTRIBUTOR)
     with plan_modes_seen(session, "graded_jobs") as modes:
         await task_graded_counts(session, principal, [corpus["private_task"]])
