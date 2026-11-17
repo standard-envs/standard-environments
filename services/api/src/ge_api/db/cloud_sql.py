@@ -4,6 +4,7 @@ credentials, with no side proxy, socket file or temp directory."""
 from __future__ import annotations
 
 import asyncio
+import copy
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from time import perf_counter
@@ -16,6 +17,10 @@ from google.auth import impersonated_credentials
 from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import Request
 from google.cloud.sql.connector import Connector, create_async_connector
+
+# Review (pre-push 2026-11-17): private names, but the connector is pinned (==) and the
+# tests drive the installed one, so a rename or a changed down-scope fails there, and
+# the buffer is read from the package, so it follows an upgrade.
 from google.cloud.sql.connector.refresh_utils import (
     _downscope_credentials,
     _refresh_buffer,
@@ -46,6 +51,9 @@ def _due(tokens: _Tokens | None) -> bool:
     the refresh the connector makes next must copy a new one."""
     if tokens is None:
         return True
+    # Review (pre-push 2026-11-17): a token with no expiry is never due, as google-auth
+    # has it; the connector needs the login's expiry anyway (client.py:284), and
+    # impersonated, metadata and user credentials all set one on refresh.
     # google-auth keeps `expiry` as naive UTC.
     soon = datetime.now(UTC).replace(tzinfo=None) + timedelta(seconds=_refresh_buffer)
     return any(
@@ -111,8 +119,9 @@ class CloudSqlCreator:
         # The engine passes its settings' type; a lease or LISTEN reads the process's.
         self._ip_type = ip_type or get_api_settings().cloud_sql_ip_type
         self._connector: Connector | None = None
+        self._admin: Any = None
         self._tokens: _Tokens | None = None
-        self._fetching = asyncio.Lock()
+        self._fetching: asyncio.Task[None] | None = None
 
     def _credentials(self) -> Any:
         """The gcloud login, acting as `impersonate` when one is configured."""
@@ -126,25 +135,34 @@ class CloudSqlCreator:
         )
 
     def _fetch(self) -> _Tokens:
-        """Fetch both tokens with the connector's own blocking calls, in a thread."""
-        admin = self._credentials()
-        admin.refresh(Request())
-        return admin, _downscope_credentials(admin)
+        """Both tokens by the connector's own blocking calls, in a thread; the Admin
+        one is a copy, so the next refresh of the kept credentials cannot change it."""
+        if self._admin is None:
+            self._admin = self._credentials()
+        self._admin.refresh(Request())
+        return copy.copy(self._admin), _downscope_credentials(self._admin)
 
-    async def _fetch_if_due(self) -> float:
-        """Fetch new tokens in a thread when they are due, one fetch per burst of opens,
-        and return how many milliseconds it took (0 when none was due)."""
-        if not _due(self._tokens):
-            return 0.0
-        async with self._fetching:
-            if not _due(self._tokens):
-                return 0.0
-            started = perf_counter()
+    async def _fetch_tokens(self) -> None:
+        """Run one fetch in a thread and keep its tokens; an expired one fails it."""
+        try:
             tokens = await asyncio.to_thread(self._fetch)
             if any(_expired(token) for token in tokens):
                 raise RefreshError("Google returned an expired Cloud SQL token")
             self._tokens = tokens
-            return (perf_counter() - started) * 1000
+        finally:
+            self._fetching = None
+
+    async def _fetch_if_due(self) -> float:
+        """Wait for new tokens when they are due, all opens of a burst on one fetch, and
+        return how many milliseconds this open waited (0 when none was due)."""
+        if not _due(self._tokens):
+            return 0.0
+        started = perf_counter()
+        if self._fetching is None:
+            self._fetching = asyncio.ensure_future(self._fetch_tokens())
+        # Shielded, so an open cancelled meanwhile leaves the fetch to the next open.
+        await asyncio.shield(self._fetching)
+        return (perf_counter() - started) * 1000
 
     async def __call__(self, **kwargs: Any) -> Any:
         """Open one asyncpg connection as the IAM user; `kwargs` go to asyncpg."""
@@ -172,6 +190,8 @@ class CloudSqlCreator:
             outcome = type(exc).__name__
             raise
         finally:
+            # Review (pre-push 2026-11-17): one line per open is the plan's measurement;
+            # keeping only slow opens would lose the count they are read against.
             _connect_line.info(
                 "cloud_sql_connect connect_ms=%.1f token_fetch_ms=%.1f outcome=%s",
                 (perf_counter() - started) * 1000,

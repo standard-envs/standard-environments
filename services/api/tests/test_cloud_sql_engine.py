@@ -41,11 +41,13 @@ class _TokenService:
         self.delay = delay
         self.lifetime = lifetime
         self.failure: Exception | None = None
+        self.attempts = 0
         self.issued: list[tuple[tuple[str, ...], str]] = []
         self.holders: list[_GoogleCredentials] = []
 
     def issue(self, holder: _GoogleCredentials) -> None:
         """Block like the real call, then give *holder* a new token for its scopes."""
+        self.attempts += 1
         time.sleep(self.delay)
         if self.failure is not None:
             raise self.failure
@@ -262,6 +264,72 @@ async def test_a_failed_token_fetch_fails_the_open_with_googles_error(
     assert admin_api.seen == []
 
 
+async def test_opens_waiting_on_a_failed_fetch_share_its_error_and_its_one_call(
+    monkeypatch: pytest.MonkeyPatch, admin_api: SimpleNamespace, real_connector: None
+) -> None:
+    """Opens that queue behind a failing fetch get its error instead of each asking
+    Google again in turn, so an outage costs one call per burst."""
+    service = _TokenService(delay=0.2)
+    service.failure = RefreshError("iam credentials unavailable")
+    creator = _creator(monkeypatch, service)
+    try:
+        opened = await asyncio.gather(
+            *(creator() for _ in range(5)), return_exceptions=True
+        )
+    finally:
+        await creator.close()
+    assert all(isinstance(result, RefreshError) for result in opened)
+    assert service.attempts == 1
+
+
+async def test_a_cancelled_open_leaves_its_fetch_to_the_next_open(
+    monkeypatch: pytest.MonkeyPatch, admin_api: SimpleNamespace, real_connector: None
+) -> None:
+    """An open cancelled during its fetch (its client went away) does not throw the
+    fetch away, so the next open waits for it instead of asking Google again."""
+    service = _TokenService(delay=0.3)
+    creator = _creator(monkeypatch, service)
+    try:
+        first = asyncio.create_task(creator())
+        await asyncio.sleep(0.1)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        with pytest.raises(ConnectionRefusedError):
+            await creator()
+        # The cancelled open's thread, if it was left behind, has finished by now.
+        await asyncio.sleep(0.6)
+    finally:
+        await creator.close()
+    assert len(service.issued) == 2
+
+
+async def test_each_fetch_refreshes_the_credentials_built_for_the_first(
+    monkeypatch: pytest.MonkeyPatch, admin_api: SimpleNamespace, real_connector: None
+) -> None:
+    """The gcloud login is read and the impersonation built once per creator, as the
+    connector kept them, not again on every hourly fetch."""
+    service = _TokenService()
+    built: list[_GoogleCredentials] = []
+
+    def credentials(self: cloud_sql.CloudSqlCreator) -> _GoogleCredentials:
+        """Count each time the creator builds its credentials."""
+        built.append(_GoogleCredentials(service))
+        return built[-1]
+
+    monkeypatch.setattr(cloud_sql.CloudSqlCreator, "_credentials", credentials)
+    creator = cloud_sql.CloudSqlCreator(INSTANCE, RUNTIME_URL, RUNTIME_SA, "public")
+    try:
+        for _ in range(2):
+            with pytest.raises(ConnectionRefusedError):
+                await creator()
+            service.age(timedelta(hours=2))
+    finally:
+        await creator.close()
+    assert len(built) == 1
+    assert len(service.issued) == 4
+
+
 async def test_an_expired_token_is_never_handed_to_the_connector(
     monkeypatch: pytest.MonkeyPatch, admin_api: SimpleNamespace, real_connector: None
 ) -> None:
@@ -280,14 +348,14 @@ async def test_an_expired_token_is_never_handed_to_the_connector(
 async def test_a_token_inside_the_connectors_refresh_window_is_replaced_first(
     monkeypatch: pytest.MonkeyPatch, admin_api: SimpleNamespace, real_connector: None
 ) -> None:
-    """With 230 s left, inside the 240 s before expiry when the connector refreshes, the
-    tokens are fetched again first, so its new certificate carries the new login."""
+    """Inside the connector's refresh window (240 s before expiry), the tokens are
+    fetched again first, so its new certificate carries the new login."""
     service = _TokenService()
     creator = _creator(monkeypatch, service)
     try:
         with pytest.raises(ConnectionRefusedError):
             await creator()
-        service.age(timedelta(hours=1, seconds=-230))
+        service.age(timedelta(hours=1, seconds=10 - cloud_sql._refresh_buffer))
         # The failed dial makes the connector refresh on this open too.
         with pytest.raises(ConnectionRefusedError):
             await creator()
