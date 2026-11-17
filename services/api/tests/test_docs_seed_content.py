@@ -349,6 +349,10 @@ def test_cli_guide_says_se_runs_from_a_checkout_with_the_python_it_declares():
     # The other guides write bare `se`, which a checkout has only inside its .venv.
     path = _inline(_block("cli", "cli-set-up-p-3")["content"])
     assert "uv run se" in path and ".venv" in path
+    # Their paths are relative to where you run, so tasks in another repository run
+    # `se` from there, through the checkout's .venv or `uv run --project`.
+    assert "relative to the folder you run from" in path
+    assert "another repository" in path and "uv run --project <checkout> se" in path
 
 
 def _in_order(blocks: list[dict]) -> list[dict]:
