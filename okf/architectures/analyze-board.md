@@ -1150,14 +1150,18 @@ kinds of event ask for it:
   (`ask_listings_on_commit`) reads which of the commit's benchmarks are listed and asks
   their refreshes, with the run's end passed on;
 - the stamp that stores the listed setup's board (`_stamp_built`, `ask_setup_listing`). A
-  benchmark's pass builds its model setups first, so a group step that hangs never holds
-  the page's leaderboard;
+  benchmark's pass builds its model setups first, so a group step that hangs never delays
+  the page's leaderboard. This ask skips the listing's 30 s gap, as a run's last job does,
+  so the refresh follows the stored board at once;
 - a change only the listing shows, such as a rename, labels or a publication. These ask for
   the listing alone and run no board's pass (`refresh_listings`, `set_listed`).
 
-The start pass also starts each listing whose board's `computed_at` is after its
-`refreshed_at` (`behind_listings`), so a lost start is recovered as a lost rebuild start is
-("The public site's listing" in `okf/datasets/custom-benchmarks.md`).
+The start pass also starts each listing whose setup's stamp (`LeaderboardModelSettings.computed_at`)
+is after its `refreshed_at` (`behind_listings`), so a lost start is recovered as a lost rebuild
+start is ("The public site's listing" in `okf/datasets/custom-benchmarks.md`). A refresh sets
+`refreshed_at` to its transaction's start on the database's clock. The board's own
+`computed_at` is its build transaction's start, so a refresh that read the old board while
+the build ran could be later than it; the stamp is written only after the build commits.
 
 A pass over a board that did not change writes no row: `_store_board` compares the row (the
 pass loads its deferred page columns for this) and `store_parts` compares each part's digest,

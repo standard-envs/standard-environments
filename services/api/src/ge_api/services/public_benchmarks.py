@@ -7,7 +7,6 @@ import math
 from collections import defaultdict
 from collections.abc import Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from typing import Any, NamedTuple, cast
 from uuid import UUID
 
@@ -1035,7 +1034,9 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
     # part under it) does not hold: a moved listing holds none, so every part rebuilds.
     digests[SHAPE] = _SHAPE_DIGEST
     listing.source_digests = digests
-    listing.refreshed_at = datetime.now(UTC)
+    # The transaction's start on the database's clock, before any read here, so a setup
+    # stamped after it is newer than what this refresh read (`behind_listings`).
+    listing.refreshed_at = await session.scalar(sa.select(sa.func.now()))
     await session.flush()
     return written
 
@@ -1078,17 +1079,19 @@ async def ask_unsourced_listings(sessions: async_sessionmaker[AsyncSession]) -> 
 
 
 async def behind_listings(session: AsyncSession) -> set[tuple[str, UUID]]:
-    """Each listing never refreshed, or whose board changed after its last refresh, as
-    the start pass's owners, so it recovers a refresh start that was lost or failed."""
+    """Each listing never refreshed, or whose setup was stamped built after its last
+    refresh began, as the start pass's owners, so a lost or failed start recovers."""
+    # The stamp, not the board's own time: a build's time is its transaction's start,
+    # so a refresh that read the old board during the build can be later than it.
     behind = await session.scalars(
         sa.select(PublicBenchmark.benchmark_id)
         .outerjoin(
-            AnalyzeModelStats,
-            AnalyzeModelStats.settings_id == PublicBenchmark.settings_id,
+            LeaderboardModelSettings,
+            LeaderboardModelSettings.id == PublicBenchmark.settings_id,
         )
         .where(
             PublicBenchmark.refreshed_at.is_(None)
-            | (AnalyzeModelStats.computed_at > PublicBenchmark.refreshed_at)
+            | (LeaderboardModelSettings.computed_at > PublicBenchmark.refreshed_at)
         )
     )
     return {(LISTING, benchmark_id) for benchmark_id in behind}
@@ -1102,7 +1105,10 @@ async def ask_setup_listing(session: AsyncSession, settings_id: UUID) -> None:
             PublicBenchmark.settings_id == settings_id
         )
     )
-    request_rebuilds(session, [(LISTING, benchmark_id) for benchmark_id in listed])
+    # Its board is stored, the event the listing waits for, so it skips the listing's
+    # gap as a run's last job does; a setup builds at most once per benchmark pass.
+    owners = [(LISTING, benchmark_id) for benchmark_id in listed]
+    request_rebuilds(session, owners, run_finished=True)
 
 
 def ask_listings_on_commit(sync_session: Session) -> None:
@@ -1111,6 +1117,8 @@ def ask_listings_on_commit(sync_session: Session) -> None:
     session = async_session(sync_session)
     if session is None or sync_session.in_nested_transaction():
         return
+    # Review (PR 07, an extra read on every asking commit) does not hold: measured at
+    # 1.121x (+0.18 ms) on a mark-and-ask commit, approved at the lane's review.
     info = sync_session.info
     asked = {owner for kind, owner in info.get(REBUILD_KEY, ()) if kind == "benchmark"}
     if not asked:

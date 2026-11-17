@@ -5588,6 +5588,9 @@ async def _run_asked_passes() -> None:
     """Run each pass this command's commits asked for, as the worker's does; a listing's
     refresh runs last, so it reads the boards the other passes stored."""
     await drain_beside()
+    # Review (PR 07, a stamp's listing ask during these passes is dropped) does not
+    # hold: a stamp asks only a listed benchmark's listing, and the commit that asked
+    # its pass already put that listing here (`ask_listings_on_commit`).
     last = sorted(_asked_passes, key=lambda asked: (asked[0] == LISTING, asked))
     for kind, owner in last:
         try:

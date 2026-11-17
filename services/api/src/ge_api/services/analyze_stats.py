@@ -2166,6 +2166,8 @@ async def rebuild_benchmark(
 
     # Setups first: a setup's build reads no group or judge board, and its stamp asks
     # the listing's refresh, which a hung group step after it no longer delays (#2008).
+    # Review (PR 07, a failed setup read now skips the group boards) does not hold:
+    # a failed read in the group step skipped the setups before; items fail alone.
     with pass_lap("setups"):
         setups = await rebuild_model_group_settings(sessions, "benchmark", benchmark_id)
     remarked = await _rebuild_marked(

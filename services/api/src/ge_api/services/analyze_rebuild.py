@@ -169,6 +169,8 @@ async def rebuild_owner(
     from ge_api.services.public_benchmarks import refresh_listed
 
     if kind == LISTING:
+        # Review (PR 07, a branch instead of a `BOARD_OWNERS` row) does not hold: a
+        # listing owns no board, mark or watched group, so a row joins every board loop.
         # A failed refresh raises, so its workflow waits and runs it again.
         with pass_lap("listing"):
             await refresh_listed(sessions, owner_id)

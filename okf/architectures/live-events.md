@@ -955,8 +955,8 @@ authorization and durable evidence rules.
   A public listing's refresh is asked in the same way (2026-11-17), as the owner kind
   `listing` keyed by its benchmark. The asks are a commit that asks a listed benchmark's
   pass, the stamp that stores its setup's board, and a change to its name or labels. A lost
-  start is recovered by the start pass, which also reads each listing whose board's
-  `computed_at` is after its `refreshed_at`.
+  start is recovered by the start pass, which also reads each listing whose setup was
+  stamped built after its last refresh began. The stamp's ask skips the listing's gap.
   `web/src/lib/zero-reads.tsx` renews its sync credential after 4 min, retries failed or
   revoked connections after 30 s and skewed ones after 30 s, then 60, doubling up to the
   longest delay a timer takes (back to 30 once a client runs a whole refresh unskewed), and gives each token mint Zero's own 10 s connect

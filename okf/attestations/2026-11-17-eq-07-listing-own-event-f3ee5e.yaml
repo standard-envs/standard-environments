@@ -31,3 +31,24 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because live-events.md changed. Searched the note for listing, refresh_listed, analyze-rebuild, rebuild_owner, behind_listings and public_benchmarks: no match. The note was not read in full."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-07-listing-own-event"
+  at: "2026-11-17T05:41:10Z"
+  kind: reread
+  status: pass
+  method: "After the review fixes, re-read the listing paragraph under Marks and the rebuild (stamp ask skipping the gap, behind_listings on the setup's stamp, refreshed_at from the transaction start) against public_benchmarks.py and leaderboard_model_refresh._stamp_built on this branch. The rest of the note was not re-read."
+  details: "The stamp's ask skips the listing's gap; the start pass compares the setup's stamp with refreshed_at, which is the refresh transaction's start on the database clock."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-07-listing-own-event"
+  at: "2026-11-17T05:41:11Z"
+  kind: reread
+  status: pass
+  method: "Re-read the listing-ask paragraph after the review fixes against behind_listings and ask_setup_listing. The rest of the note was not re-read."
+  details: "Recovery reads the setup's stamp; the stamp's ask skips the gap."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-07-listing-own-event"
+  at: "2026-11-17T05:41:12Z"
+  kind: reread
+  status: pass
+  method: "Re-read the public site's listing section after the review fixes against ask_setup_listing. The rest of the note was not re-read."
+  details: "The stamp's ask skips the listing's 30 s gap."
