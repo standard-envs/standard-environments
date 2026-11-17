@@ -47,6 +47,7 @@ from ge_api.schemas import (
 )
 from ge_api.services import analyze_stats, leaderboard_groups
 from ge_api.services import leaderboard_model_groups as groups
+from ge_api.services.analyze_rebuild import RebuildPass
 from ge_api.services.custom_benchmarks import load_owned
 from ge_api.services.leaderboard_model_refresh import (
     mark_setups,
@@ -373,11 +374,11 @@ async def test_a_save_during_a_build_leaves_the_setup_dirty_for_the_next_pass(
         release.set()
         # Joined on every path, so a failed wait or save leaves no build running.
         [marked] = await asyncio.gather(building, return_exceptions=True)
-    assert marked is True
+    assert marked == RebuildPass(again=True, failed=False)
     async with factory() as after:
         stamped = await after.get(LeaderboardModelSettings, row.id)
         assert stamped is not None and stamped.dirty
-    assert not await rebuild_model_group_settings(factory, kind, owner_id)
+    assert await rebuild_model_group_settings(factory, kind, owner_id) == RebuildPass()
     assert built == [before, ["Saved 0"]]
     async with factory() as after:
         rebuilt = await after.get(LeaderboardModelSettings, row.id)
@@ -435,7 +436,7 @@ async def test_a_build_counts_failures_in_the_windows_it_read(
         release.set()
         # Joined on every path, so a failed wait or save leaves no build running.
         [marked] = await asyncio.gather(building, return_exceptions=True)
-    assert marked is True
+    assert marked == RebuildPass(again=True, failed=False)
     async with factory() as after:
         assert await analyze_stats._group_windows(after, row.id) != read_windows
     assert stored[0] == read_windows
