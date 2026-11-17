@@ -477,6 +477,7 @@ async def test_a_going_run_builds_no_setup_until_it_ends(session, users, monkeyp
     await _pass(session, "benchmark", benchmark.benchmark_id)
     assert built == []
     going.status = RunStatus.SUCCEEDED
+    await session.flush()
     await drain_score_queue(session, rebuild=False)
     await _pass(session, "benchmark", benchmark.benchmark_id)
     assert len(built) == 1
