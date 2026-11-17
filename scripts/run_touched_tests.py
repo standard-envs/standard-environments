@@ -1173,6 +1173,14 @@ def run_node_packages(paths: list[str]) -> None:
             run(list(command))
 
 
+def _import_cache() -> ImportCache:
+    """The lazy persistent import cache every selection of one tree shares."""
+    return ImportCache(
+        lambda: surface_map.cache_path(Path.cwd()).with_name("ge-import-cache.json"),
+        lambda: Path(__file__).read_bytes() + Path(surface_map.__file__).read_bytes(),
+    )
+
+
 def touched_surfaces(
     paths: list[str],
     *,
@@ -1181,10 +1189,7 @@ def touched_surfaces(
     report: Callable[[surface_map.Picked], None] | None = None,
 ) -> tuple[list[str], bool, list[str]]:
     """Select affected surfaces within one lazy persistent import-cache scope."""
-    with ImportCache(
-        lambda: surface_map.cache_path(Path.cwd()).with_name("ge-import-cache.json"),
-        lambda: Path(__file__).read_bytes() + Path(surface_map.__file__).read_bytes(),
-    ):
+    with _import_cache():
         return _touched_surfaces(paths, changes=changes, base=base, report=report)
 
 
@@ -1376,7 +1381,10 @@ def install_polling_parser(targets: list[str]) -> None:
     """Install the polling parser once before the lanes if a selected test reads it."""
     if not Path(PARSER_MODULE).is_file():
         return
-    readers = set(import_readers(PARSER_MODULE))
+    with _import_cache():
+        readers = set(import_readers(PARSER_MODULE))
+    # Review (pre-push), shown invalid: on a complete package setup is a measured no-op
+    # that also refreshes a stale one, and a tracked javascript.py ships its setup.sh.
     if readers.intersection(file for target in targets for file in test_files(target)):
         run(["sh", PARSER_SETUP])
 

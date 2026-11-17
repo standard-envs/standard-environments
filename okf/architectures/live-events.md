@@ -734,7 +734,8 @@ imports a dependency only from the package's own `node_modules`, never a parent 
 package's pinned setup is separate from runtime and does not enable scanning,
 classify polling sites or prove that a source has no polling. The pre-push gate runs
 it once before its test lanes, and the tests that read the parser run it only when a
-declared dependency is missing (`cli/tests/parser_install.py`). The launcher runs
+declared dependency is missing or not at its pinned version
+(`cli/tests/parser_install.py`). The launcher runs
 mise's install of `.nvmrc`'s Node when it is on disk, else Node from PATH; setup does the same.
 
 `scripts/polling_guard/javascript_recognition.py` consumes a supplied lexical

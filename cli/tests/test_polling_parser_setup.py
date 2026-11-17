@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 import shutil
 import subprocess
 import threading
@@ -12,10 +13,12 @@ from pathlib import Path
 
 import parser_install
 import pytest
-from parser_install import ensure_parser_installed
+from parser_install import ensure_parser_installed, parser_setup  # noqa: F401
 
 from scripts import run_touched_tests as gate
 from scripts.polling_guard import javascript
+
+pytestmark = pytest.mark.usefixtures("parser_setup")
 
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = ROOT / "scripts/polling_guard/parser"
@@ -89,22 +92,23 @@ def _package_copy(tmp_path: Path) -> Path:
     return package
 
 
-def _declared(package: Path) -> list[str]:
-    """The dependencies the package declares, which the worker imports."""
-    return list(json.loads((package / "package.json").read_text())["dependencies"])
+def _declared(package: Path) -> dict[str, str]:
+    """The dependencies the package pins, which the worker imports."""
+    return json.loads((package / "package.json").read_text())["dependencies"]
 
 
-def _install_dependencies(package: Path, names: list[str]) -> None:
-    """Leave *names* in node_modules the way an install does."""
-    for name in names:
+def _install_dependencies(package: Path, versions: dict[str, str]) -> None:
+    """Leave each name in node_modules at its version the way an install does."""
+    for name, version in versions.items():
         (package / "node_modules" / name).mkdir(parents=True)
-        (package / "node_modules" / name / "package.json").write_text("{}")
+        manifest = package / "node_modules" / name / "package.json"
+        manifest.write_text(json.dumps({"version": version}))
 
 
 def test_an_installed_package_starts_no_install(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """With every declared dependency present, no install is started."""
+    """With every declared dependency at its pinned version, no install is started."""
     package = _package_copy(tmp_path)
     _install_dependencies(package, _declared(package))
 
@@ -121,7 +125,24 @@ def test_one_missing_dependency_starts_one_install(
 ) -> None:
     """A half-built package is set up again, by its own setup script."""
     package = _package_copy(tmp_path)
-    _install_dependencies(package, _declared(package)[:-1])
+    declared = _declared(package)
+    _install_dependencies(package, dict(list(declared.items())[:-1]))
+    started: list[list[str]] = []
+    monkeypatch.setattr(
+        parser_install.subprocess, "run", lambda command, **_: started.append(command)
+    )
+    assert ensure_parser_installed(package) is True
+    assert started == [["sh", str(package / "setup.sh")]]
+
+
+def test_a_stale_version_starts_one_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A package left from an older pin is set up again, as the old fixtures did."""
+    package = _package_copy(tmp_path)
+    declared = _declared(package)
+    first = next(iter(declared))
+    _install_dependencies(package, {**declared, first: "0.0.1"})
     started: list[list[str]] = []
     monkeypatch.setattr(
         parser_install.subprocess, "run", lambda command, **_: started.append(command)
@@ -134,6 +155,8 @@ def test_two_starters_on_a_bare_tree_install_once_and_neither_reads_half_a_packa
     tmp_path: Path,
 ) -> None:
     """The second starter waits for the first install, then parses a whole package."""
+    # Review (pre-push), shown invalid: every reader test needs pnpm and its store too
+    # and fails the same way, so a skip here would hide a missing toolchain.
     package = _package_copy(tmp_path)
     node = javascript._pinned_node(NODE_VERSION)
     if node is None:
@@ -172,10 +195,13 @@ def test_every_test_that_reads_the_parser_uses_the_one_shared_fixture(
         }
         assert "parser_setup" in imported, f"{path} does not use the shared fixture"
     for path in (ROOT / "cli/tests").glob("*.py"):
-        defined = {
-            node.name
-            for node in ast.walk(ast.parse(path.read_text()))
-            if isinstance(node, ast.FunctionDef)
-        }
-        if path.name != "parser_install.py":
-            assert "parser_setup" not in defined, f"{path.name} installs on its own"
+        source = path.read_text()
+        for node in ast.walk(ast.parse(source)):
+            if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            fixture = any(
+                re.search(r"\bfixture\b", ast.unparse(d)) for d in node.decorator_list
+            )
+            body = ast.get_source_segment(source, node) or ""
+            if path.name != "parser_install.py" and fixture and "setup.sh" in body:
+                pytest.fail(f"{path.name}::{node.name} installs on its own")

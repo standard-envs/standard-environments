@@ -25,3 +25,24 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check because okf/architectures/live-events.md, its source, changed. Searched the note for live-events, parser and polling and found no mention of the polling parser's setup. Its other sections were not read."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/fix-gate-parser-setup-race"
+  at: "2026-11-17T02:39:52Z"
+  kind: reread
+  status: pass
+  method: "Read the new parser paragraph again after the review round against install_polling_parser and _import_cache in scripts/run_touched_tests.py and ensure_parser_installed in cli/tests/parser_install.py, and ran cli/tests/test_polling_parser_setup.py (8 passed): gate order, no install for a complete package, one install for a missing or stale dependency, two concurrent starters install once, and the guard that every reader uses the shared fixture. The rest of the note was not re-read."
+  details: "The paragraph now says the reader tests install when a dependency is missing or not at its pinned version."
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix-gate-parser-setup-race"
+  at: "2026-11-17T02:39:53Z"
+  kind: reread
+  status: pass
+  method: "Read the JavaScript parser paragraph again against cli/tests/parser_install.py after the stale-version check was added. The rest of the note was not re-read."
+  details: "The note now says the reader tests run setup only when a dependency is missing or not at its pinned version."
+- note: "okf/architectures/polling-config-guard.md"
+  by: "claude/fix-gate-parser-setup-race"
+  at: "2026-11-17T02:39:54Z"
+  kind: reread
+  status: pass
+  method: "Read the new sentence again against cli/tests/parser_install.py and cli/tests/test_polling_guard_config.py after the stale-version check was added. The rest of the note was not re-read."
+  details: "The note now says the fixture installs when a dependency is missing or not at its pinned version."
