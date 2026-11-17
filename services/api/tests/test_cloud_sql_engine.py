@@ -507,21 +507,9 @@ def test_the_connectors_credentials_refuse_a_token_that_has_since_expired() -> N
     assert given.token is None
 
 
-async def test_each_open_logs_its_time_and_the_token_fetch_in_it(
-    monkeypatch: pytest.MonkeyPatch,
-    admin_api: SimpleNamespace,
-    real_connector: None,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """One line per opened connection; only an open that fetched shows a fetch time."""
-    caplog.set_level(logging.INFO, logger="ge_api.db.cloud_sql")
-    creator = _creator(monkeypatch, _TokenService(delay=0.05))
-    try:
-        for _ in range(2):
-            with pytest.raises(ConnectionRefusedError):
-                await creator()
-    finally:
-        await creator.close()
+def _connect_lines(caplog: pytest.LogCaptureFixture) -> list[tuple[str, ...]]:
+    """`connect_ms`, `token_fetch_ms` and `outcome` from each `cloud_sql_connect` line,
+    in order; a line in any other shape fails the test."""
     lines = [
         re.fullmatch(
             r"cloud_sql_connect connect_ms=([\d.]+) token_fetch_ms=([\d.]+) "
@@ -531,9 +519,32 @@ async def test_each_open_logs_its_time_and_the_token_fetch_in_it(
         for record in caplog.records
         if record.name == "ge_api.db.cloud_sql"
     ]
-    assert all(lines) and len(lines) == 2
-    first, second = (line.groups() for line in lines if line)
-    assert float(first[1]) >= 100 and float(second[1]) == 0
+    assert all(lines)
+    return [line.groups() for line in lines if line]
+
+
+async def test_each_open_logs_its_time_and_the_token_fetch_in_it(
+    monkeypatch: pytest.MonkeyPatch,
+    admin_api: SimpleNamespace,
+    real_connector: None,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """One line per opened connection; only an open that fetched shows a fetch time."""
+    caplog.set_level(logging.INFO, logger="ge_api.db.cloud_sql")
+    service = _TokenService(delay=0.05)
+    creator = _creator(monkeypatch, service)
+    try:
+        for _ in range(2):
+            with pytest.raises(ConnectionRefusedError):
+                await creator()
+    finally:
+        await creator.close()
+    lines = _connect_lines(caplog)
+    assert len(lines) == 2
+    first, second = lines
+    # The logged wait covers every token call the fetch made, each `delay` seconds.
+    assert float(first[1]) >= service.attempts * service.delay * 1000
+    assert float(second[1]) == 0
     assert float(first[0]) >= float(first[1])
     assert first[2] == second[2] == "ConnectionRefusedError"
 
@@ -559,65 +570,56 @@ async def test_an_open_whose_fetch_failed_or_was_cancelled_logs_its_wait(
         await asyncio.sleep(0.3)
     finally:
         await creator.close()
-    lines = [
-        re.fullmatch(
-            r"cloud_sql_connect connect_ms=([\d.]+) token_fetch_ms=([\d.]+) "
-            r"outcome=(\w+)",
-            record.getMessage(),
-        )
-        for record in caplog.records
-        if record.name == "ge_api.db.cloud_sql"
-    ]
-    assert all(lines) and len(lines) == 2
-    failed, gone = (line.groups() for line in lines if line)
+    lines = _connect_lines(caplog)
+    assert len(lines) == 2
+    failed, gone = lines
     assert failed[2] == "RefreshError" and float(failed[1]) >= 200
     assert gone[2] == "CancelledError" and float(gone[1]) >= 50
 
 
 class _FakeConnector:
+    """A Cloud SQL connector that records every open and lets each one succeed."""
+
     def __init__(self) -> None:
+        """Start with no opens recorded and `closed` False."""
         self.calls: list[tuple[Any, ...]] = []
         self.closed = False
 
     async def connect_async(self, instance: str, driver: str, **kwargs: Any) -> str:
+        """Record the open's instance, driver and arguments, and succeed."""
         self.calls.append((instance, driver, kwargs))
         return "connection"
 
     async def close_async(self) -> None:
+        """Record that the creator closed the connector."""
         self.closed = True
 
 
 async def test_a_successful_open_logs_ok_with_its_token_wait(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A successful open logs one `outcome=ok` line with its token wait inside its
-    whole time, so the lines count every open (PR 2196 review)."""
+    """A successful open logs one `outcome=ok` line, so the lines count every open, and
+    its `token_fetch_ms` is part of its `connect_ms` (PR 2196 review)."""
     caplog.set_level(logging.INFO, logger="ge_api.db.cloud_sql")
     fake = _FakeConnector()
 
     async def create(**kwargs: Any) -> _FakeConnector:
-        """A connector whose every open succeeds."""
+        """Hand the creator the fake connector."""
         return fake
 
     monkeypatch.setattr(cloud_sql, "create_async_connector", create)
-    creator = _creator(monkeypatch, _TokenService(delay=0.05))
+    service = _TokenService(delay=0.05)
+    creator = _creator(monkeypatch, service)
     try:
         assert await creator() == "connection"
     finally:
         await creator.close()
-    lines = [
-        re.fullmatch(
-            r"cloud_sql_connect connect_ms=([\d.]+) token_fetch_ms=([\d.]+) "
-            r"outcome=(\w+)",
-            record.getMessage(),
-        )
-        for record in caplog.records
-        if record.name == "ge_api.db.cloud_sql"
-    ]
-    assert all(lines) and len(lines) == 1
-    ((connect_ms, fetch_ms, outcome),) = (line.groups() for line in lines if line)
+    lines = _connect_lines(caplog)
+    assert len(lines) == 1
+    ((connect_ms, fetch_ms, outcome),) = lines
     assert outcome == "ok"
-    assert float(fetch_ms) >= 100 and float(connect_ms) >= float(fetch_ms)
+    assert float(fetch_ms) >= service.attempts * service.delay * 1000
+    assert float(connect_ms) >= float(fetch_ms)
 
 
 async def test_an_instance_in_env_connects_in_process_as_the_urls_iam_user(
