@@ -93,7 +93,7 @@ def _repeated() -> Fixture:
 
 
 def hash_parity(trial: str) -> bool:
-    """A fixed half of the trials, by their id's digit sum."""
+    """A fixed half of the trials: ids whose character codes sum to an even number."""
     return sum(map(ord, trial)) % 2 == 0
 
 

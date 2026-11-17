@@ -59,6 +59,12 @@ covers:
   - "services/api/tests/test_analyze_board.py"
   - "services/api/tests/test_analyze_board_public.py"
   - "services/api/tests/test_analyze_statistics.py"
+  - "services/api/tests/test_analyze_statistics_parity.py"
+  - "services/api/tests/test_analyze_statistics_plain.py"
+  - "services/api/tests/analyze_statistics_support.py"
+  - "services/api/tests/fixtures/analyze_statistics_golden.json"
+  - "scripts/time_group_statistics.py"
+  - "cli/tests/test_time_group_statistics.py"
   - "web/src/components/analyze-board/**"
   - "web/src/data/analyze-board.ts"
 ---
@@ -518,7 +524,14 @@ pairs took 0.79 s); with more it takes the t test on r, raised to the share of o
 row unchanged, doubled for a symmetric row that one ordering mirrors (r = -1), as the test is two-sided.
 Above seven groups the chance count comes from 999 seeded orderings, which an expected count tolerates
 (0.2 s for 254 tasks of 8 groups, 2 s for 600 tasks of 14; the smooth t tail put two one-hot rows of
-eight at 0.001 against the orderings' 1/8). A plain t test reads two five-group rows scored 1, 1, 0, 0, 0 alike as p = 0, where 12 of
+eight at 0.001 against the orderings' 1/8). Since 2026-11-17 `_pairs_correlation_p` counts the duplicate-task
+pairs together: `_pair_shares` takes one matrix product of the standardised task rows per slab of orderings,
+which gives every pair's r at once, where each pair's row was gathered for every ordering. The exact and the
+seeded counts both use it, and p, `chance` and the marks come out the same, byte for byte on the parity
+fixtures (10 groups by 330 tasks, Apple M5 Max: `_duplicate_marks` 0.49 s, now 0.10 s). The seeded count
+no longer computes the hits share, which only the exact count reads. The rank intervals' 4,000 resamples
+are likewise drawn as one array from the fixed seed and ranked along an axis, which gives the stream and
+ranks the one-resample loop gave (`_field` 0.098 s, now 0.018 s). A plain t test reads two five-group rows scored 1, 1, 0, 0, 0 alike as p = 0, where 12 of
 the 120 orderings give that pattern (RandomBench, 2026-11-03: 0 of 9,453 pairs marked, against 199 under
 the t test); a sample of 999 orderings, tried first, could never mark a real duplicate across hundreds of
 pairs, since its smallest p is 0.001. A pair whose differences are all equal and non-zero (spread under
@@ -1178,7 +1191,10 @@ differ from it by a millisecond or two. The judge step stores its board through 
   not the in-memory work after them).
 - `descriptive_ms`, `statistics_ms`, `sectors_ms`, `clean_ms`: the descriptive SQL and the
   reads after it, the statistics and sectors threads (timed from outside, so the hand-off
-  counts), and the recursive clean of the document.
+  counts), and the recursive clean of the document. Since 2026-11-17 that clean skips a `Plain` list.
+  `task_corr` (108,900 task pairs on a 330-task board) is one: it is built from the correlation matrix
+  as Python floats, none for NaN or infinity, so there is nothing to clean. Walking it took 0.095 s, in
+  `group_statistics` and again in the document's own clean, which took 142 to 188 ms in all.
 - `page_ms`, `parts_ms`, `inputs_ms`: `_keep_page`, `store_parts`, `store_inputs`.
 - `setup_wait_ms`: the wait for `lock_setup`.
 
@@ -1205,6 +1221,13 @@ two `create_async_engine` can open). `local_dsn` makes that check through
 `is_local_test_database` in `scripts/local_test_database.py`, the same function the Zero
 node gate (`scripts/run_zero_tests.py`) uses with its own scheme list, and
 `cli/tests/test_local_test_database.py` and `cli/tests/test_time_board_rebuild.py` hold it.
+`scripts/time_group_statistics.py` times `group_statistics` and its parts, best and median of five,
+on the seeded fixtures of `services/api/tests/analyze_statistics_support.py`. With `--dump DIR` it
+writes each output as JSON with repr floats, and `--module PATH` loads another revision's
+`analyze_statistics.py`, so two revisions compare byte for byte. `test_analyze_statistics_parity.py`
+holds eleven fixtures to digests recorded before the 2026-11-17 rewrites (floats to nine digits, the
+marks and `chance` exactly), `test_analyze_statistics_plain.py` holds the `Plain` list, and
+`cli/tests/test_time_group_statistics.py` holds the script.
 
 ## Delivery through Zero
 

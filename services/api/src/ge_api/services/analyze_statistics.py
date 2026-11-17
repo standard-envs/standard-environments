@@ -178,8 +178,8 @@ def _pair_shares(
     threshold: float | None,
     want_hits: bool = True,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """`_ordering_shares` for the pairs of rows x[i] and x[j]: a matrix product per slab
-    of orderings gives every pair's r at once, where no row is gathered per ordering."""
+    """`_ordering_shares` for the row pairs x[i], x[j]: a matrix product per slab of
+    orderings gives every pair's r at once, with no row gathered per ordering."""
     used = np.unique(np.concatenate([i, j]))
     at = np.full(len(x), -1)
     at[used] = np.arange(len(used))
@@ -557,7 +557,7 @@ def _field(
         "anova_p": num(stats.f.sf(f, dfm, dfe)) if f is not None else None,
         "holm_family": holm_family,
     }
-    # One draw of every resample's tasks is the stream one draw per resample gave.
+    # One array draw gives the stream that one draw per resample gave.
     picks = rng.integers(0, n, (RESAMPLES, n))
     draws, step = np.empty((RESAMPLES, k)), max(1, 2_000_000 // (n * k))
     for lo in range(0, RESAMPLES, step):
