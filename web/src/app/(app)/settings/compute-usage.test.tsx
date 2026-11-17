@@ -546,7 +546,7 @@ const MARK_STATES: Record<string, () => Promise<void>> = {
       client,
       key: computeUsageKeys.month("2026-09"),
       url: "/settings?section=compute-usage",
-      loaded: () => screen.findByRole("button", { name: /^Amy/ }),
+      loaded: () => screen.findByText("Lines for 2026-09"),
       failed: () => screen.findByRole("alert"),
     });
   },

@@ -77,6 +77,7 @@ export const MARK_CASES: MarkCase[] = [
   { page: "leaderboard-model-groups", state: "page data read", marks: 1 },
   { page: "leaderboard-model-groups", state: "page data read, still building", marks: 0 },
   { page: "leaderboard-model-groups", state: "page cached with a retained access failure", marks: 0 },
+  { page: "leaderboard-model-groups", state: "page and summary cached, saved tasks unavailable", marks: 0 },
   ...queryRows("settings-api-keys", [0, 1, 0, 1]),
   ...queryRows("settings-activity", [0, 1, 0, 1]),
   ...queryRows("settings-people", [0, 1, 0, 1]),
@@ -84,8 +85,7 @@ export const MARK_CASES: MarkCase[] = [
   ...queryRows("settings-profile", [0, 1, 0, 1]),
   ...queryRows("settings-repositories", [0, 1, 0, 1]),
   ...queryRows("community-index", [0, 1, 0, 1]),
-  // No retained-failure row: `refetchOnMount: "always"` clears a cached error before the first render marks.
-  ...queryRows("prompts-workspace", [0, 1, 0, 1]).slice(0, 3),
+  ...queryRows("prompts-workspace", [0, 1, 0, 1]),
   { page: "settings-failed-runs", state: "form shown, no read made", marks: 1 },
   { page: "settings-credentials", state: "credentials read failed", marks: 0 },
   { page: "settings-credentials", state: "credentials loading", marks: 0 },

@@ -444,8 +444,9 @@ line tags, the page and view shapes, and every fallback reason.
   opening answer. The Community index, the Prompts workspace and the Settings API keys, Activity, People,
   Organizations, Profile, Repositories and Compute usage sections (its month list when no month shows, else the
   selected month's books) mark by `queryView` with `keepsData: true`, so a failed refetch keeps their cached data
-  and they still mark; a test holds that for each except the Prompts workspace, whose listing refetches on every
-  mount and so clears a cached error before the first mark, leaving no test a way to reach it. The Analyze view (its rows page, or its run list on the Analysis workspace, once the Model
+  and they still mark; a test holds that for each. The Prompts workspace's test keeps its view mounted hidden, as the
+  custom benchmark page does, since a new view's listing refetches on mount and clears a cached error before the first
+  mark. A Model groups page whose saved tasks are unavailable marks nothing, even with a page cached or stored. The Analyze view (its rows page, or its run list on the Analysis workspace, once the Model
   groups choice has settled), Settings Credentials, Settings Failed runs and the Task QA workspace's own panels
   hold the rule by an explicit condition, since no one query decides their view; the Failed runs form and a Task QA
   start panel mark at once.

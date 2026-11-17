@@ -982,6 +982,19 @@ const MARK_STATES: Record<string, () => Promise<void>> = {
     await openWithRetainedFailure({ ui, client, key: [...modelGroupKey("custom", "owner", ID, "custom"), "page"], url: `/benchmarks/custom/${ID}?view=leaderboard`,
       loaded: async () => { await screen.findAllByText("0.4200"); denied = true; }, failed: () => screen.findByText(/Could not load model group leaderboard/) });
   },
+  "page and summary cached, saved tasks unavailable": async () => {
+    modelUrl(); let unavailable = false;
+    const { client } = mount((url) => (url.includes("/settings") ? settings({ unavailable }) : page()));
+    await screen.findAllByText("0.4200");
+    cleanup();
+    unavailable = true;
+    const summaryKey = [...modelGroupKey("custom", "owner", ID, "custom"), "summary"];
+    client.setQueryData(summaryKey, { ...client.getQueryData<object>(summaryKey), unavailable: true });
+    vi.mocked(navigator.sendBeacon).mockClear();
+    visitFresh(`/benchmarks/custom/${ID}?view=leaderboard`);
+    render(<QueryClientProvider client={client}><LeaderboardGrouping benchmarkId={ID} devUserId="owner" ownerKind="custom" isAdmin={false} canEdit standard={<p>Original Standard leaderboard</p>} /></QueryClientProvider>);
+    await screen.findByText(/includes unavailable tasks/);
+  },
 };
 
 it("has an arrangement for every leaderboard-model-groups row of the mark table", () => {

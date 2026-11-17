@@ -15,6 +15,7 @@ import {
 
 import { fetchPromptListing, type PromptListing } from "@/data/prompt-workspaces-client";
 import { promptWorkspaceKeys } from "@/data/prompt-workspaces-hooks";
+import { ViewShown } from "@/lib/page-reads";
 import { loads, visitFresh } from "@/test/beacons";
 import { markCases, QUERY_STATES } from "@/test/mark-cases";
 import { queryMarkStates, type ReadMode } from "@/test/query-mark-states";
@@ -1394,15 +1395,21 @@ it("reads prompts but offers no edit, run, pick or push when the benchmark is re
   expect(screen.getByText(/read-only/)).toBeInTheDocument();
 });
 
+/** The workspace over *client*, in a view that is *shown* or kept mounted behind `hidden` as the benchmark page does. */
+function workspaceUi(client: QueryClient, shown = true) {
+  return (
+    <QueryClientProvider client={client}>
+      <ViewShown.Provider value={shown}>
+        <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
+      </ViewShown.Provider>
+    </QueryClientProvider>
+  );
+}
+
 /** The workspace and its query client, ready to render. */
 function openWorkspace() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const ui = (
-    <QueryClientProvider client={client}>
-      <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
-    </QueryClientProvider>
-  );
-  return { ui, client };
+  return { ui: workspaceUi(client), client };
 }
 
 /** Answer the prompt listing as *mode* says; every other request keeps the fixture's answer. */
@@ -1417,17 +1424,30 @@ function serveListing(mode: ReadMode) {
   });
 }
 
-/** How each row of the shared mark table puts the prompt listing in its state. No row for a cached failure: on a new view
- *  `refetchOnMount: "always"` has already cleared the cached error at the first render (traced: status success, fetching,
- *  no error), so a mark never meets one. */
-const MARK_STATES = Object.fromEntries(Object.entries(queryMarkStates({
-  serve: serveListing,
-  open: openWorkspace,
-  key: promptWorkspaceKeys.listing("dev-contributor", BENCHMARK),
-  url: `/benchmarks/custom/${BENCHMARK}`,
-  loaded: () => screen.findByRole("checkbox", { name: SKILL }),
-  failed: () => screen.findByRole("alert"),
-})).filter(([state]) => state !== QUERY_STATES[3]));
+/** How each row of the shared mark table puts the prompt listing in its state. A new view's `refetchOnMount: "always"` clears
+ *  a cached error before its first mark, so the cached-failure row keeps one view mounted hidden, fails its reread, then shows it. */
+const MARK_STATES: Record<string, () => Promise<void>> = {
+  ...queryMarkStates({
+    serve: serveListing,
+    open: openWorkspace,
+    key: promptWorkspaceKeys.listing("dev-contributor", BENCHMARK),
+    url: `/benchmarks/custom/${BENCHMARK}`,
+    loaded: () => screen.findByRole("checkbox", { name: SKILL }),
+    failed: () => screen.findByRole("alert"),
+  }),
+  [QUERY_STATES[3]]: async () => {
+    serveListing("answered-then-failed");
+    const { client } = openWorkspace();
+    const view = render(workspaceUi(client, false));
+    await screen.findByRole("checkbox", { name: SKILL });
+    await act(async () => {
+      await client.refetchQueries({ queryKey: promptWorkspaceKeys.listing("dev-contributor", BENCHMARK) });
+    });
+    await screen.findByRole("alert");
+    expect(loads()).toEqual([]);
+    view.rerender(workspaceUi(client, true));
+  },
+};
 
 it("has an arrangement for every prompts-workspace row of the mark table", () => {
   expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("prompts-workspace").map((row) => row.state).sort());
