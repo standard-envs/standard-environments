@@ -151,7 +151,8 @@ async def test_lost_access_marks_exactly_the_rows_their_polls_would_stop(
         row = await db.get(TaskQaSession, session_id)
         assert (analysis.look_at is not None) is run_stops
         assert (row.look_at is not None) is session_stops
-    assert await service.mark_revoked_runs() == ([], [])
+    # Marked again, not skipped: the dispatcher clears a look only while unchanged.
+    assert await service.mark_revoked_runs() == (runs, conversations)
 
 
 async def test_the_cloud_run_listing_holds_no_database_transaction(
