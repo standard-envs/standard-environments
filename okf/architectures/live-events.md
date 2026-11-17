@@ -550,7 +550,8 @@ heartbeat intent emits a heartbeat; pending public changes, resync and timer int
 Ordinary public-only streams and heartbeats perform no principal lookup after admission.
 A route regression disables authentication after admission and verifies public ready,
 change and resync frames still arrive. A stream that loses
-all subjects stays open for opaque heartbeats. After a data frame it holds
+all subjects stays open for opaque heartbeats. A public resync held back while the account
+check ran is dropped when the credential re-check then removes every subject. After a data frame it holds
 `BATCH_SECONDS` before the next data frame so a burst of writes is one re-read; heartbeats
 remain independent of that one-shot batch wait. A
 `resync` frame tells the tab to re-read everything. `LiveWakes` keeps streams by subject and

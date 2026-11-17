@@ -4,61 +4,21 @@ test releases it."""
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass, field
 
 import pytest
 from test_live_operator_authorization import (
     _HANG_GUARD_S,
+    _account_answered,
     _quiet_timer,  # noqa: F401 -- fixture
+    _rechecks,
     _revoke,
     _stream,
 )
 
-from ge_api.routers import live as live_router
-from ge_api.services.live_changes import LIVE_KINDS, LiveWakes
+from ge_api.services.live_changes import LIVE_KINDS
 from ge_api.services.user_roles import set_role
+from ge_core.adapters.oidc_identity import OidcIdentity
 from ge_core.ports.identity import Role
-
-
-@dataclass
-class _Rechecks:
-    """The stream's later re-checks, held until `release` is set; `entered` marks one
-    started and `narrowed` the subscription cut to an answer."""
-
-    entered: asyncio.Event = field(default_factory=asyncio.Event)
-    release: asyncio.Event = field(default_factory=asyncio.Event)
-    narrowed: asyncio.Event = field(default_factory=asyncio.Event)
-
-    # Review finding shown invalid: each test installs the hold after its ready frame
-    # and makes one re-check before answer(), so the first events are that re-check's.
-    async def answer(self, pending: asyncio.Task[str]) -> None:
-        """Release the re-check once it starts; no frame goes out before it narrows."""
-        await asyncio.wait_for(self.entered.wait(), timeout=_HANG_GUARD_S)
-        assert not pending.done()
-        self.release.set()
-        await asyncio.wait_for(self.narrowed.wait(), timeout=_HANG_GUARD_S)
-        assert not pending.done()
-
-
-def _rechecks(monkeypatch, wakes: LiveWakes) -> _Rechecks:
-    """Hold the open stream's re-checks from here on and mark each narrowing."""
-    held = _Rechecks()
-    refresh, restrict = live_router.refresh_privileged_subjects, wakes.restrict
-
-    async def gated(*args, **kwargs):
-        """Wait for the test's release, then run the real re-check."""
-        held.entered.set()
-        await held.release.wait()
-        return await refresh(*args, **kwargs)
-
-    def marked(stream, subjects):
-        """Narrow the subscription, then mark that it happened."""
-        restrict(stream, subjects)
-        held.narrowed.set()
-
-    monkeypatch.setattr(live_router, "refresh_privileged_subjects", gated)
-    monkeypatch.setattr(wakes, "restrict", marked)
-    return held
 
 
 @pytest.mark.parametrize("role", [Role.ADMIN, Role.DEV])
@@ -112,7 +72,12 @@ async def test_reconnect_resync_revalidates_operator_subscriptions(
     factory, wakes, frames = await _stream(isolated_engine, monkeypatch, Role.DEV)
     await anext(frames)
     held = _rechecks(monkeypatch, wakes)
+    # Review finding shown invalid: `_stream` builds an `OidcIdentity` and its
+    # `principal_for` is a plain method, so the class patch is what the stream calls;
+    # were either to change, the `answered` wait fails at the hang guard, never passes.
+    answered = _account_answered(monkeypatch, OidcIdentity)
     await _revoke(factory, change)
+    pending = None
     try:
         wakes.resync()
         if change == "tombstoned":
@@ -129,11 +94,20 @@ async def test_reconnect_resync_revalidates_operator_subscriptions(
                 == "event: heartbeat\ndata: {}\n\n"
             )
         else:
+            pending = asyncio.create_task(anext(frames))
+            # The account check answers first; the re-check then keeps `docs`.
+            await asyncio.wait_for(answered.wait(), timeout=_HANG_GUARD_S)
             held.release.set()
-            assert await anext(frames) == "event: resync\ndata: {}\n\n"
+            assert (
+                await asyncio.wait_for(pending, timeout=_HANG_GUARD_S)
+                == "event: resync\ndata: {}\n\n"
+            )
             assert "docs_drafts" not in wakes._by_subject
             assert "other_operator" not in wakes._by_subject
     finally:
+        if pending is not None and not pending.done():
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
         await frames.aclose()
 
 

@@ -1,0 +1,13 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/2030-no-frame-after-recheck"
+  at: "2026-11-16T22:23:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stream authorization passage (credential re-check, account check, resync, heartbeat, lost subjects) against routers/live.py stream_changes.frames; the rest of the note was not re-read"
+  details: "A public resync held for the account check is dropped when the credential re-check then removes every subject"
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/2030-no-frame-after-recheck"
+  at: "2026-11-16T22:23:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only as a dependent of live-events.md; searched it for resync, heartbeat, live, subscription and read its Live subjects section, which names who may subscribe to docs and docs_drafts and is unchanged; the rest was not read"
