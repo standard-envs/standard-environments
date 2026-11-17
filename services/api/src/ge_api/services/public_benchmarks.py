@@ -1034,8 +1034,8 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
     # part under it) does not hold: a moved listing holds none, so every part rebuilds.
     digests[SHAPE] = _SHAPE_DIGEST
     listing.source_digests = digests
-    # The transaction's start on the database's clock, before any read here, so a setup
-    # stamped after it is newer than what this refresh read (`behind_listings`).
+    # `now()` is the transaction's start, which comes before every read this refresh
+    # made, so a setup stamped after it is newer than what it read (`behind_listings`).
     listing.refreshed_at = await session.scalar(sa.select(sa.func.now()))
     await session.flush()
     return written
@@ -1097,7 +1097,9 @@ async def behind_listings(session: AsyncSession) -> set[tuple[str, UUID]]:
     return {(LISTING, benchmark_id) for benchmark_id in behind}
 
 
-async def ask_setup_listing(session: AsyncSession, settings_id: UUID) -> None:
+async def ask_setup_listing(
+    session: AsyncSession, settings_id: UUID, *, final: bool
+) -> None:
     """Ask the refresh of the listing that reads this setup's board, once this session's
     commit lands; a setup no listing reads asks nothing."""
     listed = await session.scalars(
@@ -1105,10 +1107,10 @@ async def ask_setup_listing(session: AsyncSession, settings_id: UUID) -> None:
             PublicBenchmark.settings_id == settings_id
         )
     )
-    # Its board is stored, the event the listing waits for, so it skips the listing's
-    # gap as a run's last job does; a setup builds at most once per benchmark pass.
+    # A *final* board, which leaves no mark, is the event the listing waits for, so it
+    # skips the gap as a run's last job does; a mark left means another build follows.
     owners = [(LISTING, benchmark_id) for benchmark_id in listed]
-    request_rebuilds(session, owners, run_finished=True)
+    request_rebuilds(session, owners, run_finished=final)
 
 
 def ask_listings_on_commit(sync_session: Session) -> None:
@@ -1133,6 +1135,9 @@ def ask_listings_on_commit(sync_session: Session) -> None:
         )
     )
     # A run's last job skips its listing's gap too, as it skips the benchmark's.
+    # Review (PR 07, a run's end refreshes twice, first from the old board) does not
+    # hold as a defect: that refresh shows the board as stored, and the final stamp's
+    # refresh, past the gap, follows as soon as the pass stores the new one.
     ended = {
         owner
         for kind, owner in info.get(RUN_FINISHED_KEY, ())

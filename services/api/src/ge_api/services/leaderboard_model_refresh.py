@@ -219,7 +219,7 @@ async def _stamp_built(
         await session.execute(
             sa.update(row).where(row.id == settings_id).values(**values)
         )
-        await ask_setup_listing(session, settings_id)
+        await ask_setup_listing(session, settings_id, final=not left)
 
 
 async def rebuild_model_group_settings(

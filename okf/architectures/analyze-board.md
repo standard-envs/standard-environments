@@ -1151,8 +1151,9 @@ kinds of event ask for it:
   their refreshes, with the run's end passed on;
 - the stamp that stores the listed setup's board (`_stamp_built`, `ask_setup_listing`). A
   benchmark's pass builds its model setups first, so a group step that hangs never delays
-  the page's leaderboard. This ask skips the listing's 30 s gap, as a run's last job does,
-  so the refresh follows the stored board at once;
+  the page's leaderboard. A stamp that leaves no mark skips the listing's 30 s gap, as a
+  run's last job does, so the refresh follows the stored board at once; a stamp that
+  leaves a mark asks with the gap, since another build follows;
 - a change only the listing shows, such as a rename, labels or a publication. These ask for
   the listing alone and run no board's pass (`refresh_listings`, `set_listed`).
 

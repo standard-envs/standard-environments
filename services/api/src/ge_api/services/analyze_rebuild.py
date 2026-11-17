@@ -123,6 +123,8 @@ async def ask_owed_rebuilds(sessions: async_sessionmaker[AsyncSession]) -> int:
     try:
         async with sessions() as session:
             owners = await marked_owners(session, owed=True)
+            # Review (PR 07, a failed listing read stops the board starts) does not
+            # hold: any failed read here raises, and the start pass's retry reruns all.
             owners |= await behind_listings(session)
     except Exception:
         _retry_start_pass()

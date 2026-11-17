@@ -52,3 +52,24 @@
   status: pass
   method: "Re-read the public site's listing section after the review fixes against ask_setup_listing. The rest of the note was not re-read."
   details: "The stamp's ask skips the listing's 30 s gap."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-07-listing-own-event"
+  at: "2026-11-17T07:35:08Z"
+  kind: reread
+  status: pass
+  method: "After the second review's fixes and the rebase onto 2d3ef4481, re-read the listing text against ask_setup_listing (final stamps skip the gap) and _stamp_built in this branch. The rest of the note was not re-read."
+  details: "Only a stamp that leaves no mark skips the listing's gap."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-07-listing-own-event"
+  at: "2026-11-17T07:35:09Z"
+  kind: reread
+  status: pass
+  method: "After the second review's fixes and the rebase onto 2d3ef4481, re-read the listing text against ask_setup_listing (final stamps skip the gap) and _stamp_built in this branch. The rest of the note was not re-read."
+  details: "Only a stamp that leaves no mark skips the listing's gap."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-07-listing-own-event"
+  at: "2026-11-17T07:35:10Z"
+  kind: reread
+  status: pass
+  method: "After the second review's fixes and the rebase onto 2d3ef4481, re-read the listing text against ask_setup_listing (final stamps skip the gap) and _stamp_built in this branch. The rest of the note was not re-read."
+  details: "Only a stamp that leaves no mark skips the listing's gap."

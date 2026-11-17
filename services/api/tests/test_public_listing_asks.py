@@ -19,7 +19,7 @@ from ge_api.db.tables import (
     LeaderboardModelSettings,
     PublicBenchmark,
 )
-from ge_api.services import analyze_rebuild, analyze_stats
+from ge_api.services import analyze_rebuild, analyze_stats, leaderboard_model_refresh
 from ge_api.services.analyze_parts import mark_boards
 from ge_api.services.analyze_rebuild import (
     LISTING,
@@ -75,6 +75,28 @@ async def test_a_blocked_group_step_leaves_the_listing_asked(
         release.set()
         await rebuilt
     assert (LISTING, owner, True) in started
+
+
+async def test_only_a_stamp_leaving_no_mark_skips_the_listings_gap(
+    session, users, monkeypatch
+):
+    """A stamp that leaves a mark is followed by another build, so its listing's ask
+    waits out the gap; a stamp that clears the setup asks past it."""
+    listing, benchmark, *_ = await _listed(session)
+    started, _ = _recorded_starts(monkeypatch)
+    sessions, owner = worker_sessions(session), benchmark.benchmark_id
+    stamp = await session.scalar(
+        sa.select(LeaderboardModelSettings.updated_at).where(
+            LeaderboardModelSettings.id == listing.settings_id
+        )
+    )
+    for left in (True, False):
+        started.clear()
+        await leaderboard_model_refresh._stamp_built(
+            sessions, listing.settings_id, stamp, left
+        )
+        await drain_beside()
+        assert started == [(LISTING, owner, not left)]
 
 
 async def test_a_pass_storing_only_a_group_board_asks_no_listing(
