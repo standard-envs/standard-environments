@@ -93,7 +93,7 @@ def publication_notifications(
         before = published(connection, name)
 
     # Review finding shown invalid: each revision commits on its own, so each commit
-    # carries its own notification; 336 of these checks took 0.09-0.14 s locally.
+    # carries its own notification.
     def before_commit(current: sa.Connection) -> None:
         """Compare before the replay guard marks COMMIT started; failures can retry."""
         nonlocal before
