@@ -969,11 +969,14 @@ const MARK_STATES: Record<string, () => Promise<void>> = {
   },
   "page cached with a retained access failure": async () => {
     modelUrl(); let denied = false;
-    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-      const answer = String(url).endsWith("/default") ? opening : String(url).replace("/summary", "/settings").includes("/settings") ? settings()
-        : denied ? new Response(JSON.stringify({ detail: "saved model-group tasks are unavailable; choose visible tasks" }), { status: 409 }) : page();
-      return answer instanceof Response ? answer : new Response(JSON.stringify(answer));
-    }));
+    /** Answer one request: the opening, the settings, then the page, which is refused once `denied` is set. */
+    const respond = (url: string): Response => {
+      if (url.endsWith("/default")) return new Response(JSON.stringify(opening));
+      if (url.replace("/summary", "/settings").includes("/settings")) return new Response(JSON.stringify(settings()));
+      if (denied) return new Response(JSON.stringify({ detail: "saved model-group tasks are unavailable; choose visible tasks" }), { status: 409 });
+      return new Response(JSON.stringify(page()));
+    };
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => respond(String(url))));
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 60_000 } } });
     const ui = <QueryClientProvider client={client}><LeaderboardGrouping benchmarkId={ID} devUserId="owner" ownerKind="custom" isAdmin={false} canEdit standard={<p>Original Standard leaderboard</p>} /></QueryClientProvider>;
     await openWithRetainedFailure({ ui, client, key: [...modelGroupKey("custom", "owner", ID, "custom"), "page"], url: `/benchmarks/custom/${ID}?view=leaderboard`,

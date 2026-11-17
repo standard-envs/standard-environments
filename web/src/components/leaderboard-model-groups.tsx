@@ -158,9 +158,8 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   useRestFollowsStoredRow(restKey, live);
   useBuildingWake(restQuery.data, benchmarkId, restKey);
   const query = pageReadResult(restQuery, live.page, live.freshAfter, live.updatedAt);
-  // An empty setup is on screen once the summary confirms it; the opening answer may predate a first save.
-  // An unavailable scope needs no term: the effect below clears the REST page, and a stored Zero row still renders
-  // its table beside the alert (`pageReadResult` reports no error for it), so that table is on screen.
+  // An empty setup is on screen once the summary confirms it (the opening answer may predate a first save). An unavailable scope
+  // needs no term: the effect below clears the REST page, and a stored Zero row still renders its table beside the alert.
   useMarkContent((query.data !== undefined && !query.data.building) || (noPage && summaryQuery.data !== undefined));
   // The rules list names each group's effort as its row does, the level its runs ran at rather than the request.
   // A page holds 50 groups and the largest setup has 7 (2026-11-09), so every saved group is on it.

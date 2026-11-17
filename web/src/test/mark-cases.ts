@@ -44,6 +44,7 @@ export const MARK_CASES: MarkCase[] = [
   { page: "custom-benchmark-detail", state: "members and benchmark detail read", marks: 1 },
   { page: "custom-benchmark-detail", state: "members cached with a retained failure", marks: 1 },
   { page: "custom-benchmark-detail", state: "benchmark detail cached with a retained ordinary failure", marks: 1 },
+  { page: "custom-benchmark-detail", state: "benchmark detail cached with a retained access failure", marks: 0 },
   { page: "custom-benchmark-rounds", state: "rounds pending", marks: 0 },
   { page: "custom-benchmark-rounds", state: "rounds read failed", marks: 0 },
   { page: "custom-benchmark-rounds", state: "rounds cached with a retained failure", marks: 0 },

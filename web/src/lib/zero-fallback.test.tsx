@@ -204,7 +204,7 @@ function FilesRead() {
 
 /** A trial artifact's display row with every column the replica publishes, typed from its schema. */
 const DISPLAY_ROW: Row<Schema["tables"]["trialDisplay"]> = {
-  trialId: "t1", artifactPath: "a.md", revision: "r1", sourceRevision: "s1", projectorVersion: 1, scrubVersion: 1,
+  trialId: "t1", artifactPath: "a.md", revision: "r1", sourceRevision: "s1", projectorVersion: 1, scrubVersion: 2,
   scrubFingerprint: "f1", scrubOwnerId: null, scrubGeneration: 1, state: "ready", metadata: null, chunkCount: 1, totalBytes: 12, reason: null, updatedAt: 1,
 };
 

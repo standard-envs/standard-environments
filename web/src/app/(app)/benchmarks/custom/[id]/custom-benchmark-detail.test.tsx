@@ -2422,6 +2422,21 @@ const MARK_STATES: Record<string, () => Promise<void>> = {
       failed: () => screen.findByRole("alert"),
     });
   },
+  "benchmark detail cached with a retained access failure": async () => {
+    serve([member(1)]);
+    const { client, ui } = reopenableDetail();
+    await openWithRetainedFailure({
+      ui,
+      client,
+      key: customBenchmarkKeys.detail(identityStore.PRESETS.contributor.userId, BENCHMARK_ID),
+      url: `/benchmarks/custom/${BENCHMARK_ID}?view=tasks`,
+      loaded: async () => {
+        await screen.findByRole("table", { name: "Benchmark tasks" });
+        vi.mocked(customBenchmarksApi.fetchCustomBenchmark).mockRejectedValue(new customBenchmarksApi.CustomBenchmarkRequestError("Not allowed", 403));
+      },
+      failed: () => screen.findByRole("alert"),
+    });
+  },
 };
 
 it("has an arrangement for every custom-benchmark-detail row of the mark table", () => {
