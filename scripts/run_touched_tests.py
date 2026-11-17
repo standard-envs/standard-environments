@@ -25,12 +25,14 @@ try:
     import surface_map
     from import_cache import ImportCache, cached_imports
     from lanes.bounded_suite import test_files
+    from polling_parser_install import ensure_parser_installed
     from suite_lock import clone_handoff, make_gate_temp_dir
     from surface_map import test_roots
 except ModuleNotFoundError:
     from scripts import surface_map
     from scripts.import_cache import ImportCache, cached_imports
     from scripts.lanes.bounded_suite import test_files
+    from scripts.polling_parser_install import ensure_parser_installed
     from scripts.suite_lock import clone_handoff, make_gate_temp_dir
     from scripts.surface_map import test_roots
 
@@ -50,9 +52,9 @@ CODE_SUFFIXES = frozenset({".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".sh"})
 SHARED_MAKEFILE = Path(__file__).resolve().parents[1] / "Makefile"
 #: This hook's own scripts, which run whatever tree is pushed.
 TOOLING = Path(__file__).resolve().parent
-#: The module every polling-guard test reaches the Node parser through, and its setup.
+#: The module every polling-guard test reaches the Node parser through, and its package.
 PARSER_MODULE = "scripts/polling_guard/javascript.py"
-PARSER_SETUP = "scripts/polling_guard/parser/setup.sh"
+PARSER_PACKAGE = "scripts/polling_guard/parser"
 TEMP_GUARD = "cli/tests/test_temp_folder_guard.py"
 TEMP_GUARD_DONE = "GE_PRE_PUSH_TEMP_GUARD_DONE"
 #: Tests that compare the installed Harbor with what GE records about it.
@@ -1378,15 +1380,13 @@ def ensure_web_dependencies() -> None:
 
 
 def install_polling_parser(targets: list[str]) -> None:
-    """Install the polling parser once before the lanes if a selected test reads it."""
+    """Install the polling parser once before the lanes, under the tests' own lock."""
     if not Path(PARSER_MODULE).is_file():
         return
     with _import_cache():
         readers = set(import_readers(PARSER_MODULE))
-    # Review (pre-push), shown invalid: on a complete package setup is a measured no-op
-    # that also refreshes a stale one, and a tracked javascript.py ships its setup.sh.
     if readers.intersection(file for target in targets for file in test_files(target)):
-        run(["sh", PARSER_SETUP])
+        ensure_parser_installed(Path(PARSER_PACKAGE))
 
 
 def _tree_is_represented(sha: str) -> bool:

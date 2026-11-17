@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import fcntl
 import json
 import re
 import shutil
@@ -11,12 +12,13 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import parser_install
 import pytest
-from parser_install import ensure_parser_installed, parser_setup  # noqa: F401
+from parser_install import parser_setup  # noqa: F401
 
+from scripts import polling_parser_install
 from scripts import run_touched_tests as gate
 from scripts.polling_guard import javascript
+from scripts.polling_parser_install import ensure_parser_installed
 
 pytestmark = pytest.mark.usefixtures("parser_setup")
 
@@ -34,10 +36,16 @@ PROBE = json.dumps(
 SETUP = "scripts/polling_guard/parser/setup.sh"
 READER = "cli/tests/test_reads_parser.py"
 OTHER = "cli/tests/test_other.py"
+FAKE_SETUP = """#!/bin/sh
+here=$(dirname "$0")
+echo run >> "$here/installs.log"
+mkdir -p "$here/node_modules/dep"
+echo '{"version": "1.0.0"}' > "$here/node_modules/dep/package.json"
+"""
 
 
 def _tracked_tree(root: Path) -> None:
-    """A git tree whose one test reaches the parser module through another module."""
+    """A git tree whose one test reaches a parser package that setup.sh installs."""
     files = {
         "scripts/__init__.py": "",
         "scripts/polling_guard/__init__.py": "",
@@ -45,7 +53,10 @@ def _tracked_tree(root: Path) -> None:
         "scripts/polling_guard/config.py": (
             "from scripts.polling_guard.javascript import analyze_batch\n"
         ),
-        SETUP: "#!/bin/sh\n",
+        "scripts/polling_guard/parser/package.json": json.dumps(
+            {"dependencies": {"dep": "1.0.0"}}
+        ),
+        SETUP: FAKE_SETUP,
         READER: "from scripts.polling_guard import config\n\n\ndef test_it(): ...\n",
         OTHER: "def test_it(): ...\n",
     }
@@ -54,6 +65,12 @@ def _tracked_tree(root: Path) -> None:
         (root / name).write_text(text)
     subprocess.run(["git", "init", "-q"], cwd=root, check=True)
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+
+
+def _installs(root: Path) -> int:
+    """How many times the tree's setup.sh has run."""
+    log = root / "scripts/polling_guard/parser/installs.log"
+    return len(log.read_text().splitlines()) if log.is_file() else 0
 
 
 @pytest.mark.parametrize(
@@ -74,14 +91,17 @@ def test_gate_installs_the_parser_once_before_the_lanes(
     """A selected file that reaches the parser makes one install, ahead of the lanes."""
     monkeypatch.chdir(tmp_path)
     _tracked_tree(tmp_path)
-    commands: list[list[str]] = []
-    monkeypatch.setattr(gate, "run", commands.append)
+    before_lanes: list[int] = []
+
+    def record(command: list[str], **_: object) -> None:
+        """Note how many installs had run when a lane command was started."""
+        if "gate" in command:
+            before_lanes.append(_installs(tmp_path))
+
+    monkeypatch.setattr(gate, "run", record)
     gate.execute(paths, python_roots=roots, lint_python=False)
-    setups = [i for i, command in enumerate(commands) if SETUP in command]
-    lanes = [i for i, command in enumerate(commands) if "gate" in command]
-    assert len(setups) == installs
-    assert len(lanes) == 1
-    assert all(index < lanes[0] for index in setups)
+    assert before_lanes == [installs]
+    assert _installs(tmp_path) == installs
 
 
 def _package_copy(tmp_path: Path) -> Path:
@@ -116,7 +136,7 @@ def test_an_installed_package_starts_no_install(
         """Fail if anything starts a process."""
         raise AssertionError("an installed package was installed again")
 
-    monkeypatch.setattr(parser_install.subprocess, "run", refuse)
+    monkeypatch.setattr(polling_parser_install.subprocess, "run", refuse)
     assert ensure_parser_installed(package) is False
 
 
@@ -129,7 +149,9 @@ def test_one_missing_dependency_starts_one_install(
     _install_dependencies(package, dict(list(declared.items())[:-1]))
     started: list[list[str]] = []
     monkeypatch.setattr(
-        parser_install.subprocess, "run", lambda command, **_: started.append(command)
+        polling_parser_install.subprocess,
+        "run",
+        lambda command, **_: started.append(command),
     )
     assert ensure_parser_installed(package) is True
     assert started == [["sh", str(package / "setup.sh")]]
@@ -145,10 +167,41 @@ def test_a_stale_version_starts_one_install(
     _install_dependencies(package, {**declared, first: "0.0.1"})
     started: list[list[str]] = []
     monkeypatch.setattr(
-        parser_install.subprocess, "run", lambda command, **_: started.append(command)
+        polling_parser_install.subprocess,
+        "run",
+        lambda command, **_: started.append(command),
     )
     assert ensure_parser_installed(package) is True
     assert started == [["sh", str(package / "setup.sh")]]
+
+
+def test_the_gate_waits_for_an_install_in_progress_and_does_not_repeat_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A gate starting mid-install waits for the lock, then finds a whole package."""
+    monkeypatch.chdir(tmp_path)
+    _tracked_tree(tmp_path)
+    package = tmp_path / "scripts/polling_guard/parser"
+    failures: list[BaseException] = []
+
+    def gate_step() -> None:
+        """The gate's install step, run beside the standalone install."""
+        try:
+            gate.install_polling_parser([READER])
+        except BaseException as error:
+            failures.append(error)
+
+    starter = threading.Thread(target=gate_step)
+    with (package / "setup.sh").open("rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        starter.start()
+        starter.join(timeout=0.5)
+        assert starter.is_alive()
+        _install_dependencies(package, _declared(package))
+    starter.join(timeout=30)
+    assert not starter.is_alive()
+    assert failures == []
+    assert _installs(tmp_path) == 0
 
 
 def test_two_starters_on_a_bare_tree_install_once_and_neither_reads_half_a_package(

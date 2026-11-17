@@ -46,3 +46,30 @@
   status: pass
   method: "Read the new sentence again against cli/tests/parser_install.py and cli/tests/test_polling_guard_config.py after the stale-version check was added. The rest of the note was not re-read."
   details: "The note now says the fixture installs when a dependency is missing or not at its pinned version."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/fix-gate-parser-setup-race"
+  at: "2026-11-17T03:21:31Z"
+  kind: reread
+  status: pass
+  method: "Read the parser-install paragraph again against install_polling_parser in scripts/run_touched_tests.py and ensure_parser_installed in scripts/polling_parser_install.py, and ran cli/tests/test_polling_parser_setup.py, test_repo_tooling.py, test_prepush_scope.py and test_ci_gate.py (535 passed), which include the gate order test and the test that a gate starting while the fixture holds the lock waits and then installs nothing. The rest of the note was not re-read."
+  details: "The paragraph now says the hook installs through ensure_parser_installed in scripts/polling_parser_install.py, under the lock the reader tests take, and that a standalone run and a gate in one checkout do not install over each other; that file is listed as a source."
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix-gate-parser-setup-race"
+  at: "2026-11-17T03:21:32Z"
+  kind: reread
+  status: pass
+  method: "Read the JavaScript parser paragraph again against scripts/polling_parser_install.py, install_polling_parser in scripts/run_touched_tests.py and cli/tests/parser_install.py. The rest of the note was not re-read."
+  details: "The note now says the gate and the reader tests both go through ensure_parser_installed in scripts/polling_parser_install.py, under a lock on setup.sh."
+- note: "okf/architectures/polling-config-guard.md"
+  by: "claude/fix-gate-parser-setup-race"
+  at: "2026-11-17T03:21:33Z"
+  kind: reread
+  status: pass
+  method: "Read the new sentence again against scripts/polling_parser_install.py and cli/tests/parser_install.py, and the sources list after that file was added. The config scanners' behaviour claims were not re-checked."
+  details: "The note now says the fixture installs through scripts/polling_parser_install.py; that file is listed as a source."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/fix-gate-parser-setup-race"
+  at: "2026-11-17T03:21:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because okf/architectures/live-events.md, its source, changed again. Searched the note for live-events, parser and polling and found no mention of the polling parser's setup. Its other sections were not read."

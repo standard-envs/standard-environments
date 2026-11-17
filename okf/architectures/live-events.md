@@ -732,9 +732,11 @@ the fragment scopes are not a combined Astro module. Parse errors,
 missing dependencies and unsupported strict native loading fail visibly; the worker
 imports a dependency only from the package's own `node_modules`, never a parent copy. The
 package's pinned setup is separate from runtime and does not enable scanning,
-classify polling sites or prove that a source has no polling. The pre-push gate runs
-it once before its test lanes, and the tests that read the parser run it only when a
-declared dependency is missing or not at its pinned version
+classify polling sites or prove that a source has no polling. The pre-push gate and
+the tests that read the parser both go through `ensure_parser_installed`
+(`scripts/polling_parser_install.py`), which runs setup only when a declared dependency
+is missing or not at its pinned version, under a lock on `setup.sh`; the gate calls it
+once before its test lanes, the tests through the `parser_setup` fixture
 (`cli/tests/parser_install.py`). The launcher runs
 mise's install of `.nvmrc`'s Node when it is on disk, else Node from PATH; setup does the same.
 
