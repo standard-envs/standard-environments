@@ -719,8 +719,8 @@ async def test_a_pause_refreshes_the_listings_held_parts_and_a_resume_holds_them
     assert all(ended[part] != paused[part] for part in ended)
 
 
-# Review (the two cases repeat the listing's setup) does not hold as a defect: each took
-# 11 to 15 seconds once warm, and each needs its own run up to the pause.
+# Review (the two cases repeat the listing's setup) does not hold as a defect: each
+# case needs its own run up to the pause.
 @pytest.mark.parametrize("end", [_succeeded, _interrupted])
 async def test_a_listing_holds_through_a_pause_until_its_last_launched_job_ends(
     session, users, monkeypatch, end
