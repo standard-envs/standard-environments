@@ -7,7 +7,7 @@ import contextlib
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Result
@@ -23,7 +23,16 @@ from test_placement_decision import (
     _service,
 )
 
-from ge_api.db.tables import JobLaunchNeed, JobSandboxImage
+from ge_api.db.tables import (
+    JobLaunchNeed,
+    JobSandboxImage,
+    JobSubmission,
+    RunGroup,
+    RunGroupAttemptCurrentExecution,
+    RunGroupAttemptExecution,
+    RunGroupAttemptSlot,
+    RunGroupTarget,
+)
 from ge_core.config import GcpBatchSettings
 from ge_core.gcp_batch.machine_types import launched_on
 from ge_core.gcp_batch.placement import BOOT_DISK_METRIC, PlacementCandidate
@@ -621,6 +630,72 @@ async def test_a_resized_launch_whose_type_note_failed_follows_its_own_type(
     needs = await _sibling_needs(session, group_id, runner)
     [(need, siblings)] = needs.items()
     assert siblings == 1 and launched_on(need, "e2-standard-4") == "e2-standard-8"
+
+
+async def _add_target(session, group_id: UUID, jobs: list[JobSubmission]) -> None:
+    """Give *group_id* a second target and each of *jobs* a slot there, as
+    `finalize_run_group` gives each task's one job a slot per target."""
+    group = await session.get(RunGroup, group_id)
+    group.target_count = 2
+    group.planned_trial_count = group.selected_task_count * 2 * group.n_attempts
+    session.add(RunGroupTarget(group_id=group_id, ordinal=1, harness="nop"))
+    await session.flush()
+    for job in jobs:
+        slot = RunGroupAttemptSlot(
+            slot_id=uuid4(),
+            group_id=group_id,
+            task_id=job.task_id,
+            target_ordinal=1,
+            sample_ordinal=0,
+        )
+        session.add(slot)
+        await session.flush()
+        session.add(
+            RunGroupAttemptExecution(
+                slot_id=slot.slot_id,
+                attempt_number=0,
+                group_id=group_id,
+                task_id=job.task_id,
+                job_id=job.job_id,
+            )
+        )
+        await session.flush()
+        session.add(
+            RunGroupAttemptCurrentExecution(
+                slot_id=slot.slot_id, attempt_number=0, job_id=job.job_id
+            )
+        )
+    await session.flush()
+
+
+async def test_a_launch_holding_two_slots_is_read_back_once(
+    session, users, monkeypatch
+) -> None:
+    """A launch that lost its `submitted_on` note counts once at its handle's type,
+    however many slots it holds, and the sibling sharing its kept need still counts."""
+    group_id, jobs = await _seed_group(session, count=2)
+    await _add_target(session, group_id, jobs)
+    await session.commit()
+    need: dict[str, Any] = {
+        "cpus": 4,
+        "memory_mib": 8192,
+        "declared": True,
+        "boot_disk_gb": 50,
+    }
+    runner = NeedsRunner(
+        capacity=FakeCapacity({"us-east1": {"CPUS": 64.0}}),
+        needs={job.job_id: need for job in jobs},
+        handle_types={jobs[0].job_id: ("e2-standard-4", False)},
+    )
+    service = _service(session, runner, gcp=_two_regions("e2-standard-4"))
+    _lose_type_notes(monkeypatch)
+    await _admit(service, session, *jobs)
+    await _launch(service, session, jobs[0])
+    kept = LaunchNeed(**need)
+    assert await _sibling_needs(session, group_id, runner) == {
+        kept: 1,
+        replace(kept, submitted_on="e2-standard-4"): 1,
+    }
 
 
 async def test_a_re_pick_reads_its_siblings_once(session, users, monkeypatch) -> None:

@@ -544,7 +544,8 @@ writes only a changed value. When that note is missing (its write failed, or a w
 without the note launched the child), the pick reads the launch from the child's
 handle instead. A second plain query (`store.run_group_unnoted_launches`) lists the
 launched siblings (`external_ref` set) whose kept need names no floor and no
-`submitted_on`, usually none, and the runner's `handle_launch_type` reads each one's
+`submitted_on`, usually none, one row per sibling however many slots (one per target
+and sample) it holds, and the runner's `handle_launch_type` reads each one's
 `runner_handles` row. A child its task did not resize counts as launched on the
 handle's type (its `submitted_on`); a resized one counts with the handle's type as its
 floor. That fits it as its follow does, except on a family holding nothing as large

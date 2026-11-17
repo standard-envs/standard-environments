@@ -1,0 +1,7 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/1898-unnoted-launch-distinct"
+  at: "2026-11-17T08:28:51Z"
+  kind: reread
+  status: pass
+  method: "Read the unnoted-launch sentences in Run-group placement waves against store.run_group_unnoted_launches, store._siblings_needing_vms and service._sibling_needs; the rest of the note was not re-read."
+  details: "The unnoted-launch query now returns one row per launched sibling, however many slots (one per target and sample) it holds."

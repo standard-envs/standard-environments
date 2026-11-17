@@ -736,6 +736,9 @@ async def run_group_unnoted_launches(
             JobLaunchNeed.floor.is_(None),
             JobSubmission.external_ref.is_not(None),
         )
+        # A child has a row per slot (one per target and sample). Every column is the
+        # child's, so DISTINCT leaves one row per child.
+        .distinct()
     )
     return [
         (
