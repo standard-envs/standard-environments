@@ -782,6 +782,7 @@ describe("a reward-sorted page REST answers keeps every listed run on its stage 
   /** The stage subject a run's regrade is heard on. */
   const stageOf = (n: number) => `job_stage:${rowId(n)}`;
 
+  // Review note: the table's setters and the callbacks carry no docstrings, as no `it` or `it.each` callback in this file does; each title says what it does.
   it.each([
     ["a search, the replica connected but silent past the deadline", { q: "gpt", sort: "reward" }, () => { replica.connected = true; }],
     ["a search, the replica not connected", { q: "gpt", sort: "reward" }, () => {}],
@@ -813,9 +814,9 @@ describe("a reward-sorted page REST answers keeps every listed run on its stage 
     expect(streamSubjects()).toHaveLength(api.RUN_PAGE_SIZE + 1);
   });
 
-  // Review note: no stream-instance check. `LiveEvents.open()` skips a reopen while the subject union is unchanged, so only a changed set reopens
-  // and these reads catch it; a mutation churning the query key with the same subjects reopened nothing (2026-11-17).
-  it("holds the same stage subjects when the replica's rows arrive after the fallback, so the stream is not reopened", async () => {
+  // Review note: this checks subjects, not stream instances. `LiveEvents.open()` skips a reopen while the subject union is unchanged, so a reopen needs a changed set,
+  // which these reads catch; a mutation churning the query key with the same subjects reopened nothing (2026-11-17).
+  it("holds the same stage subjects when the replica's rows arrive after the fallback", async () => {
     vi.spyOn(api, "fetchRuns").mockResolvedValue(page([finished(1)]));
     replica.connected = true;
     const { Wrapper } = liveWrapper();

@@ -165,7 +165,8 @@ function movesWithStatus(query: RunQuery) {
   return reorderedBy(query) === "status" || [query.status ?? []].flat().some(isActiveRunStatus);
 }
 
-/** Every listed run's stage subject under a sort a regrade reorders, with or without a replica answering: a regrade reaches another viewer only as that job's stage event. */
+/** Every listed run's stage subject under a sort a regrade reorders, with or without a replica answering: another viewer hears a regrade only as that job's stage event,
+ *  so a run off the page, regraded into it by its new reward, is heard on no subject. */
 function orderStageSubjects(query: RunQuery, rest: RunPage | null | undefined) {
   return reorderedBy(query) === "reward" ? (rest?.items ?? []).map((run) => liveSubject.jobStage(run.jobId)) : [];
 }
