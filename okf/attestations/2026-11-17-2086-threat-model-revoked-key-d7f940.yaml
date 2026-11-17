@@ -1,0 +1,14 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/2086-threat-model-revoked-key"
+  at: "2026-11-17T11:20:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new TM-38 row against the code it cites: _as_litellm_key in services/gateway-runtime/src/ge_gateway_runtime/main.py (the SE key becomes sk-ge-se-<hash>, with no call to the API); the api_keys AFTER UPDATE OF revoked_at trigger in services/api/migrations/versions/20261109_one_se_key.py (it inserts an se_key ask); drain_sync_asks, stop_se_key and run_gateway_sync in services/api/src/ge_api/services/se_key_access.py (stop_se_key calls lifecycle.revoke_se_key through the management origin, a failed pass keeps its ask, and it retries on its doubling backoff or the reconcile notice); the gateway-sync-asks Sweep (timedelta(minutes=5)) in services/worker/src/ge_worker/schedules.py; the litellm[proxy]==1.100.4 pin in infra/litellm/pyproject.toml; and proxy_server.py in the litellm 1.100.4 wheel from PyPI (sha256 checked), where UserAPIKeyCacheTTLEnum.in_memory_cache_ttl = 60 sets user_api_key_cache's in-memory TTL and general_settings.user_api_key_cache_ttl overrides it, which infra/litellm/config.yaml does not set. Did not re-read the other rows."
+  details: "Added TM-38: a revoked SE key keeps working while the gateway management origin is unreachable, until the next gateway sync pass after it recovers (at most the 5-minute gateway-sync-asks reconcile), and for up to 60 s of LiteLLM's in-memory key cache after a successful revoke; accepted by the principal on 2026-11-17 (#2086, option 3)."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/2086-threat-model-revoked-key"
+  at: "2026-11-17T11:20:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because security-threat-model.md gained the TM-38 row. Searched this note for SE key, ge-sk, sk-ge-se, se_key, stop_se_key, revoke_se_key, management origin, user_api_key_cache, key cache and TM-38. The only hit is the image name ge-skill2env-fake-probe at line 1119, so no sentence rests on TM-38. Did not read the rest of the note."
+  details: "No change: TM-38 covers SE key revocation at the gateway, which this note does not describe."
