@@ -1512,9 +1512,10 @@ to drop. Each one's source is a data row, so the next harness is a row:
   the run's `total_tokens`, and such a step counts as a turn. Before 2026-11-16 the usage
   was dropped from the steps and only the run total kept it. `EXTRACTOR_VERSION` stays 7,
   so a trace stored earlier keeps its sums until a re-extraction; one never saved folds
-  with the rule on its first read. The live tail emits the step at the next flush, so a
-  usage-only event that is not a boundary and has nothing after it stays unemitted there
-  until the fold ends.
+  with the rule on its first read. A usage that has no step yet counts as pending
+  (`has_pending`), so the live tail does not commit past its event, and `flush_idle` gives
+  it its step at the end of the file once nothing is outstanding. The step does not change
+  the message an antigravity `result.response` replay is trimmed against.
 - **`stop_reasons` and `models`.** Counted per agent turn, and each `trace_steps` row
   also carries its `model` and timestamp (`at`). A turn naming no model takes the
   trajectory's `agent.model_name`. `truncated_turns` and `models_used` are complete

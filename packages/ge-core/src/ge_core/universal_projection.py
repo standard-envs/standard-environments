@@ -442,7 +442,8 @@ class UniversalProjector:
 
     @property
     def has_pending(self) -> bool:
-        return self.saw_content or bool(self.prose)
+        """True while a turn, prose or a usage has no step yet."""
+        return self.saw_content or bool(self.prose) or self.pending_usage is not None
 
     def feed(self, lines: list[str], *, finalize: bool = False) -> Projection:
         steps: list[dict[str, Any]] = []
@@ -472,11 +473,12 @@ class UniversalProjector:
         return steps
 
     def flush_idle(self) -> list[dict[str, Any]]:
-        """The tail reached the end of the file: show prose waiting for a break,
-        and a turn that is whole (every call answered, no delta in flight)."""
+        """The tail reached the end of the file: show prose waiting for a break, and a
+        turn or usage that is whole (every call answered, no delta in flight)."""
         steps: list[dict[str, Any]] = []
         self._flush_prose(steps)
-        if self.saw_content and not self.pending_delta and self._calls_answered:
+        waiting = self.saw_content or self.pending_usage is not None
+        if waiting and not self.pending_delta and self._calls_answered:
             self._flush(steps)
         return steps
 
@@ -664,7 +666,12 @@ class UniversalProjector:
                 metrics=_metrics(self.pending_usage),
             )
         elif (metrics := _metrics(self.pending_usage)) is not None:
+            # Review finding shown invalid: the viewer builds rows from message,
+            # reasoning and calls, so this step adds no blank row; it counts as a turn
+            # by design, and stored traces keep their sums until they are re-extracted.
+            said = self.last_agent_message
             self._emit(steps, source="agent", message="", metrics=metrics)
+            self.last_agent_message = said  # a replay trims against what was said
         self.pending_text = []
         self.pending_thinking = []
         self.text_fragments = False

@@ -653,3 +653,41 @@ def test_a_usage_with_no_content_is_a_step_beside_the_turn_that_has_content() ->
     assert steps[1]["tool_calls"] and steps[1]["observation"]["results"]
     assert [s["metrics"]["prompt_tokens"] for s in steps] == [3, 5]
     assert [s["llm_call_count"] for s in steps] == [1, 1]
+
+
+def test_a_usage_step_leaves_the_message_a_replay_is_trimmed_against() -> None:
+    """antigravity's `result.response` repeats the answer; a usage-only step between the
+    answer and the replay must not make the whole answer appear a second time."""
+
+    def update(index: int, state: str, **extra: object) -> str:
+        """One agy step update for a response."""
+        body = {"conversation_id": "c", "step_index": index, "state": state}
+        body["step_type"] = "agent_response"
+        return json.dumps({"event": "step_update", "step_update": body | extra})
+
+    usage = {"input_tokens": 10, "output_tokens": 2, "total_tokens": 12}
+    result = {"conversation_id": "c", "status": "SUCCESS", "response": "Hello world"}
+    lines = [
+        update(1, "ACTIVE", text_delta="Hello world"),
+        update(1, "DONE"),
+        update(3, "DONE", usage=usage),
+        json.dumps({"event": "result", "result": result}),
+    ]
+    steps = shaped(HARNESS_SHAPES["antigravity-cli"])().feed(lines, finalize=True).steps
+    assert [s["message"] for s in steps if s["message"]] == ["Hello world"]
+    assert [s["metrics"]["total_tokens"] for s in steps if s.get("metrics")] == [12]
+
+
+def test_a_usage_waiting_for_its_step_is_pending_until_the_tail_flushes_it() -> None:
+    """The tail commits past a line only when nothing is pending; a usage that has no
+    step yet is pending, and a flush at the end of the file gives it its step."""
+    run_result = next(
+        line for line in _lines("cline-cli-stream.jsonl") if '"run_result"' in line
+    )
+    projector = shaped(HARNESS_SHAPES["cline-cli"])()
+    assert projector.feed_line(run_result) == []
+    assert projector.has_pending
+    steps = projector.flush_idle()
+    assert [s["metrics"]["total_tokens"] for s in steps] == [33_714]
+    assert not projector.has_pending
+    assert projector.flush_idle() == []
