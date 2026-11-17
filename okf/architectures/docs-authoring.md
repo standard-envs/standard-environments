@@ -93,8 +93,9 @@ and that `--repo` says after the upload whether that GitHub repository is connec
 the `cli` guide's options table lists `--repo` beside `--trust` and `--allow`.
 Every other guide that shows a `$ se` command (Validate and push, API keys, Harnesses, Grading, Import from GitHub)
 links the CLI guide's Set up before its first one, because `se` is not published and a reader would not otherwise know
-where it comes from; `test_docs_seed_content.py` checks this for every guide, so a new one that runs `se` needs the link
-(issue #1658).
+where it comes from; `test_docs_seed_content.py` checks this for every guide (a block before the first command that links
+`/docs/cli` and says Set up), so a new one that runs `se` needs the link. The CLI guide's Set up says those bare `se`
+commands are `uv run se` from the checkout, or `se` once its `.venv` is activated (issue #1658).
 The API keys guide's Call models section (`settings-api-keys-call-models`) gives the gateway
 address, header, model and level, one `curl` per protocol and each refusal. Its examples name
 `https://gateway.standardenvs.com`, and one note before the first example says an installation with

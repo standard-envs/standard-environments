@@ -346,6 +346,9 @@ def test_cli_guide_says_se_runs_from_a_checkout_with_the_python_it_declares():
     setup = _inline(_block("cli", "cli-set-up-code")["content"])
     assert "uv sync" in setup and "uv run se doctor" in setup
     assert "docker" in _inline(_block("cli", "cli-set-up-p-2")["content"])
+    # The other guides write bare `se`, which a checkout has only inside its .venv.
+    path = _inline(_block("cli", "cli-set-up-p-3")["content"])
+    assert "uv run se" in path and ".venv" in path
 
 
 def _in_order(blocks: list[dict]) -> list[dict]:
@@ -370,14 +373,17 @@ def test_every_guide_that_runs_se_links_the_cli_setup_before_its_first_command()
         if guide["slug"] == "cli" or not runs:
             continue
         checked.add(guide["slug"])
-        links = [
-            item["href"]
+        # A block that links the CLI guide and names its Set up, not any other link.
+        pointers = [
+            b
             for b in blocks[: runs[0]]
             if isinstance(b["content"], list)
-            for item in b["content"]
-            if item["type"] == "link"
+            and any(
+                i["type"] == "link" and i["href"] == "/docs/cli" for i in b["content"]
+            )
+            and "Set up" in _inline(b["content"])
         ]
-        assert "/docs/cli" in links, guide["slug"]
+        assert pointers, guide["slug"]
     assert {"validate-and-push", "settings-api-keys", "harnesses"} <= checked
 
 
