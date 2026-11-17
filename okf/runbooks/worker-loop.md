@@ -18,6 +18,7 @@ sources:
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
   - resource: "packages/ge-core/src/ge_core/runner_build_events.py"
   - resource: "services/worker/src/ge_worker/runner_build_events.py"
+  - resource: "services/worker/src/ge_worker/launch_needs.py"
   - resource: "services/orchestrator/src/ge_orchestrator/runner_build_events.py"
   - resource: "services/orchestrator/src/ge_orchestrator/runner_build_executor.py"
   - resource: "services/orchestrator/src/ge_orchestrator/runner_cloud_build.py"
@@ -529,7 +530,7 @@ job's trial count (`trials`, tasks x agents x attempts, which no stamp changes),
 the trials per VM (`at_once`): a claim's lane reservation (`reserve_lanes`) can still
 lower the job's `n_concurrent_trials` stamp after ADMIT, so each pick reads that stamp
 in the same query and applies the runner's `at_once(trials, stamp)` to it. A pick
-reads only the kept needs, in one query (`store.run_group_launch_needs`) that groups
+reads only the kept needs, in one query (`run_group_launch_needs`) that groups
 the siblings by kept need and current stamp (`GROUP BY`, `count(DISTINCT job_id)` a
 row) and returns the siblings with no need kept as one more row, whatever their
 stamps. It returns one row per distinct shape however many siblings share it, and the
@@ -542,10 +543,13 @@ records the group's type it launched on (`placement_machine_type`) in the row's
 `submitted_on` column, in a short session of its own, with a conditional `UPDATE` that
 writes only a changed value. When that note is missing (its write failed, or a worker
 without the note launched the child), the pick reads the launch from the child's
-handle instead. A second plain query (`store.run_group_unnoted_launches`) lists the
+handle instead. A second plain query (`run_group_unnoted_launches`) lists the
 launched siblings (`external_ref` set) whose kept need names no floor and no
-`submitted_on`, usually none, and the runner's `handle_launch_type` reads each one's
-`runner_handles` row. A child its task did not resize counts as launched on the
+`submitted_on`, usually none, one row per sibling however many slots (one per target
+and sample) it holds, and the runner's `handle_launch_type` reads each one's
+`runner_handles` row. Both queries and the need writes (`record_launch_needs`,
+`record_submitted_on`) live in `ge_worker/launch_needs.py`, which `store` re-exports.
+A child its task did not resize counts as launched on the
 handle's type (its `submitted_on`); a resized one counts with the handle's type as its
 floor. That fits it as its follow does, except on a family holding nothing as large
 as that type, where it counts as unplaceable there rather than at the candidate type.
