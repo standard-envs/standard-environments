@@ -168,15 +168,15 @@ def housekeeping(
             Kind.OUTSIDE_SYSTEM,
             "A crashed workflow sends no message, so its rows wait to be released.",
         ),
-        # Batch reports stalls and starts as status events with no message (U1), and
-        # a run losing its access sends no event at all. Temporal's floor is 1 s.
+        # Batch reports stalls and starts as status events with no message (U1), and a
+        # session's credential expires with no write. Temporal's floor is 1 s.
         Sweep(
             "batch-status-sweep",
             timedelta(seconds=max(settings.poll_interval_seconds, 1)),
             "sweep_batch_status",
-            Kind.OWN_EVENT | Kind.OUTSIDE_SYSTEM,
-            "Batch sends no message on a stall; lost access and deletes are this "
-            "system's own events.",
+            Kind.OUTSIDE_SYSTEM | Kind.KNOWN_TIME,
+            "Batch sends no message on a stall, nothing watches a local exit once its "
+            "worker restarts, and a credential expires at a known time.",
         ),
     ]
     if settings.reconcile_interval_seconds > 0:

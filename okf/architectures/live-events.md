@@ -923,6 +923,11 @@ authorization and durable evidence rules.
   `wake` signal or its earliest stored `look_at`/`due_at`, and the loop's 30 s signal is the
   recovery for a lost wake (a missing dispatcher is started by the `wake_dispatcher` row).
   Campaign, orphan, status, credential and repair reads remain registry rows.
+  A write that takes a run's access away sets its `look_at` in its own commit
+  (`run_access.mark_lost_access`), so the 30 s signal recovers a lost nudge; a worker start makes
+  one unscoped pass for what no write said. A benchmark delete that cascades a live Task QA
+  session away signals its workflow after the commit (`set_run_waker`), retried in that process;
+  the next worker start's `wake_deleted_rows` covers a process that died first.
 - WorkOS identity sync no longer has a timer of its own (the `identity-sync` compose
   service and its shell loop are deleted). A signed `user.deleted` webhook
   (`web/src/app/api/workos/webhook/route.ts` relays it to

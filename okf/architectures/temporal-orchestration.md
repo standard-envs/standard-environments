@@ -579,16 +579,31 @@ round, or a newest round whose outputs are still publishing. A running job is ta
 most once, when its launch joins a round, and otherwise waits for its finish event, so
 there is no per-item timer.
 
-The batch status sweep wakes what changes with no event, in this order: plugin runs and Task QA
-sessions whose people or credential lost access (`mark_revoked_runs`, which repeats each poll's
-own check), running local rows whose supervisor wrote its exit code or died without one
-(`mark_exited_supervisors`), open plugin and Task QA workflows whose row a delete removed
-(`wake_deleted_rows`, one visibility listing of this deployment's control queue, since an analysis
-delete leaves a tombstone but a benchmark delete cascades its Task QA rows away), live Batch jobs
-whose listing shows status events their handle has not seen, and the oldest placement-held row of
-each run group (`held_heads`; a head that places wakes the next one). The first three come before
-Batch so an outage there cannot delay them. The sweep lists only live Batch states, and lists
-nothing when no Batch row is running.
+The batch status sweep wakes what changes with no event, in this order: Task QA sessions whose
+credential has expired (`mark_revoked_runs(Scope(expired=True))`, the one lost-access read the sweep
+keeps, since an expiry is a time and no write), running local rows whose supervisor wrote its exit
+code or died without one (`mark_exited_supervisors`), live Batch jobs whose listing shows status
+events their handle has not seen, and the oldest placement-held row of each run group
+(`held_heads`; a head that places wakes the next one). The first two come before Batch so an outage
+there cannot delay them. The sweep lists only live Batch states, and lists nothing when no Batch row
+is running. Since PR 35b (2026-11-17) it reads nothing for revoked access or deleted rows.
+
+A write that takes access away marks the plugin runs and Task QA sessions it stops in its own
+commit and asks for a dispatcher pass: `run_access.mark_lost_access`, called by the account
+tombstone (`IdentityLifecycle._page`), `revoke_credential` and the probe's `_persist_revocation`,
+`set_role` (the one role writer) and `save_settings`. A run or session the write marks is woken by
+the dispatcher's due-look pass; a nudge lost to Temporal or a dead API leaves the look set, and the
+`dispatcher-wake` row's 30 s nudge runs that pass. `harbor_checks` revokes a plugin that holds no
+Task QA session, so it marks nothing. A worker's start makes one unscoped pass,
+`stop_lost_access`, for an account turned off by hand, and retries it on a failure.
+
+A delete leaves no row to carry a look. A benchmark delete that cascades a live Task QA session
+away names its workflow (`run_wakes.wake_sessions_going`) and the commit signals it, in the API
+process that committed (`set_run_waker`), retried there on a doubling wait. No other delete reaches
+a live run: a benchmark or task delete refuses while saved analyses exist, and an analysis delete
+refuses a queued one. If that process dies between the commit and the signal, the workflow waits for
+the next worker start, whose pass `wake_deleted_rows` lists this deployment's open control-queue
+workflows once and wakes those with no row, retried on a failure.
 
 A plugin run or Task QA generation only waits while its row is live: `queued`, or `starting` and
 `running`. Events and the Cloud Run reconcile match only those rows, so a poll that finds a row

@@ -76,8 +76,9 @@ No browser-accessible API key exists. The one public route is the signed webhook
 described under "Webhook hint and catch-up (2026-11-07)", which carries no event data.
 
 `IdentityLifecycle.reconcile` applies one page. A PostgreSQL transaction serializes
-consumers per provider, stores permanent subject tombstones, and advances the cursor
-together. `IdentityLifecycle.drain` repeats it until a page holds fewer than 100 events
+consumers per provider, stores permanent subject tombstones, marks the launched runs and live
+Task QA sessions of the accounts they remove (`run_access.mark_lost_access`), and advances the
+cursor together. `IdentityLifecycle.drain` repeats it until a page holds fewer than 100 events
 (`PAGE_SIZE`) or leaves the cursor where it was, so a backlog of any size applies in one
 run; each page is its own transaction, so a failure between pages keeps what committed.
 Retries are safe. An empty successful pass updates `checked_at`; a failed fetch does not

@@ -570,7 +570,6 @@ async def test_a_raising_housekeeping_run_still_logs_its_line_and_still_raises(
 OWN_EVENT_ROWS = frozenset(
     {
         "automatic-retry-sweep",
-        "batch-status-sweep",
         "campaign-reconcile",
         "gateway-route-sweep",
         "gateway-sync-asks",
