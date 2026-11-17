@@ -22,13 +22,13 @@ from ge_api.services.analyze_parts import (
     HELD,
     SCORED,
     CountedBy,
-    RebuildPass,
     clear_mark,
     hold_mark,
     mark_boards,
     marks_of,
     scored_changes,
 )
+from ge_api.services.analyze_rebuild import RebuildPass
 from ge_api.services.leaderboard_model_groups import store_model_group_settings
 from ge_api.services.model_setup_tables import (
     SETUP_KINDS,

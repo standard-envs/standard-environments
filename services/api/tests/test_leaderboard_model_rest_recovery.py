@@ -15,8 +15,7 @@ from ge_api.leaderboard_model_schemas import (
 )
 from ge_api.services import analyze_rebuild
 from ge_api.services import leaderboard_model_groups as groups
-from ge_api.services.analyze_parts import RebuildPass
-from ge_api.services.analyze_rebuild import REBUILD_KEY
+from ge_api.services.analyze_rebuild import REBUILD_KEY, RebuildPass
 from ge_api.testing import as_user, drain_score_queue, setup_page, worker_sessions
 from ge_core.ports.identity import Principal, Role
 

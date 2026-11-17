@@ -42,7 +42,7 @@ from ge_api.leaderboard_model_schemas import (
 from ge_api.services import analyze_parts
 from ge_api.services import leaderboard_model_groups as groups
 from ge_api.services import leaderboard_model_refresh as refresh
-from ge_api.services.analyze_rebuild import rebuild_owner
+from ge_api.services.analyze_rebuild import RebuildPass, rebuild_owner
 from ge_api.services.analyze_stats import (
     mark_dataset_boards,
     read_dataset_stats,
@@ -297,10 +297,7 @@ async def test_a_job_scored_under_a_model_groups_data_mark_reaches_its_board(
     assert why == "score"
     built = await analyze_parts.read_document(session, board)
     with statement_log(session) as statements:
-        assert (
-            await rebuild_owner(sessions, "benchmark", owner)
-            == analyze_parts.RebuildPass()
-        )
+        assert await rebuild_owner(sessions, "benchmark", owner) == RebuildPass()
     # The run is still going, so the pass holds the board's statistics.
     assert not [s for s in statements if "FROM cells a JOIN cells b" in s]
     # The board keeps its score mark for the page; the setup itself is built.
@@ -831,10 +828,7 @@ async def test_scores_gathered_under_a_setups_stronger_mark_get_its_next_pass(
     assert (await rebuild_model_group_settings(sessions, kind, owner)).again
     marks = await analyze_parts.marks_of(session, [stored.board_id])
     assert [why for _, why in marks.values()] == ["score"]
-    assert (
-        await rebuild_model_group_settings(sessions, kind, owner)
-        == analyze_parts.RebuildPass()
-    )
+    assert await rebuild_model_group_settings(sessions, kind, owner) == RebuildPass()
     assert await analyze_parts.marks_of(session, [stored.board_id]) == {}
     await session.refresh(context.row)
     assert not context.row.dirty
@@ -917,7 +911,7 @@ async def test_a_setup_changed_while_its_build_runs_stays_dirty(
     monkeypatch.setattr(refresh, "store_model_group_settings", store)
     assert (
         await rebuild_model_group_settings(sessions, "benchmark", owner)
-        == analyze_parts.RebuildPass()
+        == RebuildPass()
     )
     await session.refresh(context.row)
     assert not context.row.dirty

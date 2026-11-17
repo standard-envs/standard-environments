@@ -6,17 +6,14 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Collection, Iterable
+from dataclasses import dataclass
 from functools import partial
-from typing import TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.background import retry_beside, run_beside
 from ge_api.services.pass_timing import timed_pass
-
-if TYPE_CHECKING:
-    from ge_api.services.analyze_parts import RebuildPass
 
 logger = logging.getLogger(__name__)
 
@@ -143,6 +140,19 @@ def ask_owed_beside(
     # backfill's marks ask in their own commit, and asks join the running workflow, so
     # every process starting at a deploy adds at most one pass per owner.
     run_beside(owed, START_PASS)
+
+
+@dataclass(frozen=True, slots=True)
+class RebuildPass:
+    """What one pass over an owner's boards found: whether a mark arrived meanwhile, and
+    whether a step failed and kept its marks; the workflow reruns it after a wait."""
+
+    again: bool = False
+    failed: bool = False
+
+    def __or__(self, other: RebuildPass) -> RebuildPass:
+        """Join the boards' and setups' passes: a mark or failure in either counts."""
+        return RebuildPass(self.again or other.again, self.failed or other.failed)
 
 
 async def rebuild_owner(

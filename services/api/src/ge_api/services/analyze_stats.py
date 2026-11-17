@@ -72,7 +72,6 @@ from ge_api.services.analyze_parts import (
     SCORE,
     SCORED,
     CountedBy,
-    RebuildPass,
     built_boards,
     clear_mark,
     hold_mark,
@@ -83,7 +82,7 @@ from ge_api.services.analyze_parts import (
     scored_changes,
     store_parts,
 )
-from ge_api.services.analyze_rebuild import request_rebuilds
+from ge_api.services.analyze_rebuild import RebuildPass, request_rebuilds
 from ge_api.services.analyze_sectors import LABELS, board_sectors
 from ge_api.services.analyze_statistics import (
     TrialValue,

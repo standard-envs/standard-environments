@@ -66,7 +66,11 @@ from ge_api.services import (
     owned_run_deletion,
     task_deletion,
 )
-from ge_api.services.analyze_rebuild import rebuild_all_marked, rebuild_owner
+from ge_api.services.analyze_rebuild import (
+    RebuildPass,
+    rebuild_all_marked,
+    rebuild_owner,
+)
 from ge_api.services.custom_benchmarks import (
     BenchmarkFields,
     append_owned_tasks,
@@ -319,14 +323,14 @@ async def test_a_pass_with_a_failed_step_says_so_and_the_next_clears_it(
     monkeypatch.setattr(analyze_stats, "_refresh_group", broken)
     await drain_score_queue(session, rebuild=False)
     failed = await rebuild_owner(sessions, "benchmark", owner)
-    assert failed == analyze_parts.RebuildPass(failed=True)
+    assert failed == RebuildPass(failed=True)
     [board] = await _boards(session, benchmark)
     assert set(await analyze_parts.marks_of(session, [board.board_id])) == {
         board.board_id
     }
     monkeypatch.setattr(analyze_stats, "_refresh_group", real)
     clean = await rebuild_owner(sessions, "benchmark", owner)
-    assert clean == analyze_parts.RebuildPass()
+    assert clean == RebuildPass()
     assert await analyze_parts.marks_of(session, [board.board_id]) == {}
 
 

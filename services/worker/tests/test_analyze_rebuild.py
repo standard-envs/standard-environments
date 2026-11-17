@@ -25,7 +25,7 @@ from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
 from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
 from ge_api.services import pass_timing
-from ge_api.services.analyze_parts import RebuildPass
+from ge_api.services.analyze_rebuild import RebuildPass
 from ge_worker import analyze_rebuild
 from ge_worker.workflows import analyze_rebuild as rebuild_workflow
 from ge_worker.workflows.analyze_rebuild import (

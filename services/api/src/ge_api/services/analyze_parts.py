@@ -77,19 +77,6 @@ SCORED: ContextVar[Mapping[UUID, Sequence[tuple[str, str, Sequence[str]]]] | Non
 HELD: ContextVar[set[UUID] | None] = ContextVar("analyze_held", default=None)
 
 
-@dataclass(frozen=True, slots=True)
-class RebuildPass:
-    """What one pass over an owner's boards found: whether a mark arrived meanwhile, and
-    whether a step failed and kept its marks; the workflow reruns it after a wait."""
-
-    again: bool = False
-    failed: bool = False
-
-    def __or__(self, other: RebuildPass) -> RebuildPass:
-        """Join the boards' and setups' passes: a mark or failure in either counts."""
-        return RebuildPass(self.again or other.again, self.failed or other.failed)
-
-
 def _matrix(pairs: list[Any]) -> Any:
     """A full pair matrix in row-major order as its tasks and values (0.8 MB on APEX,
     against 6.8 MB as rows), or the rows unchanged when they are not one."""

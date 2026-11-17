@@ -1,0 +1,25 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-04b-rebuild-pass-home"
+  at: "2026-11-17T03:35:12Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'A rebuild fails' and 'A pass that fails' against analyze_rebuild.py, analyze_stats.py and leaderboard_model_refresh.py after the move; rg found no other mention of RebuildPass in okf/."
+  details: "RebuildPass moved from analyze_parts to analyze_rebuild; 'A rebuild fails' now names analyze_rebuild.RebuildPass.failed as how a pass reports a failure."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/eq-04b-rebuild-pass-home"
+  at: "2026-11-17T03:35:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze_stats.py and leaderboard_model_refresh.py changed one import line each (RebuildPass now from analyze_rebuild); rg for RebuildPass and analyze_parts imports in both notes found none; notes not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-04b-rebuild-pass-home"
+  at: "2026-11-17T03:35:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze_stats.py and leaderboard_model_refresh.py changed one import line each (RebuildPass now from analyze_rebuild); rg for RebuildPass and analyze_parts imports in both notes found none; notes not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-04b-rebuild-pass-home"
+  at: "2026-11-17T03:35:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board.md changed one phrase in 'A rebuild fails' (names analyze_rebuild.RebuildPass.failed); rg for RebuildPass and that section's title in campaigns.md found none; note not re-read."

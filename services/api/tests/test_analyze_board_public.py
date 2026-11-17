@@ -386,8 +386,8 @@ async def test_a_failed_dataset_rebuild_keeps_the_board_and_its_mark(
 ):
     """The previous board stays served and marked, and the dataset's pass reports the
     failed step, so its workflow runs again; the pass after the fix clears the mark."""
-    from ge_api.services.analyze_parts import RebuildPass, marks_of
-    from ge_api.services.analyze_rebuild import rebuild_owner
+    from ge_api.services.analyze_parts import marks_of
+    from ge_api.services.analyze_rebuild import RebuildPass, rebuild_owner
 
     dataset, members, families = await _dataset(session)
     group = await _group(session, dataset, members)

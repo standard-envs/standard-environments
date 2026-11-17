@@ -6,8 +6,7 @@ from __future__ import annotations
 from uuid import uuid4
 
 import ge_api.cli as api_cli
-from ge_api.services.analyze_parts import RebuildPass
-from ge_api.services.analyze_rebuild import start_rebuilds
+from ge_api.services.analyze_rebuild import RebuildPass, start_rebuilds
 
 
 async def test_a_command_that_asks_for_a_pass_refreshes_the_listing(
