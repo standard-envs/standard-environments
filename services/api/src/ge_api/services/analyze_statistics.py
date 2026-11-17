@@ -72,12 +72,17 @@ def num(value: Any) -> float | None:
     return None if math.isnan(number) or math.isinf(number) else number
 
 
+class Plain(list[Any]):
+    """A list built to hold only JSON values, so `clean` hands it back unwalked."""
+
+
 def clean(value: Any) -> Any:
-    """Recursively turn NaN, infinities, decimals and numpy scalars into JSON values."""
+    """Recursively turn NaN, infinities, decimals and numpy scalars into JSON values;
+    a `Plain` list is kept as it is."""
     if isinstance(value, Mapping):
         return {str(k): clean(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
-        return [clean(v) for v in value]
+        return value if isinstance(value, Plain) else [clean(v) for v in value]
     if isinstance(value, (bool, np.bool_)):
         return bool(value)
     if isinstance(value, (int, np.integer)):
@@ -132,8 +137,8 @@ def _tie_floor(rows: np.ndarray) -> np.ndarray:
     starts = np.ones(rows.shape, dtype=bool)
     starts[:, 1:] = np.diff(ordered, axis=1) > FLAT
     runs = np.cumsum(starts, axis=1) - 1
-    counts = np.zeros(rows.shape, dtype=int)
-    np.add.at(counts, (np.repeat(np.arange(len(rows)), k), runs.ravel()), 1)
+    slot = np.arange(len(rows))[:, None] * k + runs
+    counts = np.bincount(slot.ravel(), minlength=rows.size).reshape(rows.shape)
     kept = np.exp(special.gammaln(counts + 1).sum(axis=1) - special.gammaln(k + 1))
     centre = ordered.mean(axis=1, keepdims=True)
     mirrored = np.all(np.abs(ordered + ordered[:, ::-1] - 2 * centre) <= FLAT, axis=1)
@@ -627,12 +632,19 @@ def _task_quality(
     # A task every configuration scored alike has no correlation; `num` stores None.
     with np.errstate(invalid="ignore", divide="ignore"):
         corr = np.corrcoef(x)
-    pairs = [
-        {"a": a, "b": b, "r": num(corr[i, j])}
-        for i, a in enumerate(shared)
-        for j, b in enumerate(shared)
-    ]
-    return tasks, pairs, _duplicate_marks(shared, x, corr)
+    return tasks, _correlation_rows(shared, corr), _duplicate_marks(shared, x, corr)
+
+
+def _correlation_rows(shared: Sequence[str], corr: np.ndarray) -> Plain:
+    """Each task pair's r as stored: a Python float, none for NaN or infinity, so the
+    list holds nothing `clean` would change."""
+    held = corr.astype(object)
+    held[~np.isfinite(corr)] = None
+    return Plain(
+        {"a": a, "b": b, "r": r}
+        for a, row in zip(shared, held.tolist(), strict=True)
+        for b, r in zip(shared, row, strict=True)
+    )
 
 
 def _duplicate_marks(
