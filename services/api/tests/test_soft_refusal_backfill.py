@@ -621,6 +621,8 @@ async def _opencode_trial(session, root: Path, failure: str) -> Trial:
     return trial
 
 
+# Review (09ae0a556, review history in test docstrings), shown invalid: this repo's
+# tests open 165 docstrings with the review that asked for them (Code rule 1).
 @pytest.mark.parametrize(
     "failure",
     # `exception_detail` writes the type alone when Harbor recorded no message.
