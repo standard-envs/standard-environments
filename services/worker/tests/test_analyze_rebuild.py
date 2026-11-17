@@ -376,6 +376,38 @@ async def test_a_run_that_failed_before_the_change_replays() -> None:
     await Replayer(workflows=[AnalyzeBoardRebuildWorkflow]).replay_workflow(history)
 
 
+async def test_a_run_begun_before_the_failed_pass_wait_adopts_it_at_a_live_failure():
+    """Codex, PR 2109: a run open at the deploy read the wait's patch as absent at its
+    start; its first live failed pass waits and runs again instead of failing."""
+    # No cache, so no sticky queue holds a task for the worker that stopped.
+    passes = Passes([True, STEP_FAILED, False])
+    passes.gate.clear()
+    async with (
+        await WorkflowEnvironment.start_time_skipping() as env,
+        Worker(env.client, task_queue=QUEUE, activities=[passes.run]),
+    ):
+        async with Worker(
+            env.client,
+            task_queue=QUEUE,
+            workflows=[GaplessRebuildWorkflow],
+            max_cached_workflows=0,
+        ):
+            handle = await _start(env.client, str(uuid4()))
+            await _passes_reach(passes, 1)
+            passes.gate.set()
+            passes.gate.clear()
+            await _passes_reach(passes, 2)
+        async with Worker(
+            env.client,
+            task_queue=QUEUE,
+            workflows=[AnalyzeBoardRebuildWorkflow],
+            max_cached_workflows=0,
+        ):
+            passes.gate.set()
+            await handle.result()
+    assert len(passes.calls) == 3
+
+
 async def test_different_owners_run_apart() -> None:
     """Two owners' asks are two workflows."""
     passes = Passes([])

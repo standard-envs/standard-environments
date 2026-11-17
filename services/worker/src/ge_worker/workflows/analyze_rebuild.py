@@ -114,6 +114,9 @@ class AnalyzeBoardRebuildWorkflow:
                 # Review (PR 04, a permanent error now loops) does not hold: point 9
                 # reruns every failed pass, each logs a WARNING, and the doubling wait
                 # makes a lasting failure rarer each time, until an ask or a write.
+                # A run begun before the wait adopts it at its first live failure;
+                # a patch id per pass keeps an older history's failure replaying.
+                retried = retried or workflow.patched(f"{FAILED_PASS_WAIT}/{passes}")
                 if retried:
                     failed += 1
                     await self._wait_after_failure(failed)

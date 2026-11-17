@@ -89,3 +89,17 @@
   status: pass
   method: "Read the Zero authorization-timer bullet's Analyze-board sentence against analyze_rebuild.py and background.py retry_beside"
   details: "Round 1: a failed start now arms its process's one retry of the start pass instead of a per-owner retry"
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-04-asks-from-writes"
+  at: "2026-11-17T00:35:26Z"
+  kind: reread
+  status: pass
+  method: "Read the model-setup backfill and failed-pass paragraphs against leaderboard_model_refresh.backfill_model_setups/_mark_unstored_setups (retry_beside on failure) and the workflow's except branch (per-pass FAILED_PASS_WAIT patch)"
+  details: "Round 2: a failed setup backfill retries on a failure-only doubling wait; a run open across the deploy adopts the failed-pass wait at its first live failed pass via a per-pass patch id"
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-04-asks-from-writes"
+  at: "2026-11-17T00:35:27Z"
+  kind: reread
+  status: pass
+  method: "Read the AnalyzeBoardRebuildWorkflow paragraph's open-at-release sentence against workflows/analyze_rebuild.py run() except branch"
+  details: "Round 2: a run open across the release adopts the failed-pass wait at its first live failed pass (analyze-rebuild-failed-pass-wait/<n>); older failed histories still replay"

@@ -3,6 +3,7 @@
 import logging
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import datetime
+from functools import partial
 from typing import Any, cast
 from uuid import UUID
 
@@ -10,6 +11,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ge_api.db.background import retry_beside
 from ge_api.db.tables import (
     CustomBenchmark,
     LeaderboardModelGroup,
@@ -315,37 +317,49 @@ async def marked_model_group_owners(session: AsyncSession) -> set[tuple[str, UUI
 async def backfill_model_setups(sessions: async_sessionmaker[AsyncSession]) -> int:
     """Mark, once, each setup holding a group, never built and with no stored row (saved
     before setups were stored); the score worker's start runs it. Returns how many."""
-    from ge_api.services.analyze_rebuild import request_rebuilds
-
     try:
-        async with sessions() as session, session.begin():
-            done = 0
-            for kind, setup in SETUP_KINDS.items():
-                column, table = setup.settings_column, setup.table
-                unstored = (
-                    await session.execute(
-                        sa.select(LeaderboardModelSettings.id, column).where(
-                            column.is_not(None),
-                            # A build that stored nothing set it; a change marks that.
-                            LeaderboardModelSettings.computed_at.is_(None),
-                            sa.exists().where(
-                                LeaderboardModelGroup.settings_id
-                                == LeaderboardModelSettings.id
-                            ),
-                            ~sa.exists().where(
-                                table.settings_id == LeaderboardModelSettings.id
-                            ),
-                        )
-                    )
-                ).all()
-                if unstored:
-                    await mark_setups(session, kind, [i for i, _ in unstored])
-                    owners = sorted({cast(UUID, o) for _, o in unstored})
-                    request_rebuilds(session, [(kind, o) for o in owners])
-                done += len(unstored)
+        return await _mark_unstored_setups(sessions)
     except Exception as exc:
         logger.warning(
             "model setup backfill failed type=%s error=%s", type(exc).__name__, exc
         )
+        # No read marks these setups any more, so a failed backfill tries again.
+        retry_beside(
+            partial(_mark_unstored_setups, sessions),
+            "model setup backfill",
+            "model setup backfill",
+        )
         return 0
+
+
+async def _mark_unstored_setups(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """The backfill's one commit: mark each unstored setup and ask for its owner's pass;
+    raises on failure. Returns how many it marked."""
+    from ge_api.services.analyze_rebuild import request_rebuilds
+
+    async with sessions() as session, session.begin():
+        done = 0
+        for kind, setup in SETUP_KINDS.items():
+            column, table = setup.settings_column, setup.table
+            unstored = (
+                await session.execute(
+                    sa.select(LeaderboardModelSettings.id, column).where(
+                        column.is_not(None),
+                        # A build that stored nothing set it; a change marks that.
+                        LeaderboardModelSettings.computed_at.is_(None),
+                        sa.exists().where(
+                            LeaderboardModelGroup.settings_id
+                            == LeaderboardModelSettings.id
+                        ),
+                        ~sa.exists().where(
+                            table.settings_id == LeaderboardModelSettings.id
+                        ),
+                    )
+                )
+            ).all()
+            if unstored:
+                await mark_setups(session, kind, [i for i, _ in unstored])
+                owners = sorted({cast(UUID, o) for _, o in unstored})
+                request_rebuilds(session, [(kind, o) for o in owners])
+            done += len(unstored)
     return done

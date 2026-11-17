@@ -21,6 +21,7 @@ from test_dataset_reads_api import _digest, _run, _score
 from test_leaderboard_model_lifetime import _setup
 from test_watched_groups import _slot
 
+from ge_api.db import background
 from ge_api.db.tables import (
     AnalyzeBoardTrial,
     AnalyzeDatasetModelStats,
@@ -1108,3 +1109,30 @@ async def test_a_model_board_ranks_only_complete_groups_on_the_frontier_it_draws
         "model-b": True,
         "model-c": False,
     }
+
+
+async def test_a_failed_backfill_tries_again_on_its_own(session, users, monkeypatch):
+    """Codex, PR 2109: no read marks a never-built setup any more, so a backfill that
+    fails, as on a database restart, tries again after its wait and marks it."""
+    _, context = await _setup(session, "benchmark")
+    await session.execute(
+        sa.delete(AnalyzeModelStats).where(
+            AnalyzeModelStats.settings_id == context.row.id
+        )
+    )
+    context.row.computed_at = None
+    await session.flush()
+    sessions, opened = worker_sessions(session), []
+
+    def restarting():
+        """The first session fails to open, as while the database restarts."""
+        opened.append(1)
+        if len(opened) == 1:
+            raise ConnectionError("database restarting")
+        return sessions()
+
+    monkeypatch.setattr(background, "FIRST_RETRY_WAIT", 0.0)
+    assert await backfill_model_setups(restarting) == 0
+    await background.drain_beside()
+    await session.refresh(context.row)
+    assert (len(opened), context.row.dirty) == (2, True)

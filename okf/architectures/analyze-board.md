@@ -102,7 +102,9 @@ account, and a personal one as its creator. A setup with no active owner or crea
 whose saved tasks are unavailable, keeps no row. The score worker's start runs
 `backfill_model_setups` once, which marks each setup holding a group, never built
 (`computed_at` null, as the migration leaves every setup) and with no row; a setup whose
-build stored nothing is left for a change to mark.
+build stored nothing is left for a change to mark. No read marks such a setup since
+2026-11-16, so a backfill that fails tries again on a failure-only doubling wait
+(`retry_beside`) until it commits.
 
 A REST read serves the stored page when the reader may read everything it covers
 (`leaderboard_model_groups.reads_stored_setup`): on a benchmark by Standard's rule
@@ -1102,9 +1104,10 @@ an ask alone); a clean pass
 resets the wait, an ask ends it at once, and the count rides through continue-as-new
 (`failed_passes`, behind the `analyze-rebuild-failed-pass-wait` patch). Each failed pass
 logs the step's own warning and Temporal's `Completing activity as failed` at WARNING,
-which no alert policy matches. A run open across that deploy keeps the old path until it
-ends or continues as new: a failed step now fails that run where it used to end it
-cleanly, and its marks stay owed until the next write asks or the next process start. A watched group's finished run asks for the same workflow
+which no alert policy matches. A run open across that deploy read the patch as absent at
+its start, so it adopts the wait at its first live failed pass instead (a patch id per
+pass, `analyze-rebuild-failed-pass-wait/<n>`); an older history whose pass failed still
+replays the failure it took. A watched group's finished run asks for the same workflow
 from `drain`, and a pass with no new mark then runs `launch_watched_groups` ("Watched groups").
 A benchmark's pass ends by refreshing its public listing, if it has one, in its own transaction,
 even when `launch_watched_groups` raised, and a failed refresh raises for the pass's retry
