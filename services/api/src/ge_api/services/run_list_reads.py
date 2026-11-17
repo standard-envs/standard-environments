@@ -546,8 +546,8 @@ async def graded_runs_by_tasks(
             task_id: ([run_read(row, principal) for row in rows], more)
             for task_id, (rows, more) in live.items()
         }
-    # Its custom plan scans every stored run once per asked task (production: 3,411 ms
-    # against 130 ms generic), which `auto` picks for a connection's first five runs.
+    # Its custom plan scans every stored run once per asked task, and `auto` plans a
+    # connection's first five runs that way (timings: the cutover runbook).
     async with plan_as(session, "force_generic_plan"):
         page = await session.execute(_graded_page(viewer, requested, limit, offset))
     fetched = page.all()

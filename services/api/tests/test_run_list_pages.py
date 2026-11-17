@@ -427,8 +427,8 @@ async def test_a_runs_read_stays_inside_its_statement_budget(
 async def test_the_by_tasks_page_statement_is_planned_generically(
     client, session, users
 ) -> None:
-    """Its custom plan scans every stored run once per asked task (1.4M pages for 330
-    tasks, 2026-11-17), so it runs under the generic plan from its first execution."""
+    """Its custom plan scans every stored run once per asked task, so it runs under the
+    generic plan from its first execution."""
     ctx = await _built_corpus(session, "published")
     session.info["score_projector"] = False
     task_ids = sorted({str(j.task_id) for j in ctx.jobs.values() if j.task_id})

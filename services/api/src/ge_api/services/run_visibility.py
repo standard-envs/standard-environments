@@ -461,8 +461,8 @@ async def task_graded_counts(
         .group_by(*family)
         .subquery("graded_trials")
     )
-    # Its generic plan is slower than its custom plan (production 2026-11-17: 1,687 ms
-    # against 1,035 ms), and `auto` moves it there from a connection's sixth run.
+    # Its generic plan is slower than its custom plan, and `auto` moves it there from a
+    # connection's sixth run (timings: okf/runbooks/cloud-sql-database-cutover.md).
     async with plan_as(session, "force_custom_plan"):
         rows = await session.execute(
             sa.select(

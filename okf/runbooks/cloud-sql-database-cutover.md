@@ -372,7 +372,8 @@ restores that exact mode before the next statement. The pinned statements are:
   1,687 ms generic against 1,035 ms custom; read by the benchmark members list, dataset
   reads and catalog search);
 - the by-tasks page statement `_graded_page` (`force_generic_plan`; production 3,411 ms
-  custom against 130 ms generic).
+  custom against 130 ms generic; its custom plan read 1.4M buffers for 330 task ids on
+  a local seed, 2026-11-17).
 
 Each pin costs two statements. Only the comparison also uses a savepoint, so a failed
 SELECT rolls it back and restores the mode without ending the caller's transaction. The
