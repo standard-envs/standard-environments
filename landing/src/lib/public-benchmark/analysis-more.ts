@@ -2,7 +2,7 @@
 // model group, each tile with a switch when it has more than one measure. Every value goes in as text or escaped markup.
 import { watchFrame } from "../data-table.ts";
 import {
-  analysisLayout, barOption, longestName, modelTable, NAME_CHAR, namePen, ROW_UNMEASURED, slotsBeside, stillMotion, tokens,
+  analysisLayout, barOption, fadeFrame, longestName, markFrame, modelTable, NAME_CHAR, namePen, ROW_UNMEASURED, slotsBeside, stillMotion, tokens,
   type BarRow, type ByTask, type ChartModule, type MoreView, type PublicAnalysis, type Tokens,
 } from "./analysis.ts";
 import { aboutInfo } from "./about.ts";
@@ -184,7 +184,7 @@ function barTile(doc: Document, title: string, measures: Measure[], pen: CanvasR
   // The frame scrolls the bars sideways when the tile is narrower than their slots, so the page never does.
   const barFrame = el(doc, "div", "barFrame", barBox);
   const barTable = el(doc, "div", "srOnly");
-  const column = el(doc, "div", "barColumn", noBars, barFrame, barTable);
+  const column = el(doc, "div", "barColumn", noBars, fadeFrame(doc, barFrame), barTable);
   const node = el(doc, "div", "moreTile", el(doc, "h3", "", title, info.node), ...(measures.length > 1 ? [switches] : []), ...(picker ? [picker.node] : []), column);
   // The box gets a size before its chart starts, so ECharts never starts on a zero-height box.
   barBox.style.height = `${analysisLayout(ROW_UNMEASURED, 0, { alone: true }).height}px`;
@@ -204,6 +204,7 @@ function barTile(doc: Document, title: string, measures: Measure[], pen: CanvasR
     const layout = analysisLayout(column.clientWidth || ROW_UNMEASURED, bars.length, { longest: longestName(bars, t.font, pen), alone: true });
     barBox.style.width = `${layout.barsWidth}px`;
     barBox.style.height = `${layout.height}px`;
+    markFrame(barFrame);
     // A frame that scrolls takes keyboard focus so its arrows scroll it, and a focus stop needs a name.
     if (layout.scrolls) {
       barFrame.tabIndex = 0;

@@ -57,7 +57,7 @@
 .taskTable > tbody > tr.picked > td:first-child { --edge: 1px 0; }
 .taskTable > tbody > tr.picked > td:last-child { --edge: -1px 0; }
 /* A task's graded runs scroll sideways in their own frame; zero width keeps them from widening the task table. */
-.runsFade { --fade-to: var(--raised); }
+.runsFade, .barFade { --fade-to: var(--raised); }
 .runsFade > .tableWrap { width: 0; min-width: 100%; margin-top: 0; background: var(--raised); }
 .taskToolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
 .taskPager { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; margin-left: auto; color: var(--muted); font-size: 13px; }

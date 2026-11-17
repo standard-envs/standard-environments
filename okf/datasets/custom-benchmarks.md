@@ -557,10 +557,13 @@ it outlines no slice, a row with no `mean_score` has no bar, and with none score
 A pick a rebuild drops from its axis falls back to All, a picked term left with no means keeps its pick and says "No model
 has a score yet.", and a leaderboard change alone redraws the tile. The part's `pairs` is still written but no longer read. `analysisLayout` in
 `landing/src/lib/public-benchmark/analysis.ts` sizes that row from its width and bar count: the bars frame against the right edge
-as wide as its bars need, each slot 40 to 64px (a bar three quarters of it), the ring 300 to 460px centred left of it, and bars
-past the 40px floor scroll inside their frame. Bars with no ring in their row (`alone`) take the stacked form, their slots
+as wide as its bars need, each slot the widest from 64px down to 40px at which the bars fit (a bar three-quarters of it), the ring centred left of it at 28% of the row
+(`RING_SHARE`), held to 300 to 460px, at any bar count. Bars past the 40px floor scroll inside their frame. `fadeFrame` puts that frame in the leaderboard's
+`tableFade` host, so its right edge fades while bars sit past it. `markEdges` marks the edges on each scroll. `markFrame` marks
+them on each layout and also gives the host `--bar`, the frame's scrollbar height, so the fade stops above a classic
+scrollbar as the leaderboard's does. See more's tiles use the same frame. Bars with no ring in their row (`alone`) take the stacked form, their slots
 growing up to 96px (`SLOT.alone`) to fill the width. The names lean 20 degrees off upright (`NAME_LEAN`), so the bars block keeps
-sin(20°) of the longest name on its left, taken from the ring's room and never from a slot, and the names band under the
+sin(20°) of the longest name on its left, taken from the bars' room and never from the ring, and the names band under the
 plot is cos(20°) of it. The bars column is as tall as the ring, its plot never under 240px,
 with a shorter ring centred against it. The switch and chips are the tile's only controls. A picked term, never All, lights its tasks in the task list below (2026-11-16). A row is lit when its
 `org/name` is in the term's `task_keys`, so the lit rows are the tasks the chip counts (both rows of a doubled family), and it

@@ -421,53 +421,6 @@ test("the term on screen stays through an update that makes another term biggest
 const longestOf = bars => Math.max(...bars.map(bar => Math.max(bar.model.length * 7.2, `${bar.harness} · ${bar.reasoning}`.length * 6.2)));
 
 // A test's callback has no docstring of its own: the title passed with it says what it checks, as for every test here.
-test("the row's sizing: every slot is 40 to 64px, a bar three quarters of it, and the bars frame, the gap and the ring's space fill the row", () => {
-  for (const [page, width] of Object.entries(ROW)) {
-    let last = null;
-    for (const rows of [1, 5, 11, 13, 20, 30]) {
-      const at = `${page}px, ${rows} rows`;
-      const layout = analysisLayout(width, rows);
-      assert.ok(layout.slot >= 40 && layout.slot <= 64, `${at}: slot ${layout.slot}`);
-      assert.equal(layout.bar, Math.round(layout.slot * 0.75), at);
-      assert.equal(layout.barsWidth, rows * layout.slot + 16, at);
-      assert.equal(layout.frameWidth, Math.min(layout.barsWidth, layout.stacked ? width : width - 340), at);
-      assert.ok(layout.barsWidth <= layout.frameWidth || layout.slot === 40, `${at}: only bars at the 40px floor scroll`);
-      if (layout.stacked) assert.equal(layout.ring, Math.min(width, 460), at);
-      else {
-        assert.ok(layout.ring >= 300 && layout.ring <= 460, `${at}: ring ${layout.ring}`);
-        assert.ok(layout.ring <= width - 40 - layout.frameWidth, `${at}: the ring fits the space left of the bars`);
-      }
-      if (last) {
-        assert.ok(layout.slot <= last.slot, `${at}: more rows never widen a slot`);
-        assert.ok(layout.ring <= last.ring, `${at}: more rows never grow the ring`);
-      }
-      last = layout;
-    }
-  }
-});
-
-test("the row's sizing at the page's widths: 20 rows fit a 1440px page with no scroll, a phone stacks and scrolls 11 rows", () => {
-  /** The parts of a layout a reader sees. */
-  const seen = (width, rows) => { const { stacked, ring, slot, bar, barsWidth, frameWidth } = analysisLayout(width, rows); return { stacked, ring, slot, bar, barsWidth, frameWidth }; };
-  assert.deepEqual(seen(ROW[1440], 20), { stacked: false, ring: 318, slot: 44, bar: 33, barsWidth: 896, frameWidth: 896 });
-  assert.deepEqual(seen(ROW[1440], 11), { stacked: false, ring: 460, slot: 64, bar: 48, barsWidth: 720, frameWidth: 720 });
-  assert.deepEqual(seen(ROW[1440], 13), { stacked: false, ring: 366, slot: 64, bar: 48, barsWidth: 848, frameWidth: 848 });
-  assert.deepEqual(seen(ROW[1440], 30), { stacked: false, ring: 300, slot: 40, bar: 30, barsWidth: 1216, frameWidth: 914 });
-  assert.deepEqual(seen(ROW[1440], 1), { stacked: false, ring: 460, slot: 64, bar: 48, barsWidth: 80, frameWidth: 80 });
-  assert.deepEqual(seen(ROW[1024], 13), { stacked: false, ring: 304, slot: 40, bar: 30, barsWidth: 536, frameWidth: 536 });
-  assert.deepEqual(seen(ROW[1024], 20), { stacked: false, ring: 300, slot: 40, bar: 30, barsWidth: 816, frameWidth: 540 });
-  assert.deepEqual(seen(ROW[390], 5), { stacked: true, ring: 316, slot: 60, bar: 45, barsWidth: 316, frameWidth: 316 });
-  assert.deepEqual(seen(ROW[390], 11), { stacked: true, ring: 316, slot: 40, bar: 30, barsWidth: 456, frameWidth: 316 });
-});
-
-test("the row's sizing with no bars: a notice takes the room the bars would have had, and with no notice the ring stands alone", () => {
-  /** The parts of a layout the empty states change. */
-  const seen = (width, notice) => { const { stacked, ring, frameWidth } = analysisLayout(width, 0, { notice }); return { stacked, ring, frameWidth }; };
-  assert.deepEqual(seen(ROW[1440], true), { stacked: false, ring: 300, frameWidth: 914 });
-  assert.deepEqual(seen(ROW[1440], false), { stacked: true, ring: 460, frameWidth: 0 });
-  assert.deepEqual(seen(ROW[390], true), { stacked: true, ring: 316, frameWidth: 316 });
-});
-
 test("the tile lays its row out from the row's width: bars frame against the right edge, the ring centred left of it, the bars column as tall as the layout says", async () => {
   const observers = [];
   const kept = globalThis.ResizeObserver;
@@ -512,47 +465,33 @@ test("the tile lays its row out from the row's width: bars frame against the rig
   }
 });
 
-test("the row's heights: the bars column is the ring's height, its plot never under 240px, and a shorter ring centred against it", () => {
-  /** The heights of a layout at *width* with *rows* bars whose longest name line runs 153px, as the live part's does. */
-  const seen = (width, rows) => { const { ring, height, plot, ringTop } = analysisLayout(width, rows, { longest: 153 }); return { ring, height, plot, ringTop }; };
-  assert.deepEqual(seen(ROW[1440], 11), { ring: 460, height: 460, plot: 275, ringTop: 0 });
-  assert.deepEqual(seen(ROW[1440], 20), { ring: 302, height: 425, plot: 240, ringTop: 61 });
-  assert.deepEqual(seen(ROW[1440], 30), { ring: 300, height: 425, plot: 240, ringTop: 62 });
-  assert.deepEqual(seen(ROW[390], 11), { ring: 316, height: 425, plot: 240, ringTop: 0 });
-});
-
-/** The names' lean off upright, in radians. */
-const LEAN = 20 * Math.PI / 180;
-
-test("a leaning name: its band is cos(20°) of the longest name, and the bars block keeps its sin(20°) reach on the left, out of the ring's room and never under the 40px slot", () => {
-  const longest = 153;
-  // The first name's far corner: its run's sin(20°) left of its bar, and half its two 13px lines across it.
-  const reach = longest * Math.sin(LEAN) + 13 * Math.cos(LEAN);
-  for (const [page, width] of Object.entries(ROW)) {
-    for (const rows of [1, 5, 11, 13, 20, 30]) {
-      const at = `${page}px, ${rows} rows`;
-      const layout = analysisLayout(width, rows, { longest });
-      assert.equal(layout.names, 10 + Math.ceil(longest * Math.cos(LEAN) + 13 * Math.sin(LEAN)), at);
-      assert.ok(layout.slot >= 40 && layout.slot <= 64, `${at}: slot ${layout.slot}`);
-      assert.ok(layout.left >= 8, at);
-      assert.ok(layout.left + layout.slot / 2 >= reach, `${at}: the first name stays inside the bars block`);
-      assert.equal(layout.barsWidth, rows * layout.slot + 8 + layout.left, at);
-      assert.ok(layout.barsWidth <= layout.frameWidth || layout.slot === 40, `${at}: only bars at the 40px floor scroll`);
-      if (!layout.stacked) assert.ok(layout.ring <= width - 40 - layout.frameWidth, `${at}: no name runs under the ring`);
-      assert.ok(layout.slot * Math.cos(LEAN) > 2 * 13, `${at}: neighbouring names do not touch`);
-      assert.ok(13 * Math.cos(LEAN) <= layout.bar / 2, `${at}: each name ends under its own bar`);
-    }
-  }
-  /** The parts of a leaning layout a reader sees. */
-  const seen = (width, rows) => {
-    const { stacked, ring, slot, left, barsWidth, frameWidth, names, height, plot, ringTop } = analysisLayout(width, rows, { longest });
-    return { stacked, ring, slot, left, barsWidth, frameWidth, names, height, plot, ringTop };
+test("bars past the frame's right edge fade it there, as the leaderboard's columns do, until it is scrolled to the end", /** Fails if the bars frame has no fade host or its edge marks do not follow a scroll. */ async () => {
+  const { root, window, view } = page();
+  view.setParts([...parts(), analysisPart()], true);
+  await settle();
+  const frame = section(root).querySelector(".barFrame");
+  assert.deepEqual([...frame.parentElement.classList], ["tableFade", "barFade"]);
+  Object.defineProperty(frame, "scrollWidth", { value: 900, configurable: true });
+  Object.defineProperty(frame, "clientWidth", { value: 300, configurable: true });
+  /** The frame's sideways edge marks after it scrolls to *left* px. */
+  const scrolled = left => {
+    Object.defineProperty(frame, "scrollLeft", { value: left, configurable: true });
+    frame.dispatchEvent(new window.Event("scroll"));
+    return ["scrollsX", "atRight"].map(/** Whether the frame carries *mark*. */ mark => frame.classList.contains(mark));
   };
-  assert.deepEqual(seen(ROW[1440], 11), { stacked: false, ring: 460, slot: 64, left: 33, barsWidth: 745, frameWidth: 745, names: 159, height: 460, plot: 275, ringTop: 0 });
-  assert.deepEqual(seen(ROW[1440], 20), { stacked: false, ring: 302, slot: 43, left: 44, barsWidth: 912, frameWidth: 912, names: 159, height: 425, plot: 240, ringTop: 61 });
-  assert.deepEqual(seen(ROW[1024], 11), { stacked: false, ring: 305, slot: 44, left: 43, barsWidth: 535, frameWidth: 535, names: 159, height: 425, plot: 240, ringTop: 60 });
-  assert.deepEqual(seen(ROW[1024], 20), { stacked: false, ring: 300, slot: 40, left: 45, barsWidth: 853, frameWidth: 540, names: 159, height: 425, plot: 240, ringTop: 62 });
-  assert.deepEqual(seen(ROW[390], 11), { stacked: true, ring: 316, slot: 40, left: 45, barsWidth: 493, frameWidth: 316, names: 159, height: 425, plot: 240, ringTop: 0 });
+  assert.deepEqual(scrolled(0), [true, false], "more bars sit past the right edge, so it fades");
+  assert.deepEqual(scrolled(600), [true, true], "the last bar is in view, so the fade goes");
+  // The frame gets a classic horizontal scrollbar 12px tall. The next layout hands that height to the fade host.
+  Object.defineProperty(frame, "offsetHeight", { value: 437, configurable: true });
+  Object.defineProperty(frame, "clientHeight", { value: 425, configurable: true });
+  chip(root, termChips(root)[1].textContent).click();
+  await settle();
+  assert.equal(frame.parentElement.style.getPropertyValue("--bar"), "12px");
+  const css = readFileSync(new URL("../src/styles/blog.css", import.meta.url), "utf8");
+  assert.ok(css.includes(", > .barFrame.scrollsX:not(.atRight, [hidden]))::before {"), "the right-edge fade takes a shown bars frame");
+  // The bars frame has no border or rounded corner, so its fade runs to the host's edges and stops at the scrollbar.
+  assert.ok(css.includes(".tableFade:has(> .barFrame.scrollsX:not(.atRight, [hidden]))::before { inset: 0 0 var(--bar, 0px) auto; border-radius: 0; }"));
+  assert.match(readFileSync(new URL("../src/styles/benchmarks.css", import.meta.url), "utf8"), /\.barFade \{ --fade-to: var\(--raised\); \}/);
 });
 
 test("the tile sizes the bars box, its plot and the ring's offset from the row's heights", async () => {

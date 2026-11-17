@@ -172,9 +172,9 @@ const held = (n: number | null | undefined) => (bad(n) ? n : Math.min(1, Math.ma
 const UPRIGHT_HEIGHT = 472;
 /** The ring's least size beside the bars: a layout size that limits no data. */
 const RING_MIN = 320;
-/** The least ring the names' lean may leave beside the bars: a layout size that limits no data. The Axis labels' text needs
-    a 270 px ring to stay inside the hole (measured on RandomBench, 2026-11-14), so 280 keeps them clear of the slices. */
-const RING_FLOOR = 280;
+/** The ring's share of the row beside the bars at any run group count, as the public page's `RING_SHARE`. Measured live
+    there on 2026-11-17, 13 models drew a 352 px ring in a 1254 px row, and this share keeps that size as bars join. */
+const RING_SHARE = 0.28;
 /** The gap between the ring and the bars beside it, in pixels. */
 export const ROW_GAP = 40;
 /** A run group's slot under upright bars, least and most: layout sizes that limit no data, since past the least the bars
@@ -203,24 +203,27 @@ function nameReach(chars: number) {
 /** How the composition card's row is laid out: ring beside the bars or over them, each slot's bar and gap, the px the names
     lean past the bars' left side, the bars' chart and frame widths, the ring's size, and whether the bars scroll. */
 export interface RowFit { beside: boolean; slot: number; bar: number; gap: number; lean: number; chart: number; bars: number; ring: number; scrolls: boolean }
-/** The row for *n* bars named *chars* long in *width* px: the bars as wide as they need at the right edge, a ring (when *ringed*) left of
-    them once the row holds twice its least size and the gap, else stacked, as it is when the names' lean leaves the ring under `RING_FLOOR`. */
-export function rowFit(n: number, width: number, ringed = true, chars: number[] = []): RowFit {
-  const side = place(n, width, ringed, chars, ringed && width >= 2 * RING_MIN + ROW_GAP);
-  // The names' lean comes out of the ring's room beside the bars; once it would take the ring under its floor, the row stacks.
-  // Review finding (a hard switch at the floor wants hysteresis) does not hold: the layout is a function of the row's width
-  // and names alone, so a board always lays out the same way; hysteresis would make it depend on what was drawn before.
-  return side.beside && side.ring < RING_FLOOR ? place(n, width, ringed, chars, false) : side;
-}
-/** The row for *n* bars named *chars* long in *width* px, with the ring *beside* them or over them. */
-function place(n: number, width: number, ringed: boolean, chars: number[], beside: boolean): RowFit {
-  const room = beside ? width - RING_MIN - ROW_GAP : width;
-  const slot = n ? Math.min(SLOT_MAX, Math.max(SLOT_MIN, Math.floor((room - BARS_PAD) / n))) : SLOT_MAX;
-  // A leaning name reaches left of its tick; what the first names reach past the plot's side widens the bars, beside a ring
-  // out of the ring's room rather than out of the slots.
-  const lean = Math.max(0, Math.ceil(Math.max(0, ...chars.map((c, i) => nameReach(c).left - slot * (i + 0.5))) - BARS_PAD / 2));
-  const bar = Math.round(slot * 0.75), chart = n ? n * slot + BARS_PAD + lean : 0, bars = Math.min(chart, beside ? room + lean : room);
-  const ring = !ringed ? 0 : Math.min(UPRIGHT_HEIGHT, beside && bars ? width - ROW_GAP - bars : width);
+/** The row for *n* bars named *chars* long, or a *notice* in their place, in *width* px. A ring (when *ringed*) sized by the width
+    alone sits left of them once the row holds twice its least size and the gap, else over them; the bars thin to fit, then scroll. */
+export function rowFit(n: number, width: number, { ringed = true, chars = [], notice = false }: { ringed?: boolean; chars?: number[]; notice?: boolean } = {}): RowFit {
+  // With neither bars nor a notice the ring stands alone, as wide as the row allows, as on the public page.
+  const beside = ringed && (n > 0 || notice) && width >= 2 * RING_MIN + ROW_GAP;
+  // Review finding (the 320 px ring floor wants a dated incident under Code rule 12) does not hold: main's ring beside the
+  // bars had the same floor, since its bars got the row less `RING_MIN` and the gap, and only a long name's lean took the
+  // ring under it, to 280 px. It is a layout size that limits no data: the ring draws every slice at any size.
+  const sized = Math.min(UPRIGHT_HEIGHT, Math.max(RING_MIN, Math.round(width * RING_SHARE)));
+  const room = beside ? width - sized - ROW_GAP : width;
+  /** How far the first names, a *slot* px slot apart, lean past the plot's left side. */
+  const reach = (slot: number) => Math.max(0, Math.ceil(Math.max(0, ...chars.map((c, i) => nameReach(c).left - slot * (i + 0.5))) - BARS_PAD / 2));
+  /** The bars' width in *slot* px slots, the names' lean included, which comes out of the bars' room in every layout. */
+  const chartOf = (slot: number) => n * slot + BARS_PAD + reach(slot);
+  // The widest slot whose bars fit the room, never under 40 px. A slot 1 px wider adds *n* px and saves at most *n* px of
+  // lean, so the bars never narrow as slots widen, and the first fit, searching down, is the widest.
+  let slot = SLOT_MAX;
+  while (n && slot > SLOT_MIN && chartOf(slot) > room) slot--;
+  const lean = reach(slot);
+  const bar = Math.round(slot * 0.75), chart = n ? n * slot + BARS_PAD + lean : 0, bars = Math.min(chart, room);
+  const ring = !ringed ? 0 : beside ? sized : Math.min(UPRIGHT_HEIGHT, width);
   return { beside, slot, bar, gap: slot - bar, lean, chart, bars, ring, scrolls: chart > bars };
 }
 

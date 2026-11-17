@@ -1,6 +1,6 @@
 // The Analysis section of one benchmark's results as one tile: a Domain / Capability switch, a chip per term of that axis,
 // its tasks as a ring, and each model's mean score on the picked term as bars. Every value goes in as text or escaped markup.
-import { watchFrame } from "../data-table.ts";
+import { markEdges, watchFrame } from "../data-table.ts";
 import { aboutInfo } from "./about.ts";
 import { button, el, redraw } from "./dom.ts";
 import type { LeaderboardRow, PublicByTaskPart, PublicMeasureRow } from "./leaderboard.ts";
@@ -96,6 +96,9 @@ const SLOT = { min: 40, max: 64, alone: 96 } as const;
 const BAR_SHARE = 0.75;
 /** The smallest and largest ring beside the bars, in px; the largest keeps the tile from towering over the page. */
 const RING = { min: 300, max: 460 } as const;
+/** The ring's share of the row beside the bars, at any bar count. Measured live on 2026-11-17, 13 models drew a
+ *  352px ring in a 1254px row, and this share keeps that size as bars join. */
+const RING_SHARE = 0.28;
 /** The smallest plot in px, so a small ring never crushes the bars. */
 const PLOT_MIN = 240;
 /** The px between the ring's space and the bars frame. */
@@ -123,25 +126,29 @@ const RING_LABEL_PX = 28;
 /** The relative luminance above which a slice takes the darker ink for its share; below it, the lighter. */
 const DARK_INK_ABOVE = 0.2;
 
-/** The row at *width* px for *rows* bars with *longest* px names, or a *notice*: bars right of the ring and as tall as it;
- *  bars *alone* take the stacked form, their slots growing to the wider *alone* size to fill the width. */
+/** The row at *width* px for *rows* bars with *longest* px names, or a *notice*: a ring sized by the width alone, bars right
+ *  of it that thin as more join. Bars *alone* take the stacked form, their slots growing up to the *alone* size to fill the width. */
 export function analysisLayout(width: number, rows: number, { notice = false, longest = 0, alone = false } = {}) {
   const narrow = alone || width < 2 * RING.min + ROW_GAP;
-  const room = narrow ? width : width - RING.min - ROW_GAP;
+  const sized = Math.min(RING.max, Math.max(RING.min, Math.round(width * RING_SHARE)));
+  const room = narrow ? width : width - sized - ROW_GAP;
   const lean = (NAME_LEAN * Math.PI) / 180;
   // A leaning name drops cos(lean) of its run and reaches sin(lean) of it left of its bar, plus its two lines' half depth.
   const names = longest ? NAME_GAP + Math.ceil(longest * Math.cos(lean) + NAME_LINE * Math.sin(lean)) : 0;
   const reach = longest ? longest * Math.sin(lean) + NAME_LINE * Math.cos(lean) : 0;
   /** The px the bars block keeps left of its first slot so the first name, leaning from a *slot* px slot, stays inside it. */
   const leftOf = (slot: number) => Math.max(BAR_SIDE, Math.ceil(reach - slot / 2));
-  // The slot is sized against the reserve a floor slot needs, so a wider slot's smaller reserve still fits the room.
-  const widest = alone ? SLOT.alone : SLOT.max;
-  const slot = Math.min(widest, Math.max(SLOT.min, rows ? Math.floor((room - BAR_SIDE - leftOf(SLOT.min)) / rows) : widest));
+  /** The bars block's width in *slot* px slots, the first name's lean included. */
+  const blockOf = (slot: number) => rows * slot + BAR_SIDE + leftOf(slot);
+  // The widest slot whose block fits the room, never under 40px. A slot 1px wider adds *rows* px and saves at most 1px of
+  // lean, so the block never narrows as slots widen, and the first fit, searching down, is the widest.
+  let slot = alone ? SLOT.alone : SLOT.max;
+  while (rows && slot > SLOT.min && blockOf(slot) > room) slot--;
   const left = leftOf(slot);
-  const barsWidth = rows * slot + BAR_SIDE + left;
+  const barsWidth = blockOf(slot);
   const frameWidth = rows ? Math.min(barsWidth, room) : notice ? room : 0;
   const stacked = narrow || !frameWidth;
-  const ring = stacked ? Math.min(width, RING.max) : Math.min(RING.max, Math.max(RING.min, width - ROW_GAP - frameWidth));
+  const ring = stacked ? Math.min(width, RING.max) : sized;
   const least = BAR_TOP + PLOT_MIN + names;
   const height = stacked ? least : Math.max(ring, least);
   // A ring shorter than the bars column is centred against all of it.
@@ -152,6 +159,20 @@ export function analysisLayout(width: number, rows: number, { notice = false, lo
   };
 }
 type Layout = ReturnType<typeof analysisLayout>;
+
+/** Wraps *frame* in the leaderboard's fade host, which fades the right edge while bars sit past it, and marks its edges
+ *  on each scroll. The code that sizes the bars calls `markFrame` after each layout. */
+export function fadeFrame(doc: Document, frame: HTMLElement): HTMLDivElement {
+  frame.addEventListener("scroll", /** Re-mark the frame's edges as it scrolls. */ () => markEdges(frame), { passive: true });
+  return el(doc, "div", "tableFade barFade", frame);
+}
+
+/** Marks *frame*'s edges and gives its fade host `--bar`, the frame's classic horizontal scrollbar height, so the fade
+ *  stops above that scrollbar as the leaderboard's does. The frame has no border, so `offsetHeight - clientHeight` is the scrollbar alone. */
+export function markFrame(frame: HTMLElement): void {
+  markEdges(frame);
+  frame.parentElement?.style.setProperty("--bar", `${Math.max(0, frame.offsetHeight - frame.clientHeight)}px`);
+}
 
 /** A hex colour's relative luminance, as WCAG works it out. */
 const luminance = (hex: string) => [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16) / 255)
@@ -507,7 +528,7 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
     const sector = listed.find(/** Whether *each* is the reader's pick. */ each => each.key === picked);
     return { listed, sector, shown: listed.length ? (sector ? sectorShown(analysis, axis, sector) : allShown(analysis, board)) : null };
   };
-  const row = el(doc, "div", "analysisRow", pieFrame, el(doc, "div", "barColumn", noPairs, barFrame, scoreTable));
+  const row = el(doc, "div", "analysisRow", pieFrame, el(doc, "div", "barColumn", noPairs, fadeFrame(doc, barFrame), scoreTable));
   // The gap `analysisLayout` subtracts is the one the row draws, so the columns always fit the row.
   row.style.columnGap = `${ROW_GAP}px`;
   const pen = namePen(doc);
@@ -683,6 +704,9 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
       barBox.style.width = `${layout.barsWidth}px`;
       barBox.style.height = `${layout.height}px`;
     }
+    // Review finding (markEdges and drawBar both write tabindex) does not hold: the frame is `frameWidth` wide and the bar
+    // box `barsWidth`, so the frame overflows exactly when `layout.scrolls`, and both writers agree.
+    markFrame(barFrame);
     return layout;
   }
 

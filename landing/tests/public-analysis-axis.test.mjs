@@ -191,7 +191,8 @@ test("a reader on Capability whose part loses its capabilities is moved back to 
 
 test("the tile gives All's no-score notice the bars' room", async () => {
   const unscored = withBoard(/** No row has a mean score. */ () => ({ mean_score: null }));
-  for (const [stored, columns, ring] of [[unscored, "minmax(0, 1fr) 914px", "300px"]]) {
+  // The ring keeps 28% of the 1254px row (351px) beside the notice, which takes the rest less the 40px gap.
+  for (const [stored, columns, ring] of [[unscored, "minmax(0, 1fr) 863px", "351px"]]) {
     const { root, view } = page();
     const row = () => section(root).querySelector(".analysisRow");
     view.setParts(stored, true);
