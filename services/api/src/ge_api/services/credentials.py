@@ -2096,15 +2096,30 @@ async def record_credential_use(
         set_committed_value(row, "last_used_at", now)
 
 
+@dataclass(frozen=True, slots=True)
+class CredentialClaim:
+    """A launch's claimed refs, or the refresh failure to raise once the rotations that
+    succeeded before it have committed."""
+
+    by_id: dict[UUID, str]
+    refusal: Exception | None = None
+
+    def refs(self) -> dict[UUID, str]:
+        """The claimed refs; the refusal is raised, so call it after the commit."""
+        if self.refusal is not None:
+            raise self.refusal
+        return self.by_id
+
+
 async def claim_credentials_use(
     session: AsyncSession,
     prepared: Mapping[UUID, str],
     *,
     store: SecretStore,
     moment: datetime | None = None,
-) -> dict[UUID, str]:
-    """Claim a launch's credentials (id to prepared ref) in id order: wait out a revoke
-    or edit, refuse unusable ones, refresh replaced sign-ins, stamp; return the refs."""
+) -> CredentialClaim:
+    """Claim a launch's credentials (id to prepared ref) in id order: refuse unusable
+    ones, refresh replaced sign-ins, stamp; a failed refresh comes back unraised."""
     now = moment or datetime.now(UTC)
     rows: dict[UUID, UserCredential] = {}
     for credential_id in sorted(prepared):
@@ -2125,24 +2140,35 @@ async def claim_credentials_use(
             raise CredentialUnusable(unusable_reason(credential, health))
         rows[credential_id] = credential
     staged: list[_StagedCredentialRefresh] = []
+    refusal: Exception | None = None
     for credential_id, credential in rows.items():
         if (
             credential.secret_ref == prepared[credential_id]
             or (credential.provider, credential.kind) not in REFRESHABLE
         ):
             continue
-        # Review finding shown invalid: only a changed ref is checked, and the provider
-        # is asked only if that token is due. The transactions are seconds apart and a
-        # lead is an hour or more, so checking every claim would only queue launches.
-        refresh = await _stage_credential_refresh(
-            session,
-            store,
-            credential_id=credential_id,
-            user_id=credential.user_id,
-            http=None,
-            now=now,
-            within=preflight_lead(credential),
-        )
+        try:
+            # Review finding shown invalid: only a changed ref is checked, and the
+            # provider is asked only if that token is due. The transactions are seconds
+            # apart and a lead is an hour or more, so checking every claim would only
+            # queue launches.
+            refresh = await _stage_credential_refresh(
+                session,
+                store,
+                credential_id=credential_id,
+                user_id=credential.user_id,
+                http=None,
+                now=now,
+                within=preflight_lead(credential),
+            )
+        except (
+            OAuthRefreshRefused,
+            OAuthRefreshUnavailable,
+            CredentialUnusable,
+        ) as exc:
+            # The staged ones spent their single-use tokens: they publish below.
+            refusal = exc
+            break
         if refresh is not None:
             staged.append(refresh)
     if staged:
@@ -2151,11 +2177,19 @@ async def claim_credentials_use(
     refreshes = {refresh.credential_id: refresh for refresh in staged}
     for credential_id in sorted(rows):
         if credential_id in refreshes:
-            rows[credential_id] = await _publish_credential_refresh(
-                session, store, refreshes[credential_id]
+            try:
+                rows[credential_id] = await _publish_credential_refresh(
+                    session, store, refreshes[credential_id]
+                )
+            except CredentialUnusable as exc:
+                refusal = refusal or exc
+        if refusal is None:
+            await record_credential_use(
+                session, credential_id, now, rows[credential_id]
             )
-        await record_credential_use(session, credential_id, now, rows[credential_id])
-    return {credential_id: row.secret_ref for credential_id, row in rows.items()}
+    return CredentialClaim(
+        {credential_id: row.secret_ref for credential_id, row in rows.items()}, refusal
+    )
 
 
 async def resolve_for_run(

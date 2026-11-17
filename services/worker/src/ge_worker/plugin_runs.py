@@ -472,11 +472,13 @@ class PluginRunActivities:
             # Review finding shown invalid: roles on one credential keep the last
             # role's ref. Its refresh re-read the row after the earlier roles' did, so
             # it is the newest ref the first transaction refreshed; the claim checks it.
-            refs = await claim_credentials_use(
+            claim = await claim_credentials_use(
                 session,
                 {item.credential_id: item.secret_ref for item in launches},
                 store=deps.store,
             )
+        # Raised only now, so the rotations before a failed refresh have committed.
+        refs = claim.refs()
         # Each role reads the ref its claim saw, not the one captured before an edit.
         launches = [
             replace(item, secret_ref=refs[item.credential_id]) for item in launches

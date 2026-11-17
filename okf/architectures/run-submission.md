@@ -621,6 +621,10 @@ credential once, and every role that names it reads that credential's ref). The 
 one order for the whole run: every credential's admission scope and health gate in id order,
 then the refresh locks it needs, then the secret registry for the refreshes' publish, then the
 rows it stamps, as an edit and the sweep do, so two claims, an edit and a sweep cannot deadlock.
+A refresh that fails (refused, unreachable or a row that changed) does not discard an earlier
+credential's rotation, since a provider such as Grok spends the old refresh token on use: the
+claim publishes every rotation it already staged, stamps no credential after the failure and
+returns it in `CredentialClaim`, which the launch raises with `refs()` once its transaction commits.
 
 ## Task secrets and the verifier handoff (2026-10-29)
 

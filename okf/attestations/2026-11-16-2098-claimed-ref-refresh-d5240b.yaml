@@ -54,3 +54,17 @@
   status: unknown
   method: "Dependency-only: named because task-qa.md changed. Searched the body for claim_credentials_use, claim_credential_use, prepared_ref, REFRESHABLE, preflight_lead, refresh_subscription, EXPIRING_SOON and refresh; no hits. The note was not re-read."
   details: "The depended-on note's launch paragraph changed; this note's own text did not."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2098-claimed-ref-refresh"
+  at: "2026-11-16T23:59:55Z"
+  kind: reread
+  status: pass
+  method: "Re-read the claim paragraph against claim_credentials_use, CredentialClaim and plugin_runs.launch after the failed-refresh change; read the new sentence against the staging except, the publish loop and the two tests that fail without it. The rest of the note was not re-read."
+  details: "Added that a failed refresh does not discard an earlier credential's rotation: the claim publishes what it staged, stamps no credential after the failure and returns it in CredentialClaim, raised by refs() after the commit."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/2098-claimed-ref-refresh"
+  at: "2026-11-16T23:59:57Z"
+  kind: reread
+  status: pass
+  method: "Re-read the conversation launch's claim paragraph against task_qa.py (the claim and claim.refs() after the transaction) and claim_credentials_use. The rest of the note was not re-read."
+  details: "Added that a failed refresh is raised by CredentialClaim.refs() after the claim's transaction commits, so a rotation the provider already spent is stored first."

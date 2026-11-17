@@ -849,7 +849,8 @@ blob rather than the ref it captured earlier. When that ref differs from the one
 launch prepared and the pair is in `credentials.REFRESHABLE`, the claim refreshes the
 replacement before it stamps, with the same `preflight_lead` the first transaction uses,
 so a sign-in with minutes left is not handed over unrefreshed. An unchanged ref is not
-refreshed a second time.
+refreshed a second time. A refresh that fails is raised by `CredentialClaim.refs()` after the
+claim's transaction commits, so a rotation the provider already spent is stored first.
 Antigravity 1.4.2 uses native stream input, incremental step text and SIGINT to stop
 a turn. Its custom primary agent has no built-in tools and enables only the GE MCP
 server. A PreToolUse hook denies every other native tool, server or tool name; the

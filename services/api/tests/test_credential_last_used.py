@@ -38,7 +38,10 @@ from ge_api.services.credentials import (
 )
 from ge_api.services.last_used import LAST_USED_WINDOW
 from ge_core.adapters.local_secrets import LocalFileSecretStore
-from ge_core.credentials.oauth_refresh import OAuthRefreshRefused
+from ge_core.credentials.oauth_refresh import (
+    OAuthRefreshRefused,
+    OAuthRefreshUnavailable,
+)
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.user import Role
 
@@ -61,7 +64,7 @@ async def _claim(session, store, credential_id, prepared_ref=None) -> str:  # no
     claimed = await claim_credentials_use(
         session, {credential_id: prepared_ref}, store=store
     )
-    return claimed[credential_id]
+    return claimed.refs()[credential_id]
 
 
 async def _record(session, store, credential_id) -> None:  # noqa: ANN001
@@ -451,13 +454,21 @@ async def _edit(factory, store, credential_id: UUID, exp: int) -> str:  # noqa: 
         return edited.secret_ref
 
 
-def _answer_refreshes(monkeypatch, exp: int, status: int = 200) -> list[str]:  # noqa: ANN001
-    """Answer token refreshes with a token ending at *exp*, or *status*; URLs asked."""
+def _answer_refreshes(  # noqa: ANN202
+    monkeypatch,  # noqa: ANN001
+    exp: int,
+    status: int = 200,
+    unavailable: str | None = None,
+) -> list[str]:
+    """Answer token refreshes with a token ending at *exp*, or *status*, and a 503 for
+    the refresh token *unavailable*; URLs asked."""
     asked: list[str] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
         """The token endpoint, recording each request."""
         asked.append(str(request.url))
+        if unavailable and json.loads(request.content)["refresh_token"] == unavailable:
+            return httpx.Response(503, json={"error": "unavailable"})
         if status != 200:
             return httpx.Response(status, json={"error": "invalid_grant"})
         return httpx.Response(
@@ -527,6 +538,89 @@ async def test_a_refused_refresh_fails_the_claim_and_stamps_nothing(
         row = await check.get_one(UserCredential, credential_id)
     assert asked == [TOKEN_URL]
     assert (row.secret_ref, row.last_used_at) == (edited_ref, None)
+
+
+async def test_a_later_refresh_failing_keeps_the_rotation_an_earlier_one_spent(
+    isolated_engine, store, monkeypatch
+) -> None:
+    """The first sign-in's refresh spends its single-use token and the second's gets a
+    503: the claim still fails and stamps nothing, but the first's new token is
+    stored, since the provider will not issue it twice."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    now = int(datetime.now(UTC).timestamp())
+    (first, first_ref), (second, second_ref) = await _sign_in_pair(factory, store, now)
+    await _edit(factory, store, first, now + 600)
+    second_edited = await _edit(factory, store, second, now + 601)
+    asked = _answer_refreshes(
+        monkeypatch, now + 864_000, unavailable=f"rt-edited-{now + 601}"
+    )
+
+    async with factory() as claimer, claimer.begin():
+        claim = await claim_credentials_use(
+            claimer, {first: first_ref, second: second_ref}, store=store
+        )
+    with pytest.raises(OAuthRefreshUnavailable):
+        claim.refs()
+
+    async with factory() as check:
+        rows = {
+            row.credential_id: row
+            for row in await check.scalars(
+                sa.select(UserCredential).where(
+                    UserCredential.credential_id.in_([first, second])
+                )
+            )
+        }
+    assert asked == [TOKEN_URL, TOKEN_URL]
+    tokens = json.loads(await store.get(rows[first].secret_ref))["tokens"]
+    assert tokens["refresh_token"] == "rt-new"
+    assert rows[first].expires_at == datetime.fromtimestamp(now + 864_000, UTC)
+    assert rows[second].secret_ref == second_edited
+    assert (rows[first].last_used_at, rows[second].last_used_at) == (None, None)
+
+
+async def test_a_publish_refused_for_a_later_sign_in_keeps_an_earlier_rotation(
+    isolated_engine, store, monkeypatch
+) -> None:
+    """The second sign-in changes between its refresh and its publish, as a runner's
+    rotated sign-in can: the claim fails, and the first's rotation is still stored."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    now = int(datetime.now(UTC).timestamp())
+    (first, first_ref), (second, second_ref) = await _sign_in_pair(factory, store, now)
+    await _edit(factory, store, first, now + 600)
+    second_edited = await _edit(factory, store, second, now + 601)
+    _answer_refreshes(monkeypatch, now + 864_000)
+    real = credentials._publish_credential_refresh
+
+    async def publish(session, store, staged):  # noqa: ANN001, ANN202
+        """The real publish, refused for the second sign-in as an edit would."""
+        if staged.credential_id == second:
+            raise CredentialUnusable("credential changed during refresh")
+        return await real(session, store, staged)
+
+    monkeypatch.setattr(credentials, "_publish_credential_refresh", publish)
+
+    async with factory() as claimer, claimer.begin():
+        claim = await claim_credentials_use(
+            claimer, {first: first_ref, second: second_ref}, store=store
+        )
+    with pytest.raises(CredentialUnusable):
+        claim.refs()
+
+    async with factory() as check:
+        stored = {
+            credential_id: json.loads(await store.get(ref))["tokens"]["refresh_token"]
+            for credential_id, ref in await check.execute(
+                sa.select(UserCredential.credential_id, UserCredential.secret_ref)
+            )
+            if credential_id in (first, second)
+        }
+        second_ref_now = await check.scalar(
+            sa.select(UserCredential.secret_ref).where(
+                UserCredential.credential_id == second
+            )
+        )
+    assert stored[first] == "rt-new" and second_ref_now == second_edited
 
 
 @pytest.mark.parametrize("case", ["unchanged ref", "token not due", "not a sign-in"])
@@ -617,7 +711,7 @@ async def test_a_claim_decides_a_refresh_at_its_own_moment(
             moment=datetime.fromtimestamp(exp, UTC) - timedelta(minutes=30),
         )
 
-    assert asked == [TOKEN_URL] and claimed[credential_id] != prepared
+    assert asked == [TOKEN_URL] and claimed.refs()[credential_id] != prepared
 
 
 async def test_a_claim_takes_the_registry_before_any_stamp_so_a_holder_cannot_cross_it(
@@ -641,9 +735,10 @@ async def test_a_claim_takes_the_registry_before_any_stamp_so_a_holder_cannot_cr
     async def claim() -> dict[UUID, str]:
         """Claim both sign-ins from a second session."""
         async with factory() as claimer, claimer.begin():
-            return await claim_credentials_use(
+            claim = await claim_credentials_use(
                 claimer, {first: first_ref, second: second_ref}, store=store
             )
+        return claim.refs()
 
     async with factory() as holder, holder.begin():
         await lock_secret_registry(holder)
@@ -690,9 +785,10 @@ async def test_a_claim_takes_rows_in_id_order_so_a_row_holder_cannot_cross_it(
     async def claim() -> dict[UUID, str]:
         """Claim both sign-ins from a second session."""
         async with factory() as claimer, claimer.begin():
-            return await claim_credentials_use(
+            claim = await claim_credentials_use(
                 claimer, {first: first_ref, second: second_ref}, store=store
             )
+        return claim.refs()
 
     def row(credential_id: UUID):  # noqa: ANN202
         """A locking read of one credential's row."""
@@ -736,9 +832,10 @@ async def test_a_claim_waiting_for_a_later_admission_scope_holds_no_registry_loc
     async def claim() -> dict[UUID, str]:
         """Claim both sign-ins from a second session."""
         async with factory() as claimer, claimer.begin():
-            return await claim_credentials_use(
+            claim = await claim_credentials_use(
                 claimer, {first: first_ref, second: second_ref}, store=store
             )
+        return claim.refs()
 
     async with factory() as editor, editor.begin():
         await lock_credential_admission_scope(editor, credential_id=second)
@@ -775,9 +872,10 @@ async def test_two_claims_of_one_replaced_sign_in_refresh_it_once(
     async def claim() -> dict[UUID, str]:
         """Claim both sign-ins from its own session."""
         async with factory() as claimer, claimer.begin():
-            return await claim_credentials_use(
+            claim = await claim_credentials_use(
                 claimer, {first: first_ref, second: second_ref}, store=store
             )
+        return claim.refs()
 
     one, other = await asyncio.wait_for(asyncio.gather(claim(), claim()), 30)
 
