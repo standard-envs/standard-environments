@@ -179,6 +179,45 @@ def test_two_starters_on_a_bare_tree_install_once_and_neither_reads_half_a_packa
     assert [code for _, code in results] == [0, 0]
 
 
+def _requests_parser_setup(source: str) -> bool:
+    """Whether a module imports the shared fixture and marks every test to use it."""
+    tree = ast.parse(source)
+    imported = any(
+        isinstance(node, ast.ImportFrom)
+        and node.module == "parser_install"
+        and any(alias.name == "parser_setup" for alias in node.names)
+        for node in ast.walk(tree)
+    )
+    marked = any(
+        isinstance(node, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in node.targets)
+        and "usefixtures" in ast.unparse(node.value)
+        and "parser_setup" in ast.unparse(node.value)
+        for node in tree.body
+    )
+    return imported and marked
+
+
+IMPORT = "from parser_install import parser_setup\n"
+MARK = 'pytestmark = pytest.mark.usefixtures("parser_setup")\n'
+
+
+@pytest.mark.parametrize(
+    ("source", "requested"),
+    [
+        (IMPORT + MARK, True),
+        (IMPORT, False),
+        (MARK, False),
+        (IMPORT + 'pytestmark = pytest.mark.usefixtures("other")\n', False),
+    ],
+)
+def test_a_module_requests_the_fixture_only_when_it_imports_and_marks_it(
+    source: str, requested: bool
+) -> None:
+    """Importing a fixture that is not autouse starts nothing; the mark is what asks."""
+    assert _requests_parser_setup(source) is requested
+
+
 def test_every_test_that_reads_the_parser_uses_the_one_shared_fixture(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -187,13 +226,9 @@ def test_every_test_that_reads_the_parser_uses_the_one_shared_fixture(
     readers = gate.import_readers(gate.PARSER_MODULE)
     assert readers
     for path in readers:
-        imported = {
-            alias.name
-            for node in ast.walk(ast.parse((ROOT / path).read_text()))
-            if isinstance(node, ast.ImportFrom) and node.module == "parser_install"
-            for alias in node.names
-        }
-        assert "parser_setup" in imported, f"{path} does not use the shared fixture"
+        assert _requests_parser_setup((ROOT / path).read_text()), (
+            f"{path} does not request the shared fixture"
+        )
     for path in (ROOT / "cli/tests").glob("*.py"):
         source = path.read_text()
         for node in ast.walk(ast.parse(source)):
