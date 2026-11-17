@@ -73,6 +73,8 @@ class PublicAnalysisSector(_Closed):
 
     key: str
     tasks: int
+    #: The `org/name` of each task `tasks` counts, which the page lights on a pick.
+    task_keys: list[str]
     thin: bool
     means: list[PublicAnalysisMean | None]
 
@@ -181,10 +183,6 @@ class PublicTask(_Closed):
     domain: str | None
     capability: str | None
     graded_trials: int
-    #: The keys the Analysis ring counts the task's family under: its newest member
-    #: version's primary domain and capability, or null.
-    domain_key: str | None
-    capability_key: str | None
 
 
 class PublicTaskChunk(_Closed):

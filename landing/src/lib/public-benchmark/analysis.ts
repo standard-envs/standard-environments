@@ -7,8 +7,9 @@ import type { LeaderboardRow, PublicByTaskPart, PublicMeasureRow } from "./leade
 
 interface AnalysisTerm { label: string; definition: string; }
 interface AnalysisMean { mean: number; scored: number; }
-/** One term of an axis: its tasks and, once the writer scores them, each model's mean on them, null under five tasks. */
-interface AnalysisSector { key: string; tasks: number; thin?: boolean; means?: (AnalysisMean | null)[]; }
+/** One term of an axis: its tasks and, once the writer scores them, each model's mean on them, null under five tasks;
+ *  `task_keys` names each task it counts by `org/name`, absent from parts stored before them. */
+interface AnalysisSector { key: string; tasks: number; task_keys?: string[]; thin?: boolean; means?: (AnalysisMean | null)[]; }
 interface AnalysisModel { model: string; harness: string; reasoning: string; unfinished: boolean; }
 // The worker's `PublicAnalysis` writes this part and the tests' fixture is one it built, so this shape is the stored one.
 // The tile picks one axis at a time, so it leaves the part's `pairs` field unread and the type leaves it out.
@@ -21,9 +22,9 @@ export interface PublicAnalysis {
   models: AnalysisModel[];
 }
 /** The axis the tile breaks tasks down by. */
-export type Axis = "domain" | "capability";
-/** The term picked on the shown axis, which the task list lights; All picks none. */
-export type TermPick = { axis: Axis; key: string } | null;
+type Axis = "domain" | "capability";
+/** The `org/name` of each task the picked term counts, which the task list lights; null while All is pressed. */
+export type TermPick = readonly string[] | null;
 /** The switch's two buttons, Domain first since the tile opens on it. */
 const AXES: { axis: Axis; name: string }[] = [{ axis: "domain", name: "Domain" }, { axis: "capability", name: "Capability" }];
 /** *analysis*'s terms on *axis*, most tasks first as the writer lists them; a part written before capabilities has none. */
@@ -461,9 +462,8 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
   let axis: Axis = "domain";
   // The picked term on `axis`, or null for All.
   let picked: string | null = null;
-  // The pick `onPick` was last told, as `axis|key`, or "" for none. Review (pre-push, `axis|key` is ambiguous)
-  // does not hold: an axis is `domain` or `capability` and neither holds `|`, so each pick has its own text.
-  let told = "";
+  // The tasks `onPick` was last told, null for none.
+  let told: TermPick = null;
   let shown: string | null = null;
   let board: LeaderboardRow[] = [];
   let measuredRows: PublicMeasureRow[] = [];
@@ -588,12 +588,13 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
     return table;
   }
 
-  /** Tell `onPick` the term on screen when it changes: none while All is pressed or no part is drawn. */
+  /** Tell `onPick` the tasks of the term on screen when they change: none while All is pressed or no part is drawn. */
   function tell(): void {
-    const pick: TermPick = data && picked !== null ? { axis, key: picked } : null;
-    const text = pick ? `${pick.axis}|${pick.key}` : "";
-    if (text === told) return;
-    told = text;
+    const sector = data && picked !== null ? sectorsOf(data, axis).find(/** Whether *each* is the pick. */ each => each.key === picked) : undefined;
+    const pick: TermPick = sector ? sector.task_keys ?? [] : null;
+    const last = told;
+    if (pick === last || (pick && last && pick.length === last.length && pick.every(/** Whether the last list told has *name* in the same place. */ (name, at) => name === last[at]))) return;
+    told = pick;
     onPick(pick);
   }
 

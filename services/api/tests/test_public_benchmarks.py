@@ -118,10 +118,10 @@ async def _refresh(session, listing) -> int:
 
 
 def test_the_public_shape_digest_is_pinned():
-    """Moves with the leaderboard, analysis, measures, by-task or task-row models,
-    pydantic's schema or the figure precision; each asks each listing a pass."""
+    """Moves with the leaderboard, analysis, measures or by-task models, pydantic's
+    schema or the figure precision; each asks each listing a pass: update on purpose."""
     assert public_benchmarks._SHAPE_DIGEST == (
-        "b586e2abcfae93c274b0883d2a5a73d1d2b75c76b183502576912031dfcad886"
+        "1b833750f44914ae49ce8a374a227113f84e7db852b693a84db8986266695295"
     )
 
 
@@ -571,91 +571,6 @@ async def test_a_taxonomy_correction_asks_for_a_pass(session, users):
         )
         assert task.domain != before
         assert session.sync_session.info.get(REBUILD_KEY) == asked
-
-
-async def _classify(session, task, terms, digit: str) -> None:
-    """Store *terms*, each `(axis, key, primary)`, as *task*'s classification."""
-    named = f"{task.org}/{task.name}"
-    report = {
-        "format_version": "ge.task-taxonomy-classification/v1",
-        "taxonomy_version": "v1",
-        "classifier_version": TAXONOMY_CLASSIFIER_VERSION,
-        "tasks": [
-            {
-                "harbor_name": named,
-                "source_task_id": task.name,
-                "evidence_digest": "sha256:" + digit * 64,
-                "provider": "openrouter",
-                "requested_model": "typesafe/jev-1.13",
-                "resolved_model": "typesafe/jev-1.13",
-                "fallback_reason": None,
-                "assignments": [
-                    {"axis": axis, "key": key, "confidence": 0.9, "primary": primary}
-                    for axis, key, primary in terms
-                ],
-            }
-        ],
-    }
-    await persist_controlled_taxonomy(
-        session,
-        tasks=[(named, task)],
-        report=report,
-        report_digest="sha256:" + chr(ord(digit) + 1) * 64,
-    )
-
-
-async def test_a_task_row_names_its_primary_terms_by_key(session, users):
-    """The page lights a picked chip's rows by the key the ring counts them under: each
-    row's primary domain and capability, null on a member the classifier never read."""
-    listing, _benchmark, tasks, _ = await _listed(session)
-    terms = [
-        ("domain", "finance_accounting", True),
-        ("domain", "mathematics", False),
-        ("capability", "data_analysis_modeling", True),
-        ("capability", "analysis_reasoning", False),
-    ]
-    await _classify(session, tasks[0], terms, "6")
-    await _refresh(session, listing)
-    rows = (await _parts(session, listing))["tasks:0"]["tasks"]
-    assert [(row["domain_key"], row["capability_key"]) for row in rows] == [
-        ("finance_accounting", "data_analysis_modeling"),
-        (None, None),
-    ]
-
-
-async def test_a_doubled_familys_rows_take_its_newest_versions_keys(session, users):
-    """The ring counts a family once, by its newest member version's terms, so each of
-    its rows lights there even where an older version carries another primary."""
-    listing, benchmark, tasks, _ = await _listed(session)
-    newer = await _next_version(session, tasks[0])
-    session.add(
-        CustomBenchmarkTask(
-            benchmark_id=benchmark.benchmark_id,
-            ordinal=len(tasks),
-            task_id=newer.task_id,
-            task_digest=newer.digest,
-        )
-    )
-    await session.flush()
-    older = [
-        ("domain", "mathematics", True),
-        ("capability", "analysis_reasoning", True),
-    ]
-    await _classify(session, tasks[0], older, "6")
-    newest = [
-        ("domain", "finance_accounting", True),
-        ("capability", "data_analysis_modeling", True),
-    ]
-    await _classify(session, newer, newest, "8")
-    await _refresh(session, listing)
-    rows = (await _parts(session, listing))["tasks:0"]["tasks"]
-    assert [
-        (row["version"], row["domain_key"], row["capability_key"]) for row in rows
-    ] == [
-        (tasks[0].version, "finance_accounting", "data_analysis_modeling"),
-        (tasks[1].version, None, None),
-        (newer.version, "finance_accounting", "data_analysis_modeling"),
-    ]
 
 
 async def test_an_unpublished_benchmark_takes_its_runs_off_listings(session, users):

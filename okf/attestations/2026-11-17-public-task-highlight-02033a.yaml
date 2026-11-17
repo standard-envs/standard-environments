@@ -37,3 +37,10 @@
   status: pass
   method: "Re-read the task-row field sentence against _task_documents (primary keyed by family and axis from _member_labels, the ring's newest-version labels) and _public_task; test_a_doubled_familys_rows_take_its_newest_versions_keys failed before (the v1 row carried its own mathematics primary) and passes after, and the 36 tests of test_public_benchmarks.py pass. The rest of the note was not re-read."
   details: "Pre-push review: a row's keys are now its family's newest member version's primaries, as the Analysis ring labels the family, so every row of a doubled family carries the same keys."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/public-task-highlight"
+  at: "2026-11-17T01:28:19Z"
+  kind: reread
+  status: pass
+  method: "Re-read the analysis part paragraph, the shape-digest paragraph, the tasks-part row sentence and the Analysis tile paragraph against PublicAnalysisSector.task_keys, _analysis (copies _axis term task_keys), _SHAPE_DIGEST (back to main's models: no PublicTaskChunk), _public_task (no key fields), and landing analysis.ts tell (picked sector's task_keys, list-compare dedupe) and render.ts (lit Set by org/name). test_public_analysis_families.py (2 tests) failed before with KeyError and passes after; the 75 tests of the five public listing and sector suites pass; the 9 landing highlight tests and 201 landing tests pass. The rest of the note was not re-read."
+  details: "Review round 1: the lit tasks now come from each analysis term's task_keys, the board's own _axis members, so a held part lights what its ring counts; task rows carry no key fields again and PublicTaskChunk is out of the shape digest."

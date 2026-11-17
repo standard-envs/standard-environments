@@ -199,18 +199,12 @@ SHAPE = "shape"
 _FINE = 0.0001
 _DIGITS = 6
 _NOISE = 12
-#: The `SOURCED` parts' and task rows' shape and precision; a listing under another is
-#: asked at each control worker start until a pass stores this one, which no run delays.
+#: The `SOURCED` parts' current shape and precision; a listing under another is asked
+#: at each control worker start until a pass stores this one, which no run delays.
 _SHAPE_DIGEST = _digest(
     [
         _bare(model.model_json_schema(mode="serialization"))
-        for model in (
-            PublicLeaderboard,
-            PublicAnalysis,
-            PublicMeasures,
-            PublicByTask,
-            PublicTaskChunk,
-        )
+        for model in (PublicLeaderboard, PublicAnalysis, PublicMeasures, PublicByTask)
     ]
     + [[_FINE, _DIGITS, _NOISE]]
 )
@@ -251,13 +245,9 @@ def _chunks(members: Sequence[MemberRow]) -> dict[int, list[MemberRow]]:
     return chunks
 
 
-def _public_task(
-    member: MemberRow, read: TaskRead, primary: Mapping[tuple[str, str], str]
-) -> PublicTask:
-    """One member as the task list shows it; *primary* maps a family and axis to the
-    term the Analysis ring counts that family under."""
+def _public_task(member: MemberRow, read: TaskRead) -> PublicTask:
+    """One member as the task list shows it."""
     source = read.source_benchmark
-    family = read.qualified_name
     return PublicTask(
         ordinal=member.membership.ordinal,
         org=read.org,
@@ -268,8 +258,6 @@ def _public_task(
         domain=read.domain,
         capability=read.category,
         graded_trials=member.graded_trial_count,
-        domain_key=primary.get((family, TaxonomyAxis.DOMAIN)),
-        capability_key=primary.get((family, TaxonomyAxis.CAPABILITY)),
     )
 
 
@@ -283,21 +271,12 @@ async def _task_documents(
         session, [member.task for member in members], principal=None
     )
     by_id = {read.task_id: read for read in reads}
-    # Review (pre-push, a task without a primary counts in every term) does not hold for
-    # the page: domain and capability require one primary (`requires_primary`), so
-    # `_axis` counts each classified task under its primary on both axes the page shows.
-    primary = {
-        (label.task, label.axis): label.term_key
-        for label in _member_labels(reads)
-        if label.is_primary
-    }
     return [
         _Document(
             _part(TASKS, number),
             PublicTaskChunk(
                 tasks=[
-                    _public_task(member, by_id[member.task.task_id], primary)
-                    for member in chunk
+                    _public_task(member, by_id[member.task.task_id]) for member in chunk
                 ]
             ).model_dump(mode="json"),
         )
@@ -658,6 +637,7 @@ def _analysis(
             PublicAnalysisSector(
                 key=term["key"],
                 tasks=term["tasks"],
+                task_keys=term["task_keys"],
                 thin=term["thin"],
                 means=means({"cells": cells[term["key"]]}),
             )

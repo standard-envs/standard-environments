@@ -399,7 +399,8 @@ also gives `means` in the same `{mean, scored}` form: a domain bar counts each m
 primary domain it is and on which the model has a rewarded attempt, and a capability bar the same over its primary
 capability. They are the stranger's `_axis` reward cells, so they count what the pairs count. A domain or capability
 under five tasks keeps its means and carries `thin: true` (owner, 2026-11-15), as the app shows a thin sector unranked
-(`analyze_sectors.THIN`); a mean is null only where that row has no reward cell. The pair floor still leaves a thin pair
+(`analyze_sectors.THIN`); a mean is null only where that row has no reward cell. Since 2026-11-16 each entry also gives
+`task_keys`, the `org/name` of every task its count covers, copied from the same `_axis` term (`members`). The pair floor still leaves a thin pair
 unlisted. An axis mean minus the listed pairs can give an unlisted thin pair's mean, which the `tasks:*` labels and
 per-task figures already publish, so the floor decides what is drawn and hides nothing. The landing's Domain / Capability switch reads these
 entries; `pairs` is still written and no page reads it. `terms.domain` and
@@ -440,11 +441,10 @@ pass and store the parts without the new fields; the score and control workers r
 fails is logged (`unsourced listing ask failed`) and the worker serves on while it asks again after a failure-only
 backoff of 5, 10, 20, then every 30 seconds, until an ask succeeds or the worker stops. The same ask covers
 each listing whose `shape` digest is missing or differs from `_SHAPE_DIGEST`, the hash of the `PublicLeaderboard`,
-`PublicAnalysis`, `PublicMeasures`, `PublicByTask` and `PublicTaskChunk` JSON schemas with their titles and descriptions removed, so a field or type change moves it and a
+`PublicAnalysis` and `PublicMeasures` JSON schemas with their titles and descriptions removed, so a field or type change moves it and a
 docstring edit does not. That pass rebuilds the three parts whatever their source digests say, and a run going does not hold it (2026-11-16): a stored `analysis` or `measures` part under an older shape is built again at once from the scores so far, as a listing with no part yet is, and the pass records the current shape, so a deployed field reaches a listing whose run is long. Both are read from the trials (`public_sectors`, and `public_measures`, which reads the stored board only while it carries no mark), not from the held board's statistics, so the rebuild has every new field. The rebuilt part then holds again for the run's end as above, and a part already on the current shape is held exactly as before. Until 2026-11-16 a part under an older shape was held with the rest and the shape was recorded only after the run's end, so a field added by #1947 (`means`, `thin`) was missing from the stored `analysis` of a listing with a run going. The start-up ask (`ask_unsourced_listings`) is the only reader of the unrecorded shape; it asks one pass per control worker start, as before, and no other pass is added. Since 2026-11-16 `PublicTaskChunk` is in the hash, so a field added to a `tasks` row asks every listing one pass at
-start-up. That pass carries the field, since every pass rebuilds the `tasks` parts; before, such a field waited for a
-listing's next pass for any reason. The `runs` parts are not covered: a pass rebuilds a `runs` chunk only when its
-fingerprint moves, so a field added to `PublicRunChunk` lands only then, and hashing it would ask passes that write nothing new. With no run going, the pass that rewrites the `leaderboard` part rewrites this one too. This
+start-up and lands on a listing's next pass for any reason, since every pass rebuilds the `tasks` parts, and one added
+to `PublicRunChunk` lands only when that chunk's fingerprint moves. With no run going, the pass that rewrites the `leaderboard` part rewrites this one too. This
 delays a result a signed-out visitor expects, on every lane alike: while any such run on a member's family is going, the
 public Benchmarks page's Analysis charts keep their figures from before it (models, means, counts and wording), and the
 `measures` part its figures, while the Leaderboard above them moves, and a gate-failed listing stays absent until the run ends. The `status` part does not say
@@ -528,9 +528,7 @@ version, on every lane, while the app shows `org/name`. Only a name that two org
 task's org before it, in the cell and in its graded runs' table name (`sharedNames` in `render.ts`). The shared names
 come from the last complete read; a partial read during a reconnect only adds to them, so a name keeps its org until a
 complete read shows no other org using it. The `tasks` part
-always carries `org`. Each row also carries `domain_key` and `capability_key` (2026-11-16): the primary
-registry keys of its family's newest member version, which the Analysis ring counts the family under (`_member_labels`),
-so every row of a doubled family carries the same keys; null when that version was never classified under the registry. It prints a
+always carries `org`. It prints a
 task's stored title under its name only when the two differ, where the app always shows both. Each task's graded runs
 scroll sideways in a frame of their own.
 
@@ -555,9 +553,11 @@ growing up to 96px (`SLOT.alone`) to fill the width. The names lean 20 degrees o
 sin(20°) of the longest name on its left, taken from the ring's room and never from a slot, and the names band under the
 plot is cos(20°) of it. The bars column is as tall as the ring, its plot never under 240px,
 with a shorter ring centred against it. The switch and chips are the tile's only controls. A picked term, never All, lights its tasks in the task list below (2026-11-16). A row is lit when its
-`domain_key` or `capability_key` on the shown axis is the term's key, and it wears the pressed chip's lime tint and edge on
-every page and page size; the order and paging do not change. A row from a `tasks` part stored before those keys is never
-lit. The light goes when the pick returns to All (a click, a switch of axis, or a rebuild that drops the term) or the part goes. The heading's (i) card gives
+`org/name` is in the term's `task_keys`, so the lit rows are the tasks the chip counts (both rows of a doubled family), and it
+wears the pressed chip's lime tint and edge on every page and page size; the order and paging do not change. The keys
+come from the same part as the ring, so a held part lights what it counts. A part stored before `task_keys` lights no row.
+The light goes when the pick returns to All (a click, a switch of axis, or a rebuild that drops the term) or the part goes,
+and a rebuild that moves a task in or out of the picked term moves its light. The heading's (i) card gives
 the app's reward text (`ABOUT` in `about.ts`, which a test holds equal to `metric_registry.py` and `board-model.ts`'s
 INFO, "run group" read as "model group").
 The ring counts each term's tasks, each slice in its own solid colour with no stripe, prints its share on each slice with
