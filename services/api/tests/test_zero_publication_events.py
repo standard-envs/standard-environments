@@ -153,58 +153,37 @@ def test_migration_notifies_when_converge_would_already_match(
         assert notifications(listener) == []
 
 
-def test_alembic_runner_notifies_after_lock_and_commit(
-    publication_database, monkeypatch, tmp_path
-) -> None:
-    """The configured runner arms under its advisory lock and wakes on commit."""
+def write_revision(versions: Path, revision: str, down: str | None, sql: str) -> None:
+    """Write a revision whose upgrade runs `sql` and whose downgrade does nothing."""
+    (versions / f"{revision}.py").write_text(
+        '"""Run one statement."""\n'
+        "from alembic import op\n"
+        f"revision = {revision!r}\n"
+        f"down_revision = {down!r}\n"
+        "branch_labels = None\n"
+        "depends_on = None\n"
+        'def upgrade():\n    """Run the statement."""\n'
+        f"    op.execute({sql!r})\n"
+        'def downgrade():\n    """No downgrade needed."""\n    pass\n'
+    )
+
+
+@pytest.fixture
+def alembic_runner(publication_database, monkeypatch, tmp_path):
+    """A config that runs the real env.py on the fixture publication, over revisions
+    written to the yielded directory, with `alembic_version` in its own schema."""
     from ge_api.db import zero_publication
 
-    engine, listener, name, table = publication_database
+    engine, _, name, _ = publication_database
 
     def publication_document() -> dict[str, str]:
         """Select the fixture publication for the migration runner."""
         return {"publication": name}
 
     monkeypatch.setattr(zero_publication, "load_document", publication_document)
-    original_published = zero_publication.published
-
-    def locked_published(connection, publication):
-        """Require the runner's session lock before taking its first snapshot."""
-        assert connection.scalar(
-            sa.text(
-                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid = pg_backend_pid() "
-                "AND locktype = 'advisory' AND granted "
-                "AND (classid::bigint << 32 | objid::bigint) = 20046916911228754)"
-            )
-        )
-        return original_published(connection, publication)
-
-    monkeypatch.setattr(zero_publication, "published", locked_published)
     api_root = Path(__file__).resolve().parents[1]
     (tmp_path / "versions").mkdir()
     (tmp_path / "env.py").write_text((api_root / "migrations/env.py").read_text())
-    (tmp_path / "versions/change.py").write_text(
-        '"""Change a published table."""\n'
-        "from alembic import op\n"
-        'revision = "test_publication"\n'
-        "down_revision = None\n"
-        "branch_labels = None\n"
-        "depends_on = None\n"
-        'def upgrade():\n    """Change the table."""\n'
-        f'    op.execute("ALTER TABLE {table} ADD COLUMN c int")\n'
-        'def downgrade():\n    """No downgrade needed."""\n    pass\n'
-    )
-    (tmp_path / "versions/unrelated.py").write_text(
-        '"""Change a table outside the publication."""\n'
-        "from alembic import op\n"
-        'revision = "test_unrelated"\n'
-        'down_revision = "test_publication"\n'
-        "branch_labels = None\n"
-        "depends_on = None\n"
-        'def upgrade():\n    """Create an unrelated table."""\n'
-        '    op.execute("CREATE TABLE unrelated (id int)")\n'
-        'def downgrade():\n    """No downgrade needed."""\n    pass\n'
-    )
     config = Config(str(api_root / "alembic.ini"))
     config.set_main_option("script_location", str(tmp_path))
     schema = f"ge_alembic_{uuid4().hex}"
@@ -221,20 +200,74 @@ def test_alembic_runner_notifies_after_lock_and_commit(
         config.cmd_opts = Namespace(
             x=[f"url={url.render_as_string(hide_password=False)}"]
         )
-        command.upgrade(config, "test_publication")
-        assert notifications(listener) == [name]
-        assert generation(engine, name) == 1
-        command.upgrade(config, "head")
-        assert notifications(listener) == []
-        assert generation(engine, name) == 1
-        command.upgrade(config, "head")
-        assert notifications(listener) == []
-        assert generation(engine, name) == 1
-        with engine.connect() as connection:
-            assert published(connection, name)[table] == ["a", "b", "c"]
+        yield config, tmp_path / "versions"
     finally:
         with engine.begin() as connection:
             connection.exec_driver_sql(f"DROP SCHEMA {schema} CASCADE")
+
+
+def test_alembic_runner_notifies_after_lock_and_commit(
+    publication_database, alembic_runner, monkeypatch
+) -> None:
+    """The configured runner arms under its advisory lock and wakes on commit."""
+    from ge_api.db import zero_publication
+
+    engine, listener, name, table = publication_database
+    config, versions = alembic_runner
+    original_published = zero_publication.published
+
+    def locked_published(connection, publication):
+        """Require the runner's session lock before taking its first snapshot."""
+        assert connection.scalar(
+            sa.text(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid = pg_backend_pid() "
+                "AND locktype = 'advisory' AND granted "
+                "AND (classid::bigint << 32 | objid::bigint) = 20046916911228754)"
+            )
+        )
+        return original_published(connection, publication)
+
+    monkeypatch.setattr(zero_publication, "published", locked_published)
+    write_revision(
+        versions, "test_publication", None, f"ALTER TABLE {table} ADD COLUMN c int"
+    )
+    write_revision(
+        versions,
+        "test_unrelated",
+        "test_publication",
+        "CREATE TABLE unrelated (id int)",
+    )
+    command.upgrade(config, "test_publication")
+    assert notifications(listener) == [name]
+    assert generation(engine, name) == 1
+    command.upgrade(config, "head")
+    assert notifications(listener) == []
+    assert generation(engine, name) == 1
+    command.upgrade(config, "head")
+    assert notifications(listener) == []
+    assert generation(engine, name) == 1
+    with engine.connect() as connection:
+        assert published(connection, name)[table] == ["a", "b", "c"]
+
+
+def test_alembic_runner_notifies_once_per_publication_changing_revision(
+    publication_database, alembic_runner
+) -> None:
+    """Each revision commits with its stamp, so two that change the publication in one
+    upgrade wake listeners twice and advance the generation twice."""
+    engine, listener, name, table = publication_database
+    config, versions = alembic_runner
+    write_revision(
+        versions, "test_add_c", None, f"ALTER TABLE {table} ADD COLUMN c int"
+    )
+    write_revision(
+        versions, "test_add_d", "test_add_c", f"ALTER TABLE {table} ADD COLUMN d int"
+    )
+    command.upgrade(config, "head")
+    assert notifications(listener) == [name, name]
+    assert generation(engine, name) == 2
+    with engine.connect() as connection:
+        assert published(connection, name)[table] == ["a", "b", "c", "d"]
 
 
 def test_autocommit_entry_commits_publication_wake_before_later_failure(
