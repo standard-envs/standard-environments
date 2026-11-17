@@ -208,6 +208,9 @@ export interface RowFit { beside: boolean; slot: number; bar: number; gap: numbe
 export function rowFit(n: number, width: number, { ringed = true, chars = [], notice = false }: { ringed?: boolean; chars?: number[]; notice?: boolean } = {}): RowFit {
   // With neither bars nor a notice the ring stands alone, as wide as the row allows, as on the public page.
   const beside = ringed && (n > 0 || notice) && width >= 2 * RING_MIN + ROW_GAP;
+  // Review finding (the 320 px ring floor wants a dated incident under Code rule 12) does not hold: main's ring beside the
+  // bars had the same floor, since its bars got the row less `RING_MIN` and the gap, and only a long name's lean took the
+  // ring under it, to 280 px. It is a layout size that limits no data: the ring draws every slice at any size.
   const sized = Math.min(UPRIGHT_HEIGHT, Math.max(RING_MIN, Math.round(width * RING_SHARE)));
   const room = beside ? width - sized - ROW_GAP : width;
   /** How far the first names, a *slot* px slot apart, lean past the plot's left side. */

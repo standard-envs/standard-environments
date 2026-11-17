@@ -1450,15 +1450,19 @@ it("sizes the card's row by run group count and width: the ring 28% of the row a
 it("gives the bars the widest slot whose bars and lean fit their room in every layout, scrolling only at 40 px slots", () => {
   /** *n* names of 10 characters, but one of *long* characters at *at*, left to right. */
   const names = (n: number, at: number, long: number) => Array.from({ length: n }, (_, i) => (i === at ? long : 10));
+  /** How far names *chars* long lean past the plot's 8 px left side at *slot* px slots: each reaches left of its tick sin 20 deg
+      of its run (7 px a character plus 15 px) and cos 20 deg of half its 14 px line, and tick i sits (i + 0.5) slots in. */
+  const leanAt = (chars: number[], slot: number) => Math.max(0, Math.ceil(Math.max(0, ...chars.map((c, i) => Math.sin(Math.PI / 9) * (c * 7 + 15) + Math.cos(Math.PI / 9) * 7 - slot * (i + 0.5))) - 8));
   let checked = 0, stacked = 0;
   for (const width of [390, 600, 700, 800, 1024, 1376, 1920]) for (const ringed of [true, false]) for (const n of [1, 3, 5, 8, 10, 12, 15, 20, 30]) for (const [at, long] of [[0, 10], [0, 60], [2, 80], [4, 120]]) {
-    const fit = rowFit(n, width, { ringed, chars: names(n, at, long) });
+    const chars = names(n, at, long);
+    const fit = rowFit(n, width, { ringed, chars });
     const where = `${width} px, ${ringed ? "ringed" : "no ring"}, ${n} groups, a ${long}-character name at ${at}`;
     // Stacked or ringless the bars have the whole row; beside the ring, the row less the ring and the gap.
     const room = fit.beside ? width - fit.ring - 40 : width;
     if (fit.scrolls) expect(fit.slot, where).toBe(40);
-    // A slot 1 px wider adds n px and saves at most n px of lean, so the widest slot that fits leaves under n px of the room.
-    else if (fit.slot < 64) expect(room - fit.chart, where).toBeLessThan(n);
+    // Under 64 px, a slot 1 px wider would overflow the room: its n slots, the plot's 16 px of sides and its names' lean.
+    else if (fit.slot < 64) expect(n * (fit.slot + 1) + 16 + leanAt(chars, fit.slot + 1), where).toBeGreaterThan(room);
     checked++;
     if (!fit.beside) stacked++;
   }
