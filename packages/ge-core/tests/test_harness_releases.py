@@ -333,7 +333,7 @@ def test_a_captured_version_is_cut_to_the_bare_version_or_unknown(
 
 @pytest.mark.parametrize("harness", sorted(HARNESS_RELEASES))
 def test_a_printed_v_records_a_version_the_release_row_admits(harness: str) -> None:
-    """A CLI printing `v` plus its release records the pin, so a round can be replayed."""
+    """A printed `v` plus the row's release records the pin a round replays."""
     sample = {
         "cursor-cli": "2026.11.13-eacade1",
     }.get(harness, "0.156.1")

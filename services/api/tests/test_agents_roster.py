@@ -4642,7 +4642,7 @@ async def test_agy_offers_its_cataloged_github_releases_newest_first(
 async def test_cursor_offers_its_cataloged_lab_versions_newest_first(
     client: httpx.AsyncClient, api_app, session: AsyncSession, users: dict[str, str]
 ) -> None:
-    """Cursor joins the same picker: a cataloged lab version is a pin the trial installs."""
+    """A cataloged Cursor lab version is offered, newest first."""
     _enable_harness_versions(api_app, window=20)
     await _catalog_releases(
         session,
