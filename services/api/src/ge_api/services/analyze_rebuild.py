@@ -59,7 +59,7 @@ def request_rebuilds(
     session: AsyncSession, owners: Iterable[Owner], *, run_finished: bool = False
 ) -> None:
     """Ask for these owners' rebuilds once this session's outermost commit succeeds;
-    *run_finished* says a run ended with this commit, so the pass skips the gap."""
+    *run_finished* (a run's end, or a listed setup's last board) skips the gap."""
     asked = set(owners)
     info = session.sync_session.info
     info.setdefault(REBUILD_KEY, set()).update(asked)
