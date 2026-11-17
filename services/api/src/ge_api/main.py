@@ -31,6 +31,7 @@ from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from ge_api.authoring_schemas import AuthoringErrorCode, AuthoringErrorRead
+from ge_api.db.background import stop_beside
 from ge_api.db.session import (
     dispose_engine,
     get_sessionmaker,
@@ -107,7 +108,7 @@ from ge_api.routers import (
 from ge_api.routers import (
     studio_control as studio_control_router,
 )
-from ge_api.services.analyze_rebuild import set_rebuild_starter
+from ge_api.services.analyze_rebuild import ask_owed_beside, set_rebuild_starter
 from ge_api.services.api_keys import ApiKeyRepository
 from ge_api.services.authoring import (
     AuthoringActionRefused,
@@ -354,6 +355,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         set_score_drain_starter(
             TemporalDatasetWorkflowClient(core_settings.job_temporal).start_score_drain
         )
+        # Start each owner whose rebuild start a dead process lost.
+        ask_owed_beside(app.state.sessionmaker)
         logger.info(
             "started environment=%s storage=%s identity=%s runner=%s",
             core_settings.environment_name,
@@ -374,6 +377,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         set_dispatcher_waker(None)
         set_rebuild_starter(None)
         set_score_drain_starter(None)
+        # The start pass and every background start end before the engine does.
+        await stop_beside()
         await cancel_live_report(live_tasks)
         await cancel_platform_catalog_warm(warm_tasks)
         try:

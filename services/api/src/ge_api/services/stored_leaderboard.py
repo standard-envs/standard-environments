@@ -29,8 +29,8 @@ from ge_api.schemas import (
     LeaderboardComparisonGroup,
     LeaderboardGroupsSummary,
 )
-from ge_api.services.analyze_parts import marks_of, owes_a_pass, serves_stored_page
-from ge_api.services.analyze_rebuild import Owner, request_rebuilds, start_rebuilds
+from ge_api.services.analyze_parts import marks_of, serves_stored_page
+from ge_api.services.analyze_rebuild import Owner
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_groups import saved_groups, visible_run_scope
@@ -289,15 +289,11 @@ async def _build_pending(
     session: AsyncSession,
     table: Any,
     rows: Sequence[sa.ColumnElement[bool]],
-    owner: Owner,
 ) -> bool:
-    """Whether a build will store this page, asking the owner's pass when so: a board of
-    *rows* is marked, as a save's placeholder is; no row means a rebuild left none."""
+    """Whether a build will store this page: a board of *rows* is marked, as a save's
+    placeholder is, and its write asked for the build; no row means none is coming."""
     boards = list(await session.scalars(sa.select(table.board_id).where(*rows)))
-    pending = bool(boards) and bool(await marks_of(session, boards))
-    if pending:
-        request_rebuilds(session, [owner])
-    return pending
+    return bool(boards) and bool(await marks_of(session, boards))
 
 
 async def answer_from_store[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPage)](
@@ -312,15 +308,12 @@ async def answer_from_store[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPa
     offset: int,
     limit: int,
 ) -> PageT | None:
-    """A stored row's page cut for this read, asking for any marked rebuild; Building
-    while a changed definition rebuilds; None, logged, for a viewer or an old schema."""
+    """A stored row's page cut for this read, asking nothing; Building while a changed
+    definition rebuilds; None, logged, for a viewer or an old schema."""
     if not readable:
         reads_live(owner, "viewer")
         return None
     marks = await marks_of(session, [stored.board_id])
-    # A board held for a run asks for no pass: the next score or the run's end does.
-    if marks and await owes_a_pass(session, [stored.board_id]):
-        start_rebuilds([owner])
     try:
         page = model.model_validate(stored.page)
     except ValidationError:
@@ -386,7 +379,7 @@ async def stored_leaderboard_page(
         # page there is no coverage to judge, Building is for every viewer (U10), and
         # the build's `leaderboard:` wake re-reads into `answer_from_store`, which sends
         # a viewer narrower than the stored page to live.
-        if await _build_pending(session, AnalyzeGroupStats, rows, owner):
+        if await _build_pending(session, AnalyzeGroupStats, rows):
             return building_page(
                 BenchmarkLeaderboardPage,
                 owner,
@@ -445,7 +438,7 @@ async def stored_dataset_page(
         ),
     )
     if found is None or (coverage := coverage_of(found[0])) is None:
-        if await _build_pending(session, AnalyzeDatasetStats, selection, owner):
+        if await _build_pending(session, AnalyzeDatasetStats, selection):
             return building_page(
                 BenchmarkLeaderboardPage,
                 owner,
@@ -508,11 +501,8 @@ async def stored_groups_summary(
         entries.append(LeaderboardComparisonGroup.model_validate(row.group_summary))
     boards = [row.board_id for row in stored.values()]
     marks = await marks_of(session, boards)
-    if marks:
-        if await owes_a_pass(session, boards):
-            start_rebuilds([("benchmark", benchmark.benchmark_id)])
-        if not all(serves_stored_page(why) for _, why in marks.values()):
-            return None
+    if not all(serves_stored_page(why) for _, why in marks.values()):
+        return None
     return LeaderboardGroupsSummary(
         archived=benchmark.archived_at is not None, groups=entries
     )

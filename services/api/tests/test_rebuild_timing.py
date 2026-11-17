@@ -31,6 +31,7 @@ from ge_api.services import (
     leaderboard_model_refresh,
     pass_timing,
 )
+from ge_api.services.analyze_parts import RebuildPass
 from ge_api.services.analyze_rebuild import rebuild_all_marked
 from ge_api.testing import drain_score_queue, worker_sessions
 
@@ -468,14 +469,14 @@ async def test_the_cli_refresh_logs_the_same_line_with_its_listing_phase(
     async def mark_arrived(*args):  # noqa: ANN002, ANN202
         """Run the real pass, then report that a mark arrived during it."""
         await real_rebuild(*args)
-        return True
+        return RebuildPass(again=True)
 
     monkeypatch.setattr(cli, "rebuild_owner", mark_arrived)
     monkeypatch.setattr(cli, "get_sessionmaker", lambda: worker_sessions(session))
-    monkeypatch.setattr(cli, "_asked_passes", {benchmark.benchmark_id})
+    monkeypatch.setattr(cli, "_asked_passes", {("benchmark", benchmark.benchmark_id)})
     caplog.clear()
 
-    await cli._refresh_asked_listings()
+    await cli._run_asked_passes()
 
     fields = _the_pass(caplog)
     assert len(listings) == 1

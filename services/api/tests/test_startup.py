@@ -1,5 +1,6 @@
 """The HTTP control plane does not require the optional execution binary."""
 
+import asyncio
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,7 +12,9 @@ from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from test_harbor_dataset_import_cli import canonical_write_args, stub_canonical_write
 
+import ge_api.db.background as background
 import ge_api.main as main_module
+import ge_api.services.analyze_rebuild as analyze_rebuild
 import ge_core.adapters.factory as storage_factory
 from ge_api import cli
 from ge_api.deps import get_api_config
@@ -167,6 +170,55 @@ async def test_lifespan_disposes_engine_when_listener_close_fails(monkeypatch) -
             pass
 
     assert events == ["started", "close failed", "engine disposed"]
+
+
+async def test_lifespan_ends_its_start_pass_before_disposing_the_engine(
+    monkeypatch,
+) -> None:
+    """The API's start runs the start pass on its own sessions; a pass still reading at
+    shutdown ends before the engine is disposed, so it never reads a disposed engine."""
+    loop = asyncio.get_running_loop()
+    running_at_dispose: list[list[asyncio.Task[object]]] = []
+
+    class Listener:
+        """A LISTEN connection that never connects."""
+
+        connected = False
+
+        def __init__(self, *_args, **_kwargs) -> None:
+            """Take the real listener's arguments."""
+
+        async def start(self) -> None:
+            """Nothing to start."""
+
+        async def close(self) -> None:
+            """Nothing to close."""
+
+    asked: list[object] = []
+    started = asyncio.Event()
+
+    async def owed_forever(sessions) -> int:
+        """A start pass whose read never returns; records the sessions it was given."""
+        asked.append(sessions)
+        started.set()
+        await asyncio.Event().wait()
+        return 0
+
+    async def dispose_engine() -> None:
+        """Record this loop's background starts still running."""
+        running_at_dispose.append(
+            [task for task in background._running if task.get_loop() is loop]
+        )
+
+    monkeypatch.setattr(main_module, "TaskShareAuthorizationListener", Listener)
+    monkeypatch.setattr(main_module, "dispose_engine", dispose_engine)
+    monkeypatch.setattr(analyze_rebuild, "ask_owed_rebuilds", owed_forever)
+    app = create_app(ApiSettings())
+
+    async with lifespan(app):
+        await asyncio.wait_for(started.wait(), timeout=5)
+
+    assert (asked, running_at_dispose) == ([app.state.sessionmaker], [[]])
 
 
 async def test_lifespan_disposes_engine_when_artifact_storage_close_fails(

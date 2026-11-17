@@ -939,9 +939,12 @@ authorization and durable evidence rules.
   retransformation intervals to 5 s. Keep those checks until a server-side invalidation
   hook proves revocation and token expiry take effect without client cooperation. The
   Analyze-board half of that condition is met (2026-11-14): a board's `["stale"]` mark, or a
-  dirty `LeaderboardModelSettings` row for a setup-only owner, is the durable demand, written in the change's own commit, and the worker's housekeeping
-  row `analyze-rebuild-ask` (every 5 minutes, `ask_owed_rebuilds`) is the shared recovery
-  that starts an owner whose start was lost, so the 5 s re-check is no longer that retry.
+  dirty `LeaderboardModelSettings` row for a setup-only owner, is the durable demand, written
+  in the change's own commit, and only that write asks (2026-11-16). The shared recovery
+  has no timer: a failed start arms its process's one retry of the start pass on a
+  failure-only backoff (`retry_beside`), and a start lost with its process is made by the next process's
+  start pass (`ask_owed_rebuilds`), so no read asks and the 5 s re-check is no retry. The
+  worker's 5-minute `analyze-rebuild-ask` row did that from 2026-11-14 to 2026-11-16.
   `web/src/lib/zero-reads.tsx` renews its sync credential after 4 min, retries failed or
   revoked connections after 30 s and skewed ones after 30 s, then 60, doubling up to the
   longest delay a timer takes (back to 30 once a client runs a whole refresh unskewed), and gives each token mint Zero's own 10 s connect

@@ -62,8 +62,6 @@ def housekeeping(
         Sweep("round-registry", timedelta(minutes=5), "register_completed_rounds"),
         # The one timer over the score queue: a lost drain start waits for it.
         Sweep("score-drain-ask", timedelta(minutes=5), "ask_for_score_drain"),
-        # One timer over Analyze marks: it retries a rebuild start lost after a commit.
-        Sweep("analyze-rebuild-ask", timedelta(minutes=5), "ask_for_analyze_rebuilds"),
         # The one timer over compute usage asks: its consumer's backoff has no ceiling.
         Sweep("compute-usage-asks", timedelta(minutes=5), "wake_compute_usage_asks"),
         # Review: "three more timers" was shown invalid: the display, CLI listing and

@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from ge_api.db import background
 from ge_api.services import score_drain
 from ge_api.temporal_client import WORKFLOW_RUNNER
 from ge_core.config import (
@@ -32,6 +33,9 @@ def install_worker(monkeypatch, module, settings):
     monkeypatch.setattr(module, "get_settings", lambda: settings)
     monkeypatch.setattr(module, "connect_temporal", connection)
     monkeypatch.setattr(module, "Worker", worker)
+    if hasattr(module, "ask_owed_beside"):
+        monkeypatch.setattr(module, "get_sessionmaker", lambda: "sessions")
+        monkeypatch.setattr(module, "ask_owed_beside", MagicMock())
     if hasattr(module, "build_events"):
         consumer = MagicMock()
 
@@ -91,6 +95,8 @@ async def test_catalog_worker_names_its_after_commit_starters_while_it_serves(
     monkeypatch.setattr(
         dataset_main, "ImageActivities", lambda: SimpleNamespace(all=list)
     )
+    owed = MagicMock()
+    monkeypatch.setattr(dataset_main, "ask_owed_beside", owed)
     serving: list[bool] = []
     stop = dataset_main.asyncio.Event()
     stop.wait.side_effect = lambda: serving.append(score_drain.can_drain())
@@ -99,6 +105,50 @@ async def test_catalog_worker_names_its_after_commit_starters_while_it_serves(
 
     assert serving == [True]
     assert not score_drain.can_drain()
+    # Its one start pass, for an owner whose rebuild start a dead process lost.
+    owed.assert_called_once_with("sessions")
+
+
+async def test_catalog_worker_ends_its_start_pass_before_disposing_the_engine(
+    monkeypatch,
+):
+    """A start pass still reading when the worker stops ends before the engine is
+    disposed, so it never reads a disposed engine or outlives the worker's loop."""
+    settings = SimpleNamespace(
+        temporal=TemporalSettings(),
+        job_temporal=TemporalSettings(),
+        runner_publication=RunnerPublicationSettings(),
+    )
+    install_worker(monkeypatch, dataset_main, settings)
+    monkeypatch.setattr(
+        dataset_main, "DatasetActivities", lambda: SimpleNamespace(all=list)
+    )
+    monkeypatch.setattr(
+        dataset_main, "ImageActivities", lambda: SimpleNamespace(all=list)
+    )
+    loop = asyncio.get_running_loop()
+    running_at_dispose: list[list[asyncio.Task[object]]] = []
+
+    async def owed_forever() -> None:
+        """A start pass whose read never returns."""
+        await asyncio.Event().wait()
+
+    async def dispose_engine() -> None:
+        """Record this loop's background starts still running."""
+        running_at_dispose.append(
+            [task for task in background._running if task.get_loop() is loop]
+        )
+
+    monkeypatch.setattr(
+        dataset_main,
+        "ask_owed_beside",
+        lambda _sessions: background.run_beside(owed_forever, "start pass"),
+    )
+    monkeypatch.setattr(dataset_main, "dispose_engine", dispose_engine)
+
+    await dataset_main.run()
+
+    assert running_at_dispose == [[]]
 
 
 @pytest.mark.parametrize(

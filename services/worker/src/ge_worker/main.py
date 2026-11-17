@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from temporalio.client import Client
 from temporalio.worker import Worker
 
+from ge_api.db.background import stop_beside
 from ge_api.db.session import (
     dispose_engine,
     get_sessionmaker,
@@ -34,7 +35,7 @@ from ge_api.db.session import (
 )
 from ge_api.db.tables import Analysis
 from ge_api.plugin_inputs import run_reads
-from ge_api.services.analyze_rebuild import set_rebuild_starter
+from ge_api.services.analyze_rebuild import ask_owed_beside, set_rebuild_starter
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.plugin_events import launch_event
 from ge_api.services.repo_sources import github_app_config
@@ -440,6 +441,12 @@ async def serve(settings: WorkerSettings) -> None:
                 if "scores" in queues
                 else None
             )
+            # Once the projection above ends, start each owner whose rebuild
+            # start a dead process lost.
+            # Review (PR 04, no serve() start-pass test): Tests rule 8 rules it out, as
+            # serve() builds ~20 services first and a test would check stubs; the score
+            # worker's wiring test and the API and orchestrator shutdown tests hold it.
+            ask_owed_beside(sessionmaker, score_leftovers)
             # A local supervisor's exit wakes its job's workflow (KTD7).
             service.watch_supervisors(asyncio.get_running_loop(), activities.wake)
             # One pass per start: a deploy that moved the runner contract starts its
@@ -539,6 +546,8 @@ async def serve(settings: WorkerSettings) -> None:
         if not listener.closed:
             await listener.close()
         await service.close()
+        # The start pass and every background start end before the engine does.
+        await stop_beside()
         await dispose_engine()
         if lease is not None:
             await lease.release()
@@ -579,6 +588,9 @@ async def serve_scores(
         logger.info("score worker starting queue=%s", queue)
         async with _score_worker(client, queue, settings, sessionmaker):
             leftovers = asyncio.create_task(project_queued(sessionmaker))
+            # Once the projection above ends, start each owner whose rebuild
+            # start a dead process lost.
+            ask_owed_beside(sessionmaker, leftovers)
             await stop.wait()
             leftovers.cancel()
             finished = await asyncio.gather(leftovers, return_exceptions=True)
@@ -589,6 +601,7 @@ async def serve_scores(
                 )
     finally:
         set_rebuild_starter(None)
+        await stop_beside()
         await dispose_engine()
         logger.info("score worker stopped")
 

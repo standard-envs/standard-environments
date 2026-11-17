@@ -20,7 +20,6 @@ from ge_core.config import TemporalSettings
 from ge_worker import main as worker_main
 from ge_worker import score_drain
 from ge_worker import service as worker_service
-from ge_worker.schedules import housekeeping
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
 from ge_worker.workflows.score_drain import (
@@ -162,19 +161,6 @@ async def test_the_batched_sweep_asks_only_while_a_change_waits(monkeypatch) -> 
     ask.assert_awaited_once()
 
 
-async def test_the_batched_sweep_asks_for_owed_analyze_rebuilds(monkeypatch) -> None:
-    """One timer over Analyze marks picks up a rebuild start lost after its commit."""
-    asked = AsyncMock(return_value=2)
-    monkeypatch.setattr(worker_service, "ask_owed_rebuilds", asked)
-    service = SimpleNamespace(_sessionmaker=object())
-
-    assert await JobService.ask_for_analyze_rebuilds(service) == 2  # type: ignore[arg-type]
-    asked.assert_awaited_once_with(service._sessionmaker)
-    rows = {row.schedule_id: row for row in housekeeping(WorkerSettings())}
-    assert rows["analyze-rebuild-ask"].method == "ask_for_analyze_rebuilds"
-    assert rows["analyze-rebuild-ask"].every == timedelta(minutes=5)
-
-
 async def test_a_process_serving_only_scores_builds_no_job_machinery(
     monkeypatch,
 ) -> None:
@@ -191,3 +177,52 @@ async def test_a_process_serving_only_scores_builds_no_job_machinery(
     await worker_main.serve(settings)
 
     served.assert_awaited_once_with(settings, SETTINGS, SETTINGS.score_task_queue)
+
+
+async def test_the_score_worker_runs_its_start_pass_after_its_projection(
+    monkeypatch,
+) -> None:
+    """A start pass run before the score worker's start-up projection would miss the
+    marks it writes, so the pass waits for it."""
+    from ge_api.services import analyze_rebuild, score_projection
+
+    sessions, seen, stops = object(), [], []
+    loop = asyncio.get_running_loop()
+    monkeypatch.setattr(
+        loop, "add_signal_handler", lambda _sig, stop: stops.append(stop)
+    )
+
+    async def project(sessions_arg) -> None:
+        """Project the queued changes a few loop turns after starting."""
+        for _ in range(3):
+            await asyncio.sleep(0)
+        seen.append(("projected", sessions_arg))
+
+    async def owed(sessions_arg) -> int:
+        """Record the start pass, then stop the worker as SIGTERM would."""
+        seen.append(("start pass", sessions_arg))
+        stops[0]()
+        return 0
+
+    @asynccontextmanager
+    async def worker(*_args) -> AsyncIterator[None]:
+        """No Temporal worker polls here."""
+        yield
+
+    async def nothing(*_args) -> None:
+        """No schema to check and no engine to dispose."""
+
+    monkeypatch.setattr(score_projection, "project_queued", project)
+    monkeypatch.setattr(analyze_rebuild, "ask_owed_rebuilds", owed)
+    monkeypatch.setattr(worker_main, "get_sessionmaker", lambda _database: sessions)
+    monkeypatch.setattr(worker_main, "database_settings", lambda *_args: None)
+    monkeypatch.setattr(worker_main, "get_api_settings", lambda: None)
+    monkeypatch.setattr(worker_main, "assert_database_schema_current", nothing)
+    monkeypatch.setattr(worker_main, "connect_temporal", AsyncMock())
+    monkeypatch.setattr(worker_main, "_score_worker", worker)
+    monkeypatch.setattr(worker_main, "dispose_engine", nothing)
+
+    served = worker_main.serve_scores(WorkerSettings(), SETTINGS, "scores")
+    await asyncio.wait_for(served, 5)
+
+    assert seen == [("projected", sessions), ("start pass", sessions)]

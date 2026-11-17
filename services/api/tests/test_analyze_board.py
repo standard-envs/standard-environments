@@ -66,7 +66,7 @@ from ge_api.services import (
     owned_run_deletion,
     task_deletion,
 )
-from ge_api.services.analyze_rebuild import rebuild_all_marked
+from ge_api.services.analyze_rebuild import rebuild_all_marked, rebuild_owner
 from ge_api.services.custom_benchmarks import (
     BenchmarkFields,
     append_owned_tasks,
@@ -300,6 +300,33 @@ async def test_a_failed_rebuild_keeps_scores_and_its_mark(session, users, monkey
     await drain_score_queue(session)
     [board] = await _boards(session, benchmark)
     assert board.board_id == placeholder.board_id and board.document
+    assert await analyze_parts.marks_of(session, [board.board_id]) == {}
+
+
+async def test_a_pass_with_a_failed_step_says_so_and_the_next_clears_it(
+    session, users, monkeypatch
+):
+    """The owner's pass reports a failed board step, which keeps the mark, so its
+    workflow runs again; that pass, with the step fixed, clears the mark cleanly."""
+    benchmark, _, _ = await _scored(session)
+    owner, sessions = benchmark.benchmark_id, worker_sessions(session)
+
+    async def broken(*args, **kwargs):
+        """Fail as a database or statistics error would."""
+        raise RuntimeError("statistics failed")
+
+    real = analyze_stats._refresh_group
+    monkeypatch.setattr(analyze_stats, "_refresh_group", broken)
+    await drain_score_queue(session, rebuild=False)
+    failed = await rebuild_owner(sessions, "benchmark", owner)
+    assert failed == analyze_parts.RebuildPass(failed=True)
+    [board] = await _boards(session, benchmark)
+    assert set(await analyze_parts.marks_of(session, [board.board_id])) == {
+        board.board_id
+    }
+    monkeypatch.setattr(analyze_stats, "_refresh_group", real)
+    clean = await rebuild_owner(sessions, "benchmark", owner)
+    assert clean == analyze_parts.RebuildPass()
     assert await analyze_parts.marks_of(session, [board.board_id]) == {}
 
 
@@ -2919,19 +2946,23 @@ async def _mark_all(session, benchmark, why="data"):
     return boards
 
 
-async def test_reading_a_marked_board_starts_one_rebuild_and_answers_at_once(
+async def test_reading_a_marked_board_starts_nothing_and_answers_at_once(
     client, session, users, starts
 ):
-    """A read that sees the mark asks for the owner's rebuild and still serves the
-    stored board, flagged as updating."""
+    """The mark is the demand: a read that sees it serves the stored board, flagged as
+    updating, and asks for no rebuild."""
+    from ge_api.services import analyze_rebuild
+
     benchmark, _, _ = await _scored(session)
     await drain_score_queue(session)
     session.info["score_projector"] = False
     await _mark_all(session, benchmark)
+    session.sync_session.info.pop(analyze_rebuild.REBUILD_KEY, None)
     first = await _read(client, benchmark)
     assert first.status_code == 200 and first.json()["scores_updating"] is True
     await asyncio.sleep(0)
-    assert starts == [("benchmark", benchmark.benchmark_id)]
+    assert starts == []
+    assert not session.sync_session.info.get(analyze_rebuild.REBUILD_KEY)
 
 
 async def test_a_viewer_failing_the_read_rule_starts_nothing(
@@ -2947,31 +2978,11 @@ async def test_a_viewer_failing_the_read_rule_starts_nothing(
     assert starts == []
 
 
-async def test_a_start_that_cannot_reach_temporal_does_not_fail_the_read(
-    client, session, users, monkeypatch
-):
-    """A start that raises is logged and the read still answers."""
-    from ge_api.services import analyze_rebuild
-
-    async def down(kind, owner_id, _run_finished) -> None:
-        """Stand in for an unreachable Temporal."""
-        raise ConnectionError("temporal is down")
-
-    monkeypatch.setattr(analyze_rebuild, "_starter", down)
-    benchmark, _, _ = await _scored(session)
-    await drain_score_queue(session)
-    session.info["score_projector"] = False
-    await _mark_all(session, benchmark)
-    response = await _read(client, benchmark)
-    await asyncio.sleep(0)
-    assert response.status_code == 200 and response.json()["scores_updating"] is True
-
-
-async def test_the_batched_sweep_restarts_a_rebuild_whose_start_was_lost(
+async def test_the_start_pass_starts_an_owner_whose_start_was_lost(
     session, users, starts
 ):
-    """A writer marks the board but its start is lost; the mark stays owed, so the
-    `analyze-rebuild-ask` sweep starts the owner, and once built asks nothing more."""
+    """A writer marks the board, but its process dies before the start; the mark stays
+    owed, so the next process's start pass starts the owner, and none once built."""
     from ge_api.services import analyze_rebuild
 
     benchmark, _, _ = await _scored(session)
@@ -2988,11 +2999,43 @@ async def test_the_batched_sweep_restarts_a_rebuild_whose_start_was_lost(
     assert await analyze_rebuild.ask_owed_rebuilds(worker_sessions(session)) == 0
 
 
-async def test_the_batched_sweep_restarts_a_setup_only_owner_whose_start_was_lost(
+async def test_the_start_pass_runs_once_the_start_up_projection_ends_even_failed(
+    session, users, starts
+):
+    """A process runs its start pass in the background, after the projection whose marks
+    it must see; a projection that fails still lets the pass run."""
+    from ge_api.db.background import drain_beside
+    from ge_api.services import analyze_rebuild
+
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    session.info["score_projector"] = False
+    await _mark_all(session, benchmark)
+    projected = asyncio.Event()
+
+    async def projection() -> None:
+        """Stand in for a start-up projection that fails once released."""
+        await projected.wait()
+        raise RuntimeError("projection failed")
+
+    leftovers = asyncio.create_task(projection())
+    analyze_rebuild.ask_owed_beside(worker_sessions(session), leftovers)
+    # A pass that did not wait would end well inside 0.5 s; the shield keeps the
+    # timeout from cancelling it.
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(asyncio.shield(drain_beside()), 0.5)
+    assert starts == []
+    projected.set()
+    await drain_beside()  # the pass
+    await drain_beside()  # the start it asked for
+    assert starts == [("benchmark", benchmark.benchmark_id)]
+
+
+async def test_the_start_pass_starts_a_setup_only_owner_whose_start_was_lost(
     session, users, starts
 ):
     """A dirty model setup whose owner has no marked board is found by its own path in
-    `marked_owners`; the sweep starts that owner, and once built asks nothing more."""
+    `marked_owners`; the start pass starts that owner, and after the build no one."""
     from test_analyze_board_public import _dataset
 
     from ge_api.db.tables import AnalyzeBoardPart, LeaderboardModelSettings
@@ -3035,11 +3078,11 @@ async def test_an_unmarked_board_starts_nothing(client, session, users, starts):
 
 
 @pytest.mark.usefixtures("sync_enabled")
-async def test_the_permission_pass_starts_each_marked_owner_once_and_writes_nothing(
+async def test_the_permission_pass_starts_nothing_and_writes_nothing(
     client, session, users, starts
 ):
-    """Zero's `/sync/authorize` asks for a marked board's rebuild; the pass itself
-    writes no row, so the marks it saw are all still there after it."""
+    """Zero's `/sync/authorize` writes no row and asks for no rebuild: a marked board
+    already owes its pass, and every mark it saw is still there after it."""
     benchmark, _, _ = await _scored(session)
     await drain_score_queue(session)
     session.info["score_projector"] = False
@@ -3053,7 +3096,7 @@ async def test_the_permission_pass_starts_each_marked_owner_once_and_writes_noth
     )
     assert response.status_code == 200, response.text
     await asyncio.sleep(0)
-    assert starts == [("benchmark", benchmark.benchmark_id)]
+    assert starts == []
     assert await analyze_parts.marks_of(session, boards) == before
 
 

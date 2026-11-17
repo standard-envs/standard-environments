@@ -77,6 +77,19 @@ SCORED: ContextVar[Mapping[UUID, Sequence[tuple[str, str, Sequence[str]]]] | Non
 HELD: ContextVar[set[UUID] | None] = ContextVar("analyze_held", default=None)
 
 
+@dataclass(frozen=True, slots=True)
+class RebuildPass:
+    """What one pass over an owner's boards found: whether a mark arrived meanwhile, and
+    whether a step failed and kept its marks; the workflow reruns it after a wait."""
+
+    again: bool = False
+    failed: bool = False
+
+    def __or__(self, other: RebuildPass) -> RebuildPass:
+        """Join the boards' and setups' passes: a mark or failure in either counts."""
+        return RebuildPass(self.again or other.again, self.failed or other.failed)
+
+
 def _matrix(pairs: list[Any]) -> Any:
     """A full pair matrix in row-major order as its tasks and values (0.8 MB on APEX,
     against 6.8 MB as rows), or the rows unchanged when they are not one."""
@@ -515,18 +528,8 @@ async def clear_mark(session: AsyncSession, board_id: UUID, seen: str) -> bool:
     return False
 
 
-#: A mark a reader may ask a pass for: a held one waits for the next score or run's end.
+#: A mark that owes a pass: a held one waits for the next score or run's end.
 OWED = AnalyzeBoardPart.content["held"].astext.is_(None)
-
-
-async def owes_a_pass(session: AsyncSession, board_ids: Sequence[UUID]) -> bool:
-    """Whether a board among these carries a mark a reader may ask a pass for."""
-    owed = sa.exists().where(
-        AnalyzeBoardPart.board_id.in_(list(board_ids)),
-        AnalyzeBoardPart.part == MARK,
-        OWED,
-    )
-    return bool(await session.scalar(sa.select(owed)))
 
 
 async def hold_mark(session: AsyncSession, board_id: UUID, seen: str) -> None:

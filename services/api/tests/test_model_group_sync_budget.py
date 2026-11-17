@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 from test_dataset_reads_api import _publication
 
+from ge_api.db.background import drain_beside
 from ge_api.db.tables import (
     AnalyzeDatasetModelStats,
     AnalyzeModelStats,
@@ -17,8 +18,9 @@ from ge_api.db.tables import (
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.schemas import BenchmarkLeaderboardPage
-from ge_api.services import analyze_stats
+from ge_api.services import analyze_rebuild
 from ge_api.services.analyze_parts import mark_boards
+from ge_api.services.analyze_rebuild import REBUILD_KEY
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.sync_reads import ModelPageSelection, readable_pages
 from ge_core.ports.identity import Capability, Principal, Role
@@ -27,8 +29,17 @@ OWNER = "dev-contributor"
 READER = "dev-reviewer"
 
 
-def _ignore_rebuilds(_owners) -> None:
-    """Keep sync authorization checks independent of workflow startup."""
+def _record_starts(monkeypatch) -> list[tuple[str, UUID]]:
+    """The (kind, owner) of each rebuild start the process makes, kept instead of sent
+    to Temporal."""
+    starts: list[tuple[str, UUID]] = []
+
+    async def start(kind, owner_id, _run_finished) -> None:
+        """Keep the start."""
+        starts.append((kind, owner_id))
+
+    monkeypatch.setattr(analyze_rebuild, "_starter", start)
+    return starts
 
 
 def _benchmark(**changes):
@@ -171,8 +182,9 @@ async def test_sync_model_grants_match_parent_and_dataset_policies(
     await mark_boards(
         session, [stored[name].board_id for name, row in rows.items() if row.dirty]
     )
-    rebuilding: set[tuple[str, UUID]] = set()
-    monkeypatch.setattr(analyze_stats, "start_rebuilds", rebuilding.update)
+    starts = _record_starts(monkeypatch)
+    # A read that asked would record its owner here, which no start shows uncommitted.
+    session.sync_session.info.pop(REBUILD_KEY, None)
     selections = [_selection(row) for row in rows.values()]
     selections.append(ModelPageSelection(settings_id=uuid4(), owner="benchmark"))
     # The owner kind a page names must be the one storing it.
@@ -185,9 +197,9 @@ async def test_sync_model_grants_match_parent_and_dataset_policies(
         for name in rows
         if name in expected
     ]
-    assert rebuilding == {
-        ("benchmark", benchmarks[name].benchmark_id) for name in readable_benchmarks
-    } | {("dataset", dataset)}
+    # Zero's access check of a marked page asks for no rebuild: its write did.
+    await drain_beside()
+    assert (starts, REBUILD_KEY in session.sync_session.info) == ([], False)
 
 
 async def test_sync_model_grants_recheck_share_and_parent_removal(
@@ -209,7 +221,6 @@ async def test_sync_model_grants_recheck_share_and_parent_removal(
     selection = _selection(row)
     page = [{**selection.key(), "page_id": str(stored.page_id)}]
     principal = Principal(user_id=READER, role=Role.CONTRIBUTOR)
-    monkeypatch.setattr(analyze_stats, "start_rebuilds", _ignore_rebuilds)
     assert await readable_pages(session, principal, [selection]) == page
     await session.delete(grant)
     await session.flush()

@@ -249,8 +249,8 @@ async def test_a_held_board_is_asked_for_once(session, users):
     assert len(await owners(session, [board.board_id], owed=True)) == 1
 
 
-async def test_the_batched_sweep_leaves_a_held_board_alone(session, users, monkeypatch):
-    """A board a pass held for its going run owes nothing, so `analyze-rebuild-ask`
+async def test_the_start_pass_leaves_a_held_board_alone(session, users, monkeypatch):
+    """A board a pass held for its going run owes nothing, so a process's start pass
     starts nobody until the next score or the run's end marks it again."""
     asked: list[tuple[str, object]] = []
 
