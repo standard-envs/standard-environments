@@ -518,6 +518,7 @@ async def _codex_trial(session, root: Path, *events: dict) -> Trial:
             "model_info": {"name": "gpt-6.1-sol", "provider": "openai"},
         },
         "verifier_result": {"rewards": {"reward": 1.0}},
+        "_ge_attempt_outcome": "failed",
         "_ge_attempt_failure": {
             "code": "agent_environment_error",
             "phase": "agent",
@@ -595,6 +596,42 @@ async def test_a_stored_codex_biology_stop_scores_0(session, users, tmp_path) ->
     quoted_job = await session.get(JobSubmission, quoted.job_id)
     await session.refresh(quoted_job)
     assert quoted_job.status == RunStatus.FAILED
+
+
+async def test_a_two_trial_job_succeeds_once_both_stops_are_repaired(
+    session, users, tmp_path
+) -> None:
+    """Red before: the job's error repeats only the first trial's message, so a later
+    repair that passed only its own message left the job failed for good."""
+    stop = {"type": "turn.failed", "error": {"message": _BIOLOGY_STOP}}
+    first, second = sorted(
+        [await _codex_trial(session, tmp_path, stop) for _ in range(2)],
+        key=lambda t: t.trial_id,
+    )
+    files = {t.trial_id: (t.job_id, t.trial_name) for t in (first, second)}
+    # One job holds both; its error is the first attempt's, as the worker stores it.
+    second.job_id, second.trial_name = first.job_id, f"{first.trial_name}-2"
+    second.harbor_payload = {
+        **second.harbor_payload,
+        "_ge_attempt_failure": {
+            **second.harbor_payload["_ge_attempt_failure"],
+            "message": f"{_CODEX_FAILURE} (second attempt)",
+        },
+    }
+    (await session.get(Job, first.job_id)).n_total_trials = 2
+    await session.flush()
+    resolve = _resolver(tmp_path, files, stored=False)
+    job = await session.get(JobSubmission, first.job_id)
+
+    once = await backfill_soft_refusals(session, resolve, limit=1)
+    await session.refresh(job)
+    assert [r.trial_id for r in once.repaired] == [first.trial_id]
+    assert job.status == RunStatus.FAILED
+    rest = await backfill_soft_refusals(session, resolve, after=once.last_trial_id)
+    await session.refresh(job)
+
+    assert [r.trial_id for r in rest.repaired] == [second.trial_id]
+    assert (job.status, job.last_error) == (RunStatus.SUCCEEDED, None)
 
 
 async def test_a_trial_already_scored_as_a_refusal_is_not_read(

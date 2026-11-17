@@ -211,9 +211,17 @@ async def _repair(
     trial.evaluation_config_unrecorded = None
     await session.flush()
     if trial.job_id is not None:
-        # A job that failed only on this attempt succeeds, as boards count no other.
-        own = str((payload.get(ATTEMPT_FAILURE_KEY) or {}).get("message"))
-        await _promote_graded_jobs(session, submissions, {trial.job_id: {own}})
+        # A job whose errors repeat only its repaired attempts' failures (each audit's,
+        # this one's too) succeeds once every trial counts, as boards count no other.
+        repaired = await session.scalars(
+            sa.select(
+                Trial.harbor_payload[REPAIR_KEY][ATTEMPT_FAILURE_KEY]["message"].astext
+            ).where(
+                Trial.job_id == trial.job_id, Trial.harbor_payload.has_key(REPAIR_KEY)
+            )
+        )
+        own = {message for message in repaired if message is not None}
+        await _promote_graded_jobs(session, submissions, {trial.job_id: own})
         await session.flush()
     await backfill_evaluation_configs(session, trial_id=trial_id)
     filed_after = await session.scalar(
