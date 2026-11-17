@@ -237,6 +237,48 @@ async def test_a_resumed_run_holds_its_scores_again(session, users, monkeypatch)
     assert [why for _, why in marks.values()] == ["score"]
 
 
+def _claim(job):
+    """Set *job* as admission's claim leaves it: running, one attempt, a start time."""
+    job.status, job.attempts, job.started_at = RunStatus.RUNNING, 1, datetime.now(UTC)
+
+
+async def test_a_resumed_run_asks_once_more_at_its_real_end(
+    session, users, monkeypatch
+):
+    """Two jobs running at a pause ask one pass, at the last one's end. The resume asks
+    nothing; its queued jobs keep the run going, and only the last one's end asks."""
+    benchmark, tasks, _ = await _scored(
+        session, {model: (*rewards, 0.5, 0.5) for model, rewards in THREE.items()}
+    )
+    await drain_score_queue(session)
+    run = await _launch(session, benchmark, tasks, tasks)
+    queued = [await _job(session, run, task, RunStatus.PENDING) for task in tasks[3:]]
+    running = [await _job(session, run, task, RunStatus.RUNNING) for task in tasks[1:3]]
+    scored, _ = await _trial(session, run, tasks[0], model=LATE, reward=0.5)
+    await _slot(session, run, tasks[0], scored)
+    assert await _drained(session) == (set(), set())
+    owner = ("benchmark", benchmark.benchmark_id)
+    started = _starts(monkeypatch)
+    await _pause(session, run)
+    assert started == []
+    running[0].status = RunStatus.FAILED
+    assert await _drained(session) == (set(), set())
+    running[1].status = RunStatus.SUCCEEDED
+    assert await _drained(session) == ({owner}, {owner})
+    await resume_run_group(session, run.group_id, _submitter(run))
+    assert started == []
+    first, last = queued
+    _claim(first)
+    assert await _drained(session) == (set(), set())
+    first.status = RunStatus.SUCCEEDED
+    # The other queued job keeps the resumed run going.
+    assert await _drained(session) == (set(), set())
+    _claim(last)
+    assert await _drained(session) == (set(), set())
+    last.status = RunStatus.SUCCEEDED
+    assert await _drained(session) == ({owner}, {owner})
+
+
 async def test_pausing_a_run_with_nothing_open_asks_nothing(
     session, users, monkeypatch
 ):
