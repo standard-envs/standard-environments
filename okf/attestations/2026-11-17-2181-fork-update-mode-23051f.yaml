@@ -1,0 +1,31 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/2181-fork-update-mode"
+  at: "2026-11-17T17:11:57Z"
+  kind: reread
+  status: pass
+  method: "Read the Private saves sentence on fk_tasks_source_draft_revision_digest against migration 20261117_draft_source_harbor_content.py (drop the exact FK, add the Harbor-digest FK NOT VALID, validate after commit, guarded downgrade) and db/tables/tasks.py; read the single Update passage (the _prepare mode rule, the owned/state rule, the re-point under _sources' row lock with _follow_draft, the refusal list, the dialog text) against fork_updates._prepare, apply_update, _unsaved_paths, _catch_up and components/fork-update.tsx; checked run_group_tasks keeps its own archive_digest. Other sections not re-read."
+  details: "Update writes the origin's entry where the merged bytes equal the origin's; a merge that differs from the fork only in stored entries is written onto the fork's version instead of refused; a version saved from a draft is tied to its revision's Harbor digest only."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/2181-fork-update-mode"
+  at: "2026-11-17T17:12:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md changed. Searched for fork Update, catch-up, fork_catchups, holds_origin_files, source_draft_revision_id and file mode; read the paragraph at line 118 against fork_updates.holds_origin_files, which calls _merge only and never _prepare, so the unedited judgment and kept-member catch-up it describes are unchanged. The rest of the note was not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/2181-fork-update-mode"
+  at: "2026-11-17T17:12:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md changed. Searched for fork, catch-up, file mode, archive_digest and the removed refusal; the only fork-update mention (benchmark row locks, line 437) is about locks this change does not alter. The rest of the note was not read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/2181-fork-update-mode"
+  at: "2026-11-17T17:12:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because docs_seed/tasks.json, one of its sources, changed in content only (the Tasks guide's fork update paragraphs). Searched the note for fork update, catch-up, file mode and the removed refusal text: none. test_docs_seed.py passed. The note was not otherwise read."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/2181-fork-update-mode"
+  at: "2026-11-17T17:12:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because db/tables/tasks.py, one of its sources, changed: the source-draft foreign key now covers (source_draft_revision_id, digest). Searched the note for source_draft, draft_revision, foreign key, fk_tasks and archive_digest: none. The note was not otherwise read."
