@@ -533,8 +533,16 @@ def test_the_build_resolves_baked_rows_from_the_registries(tmp_path: Path) -> No
     script = _load()
     text = asyncio.run(script._resolve_baked_clis(httpx.MockTransport(registries)))
 
+    from ge_core.pinned_clis import pinned_cli
+
+    cursor = pinned_cli("cursor")
+    assert cursor is not None
     rows = {row["name"]: row["version"] for row in tomllib.loads(text)["cli"]}
-    assert rows == {"codex": "0.156.1", "agy": "1.2.14"}
+    assert rows == {
+        "codex": "0.156.1",
+        "agy": "1.2.14",
+        "cursor": cursor.version,
+    }
 
 
 def test_the_control_plane_image_keeps_the_harbor_wheel_manifest(
