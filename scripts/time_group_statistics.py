@@ -95,6 +95,7 @@ def recorded(module: ModuleType, run: Callable[[], Any]) -> dict[str, list[tuple
         """The part, noting each call's arguments before it runs."""
 
         def call(*args: Any, **kwargs: Any) -> Any:
+            """Note this call's arguments (`clean`'s first only), then run the part."""
             if name != "clean" or not seen[name]:
                 seen[name].append((args, kwargs))
             return original[name](*args, **kwargs)

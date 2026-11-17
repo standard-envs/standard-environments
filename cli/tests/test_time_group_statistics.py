@@ -1,6 +1,7 @@
 """The statistics timing script dumps outputs that two revisions can compare byte for
 byte, and times the module it is pointed at."""
 
+import ast
 import hashlib
 import json
 from pathlib import Path
@@ -72,6 +73,19 @@ def test_a_revision_without_the_timed_parts_still_times_its_whole_call() -> None
     older.group_statistics = real.group_statistics  # type: ignore[attr-defined]
     lines = script.table(older, ["edges"], repetitions=1, parts=True)
     assert len(lines) == 1 and "group_statistics" in lines[0]
+
+
+def test_every_function_in_the_script_has_a_docstring_nested_ones_included() -> None:
+    """Code rule 2: the wrapper `recorded` builds around each part is a function too, so
+    it carries a docstring like the rest."""
+    tree = ast.parse(Path(script.__file__).read_text())
+    bare = [
+        f"{node.name}:{node.lineno}"
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
+        and ast.get_docstring(node) is None
+    ]
+    assert bare == []
 
 
 def test_the_timing_table_names_the_fixture_and_each_part_it_times() -> None:
