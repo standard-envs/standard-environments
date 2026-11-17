@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -24,13 +25,14 @@ def parser_launch_guard(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Fail a test that starts the parser's Node worker without parser_setup."""
-    run = subprocess.run
+    start = subprocess.Popen.__init__
 
-    def guarded(command, *args, **kwargs):
+    def guarded(self, args, *rest, **kwargs):
         """Refuse the worker launch of a test that did not request parser_setup."""
-        starts_worker = isinstance(command, list) and str(javascript._WORKER) in command
+        argv = [args] if isinstance(args, str | bytes | os.PathLike) else args
+        starts_worker = str(javascript._WORKER) in map(str, argv)
         if starts_worker and "parser_setup" not in request.fixturenames:
             pytest.fail(f"{request.node.name} starts the parser without parser_setup")
-        return run(command, *args, **kwargs)
+        start(self, args, *rest, **kwargs)
 
-    monkeypatch.setattr(subprocess, "run", guarded)
+    monkeypatch.setattr(subprocess.Popen, "__init__", guarded)

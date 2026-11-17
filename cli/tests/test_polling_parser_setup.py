@@ -347,11 +347,15 @@ def test_a_module_requests_the_fixture_only_when_it_imports_and_asks_for_it(
 
 
 GUARD_PROBE = """
+import subprocess
+
 import pytest
 from parser_install import parser_launch_guard, parser_setup  # noqa: F401
 from scripts.polling_guard import javascript
 
 DOCUMENTS = [javascript.SourceDocument("a.js", "let a = 1;\\n", "js")]
+WORKER = str(javascript._WORKER)
+QUIET = {"stdin": subprocess.DEVNULL, "capture_output": True}
 
 
 @pytest.mark.usefixtures("parser_setup")
@@ -361,11 +365,19 @@ def test_marked():
 
 def test_unmarked():
     javascript.analyze_batch(DOCUMENTS)
+
+
+def test_unmarked_tuple():
+    subprocess.run(("node", WORKER), **QUIET)
+
+
+def test_unmarked_popen():
+    subprocess.Popen(["node", WORKER], stdin=subprocess.DEVNULL).wait()
 """
 
 
 def test_a_test_that_starts_node_without_the_fixture_fails(tmp_path: Path) -> None:
-    """The launch guard fails the unmarked test and leaves the marked one alone."""
+    """The launch guard fails each unmarked launch and leaves the marked test alone."""
     probe = tmp_path / "test_probe.py"
     probe.write_text(GUARD_PROBE)
     env = {**os.environ, "PYTHONPATH": f"{ROOT}{os.pathsep}{ROOT / 'cli/tests'}"}
@@ -373,11 +385,14 @@ def test_a_test_that_starts_node_without_the_fixture_fails(tmp_path: Path) -> No
         [sys.executable, "-m", "pytest", str(probe), "-q", "-p", "no:cacheprovider"],
         cwd=tmp_path,
         env=env,
+        stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
+        timeout=120,
     )
-    assert "1 failed, 1 passed" in run.stdout, run.stdout
-    assert "test_unmarked starts the parser without parser_setup" in run.stdout
+    assert "3 failed, 1 passed" in run.stdout, run.stdout
+    for name in ("test_unmarked", "test_unmarked_tuple", "test_unmarked_popen"):
+        assert f"{name} starts the parser without parser_setup" in run.stdout
 
 
 @pytest.mark.parametrize(
