@@ -9,6 +9,7 @@ from uuid import UUID
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
+from ge_api.services import public_benchmarks
 from ge_api.services.analyze_rebuild import LISTING, rebuild_owner
 from ge_api.services.pass_timing import pass_lap, timed_pass
 from ge_worker.activity_heartbeat import heartbeating
@@ -36,6 +37,10 @@ class AnalyzeRebuildActivities:
         owner = UUID(request.owner_id)
         with timed_pass(request.kind, owner) as tally:
             async with heartbeating():
+                # Each benchmark pass asks its listing, so a pass no commit asked for
+                # (from the start pass, a rerun or a retry) still refreshes the page.
+                if request.kind == "benchmark":
+                    await public_benchmarks.ask_pass_listing(self.sessions, owner)
                 rebuilt = await rebuild_owner(self.sessions, request.kind, owner)
                 tally.counts["again"] = int(rebuilt.again)
                 # Review (PR 04, a failed pass still launches watched groups) does not

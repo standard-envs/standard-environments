@@ -655,6 +655,74 @@ async def test_a_pass_heartbeats_while_it_rebuilds(monkeypatch) -> None:
     assert beats
 
 
+@pytest.fixture(autouse=True)
+def listing_asks(monkeypatch) -> list[tuple]:
+    """Each listing ask a pass makes as it starts, as (sessions, benchmark), in place of
+    its read, so the activities here run on stand-in sessions."""
+    asked: list[tuple] = []
+
+    async def ask(sessions, benchmark_id) -> None:
+        """Record the ask."""
+        asked.append((sessions, benchmark_id))
+
+    monkeypatch.setattr(public_benchmarks, "ask_pass_listing", ask)
+    return asked
+
+
+@pytest.mark.parametrize(
+    ("kind", "asks"), [("benchmark", 1), ("dataset", 0), (LISTING, 0)]
+)
+async def test_a_benchmarks_pass_asks_its_listing_before_its_boards(
+    monkeypatch, listing_asks, kind, asks
+) -> None:
+    """Every benchmark pass, whatever started it (a commit, the start pass, a rerun or a
+    retry), asks its listing before any board, so a pass that hangs never holds it."""
+    owner, sessions, seen = uuid4(), object(), []
+
+    async def rebuild(*_args) -> RebuildPass:
+        """Note the asks made before the boards, and finish with no mark left."""
+        seen.append(list(listing_asks))
+        return RebuildPass()
+
+    monkeypatch.setattr(analyze_rebuild, "rebuild_owner", rebuild)
+    activities = analyze_rebuild.AnalyzeRebuildActivities(sessions)
+    await ActivityEnvironment().run(
+        activities.rebuild, AnalyzeRebuildInput(kind=kind, owner_id=str(owner))
+    )
+    assert seen == [[(sessions, owner)] * asks]
+
+
+async def test_a_pass_that_hangs_has_already_asked_its_listing(
+    monkeypatch, listing_asks
+) -> None:
+    """A benchmark pass that hangs in its boards, as in issue #2008, asked its listing
+    before it began them, so the page's refresh does not wait for it."""
+    owner, sessions = uuid4(), object()
+    began, release = asyncio.Event(), asyncio.Event()
+
+    async def rebuild(*_args) -> RebuildPass:
+        """Hang in the boards until the test lets go."""
+        began.set()
+        await release.wait()
+        return RebuildPass()
+
+    monkeypatch.setattr(analyze_rebuild, "rebuild_owner", rebuild)
+    activities = analyze_rebuild.AnalyzeRebuildActivities(sessions)
+    hung = asyncio.create_task(
+        ActivityEnvironment().run(
+            activities.rebuild,
+            AnalyzeRebuildInput(kind="benchmark", owner_id=str(owner)),
+        )
+    )
+    try:
+        async with asyncio.timeout(10):
+            await began.wait()
+        assert listing_asks == [(sessions, owner)]
+    finally:
+        release.set()
+        await hung
+
+
 def _recorded_refreshes(monkeypatch, fails: bool = False) -> list[tuple]:
     """Each listing refresh the real `rebuild_owner` makes, as (sessions, benchmark),
     in place of the public documents' read; *fails* breaks it after recording."""

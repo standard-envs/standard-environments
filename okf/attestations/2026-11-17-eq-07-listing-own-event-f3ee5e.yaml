@@ -73,3 +73,31 @@
   status: pass
   method: "After the second review's fixes and the rebase onto 2d3ef4481, re-read the listing text against ask_setup_listing (final stamps skip the gap) and _stamp_built in this branch. The rest of the note was not re-read."
   details: "Only a stamp that leaves no mark skips the listing's gap."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-07-listing-own-event"
+  at: "2026-11-17T08:07:19Z"
+  kind: reread
+  status: pass
+  method: "After the CodeRabbit round on 2b61d89b7, re-read the listing ask text against ask_pass_listing (public_benchmarks.py), the worker activity's benchmark-pass ask (ge_worker/analyze_rebuild.py), behind_listings and _retry_start_pass in this branch. The rest of the note was not re-read."
+  details: "Each benchmark pass asks its listing as it starts; a lost listing-only ask is not recovered by the start pass."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-07-listing-own-event"
+  at: "2026-11-17T08:07:20Z"
+  kind: reread
+  status: pass
+  method: "After the CodeRabbit round on 2b61d89b7, re-read the listing ask text against ask_pass_listing (public_benchmarks.py), the worker activity's benchmark-pass ask (ge_worker/analyze_rebuild.py), behind_listings and _retry_start_pass in this branch. The rest of the note was not re-read."
+  details: "Each benchmark pass asks its listing as it starts; a lost listing-only ask is not recovered by the start pass."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-07-listing-own-event"
+  at: "2026-11-17T08:07:21Z"
+  kind: reread
+  status: pass
+  method: "After the CodeRabbit round on 2b61d89b7, re-read the listing ask text against ask_pass_listing (public_benchmarks.py), the worker activity's benchmark-pass ask (ge_worker/analyze_rebuild.py), behind_listings and _retry_start_pass in this branch. The rest of the note was not re-read."
+  details: "Each benchmark pass asks its listing as it starts; a lost listing-only ask is not recovered by the start pass."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-07-listing-own-event"
+  at: "2026-11-17T08:13:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read the listing-ask bullets against ask_pass_listing (public_benchmarks.py), the worker activity's benchmark-pass ask, _stamp_built/ask_setup_listing and the rebuild workflow's first pass and gap in this branch. The rest of the note was not re-read."
+  details: "The pass-start ask reads the boards as they stood; the listed setup's stamp carries what the pass built."

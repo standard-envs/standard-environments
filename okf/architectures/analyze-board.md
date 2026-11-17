@@ -1143,12 +1143,16 @@ A public listing's refresh is its own owner, of kind `listing` and keyed by the 
 benchmark, so it runs in its own workflow (`analyze-rebuild-listing-{benchmark}`) and no
 board's pass delays it (2026-11-17, issue #2008: the refresh ran in a pass's `finally`, which a
 pass cancelled at its 30-minute limit never reached). Its pass is `refresh_listed`, in one
-transaction. A failed refresh fails that pass, which waits and runs again as above. Three
+transaction. A failed refresh fails that pass, which waits and runs again as above. Four
 kinds of event ask for it:
 
 - a commit that asks a listed benchmark's pass: a `before_commit` listener
   (`ask_listings_on_commit`) reads which of the commit's benchmarks are listed and asks
   their refreshes, with the run's end passed on;
+- the start of each benchmark pass (`ask_pass_listing`, from the worker's activity), so a
+  pass no commit asked, such as one the start pass starts, a rerun or an activity retry,
+  still refreshes the page as each pass did before. That refresh reads the boards as they
+  stood when the pass began; the listed setup's stamp below carries what the pass built;
 - the stamp that stores the listed setup's board (`_stamp_built`, `ask_setup_listing`). A
   benchmark's pass builds its model setups first, so a group step that hangs never delays
   the page's leaderboard. A stamp that leaves no mark skips the listing's 30 s gap, as a

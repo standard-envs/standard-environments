@@ -4,18 +4,23 @@ its benchmark's asks, and never waits for the end of the owner's private pass.""
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import timedelta
 from uuid import uuid4
 
 import sqlalchemy as sa
+from public_analysis_support import _labelled, _pass
+from temporalio.testing import ActivityEnvironment
 from test_analyze_board_marks import _starter_down_for
-from test_public_benchmarks import _listed
+from test_custom_benchmark_rounds_api import STRANGER
+from test_public_benchmarks import _listed, _parts, _second_run
 
 from ge_api.db import background
 from ge_api.db.background import drain_beside
 from ge_api.db.tables import (
     AnalyzeGroupStats,
     AnalyzeModelStats,
+    CustomBenchmark,
     LeaderboardModelSettings,
     PublicBenchmark,
 )
@@ -25,11 +30,20 @@ from ge_api.services.analyze_rebuild import (
     LISTING,
     ask_owed_beside,
     ask_owed_rebuilds,
+    rebuild_owner,
     request_rebuilds,
 )
+from ge_api.services.custom_benchmarks import refresh_listings
 from ge_api.services.leaderboard_model_refresh import mark_setups
-from ge_api.services.public_benchmarks import refresh_listed
-from ge_api.testing import worker_sessions
+from ge_api.services.public_benchmarks import (
+    CARD,
+    MEASURES,
+    ask_pass_listing,
+    refresh_listed,
+)
+from ge_api.testing import drain_score_queue, worker_sessions
+from ge_worker.analyze_rebuild import AnalyzeRebuildActivities
+from ge_worker.workflows.analyze_rebuild import AnalyzeRebuildInput
 
 
 def _recorded_starts(monkeypatch) -> tuple[list[tuple], asyncio.Event]:
@@ -97,6 +111,80 @@ async def test_only_a_stamp_leaving_no_mark_skips_the_listings_gap(
         )
         await drain_beside()
         assert started == [(LISTING, owner, not left)]
+
+
+async def test_a_benchmarks_pass_asks_its_listing_and_an_unlisted_one_none(
+    session, users, monkeypatch
+):
+    """The ask a pass makes as it starts names its benchmark's listing when it has one,
+    and asks nothing for a benchmark with none."""
+    _, benchmark, *_ = await _listed(session)
+    started, _ = _recorded_starts(monkeypatch)
+    sessions = worker_sessions(session)
+    for owner, asked in ((benchmark.benchmark_id, True), (uuid4(), False)):
+        started.clear()
+        await ask_pass_listing(sessions, owner)
+        await drain_beside()
+        assert started == ([(LISTING, owner, False)] if asked else [])
+
+
+async def test_a_lost_listing_only_ask_heals_at_the_next_pass_no_commit_asked(
+    session, users, monkeypatch
+):
+    """A rename whose listing start fails is lost, as on main: the start pass's retry
+    finds nothing to ask; the benchmark's next pass, asked by no commit, heals it."""
+    listing, benchmark, *_ = await _listed(session)
+    sessions, owner = worker_sessions(session), benchmark.benchmark_id
+    await refresh_listed(sessions, owner)
+    tried: list[tuple] = []
+    monkeypatch.setattr(analyze_rebuild, "_starter", _starter_down_for(tried, 1))
+    monkeypatch.setattr(analyze_rebuild, "_sessions", None)
+    async with sessions() as writer, writer.begin():
+        renamed = await writer.get(CustomBenchmark, owner)
+        assert renamed is not None
+        renamed.name = "Renamed for the listing"
+        await refresh_listings(writer, CustomBenchmark.benchmark_id == owner)
+    await drain_beside()
+    assert tried == [(LISTING, owner, False)]
+    tried.clear()
+    await ask_owed_rebuilds(sessions)
+    assert (LISTING, owner, False) not in tried
+    await ActivityEnvironment().run(
+        AnalyzeRebuildActivities(sessions).rebuild,
+        AnalyzeRebuildInput(kind="benchmark", owner_id=str(owner)),
+    )
+    await drain_beside()
+    assert (LISTING, owner, False) in tried
+    await refresh_listed(sessions, owner)
+    assert "Renamed for the listing" in json.dumps(
+        (await _parts(session, listing))[CARD]
+    )
+
+
+async def test_the_start_ask_and_the_setups_stamp_leave_the_listing_current(
+    session, users, monkeypatch
+):
+    """The ask at a pass's start refreshes from the boards as they stood; the listed
+    setup's stamp carries what the pass built, so the two leave the listing current."""
+    listing, benchmark, tasks = await _labelled(session)
+    sessions, owner = worker_sessions(session), benchmark.benchmark_id
+    await _pass(session, listing, benchmark)
+    before = (await _parts(session, listing))[MEASURES]
+    await _second_run(session, benchmark, tasks, by=STRANGER, reward=0.9)
+    await drain_score_queue(session, rebuild=False)
+    started, _ = _recorded_starts(monkeypatch)
+    await ask_pass_listing(sessions, owner)
+    await refresh_listed(sessions, owner)
+    assert (await _parts(session, listing))[MEASURES] == before
+    await rebuild_owner(sessions, "benchmark", owner)
+    await drain_beside()
+    await refresh_listed(sessions, owner)
+    after = await _parts(session, listing)
+    assert after[MEASURES] != before
+    await refresh_listed(sessions, owner)
+    assert await _parts(session, listing) == after
+    asks = [start for start in started if start[0] == LISTING]
+    assert asks == [(LISTING, owner, False), (LISTING, owner, True)]
 
 
 async def test_a_pass_storing_only_a_group_board_asks_no_listing(

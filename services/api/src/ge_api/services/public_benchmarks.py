@@ -1097,6 +1097,21 @@ async def behind_listings(session: AsyncSession) -> set[tuple[str, UUID]]:
     return {(LISTING, benchmark_id) for benchmark_id in behind}
 
 
+async def ask_pass_listing(
+    sessions: async_sessionmaker[AsyncSession], benchmark_id: UUID
+) -> None:
+    """Ask the refresh of a benchmark's listing, if it has one, as any pass of the
+    benchmark starts; the listing's own workflow runs it, so the pass never holds it."""
+    async with sessions() as session, session.begin():
+        listed = await session.scalar(
+            sa.select(PublicBenchmark.benchmark_id).where(
+                PublicBenchmark.benchmark_id == benchmark_id
+            )
+        )
+        if listed is not None:
+            request_rebuilds(session, [(LISTING, benchmark_id)])
+
+
 async def ask_setup_listing(
     session: AsyncSession, settings_id: UUID, *, final: bool
 ) -> None:
