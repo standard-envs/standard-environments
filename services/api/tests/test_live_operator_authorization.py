@@ -319,22 +319,25 @@ async def test_rejected_private_notices_preserve_the_existing_heartbeat_deadline
     monkeypatch.setattr(live_changes, "HEARTBEAT_SECONDS", 0.4)
     factory, wakes, frames = await _stream(isolated_engine, monkeypatch, Role.DEV)
     loop = asyncio.get_running_loop()
-    armed, fired = asyncio.Event(), asyncio.Event()
-    notices: list[asyncio.TimerHandle] = []
+    armed, late = asyncio.Event(), asyncio.Event()
+    handles: list[asyncio.TimerHandle] = []
+    ticks: list[bool] = []
     timer, wake_all = wakes._wake_on_timer, wakes.wake_all
 
     async def armed_timer() -> None:
         """Start the real timer when armed, with three notices due inside its period."""
         await armed.wait()
-        notices.extend(
+        handles.extend(
             loop.call_later(delay, wakes.notify, "docs_drafts")
             for delay in (0.1, 0.2, 0.3)
         )
+        # Due after the timer's own deadline, before any a notice could reset it to.
+        handles.append(loop.call_later(0.45, late.set))
         await timer()
 
     def tick() -> None:
-        """Mark the timer's wake and keep it from waking again, then wake the stream."""
-        fired.set()
+        """Record whether this wake beat the late mark, then quiet the timer, wake."""
+        ticks.append(not late.is_set())
         monkeypatch.setattr(live_changes, "HEARTBEAT_SECONDS", _QUIET_TIMER_S)
         wake_all()
 
@@ -347,7 +350,7 @@ async def test_rejected_private_notices_preserve_the_existing_heartbeat_deadline
     try:
         armed.set()
         frame = await asyncio.wait_for(pending, timeout=_HANG_GUARD_S)
-        assert fired.is_set()
+        assert ticks == [True]
         assert frame == "event: heartbeat\ndata: {}\n\n"
         pending = asyncio.create_task(anext(frames))
         await held.answer(pending)
@@ -355,8 +358,8 @@ async def test_rejected_private_notices_preserve_the_existing_heartbeat_deadline
         if pending is not None and not pending.done():
             pending.cancel()
             await asyncio.gather(pending, return_exceptions=True)
-        for notice in notices:
-            notice.cancel()
+        for handle in handles:
+            handle.cancel()
         await frames.aclose()
 
 

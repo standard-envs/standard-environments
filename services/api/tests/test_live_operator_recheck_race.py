@@ -72,8 +72,12 @@ async def test_reconnect_resync_revalidates_operator_subscriptions(
     factory, wakes, frames = await _stream(isolated_engine, monkeypatch, Role.DEV)
     await anext(frames)
     held = _rechecks(monkeypatch, wakes)
+    # Review finding shown invalid: `_stream` builds an `OidcIdentity` and its
+    # `principal_for` is a plain method, so the class patch is what the stream calls;
+    # were either to change, the `answered` wait fails at the hang guard, never passes.
     answered = _account_answered(monkeypatch, OidcIdentity)
     await _revoke(factory, change)
+    pending = None
     try:
         wakes.resync()
         if change == "tombstoned":
@@ -101,6 +105,9 @@ async def test_reconnect_resync_revalidates_operator_subscriptions(
             assert "docs_drafts" not in wakes._by_subject
             assert "other_operator" not in wakes._by_subject
     finally:
+        if pending is not None and not pending.done():
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
         await frames.aclose()
 
 
