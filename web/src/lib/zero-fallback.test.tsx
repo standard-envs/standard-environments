@@ -5,12 +5,12 @@ import { startNavigation, type FallbackReason } from "./page-reads";
 import registry from "./page-reads.json";
 import { fallbacks } from "@/test/beacons";
 import type { DeadlineReason, LeaderboardReason } from "./zero-fallback.test-support";
-import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroAnalysisFiles, useZeroJobs, useZeroReadClient, useZeroRunGroupList } from "./zero-reads";
+import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroAnalysisFiles, useZeroJobs, useZeroReadClient, useZeroRunGroupList, useZeroTrialDisplay } from "./zero-reads";
 
 const sync = vi.hoisted(() => ({ constructFails: false, options: [] as Record<string, unknown>[], listeners: [] as ((...args: unknown[]) => void)[], connection: "connected", connectionListeners: new Set<(state: { name: string }) => void>() }));
 vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: "alice" } }) }));
 vi.mock("../../../services/zero/src/schema", () => ({ schema: {} }));
-vi.mock("../../../services/zero/src/queries", () => ({ ANALYSIS_FILE_PAGE: 2, queries: { analyses: { files: vi.fn((args) => args) }, jobs: { viewport: vi.fn((args) => args) }, runGroups: { forSource: vi.fn((args) => args) } } }));
+vi.mock("../../../services/zero/src/queries", () => ({ ANALYSIS_FILE_PAGE: 2, queries: { analyses: { files: vi.fn((args) => args) }, trials: { display: vi.fn((args) => args) }, jobs: { viewport: vi.fn((args) => args) }, runGroups: { forSource: vi.fn((args) => args) } } }));
 vi.mock("@rocicorp/zero", () => ({
   Zero: class {
     connection = { connect: vi.fn(), state: { get current() { return { name: sync.connection }; },
@@ -129,6 +129,25 @@ it("reports a complete empty file list as no-row, since REST answers in its plac
   await waitFor(() => expect(sync.listeners).toHaveLength(1));
   act(() => sync.listeners[0]([], "complete"));
   await waitFor(() => expect(fallbacks()).toEqual(["analyses.files: no-row"]));
+});
+
+it("reports a trial display read that the build cannot sync, and one Zero answers with no row", async () => {
+  /** One trial artifact's display row, which REST answers when Zero cannot. */
+  function Display() {
+    return <span>{String(useZeroTrialDisplay("t1", "a.md", true))}</span>;
+  }
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "");
+  render(<ZeroReadProvider><Display /></ZeroReadProvider>);
+  await waitFor(() => expect(fallbacks()).toEqual(["trials.display: no-url"]));
+  cleanup();
+
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  window.history.pushState({}, "", "/case-display");
+  startNavigation();
+  render(<ZeroReadProvider><Display /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  act(() => sync.listeners[0](undefined, "complete"));
+  await waitFor(() => expect(fallbacks()).toEqual(["trials.display: no-url", "trials.display: no-row"]));
 });
 
 it("reports nothing while a replica is on its way, or for a read that REST only ever overlays", async () => {

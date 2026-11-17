@@ -215,10 +215,11 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
   // REST waits while a replica will answer (`useZeroWait`), and answers once Zero says there is no row.
   const fallbackReady = Number.isFinite(freshAfter) && (!enabled || !process.env.NEXT_PUBLIC_GE_ZERO_URL || !wait || fallbackKey === key || freshAfter > 0);
   // Why REST answers in this page's place, in the order `fallbackReady` tests them; a disabled read is REST by design.
-  const reason: FallbackReason | undefined = !enabled || !args || row || !fallbackReady ? undefined
-    : !process.env.NEXT_PUBLIC_GE_ZERO_URL ? "no-url"
-      : !wait ? (zero ? "not-answering" : noClient)
-        : freshAfter > 0 ? "withdrawn" : "no-row";
+  let reason: FallbackReason | undefined;
+  if (!enabled || !args || row || !fallbackReady) reason = undefined;
+  else if (!process.env.NEXT_PUBLIC_GE_ZERO_URL) reason = "no-url";
+  else if (!wait) reason = zero ? "not-answering" : noClient;
+  else reason = freshAfter > 0 ? "withdrawn" : "no-row";
   useReportFallback(args ? readOf(args) : undefined, reason);
   return { row, updatedAt: row?.computedAt, fallbackReady, freshAfter: enabled ? freshAfter : 0 };
 }

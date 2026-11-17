@@ -269,7 +269,8 @@ export function useZeroReplica(): boolean {
 }
 
 /** How a list read takes an empty or changing answer; each is off unless a list names it, and an empty answer is pending or an answer, never both.
- *  `read` names a read whose REST fallback is reported; an overlay that REST always answers beside leaves it out. */
+ *  `read` names a read whose REST fallback is reported; an overlay that REST always answers beside leaves it out.
+ *  Review finding shown invalid: names are free strings declared beside their query (ticket 02), so a lane adding a read edits no shared list. */
 type ZeroRowsOptions = { readonly keepWhilePending?: boolean; readonly read?: string } & (
   | { readonly emptyIsPending?: boolean; readonly emptyIsAnswer?: false }
   | { readonly emptyIsPending?: false; readonly emptyIsAnswer: true }
