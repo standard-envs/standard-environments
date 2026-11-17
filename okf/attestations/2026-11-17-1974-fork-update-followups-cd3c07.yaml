@@ -33,3 +33,17 @@
   status: unknown
   method: "Dependency-only: named only because okf/architectures/benchmark-builder.md changed. Searched this note for unedited, fork_lineage, return-runs, fork_run_returns, forked_from_digest, source_draft_revision_id, holds_origin_files, remove_version and deleted version; none names them. The rest of the note was not read."
   details: "The unedited-member rule and the deleted-version case changed in the builder note; this note states neither."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/1974-fork-update-followups"
+  at: "2026-11-17T00:40:01Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited-fork pick paragraph again after the review round against fork_updates.holds_origin_files (now compares with the origin version fork.forked_from_digest names, not the followed one) and test_a_member_caught_up_past_its_lineage_is_judged_by_its_lineage; the other sections were not re-read."
+  details: "The files of a member with a deleted version are compared with the origin version its own lineage names, not the version a catch-up later moved it to, so run returns and the builder agree on which Library version it holds."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1974-fork-update-followups"
+  at: "2026-11-17T00:40:02Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed Returning a fork's runs sentence against fork_run_returns._library_parent (parent by forked_from_digest) and fork_updates.holds_origin_files (files compared with that same version); the rest of the note was not re-read."
+  details: "A line with a deleted version is judged by its files against the origin version its lineage names, the version the return is attached to."

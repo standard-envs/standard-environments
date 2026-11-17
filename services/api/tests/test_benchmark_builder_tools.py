@@ -1518,6 +1518,31 @@ async def test_a_member_whose_files_cannot_be_read_counts_as_edited(
     assert await _unedited_ids(session, bundle_storage, [updated.task_id]) == set()
 
 
+async def test_a_member_caught_up_past_its_lineage_is_judged_by_its_lineage(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A pushed edit equal to the origin's next version is caught up to it with no new
+    version, yet its lineage names the older one, whose files it does not hold."""
+    parents = await _parents(session, bundle_storage, tmp_path, 1)
+    chat = await _chat(session)
+    _, members = await _built(session, bundle_storage, chat, parents)
+    first = await session.get(Task, members[0])
+    assert first is not None
+    root = write_bundle(tmp_path / "push", name=first.qualified_name)
+    (root / "instruction.md").write_text(REWORDED)
+    pushed = (
+        await ingest_bundle(session, bundle_storage, OWNER, root, layered=True)
+    ).task
+    await _republished(session, bundle_storage, tmp_path, parents[0], image=False)
+    caught = await apply_update(
+        session, bundle_storage, OWNER, pushed.task_id, to_version=2
+    )
+    assert caught.task_id == pushed.task_id
+    await remove_version(session, first)
+
+    assert await _unedited_ids(session, bundle_storage, [pushed.task_id]) == set()
+
+
 class CountingStorage:
     """A store that counts each call made through it and serves it from *inner*."""
 

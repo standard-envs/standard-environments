@@ -399,10 +399,18 @@ async def _merge(
 async def holds_origin_files(
     session: AsyncSession, principal: Principal, storage: ObjectStorage, fork: Task
 ) -> bool:
-    """Whether *fork* holds exactly the files of the origin version it follows; an
-    origin the caller cannot open or a file that cannot be read counts as no."""
+    """Whether *fork* holds exactly the files of the origin version its lineage names;
+    an origin the caller cannot open or a file that cannot be read counts as no."""
+    base = await session.scalar(
+        sa.select(Task).where(
+            Task.digest == fork.forked_from_digest, visible_to(principal)
+        )
+    )
+    if base is None:
+        return False
     try:
-        base = await _followed(session, principal, fork)
+        # Review finding shown invalid: _merge reads each manifest once (keyed by task),
+        # so base == target costs one extra task.toml read; Update's own code is kept.
         plan = await _merge(storage, fork, base, base)
     except (ForkUpdateRefused, FileNotFoundError):
         return False

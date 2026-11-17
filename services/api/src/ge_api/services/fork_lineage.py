@@ -151,6 +151,10 @@ async def unedited_forks(
         if drafts or lineages != held:
             continue
         if held < version:
+            # Review findings shown invalid: only a member with a deleted version reads
+            # storage, its own files (the approved cost), and get_one is a primary-key
+            # load. A version's files and lineage never change, so another version's
+            # save, Update or delete cannot change this verdict.
             fork = await session.get_one(Task, task_id)
             if not await holds_origin_files(session, principal, storage, fork):
                 continue
