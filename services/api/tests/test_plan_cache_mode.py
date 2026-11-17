@@ -10,6 +10,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from test_cloud_sql_engine import _GoogleCredentials, _TokenService
 
 from ge_api.db import cloud_sql, session
 from ge_api.settings import ApiSettings
@@ -62,7 +63,11 @@ async def engine(
             return _LocalConnector(url)
 
         monkeypatch.setattr(cloud_sql, "create_async_connector", create)
-        monkeypatch.setattr(cloud_sql.CloudSqlCreator, "_credentials", lambda _: None)
+        monkeypatch.setattr(
+            cloud_sql.CloudSqlCreator,
+            "_credentials",
+            lambda _: _GoogleCredentials(_TokenService()),
+        )
         host_less = url.set(host=None, port=None, password=None)
         settings = ApiSettings(
             database_url=host_less.render_as_string(hide_password=False),
