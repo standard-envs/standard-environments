@@ -691,7 +691,54 @@ it("caps a long skew backoff at the longest delay a timer takes, so it never fir
   }
 });
 
-it("reads REST once a token mint hangs past Zero's own connect deadline", async () => {
+/** Margin so the clock's drift under `shouldAdvanceTime` never decides which side of the deadline a check lands on. */
+const MARGIN_MS = 500;
+/** Advance the fake clock by *ms*, letting the state its timers set settle. */
+const elapse = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+/** A connected replica that will deliver nothing until a test says so, under a clock the test moves. */
+const slowReplica = () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+};
+/** Show a read's answer: pending, REST, its rows' ids or paths, or its one row as JSON (which holds a revocation marker's name). */
+const shownRead = (answer: unknown) => (answer === ZERO_PENDING ? "pending" : answer === undefined ? "rest" : Array.isArray(answer) ? answer.map((row) => row.jobId ?? row.path).join(",") || "empty" : JSON.stringify(answer));
+/** The three producers that share the deadline, each with rows it can be given and the text those rows show. */
+const READS = [
+  { name: "list (useZeroRows)", useRead: () => useZeroRunList({ scope: {} }, true), rows: [runRow("a1")], shows: "a1" },
+  { name: "trial display (useZeroDisplay)", useRead: () => useZeroTrialDisplay("t1", "agent/trajectory.json", true), rows: { sourceRevision: "r1" }, shows: "r1" },
+  { name: "analysis files (useZeroAnalysisFiles)", useRead: () => useZeroAnalysisFiles("a1", true), rows: [{ analysisId: "a1", path: "a.md", digest: "sha256:x", sizeBytes: 3, narrative: true }], shows: "a.md" },
+];
+/** The deadline's cases by read state, viewer, client and lifecycle, one row per test below (the leaderboard page's are in its own file). */
+const DEADLINE_CASES = {
+  "1": "waiting on a connected replica: REST at the deadline, the client stays, the replica's rows then replace REST's",
+  "2": "waiting, the client late (mint in flight): REST at the deadline, and it stays on screen when the client mounts",
+  "3": "waiting, the mint hangs: REST at the deadline, not at the mint's own 10 s",
+  "4": "rows shown: they stay past the deadline, and nothing reads REST",
+  "5": "rows shown, the connection lost: they stay past the deadline",
+  "6": "held rows (keepWhilePending), the next window silent: the held rows stay, nothing reads REST",
+  "7": "held empty window, the next window silent: it shows until the deadline, then REST answers",
+  "8": "a complete empty answer (emptyIsAnswer): it is an answer, so it stays and nothing reads REST",
+  "9": "a grant still on its way (emptyIsPending): REST at the deadline, the replica's rows then replace REST's",
+  "10": "a revocation marker: it outranks the deadline and stays",
+  "11": "a viewer switch after the fallback: the new viewer's replica gets a wait of its own",
+  "12": "rows shown, then a viewer switch: the old viewer's rows go, and the new viewer gets a wait of its own",
+  "13": "held rows, then a viewer and id switch: no old rows show, and the new viewer gets a wait of its own",
+  "14": "an id switch for the same viewer: the next id gets a wait of its own",
+  "15": "an unmount during the wait: the timer is cleared",
+  "16": "a remount after the fallback: it waits a full deadline again",
+  "17": "disabled, then enabled: REST while disabled, a fresh wait once enabled, each time",
+  "18": "the Runs list: exactly one REST read at the deadline, then the replica's rows with no other",
+  "19": "the runs refusals and the replica flag: they do not change at the deadline",
+} as const;
+/** The table rows that have a test, filled as the tests below register. */
+const covered = new Set<string>();
+/** A test of one table row, titled by it. */
+const deadlineCase = (row: keyof typeof DEADLINE_CASES, run: () => Promise<void>) => { covered.add(row); it(`row ${row}: ${DEADLINE_CASES[row]}`, run); };
+/** A test of one table row, run once for each of the three reads. */
+const deadlineCaseEach = (row: keyof typeof DEADLINE_CASES, run: (read: (typeof READS)[number]) => Promise<void>) => { covered.add(row); it.each(READS)(`row ${row}: ${DEADLINE_CASES[row]} ($name)`, run); };
+
+deadlineCase("3", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
     vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
@@ -718,18 +765,7 @@ it("reads REST once a token mint hangs past Zero's own connect deadline", async 
   }
 });
 
-/** Margin so the clock's drift under `shouldAdvanceTime` never decides which side of the deadline a check lands on. */
-const MARGIN_MS = 500;
-/** Advance the fake clock by *ms*, letting the state its timers set settle. */
-const elapse = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
-/** A connected replica that will deliver nothing until a test says so, under a clock the test moves. */
-const slowReplica = () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
-  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
-};
-
-it("waits on a connected replica that delivers nothing until the deadline, then reads REST, and the replica's rows replace REST's", async () => {
+deadlineCase("1", async () => {
   slowReplica();
   try {
     /** Show what the runs list returns. */
@@ -751,15 +787,11 @@ it("waits on a connected replica that delivers nothing until the deadline, then 
   }
 });
 
-it.each([
-  ["list (useZeroRows)", () => useZeroRunList({ scope: {} }, true)],
-  ["trial display (useZeroDisplay)", () => useZeroTrialDisplay("t1", "agent/trajectory.json", true)],
-  ["analysis files (useZeroAnalysisFiles)", () => useZeroAnalysisFiles("a1", true)],
-])("the %s waits the same deadline, so it comes from the shared rule", async (_name, read) => {
+deadlineCaseEach("1", async ({ useRead }) => {
   slowReplica();
   try {
     /** Show what one read returns. */
-    function Probe() { return <span data-testid="read">{shownRuns(read())}</span>; }
+    function Probe() { return <span data-testid="read">{shownRead(useRead())}</span>; }
     render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
     await waitFor(() => expect(sync.listeners).toHaveLength(1));
     await elapse(ZERO_WAIT_DEADLINE_MS - MARGIN_MS);
@@ -771,7 +803,7 @@ it.each([
   }
 });
 
-it("ends the wait for a grant still on its way at the deadline too, and the board's parts replace REST's when they come", async () => {
+deadlineCase("9", async () => {
   slowReplica();
   try {
     /** Show whether the board-parts read waits, reads REST, or has rows. */
@@ -794,23 +826,23 @@ it("ends the wait for a grant still on its way at the deadline too, and the boar
   }
 });
 
-it("keeps rows that arrive before the deadline past it", async () => {
+deadlineCaseEach("4", async ({ useRead, rows, shows }) => {
   slowReplica();
   try {
-    /** Show what the runs list returns. */
-    function Probe() { return <span data-testid="runs">{shownRuns(useZeroRunList({ scope: {} }, true))}</span>; }
+    /** Show what one read returns. */
+    function Probe() { return <span data-testid="read">{shownRead(useRead())}</span>; }
     render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
     await waitFor(() => expect(sync.listeners).toHaveLength(1));
     await elapse(1_000);
-    act(() => sync.listeners[0]([runRow("a1")], "complete"));
+    act(() => sync.listeners[0](rows, "complete"));
     await elapse(ZERO_WAIT_DEADLINE_MS + MARGIN_MS);
-    expect(screen.getByTestId("runs")).toHaveTextContent("a1");
+    expect(screen.getByTestId("read")).toHaveTextContent(shows);
   } finally {
     vi.useRealTimers();
   }
 });
 
-it("keeps the rows a page shows when the connection is lost, with nothing read at the deadline", async () => {
+deadlineCase("5", async () => {
   slowReplica();
   try {
     /** Show what the runs list returns. */
@@ -826,7 +858,7 @@ it("keeps the rows a page shows when the connection is lost, with nothing read a
   }
 });
 
-it("an expiry on one read does not skip the wait of the next", async () => {
+deadlineCase("14", async () => {
   slowReplica();
   try {
     /** Show what the list returns for one id. */
@@ -847,7 +879,7 @@ it("an expiry on one read does not skip the wait of the next", async () => {
   }
 });
 
-it("an empty window kept for a silent next window shows until the deadline, then REST answers", async () => {
+deadlineCase("7", async () => {
   slowReplica();
   try {
     /** Show what one window of the list returns, keeping the last window until its own first answer. */
@@ -868,42 +900,200 @@ it("an empty window kept for a silent next window shows until the deadline, then
   }
 });
 
-it("keeps the REST read on screen when the first client mounts after the deadline", async () => {
+deadlineCaseEach("2", async ({ useRead }) => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   let release: () => void = () => undefined;
   vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { release = () => resolve(Response.json({ token: "sync-jwt", expires_at: 9999999999 })); })));
   try {
-    /** Show what the list returns for one id. */
-    function Probe() { return <span data-testid="rows">{shownRuns(useZeroRows<{ jobId: string }>("a", openRows, pickRow, true))}</span>; }
+    /** Show what one read returns. */
+    function Probe() { return <span data-testid="read">{shownRead(useRead())}</span>; }
     render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
     await elapse(ZERO_WAIT_DEADLINE_MS + MARGIN_MS);
-    expect(screen.getByTestId("rows")).toHaveTextContent("rest");
+    expect(screen.getByTestId("read")).toHaveTextContent("rest");
     release();
     await waitFor(() => expect(sync.options).toHaveLength(1));
-    expect(screen.getByTestId("rows")).toHaveTextContent("rest");
+    expect(screen.getByTestId("read")).toHaveTextContent("rest");
   } finally {
     vi.useRealTimers();
   }
 });
 
-it("a viewer switch after the deadline gives the new viewer's replica a wait of its own", async () => {
+deadlineCaseEach("11", async ({ useRead }) => {
   slowReplica();
   try {
-    /** Show what the list returns for one id. */
-    function Probe() { return <span data-testid="rows">{shownRuns(useZeroRows<{ jobId: string }>("a", openRows, pickRow, true))}</span>; }
+    /** Show what one read returns. */
+    function Probe() { return <span data-testid="read">{shownRead(useRead())}</span>; }
     const view = render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
     await waitFor(() => expect(sync.listeners).toHaveLength(1));
     await elapse(ZERO_WAIT_DEADLINE_MS + MARGIN_MS);
-    expect(screen.getByTestId("rows")).toHaveTextContent("rest");
+    expect(screen.getByTestId("read")).toHaveTextContent("rest");
     sync.userId = "bob";
     view.rerender(<ZeroReadProvider><Probe /></ZeroReadProvider>);
     await waitFor(() => expect(sync.options).toHaveLength(2));
-    expect(screen.getByTestId("rows")).toHaveTextContent("pending");
+    expect(screen.getByTestId("read")).toHaveTextContent("pending");
     await elapse(ZERO_WAIT_DEADLINE_MS - MARGIN_MS);
-    expect(screen.getByTestId("rows")).toHaveTextContent("pending");
+    expect(screen.getByTestId("read")).toHaveTextContent("pending");
     await elapse(2 * MARGIN_MS);
-    expect(screen.getByTestId("rows")).toHaveTextContent("rest");
+    expect(screen.getByTestId("read")).toHaveTextContent("rest");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+deadlineCaseEach("12", async ({ useRead, rows, shows }) => {
+  slowReplica();
+  try {
+    /** Show what one read returns. */
+    function Probe() { return <span data-testid="read">{shownRead(useRead())}</span>; }
+    const view = render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.listeners).toHaveLength(1));
+    act(() => sync.listeners[0](rows, "complete"));
+    expect(screen.getByTestId("read")).toHaveTextContent(shows);
+    sync.userId = "bob";
+    view.rerender(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.options).toHaveLength(2));
+    expect(screen.getByTestId("read")).toHaveTextContent("pending");
+    await elapse(ZERO_WAIT_DEADLINE_MS - MARGIN_MS);
+    expect(screen.getByTestId("read")).toHaveTextContent("pending");
+    await elapse(2 * MARGIN_MS);
+    expect(screen.getByTestId("read")).toHaveTextContent("rest");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+deadlineCase("6", async () => {
+  slowReplica();
+  try {
+    /** Show one window of the list, keeping the last window until its own first answer. */
+    function Probe({ id }: { id: string }) { return <span data-testid="rows">{shownRead(useZeroRows<{ jobId: string }>(id, openRows, pickRow, true, { emptyIsAnswer: true, keepWhilePending: true }))}</span>; }
+    const view = render(<ZeroReadProvider><Probe id="a" /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.listeners).toHaveLength(1));
+    act(() => sync.listeners[0]([{ jobId: "a1" }], "complete"));
+    view.rerender(<ZeroReadProvider><Probe id="b" /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.listeners).toHaveLength(2));
+    await elapse(ZERO_WAIT_DEADLINE_MS + MARGIN_MS);
+    expect(screen.getByTestId("rows")).toHaveTextContent(/^a1$/);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+deadlineCase("8", async () => {
+  slowReplica();
+  try {
+    /** Show one list that takes a complete empty answer as its answer. */
+    function Probe() { return <span data-testid="rows">{shownRead(useZeroRows<{ jobId: string }>("a", openRows, pickRow, true, { emptyIsAnswer: true }))}</span>; }
+    render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.listeners).toHaveLength(1));
+    act(() => sync.listeners[0]([], "complete"));
+    expect(screen.getByTestId("rows")).toHaveTextContent(/^empty$/);
+    await elapse(ZERO_WAIT_DEADLINE_MS + MARGIN_MS);
+    expect(screen.getByTestId("rows")).toHaveTextContent(/^empty$/);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+deadlineCase("10", async () => {
+  slowReplica();
+  try {
+    /** Show a display row and a list that each lose a granted row. */
+    function Probe() {
+      return <><span data-testid="display">{shownRead(useZeroTrialDisplay("t1", "agent/trajectory.json", true))}</span><span data-testid="rows">{shownRead(useZeroRows<{ jobId: string }>("a", openRows, pickRow, true))}</span></>;
+    }
+    render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.listeners).toHaveLength(2));
+    act(() => { sync.listeners[0]({ sourceRevision: "r1" }, "complete"); sync.listeners[1]([{ jobId: "a1" }], "complete"); });
+    act(() => { sync.listeners[0](undefined, "complete"); sync.listeners[1]([], "complete"); });
+    expect(screen.getByTestId("display")).toHaveTextContent("zeroReadRevokedAt");
+    expect(screen.getByTestId("rows")).toHaveTextContent("zeroReadRevokedAt");
+    await elapse(ZERO_WAIT_DEADLINE_MS + MARGIN_MS);
+    expect(screen.getByTestId("display")).toHaveTextContent("zeroReadRevokedAt");
+    expect(screen.getByTestId("rows")).toHaveTextContent("zeroReadRevokedAt");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+deadlineCase("13", async () => {
+  slowReplica();
+  try {
+    /** Show one window of the list, keeping the last window until its own first answer. */
+    function Probe({ id }: { id: string }) { return <span data-testid="rows">{shownRead(useZeroRows<{ jobId: string }>(id, openRows, pickRow, true, { emptyIsAnswer: true, keepWhilePending: true }))}</span>; }
+    const view = render(<ZeroReadProvider><Probe id="a" /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.listeners).toHaveLength(1));
+    act(() => sync.listeners[0]([{ jobId: "a1" }], "complete"));
+    sync.userId = "bob";
+    view.rerender(<ZeroReadProvider><Probe id="b" /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.options).toHaveLength(2));
+    expect(screen.getByTestId("rows")).toHaveTextContent(/^pending$/);
+    await elapse(ZERO_WAIT_DEADLINE_MS - MARGIN_MS);
+    expect(screen.getByTestId("rows")).toHaveTextContent(/^pending$/);
+    await elapse(2 * MARGIN_MS);
+    expect(screen.getByTestId("rows")).toHaveTextContent(/^rest$/);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+deadlineCase("15", async () => {
+  slowReplica();
+  try {
+    /** Show what the runs list returns. */
+    function Probe() { return <span data-testid="read">{shownRead(useZeroRunList({ scope: {} }, true))}</span>; }
+    const view = render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.listeners).toHaveLength(1));
+    const waiting = vi.getTimerCount();
+    view.rerender(<ZeroReadProvider>{null}</ZeroReadProvider>);
+    expect(vi.getTimerCount()).toBe(waiting - 1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+deadlineCase("16", async () => {
+  slowReplica();
+  try {
+    /** Show what the runs list returns. */
+    function Probe() { return <span data-testid="read">{shownRead(useZeroRunList({ scope: {} }, true))}</span>; }
+    const view = render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.listeners).toHaveLength(1));
+    await elapse(ZERO_WAIT_DEADLINE_MS + MARGIN_MS);
+    expect(screen.getByTestId("read")).toHaveTextContent(/^rest$/);
+    view.rerender(<ZeroReadProvider>{null}</ZeroReadProvider>);
+    view.rerender(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.listeners).toHaveLength(2));
+    expect(screen.getByTestId("read")).toHaveTextContent(/^pending$/);
+    await elapse(ZERO_WAIT_DEADLINE_MS - MARGIN_MS);
+    expect(screen.getByTestId("read")).toHaveTextContent(/^pending$/);
+    await elapse(2 * MARGIN_MS);
+    expect(screen.getByTestId("read")).toHaveTextContent(/^rest$/);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+deadlineCase("17", async () => {
+  slowReplica();
+  try {
+    /** Show one list that a page turns on and off. */
+    function Probe({ enabled }: { enabled: boolean }) { return <span data-testid="rows">{shownRead(useZeroRows<{ jobId: string }>("a", openRows, pickRow, enabled))}</span>; }
+    const view = render(<ZeroReadProvider><Probe enabled={false} /></ZeroReadProvider>);
+    expect(screen.getByTestId("rows")).toHaveTextContent(/^rest$/);
+    await elapse(ZERO_WAIT_DEADLINE_MS + MARGIN_MS);
+    for (const round of [1, 2]) {
+      view.rerender(<ZeroReadProvider><Probe enabled /></ZeroReadProvider>);
+      await waitFor(() => expect(sync.listeners).toHaveLength(round));
+      expect(screen.getByTestId("rows")).toHaveTextContent(/^pending$/);
+      await elapse(ZERO_WAIT_DEADLINE_MS - MARGIN_MS);
+      expect(screen.getByTestId("rows")).toHaveTextContent(/^pending$/);
+      await elapse(2 * MARGIN_MS);
+      expect(screen.getByTestId("rows")).toHaveTextContent(/^rest$/);
+      view.rerender(<ZeroReadProvider><Probe enabled={false} /></ZeroReadProvider>);
+      expect(screen.getByTestId("rows")).toHaveTextContent(/^rest$/);
+    }
   } finally {
     vi.useRealTimers();
   }
@@ -915,7 +1105,7 @@ const storedRun = (n: number) => ({ jobId: `00000000-0000-4000-8000-${String(n).
   dataset_id: "00000000-0000-4000-8000-000000009000", dataset_name: "example/bench", agents: ["codex"], models: ["gpt-5.4"], status: "succeeded", cancel_requested_at: null, best_reward: 1,
   solved: true, cost_usd: 0.1, last_error: null, submitted_at: "2026-08-27T02:15:00Z", started_at: null, finished_at: null, submitted_by: "viewer", trial_ids: [], human_preference: null } });
 
-it("the Runs list makes exactly one REST read at the deadline, then follows the replica's rows with no other", async () => {
+deadlineCase("18", async () => {
   slowReplica();
   installFakeEventSource();
   try {
@@ -937,7 +1127,7 @@ it("the Runs list makes exactly one REST read at the deadline, then follows the 
   }
 });
 
-it("the runs refusals and the replica flag do not change at the deadline", async () => {
+deadlineCase("19", async () => {
   slowReplica();
   installFakeEventSource();
   try {
@@ -962,3 +1152,6 @@ it("the runs refusals and the replica flag do not change at the deadline", async
   }
 });
 
+it("has a test for every row of the deadline table", () => {
+  expect([...covered].sort()).toEqual(Object.keys(DEADLINE_CASES).sort());
+});
