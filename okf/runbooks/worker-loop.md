@@ -1355,7 +1355,7 @@ A transaction whose rows span more than one family commits without projecting wh
 process can start the drain (2026-10-30). On 2026-10-30, Retry failed held an API request
 for 494 s on 55 jobs and 356 s on 63, and other requests stalled behind it. The commit
 now leaves those rows queued and, once committed, starts `ScoreDrainWorkflow`
-(`start_score_drain`, `USE_EXISTING`, so every ask joins one run) on
+(`start_score_drain`, `USE_EXISTING` with an `ask` signal, so every ask joins one run) on
 `ge-scores.<deployment>`. The `score-worker` container serves only that queue: each
 `score_drain_pass` projects one family per commit (`drain_queued`), and a change that
 arrived during a pass runs one more. Pages read the waiting rows as updating
@@ -1374,9 +1374,24 @@ per-family loop the drain makes one pass over the whole queue in which `skip_uns
 drops the rows of every family whose rows are all family-wide (a task insert or edit)
 and that holds no trial, stored outcome or stored job row, so a publish of new tasks
 projects nothing for them and marks their boards once for the whole set; a commit that
-projects in place skips the same way, and a trial that lands later queues its own row. The pass try-locks each family's `score:` advisory lock (a held lock leaves that family to the projection), rechecks under it, and runs 500 families per transaction (`SWEEP_FAMILIES`); a Harbor job counts as scoreable. The `score-drain-ask`
-row (every 5 minutes, across the whole queue) asks again while a change waits, so a
-start lost after a commit costs minutes.
+projects in place skips the same way, and a trial that lands later queues its own row. The pass try-locks each family's `score:` advisory lock (a held lock leaves that family to the projection), rechecks under it, and runs 500 families per transaction (`SWEEP_FAMILIES`); a Harbor job counts as scoreable.
+No clock asks for the drain since PR 04a (2026-11-17), which removed the `score-drain-ask`
+row. A start that joins a running drain signals it, so the drain runs one more pass even
+when its last pass read the queue empty and its completion is in flight (the server
+refuses that completion and the run replays with the ask). A failed start arms the
+process's one retry of its start pass. That pass reads `queue_waits` and starts the
+drain, and it runs again on a wait that starts at 1 s and doubles until a pass succeeds. Each process that names a starter asks
+once at start while a change waits (`ask_waiting_beside`), after its start-up projection
+when it serves scores. A pass out of its three tries no longer fails the drain: it waits
+30 s, twice as long per failed pass in a row, ended by an ask (`wait_after_failure`, shared
+with the Analyze rebuild), with the count carried through continue-as-new
+(`failed_passes`, behind the `score-drain-asks-and-failed-pass-wait` patch, adopted per
+pass by a run open across the release). A cancel during a pass ends the drain instead.
+Each ask adds history events and spends no pass, so the drain also continues as new at the
+first pass after the server suggests it (`is_continue_as_new_suggested`, behind the same
+patch), as the Analyze rebuild does; the next run opens with a pass, which answers an ask
+pending at the hand-over.
+
 
 Each row the projection inserts has a foreign key to a `trials` or `job_submissions` row.
 The key check takes `FOR KEY SHARE` on that row, and only `FOR UPDATE` blocks it. So a

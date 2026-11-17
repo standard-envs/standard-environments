@@ -36,6 +36,8 @@ def install_worker(monkeypatch, module, settings):
     if hasattr(module, "ask_owed_beside"):
         monkeypatch.setattr(module, "get_sessionmaker", lambda: "sessions")
         monkeypatch.setattr(module, "ask_owed_beside", MagicMock())
+    if hasattr(module, "ask_waiting_beside"):
+        monkeypatch.setattr(module, "ask_waiting_beside", MagicMock())
     if hasattr(module, "build_events"):
         consumer = MagicMock()
 
@@ -95,8 +97,9 @@ async def test_catalog_worker_names_its_after_commit_starters_while_it_serves(
     monkeypatch.setattr(
         dataset_main, "ImageActivities", lambda: SimpleNamespace(all=list)
     )
-    owed = MagicMock()
+    owed, waiting = MagicMock(), MagicMock()
     monkeypatch.setattr(dataset_main, "ask_owed_beside", owed)
+    monkeypatch.setattr(dataset_main, "ask_waiting_beside", waiting, raising=False)
     serving: list[bool] = []
     stop = dataset_main.asyncio.Event()
     stop.wait.side_effect = lambda: serving.append(score_drain.can_drain())
@@ -107,6 +110,8 @@ async def test_catalog_worker_names_its_after_commit_starters_while_it_serves(
     assert not score_drain.can_drain()
     # Its one start pass, for an owner whose rebuild start a dead process lost.
     owed.assert_called_once_with("sessions")
+    # And its one drain ask, for a change whose drain start a dead process lost.
+    waiting.assert_called_once_with("sessions")
 
 
 async def test_catalog_worker_ends_its_start_pass_before_disposing_the_engine(

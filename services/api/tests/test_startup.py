@@ -15,6 +15,7 @@ from test_harbor_dataset_import_cli import canonical_write_args, stub_canonical_
 import ge_api.db.background as background
 import ge_api.main as main_module
 import ge_api.services.analyze_rebuild as analyze_rebuild
+import ge_api.services.score_drain as score_drain
 import ge_core.adapters.factory as storage_factory
 from ge_api import cli
 from ge_api.deps import get_api_config
@@ -175,8 +176,8 @@ async def test_lifespan_disposes_engine_when_listener_close_fails(monkeypatch) -
 async def test_lifespan_ends_its_start_pass_before_disposing_the_engine(
     monkeypatch,
 ) -> None:
-    """The API's start runs the start pass on its own sessions; a pass still reading at
-    shutdown ends before the engine is disposed, so it never reads a disposed engine."""
+    """The API's start runs the start pass and the drain's ask on its own sessions; a
+    pass still reading at shutdown ends before the engine is disposed."""
     loop = asyncio.get_running_loop()
     running_at_dispose: list[list[asyncio.Task[object]]] = []
 
@@ -195,7 +196,8 @@ async def test_lifespan_ends_its_start_pass_before_disposing_the_engine(
             """Nothing to close."""
 
     asked: list[object] = []
-    started = asyncio.Event()
+    drain_asked: list[object] = []
+    started, drain_started = asyncio.Event(), asyncio.Event()
 
     async def owed_forever(sessions) -> int:
         """A start pass whose read never returns; records the sessions it was given."""
@@ -203,6 +205,13 @@ async def test_lifespan_ends_its_start_pass_before_disposing_the_engine(
         started.set()
         await asyncio.Event().wait()
         return 0
+
+    async def waiting_forever(sessions) -> bool:
+        """A drain ask whose read never returns; records the sessions it was given."""
+        drain_asked.append(sessions)
+        drain_started.set()
+        await asyncio.Event().wait()
+        return False
 
     async def dispose_engine() -> None:
         """Record this loop's background starts still running."""
@@ -213,12 +222,18 @@ async def test_lifespan_ends_its_start_pass_before_disposing_the_engine(
     monkeypatch.setattr(main_module, "TaskShareAuthorizationListener", Listener)
     monkeypatch.setattr(main_module, "dispose_engine", dispose_engine)
     monkeypatch.setattr(analyze_rebuild, "ask_owed_rebuilds", owed_forever)
+    monkeypatch.setattr(score_drain, "ask_waiting_drain", waiting_forever)
     app = create_app(ApiSettings())
 
     async with lifespan(app):
         await asyncio.wait_for(started.wait(), timeout=5)
+        await asyncio.wait_for(drain_started.wait(), timeout=5)
 
-    assert (asked, running_at_dispose) == ([app.state.sessionmaker], [[]])
+    assert (asked, drain_asked, running_at_dispose) == (
+        [app.state.sessionmaker],
+        [app.state.sessionmaker],
+        [[]],
+    )
 
 
 async def test_lifespan_disposes_engine_when_artifact_storage_close_fails(

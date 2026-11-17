@@ -41,7 +41,7 @@ from ge_api.services.plugin_events import launch_event
 from ge_api.services.repo_sources import github_app_config
 from ge_api.services.run_outputs import REMOTE_PHASE_LANES
 from ge_api.services.runner_handles import PostgresHandleStore
-from ge_api.services.score_drain import set_score_drain_starter
+from ge_api.services.score_drain import ask_waiting_beside, set_score_drain_starter
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_api.services.watched_groups import launch_watched_groups
@@ -447,6 +447,10 @@ async def serve(settings: WorkerSettings) -> None:
             # serve() builds ~20 services first and a test would check stubs; the score
             # worker's wiring test and the API and orchestrator shutdown tests hold it.
             ask_owed_beside(sessionmaker, score_leftovers)
+            # Start the drain if a dead process lost its start and a change still waits.
+            # Review (PR 04a, no serve() test of this call): as for the pass above,
+            # Tests rule 8 rules it out; the API and orchestrator startup tests hold it.
+            ask_waiting_beside(sessionmaker, score_leftovers)
             # A local supervisor's exit wakes its job's workflow (KTD7).
             service.watch_supervisors(asyncio.get_running_loop(), activities.wake)
             # One pass per start: a deploy that moved the runner contract starts its

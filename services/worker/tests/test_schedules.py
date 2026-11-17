@@ -868,3 +868,12 @@ def test_no_row_re_asks_analyze_rebuilds_on_a_timer() -> None:
 
     assert "analyze-rebuild-ask" not in rows
     assert "ask_for_analyze_rebuilds" not in {row.method for row in rows.values()}
+
+
+def test_no_row_re_asks_the_score_drain_on_a_timer() -> None:
+    """A commit that queues scores asks for the drain, a failed start retries, each
+    process start asks once, and the drain answers every ask, so no clock asks."""
+    rows = {row.schedule_id: row for row in housekeeping(WorkerSettings())}
+
+    assert "score-drain-ask" not in rows
+    assert "ask_for_score_drain" not in {row.method for row in rows.values()}

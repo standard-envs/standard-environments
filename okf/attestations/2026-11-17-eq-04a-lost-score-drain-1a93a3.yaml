@@ -1,0 +1,84 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-04a-lost-score-drain"
+  at: "2026-11-17T05:22:24Z"
+  kind: reread
+  status: pass
+  method: "Read the score drain passage of worker-loop.md (the bulk-change section through the drain's recovery), temporal-orchestration.md's housekeeping row list, starter and queue lines and the AnalyzeBoardRebuildWorkflow paragraph, and analyze-board.md's failed-pass paragraph against score_drain.py, temporal_control.py, db/background.py, the three process entry points, ge_worker/workflows/score_drain.py, retry.py, analyze_rebuild.py and schedules.py; searched each whole note for score-drain-ask, ask_for_score_drain, ask_score_drain and REBUILD_GAP; the rest of each note was not re-read."
+  details: "No row asks for the score drain: a start signals a running drain for one more pass, a failed start retries the process's start pass (queue_waits, then start), the API, worker and orchestrator ask once at start while a change waits, and a pass out of tries waits 30 s doubling (wait_after_failure, shared with the Analyze rebuild, failed_passes, score-drain-asks-and-failed-pass-wait patch)."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-04a-lost-score-drain"
+  at: "2026-11-17T05:22:24Z"
+  kind: reread
+  status: pass
+  method: "Read the score drain passage of worker-loop.md (the bulk-change section through the drain's recovery), temporal-orchestration.md's housekeeping row list, starter and queue lines and the AnalyzeBoardRebuildWorkflow paragraph, and analyze-board.md's failed-pass paragraph against score_drain.py, temporal_control.py, db/background.py, the three process entry points, ge_worker/workflows/score_drain.py, retry.py, analyze_rebuild.py and schedules.py; searched each whole note for score-drain-ask, ask_for_score_drain, ask_score_drain and REBUILD_GAP; the rest of each note was not re-read."
+  details: "No row asks for the score drain: a start signals a running drain for one more pass, a failed start retries the process's start pass (queue_waits, then start), the API, worker and orchestrator ask once at start while a change waits, and a pass out of tries waits 30 s doubling (wait_after_failure, shared with the Analyze rebuild, failed_passes, score-drain-asks-and-failed-pass-wait patch)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-04a-lost-score-drain"
+  at: "2026-11-17T05:22:24Z"
+  kind: reread
+  status: pass
+  method: "Read the score drain passage of worker-loop.md (the bulk-change section through the drain's recovery), temporal-orchestration.md's housekeeping row list, starter and queue lines and the AnalyzeBoardRebuildWorkflow paragraph, and analyze-board.md's failed-pass paragraph against score_drain.py, temporal_control.py, db/background.py, the three process entry points, ge_worker/workflows/score_drain.py, retry.py, analyze_rebuild.py and schedules.py; searched each whole note for score-drain-ask, ask_for_score_drain, ask_score_drain and REBUILD_GAP; the rest of each note was not re-read."
+  details: "No row asks for the score drain: a start signals a running drain for one more pass, a failed start retries the process's start pass (queue_waits, then start), the API, worker and orchestrator ask once at start while a change waits, and a pass out of tries waits 30 s doubling (wait_after_failure, shared with the Analyze rebuild, failed_passes, score-drain-asks-and-failed-pass-wait patch)."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/eq-04a-lost-score-drain"
+  at: "2026-11-17T05:22:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because temporal-orchestration.md, the API's main.py or temporal_control.py changed. Searched each for score drain, score-drain, start_score_drain, queue_waits, start pass, ask_owed, wait_after_failure and failed pass: live-events.md names the score drain only as the scores live event and the Analyze rebuild's start pass, both unchanged; the other five have no match. None of the six was re-read."
+  details: "No text in these notes describes the score drain's start, its 5-minute row, its start pass or the failed-pass wait this PR changed."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/eq-04a-lost-score-drain"
+  at: "2026-11-17T05:22:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because temporal-orchestration.md, the API's main.py or temporal_control.py changed. Searched each for score drain, score-drain, start_score_drain, queue_waits, start pass, ask_owed, wait_after_failure and failed pass: live-events.md names the score drain only as the scores live event and the Analyze rebuild's start pass, both unchanged; the other five have no match. None of the six was re-read."
+  details: "No text in these notes describes the score drain's start, its 5-minute row, its start pass or the failed-pass wait this PR changed."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-04a-lost-score-drain"
+  at: "2026-11-17T05:22:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because temporal-orchestration.md, the API's main.py or temporal_control.py changed. Searched each for score drain, score-drain, start_score_drain, queue_waits, start pass, ask_owed, wait_after_failure and failed pass: live-events.md names the score drain only as the scores live event and the Analyze rebuild's start pass, both unchanged; the other five have no match. None of the six was re-read."
+  details: "No text in these notes describes the score drain's start, its 5-minute row, its start pass or the failed-pass wait this PR changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-04a-lost-score-drain"
+  at: "2026-11-17T05:22:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because temporal-orchestration.md, the API's main.py or temporal_control.py changed. Searched each for score drain, score-drain, start_score_drain, queue_waits, start pass, ask_owed, wait_after_failure and failed pass: live-events.md names the score drain only as the scores live event and the Analyze rebuild's start pass, both unchanged; the other five have no match. None of the six was re-read."
+  details: "No text in these notes describes the score drain's start, its 5-minute row, its start pass or the failed-pass wait this PR changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-04a-lost-score-drain"
+  at: "2026-11-17T05:22:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because temporal-orchestration.md, the API's main.py or temporal_control.py changed. Searched each for score drain, score-drain, start_score_drain, queue_waits, start pass, ask_owed, wait_after_failure and failed pass: live-events.md names the score drain only as the scores live event and the Analyze rebuild's start pass, both unchanged; the other five have no match. None of the six was re-read."
+  details: "No text in these notes describes the score drain's start, its 5-minute row, its start pass or the failed-pass wait this PR changed."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/eq-04a-lost-score-drain"
+  at: "2026-11-17T05:22:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because temporal-orchestration.md, the API's main.py or temporal_control.py changed. Searched each for score drain, score-drain, start_score_drain, queue_waits, start pass, ask_owed, wait_after_failure and failed pass: live-events.md names the score drain only as the scores live event and the Analyze rebuild's start pass, both unchanged; the other five have no match. None of the six was re-read."
+  details: "No text in these notes describes the score drain's start, its 5-minute row, its start pass or the failed-pass wait this PR changed."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-04a-lost-score-drain"
+  at: "2026-11-17T05:23:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed. Searched it for score drain, score-drain, start pass, wait_after_failure, REBUILD_GAP, failed pass and drain: its matches are a scored run finishing its tile and the campaign-reconcile sweep, neither touched here. Not re-read."
+  details: "No text in this note describes the Analyze rebuild's failure wait or the score drain this PR changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-04a-lost-score-drain"
+  at: "2026-11-17T05:56:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read the score drain paragraph of worker-loop.md and temporal-orchestration.md's score drain sentence and AnalyzeBoardRebuildWorkflow paragraph against ge_worker/workflows/score_drain.py after the hand-over fix (is_continue_as_new_suggested read before each pass, behind the score-drain-asks-and-failed-pass-wait patch); the rest of each note was not re-read."
+  details: "The score drain continues as new when the server suggests it, since each start's ask adds history without a pass; the next run opens with a pass that answers an ask pending at the hand-over."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-04a-lost-score-drain"
+  at: "2026-11-17T05:56:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read the score drain paragraph of worker-loop.md and temporal-orchestration.md's score drain sentence and AnalyzeBoardRebuildWorkflow paragraph against ge_worker/workflows/score_drain.py after the hand-over fix (is_continue_as_new_suggested read before each pass, behind the score-drain-asks-and-failed-pass-wait patch); the rest of each note was not re-read."
+  details: "The score drain continues as new when the server suggests it, since each start's ask adds history without a pass; the next run opens with a pass that answers an ask pending at the hand-over."
