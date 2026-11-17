@@ -11,7 +11,12 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_analyze_board_marks import _starter_down_for
 
 from ge_api.db import background
-from ge_api.services import analyze_parts, analyze_rebuild, analyze_stats
+from ge_api.services import (
+    analyze_parts,
+    analyze_rebuild,
+    analyze_stats,
+    public_benchmarks,
+)
 from ge_api.services.analyze_rebuild import request_rebuilds
 
 
@@ -28,8 +33,14 @@ def _start_pass_reads(monkeypatch, owing: set[tuple], failures: int = 0) -> list
         return set(owing)
 
     monkeypatch.setattr(analyze_stats, "marked_owners", scan)
+    monkeypatch.setattr(public_benchmarks, "behind_listings", _no_listing_behind)
     monkeypatch.setattr(analyze_rebuild, "_sessions", nullcontext, raising=False)
     return reads
+
+
+async def _no_listing_behind(_session) -> set[tuple]:
+    """The start pass's listing read, finding every listing current."""
+    return set()
 
 
 async def test_a_failed_start_keeps_the_mark_and_the_start_pass_retries_it(
@@ -105,6 +116,7 @@ async def test_a_start_failing_while_the_retry_runs_runs_the_pass_once_more(
         return {owner}
 
     monkeypatch.setattr(analyze_stats, "marked_owners", scan)
+    monkeypatch.setattr(public_benchmarks, "behind_listings", _no_listing_behind)
     monkeypatch.setattr(analyze_rebuild, "_sessions", nullcontext, raising=False)
     analyze_rebuild._retry_start_pass()
     await background.drain_beside()

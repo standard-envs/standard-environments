@@ -955,6 +955,13 @@ authorization and durable evidence rules.
   failure-only backoff (`retry_beside`), and a start lost with its process is made by the next process's
   start pass (`ask_owed_rebuilds`), so no read asks and the 5 s re-check is no retry. The
   worker's 5-minute `analyze-rebuild-ask` row did that from 2026-11-14 to 2026-11-16.
+  A public listing's refresh is asked in the same way (2026-11-17), as the owner kind
+  `listing` keyed by its benchmark. The asks are a commit that asks a listed benchmark's
+  pass, the start of each of that benchmark's passes, the stamp that stores its setup's
+  board, and a change to its name or labels. A lost start of a listing behind its setup is
+  recovered by the start pass, which reads each listing whose setup was stamped built after
+  its last refresh began; a lost start of a name or label ask waits for the next of these.
+  A stamp that leaves no mark skips the listing's gap.
   `web/src/lib/zero-reads.tsx` renews its sync credential after 4 min, retries failed or
   revoked connections after 30 s and skewed ones after 30 s, then 60, doubling up to the
   longest delay a timer takes (back to 30 once a client runs a whole refresh unskewed), and gives each token mint Zero's own 10 s connect

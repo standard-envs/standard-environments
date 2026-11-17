@@ -461,7 +461,7 @@ a section `BOARD_SECTIONS` names, holds a usage round without a field
 `USAGE_ROUND_FIELDS` names, or holds statistics without a field `STATS_FIELDS` names
 (`task_corr_marks`, which every statistics pass writes since the 2026-11-03 significance
 change), and asks its owner's rebuild, in one commit (`backfill_board_sections`). The
-control worker's own start, not this step, asks a pass, marking no board, of each public
+control worker's own start, not this step, asks the refresh (kind `listing`) of each public
 listing missing a part's digest or stored under an older shape of the public models or figure precision
 (`ask_unsourced_listings`; `okf/datasets/custom-benchmarks.md`), so no older release's
 control worker still serving during a deployment can run that pass. On
@@ -1095,8 +1095,8 @@ setup a build has not yet cleared). At shutdown each of those processes cancels 
 pass, its retry and every start still running, then disposes its engine (`stop_beside`);
 the marks keep that work for the next process's start pass. The CLI, a short process, runs
 no start pass and starts no workflow: at the command's end it runs each pass its commits
-asked for, a benchmark's or a dataset's, and refreshes a benchmark's listing
-(`_run_asked_passes`). A step that failed there is logged as a warning and its marks
+asked for, a benchmark's, a dataset's or a listing's, the listings last, so a listing reads
+the boards those passes stored (`_run_asked_passes`). A step that failed there is logged as a warning and its marks
 wait for the next write or process start. Until 2026-11-16 the CLI dropped a dataset's ask,
 which the 5-minute pass below then recovered. From
 2026-11-14 to 2026-11-16 the worker's housekeeping loop ran that pass every 5 minutes
@@ -1124,7 +1124,7 @@ lock and starts no workflow.
 
 A pass that fails waits and runs again (2026-11-16). A pass in which a board or a model
 setup failed keeps those marks and reports it with a non-retryable
-`AnalyzeRebuildStepFailed`, raised after the listing refresh, and a pass that runs out of
+`AnalyzeRebuildStepFailed`, raised after the watched-group check, and a pass that runs out of
 its three attempts fails the same way. The run then waits 30 s (`FIRST_FAILURE_WAIT`) before the
 next pass, twice as long after each failed pass in a row with no ceiling (past the longest
 timer Temporal holds, a protobuf Duration, which 35 failures in a row pass, it waits for
@@ -1139,9 +1139,34 @@ its start, so it adopts the wait at its first live failed pass instead (a patch 
 pass, `analyze-rebuild-failed-pass-wait/<n>`); an older history whose pass failed still
 replays the failure it took. A watched group's finished run asks for the same workflow
 from `drain`, and a pass with no new mark then runs `launch_watched_groups` ("Watched groups").
-A benchmark's pass ends by refreshing its public listing, if it has one, in its own transaction,
-even when `launch_watched_groups` raised, and a failed refresh raises for the pass's retry
-(`refresh_listed`, "The public site's listing" in `okf/datasets/custom-benchmarks.md`).
+A public listing's refresh is its own owner, of kind `listing` and keyed by the listed
+benchmark, so it runs in its own workflow (`analyze-rebuild-listing-{benchmark}`) and no
+board's pass delays it (2026-11-17, issue #2008: the refresh ran in a pass's `finally`, which a
+pass cancelled at its 30-minute limit never reached). Its pass is `refresh_listed`, in one
+transaction. A failed refresh fails that pass, which waits and runs again as above. Four
+kinds of event ask for it:
+
+- a commit that asks a listed benchmark's pass: a `before_commit` listener
+  (`ask_listings_on_commit`) reads which of the commit's benchmarks are listed and asks
+  their refreshes, with the run's end passed on;
+- the start of each benchmark pass (`ask_pass_listing`, from the worker's activity), so a
+  pass no commit asked, such as one the start pass starts, a rerun or an activity retry,
+  still refreshes the page as each pass did before. That refresh reads the boards as they
+  stood when the pass began; the listed setup's stamp below carries what the pass built;
+- the stamp that stores the listed setup's board (`_stamp_built`, `ask_setup_listing`). A
+  benchmark's pass builds its model setups first, so a group step that hangs never delays
+  the page's leaderboard. A stamp that leaves no mark skips the listing's 30 s gap, as a
+  run's last job does, so the refresh follows the stored board at once; a stamp that
+  leaves a mark asks with the gap, since another build follows;
+- a change only the listing shows, such as a rename, labels or a publication. These ask for
+  the listing alone and run no board's pass (`refresh_listings`, `set_listed`).
+
+The start pass also starts each listing whose setup's stamp (`LeaderboardModelSettings.computed_at`)
+is after its `refreshed_at` (`behind_listings`), so a lost start is recovered as a lost rebuild
+start is ("The public site's listing" in `okf/datasets/custom-benchmarks.md`). A refresh sets
+`refreshed_at` to its transaction's start on the database's clock. The board's own
+`computed_at` is its build transaction's start, so a refresh that read the old board while
+the build ran could be later than it; the stamp is written only after the build commits.
 
 A pass over a board that did not change writes no row: `_store_board` compares the row (the
 pass loads its deferred page columns for this) and `store_parts` compares each part's digest,
@@ -1174,8 +1199,8 @@ counts `again`, `groups`, `partitions`, `held` and `setups`, then `groups_ms`, `
 
 The `_ms` fields are two families. The **phases** (`REBUILD_PHASES`) say where in the pass
 the time went and do not overlap: the group steps of `_rebuild_marked`, the judge step,
-`rebuild_model_group_settings`, the watched-group check and the public listing refresh (the
-last two run only in the worker activity and the CLI), and `other_ms`, the pass's time less
+`rebuild_model_group_settings`, the watched-group check (only in the worker activity) and
+the public listing refresh, which only a `kind=listing` pass has, and `other_ms`, the pass's time less
 the five phases. The listing refresh is one phase and is not split further. Each field is
 rounded to a millisecond on its own, so `total_ms` is logged as the sum of the five logged
 phases and `other_ms`, and the line always adds up; it can differ from the pass's clock time

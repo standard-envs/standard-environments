@@ -10,6 +10,7 @@ from test_public_benchmarks import _listed, _parts, _refresh
 
 from ge_api.db.tables import PublicBenchmarkPart, TaskTaxonomyAssignment
 from ge_api.services import analyze_stats, public_benchmarks
+from ge_api.services.analyze_rebuild import LISTING
 from ge_api.services.public_benchmarks import ANALYSIS, LEADERBOARD, MEASURES
 from ge_core.ports.runner import RunStatus
 
@@ -58,9 +59,7 @@ async def test_a_listing_on_an_older_shape_is_asked_once_and_gains_the_new_field
     }
     page = listing.source_digests[LEADERBOARD]
     await session.flush()
-    assert await _startup(session, monkeypatch) == {
-        ("benchmark", benchmark.benchmark_id)
-    }
+    assert await _startup(session, monkeypatch) == {(LISTING, benchmark.benchmark_id)}
     await _pass(session, listing, benchmark)
     rows = (await _parts(session, listing))[LEADERBOARD]["rows"]
     assert rows and all(set(added) <= set(row) for row in rows)
@@ -121,9 +120,7 @@ async def test_only_the_control_start_asks_an_owed_listing_pass(
     await session.flush()
     step = analyze_stats.backfill_board_sections
     assert await _startup(session, monkeypatch, step) == set()
-    assert await _startup(session, monkeypatch) == {
-        ("benchmark", benchmark.benchmark_id)
-    }
+    assert await _startup(session, monkeypatch) == {(LISTING, benchmark.benchmark_id)}
     await _pass(session, listing, benchmark)
     assert listing.source_digests[public_benchmarks.SHAPE] == (
         public_benchmarks._SHAPE_DIGEST

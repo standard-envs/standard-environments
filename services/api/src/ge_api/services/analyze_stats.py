@@ -2145,8 +2145,8 @@ async def _refresh_benchmark_group(
 async def rebuild_benchmark(
     sessions: async_sessionmaker[AsyncSession], benchmark_id: UUID
 ) -> RebuildPass:
-    """Rebuild a custom benchmark's marked or missing group boards, each in its own
-    commit, then its judge pairing and model setups."""
+    """Rebuild a custom benchmark's model setups, then its marked or missing group
+    boards, each in its own commit, then its judge pairing; a listing reads a setup."""
 
     async def read_saved(session: AsyncSession) -> list[Any]:
         """The benchmark's saved groups by id, none once it is gone."""
@@ -2164,6 +2164,17 @@ async def rebuild_benchmark(
         if current is not None:
             await _refresh_judge(session, current)
 
+    # Setups first: a setup's build reads no group or judge board, and its stamp asks
+    # the listing's refresh, which a hung group step after it no longer delays (#2008).
+    # Review (PR 07, a failed setup read now skips the group boards) does not hold:
+    # a failed read in the group step skipped the setups before; items fail alone.
+    # Review (PR 07, the listing reads boards built after the stamp) does not hold: it
+    # reads only the setup's board (`_stored_measures`) and live rows.
+    # Review (PR 07, a score landing in a hung group step waits for its setup) does not
+    # hold as a defect: the hung attempt ends at its 30-minute limit and the next one
+    # builds setups first; the private pass's own speed is outside PR 07's spec.
+    with pass_lap("setups"):
+        setups = await rebuild_model_group_settings(sessions, "benchmark", benchmark_id)
     remarked = await _rebuild_marked(
         sessions,
         ("benchmark", benchmark_id),
@@ -2179,8 +2190,6 @@ async def rebuild_benchmark(
         refresh_group,
         refresh_judge,
     )
-    with pass_lap("setups"):
-        setups = await rebuild_model_group_settings(sessions, "benchmark", benchmark_id)
     return remarked | setups
 
 

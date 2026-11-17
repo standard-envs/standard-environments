@@ -203,8 +203,10 @@ async def _stamp_built(
     stamp: datetime,
     left: bool,
 ) -> None:
-    """Stamp a setup built, in a transaction that holds only its row: it stays dirty
-    when a mark is *left* or its row moved from *stamp* while the build ran."""
+    """Stamp a setup built, in a transaction that holds only its row, and ask its
+    listing's refresh; it stays dirty when a mark is *left* or its row moved."""
+    from ge_api.services.public_benchmarks import ask_setup_listing
+
     row = LeaderboardModelSettings
     values: dict[str, Any] = {"computed_at": sa.func.now()}
     if left:
@@ -217,6 +219,7 @@ async def _stamp_built(
         await session.execute(
             sa.update(row).where(row.id == settings_id).values(**values)
         )
+        await ask_setup_listing(session, settings_id, final=not left)
 
 
 async def rebuild_model_group_settings(

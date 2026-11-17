@@ -76,6 +76,9 @@ async def test_model_settings_participate_without_any_standard_board(session, us
     """A settings row alone gives its benchmark a durable, discoverable rebuild mark."""
     benchmark, tasks = await _benchmark(session, 1)
     settings, _ = await _settings(session, benchmark, tasks)
+    # The seed's own commit projects its scores, as production's does; otherwise the
+    # pass's first commit, the setup's build, would project them and re-mark the setup.
+    await drain_score_queue(session, rebuild=False)
     assert ("benchmark", benchmark.benchmark_id) in await analyze_stats.marked_owners(
         session
     )
