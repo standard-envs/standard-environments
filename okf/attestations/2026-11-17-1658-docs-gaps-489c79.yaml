@@ -1,0 +1,14 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1658-docs-cli-pointers"
+  at: "2026-11-17T00:37:28Z"
+  kind: reread
+  status: pass
+  method: "Re-read the CLI install passage of Initial guides against cli.json (cli-set-up-p), the five guides' first `$ se` code blocks and their new pointers (validate-and-push-create-and-upload-cli, settings-api-keys-use-it-with-the-cli-install, harnesses-my-harnesses-li-3, grading-programmatic-criteria-p-2, import-from-github-mark-tasks-as-validated-p), and test_docs_seed_content.py::test_every_guide_that_runs_se_links_the_cli_setup_before_its_first_command, which fails on main for grading and passes here. The rest of the note was not re-read."
+  details: "Initial guides: every guide that runs se links the CLI guide's Set up first (issue #1658)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1658-docs-cli-pointers"
+  at: "2026-11-17T00:40:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read the CLI install passage of Initial guides against cli.json (cli-set-up-p, cli-set-up-p-3), the five guides' first `$ se` code blocks and their pointer paragraphs (validate-and-push-create-and-upload-cli, settings-api-keys-use-it-with-the-cli-install, harnesses-my-harnesses-li-3, grading-programmatic-criteria-cli, import-from-github-mark-tasks-as-validated-cli), and test_docs_seed_content.py (the pointer test fails on main's guides and when a pointer loses its Set up wording; the CLI test fails without cli-set-up-p-3). The rest of the note was not re-read."
+  details: "Initial guides: every guide that runs se links the CLI guide's Set up first, and Set up says bare se is uv run se or the activated .venv (issue #1658)."
