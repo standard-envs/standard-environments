@@ -9,7 +9,7 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
-from test_fork_origin import ADMIN, FORKER, OWNER, _fork_into_benchmark
+from test_fork_origin import ADMIN, FORKER, _fork_into_benchmark
 from test_fork_update import (
     DOCKERFILE,
     FIXED_DOCKERFILE,
@@ -29,7 +29,6 @@ from ge_api.db.tables import (
     Task,
     TaskDraft,
 )
-from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services.bundles import ingest_bundle
 from ge_api.testing import SHARED_TASK_BUNDLE_DIR, as_user, write_bundle
 from ge_core.bundle import bundle_entries, read_bundle_files
@@ -496,18 +495,15 @@ async def test_an_origin_change_to_a_file_the_digest_skips_reaches_the_forks_ver
 
 
 @pytest.mark.parametrize(
-    ("owner", "holder", "state", "named"),
+    ("owner", "state", "refused"),
     [
-        (FORKER, "own", ("published",), True),
-        (FORKER, "own", ("published", "archived"), True),
-        (FORKER, "own", ("archived",), True),
-        (FORKER, "own", ("deleting",), True),
-        (FORKER, "theirs", (), False),
-        (FORKER, "theirs", ("published", "archived"), False),
-        (FORKER, "shared", (), True),
-        (ADMIN, "own", ("published",), None),
-        (ADMIN, "own", ("published", "archived"), True),
-        (ADMIN, "theirs", (), True),
+        (FORKER, ("published",), True),
+        (FORKER, ("published", "archived"), True),
+        (FORKER, ("archived",), True),
+        (FORKER, ("deleting",), True),
+        (ADMIN, ("published",), False),
+        (ADMIN, ("published", "archived"), True),
+        (ADMIN, ("deleting",), True),
     ],
 )
 async def test_a_benchmark_a_save_leaves_on_a_version_keeps_it_through_an_update(
@@ -517,33 +513,18 @@ async def test_a_benchmark_a_save_leaves_on_a_version_keeps_it_through_an_update
     bundle_storage,
     tmp_path: Path,
     owner: str,
-    holder: str,
     state: tuple[str, ...],
-    named: bool | None,
+    refused: bool,
 ) -> None:
-    """A benchmark a save leaves on the version (repoint_members) keeps its files: the
-    update is refused, naming the benchmark only to a caller who can open it."""
+    """A benchmark a save leaves on the version (repoint_members) keeps its files, so
+    the update is refused; members are their owner's versions, so it is the caller's."""
     origin = await _origin(session, bundle_storage, tmp_path / "v1")
     fork_id, benchmark_id = await _fork_into_benchmark(client, origin, user=owner)
     draft = await _edit(client, fork_id, "instruction.md", "Shared wording.\n", owner)
     edited_id = await _save(client, draft, user=owner)
     assert await _member_ids(session, benchmark_id) == [UUID(edited_id)]
-    edited = await session.get(Task, UUID(edited_id))
-    assert edited is not None
-    if holder == "own":
-        benchmark = await session.get(CustomBenchmark, UUID(benchmark_id))
-        assert benchmark is not None
-    else:
-        benchmark = await _listing(session, edited, OWNER, "Their set")
-        if holder == "shared":
-            session.add(
-                CustomBenchmarkShare(
-                    benchmark_id=benchmark.benchmark_id,
-                    user_id=owner,
-                    granted_by=OWNER,
-                    can_edit=False,
-                )
-            )
+    benchmark = await session.get(CustomBenchmark, UUID(benchmark_id))
+    assert benchmark is not None
     now = datetime.now(UTC)
     if "published" in state:
         benchmark.visibility, benchmark.published_at = "public", now
@@ -562,44 +543,21 @@ async def test_a_benchmark_a_save_leaves_on_a_version_keeps_it_through_an_update
 
     applied = await _update(client, edited_id, user=owner)
 
+    edited = await session.get(Task, UUID(edited_id))
+    assert edited is not None
     await session.refresh(edited)
     mode = (await _modes(bundle_storage, edited))[TEST_SH]
-    if named is None:
+    if refused:
+        assert applied.status_code == 409, applied.text
+        assert applied.json()["detail"] == (
+            'the benchmark "Tuning set" keeps this version, so this update cannot '
+            "change its files in place"
+        )
+        assert mode == 0o644
+    else:
         assert applied.status_code == 200, applied.text
         assert applied.json()["task_id"] == edited_id
         assert mode == 0o755
-    else:
-        reason = "keeps this version, so this update cannot change its files in place"
-        assert applied.status_code == 409, applied.text
-        assert applied.json()["detail"] == (
-            f'the benchmark "{benchmark.name}" {reason}'
-            if named
-            else f"a benchmark {reason}"
-        )
-        assert mode == 0o644
-
-
-async def _listing(session, task: Task, owner: str, name: str) -> CustomBenchmark:
-    """*owner*'s private benchmark *name* whose task list holds *task*."""
-    benchmark = CustomBenchmark(
-        owner_id=owner,
-        name=name,
-        domain_keys=["software_computing"],
-        capability_keys=["coding_software_maintenance"],
-        taxonomy_version="v1",
-    )
-    session.add(benchmark)
-    await session.flush()
-    session.add(
-        CustomBenchmarkTask(
-            benchmark_id=benchmark.benchmark_id,
-            ordinal=0,
-            task_id=task.task_id,
-            task_digest=task.digest,
-        )
-    )
-    await session.flush()
-    return benchmark
 
 
 async def _pushed_at_0644(session, client, storage, root: Path) -> Task:

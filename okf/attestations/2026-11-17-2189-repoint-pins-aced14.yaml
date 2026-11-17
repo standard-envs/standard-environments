@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: Named because docs_seed/tasks.json changed. Searched the body for tasks.json, fork, content digest and keep my copy; no hits. This change edits three Update guide sentences only. Nothing else read."
   details: "No note text changes."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/2189-repoint-pins"
+  at: "2026-11-17T19:29:47Z"
+  kind: reread
+  status: pass
+  method: "Read the re-point passage's ownership claim against every writer of custom_benchmark_tasks: _owned_versions (create and append require the owner's versions), append_forks (owner's own forks), repoint_members' UPDATE (to a version mint_task_from_revision gives the draft's contributor, which must equal the base's), and follow_pushed_version (only the pusher's own); and the save passage's 'ones the saver may not edit' against moves_on_save's benchmark_access(edit) clause."
+  details: "Holders of a version are the caller's own under Update; another account's holder and the generic reason are unreachable, so the passage says the read check stays as a guard."

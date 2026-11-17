@@ -806,8 +806,8 @@ it still uses; a fork draft's save inherits its parent's the same way, as a one-
 same draft saves again as the one after. A fork draft's lineage cannot change, so its next
 save answers 409 and the next version is edited from the saved task's own draft. Each benchmark holding the old version that `moves_on_save` selects
 moves to the new one and gets a fresh `updated_at`: the old version's owner's live benchmarks the
-saver may edit, published ones only when an admin saves. Archived ones, ones being deleted, other
-accounts' and (for a non-admin) published ones keep the version they held.
+saver may edit, published ones only when an admin saves. Archived ones, ones being deleted, ones the
+saver may not edit and (for a non-admin) published ones keep the version they held.
 A push of the owner's next version (`se push`: an upload session's
 `POST /uploads/{id}/finalize`, or `POST /bundles` for a packed bundle) is followed
 the same way (`private_versions.follow_pushed_version`, which the save shares): after
@@ -1159,11 +1159,13 @@ saves, above): its `archive_digest`
 moves to the merged manifest under the row lock `_sources` already holds (the column is in no unique
 index, so the update needs no stronger lock than FOR NO KEY UPDATE), and a clean draft follows it
 through `_follow_draft` as after a save. While a benchmark that a save would leave on that version holds it (not `moves_on_save`,
-the predicate `repoint_members` uses: an archived one, one being deleted, another account's, or a
-published one unless the caller is an admin), `_refuse_kept` refuses this with 409, admins included
-where a save would leave the benchmark too. The reason names the benchmark when the caller can read
-it (`benchmark_access`, ordered by its label, since an admin's is a bare `true` that ORDER BY
-refuses), else "a benchmark keeps this version"; the lookup takes no lock. Runs already launched keep the manifest their run group
+the predicate `repoint_members` uses: an archived one, one being deleted, or a published one unless
+the caller is an admin), `_refuse_kept` refuses this with 409, admins included where a save would
+leave the benchmark too. Members are versions their benchmark's owner contributed (`_owned_versions`,
+`append_forks`, and a save keeps the draft's contributor) and Update is owner-only, so each holder is
+the caller's own and the reason names it. The `benchmark_access` check, ordered by its label since an
+admin's is a bare `true` that ORDER BY refuses, still keeps a name from a caller who could not open it
+("a benchmark keeps this version"). The lookup takes no lock. Runs already launched keep the manifest their run group
 pinned, and a grading retry that named the earlier manifest still binds its grader to this
 version on Batch ingest (`okf/architectures/two-vm-gcp-batch.md`;
 `test_a_regrade_keeps_its_version_after_an_update_moves_its_manifest`). A gate queued before
