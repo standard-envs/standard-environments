@@ -30,10 +30,10 @@ from ge_worker import analyze_rebuild
 from ge_worker.workflows import analyze_rebuild as rebuild_workflow
 from ge_worker.workflows.analyze_rebuild import (
     PASSES_PER_EXECUTION,
-    REBUILD_GAP,
     AnalyzeBoardRebuildWorkflow,
     AnalyzeRebuildInput,
 )
+from ge_worker.workflows.retry import FIRST_FAILURE_WAIT
 
 QUEUE = "analyze-rebuild-test"
 #: Events at which the local server suggests continuing as new.
@@ -290,7 +290,7 @@ async def test_a_pass_that_runs_out_of_tries_with_no_ask_waits_and_runs_again() 
     async with _running(passes) as client:
         await (await _start(client, str(uuid4()))).result()
     assert len(passes.calls) == 4
-    assert passes.waits()[2] == REBUILD_GAP.total_seconds()
+    assert passes.waits()[2] == FIRST_FAILURE_WAIT.total_seconds()
 
 
 async def test_a_pass_whose_step_failed_waits_and_runs_again() -> None:
@@ -300,7 +300,7 @@ async def test_a_pass_whose_step_failed_waits_and_runs_again() -> None:
     async with _running(passes) as client:
         await (await _start(client, str(uuid4()))).result()
     assert len(passes.calls) == 2
-    assert passes.waits() == [REBUILD_GAP.total_seconds()]
+    assert passes.waits() == [FIRST_FAILURE_WAIT.total_seconds()]
 
 
 async def test_the_wait_doubles_per_failed_pass_and_resets_after_a_clean_one() -> None:

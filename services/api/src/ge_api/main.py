@@ -143,7 +143,7 @@ from ge_api.services.model_catalogs import (
 )
 from ge_api.services.run_outputs import LaneOutputUnavailable
 from ge_api.services.runner_handles import PostgresHandleStore
-from ge_api.services.score_drain import set_score_drain_starter
+from ge_api.services.score_drain import ask_waiting_beside, set_score_drain_starter
 from ge_api.services.site_counts import (
     SITE_COUNTS_CHANNEL,
     SiteCountsPublisher,
@@ -357,6 +357,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         )
         # Start each owner whose rebuild start a dead process lost.
         ask_owed_beside(app.state.sessionmaker)
+        # Start the drain when a change waits, a start a dead process lost.
+        ask_waiting_beside(app.state.sessionmaker)
         logger.info(
             "started environment=%s storage=%s identity=%s runner=%s",
             core_settings.environment_name,

@@ -159,8 +159,6 @@ from ge_api.services.sandbox import (
     local_image_references,
     registry_image_map,
 )
-from ge_api.services.score_drain import ask_score_drain
-from ge_api.services.score_projection import queue_waits
 from ge_api.services.se_key_access import wake_for_waiting_syncs
 from ge_api.services.skill_refinement import (
     collect_finished,
@@ -6598,14 +6596,6 @@ class JobService:
             refreshed = await self._refresh_expiring_credentials(session)
             await session.commit()
             return refreshed
-
-    async def ask_for_score_drain(self) -> int:
-        """One `score-drain-ask` pass: start the drain when changes wait, so a start
-        lost after a commit costs minutes; the asks made."""
-        if not await queue_waits(self._sessionmaker):
-            return 0
-        await ask_score_drain()
-        return 1
 
     async def wake_compute_usage_asks(self) -> int:
         """One `compute-usage-asks` pass: wake the compute usage consumer when asks

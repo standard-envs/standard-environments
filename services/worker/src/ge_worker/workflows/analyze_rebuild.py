@@ -10,16 +10,13 @@ from temporalio import workflow
 from temporalio.exceptions import ActivityError
 
 with workflow.unsafe.imports_passed_through():
-    from ge_worker.workflows.retry import THREE_ATTEMPTS
+    from ge_worker.workflows.retry import THREE_ATTEMPTS, wait_after_failure
 
 #: Passes one execution runs before it continues as new, so its history stays short.
 PASSES_PER_EXECUTION = 100
 #: The wait after each pass, so a run's job ends share the next one. 207 production
 #: passes on RandomBench, the largest owner, took a median 36 s and at most 272 s.
 REBUILD_GAP = timedelta(seconds=30)
-#: A timer's range: protobuf's Duration ends at 315,576,000,000 s, and a doubled wait
-#: past it waits for an ask with no timer, since `timedelta` overflows soon after.
-LONGEST_TIMER = timedelta(seconds=315_576_000_000)
 #: Runs begun before the gap replay the path they took, with no timer.
 GAPPED_PASSES = "analyze-rebuild-gap"
 #: Patch id prefix; each pass appends its number (see `_handed_over`).
@@ -73,14 +70,9 @@ class AnalyzeBoardRebuildWorkflow:
             )
 
     async def _wait_after_failure(self, failed: int) -> None:
-        """Wait `REBUILD_GAP`, doubled for each earlier failed pass in a row, before the
-        pass runs again; an ask ends it, and past the longest timer only an ask does."""
-        doubled = 2 ** (failed - 1)
-        endless = doubled > LONGEST_TIMER / REBUILD_GAP
-        with suppress(TimeoutError):
-            await workflow.wait_condition(
-                lambda: self.asked, timeout=None if endless else REBUILD_GAP * doubled
-            )
+        """The shared wait before a failed pass runs again (`retry.wait_after_failure`),
+        which an ask to this run ends."""
+        await wait_after_failure(failed, lambda: self.asked)
 
     @workflow.run
     async def run(self, request: AnalyzeRebuildInput) -> None:

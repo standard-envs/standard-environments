@@ -30,9 +30,10 @@ ALLOWED = {
     # Review (PR 04b, the date and PR are stale history) does not hold: the lane asked
     # for the reason's incident and date, as Code rule 12 dates its constants, and a
     # dated fact does not go stale.
-    "workflows/analyze_rebuild.py:AnalyzeBoardRebuildWorkflow._wait_after_failure": (
-        "one owner's failure-only backoff after a failed pass, doubling, ended by "
-        "an ask (Code rule 11); since 2026-11-16 (#2109) no read asks for the rerun"
+    "workflows/retry.py:wait_after_failure": (
+        "one rebuild owner's or the score drain's failure-only backoff after a failed "
+        "pass, doubling, ended by an ask (Code rule 11); since 2026-11-16 (#2109) no "
+        "read asks for the rerun, and since PR 04a no clock asks for the drain"
     ),
     "workflows/catalog_search.py:CatalogSearchIndexWorkflow.run": (
         "one builder's gap after a catalog change, so a burst shares one snapshot"

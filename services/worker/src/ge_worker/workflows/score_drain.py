@@ -2,44 +2,82 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 
 from temporalio import workflow
+from temporalio.exceptions import ActivityError
 
 with workflow.unsafe.imports_passed_through():
-    from ge_worker.workflows.retry import THREE_ATTEMPTS
+    from ge_worker.workflows.retry import THREE_ATTEMPTS, wait_after_failure
 
 #: Passes one execution runs before it continues as new, so its history stays short.
 PASSES_PER_EXECUTION = 100
+#: Gates the ask and the wait after a failed pass, so a run begun before them replays
+#: its old path; with `/<pass>` appended, such a run adopts both at its next live pass.
+ASKS_AND_FAILED_PASS_WAIT = "score-drain-asks-and-failed-pass-wait"
 
 
 @dataclass(frozen=True)
 class ScoreDrainInput:
-    """How often the pass must report that it is still alive."""
+    """How often the pass must report that it is still alive, and the passes failed in
+    a row, kept across continue-as-new so the wait still doubles."""
 
     heartbeat_seconds: float = 120.0
+    failed_passes: int = 0
 
 
 @workflow.defn(name="ScoreDrainWorkflow")
 class ScoreDrainWorkflow:
-    """One per deployment, so every ask while it runs joins it; a change arriving
-    during a pass runs one more, and a failed family keeps its row for later."""
+    """One per deployment, so every ask while it runs joins it; a change or an ask
+    arriving during a pass runs one more, and a failed pass reruns after a wait."""
+
+    def __init__(self) -> None:
+        """No ask has arrived yet."""
+        self.asked = False
+
+    @workflow.signal
+    def ask(self) -> None:
+        """Run one more pass: each start that joins this run sends it."""
+        self.asked = True
 
     @workflow.run
     async def run(self, request: ScoreDrainInput) -> None:
-        """Project queued changes until a pass leaves none waiting."""
-        for _ in range(PASSES_PER_EXECUTION):
-            again = await workflow.execute_activity(
-                "score_drain_pass",
-                start_to_close_timeout=timedelta(minutes=30),
-                heartbeat_timeout=timedelta(seconds=request.heartbeat_seconds),
-                retry_policy=THREE_ATTEMPTS,
-                result_type=bool,
+        """Project queued changes until a pass does not fail, leaves none waiting, and
+        no ask arrived during it."""
+        adopted = workflow.patched(ASKS_AND_FAILED_PASS_WAIT)
+
+        def adopt(passes: int) -> bool:
+            """Whether this run takes the new path; one begun before it, from now on."""
+            nonlocal adopted
+            adopted = adopted or workflow.patched(
+                f"{ASKS_AND_FAILED_PASS_WAIT}/{passes}"
             )
-            if not again:
+            return adopted
+
+        failed = request.failed_passes
+        for passes in range(PASSES_PER_EXECUTION):
+            self.asked = False
+            try:
+                again = await workflow.execute_activity(
+                    "score_drain_pass",
+                    start_to_close_timeout=timedelta(minutes=30),
+                    heartbeat_timeout=timedelta(seconds=request.heartbeat_seconds),
+                    retry_policy=THREE_ATTEMPTS,
+                    result_type=bool,
+                )
+            except ActivityError:
+                # Three failed tries left changes queued: wait, then run the pass again.
+                if not adopt(passes):
+                    raise
+                failed += 1
+                await wait_after_failure(failed, lambda: self.asked)
+                continue
+            failed = 0
+            # A commit after the pass's last read asks here, as the run closes.
+            if not (again or (self.asked and adopt(passes))):
                 return
-        workflow.continue_as_new(request)
+        workflow.continue_as_new(replace(request, failed_passes=failed))
 
 
 __all__ = ["ScoreDrainInput", "ScoreDrainWorkflow"]
