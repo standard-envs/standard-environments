@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/1967-mixed-route-group-retry-test"
+  at: "2026-11-17T11:42:54Z"
+  kind: reread
+  status: pass
+  method: "Read the section 'Retries on the owner's keys are the owner's' against retry_run_group_failures in services/api/src/ge_api/services/run_group_retries.py (may_spend_owner_keys, then group_spends_owner_keys, checked after can_read_run_group and before the submitter check) and group_spends_owner_keys in services/api/src/ge_api/services/owner_key_spend.py (any() over the spends_owner_keys of each route joined through RunGroupJob), and against the new test, which mutation-checks both the any() and a first-row-only read. The rest of the ADR was not re-read."
+  details: "The owner's-keys section gains one paragraph: a group spends the owner's keys when any one job's route does, and the new mixed-route test in test_run_groups_api.py (#1967) pins that with the owner's-keys route first or last beside caller-key and self-hosted routes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/1967-mixed-route-group-retry-test"
+  at: "2026-11-17T11:42:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because test_run_groups_api.py, one of its sources, gained a test of the run-group retry gate on the owner's keys. Searched this note for owner's keys, owner keys, group_spends_owner_keys, spends_owner_keys, retry_run_group_failures and test_a_dev_cannot_retry; none appear, so no sentence rests on the new test. Did not read the rest of the note."
+  details: "No change: the new test covers run-group retries on the owner's keys, which this note does not describe."

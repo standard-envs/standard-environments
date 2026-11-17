@@ -21,6 +21,7 @@ from run_groups_api_support import (
     _request,
     _request_with_retry,
     _retry_state,
+    _RetryGatewayLifecycle,
     _stub_lane_reasons,
     schedule_automatic_run_group_retries,
 )
@@ -40,10 +41,12 @@ from ge_api.db.tables import (
     RunGroupTask,
     TaskEnvironmentImage,
     Trial,
+    UserCredential,
 )
 from ge_api.schemas import RunGroupSubmitRequest
 from ge_api.services import run_groups as run_groups_service
-from ge_api.services.jobs import JobSubmissionRefused
+from ge_api.services.jobs import JobSubmissionRefused, PlatformGatewayIntent
+from ge_api.services.owner_key_spend import OWNER_KEYS_SPEND_REFUSAL
 from ge_api.services.run_group_retries import (
     AutomaticRetryBatchResult,
 )
@@ -55,8 +58,18 @@ from ge_api.testing import as_user, drain_score_queue
 from ge_core.config import Settings
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.catalog import ImageDigestSource, ImageOrigin
+from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.market import CredentialSource
+from ge_core.models.model_shapes import (
+    login_deployment_alias,
+    self_hosted_canonical_model,
+)
 from ge_core.models.task import TaskVisibility
+from ge_core.ports.gateway_route import (
+    GatewayProtocol,
+    GatewayRoutePlan,
+    gateway_protocol_definition,
+)
 from ge_core.ports.runner import RunStatus
 from ge_core.retry_policy import (
     RetryClassification,
@@ -2340,6 +2353,121 @@ async def test_a_dev_cannot_retry_a_group_that_spends_the_platform_key(
             == "operator-retry-platform-funded-dev"
         )
     )
+
+
+def _gateway_route(kind: str, job_id: UUID, key: UserCredential) -> JobGatewayRoute:
+    """The row `PlatformGatewayIntent.route_row` writes for a route on the owner's keys,
+    on the caller's own *key*, or on a self-hosted model."""
+    model = {
+        "owner_keys": "openrouter/deepseek/deepseek-chat",
+        "own_key": "openai/gpt-5.4-mini",
+        "self_hosted": self_hosted_canonical_model("unsloth/qwen3.8"),
+    }[kind]
+    protocol = GatewayProtocol.OPENAI_COMPATIBLE
+    intent = PlatformGatewayIntent(
+        lifecycle=_RetryGatewayLifecycle(),
+        plan=GatewayRoutePlan(
+            gateway_model=model,
+            harbor_model=gateway_protocol_definition(protocol).harbor_model(model),
+            protocol=protocol,
+        ),
+    )
+    if kind == "self_hosted":
+        intent = replace(intent, deployment_alias="sh-a08ef901-unsloth-qwen3.8")
+    if kind == "own_key":
+        intent = replace(
+            intent,
+            credential_id=key.credential_id,
+            credential_secret_ref=key.secret_ref,
+            provider=key.provider,
+            upstream_model=model,
+            deployment_alias=login_deployment_alias(key.credential_id, model),
+            input_cost_per_token=0.000000085,
+            output_cost_per_token=0.00000034,
+            catalog_endpoint="https://api.openai.com/v1/models",
+            catalog_observed_at=datetime.now(UTC),
+        )
+    route = intent.route_row(job_id=job_id)
+    # `route_row` leaves `job_id` unset; production fills it through the job's
+    # `JobSubmission.gateway_route` at launch.
+    route.job_id = job_id
+    return route
+
+
+@pytest.mark.parametrize(
+    ("routes", "refused"),
+    [
+        (("owner_keys", "own_key", "self_hosted"), True),
+        (("own_key", "self_hosted", "owner_keys"), True),
+        (("own_key", "self_hosted", "own_key"), False),
+    ],
+)
+async def test_a_dev_cannot_retry_a_group_with_any_route_on_the_owner_keys(
+    client, api_app, session, users, routes, refused
+) -> None:
+    """A dev's retry of their own group is refused when one route on the owner's keys
+    sits first or last beside caller-key and self-hosted routes; with none it passes."""
+    dataset_id, tasks = await _benchmark(session, count=len(routes))
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="operator-retry-mixed-routes"),
+        headers=as_user("dev-dev"),
+    )
+    assert created.status_code == 202, created.text
+    source_ids = [UUID(child["job_id"]) for child in created.json()["children"]]
+    assert len(source_ids) == len(routes)
+    key = UserCredential(
+        user_id="dev-dev",
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
+        label="dev gateway key",
+        secret_ref=f"test:{uuid4().hex}",
+        fingerprint=uuid4().hex,
+        hint="sk-",
+    )
+    session.add(key)
+    await session.flush()
+    for source_id, kind in zip(source_ids, routes, strict=True):
+        session.add(_gateway_route(kind, source_id, key))
+        source = await session.get(JobSubmission, source_id)
+        assert source is not None
+        source.status = RunStatus.FAILED
+        source.terminal_status = RunStatus.FAILED
+        source.failure_stage = "agent"
+        source.failure_reason = "bundle_unavailable"
+        source.failure_retryable = True
+    await session.flush()
+    api_app.state.services = replace(
+        api_app.state.services,
+        settings=api_app.state.services.settings.model_copy(
+            update={"environment_name": "dev-hosted"}
+        ),
+    )
+
+    response = await client.post(
+        f"/run-groups/{created.json()['group_id']}/retry",
+        json={
+            "idempotency_key": "operator-retry-mixed-routes-dev",
+            "reason_codes": ["sandbox_startup_loss"],
+            "max_replacements": 12,
+        },
+        headers=as_user("dev-dev"),
+    )
+
+    recorded = await session.scalar(
+        sa.select(RunGroupOperatorRetryRequest).where(
+            RunGroupOperatorRetryRequest.idempotency_key
+            == "operator-retry-mixed-routes-dev"
+        )
+    )
+    if refused:
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == OWNER_KEYS_SPEND_REFUSAL
+        assert recorded is None
+    else:
+        assert response.status_code == 202, response.text
+        assert OWNER_KEYS_SPEND_REFUSAL not in response.json()["skipped_details"]
+        assert recorded is not None
 
 
 def test_lane_registry_owns_docker_source_image_scope():
