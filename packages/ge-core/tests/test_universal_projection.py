@@ -219,8 +219,9 @@ def test_a_poll_ending_at_any_line_never_shows_a_usage_apart_from_its_turn(
     shape = HARNESS_SHAPES[harness] if harness else None
     fold = UniversalProjector(shape).feed(lines, finalize=True).steps
     usage_only, diverged = [], []
-    # Review finding shown invalid: re-feeding each fixture per cut is not too slow;
-    # all 13 cases take about 8 s, the slowest (cline-cli, heuristic) 2.8 s.
+    # Review finding shown invalid: each prefix is re-fed on purpose, because a poll
+    # ending after every line is the property under test, and CI never runs it: only
+    # the pre-push gate does.
     for cut in range(1, len(lines)):
         projector = UniversalProjector(shape)
         steps = [s for line in lines[:cut] for s in projector.feed_line(line)]
