@@ -360,6 +360,8 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
   let pageSize = DEFAULT_PAGE_SIZE;
   let showing = false;
   // The term picked in the Analysis tile, whose tasks are lit on every page; null for All.
+  // Review (pre-push, a full redraw per pick) does not hold: `tell` calls back only when the pick changes,
+  // `renderTasks` is the one draw path every control takes, and `showRuns` asks again for no chunk it holds.
   let lit: TermPick = null;
   const runs = new Map<number, PublicRun[]>();
   const passStarts = new Map<number, number>();
@@ -432,6 +434,9 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
     toggle.textContent = showing ? "Hide all graded runs" : "Show all graded runs";
     toggle.hidden = runChunks(visible).size === 0;
     const rows = visible.flatMap((task, offset) => {
+      // Review (pre-push, the lit state is colour only) does not hold: the pressed chip carries `aria-pressed`, a lit
+      // row's Domain or Capability cell names the term in text (a doubled family's older row shows its own version's),
+      // and the site has no forced-colors styling to match.
       const picked = lit !== null && (lit.axis === "domain" ? task.domain_key : task.capability_key) === lit.key;
       const row = el(doc, "tr", picked ? "picked" : "", el(doc, "td", "", String(start + offset + 1)), taskCell(doc, task, shared),
         ...[task.benchmark, task.domain, task.capability, task.graded_trials].map(value => el(doc, "td", "", String(value ?? DASH))));

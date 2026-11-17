@@ -529,8 +529,8 @@ task's org before it, in the cell and in its graded runs' table name (`sharedNam
 come from the last complete read; a partial read during a reconnect only adds to them, so a name keeps its org until a
 complete read shows no other org using it. The `tasks` part
 always carries `org`. Each row also carries `domain_key` and `capability_key` (2026-11-16): the primary
-registry keys of its member version's domain and capability, the keys the Analysis ring counts it under, or null on a
-version never classified under the registry. It prints a
+registry keys of its family's newest member version, which the Analysis ring counts the family under (`_member_labels`),
+so every row of a doubled family carries the same keys; null when that version was never classified under the registry. It prints a
 task's stored title under its name only when the two differ, where the app always shows both. Each task's graded runs
 scroll sideways in a frame of their own.
 

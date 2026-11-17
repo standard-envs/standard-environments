@@ -251,9 +251,13 @@ def _chunks(members: Sequence[MemberRow]) -> dict[int, list[MemberRow]]:
     return chunks
 
 
-def _public_task(member: MemberRow, read: TaskRead) -> PublicTask:
-    """One member as the task list shows it."""
+def _public_task(
+    member: MemberRow, read: TaskRead, primary: Mapping[tuple[str, str], str]
+) -> PublicTask:
+    """One member as the task list shows it; *primary* maps a family and axis to the
+    term the Analysis ring counts that family under."""
     source = read.source_benchmark
+    family = read.qualified_name
     return PublicTask(
         ordinal=member.membership.ordinal,
         org=read.org,
@@ -264,10 +268,8 @@ def _public_task(member: MemberRow, read: TaskRead) -> PublicTask:
         domain=read.domain,
         capability=read.category,
         graded_trials=member.graded_trial_count,
-        domain_key=next((term.key for term in read.domains if term.primary), None),
-        capability_key=next(
-            (term.key for term in read.capabilities if term.primary), None
-        ),
+        domain_key=primary.get((family, TaxonomyAxis.DOMAIN)),
+        capability_key=primary.get((family, TaxonomyAxis.CAPABILITY)),
     )
 
 
@@ -281,12 +283,21 @@ async def _task_documents(
         session, [member.task for member in members], principal=None
     )
     by_id = {read.task_id: read for read in reads}
+    # Review (pre-push, a task without a primary counts in every term) does not hold for
+    # the page: domain and capability require one primary (`requires_primary`), so
+    # `_axis` counts each classified task under its primary on both axes the page shows.
+    primary = {
+        (label.task, label.axis): label.term_key
+        for label in _member_labels(reads)
+        if label.is_primary
+    }
     return [
         _Document(
             _part(TASKS, number),
             PublicTaskChunk(
                 tasks=[
-                    _public_task(member, by_id[member.task.task_id]) for member in chunk
+                    _public_task(member, by_id[member.task.task_id], primary)
+                    for member in chunk
                 ]
             ).model_dump(mode="json"),
         )

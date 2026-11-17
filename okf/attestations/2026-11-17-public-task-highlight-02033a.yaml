@@ -30,3 +30,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because okf/datasets/custom-benchmarks.md changed (task-row key fields, PublicTaskChunk in the shape digest, lit task rows). Searched this note for custom-benchmarks.md, ask_unsourced_listings, PublicTask, listing and public: analyze-board's ask_unsourced_listings sentence says a listing under an older shape of the public models is asked a pass, naming no model list, so it still holds; benchmark-builder links the note for catalog search and lists no listing part fields. The rest of the note was not read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/public-task-highlight"
+  at: "2026-11-17T00:47:33Z"
+  kind: reread
+  status: pass
+  method: "Re-read the task-row field sentence against _task_documents (primary keyed by family and axis from _member_labels, the ring's newest-version labels) and _public_task; test_a_doubled_familys_rows_take_its_newest_versions_keys failed before (the v1 row carried its own mathematics primary) and passes after, and the 36 tests of test_public_benchmarks.py pass. The rest of the note was not re-read."
+  details: "Pre-push review: a row's keys are now its family's newest member version's primaries, as the Analysis ring labels the family, so every row of a doubled family carries the same keys."

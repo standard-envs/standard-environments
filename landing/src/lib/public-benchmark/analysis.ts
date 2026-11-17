@@ -461,7 +461,8 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
   let axis: Axis = "domain";
   // The picked term on `axis`, or null for All.
   let picked: string | null = null;
-  // The pick `onPick` was last told, as `axis|key`, or "" for none.
+  // The pick `onPick` was last told, as `axis|key`, or "" for none. Review (pre-push, `axis|key` is ambiguous)
+  // does not hold: an axis is `domain` or `capability` and neither holds `|`, so each pick has its own text.
   let told = "";
   let shown: string | null = null;
   let board: LeaderboardRow[] = [];
@@ -794,7 +795,9 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
         // at once while no part is held, a part that returns redraws into the same charts with `setOption`, and the
         // page mounts once per document, so the two charts and one observer never multiply.
         section.hidden = !data;
-        // A part that goes, or one the section cannot draw, leaves no pick for the task list to light.
+        // A part that goes, or one the section cannot draw, leaves no pick for the task list to light. Review (pre-push,
+        // a throwing render lights the list for a moment) does not hold: `render`'s `tell` and this one run in one
+        // synchronous pass, so nothing paints between them, and `render` returns before telling once the part goes.
         tell();
         if (data) askCharts();
       }
