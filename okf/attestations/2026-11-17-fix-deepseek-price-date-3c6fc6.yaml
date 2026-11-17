@@ -1,0 +1,21 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/fix-deepseek-price-date"
+  at: "2026-11-17T02:33:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read the DeepSeek paragraph in each note (platform-gateway.md about lines 364-380, harbor-harness-matrix.md about lines 170-180) against the two DeepSeek ProviderPrice rows in model_providers.py at this branch. The 2026-11-17 figures came from a WebFetch of api-docs.deepseek.com/quick_start/pricing in the author's session on 2026-11-17 (UTC); all six matched the rows. The fetched page text is not stored in the repo. The rest of each note was not re-read."
+  details: "Both notes state the current fact: the DeepSeek rows were re-read 2026-11-17 with unchanged figures, and verified_on is 2026-11-17. No prices or code paths changed."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/fix-deepseek-price-date"
+  at: "2026-11-17T02:33:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read the DeepSeek paragraph in each note (platform-gateway.md about lines 364-380, harbor-harness-matrix.md about lines 170-180) against the two DeepSeek ProviderPrice rows in model_providers.py at this branch. The 2026-11-17 figures came from a WebFetch of api-docs.deepseek.com/quick_start/pricing in the author's session on 2026-11-17 (UTC); all six matched the rows. The fetched page text is not stored in the repo. The rest of each note was not re-read."
+  details: "Both notes state the current fact: the DeepSeek rows were re-read 2026-11-17 with unchanged figures, and verified_on is 2026-11-17. No prices or code paths changed."
+- note: "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md"
+  by: "claude/fix-deepseek-price-date"
+  at: "2026-11-17T02:33:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because model_providers.py, one of its sources, changed. Searched the body for deepseek, price, static_price and verified: no match in the body. The note decides the self-hosted relay, which this change does not touch. The body was not read in full."
+  details: "No change to the note; the DeepSeek price date lives only in model_providers.py."
