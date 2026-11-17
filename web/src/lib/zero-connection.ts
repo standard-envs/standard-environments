@@ -16,23 +16,23 @@ export const ZERO_SLOW = "slow";
 /** Why a read gave up waiting for its replica, and how long it waited. */
 export type ZeroSlow = { readonly reason: typeof ZERO_SLOW; readonly waitedMs: number };
 
-/** The fallback once a read waiting under *key* on *client* has waited the deadline; one timer, cleared when the wait ends. */
-export function useZeroSlow(waiting: boolean, key: string, client?: object): ZeroSlow | undefined {
-  const [slow, setSlow] = useState<{ key: string; client?: object; fallback: ZeroSlow }>();
+/** The fallback once a read waiting under *key* has waited the deadline; one timer, cleared when the wait ends. */
+export function useZeroSlow(waiting: boolean, key: string): ZeroSlow | undefined {
+  const [slow, setSlow] = useState<{ key: string; fallback: ZeroSlow }>();
   // Review findings (the cleanup's reset, a clock that ignores reconnects), shown invalid: without the reset a read that goes
   // pending again under one key is slow at once (`zero-connection.test.tsx` fails), and the spec runs the clock from the first pending render.
   useEffect(() => {
     if (!waiting) return undefined;
     const started = Date.now();
-    const timer = setTimeout(() => setSlow({ key, client, fallback: { reason: ZERO_SLOW, waitedMs: Date.now() - started } }), ZERO_WAIT_DEADLINE_MS);
+    const timer = setTimeout(() => setSlow({ key, fallback: { reason: ZERO_SLOW, waitedMs: Date.now() - started } }), ZERO_WAIT_DEADLINE_MS);
     return () => { clearTimeout(timer); setSlow(undefined); };
-  }, [waiting, key, client]);
-  return waiting && slow?.key === key && slow.client === client ? slow.fallback : undefined;
+  }, [waiting, key]);
+  return waiting && slow?.key === key ? slow.fallback : undefined;
 }
 
-/** *answer*, or undefined (REST answers) once a read still pending under *key* on *client* has waited past the deadline. */
-export function useZeroPendingDeadline<Answer>(answer: Answer, key: string, client?: object): Answer | undefined {
-  return useZeroSlow(answer === ZERO_PENDING, key, client) ? undefined : answer;
+/** *answer*, or undefined (REST answers) once a read still pending under *key* has waited past the deadline. */
+export function useZeroPendingDeadline<Answer>(answer: Answer, key: string): Answer | undefined {
+  return useZeroSlow(answer === ZERO_PENDING, key) ? undefined : answer;
 }
 
 // True while a replica for this viewer is on its way (token fetch, first connect); `ZeroReadProvider` sets it.

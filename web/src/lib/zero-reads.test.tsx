@@ -847,6 +847,25 @@ it("an expiry on one read does not skip the wait of the next", async () => {
   }
 });
 
+it("keeps the REST read on screen when the first client mounts after the deadline", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  let release: () => void = () => undefined;
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { release = () => resolve(Response.json({ token: "sync-jwt", expires_at: 9999999999 })); })));
+  try {
+    /** Show what the list returns for one id. */
+    function Probe() { return <span data-testid="rows">{shownRuns(useZeroRows<{ jobId: string }>("a", openRows, pickRow, true))}</span>; }
+    render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+    await elapse(ZERO_WAIT_DEADLINE_MS + MARGIN_MS);
+    expect(screen.getByTestId("rows")).toHaveTextContent("rest");
+    release();
+    await waitFor(() => expect(sync.options).toHaveLength(1));
+    expect(screen.getByTestId("rows")).toHaveTextContent("rest");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("a viewer switch after the deadline gives the new viewer's replica a wait of its own", async () => {
   slowReplica();
   try {

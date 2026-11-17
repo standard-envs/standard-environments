@@ -572,25 +572,6 @@ it("reads REST once a connected replica has delivered nothing for the deadline, 
   expect(out().ids).toBeDefined();
 });
 
-it("gives a replacement replica its own deadline after the first one's has passed", () => {
-  vi.useFakeTimers();
-  const first = pageReplica(() => undefined);
-  first.connecting();
-  synced.zero = first;
-  const view = render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
-  act(() => { vi.advanceTimersByTime(ZERO_WAIT_DEADLINE_MS); });
-  expect(out().fallback).toBe(true);
-  const second = pageReplica(() => undefined);
-  second.connecting();
-  synced.zero = second;
-  view.rerender(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
-  expect(out().fallback).toBe(false);
-  act(() => { vi.advanceTimersByTime(ZERO_WAIT_DEADLINE_MS - 1); });
-  expect(out().fallback).toBe(false);
-  act(() => { vi.advanceTimersByTime(1); });
-  expect(out().fallback).toBe(true);
-});
-
 it("keeps the fresh-read boundary a replaced client leaves past the deadline", () => {
   vi.useFakeTimers();
   synced.zero = pageReplica();

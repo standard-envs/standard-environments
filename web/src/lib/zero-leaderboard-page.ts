@@ -211,7 +211,7 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
   const waiting = enabled && !!process.env.NEXT_PUBLIC_GE_ZERO_URL && wait && fallbackKey !== key && freshAfter <= 0;
   // Review finding (a replaced client's silent replica waits for ever) stands as decided: `freshAfter` above zero is a
   // revocation's owed fresh read, which the deadline never overrides, and a row already shown needs no REST.
-  const slow = useZeroSlow(waiting && !row, key, zero);
+  const slow = useZeroSlow(waiting && !row, key);
   const fallbackReady = Number.isFinite(freshAfter) && (!waiting || !!slow);
   // Why REST answers in this page's place, in the order `fallbackReady` tests them; a disabled read is REST by design.
   let reason: FallbackReason | undefined;

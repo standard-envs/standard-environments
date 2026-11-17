@@ -136,9 +136,14 @@ type DisplayView = { addListener(listener: (row: unknown, resultType?: string) =
 
 // Review finding (no in-app guide), shown invalid: the spec lists none, as no setting or screen changes; a page only stops waiting
 // on a silent replica after the deadline.
+/** The deadline's key for one read: the viewer and the read id, so a viewer switch waits afresh while a viewer's first client does not. */
+function useDeadlineKey(id: string | undefined): string {
+  return JSON.stringify([useIdentity().identity.userId, id ?? ""]);
+}
+
 /** A display read that REST answers once its replica has been silent past the deadline. */
 function useZeroDisplay(resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string) {
-  return useZeroPendingDeadline(useZeroDisplayAnswer(resourceKey, materialize, enabled, read), resourceKey ?? "", useZeroReadClient());
+  return useZeroPendingDeadline(useZeroDisplayAnswer(resourceKey, materialize, enabled, read), useDeadlineKey(resourceKey));
 }
 
 /** Bind display snapshots and revocation markers to one identity, resource, and replica lifecycle. */
@@ -204,7 +209,7 @@ type FileView = { addListener(listener: (rows: unknown, resultType: string) => v
 /** Every file of an analysis, walked a replica page at a time; undefined until each page is
  *  complete, and a revocation marker once rows it had are taken away, so REST answers instead. */
 export function useZeroAnalysisFiles(analysisId: string | undefined, enabled: boolean): ZeroAnalysisFile[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  return useZeroPendingDeadline(useZeroAnalysisFilesAnswer(analysisId, enabled), analysisId ?? "", useZeroReadClient());
+  return useZeroPendingDeadline(useZeroAnalysisFilesAnswer(analysisId, enabled), useDeadlineKey(analysisId));
 }
 
 /** The walk's answer before the deadline ends a pending one: files, a revocation marker, pending or undefined. */
@@ -293,7 +298,7 @@ type ZeroRowsOptions = { readonly keepWhilePending?: boolean; readonly read?: st
 export function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, options: ZeroRowsOptions = {}): Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   // Review finding (`keepWhilePending` holds a silent replica's old window), shown invalid: held rows are rows shown, which the spec
   // keeps through a silent replica; only a read with nothing to show reads REST at the deadline.
-  return useZeroPendingDeadline(useZeroRowsAnswer(id, open, pick, enabled, options), id ?? "", useZeroReadClient());
+  return useZeroPendingDeadline(useZeroRowsAnswer(id, open, pick, enabled, options), useDeadlineKey(id));
 }
 
 /** The rows' answer before the deadline ends a pending one: rows, a revocation marker, pending or undefined. */

@@ -1,0 +1,7 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/eq-09a-slow-replica"
+  at: "2026-11-17T04:35:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read the deadline table row (line 248) after rounds 1 and 2 against useZeroSlow and useZeroPendingDeadline in zero-connection.ts, the useDeadlineKey helper and its three wrappers in zero-reads.tsx, and the leaderboard page's key, which already holds the user id; the rest of the note was read in the first record and not read again."
+  details: "The deadline row says one timer per viewer and read id, so a viewer switch waits afresh and a client mounting for the same viewer after the deadline keeps REST on screen."

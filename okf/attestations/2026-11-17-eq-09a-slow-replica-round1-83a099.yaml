@@ -1,7 +1,0 @@
-- note: "okf/architectures/zero-display-sync.md"
-  by: "claude/eq-09a-slow-replica"
-  at: "2026-11-17T04:28:49Z"
-  kind: reread
-  status: pass
-  method: "Re-read the deadline table row (line 248) after round 1's edit against useZeroSlow and useZeroPendingDeadline in zero-connection.ts, their three wrappers in zero-reads.tsx and the leaderboard call in zero-leaderboard-page.ts, where the client now joins the key; the rest of the note was read in the first record and not read again."
-  details: "The deadline row says one timer per read id and replica client, so a viewer switch gives the new replica its own wait."
