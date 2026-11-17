@@ -381,8 +381,8 @@ async def test_a_run_that_failed_before_the_change_replays() -> None:
 
 
 async def test_a_run_begun_before_the_failed_pass_wait_adopts_it_at_a_live_failure():
-    """Codex, PR 2109: a run open at the deploy read the wait's patch as absent at its
-    start; its first live failed pass waits and runs again instead of failing."""
+    """A run open at the deploy read the wait's patch as absent at its start; its first
+    live failed pass waits and runs again instead of failing."""
     # No cache, so no sticky queue holds a task for the worker that stopped.
     passes = Passes([True, STEP_FAILED, False])
     passes.gate.clear()

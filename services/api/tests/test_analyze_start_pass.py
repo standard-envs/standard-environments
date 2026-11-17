@@ -86,6 +86,32 @@ async def test_a_failed_scan_of_the_start_pass_is_retried(monkeypatch):
     assert (reads, tried) == ([1, 2], [(*owner, False)])
 
 
+async def test_a_start_failing_while_the_retry_runs_runs_the_pass_once_more(
+    monkeypatch,
+):
+    """A writer's start fails while the retry's pass runs, after its read missed that
+    writer's mark; the retry runs the pass once more and starts the writer's owner."""
+    tried: list[tuple] = []
+    monkeypatch.setattr(analyze_rebuild, "_starter", _starter_down_for(tried, 0))
+    monkeypatch.setattr(background, "FIRST_RETRY_WAIT", 0.0)
+    owner, reads = ("dataset", uuid4()), []
+
+    async def scan(_session, owed=False):
+        """The first read misses the writer's mark, whose start then fails."""
+        reads.append(len(reads) + 1)
+        if len(reads) == 1:
+            analyze_rebuild._retry_start_pass()
+            return set()
+        return {owner}
+
+    monkeypatch.setattr(analyze_stats, "marked_owners", scan)
+    monkeypatch.setattr(analyze_rebuild, "_sessions", nullcontext, raising=False)
+    analyze_rebuild._retry_start_pass()
+    await background.drain_beside()
+    await background.drain_beside()
+    assert (reads, tried) == ([1, 2], [(*owner, False)])
+
+
 async def test_the_start_pass_retry_doubles_its_wait(monkeypatch, caplog):
     """Temporal stays down through three passes; each retry waits twice as long as the
     one before it, so a long outage costs fewer and fewer passes."""

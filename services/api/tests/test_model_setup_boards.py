@@ -1112,8 +1112,8 @@ async def test_a_model_board_ranks_only_complete_groups_on_the_frontier_it_draws
 
 
 async def test_a_failed_backfill_tries_again_on_its_own(session, users, monkeypatch):
-    """Codex, PR 2109: no read marks a never-built setup any more, so a backfill that
-    fails, as on a database restart, tries again after its wait and marks it."""
+    """No read marks a never-built setup, so a backfill that fails, as on a database
+    restart, tries again after its wait and marks it."""
     _, context = await _setup(session, "benchmark")
     await session.execute(
         sa.delete(AnalyzeModelStats).where(
