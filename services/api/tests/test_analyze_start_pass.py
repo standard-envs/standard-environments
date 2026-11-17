@@ -130,6 +130,9 @@ async def test_the_start_pass_retry_doubles_its_wait(monkeypatch, caplog):
 def test_the_rebuild_pass_result_is_defined_beside_the_rebuild_contract():
     """`RebuildPass` lives in `analyze_rebuild`, which starts and runs passes, and part
     storage (`analyze_parts`) no longer carries it."""
+    # Review (PR 04b, a placement test checks no behavior) does not hold: the move is
+    # the change, this was red before it, and a re-export from `analyze_parts` would
+    # state the fact twice (Code rule 3).
     assert (
         analyze_rebuild.RebuildPass.__module__,
         hasattr(analyze_parts, "RebuildPass"),

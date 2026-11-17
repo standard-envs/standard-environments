@@ -226,8 +226,7 @@ the commit (see "Marks and the rebuild"). The writers:
 - **A rebuild fails.** `rebuild_benchmark` and `rebuild_dataset` commit each board apart;
   a board that fails keeps its mark (and the other boards clear theirs), and the pass
   reports the failure (`analyze_rebuild.RebuildPass.failed`), so its workflow runs the pass
-  again after a wait. A failed step
-  also marks each of its boards that held no mark. The judge pairing usually holds none:
+  again after a wait. A failed step also marks each of its boards that held no mark. The judge pairing usually holds none:
   it runs on its groups' marks, which their steps already cleared, so without this the
   rerun would skip it ("A pass that
   fails", below); before 2026-11-16 the next read or permission pass asked again. A mark clears only if its digest is the one the rebuild

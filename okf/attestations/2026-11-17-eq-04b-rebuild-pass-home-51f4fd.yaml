@@ -3,7 +3,7 @@
   at: "2026-11-17T03:35:12Z"
   kind: reread
   status: pass
-  method: "Re-read 'A rebuild fails' and 'A pass that fails' against analyze_rebuild.py, analyze_stats.py and leaderboard_model_refresh.py after the move; rg found no other mention of RebuildPass in okf/."
+  method: "Re-read the 'A rebuild fails' bullet and the 'A pass that fails' paragraph after the move, against RebuildPass's new definition in analyze_rebuild.py and the import lines in analyze_stats.py and leaderboard_model_refresh.py; the builders' bodies (rebuild_benchmark, rebuild_dataset, the setup pass) were not re-read, since this diff changes none of them; rg found no other mention of RebuildPass in okf/."
   details: "RebuildPass moved from analyze_parts to analyze_rebuild; 'A rebuild fails' now names analyze_rebuild.RebuildPass.failed as how a pass reports a failure."
 - note: "okf/architectures/zero-display-sync.md"
   by: "claude/eq-04b-rebuild-pass-home"

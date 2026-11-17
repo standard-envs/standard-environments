@@ -28,6 +28,19 @@ _starter: Callable[[str, UUID, bool], Awaitable[None]] | None = None
 _sessions: async_sessionmaker[AsyncSession] | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class RebuildPass:
+    """What one pass over an owner's boards found: whether a mark arrived meanwhile, and
+    whether a step failed and kept its marks; the workflow reruns it after a wait."""
+
+    again: bool = False
+    failed: bool = False
+
+    def __or__(self, other: RebuildPass) -> RebuildPass:
+        """Join the boards' and setups' passes: a mark or failure in either counts."""
+        return RebuildPass(self.again or other.again, self.failed or other.failed)
+
+
 def set_rebuild_starter(
     starter: Callable[[str, UUID, bool], Awaitable[None]] | None,
 ) -> None:
@@ -140,19 +153,6 @@ def ask_owed_beside(
     # backfill's marks ask in their own commit, and asks join the running workflow, so
     # every process starting at a deploy adds at most one pass per owner.
     run_beside(owed, START_PASS)
-
-
-@dataclass(frozen=True, slots=True)
-class RebuildPass:
-    """What one pass over an owner's boards found: whether a mark arrived meanwhile, and
-    whether a step failed and kept its marks; the workflow reruns it after a wait."""
-
-    again: bool = False
-    failed: bool = False
-
-    def __or__(self, other: RebuildPass) -> RebuildPass:
-        """Join the boards' and setups' passes: a mark or failure in either counts."""
-        return RebuildPass(self.again or other.again, self.failed or other.failed)
 
 
 async def rebuild_owner(
