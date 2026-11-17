@@ -198,7 +198,7 @@ def test_a_tree_refuses_a_member_or_link_that_leaves_the_package(
                 tmp_path / "bin",
                 cache=tmp_path / "cache",
                 target=TARGET,
-                fetch=lambda _url, path: path.write_bytes(archive),
+                fetch=lambda _url, path, payload=archive: path.write_bytes(payload),
             )
 
     assert not outside.exists()
