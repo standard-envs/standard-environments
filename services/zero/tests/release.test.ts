@@ -44,9 +44,7 @@ esac
   writeFileSync(join(directory, 'images'), `${OLD}\n`);
   writeFileSync(join(directory, 'container'), `${OLD}\n`);
   // Compose takes the image from the environment before .env, and needs zero.env to start.
-  // A pull needs room unless the image is on disk, an up needs its image on disk, and prune keeps the container's image.
-  // Compose recreates the one container, so prune -a (it keeps every image a container uses) keeps one image. The real
-  // CLI is not run here: prune on a dev machine deletes its images, so only the VM's Docker is unverified.
+  // The stub models the disk: a pull needs room, an up needs its image, and prune -af keeps the container's image. Real Docker is not run.
   writeFileSync(join(bin, 'docker'), `#!/usr/bin/env bash
 image="\${GE_ZERO_IMAGE:-$(sed -n 's/^GE_ZERO_IMAGE=//p' "$GE_ZERO_CONFIG_DIR/.env")}"
 printf '%s | %s\\n' "$*" "$image" >>"$TEST_STATE/docker-calls"
