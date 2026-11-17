@@ -91,6 +91,16 @@ test("a bigger page lights every task of the pick at once", async () => {
   assert.deepEqual(lit(root), named("domain", "finance_accounting"));
 });
 
+test("both rows of a doubled family light, as the term counts the family once", /** Fails if only one version's row lights. */ async () => {
+  const finance = named("domain", "finance_accounting");
+  const first = tasks().find(/** Whether *task* is Finance's first. */ task => task.name === finance[0]);
+  const { root } = await loaded(listing([...tasks(), { ...first, version: 2, ordinal: terms.length }]));
+  chip(root, "Finance & Accounting").click();
+  perPage(root, 500);
+  assert.equal(shown(root).length, terms.length + 1);
+  assert.deepEqual(lit(root), [...finance, finance[0]]);
+});
+
 test("switching to Capability unlights the domain's tasks, and a capability chip lights its own", async () => {
   const { root } = await loaded();
   perPage(root, 500);

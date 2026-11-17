@@ -24,7 +24,7 @@ export interface PublicAnalysis {
 /** The axis the tile breaks tasks down by. */
 type Axis = "domain" | "capability";
 /** The `org/name` of each task the picked term counts, which the task list lights; null while All is pressed. */
-export type TermPick = readonly string[] | null;
+type TermPick = readonly string[] | null;
 /** The switch's two buttons, Domain first since the tile opens on it. */
 const AXES: { axis: Axis; name: string }[] = [{ axis: "domain", name: "Domain" }, { axis: "capability", name: "Capability" }];
 /** *analysis*'s terms on *axis*, most tasks first as the writer lists them; a part written before capabilities has none. */
