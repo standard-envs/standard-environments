@@ -48,7 +48,7 @@ esac
   writeFileSync(join(bin, 'docker'), `#!/usr/bin/env bash
 image="\${GE_ZERO_IMAGE:-$(sed -n 's/^GE_ZERO_IMAGE=//p' "$GE_ZERO_CONFIG_DIR/.env")}"
 printf '%s | %s\\n' "$*" "$image" >>"$TEST_STATE/docker-calls"
-verb=; for arg in "$@"; do case "$arg" in pull|up|prune) verb="$arg" ;; esac; done
+verb=; for arg in "$@"; do case "$arg" in pull|up) verb="$arg" ;; esac; done; [ "$1 $2" = "image prune" ] && verb=prune
 if [ -n "$verb" ] && [ "$verb" = "$(cat "$TEST_STATE/kill-on" 2>/dev/null)" ]; then rm -f "$TEST_STATE/kill-on"; kill -KILL "$PPID"; exit 1; fi
 [ "$verb" = up ] && [ ! -s "$GE_ZERO_CONFIG_DIR/zero.env" ] && exit 1
 images="$TEST_STATE/images"
@@ -87,7 +87,7 @@ exit 0
     withoutBootstrap: () => rmSync(join(config, 'zero.env')),
     bootstrap: () => writeFileSync(join(config, 'zero.env'), 'ZERO_UPSTREAM_DB=postgres://zero\n', {mode: 0o600}),
     killAt: (verb: string) => writeFileSync(join(directory, 'kill-on'), verb),
-    /** Adds stale images and leaves the disk with no room for another, as on 2026-11-16 (362 images, 1 running). */
+    /** Adds stale images and leaves the disk with no room for another. */
     fillDisk: (stale: number) => {
       const old = Array.from({length: stale}, (_, i) => `${REGISTRY}/zero@sha256:${String(i + 1).repeat(64)}`);
       writeFileSync(join(directory, 'images'), [OLD, ...old].map(image => `${image}\n`).join(''));
@@ -269,7 +269,7 @@ for (const verb of ['pull', 'up']) {
   });
 }
 
-/** 2026-11-16: 362 images filled the 20 GiB boot disk, and the pull of the next release ran out of space. */
+/** Regression: stale images fill the boot disk, and the next release's pull runs out of space. */
 test('a full disk is freed before the pull, so the swap moves to the new image', t => {
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
   t.after(zero.clean);
