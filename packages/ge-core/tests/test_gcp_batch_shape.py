@@ -702,7 +702,8 @@ async def test_a_launch_read_that_falls_back_leaves_no_need_to_keep(
         harness.images = FakeImages("sha256:" + "a" * 64)
         harness.images.compressed_bytes_for = compressed_bytes_for
     if unread == "no store":
-        quota.tree_cas = None  # `submit` needs the store for the runner's own code
+        # `submit` needs the store for the runner's own code
+        quota.tree_cas = None  # type: ignore[assignment]
     spec = h.spec(images={"env:1": "us-docker.pkg.dev/p/ge/env@sha256:" + "a" * 64})
     assert await quota.runner.launch_need(spec) is None
     await h.launch(spec)
