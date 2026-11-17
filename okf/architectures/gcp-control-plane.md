@@ -417,19 +417,26 @@ line tags, the page and view shapes, and every fallback reason.
   forwards) reads the request's `Referer`, keeps its pathname and `?view=` (or `?section=`),
   and sends `x-ge-page` and `x-ge-view`. `performance.py` logs each when it fits the registry's
   shape and `null` otherwise, so a request with no page (CLI, API key, server side) is `null`,
-  never an error. The API holds equal copies of the two shapes, and a test holds them equal.
+  never an error. The API holds equal copies of the two shapes, and a test holds them equal. A benchmark
+  read made by the browser cache's worker carries the asking page in its cache command, which the worker
+  passes as the fetch's `referrer`, so the log names the page and not the worker script.
 - `page_load {path, view, nav, content_ms, token_ms, connected_ms, first_rows_ms, user}` is a
   beacon the shell's clock and each page's primary-data component send once per page view
   (`useMarkContent`). A page view is a path plus a view; a sort or offset is not one. `nav` is
   `hard` or `soft`; a hard load counts from the browser's own zero. The sync-token and
   connected times belong to the client, so a soft navigation that finds them already passed
-  reports 0, and `null` means the event never came.
+  reports 0, and `null` means the event never came. A mark runs on every render of its page, so a page
+  kept mounted across a page view marks the next one; a view kept mounted behind `hidden` (Prompts and
+  Task QA on a custom benchmark) sits inside `ViewShown`, so only the view on screen can time a page view.
+  The Analyze view marks when its rows page is read (its run list on the Analysis workspace), and a model
+  group leaderboard whose setup holds no groups marks when that answer arrives.
 - `read_fallback {path, view, read, reason, user}` is sent once per page view, read and reason
   when a Zero-gated read answers from REST. Reasons are the registry's keys: `no-url`,
   `mint-failed`, `connect-failed`, `skew`, `revoked`, `not-answering`, `no-row`, `withdrawn`,
   `uncut` and `slow`. The provider's state gives `no-url`, `mint-failed`, `connect-failed`,
   `skew` and `revoked`; the read primitives add `not-answering`, `no-row` and `withdrawn`, and
   the leaderboard hook adds `uncut`. Overlay reads (REST answers beside them anyway) report nothing.
+  A read kept across a page view reports again for the new one, because the hook runs on every render.
   `slow` is registered for the per-read deadline (lane 09a); nothing reports it until that lands.
 - Both beacons go with `navigator.sendBeacon` to the web server's own `POST /api/usage/page-reads`
   (`usage-viewer.ts` reads the session), which logs the line and calls no API and no database.

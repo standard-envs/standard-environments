@@ -6,6 +6,8 @@ export type WireResponse = { body: string; status: number; statusText: string; h
 export type CacheCommand = {
   id: number; scope: string; operation: "open" | "get" | "put" | "clear" | "synchronize" | "logout" | "fetch";
   key?: string; entry?: CacheEntry; epoch?: number; url?: string;
+  /** The page that asked for a fetch, so the API log names it and not the worker script. */
+  referrer?: string;
 };
 export type CacheReply = { id: number; value?: unknown; error?: string };
 

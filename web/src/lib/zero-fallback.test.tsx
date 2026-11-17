@@ -5,12 +5,12 @@ import { startNavigation, type FallbackReason } from "./page-reads";
 import registry from "./page-reads.json";
 import { fallbacks } from "@/test/beacons";
 import type { DeadlineReason, LeaderboardReason } from "./zero-fallback.test-support";
-import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroJobs, useZeroReadClient, useZeroRunGroupList } from "./zero-reads";
+import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroAnalysisFiles, useZeroJobs, useZeroReadClient, useZeroRunGroupList } from "./zero-reads";
 
 const sync = vi.hoisted(() => ({ constructFails: false, options: [] as Record<string, unknown>[], listeners: [] as ((...args: unknown[]) => void)[], connection: "connected", connectionListeners: new Set<(state: { name: string }) => void>() }));
 vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: "alice" } }) }));
 vi.mock("../../../services/zero/src/schema", () => ({ schema: {} }));
-vi.mock("../../../services/zero/src/queries", () => ({ ANALYSIS_FILE_PAGE: 2, queries: { jobs: { viewport: vi.fn((args) => args) }, runGroups: { forSource: vi.fn((args) => args) } } }));
+vi.mock("../../../services/zero/src/queries", () => ({ ANALYSIS_FILE_PAGE: 2, queries: { analyses: { files: vi.fn((args) => args) }, jobs: { viewport: vi.fn((args) => args) }, runGroups: { forSource: vi.fn((args) => args) } } }));
 vi.mock("@rocicorp/zero", () => ({
   Zero: class {
     connection = { connect: vi.fn(), state: { get current() { return { name: sync.connection }; },
@@ -117,6 +117,18 @@ it("reports a list read's complete empty answer as no-row", async () => {
   await waitFor(() => expect(sync.listeners).toHaveLength(1));
   act(() => sync.listeners[0]([], "complete"));
   await waitFor(() => expect(fallbacks()).toEqual(["runGroups.forSource: no-row"]));
+});
+
+it("reports a complete empty file list as no-row, since REST answers in its place", async () => {
+  /** One analysis's file list, which the replica may hold none of. */
+  function Files() {
+    const files = useZeroAnalysisFiles("a1", true);
+    return <span>{Array.isArray(files) ? files.length : "waiting"}</span>;
+  }
+  render(<ZeroReadProvider><Files /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  act(() => sync.listeners[0]([], "complete"));
+  await waitFor(() => expect(fallbacks()).toEqual(["analyses.files: no-row"]));
 });
 
 it("reports nothing while a replica is on its way, or for a read that REST only ever overlays", async () => {

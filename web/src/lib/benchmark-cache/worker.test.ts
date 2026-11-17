@@ -101,6 +101,14 @@ it("bounds all benchmark network reads to two and leaderboard reads to one", asy
   expect(maximumBoards).toBe(1);
 });
 
+it("sends the asking page as the fetch referrer, so the API log names the page and not the worker", async () => {
+  const fetch = vi.fn().mockResolvedValue(new Response("{}"));
+  vi.stubGlobal("fetch", fetch);
+  const referrer = `${location.origin}/benchmarks?view=leaderboard`;
+  await send("fetch", { url: `${location.origin}/api/ge/datasets`, referrer });
+  expect(fetch).toHaveBeenCalledWith(expect.any(URL), expect.objectContaining({ referrer }));
+});
+
 it("does not cache rejected reads or accept arbitrary worker fetch URLs", async () => {
   const fetch = vi.fn().mockResolvedValue(new Response("Forbidden", { status: 403 }));
   vi.stubGlobal("fetch", fetch);

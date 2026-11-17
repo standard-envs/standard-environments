@@ -1,5 +1,6 @@
 import { pageReplica, pageRow } from "@/lib/zero-leaderboard-page.test-support";
 import { ROW_HOLD_MS } from "@/lib/zero-leaderboard-page";
+import { loads, visitFresh } from "@/test/beacons";
 import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -1922,6 +1923,27 @@ it("shows a Prompts tab when the benchmark read says the caller can open it", as
   const kept = document.querySelector('[data-view="prompts"]');
   expect(kept).not.toBeNull();
   expect(kept).toHaveAttribute("hidden");
+});
+
+it("leaves the tab that replaces a kept-mounted Prompts workspace to time itself", async () => {
+  visitFresh(`/benchmarks/custom/${BENCHMARK_ID}?view=tasks`);
+  serve([member(1)]);
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockResolvedValue(customBenchmark({ hasPrompts: true }));
+  vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([]);
+  vi.spyOn(promptsApi, "fetchPromptListing").mockResolvedValue({ picked: false, pullRequest: null, fullName: "acme/prompts", commit: "abc1234", skills: [], files: [], roots: { skills: [], files: [] }, unlisted: [], tasks: [], view: { openPaths: [], selectedTaskIds: [], saved: false } });
+  let scores!: (rounds: Awaited<ReturnType<typeof roundsApi.fetchCustomBenchmarkRounds>>) => void;
+  vi.spyOn(roundsApi, "fetchCustomBenchmarkRounds").mockReturnValue(new Promise((resolve) => { scores = resolve; }));
+  const user = userEvent.setup();
+  renderDetail();
+
+  await user.click(await screen.findByRole("tab", { name: "Prompts" }));
+  await waitFor(() => expect(loads().map((load) => load.view)).toEqual(["tasks", "prompts"]));
+  await user.click(screen.getByRole("tab", { name: "Run scores" }));
+  await act(async () => { await Promise.resolve(); });
+  expect(loads().map((load) => load.view)).toEqual(["tasks", "prompts"]);
+
+  await act(async () => { scores({ items: [], total: 0, unattributedFailures: new Map(), scoresUpdating: false, scoresStale: false }); });
+  await waitFor(() => expect(loads().map((load) => load.view)).toEqual(["tasks", "prompts", "scores"]));
 });
 
 it("has no Prompts tab without a repository", async () => {

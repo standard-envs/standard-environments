@@ -124,3 +124,17 @@
   status: unknown
   method: "Dependency-only: Searched each note for page_load, useMarkContent, read_fallback, page-reads, x-ge-page, sendBeacon, beacon, referer, telemetry, analytics and fallback; the matches describe existing REST or model fallbacks this change leaves alone. The notes were not otherwise re-read."
   details: "Named only because a governed source it covers gained a useMarkContent call or a beacon, or because a note it depends on changed; no behavior they describe changed."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/eq-02-page-read-budget"
+  at: "2026-11-17T04:41:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Page read budget section against page-reads.ts (ViewShown, useMarkContent, useReportFallback), custom-benchmark-detail.tsx (the two ViewShown wrappers), benchmark-analyze.tsx and leaderboard-model-groups.tsx (their marks), and benchmark-cache client.ts, protocol.ts and worker.ts (the referrer). The rest of the note was not re-read."
+  details: "Review round 1: a kept-mounted view no longer times the view that replaced it, a kept read reports its fallback again per page view, Analyze and empty model groups mark, and worker reads name the asking page."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/eq-02-page-read-budget"
+  at: "2026-11-17T04:41:18Z"
+  kind: reread
+  status: pass
+  method: "Re-read the fallback-reasons paragraph against zero-reads.tsx settle() in useZeroAnalysisFiles, which now reports a complete empty file list as no-row; zero-fallback.test.tsx drives it. The rest of the note was not re-read."
+  details: "An analysis's complete empty file list reports no-row, since REST answers in its place."

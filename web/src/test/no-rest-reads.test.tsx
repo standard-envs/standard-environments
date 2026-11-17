@@ -11,6 +11,7 @@ function Reads({ path, method = "GET" }: { path: string; method?: string }) {
   return <p>{answer}</p>;
 }
 
+/** Expect the probe's own answer on screen, so the read it made has finished. */
 const answered = () => { expect(screen.getByText("answered")).toBeInTheDocument(); };
 
 describe("expectNoRestReads", () => {

@@ -250,7 +250,7 @@ export function useZeroAnalysisFiles(analysisId: string | undefined, enabled: bo
     if (!analysisId) return { answer: undefined };
     if (!zero) return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: noClient };
     if (walk?.zero === zero && walk.analysisId === analysisId && walk.revokedAt !== undefined) return { answer: { zeroReadRevokedAt: walk.revokedAt }, reason: "withdrawn" };
-    if (walk?.zero === zero && walk.analysisId === analysisId && walk.files) return { answer: walk.files };
+    if (walk?.zero === zero && walk.analysisId === analysisId && walk.files) return { answer: walk.files, reason: walk.files.length ? undefined : "no-row" };
     return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: "not-answering" };
   };
   const { answer, reason } = settle();

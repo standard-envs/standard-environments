@@ -1,4 +1,5 @@
 import { renderHook } from "@testing-library/react";
+import { createElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { beacons } from "@/test/beacons";
@@ -137,5 +138,34 @@ describe("a page that stays mounted", () => {
     rerender();
     rerender();
     expect(beacons().map((body) => [body.path, body.nav])).toEqual([["/campaigns/first", "hard"], ["/campaigns/second", "soft"]]);
+  });
+
+  it("reports a read that keeps its reason again for the next page view", async () => {
+    const { useReportFallback } = await freshModule();
+    visit("/benchmarks/custom/abc?view=leaderboard");
+    const { rerender } = renderHook(() => useReportFallback("leaderboards.page", "no-url"));
+    visit("/benchmarks/custom/abc?view=analyze");
+    rerender();
+    rerender();
+    expect(beacons().map((body) => [body.view, body.read, body.reason])).toEqual([["leaderboard", "leaderboards.page", "no-url"], ["analyze", "leaderboards.page", "no-url"]]);
+  });
+
+  it("leaves a view kept mounted behind hidden unable to time the view that replaced it", async () => {
+    const { ViewShown, startNavigation, useMarkContent } = await freshModule();
+    let shown = true;
+    visit("/benchmarks/custom/abc?view=prompts");
+    const { rerender } = renderHook(() => useMarkContent(true), { wrapper: ({ children }) => createElement(ViewShown.Provider, { value: shown }, children) });
+    shown = false;
+    visit("/benchmarks/custom/abc?view=leaderboard");
+    startNavigation();
+    rerender();
+    rerender();
+    expect(beacons().map((body) => body.view)).toEqual(["prompts"]);
+
+    shown = true;
+    visit("/benchmarks/custom/abc?view=prompts");
+    startNavigation();
+    rerender();
+    expect(beacons().map((body) => [body.view, body.nav])).toEqual([["prompts", "hard"], ["prompts", "soft"]]);
   });
 });

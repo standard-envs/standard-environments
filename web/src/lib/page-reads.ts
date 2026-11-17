@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { createContext, useContext, useEffect } from "react";
 
 import { pageLabel } from "./page-label";
 import registry from "./page-reads.json";
@@ -67,9 +67,13 @@ export function markContent(): void {
   send({ kind: "load", path: nav.path, view: nav.view, nav: nav.nav, contentMs: since(nav, performance.now()), tokenMs: since(nav, tokenAt), connectedMs: since(nav, connectedAt), firstRowsMs: since(nav, nav.firstRowsAt) });
 }
 
-/** Mark content on each render once *ready*: a page that stays mounted across a page view still marks the next one. */
+/** False inside a view kept mounted behind `hidden`, so the view on screen is the only one that times a page view. */
+export const ViewShown = createContext(true);
+
+/** Mark content on each render once *ready* and shown: a page that stays mounted across a page view still marks the next one. */
 export function useMarkContent(ready: boolean): void {
-  useEffect(() => { if (ready) markContent(); });
+  const shown = useContext(ViewShown);
+  useEffect(() => { if (ready && shown) markContent(); });
 }
 
 /** Say a read answered from REST, once for each page view, read and reason. */
@@ -81,7 +85,7 @@ export function reportFallback(read: string, reason: FallbackReason): void {
   send({ kind: "fallback", path: nav.path, view: nav.view, read, reason });
 }
 
-/** Report a named read's REST fallback from an effect; a read with no name overlays REST and reports nothing. */
+/** Report a named read's REST fallback on each render, so a read kept across a page view reports it again; a read with no name overlays REST and reports nothing. */
 export function useReportFallback(read: string | undefined, reason: FallbackReason | undefined): void {
-  useEffect(() => { if (read && reason) reportFallback(read, reason); }, [read, reason]);
+  useEffect(() => { if (read && reason) reportFallback(read, reason); });
 }

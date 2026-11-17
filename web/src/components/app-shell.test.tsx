@@ -6,7 +6,7 @@ import type { Identity } from "@/contracts";
 import { IdentityProvider } from "@/lib/identity";
 import * as identityStore from "@/lib/identity-store";
 import { useMarkContent } from "@/lib/page-reads";
-import { beacons } from "@/test/beacons";
+import { loads } from "@/test/beacons";
 
 import { AppShell } from "./app-shell";
 
@@ -58,7 +58,6 @@ describe("AppShell page clock", () => {
   }
 
   it("starts a page view's clock before the page's own effects, so content already cached is timed on the new page", () => {
-    const loads = () => beacons().filter((body) => body.kind === "load");
     window.history.pushState({}, "", "/clock/first?view=runs");
     navigation.pathname = "/clock/first";
     const { rerender } = render(<AppShell><Cached key="first" /></AppShell>);
