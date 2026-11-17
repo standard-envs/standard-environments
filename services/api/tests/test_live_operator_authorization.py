@@ -319,28 +319,30 @@ async def test_rejected_private_notices_preserve_the_existing_heartbeat_deadline
     monkeypatch.setattr(live_changes, "HEARTBEAT_SECONDS", 0.4)
     factory, wakes, frames = await _stream(isolated_engine, monkeypatch, Role.DEV)
     loop = asyncio.get_running_loop()
-    armed, late = asyncio.Event(), asyncio.Event()
+    armed = asyncio.Event()
     handles: list[asyncio.TimerHandle] = []
-    ticks: list[bool] = []
-    timer, wake_all = wakes._wake_on_timer, wakes.wake_all
+    deadlines: list[float] = []
+    ticks: list[int] = []
+    timer, wake_all, call_at = wakes._wake_on_timer, wakes.wake_all, loop.call_at
+
+    def scheduled(when, callback, *args, **kwargs):
+        """Schedule as the loop does, noting each deadline the shared timer sets."""
+        if asyncio.current_task() is wakes._timer:
+            deadlines.append(when)
+        return call_at(when, callback, *args, **kwargs)
 
     async def armed_timer() -> None:
-        """Start the real timer when armed, with three notices due inside its period."""
+        """Start the real shared timer once the test arms it, after setup."""
         await armed.wait()
-        handles.extend(
-            loop.call_later(delay, wakes.notify, "docs_drafts")
-            for delay in (0.1, 0.2, 0.3)
-        )
-        # Due after the timer's own deadline, before any a notice could reset it to.
-        handles.append(loop.call_later(0.45, late.set))
         await timer()
 
     def tick() -> None:
-        """Record whether this wake beat the late mark, then quiet the timer, wake."""
-        ticks.append(not late.is_set())
+        """Count the deadlines the timer set before this wake, quiet it, then wake."""
+        ticks.append(len(deadlines))
         monkeypatch.setattr(live_changes, "HEARTBEAT_SECONDS", _QUIET_TIMER_S)
         wake_all()
 
+    monkeypatch.setattr(loop, "call_at", scheduled)
     monkeypatch.setattr(wakes, "_wake_on_timer", armed_timer)
     monkeypatch.setattr(wakes, "wake_all", tick)
     await anext(frames)
@@ -349,8 +351,14 @@ async def test_rejected_private_notices_preserve_the_existing_heartbeat_deadline
     pending = asyncio.create_task(anext(frames))
     try:
         armed.set()
+        # Taken no later than the timer's start, so each falls due inside its period.
+        handles.extend(
+            loop.call_later(delay, wakes.notify, "docs_drafts")
+            for delay in (0.1, 0.2, 0.3)
+        )
         frame = await asyncio.wait_for(pending, timeout=_HANG_GUARD_S)
-        assert ticks == [True]
+        # One wake, from the one deadline the timer set when it started.
+        assert ticks == [1]
         assert frame == "event: heartbeat\ndata: {}\n\n"
         pending = asyncio.create_task(anext(frames))
         await held.answer(pending)
