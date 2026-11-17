@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import contextlib
 import hashlib
 import json
@@ -531,7 +532,13 @@ class RawTextNativeTailer:
             if line:
                 state.event_count += 1
                 try:
-                    decoded = line.decode("utf-8")
+                    # Once the phase has ended, a character the end of the file cuts
+                    # short is dropped, so the records before it still publish.
+                    decoded = (
+                        decode_final_record(line)
+                        if final and not terminator
+                        else line.decode("utf-8")
+                    )
                 except UnicodeDecodeError as exc:
                     raise TailLimitError("native log is not valid UTF-8") from exc
             before = len(steps)
@@ -685,6 +692,12 @@ def _raw_projection(agent_name: str, steps: list[dict]) -> Projection:
         },
         steps=steps,
     )
+
+
+def decode_final_record(data: bytes | bytearray) -> str:
+    """Strict UTF-8 for the last record of a log, less a character its end cuts short;
+    any other byte that is not UTF-8 still raises."""
+    return codecs.getincrementaldecoder("utf-8")().decode(data, final=False)
 
 
 def _decode_to_boundary(data: bytes) -> tuple[str, bytes]:

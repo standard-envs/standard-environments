@@ -1542,7 +1542,11 @@ to drop. Each one's source is a data row, so the next harness is a row:
   keeps its steps and its tokens in the total. A last record with no end yet, from a run
   stopped mid-write, does not hold either fold back: once every byte is read the fold
   takes it as it stands, as the stored fold (`_fold_stream`) feeds it like any line, so
-  the live steps equal the stored ones.
+  the live steps equal the stored ones. When the file ends inside a character, the live
+  fold drops that character (`decode_final_record`) and seals the records before it; any
+  other byte that is not UTF-8 still fails the fold. The stored projected transcript
+  (`_fold_stream`) still refuses such a log whole and shows the raw view, so for that log
+  the live trace has steps the stored view lacks.
   Until 2026-11-17 `flush_idle` gave that usage its own step at once, so a poll ending
   between a Cline call's usage and its call showed one more step and call than the stored
   fold, and the hand-off dropped whatever the tail still held. A turn with content can

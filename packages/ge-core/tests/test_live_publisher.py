@@ -653,7 +653,7 @@ def test_the_verifier_hand_off_first_shows_the_steps_the_stored_fold_has(
     has for the agent's bytes come first, whatever the tail still held."""
     agent, log_name, body = stopped_log(stop)
     trial, transcript = _raw_trial(tmp_path, agent=Path(log_name).stem)
-    transcript.write_text(body)
+    transcript.write_bytes(body)
     publisher = LiveTrialPublisher()
     job_id = uuid4()
     publisher.drain(trial, job_id=job_id, agent_name=agent)

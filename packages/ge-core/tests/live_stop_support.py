@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import json
 from pathlib import Path
 from typing import Any
@@ -19,36 +20,54 @@ STOPS = (
     "only a usage, half a record",
     "mid-delta",
     "an unanswered call",
+    "a usage, a record cut mid-character",
 )
 
 
-def stopped_log(stop: str) -> tuple[str, str, str]:
-    """The agent name, its log file name and the log text of a run that stopped at
-    *stop*: Cline around its first usage, Kimi inside a delta or before a result."""
+def stopped_log(stop: str) -> tuple[str, str, bytes]:
+    """The agent name, its log file name and the log bytes of a run that stopped at
+    *stop*: Cline around a usage, Kimi inside a delta or before a result."""
     if stop in ("mid-delta", "an unanswered call"):
         agent = "kimi-cli"
-        lines = (FIXTURES / "kimi-cli-stream.jsonl").read_text().splitlines()
+        lines = (FIXTURES / "kimi-cli-stream.jsonl").read_bytes().splitlines()
         kinds = [json.loads(line).get("params", {}).get("type") for line in lines]
         if stop == "mid-delta":
             end = kinds.index("ContentPart") + 6
         else:
             end = kinds.index("ToolResult")
-        body = "\n".join(lines[:end]) + "\n"
+        body = b"\n".join(lines[:end]) + b"\n"
+    elif stop.endswith("mid-character"):
+        agent = "cline-cli"
+        lines = (FIXTURES / "cline-cli-stream.jsonl").read_bytes().splitlines()
+        # The first record holding a multi-byte character that follows a usage.
+        cut = next(
+            i
+            for i, line in enumerate(lines)
+            if b'"type":"usage"' in lines[i - 1] and max(line, default=0) >= 0x80
+        )
+        wide = next(i for i, byte in enumerate(lines[cut]) if byte >= 0x80)
+        # Starts after the last blank line, since the stored fold skips blank lines that
+        # the live tail reads as paragraph breaks; the stops leave that difference out.
+        start = max(i for i in range(cut) if not lines[i].strip()) + 1
+        body = b"\n".join(lines[start:cut]) + b"\n" + lines[cut][: wide + 2]
     else:
         agent = "cline-cli"
-        lines = (FIXTURES / "cline-cli-stream.jsonl").read_text().splitlines()
-        usage = next(i for i, line in enumerate(lines) if '"type":"usage"' in line)
+        lines = (FIXTURES / "cline-cli-stream.jsonl").read_bytes().splitlines()
+        usage = next(i for i, line in enumerate(lines) if b'"type":"usage"' in line)
         start = usage if stop.startswith("only") else 0
-        body = "\n".join(lines[start : usage + 1]) + "\n"
+        body = b"\n".join(lines[start : usage + 1]) + b"\n"
         if "half" in stop:
             body += lines[usage + 1][: len(lines[usage + 1]) // 2]
     return agent, agent_log_name(agent), body
 
 
-def stored_fold(agent: str, body: str) -> Projection:
-    """The fold the stored trace makes of *body*: every non-empty line, the last one
-    with no end included, then finalized (`trial_artifacts._fold_stream`)."""
-    lines = [line for line in body.split("\n") if line]
+def stored_fold(agent: str, body: bytes) -> Projection:
+    """The fold the stored trace makes of *body* (`trial_artifacts._fold_stream`):
+    every non-empty line, the last one with no end included, then finalized."""
+    # The stored fold refuses a log cut mid-character, so its reference is the same
+    # bytes less that character.
+    text = codecs.getincrementaldecoder("utf-8")().decode(body, final=False)
+    lines = [line for line in text.split("\n") if line]
     return incremental_projector_for(agent).feed(lines, finalize=True)
 
 

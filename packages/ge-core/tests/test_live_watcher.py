@@ -284,7 +284,7 @@ def test_a_cancelled_trial_seals_the_steps_and_total_the_stored_fold_has(
     output = tmp_path / "job"
     trial = _trial(output, "stopped-trial", agent=agent, model=None)
     (trial / "agent").mkdir()
-    (trial / "agent" / log_name).write_text(body)
+    (trial / "agent" / log_name).write_bytes(body)
     watcher = TrialWatcher()
     if not first_poll:
         watcher.watch_job(output, job_id=JOB_ID, drain=True)

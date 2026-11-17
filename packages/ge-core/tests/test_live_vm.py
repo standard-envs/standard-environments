@@ -688,7 +688,7 @@ async def test_finish_seals_the_steps_and_total_the_stored_fold_has(
     trial = output / "task__trial"
     (trial / "agent").mkdir(parents=True)
     (trial / "config.json").write_text(json.dumps({"agent": {"name": agent}}))
-    (trial / "agent" / log_name).write_text(body)
+    (trial / "agent" / log_name).write_bytes(body)
     publication = VmLivePublication(
         LocalNamedObjectStore(tmp_path / "bucket"),
         job_id=uuid4(),

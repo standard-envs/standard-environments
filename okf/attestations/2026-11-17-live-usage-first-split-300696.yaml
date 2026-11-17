@@ -47,3 +47,17 @@
   status: pass
   method: "Re-read the 'A usage with no content' bullet's terminal-fold sentences against LiveTrialPublisher._tail (final now reaches the initial _tail_agent poll; the verifier branch folds held lines only when verifier output exists), RawTextNativeTailer._feed_structured (at_eof and final folds the projector and a last record with no end) and trial_artifacts._fold_stream. Checked by test_a_cancelled_trial_seals_the_steps_and_total_the_stored_fold_has and test_finish_seals_the_steps_and_total_the_stored_fold_has over five stops (a usage; with half a record; only a usage and half a record; mid-delta; an unanswered call), each as the first poll and after a live poll, and by seven mutations of the fix, each caught. Did not re-read the rest of the note against the code."
   details: "Stated that the agent poll of the terminal drain that reads to the end of the file folds everything held, even as the trial's first poll, so a usage, a delta in flight or an unanswered call keeps its steps and tokens."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/live-usage-first-split"
+  at: "2026-11-17T08:19:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read the bullet's last-record sentences against RawTextNativeTailer._feed_structured (with final, only the unterminated last line goes through decode_final_record; every other line and the non-final path decode strictly), decode_final_record (an incremental UTF-8 decoder with final=False: a cut-short last character is dropped, any other invalid byte raises) and services/api trial_artifacts._fold_stream and read_single_step_transcript_source as they stand on main (strict decode; the ValueError makes the projection None, so the raw view stays). Checked by the 'a usage, a record cut mid-character' stop of the cancelled-trial, VM finish and hand-off tests against the stored fold of the same bytes less that character, red on 4beec3e98, by test_a_final_record_loses_only_a_character_its_end_cuts_short, and by a strict-decode and a lenient-decode mutation, each caught. Did not re-read the rest of the note against the code."
+  details: "Added that when the file ends inside a character the live fold drops that character and seals the records before it, that any other byte that is not UTF-8 still fails the fold, and that the stored projected transcript still refuses such a log and shows the raw view, so the live trace has steps the stored view lacks."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/live-usage-first-split"
+  at: "2026-11-17T08:19:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the VM live publication paragraph's phase-exit sentence against RawTextNativeTailer._feed_structured and decode_final_record, and trial_artifacts._fold_stream as it stands on main; test_finish_seals_the_steps_and_total_the_stored_fold_has[a usage, a record cut mid-character-*] passes against the stored fold of the same bytes less the cut character. Did not re-read the rest of the note."
+  details: "Added that the last record is taken less a character the end of the file cuts short, and that the stored fold refuses such a log, linking the worker-loop runbook."

@@ -16,6 +16,7 @@ from ge_core.live.native_tail import (
     NativeTailResult,
     RawTextNativeTailer,
     TailLimitError,
+    decode_final_record,
 )
 from ge_core.live_trajectory import (
     LiveStepBatch,
@@ -1845,3 +1846,13 @@ def test_the_configured_model_prices_a_grok_log_before_it_names_one(
 
     assert models[-1] == "grok-4.7"
     assert result.projection.agent["model_name"] == "grok-4.7"
+
+
+def test_a_final_record_loses_only_a_character_its_end_cuts_short():
+    """The end of the file may cut a character short; any other invalid byte raises."""
+    assert decode_final_record(b"stopped \xe2\x80") == "stopped "
+    assert decode_final_record(bytearray("stopped \u2014".encode())) == "stopped \u2014"
+    with pytest.raises(UnicodeDecodeError):
+        decode_final_record(b"stopped \xff")
+    with pytest.raises(UnicodeDecodeError):
+        decode_final_record(b"\xe2\x80 stopped")
