@@ -248,7 +248,7 @@ The list and the in-flight strip read REST whenever no replica is mounted or on 
 | A stored row the page cannot parse as a run | `runsOfRows`, `runs-hooks.ts:150` | Reads REST for the page | A reload onto code that parses it |
 | A search, every version of a task, a scope id that is not a UUID, a `since` that does not parse | `runListZeroArgs`, `web/src/data/runs-client.ts:642`, and `zeroScope`, `:629`, return no arguments | Reads REST, always | Not applicable until layer 3 takes search and the family scope |
 | A dataset together with a custom benchmark | `BOTH_BENCHMARKS`, `runs-client.ts:667`, in `runListRefusal` `:676` and `runActiveRefusal` `:687` | Shows REST's 422 words and asks no one, with or without a replica | Changing the filter |
-| A page size other than 50, an offset with no cursor row, an in-flight limit or offset, with a replica mounted | the same refusals | Shows an error and asks no one | Changing the query; a replica that starts answering while the table stands on a page REST gave for a query it lists returns it to the first page (`runs-table.tsx`), and a search keeps its REST pages |
+| A page size other than 50, an offset with no cursor row, an in-flight limit, offset or cursor, with a replica mounted | the same refusals | Shows an error and asks no one | Changing the query; a replica that starts answering while the table stands on a page REST gave for a query it lists returns it to the first page (`runs-table.tsx`), and a search keeps its REST pages |
 
 Tests: a failed start reaching REST for a runs list is `zero-reads.test.tsx` "reads REST for a runs list only where no replica is mounted"; the skew falling to REST is tested there for the analysis-files read, and the refresh failure for the task and trial reads, not for the run readers; a revoked window reaching REST for the runs list is `runs-hooks.test.tsx` "reads REST and shows its page once a window it showed is revoked", and for the in-flight set it is not tested; the hooks' REST path itself is tested against a mocked replica in `runs-hooks.test.tsx`.
 
@@ -257,7 +257,7 @@ Tests: a failed start reaching REST for a runs list is `zero-reads.test.tsx` "re
 | Read | Where | Sent to REST when |
 | --- | --- | --- |
 | `GET /runs` | `web/src/data/runs-client.ts:734`, from `runs-hooks.ts:218` | any row of the first table above says REST |
-| `GET /runs/active` | `runs-client.ts:816`, from `runs-hooks.ts:292` | the same cases |
+| `GET /runs/active` | `runs-client.ts:827` (`fetchActiveRuns`, which pages by `next_cursor` through `everyActiveRun`), from `runs-hooks.ts:313` | the same cases |
 | `GET /identity/names` | `web/src/data/person-names-client.ts:31`, via `usePersonNames` in `runs-table.tsx` and `runs-activity.tsx:95` | always, for the people named on the rows |
 | `GET /trials/{id}/human-review` | `web/src/data/human-reviews-client.ts:116`, from `web/src/components/preference-votes.tsx:22` | a votes row is opened |
 | `POST /jobs/{id}/cancel`, `POST /jobs/{id}/retry-agent`, the delete menu | `web/src/data/client.ts:819`, `:825`; `web/src/components/run-delete.tsx` | the viewer clicks; these are writes |

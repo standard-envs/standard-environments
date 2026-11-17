@@ -610,6 +610,14 @@ def _membership(task_ids: Select[tuple[UUID | None]]) -> sa.Subquery:
     )
 
 
+def after_cursor(
+    submitted_at: Any, job_id: Any, after: tuple[datetime, UUID]
+) -> sa.ColumnElement[bool]:
+    """Rows after *after* in the `submitted_at DESC, job_id DESC` order."""
+    when, last = after
+    return sa.or_(submitted_at < when, sa.and_(submitted_at == when, job_id < last))
+
+
 def _order_by(
     sort: RunSort,
     order: SortOrder,
@@ -750,6 +758,7 @@ async def list_runs(
     order: SortOrder = SortOrder.DESC,
     limit: int,
     offset: int,
+    after: tuple[datetime, UUID] | None = None,
 ) -> tuple[list[RunRow], int]:
     """Select an authorized page before loading its scores and benchmark membership."""
     where = run_conditions(principal, filters or RunFilters())
@@ -764,6 +773,10 @@ async def list_runs(
 
     total = await session.scalar(filtered(sa.select(sa.func.count())))
     page = filtered(sa.select(JobSubmission.job_id, JobSubmission.task_id))
+    if after is not None:
+        page = page.where(
+            after_cursor(JobSubmission.submitted_at, JobSubmission.job_id, after)
+        )
     sort_reward: sa.ColumnElement[Any] = sa.null()
     if sort is RunSort.REWARD:
         ranking_rewards = best_reward_summary()

@@ -378,10 +378,11 @@ so those fields stay REST's: `external_ref` is in the run's owner part (`RunOwne
 While the replica answers a list (2026-11-15), `useRuns` and `useActiveRuns` make no REST page read and
 hold no `job:`, `job_stage:`, `user:` or list `user_runs:` subscription: a run finishing arrives as the
 replica's next window. A window holds no run-event subscription at all, since it reads no count and no viewer read. A search keeps REST's page and its list subscription (the list rule above), so a run that starts or stops
-matching joins or leaves the page and its total; it holds no `job:` or `job_stage:` subject while `runs.byIds`
-answers for its ids, and takes those back when it does not. Nothing changes for REST: where no replica is mounted, a signed-out visitor and a query Zero does not
-take (`okf/architectures/zero-display-sync.md`) keep the subjects above; a mounted replica that is not
-connected makes no read and holds no subscription, and the rows it showed stay.
+matching joins or leaves the page and its total. While `runs.byIds` answers or is awaited for its ids, the search holds no `job:` subject. It holds a `job_stage:` subject instead, one for each listed run under a reward sort, or one for each run still active in the page under a status filter or sort. When `runs.byIds` is neither answering nor awaited, the `job:` subjects of the page's active runs come back. Nothing changes for REST: where no replica is mounted, a signed-out visitor and a query Zero does not
+take (`okf/architectures/zero-display-sync.md`) keep the subjects above. A mounted replica that is not
+connected makes no read and holds no subscription while it has rows for the page to show, and those rows stay. A page with no row shown yet reads REST, page size and offset included, as it does with no replica; `zeroWillAnswer` in `web/src/lib/zero-connection.ts` decides whether the replica will answer.
+<!-- Review (#2004 round 1), shown invalid: these subjects and the REST fallback are existing code (searchStageSubjects, zeroWillAnswer); this PR only moves the first into a helper. -->
+
 
 Migration `20261114_live_run_group_retry` sends `run_group_retry:<group id>`, a narrower
 `run_group:` for a group's retry state, and `20261115_retry_state_missed_wakes` replaces

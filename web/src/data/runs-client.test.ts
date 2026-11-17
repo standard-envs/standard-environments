@@ -10,6 +10,7 @@ import {
   fetchRuns,
   fetchRunTrialSummaries,
   FINISHED_RUN_STATUSES,
+  runActiveRefusal,
   runActiveZeroArgs,
   runFromZeroRow,
   runListZeroArgs,
@@ -465,7 +466,7 @@ describe("fetchTaskRunBatch", () => {
 
 describe("fetchActiveRuns", () => {
   it("reads its own route and carries the caller's scope", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([])));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([], { next_cursor: null })));
 
     await fetchActiveRuns({
       dataset: "apex-agents",
@@ -481,13 +482,13 @@ describe("fetchActiveRuns", () => {
     const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
     const wires = Array.from({ length: 250 }, (_, n) => runWire({ job_id: id(n) }));
     vi.stubGlobal("fetch", vi.fn()
-      .mockResolvedValueOnce(page(wires.slice(0, 200), { total: 250, limit: 200 }))
-      .mockResolvedValueOnce(page(wires.slice(200), { total: 250, limit: 200, offset: 200 })));
+      .mockResolvedValueOnce(page(wires.slice(0, 200), { total: 250, limit: 200, next_cursor: id(199) }))
+      .mockResolvedValueOnce(page(wires.slice(200), { total: 250, limit: 200, offset: 200, next_cursor: null })));
 
     const answer = await fetchActiveRuns({});
 
     const urls = vi.mocked(fetch).mock.calls.map((call) => new URLSearchParams(String(call[0]).split("?")[1]));
-    expect(urls.map((params) => [params.get("limit"), params.get("offset")])).toEqual([["200", "0"], ["200", "200"]]);
+    expect(urls.map((params) => [params.get("limit"), params.get("cursor")])).toEqual([["200", null], ["200", id(199)]]);
     expect(answer?.items).toHaveLength(250);
     expect(answer?.total).toBe(250);
   });
@@ -496,14 +497,14 @@ describe("fetchActiveRuns", () => {
     const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
     const wires = Array.from({ length: 250 }, (_, n) => runWire({ job_id: id(n) }));
     vi.stubGlobal("fetch", vi.fn()
-      .mockResolvedValueOnce(page(wires.slice(0, 100), { total: 250, limit: 100 }))
-      .mockResolvedValueOnce(page(wires.slice(100, 200), { total: 250, limit: 100, offset: 100 }))
-      .mockResolvedValueOnce(page(wires.slice(200), { total: 250, limit: 100, offset: 200 })));
+      .mockResolvedValueOnce(page(wires.slice(0, 100), { total: 250, limit: 100, next_cursor: id(99) }))
+      .mockResolvedValueOnce(page(wires.slice(100, 200), { total: 250, limit: 100, offset: 100, next_cursor: id(199) }))
+      .mockResolvedValueOnce(page(wires.slice(200), { total: 250, limit: 100, offset: 200, next_cursor: null })));
 
     const answer = await fetchActiveRuns({});
 
-    const offsets = vi.mocked(fetch).mock.calls.map((call) => new URLSearchParams(String(call[0]).split("?")[1]).get("offset"));
-    expect(offsets).toEqual(["0", "100", "200"]);
+    const cursors = vi.mocked(fetch).mock.calls.map((call) => new URLSearchParams(String(call[0]).split("?")[1]).get("cursor"));
+    expect(cursors).toEqual([null, id(99), id(199)]);
     expect(answer?.items).toHaveLength(250);
   });
 
@@ -511,8 +512,8 @@ describe("fetchActiveRuns", () => {
     const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
     const wires = Array.from({ length: 250 }, (_, n) => runWire({ job_id: id(n) }));
     vi.stubGlobal("fetch", vi.fn()
-      .mockResolvedValueOnce(page(wires.slice(0, 200), { total: 250, limit: 200 }))
-      .mockResolvedValueOnce(page(wires.slice(199), { total: 250, limit: 200, offset: 200 })));
+      .mockResolvedValueOnce(page(wires.slice(0, 200), { total: 250, limit: 200, next_cursor: id(199) }))
+      .mockResolvedValueOnce(page(wires.slice(199), { total: 250, limit: 200, offset: 200, next_cursor: null })));
 
     const answer = await fetchActiveRuns({});
 
@@ -521,14 +522,92 @@ describe("fetchActiveRuns", () => {
     expect(answer?.total).toBe(250);
   });
 
+  it("keeps every run still in flight when the first one finishes between two pages", async () => {
+    const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+    // Newest first, the order the server lists runs in flight; a cursor names a position in that order.
+    const newestFirst = Array.from({ length: 250 }, (_, n) => id(249 - n));
+    const finished = new Set<string>();
+    let reads = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const params = new URLSearchParams(String(input).split("?")[1]);
+      const limit = Math.min(Number(params.get("limit")), 200);
+      const offset = Number(params.get("offset") ?? 0);
+      const cursor = params.get("cursor");
+      const inFlight = newestFirst.filter((jobId) => !finished.has(jobId));
+      const rows = cursor
+        ? newestFirst.slice(newestFirst.indexOf(cursor) + 1).filter((jobId) => !finished.has(jobId))
+        : inFlight.slice(offset);
+      const shown = rows.slice(0, limit);
+      reads += 1;
+      // The newest run finishes after the first page is read, before the next read.
+      if (reads === 1) finished.add(newestFirst[0] as string);
+      const nextCursor = shown.length === limit ? shown[shown.length - 1] : null;
+      return json({ items: shown.map((jobId) => runWire({ job_id: jobId })), total: inFlight.length, limit, offset, next_cursor: nextCursor });
+    }));
+
+    const answer = await fetchActiveRuns({});
+
+    const returned = new Set(answer?.items.map((run) => run.jobId));
+    const stillInFlight = newestFirst.slice(1);
+    expect(stillInFlight.filter((jobId) => !returned.has(jobId))).toEqual([]);
+  });
+
   it("forwards a custom benchmark scope", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([])));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([], { next_cursor: null })));
 
     await fetchActiveRuns({ customBenchmark: "5d0c1e2f-0000-4000-8000-00000000c0de" });
 
     expect(lastRequestUrl()).toContain(
       "/runs/active?custom_benchmark=5d0c1e2f-0000-4000-8000-00000000c0de",
     );
+  });
+
+  it.each([
+    ["with a limit", { limit: 2 }],
+    ["without one", {}],
+  ])("sends the caller's cursor and reads only the page it starts, %s", async (_label, scope) => {
+    const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(page([runWire({ job_id: id(5) })], { next_cursor: id(5) }))
+      .mockResolvedValueOnce(page([runWire({ job_id: id(4) })], { next_cursor: null })));
+
+    const answer = await fetchActiveRuns({ ...scope, cursor: id(9) });
+
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
+    expect(new URLSearchParams(lastRequestUrl().split("?")[1]).get("cursor")).toBe(id(9));
+    expect(answer?.items.map((run) => run.jobId)).toEqual([id(5)]);
+  });
+
+  it.each([
+    ["with a limit", { limit: 2 }],
+    ["without one", {}],
+  ])("refuses an active-run page that names no cursor, so a walk cannot end early on an older API, %s", async (_label, scope) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([runWire()], { total: 2 })));
+
+    await expect(fetchActiveRuns(scope)).rejects.toThrow("sent no next_cursor");
+  });
+
+  it("keeps walking after a short page that still names a cursor", async () => {
+    const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(page([runWire({ job_id: id(1) }), runWire({ job_id: id(2) })], { next_cursor: id(2) }))
+      .mockResolvedValueOnce(page([runWire({ job_id: id(3) })], { offset: 2, next_cursor: null })));
+
+    const answer = await fetchActiveRuns({});
+
+    const cursors = vi.mocked(fetch).mock.calls.map((call) => new URLSearchParams(String(call[0]).split("?")[1]).get("cursor"));
+    expect(cursors).toEqual([null, id(2)]);
+    expect(answer?.items.map((run) => run.jobId)).toEqual([id(1), id(2), id(3)]);
+  });
+});
+
+describe("fetchRuns", () => {
+  it("does not send a cursor, which GET /runs does not read", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([])));
+
+    await fetchRuns({ cursor: "00000000-0000-4000-8000-000000000009" });
+
+    expect(new URLSearchParams(lastRequestUrl().split("?")[1]).has("cursor")).toBe(false);
   });
 });
 
@@ -666,8 +745,20 @@ describe("runActiveZeroArgs", () => {
     ["a search", { q: "gpt" }],
     ["a page size", { limit: 10 }],
     ["an offset", { offset: 10 }],
+    ["a cursor", { cursor: "00000000-0000-4000-8000-000000000009" }],
   ])("leaves %s to REST", (_name, query) => {
     expect(runActiveZeroArgs(query)).toBeUndefined();
+  });
+});
+
+describe("runActiveRefusal", () => {
+  it("refuses a cursor while a replica is mounted, as it refuses an offset", () => {
+    expect(runActiveRefusal({ cursor: "00000000-0000-4000-8000-000000000009" }, true)).toBeInstanceOf(Error);
+    expect(runActiveRefusal({ offset: 10 }, true)).toBeInstanceOf(Error);
+  });
+
+  it("reads a cursor from REST when no replica is mounted", () => {
+    expect(runActiveRefusal({ cursor: "00000000-0000-4000-8000-000000000009" }, false)).toBeUndefined();
   });
 });
 
