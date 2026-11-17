@@ -65,6 +65,7 @@ listing_evidence() {
   host="$(env_value ENDPOINT || true)"
   { tailscale status --peers=false; tailscale ping -c 1 "${host%:*}"; } >&2 2>&1 || true
 }
+# polling-allowed: retry <shell>.in_flight_retried failure-only backoff of 2, 4 and 8 s, three retries
 # in_flight, tried again on failure with one stderr line per failed try. The apply unit's
 # release gets one try (its exit 70 is the unit's retry); a missing temporal gets one too.
 in_flight_retried() {
