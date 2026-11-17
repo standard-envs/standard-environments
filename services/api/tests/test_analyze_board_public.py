@@ -665,7 +665,7 @@ async def test_a_new_kind_of_board_is_one_registry_row(session, monkeypatch):
     third kind needs no edit to the mark, the rebuild or the start-up pass."""
     from test_score_projection import _sessions
 
-    from ge_api.services.analyze_rebuild import rebuild_owner
+    from ge_api.services.analyze_rebuild import RebuildPass, rebuild_owner
 
     owner, board, marked, rebuilt = uuid4(), uuid4(), [], []
 
@@ -680,7 +680,7 @@ async def test_a_new_kind_of_board_is_one_registry_row(session, monkeypatch):
     async def rebuild(sessions, board_owner_id):
         """Record the rebuild instead of storing a board."""
         rebuilt.append(board_owner_id)
-        return False
+        return RebuildPass()
 
     async def record(session, boards, why="data", changes=()):
         """Record the mark instead of storing it."""
