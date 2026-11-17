@@ -713,6 +713,26 @@ def test_a_second_start_is_refused_at_once_while_the_first_runs(
     assert f"start pid {os.getpid()}" in capsys.readouterr().out
 
 
+def test_a_refusal_never_names_a_holder_that_already_let_go(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review finding (2026-11-17): a finished start left its line in the lock file, so
+    a refusal before the next holder wrote its own named the finished start."""
+    dev_zero = _load_dev_zero()
+    assert _start(dev_zero, _Calls(dev_zero), tmp_path) == 0
+    [lock_path] = (tmp_path / ".ge-data" / "zero").rglob("*.lock")
+    capsys.readouterr()
+
+    with lock_path.open("a") as holder:
+        fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        code = dev_zero.drop(tmp_path, database_url=LOCAL, drop_slots=_dropping([], []))
+
+    assert code == 1
+    assert (
+        capsys.readouterr().out == f"dev zero: another dev:zero run holds {lock_path}\n"
+    )
+
+
 def test_a_start_that_opened_the_lock_before_a_drop_still_keeps_out_a_later_start(
     tmp_path: Path,
 ) -> None:

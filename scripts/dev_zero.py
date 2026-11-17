@@ -95,7 +95,7 @@ def replica_folder(checkout: Path) -> Path:
 @contextmanager
 def holding(checkout: Path, action: str) -> Iterator[None]:
     """Hold this checkout's Zero lock for *action*, refusing at once while a start or
-    drop holds it; its file sits beside the replica folder, which a drop removes."""
+    drop holds it, and empty its file before letting go; it sits beside the replica."""
     folder = replica_folder(checkout)
     folder.parent.mkdir(parents=True, exist_ok=True)
     path = folder.with_name(f"{folder.name}.lock")
@@ -103,16 +103,19 @@ def holding(checkout: Path, action: str) -> Iterator[None]:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            # Review note (2026-11-17): a refusal in the instant between the holder's
-            # flock and its write reads an empty file and names only the path; a renamed
-            # file would break the lock and a re-read would wait, so the instant stays.
+            # Review note (2026-11-17): a refusal between a holder's flock and its write
+            # reads the file a holder emptied as it let go and names only the path (one
+            # killed by -9 left its line); renaming breaks the lock and a re-read waits.
             lock.seek(0)
             holder = lock.read().strip() or "run"
             raise Refused(f"another dev:zero {holder} holds {path}") from None
         lock.truncate(0)
         lock.write(f"{action} pid {os.getpid()}\n")
         lock.flush()
-        yield
+        try:
+            yield
+        finally:
+            lock.truncate(0)
 
 
 def setup_statements(facts: ServerFacts) -> list[str]:

@@ -19,3 +19,10 @@
   status: pass
   method: "Re-read section 2a's Stop paragraph against scripts/dev_zero.py launch_zero (install env drops zero_env names and DATABASE_URL_NAME, compared upper-case) and cli/tests/test_dev_zero.py; the rest of the runbook was not re-read."
   details: "Greptile round 1 on PR 2125: npm ci also never gets a GE_API_DATABASE_URL the shell exported, in either letter case, which the settings read; the Stop paragraph now says so."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "claude/fix-dev-zero-followups"
+  at: "2026-11-17T01:52:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read section 2a's lock paragraph against scripts/dev_zero.py holding (truncate on refusal-free exit in a finally, empty-file refusal text) and the new test in cli/tests/test_dev_zero.py; the rest of the runbook was not re-read."
+  details: "PR 2125 review round 2: a holder empties the lock file as it lets go, so a refusal before the next holder writes names only the path; a run killed with kill -9 leaves its line until then."

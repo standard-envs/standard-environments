@@ -278,7 +278,9 @@ A start holds a lock file beside that folder, `.ge-data/zero/<folder>.lock`, for
 as it runs, and a drop takes the same lock. The file stays when a drop removes the folder,
 so a start that opened it just before the drop still keeps a later start out. Neither
 waits for the lock: a drop during a start, or a second start in the same checkout, stops
-at once and prints the lock's path with the holder's action and pid. Without the lock, a drop
+at once and prints the lock's path with the holder's action and pid. A holder empties the
+file as it lets go, so a refusal in the instant before the next holder writes its line
+prints only the path; a run killed with `kill -9` leaves its line until then. Without the lock, a drop
 between a start's publication bootstrap and zero-cache's slot found no slot, removed the
 replica and reported success, and zero-cache then made both again. The lock ends with
 the process that holds it, so nothing cleans it up.
