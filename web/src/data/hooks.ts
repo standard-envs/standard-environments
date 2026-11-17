@@ -1952,6 +1952,16 @@ export function withTranscriptContext(
   };
 }
 
+/** Does an agent step show a row: narration, reasoning, a call or a result? */
+function agentStepShowsRow(step: AtifStep): boolean {
+  return Boolean(
+    step.message?.trim() ||
+      step.reasoning_content?.trim() ||
+      step.tool_calls?.length ||
+      parseObservation(step.observation).length,
+  );
+}
+
 function transcriptFromAtifView(
   trialId: string,
   trajectory: AtifTrajectory,
@@ -1976,7 +1986,8 @@ function transcriptFromAtifView(
   let lastMessage: string | undefined;
   const at: number[] = [];
   for (const step of ordered) {
-    if (step.source === "agent") lastAgent = step.step_id;
+    // A usage-only step shows no row, so it is never the step the answer ends on.
+    if (step.source === "agent" && agentStepShowsRow(step)) lastAgent = step.step_id;
     // The final answer is the last agent message, tool calls or not — the
     // toolless-last-step rule below misses it whenever a run ends on a tool.
     if (step.source === "agent" && step.message?.trim()) lastMessage = step.message;

@@ -1504,6 +1504,31 @@ to drop. Each one's source is a data row, so the next harness is a row:
   from there. A sealed multi-step trace is read as Harbor wrote it, so antigravity-cli
   reports reasoning only when Harbor's `antigravity_cli` conversion records it (its stream
   totals keep input, output and cache reads only).
+- **A usage with no content.** The fold (`UniversalProjector._flush`) puts a usage on an
+  agent step of its own, with an empty message and `llm_call_count` 1, when no content
+  (message, reasoning, call or result) is pending at flush, for every harness in
+  `HARNESS_SHAPES` and the heuristic lift: antigravity-cli's first response is the one
+  in the retained fixtures. Every counter summed over the steps then equals the run's
+  `total_tokens`, and such a step counts as a turn. Every usage is a call, whatever its
+  counts equal to: two responses that report the same counts, or one whose counts are the
+  sum of the calls before it, each get a step and each count. A usage that arrives while
+  an earlier one still waits with no content (`_apply`) flushes that one first, so two
+  usage-only events before a boundary are two steps; a turn that has content keeps the
+  later of two usages on its one step, as it did before. The one summary is declared
+  in the registry: the cline-cli row reads each `usage` event as a call, drops its
+  `total…` keys (`cumulative="total"`, run totals so far), and does not read
+  `run_result.usage`, the sum of those events. Nothing depends on earlier per-field totals,
+  so a live-tail restart that restores only `total_tokens` cannot count a run twice. Before
+  2026-11-16 a usage with no content was dropped from the steps and only the run total
+  kept it, and Cline's per-call events were not read. `EXTRACTOR_VERSION` stays 7,
+  so a trace stored earlier keeps its sums until a re-extraction; one never saved folds
+  with the rule on its first read. A usage that has no step yet counts as pending
+  (`has_pending`), so the live tail does not commit past its event, and `flush_idle` gives
+  it its step at the end of the file once nothing is outstanding. The step does not change
+  the message an antigravity `result.response` replay is trimmed against. The web viewer
+  (`transcriptFromAtifView`) builds rows from message, reasoning, calls and results, and
+  skips a step with none when it picks the last agent step, so a closing usage step does
+  not turn the answer before it into a `think` row.
 - **`stop_reasons` and `models`.** Counted per agent turn, and each `trace_steps` row
   also carries its `model` and timestamp (`at`). A turn naming no model takes the
   trajectory's `agent.model_name`. `truncated_turns` and `models_used` are complete

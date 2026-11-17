@@ -110,6 +110,7 @@ class EventRule:
     model: str | None = None
     version: str | None = None
     usage: str | None = None
+    cumulative: str | None = None  # usage keys with this prefix are run totals; dropped
     delta: bool = False  # text and thinking append to the pending turn
     opens: bool = False  # flush the pending turn before applying this event
     boundary: bool = False  # flush the pending turn after applying this event
@@ -361,6 +362,10 @@ def shaped_lift(shape: EventShape, obj: Mapping[str, Any]) -> _Event | None:
         event.version = version if isinstance(version, str) and version else None
     if rule.usage:
         usage = resolve_path(obj, rule.usage)
+        if isinstance(usage, dict) and rule.cumulative is not None:
+            usage = {
+                k: v for k, v in usage.items() if not k.startswith(rule.cumulative)
+            }
         event.usage = usage if isinstance(usage, dict) else None
     if rule.role == "ignore":
         return event
@@ -442,7 +447,8 @@ class UniversalProjector:
 
     @property
     def has_pending(self) -> bool:
-        return self.saw_content or bool(self.prose)
+        """True while a turn, prose or a usage has no step yet."""
+        return self.saw_content or bool(self.prose) or self.pending_usage is not None
 
     def feed(self, lines: list[str], *, finalize: bool = False) -> Projection:
         steps: list[dict[str, Any]] = []
@@ -472,11 +478,12 @@ class UniversalProjector:
         return steps
 
     def flush_idle(self) -> list[dict[str, Any]]:
-        """The tail reached the end of the file: show prose waiting for a break,
-        and a turn that is whole (every call answered, no delta in flight)."""
+        """The tail reached the end of the file: show prose waiting for a break, and a
+        turn or usage that is whole (every call answered, no delta in flight)."""
         steps: list[dict[str, Any]] = []
         self._flush_prose(steps)
-        if self.saw_content and not self.pending_delta and self._calls_answered:
+        waiting = self.saw_content or self.pending_usage is not None
+        if waiting and not self.pending_delta and self._calls_answered:
             self._flush(steps)
         return steps
 
@@ -553,6 +560,8 @@ class UniversalProjector:
         if event.version:
             self.agent_version = event.version
         if event.usage is not None:
+            if self.pending_usage is not None and not self.saw_content:
+                self._flush(steps)  # a usage still waiting with no content is a call
             self._add_usage(event.usage)
         if event.role == "ignore":
             return
@@ -631,8 +640,8 @@ class UniversalProjector:
             self.total_tokens = (self.total_tokens or 0) + counted
 
     def _flush(self, steps: list[dict[str, Any]]) -> None:
-        """Emit the pending turn as one agent step with its calls, results and usage,
-        then reset."""
+        """Emit the pending turn as one agent step with its calls, results and usage; a
+        usage with no content gets a step of its own. Then reset."""
         if self.saw_content:
             observations = None
             if self.pending_calls:
@@ -663,6 +672,14 @@ class UniversalProjector:
                 observation=observations,
                 metrics=_metrics(self.pending_usage),
             )
+        elif (metrics := _metrics(self.pending_usage)) is not None:
+            # Review finding shown invalid: the viewer builds rows from message,
+            # reasoning and calls and skips a step with none when it picks the final
+            # row, so this step adds no row; it counts as a turn by design, and stored
+            # traces keep their sums until they are re-extracted.
+            said = self.last_agent_message
+            self._emit(steps, source="agent", message="", metrics=metrics)
+            self.last_agent_message = said  # a replay trims against what was said
         self.pending_text = []
         self.pending_thinking = []
         self.text_fragments = False
