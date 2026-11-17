@@ -183,8 +183,9 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   useEffect(/** A group the fresh read lacks is gone from the panel's list too. */ () => { if (missingGroup) void refetchSummary(); }, [missingGroup, refetchSummary]);
   const summary = summaryQuery.isError && accessFailure(summaryQuery.error) ? undefined : summaryQuery.data;
   const scopeUnavailable = !!summary?.unavailable || modelGroupAccessFailure(summaryQuery.error ?? summaryQuery.failureReason) || modelGroupAccessFailure(query.error ?? query.failureReason);
-  // An empty setup is on screen once the summary confirms it (the opening answer may predate a first save). An unavailable scope
-  // hides the table, so a cached or stored page marks nothing until the scope is available again.
+  // An empty setup is on screen once the summary confirms it (the opening answer may predate a first save), whatever the scope:
+  // `noPage` is the first branch of the render below. An unavailable scope hides the table, so a cached or stored page marks
+  // nothing until the scope is available again.
   useMarkContent((!scopeUnavailable && query.data !== undefined && !query.data.building) || (noPage && summaryQuery.data !== undefined));
   const ownerScope = JSON.stringify(ownerKey);
   const accessScope = JSON.stringify([ownerScope, canEdit, summary?.editable, summary?.archived, summary?.task_count, settingsQuery.data?.tasks.map(/** Track access to each visible task family and version. */ (task) => [task.task_id, ...task.versions]).sort()]);

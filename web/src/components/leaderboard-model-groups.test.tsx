@@ -938,7 +938,8 @@ it.each(["offline", 500] as const)("keeps cached evidence after an ordinary %s r
   expect(screen.getAllByText("0.4200")).toHaveLength(4);
 });
 
-/** How each row of the mark table is arranged: the opening answer, the summary and the page answer as the row names. */
+/** How each row of the mark table is arranged: the opening answer, the summary and the page answer as the row names.
+ *  They stay in this file: a split module would copy its mount and fixtures, and no lint rule caps a test file's length. */
 const MARK_STATES: Record<string, () => Promise<void>> = {
   "opening names no setup, summary pending": async () => {
     opening = { audience: "custom", settings_ids: {} };
