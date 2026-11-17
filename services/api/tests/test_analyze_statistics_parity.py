@@ -4,13 +4,21 @@ eleven seeded fixtures; run this file as a script to record the values again."""
 import hashlib
 import json
 import math
+import random
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 from analyze_statistics_support import FIXTURES
 
-from ge_api.services.analyze_statistics import group_statistics
+from ge_api.services.analyze_statistics import (
+    DUPLICATE_R,
+    FLAT,
+    _correlation_p,
+    _pairs_correlation_p,
+    group_statistics,
+)
 
 GOLDEN = Path(__file__).parent / "fixtures" / "analyze_statistics_golden.json"
 #: Floats compare to this many significant digits: Mac and Linux BLAS (`corrcoef`) and
@@ -104,6 +112,24 @@ def test_when_every_reward_is_equal_no_pair_differs_and_nothing_correlates():
     assert set(out["tiers"].values()) == {1}
     assert all(row["p_t"] == 1.0 for row in out["pairs"])
     assert all(p["r"] is None for p in out["task_corr"])
+
+
+@pytest.mark.parametrize("threshold", [DUPLICATE_R, None])
+@pytest.mark.parametrize("groups", [3, 5, 7, 8, 10, 14])
+def test_counting_every_pair_together_gives_what_counting_each_pair_gave(
+    groups, threshold
+):
+    """Seven groups or fewer count every ordering, more count 999 seeded ones; both give
+    p and the chance share `_correlation_p` gives, on tied, mirrored and equal rows."""
+    rng = random.Random(groups)
+    x = np.array([[round(rng.random(), 1) for _ in range(groups)] for _ in range(40)])
+    x[4], x[6], x[7], x[9] = x[3], 1 - x[5], 0.5, 2 * x[8]
+    i, j = np.triu_indices(len(x), 1)
+    keep = (x.std(axis=1) > FLAT)[i] & (x.std(axis=1) > FLAT)[j]
+    i, j = i[keep], j[keep]
+    p, reach = _pairs_correlation_p(x, i, j, threshold)
+    alone_p, alone_reach = _correlation_p(x[i], x[j], threshold)
+    assert np.array_equal(p, alone_p) and np.array_equal(reach, alone_reach)
 
 
 def record() -> None:
