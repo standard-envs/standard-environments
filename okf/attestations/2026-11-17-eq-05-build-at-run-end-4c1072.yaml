@@ -31,3 +31,30 @@
   status: pass
   method: "Re-read the two cancel sentences (the score-mark list and the hold section) against run_groups.request_group_cancel, watched_groups.ask_at_commit and ask_settled_on_commit, and the before_commit and after_rollback listeners in db/session.py; did not re-read the rest of the note, which the earlier stamp covers."
   details: "Review fix: a cancel that ends a run now asks at its commit (ask_at_commit, a before_commit listener), so a campaign's end or a benchmark's deletion, which cancel group after group, take every job lock before any board mark."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-05-build-at-run-end"
+  at: "2026-11-17T08:37:57Z"
+  kind: reread
+  status: pass
+  method: "Re-read the parts this round changes against the branch's code: the new paragraph 'A pause ends a run for its boards', the hold section's unsettled sentence, the score-mark list's cancel and pause sentence, the public sectors line, and the cancel paragraph's ask_at_commit reference, against run_group_reruns (_unsettled, unsettled, run_going_on), watched_groups (_closed_runs, _launch_group), run_groups (pause_run_group, _lock_for_run_end, request_group_cancel), db/session.py (ask_at_commit and its listeners), comparison_verdicts.measure_comparison, and the run_going_on callers in analyze_stats and public_benchmarks. The rest of the note was not re-read this round."
+  details: "Review round 2: a paused group no longer counts as going for its boards (_unsettled with paused=False in _closed_runs and run_going_on); the pause locks the group's current jobs after its row and asks at commit when a job was open; each launched job asks as it ends; a resume holds the run again; a paused run's scores enter the statistics and the public analysis and measures parts at the pause, on every lane; ask_at_commit now lives in db.session."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-05-build-at-run-end"
+  at: "2026-11-17T08:38:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read the held-part sentences of 'The public site's listing' that this round changes against public_benchmarks (the run_going_on call that holds the analysis and measures parts), run_group_reruns.run_going_on and _unsettled, and ge_worker/analyze_rebuild.py (refresh_listed after each benchmark pass). The rest of the note was not re-read this round."
+  details: "run_going_on now skips a paused group; a pause asks the listing's pass as a run's end does, each job the run had launched asks again as it ends, and a resume holds the parts again until the run ends."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-05-build-at-run-end"
+  at: "2026-11-17T08:38:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the pause paragraph ('A run-group pause holds the queue') against run_groups.pause_run_group, resume_run_group and _lock_for_run_end, and the paragraph's own account of store.held_from_admission; the rest of the note was not re-read."
+  details: "Added one sentence: a paused group no longer counts as going for Analyze boards and the public listing; the pause locks the group's current jobs after its row, its commit asks the boards' pass when a job was open, and a resume holds them again until the run ends."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/eq-05-build-at-run-end"
+  at: "2026-11-17T08:38:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs_seed/runs.json changed. The edit changes the words of one table cell, the Pause row of runs-section-0-table; no block id, target or source_refs changed. Searched docs-authoring.md for table, targets and block id: it describes the Getting started and Run setup tables and block-id preservation, and says nothing of the runs guide's table. The note was not re-read in full."

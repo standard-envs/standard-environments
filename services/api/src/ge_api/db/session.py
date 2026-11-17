@@ -15,11 +15,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 from datetime import datetime
 from functools import cache
 from typing import Any, Final
+from uuid import UUID
 
 from sqlalchemy import event, inspect, text
 from sqlalchemy.ext.asyncio import (
@@ -54,6 +55,16 @@ def set_dispatcher_waker(waker: Callable[[], Awaitable[None]] | None) -> None:
 def wake_dispatcher_on_commit(session: Session) -> None:
     """Ask for a dispatcher pass after this commit, for a change no job row shows."""
     session.info[_WAKE_KEY] = True
+
+
+#: The jobs of runs a cancel or a pause may end in this transaction; its commit asks.
+SETTLED_KEY = "ge_watched_settled_jobs"
+
+
+def ask_at_commit(session: AsyncSession, jobs: Iterable[UUID]) -> None:
+    """Ask as `ask_after_retry_decisions` does for these *jobs* when this transaction
+    commits, once its caller holds every row lock it takes and no board mark yet."""
+    session.sync_session.info.setdefault(SETTLED_KEY, set()).update(jobs)
 
 
 @cache
@@ -153,8 +164,8 @@ def _project_scores(session: Session) -> None:
 
 @event.listens_for(Session, "before_commit")
 def _ask_for_settled_runs(session: Session) -> None:
-    """Ask for the runs this transaction's cancels ended, once it holds every row lock
-    it takes: a loop of cancels then never waits on a job row while holding a mark."""
+    """Ask for the runs this transaction's cancels and pauses ended, once it holds every
+    row lock it takes: a loop of cancels never waits on a job row holding a mark."""
     from ge_api.services.watched_groups import ask_settled_on_commit
 
     ask_settled_on_commit(session)
@@ -163,8 +174,6 @@ def _ask_for_settled_runs(session: Session) -> None:
 @event.listens_for(Session, "after_rollback")
 def _forget_settled_runs(session: Session) -> None:
     """A rolled-back transaction settled no job, so it asks for no run."""
-    from ge_api.services.watched_groups import SETTLED_KEY
-
     # A rolled-back savepoint also fires after_rollback: the outer cancel still stands.
     if session.get_nested_transaction() is None:
         session.info.pop(SETTLED_KEY, None)

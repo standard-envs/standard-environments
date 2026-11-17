@@ -265,9 +265,11 @@ def _rerun_key(
     return f"rerun-{bound}" if scope == "all" else f"rerun-latest-{bound}"
 
 
-def _unsettled(of: sa.ColumnElement[bool]) -> sa.Select[tuple[bool]]:
+def _unsettled(
+    of: sa.ColumnElement[bool], *, paused: bool = True
+) -> sa.Select[tuple[bool]]:
     """One row when a current execution of the run groups *of* names is still going,
-    or failed with a reason the automatic scheduler has yet to decide on retrying."""
+    or failed with its automatic retry undecided; *paused* False skips paused groups."""
     current = RunGroupAttemptCurrentExecution
     # The status alone: the runner's terminal status lands before results are ingested.
     going = JobSubmission.status.not_in(_FINAL)
@@ -289,6 +291,9 @@ def _unsettled(of: sa.ColumnElement[bool]) -> sa.Select[tuple[bool]]:
         .join(RunGroup, RunGroup.group_id == RunGroupAttemptSlot.group_id)
         .where(
             of,
+            # A pause has no deadline, so a board that waited for a paused run's end
+            # would wait without bound.
+            *(() if paused else (RunGroup.paused_at.is_(None),)),
             sa.or_(
                 going,
                 # A cancelled group retries nothing, so nothing of it is awaited.
@@ -303,11 +308,13 @@ def _unsettled(of: sa.ColumnElement[bool]) -> sa.Select[tuple[bool]]:
     )
 
 
-async def unsettled(session: AsyncSession, group_ids: list[UUID]) -> bool:
+async def unsettled(
+    session: AsyncSession, group_ids: list[UUID], *, paused: bool = True
+) -> bool:
     """Whether any current execution of *group_ids* is unsettled (`_unsettled`)."""
     # One array bind: a task family's runs can outnumber asyncpg's binds.
     named = RunGroupAttemptSlot.group_id == sa.any_(uuid_array(group_ids))
-    return bool(await session.scalar(_unsettled(named)))
+    return bool(await session.scalar(_unsettled(named, paused=paused)))
 
 
 async def run_going_on(
@@ -315,8 +322,8 @@ async def run_going_on(
     families: Iterable[tuple[str, str]],
     counted: sa.ColumnElement[bool],
 ) -> bool:
-    """Whether a run with a *counted* trial on one of these *families* is unsettled: a
-    job still going, or a failed one awaiting its automatic retry."""
+    """Whether an unpaused run with a *counted* trial on one of these *families* is
+    unsettled: a job still going, or a failed one awaiting its automatic retry."""
     # A run the board cannot count never marks it at its end (#1830), so holding the
     # board for one would leave it held after a lost run end until the next score.
     # Review (a viewer infers another owner's run) does not hold either: the score
@@ -352,7 +359,7 @@ async def run_going_on(
         .correlate(RunGroupAttemptSlot)
         .exists()
     )
-    return bool(await session.scalar(_unsettled(on_family)))
+    return bool(await session.scalar(_unsettled(on_family, paused=False)))
 
 
 async def _rerun_selection(

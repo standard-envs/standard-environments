@@ -16,6 +16,7 @@ from sqlalchemy.util import await_only
 
 from ge_api.analysis_targets import ANALYZE_PLUGIN, PluginLaunch
 from ge_api.db.base import uuid_array
+from ge_api.db.session import SETTLED_KEY
 from ge_api.db.tables import (
     JobSubmission,
     LeaderboardGroup,
@@ -110,7 +111,8 @@ async def _closed_runs(
             sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
             {"scope": f"watched-run:{run}"},
         )
-    open_runs = {run for run in runs if await unsettled(session, [run])}
+    # A paused run has ended for its boards: its queued jobs wait with no deadline.
+    open_runs = {run for run in runs if await unsettled(session, [run], paused=False)}
     return {run for _, run in finished} - open_runs
 
 
@@ -209,16 +211,6 @@ async def ask_after_retry_decisions(
         asked = sorted({*asked, *marked})
     if asked:
         request_rebuilds(session, asked, run_finished=True)
-
-
-#: The jobs whose retry a cancel settled in this transaction; its commit asks for them.
-SETTLED_KEY = "ge_watched_settled_jobs"
-
-
-def ask_at_commit(session: AsyncSession, jobs: Iterable[UUID]) -> None:
-    """Ask as `ask_after_retry_decisions` does for these *jobs* when this transaction
-    commits, once its caller holds every row lock it takes and no board mark yet."""
-    session.sync_session.info.setdefault(SETTLED_KEY, set()).update(jobs)
 
 
 def ask_settled_on_commit(sync_session: Session) -> None:

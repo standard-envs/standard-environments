@@ -961,8 +961,8 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
                     # asks at its commit, a deletion asks as a removal, and a failed
                     # drain keeps its row for the family's next change or start pass.
                     if holds and going and not marks_family:
-                        # A run still going asks for nothing: its score mark is written
-                        # held, and the run's end marks the boards and asks once.
+                        # A run still going (a paused one is not, `_unsettled`) asks for
+                        # nothing: its score mark is held, and its end asks once.
                         scored = sorted(digests.get((org, name), ()))
                         # Review (#1830, a private job's digests ride a shared mark)
                         # does not hold: `changes` is outside Zero's publication, and
@@ -982,10 +982,6 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
                         # Review (`mark_family_boards`'s owners are dropped) does not
                         # hold: it lists them in the loop that writes the marks, so
                         # dropping them skips no read; this branch asks for nothing.
-                        # Review (a paused run keeps a board stale) does not hold: its
-                        # queued jobs are not final, so the run is still going; another
-                        # run's end, a removal or a task change builds the board whole,
-                        # so only the paused run's own scores wait for its end.
                         owners = []
                     elif holds or closed:
                         # A run's last job marks every board the run touched that may
