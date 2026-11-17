@@ -12,8 +12,9 @@ import sqlalchemy as sa
 from public_analysis_support import _labelled, _pass
 from temporalio.testing import ActivityEnvironment
 from test_analyze_board_marks import _starter_down_for
-from test_custom_benchmark_rounds_api import STRANGER
+from test_custom_benchmark_rounds_api import STRANGER, _trial
 from test_public_benchmarks import _listed, _parts, _second_run
+from test_watched_groups import _slot
 
 from ge_api.db import background
 from ge_api.db.background import drain_beside
@@ -230,6 +231,22 @@ async def test_a_commit_asking_a_listed_benchmarks_pass_asks_its_refresh(
         [("benchmark", listed, True), ("benchmark", unlisted, True)]
         + [(LISTING, listed, True)]
     )
+
+
+async def test_a_commit_whose_projection_asks_a_pass_asks_its_listing(
+    session, users, monkeypatch
+):
+    """The listing listener runs after the score projection's, so a run's last job
+    scored in this commit asks its listing's refresh too, past the gap."""
+    _, benchmark, tasks, group = await _listed(session)
+    tried: list[tuple] = []
+    monkeypatch.setattr(analyze_rebuild, "_starter", _starter_down_for(tried, 0))
+    async with worker_sessions(session)() as writer, writer.begin():
+        ended, _ = await _trial(writer, group, tasks[0], model="model-e")
+        await _slot(writer, group, tasks[0], ended)
+    await drain_beside()
+    owner = benchmark.benchmark_id
+    assert sorted(tried) == [("benchmark", owner, True), (LISTING, owner, True)]
 
 
 async def test_a_rolled_back_ask_asks_no_refresh(session, users, monkeypatch):
