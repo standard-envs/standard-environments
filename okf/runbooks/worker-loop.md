@@ -551,12 +551,19 @@ resized there follows the group by fitting its own derived type (the runner's
 `_SizedSiblingObserver`), so it counts as `fit_to(candidate, derived)` rather than its
 need sized anew; one that launched on the group's type unresized follows each type the
 group settles on unchanged, so it counts as the candidate type. A GPU shape keeps its
-size. A sibling
-no type of the candidate's family holds is left out of that type's count, so a family
-that holds no sibling is not eligible there and binds no metric; when no candidate
-type holds any sibling, every sibling counts at the candidate type instead
-(`placeable`), so the group is placed and each `submit` refuses its task with the
-reason rather than the group waiting. Siblings are grouped by type and disk and walked
+size. Before any count, both the pick (`group_eligible_candidates`) and the waiting
+verdict (`binding_metric`) keep each candidate's try list to the types that hold every
+sibling some configured type holds (`machine_types.hosting`, through `_group_shapes`):
+a family that can never launch one of them is not eligible, even with more room, since
+that sibling's `submit` would refuse it for good. The group then waits for a family
+that launches all of them, and the verdict names that family's row. A sibling no
+configured type holds does not count against any family. When no one type holds every
+sibling that some type holds, every type stays in and a sibling no type of the
+candidate's family holds is left out of that type's count, so a family that holds no
+sibling is not eligible there and binds no metric; when no candidate type holds any
+sibling, every sibling counts at the candidate type instead (`placeable`), so the group
+is placed and each `submit` refuses its task with the reason rather than the group
+waiting. Siblings are grouped by type and disk and walked
 smallest first: each group takes as many VMs as every row's remaining headroom holds,
 a group that fits none is passed over, and the wave is the total taken. The first row
 to refuse a VM is the binding metric, and a candidate is at zero only when no sibling

@@ -32,6 +32,7 @@ from ge_core.gcp_batch.machine_types import (
     SHARED_CORE_VCPUS,
     Launches,
     PlacementConfigError,
+    hosting,
     launches,
     machine_family,
     machine_memory_mb,
@@ -478,6 +479,20 @@ def try_list(candidate: PlacementCandidate, requested: str | None) -> list[str]:
     return list(dict.fromkeys([requested, *candidate.machine_types[1:]]))
 
 
+def _group_shapes(
+    settings: GcpBatchSettings,
+    requested: str | None,
+    needs: Mapping[LaunchNeed, int] | None,
+) -> tuple[list[list[str]], Mapping[LaunchNeed, int] | None]:
+    """Each candidate's try list kept to the types `hosting` names, and *needs*, or
+    None when no type holds any (`placeable`)."""
+    lists = [try_list(c, requested) for c in settings.placements]
+    types = list(dict.fromkeys(m for tl in lists for m in tl))
+    needs = placeable(needs, types)
+    hosts = set(hosting(needs, types))
+    return [[m for m in tl if m in hosts] for tl in lists], needs
+
+
 def quota_paced_payload(
     candidate: EligibleCandidate, group_size: int
 ) -> dict[str, Any] | None:
@@ -533,8 +548,7 @@ async def group_eligible_candidates(
 ) -> list[EligibleCandidate]:
     """Ranked by available_vm_count descending (183) among unmarked candidates;
     stocked-out ones stay eligible behind them, oldest mark first (2026-09-28)."""
-    lists = [try_list(c, requested_machine_type) for c in settings.placements]
-    needs = placeable(needs, (m for tl in lists for m in tl))
+    lists, needs = _group_shapes(settings, requested_machine_type, needs)
     by_type: dict[str, dict[int, EligibleCandidate]] = {}
     for machine_type in dict.fromkeys(m for tl in lists for m in tl):
         found = await eligible_candidates(
@@ -876,8 +890,7 @@ async def binding_metric(
     headroom_confirmed = False
     eligible_now = False
     reads = asyncio.Semaphore(CAPACITY_READ_CONCURRENCY)
-    tried = [try_list(c, requested_machine_type) for c in settings.placements]
-    needs = placeable(needs, (m for shapes in tried for m in shapes))
+    tried, needs = _group_shapes(settings, requested_machine_type, needs)
 
     async def offered_in(zone: str, machine_type: str) -> bool:
         async with reads:

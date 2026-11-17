@@ -96,3 +96,22 @@
   status: pass
   method: "Re-read the sentence on launched siblings against machine_types.launched_on and GcpBatchRunner._status, which wraps a group follow in _SizedSiblingObserver only for a derived handle (_chosen); the rest of the note was not re-read."
   details: "Review round 3: a sibling that launched on the group's type without resizing now counts as each candidate type, as its unwrapped follow launches it, rather than its need sized anew."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/1898-group-launch-shape"
+  at: "2026-11-17T07:13:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read the run-group placement paragraph against machine_types.hosting and placement._group_shapes, group_eligible_candidates and binding_metric; the rest of the note was not re-read."
+  details: "Review round 4: both the pick and the waiting verdict keep each try list to the types that hold every sibling some configured type holds, so a family that can never launch one sibling is not eligible; a sibling no type holds does not count, and with no one type holding them all every type stays in."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/1898-group-launch-shape"
+  at: "2026-11-17T07:13:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because placement.py and machine_types.py changed (the new hosting filter). Searched both notes for sibling, group_eligible, placeable, launches, hosting and family: capacity-model covers lock and launch throughput, and skill2env-authoring only lists machine_types.py among its sources; neither describes group eligibility. Not read beyond those searches."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/1898-group-launch-shape"
+  at: "2026-11-17T07:13:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because placement.py and machine_types.py changed (the new hosting filter). Searched both notes for sibling, group_eligible, placeable, launches, hosting and family: capacity-model covers lock and launch throughput, and skill2env-authoring only lists machine_types.py among its sources; neither describes group eligibility. Not read beyond those searches."

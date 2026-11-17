@@ -673,19 +673,19 @@ async def test_a_refused_shape_leaves_the_quota_check_its_own_disk(
 
 
 @pytest.mark.parametrize(
-    "unread", ["missing", "corrupt", "image size", "unknown size", "no store"]
+    "unread", ["no bundle", "corrupt", "image size", "unknown size", "no store"]
 )
 async def test_a_launch_read_that_falls_back_leaves_no_need_to_keep(
     tmp_path, monkeypatch, unread
 ):
-    """A task file missing or unparsable, an image size unread or unknown, or no store
-    to read from gives no need to keep; `submit` still runs."""
+    """A bundle the store lacks, a task file that does not parse, an image size unread
+    or unknown, or no store to read from gives no need to keep; `submit` still runs."""
     from ge_core.gcp_batch.testing import FakeImages, Harness
 
     async def read(_storage, digest, _patterns):
         """PAYMENTS, or a read of a bundle the store lacks or that does not parse."""
-        if unread in ("missing", "corrupt"):
-            raise (FileNotFoundError if unread == "missing" else ValueError)(digest)
+        if unread in ("no bundle", "corrupt"):
+            raise (FileNotFoundError if unread == "no bundle" else ValueError)(digest)
         return {"task.toml": PAYMENTS}
 
     async def compressed_bytes_for(reference: str) -> int | None:
@@ -705,6 +705,35 @@ async def test_a_launch_read_that_falls_back_leaves_no_need_to_keep(
     assert await quota.runner.launch_need(spec) is None
     await h.launch(spec)
     assert len(h.batch.requests) == 1
+
+
+async def test_a_bundle_with_no_task_file_keeps_the_need_its_launch_uses(
+    tmp_path, monkeypatch
+):
+    """A bundle with no task.toml declares nothing, which no later read changes: its
+    need is kept, and gives the type and disk its `submit` launches."""
+    from ge_core.gcp_batch.machine_types import launched_on
+    from ge_core.gcp_batch.testing import FakeImages, Harness
+
+    async def read(_storage, _digest, _patterns):
+        """No task.toml: `read_bundle_files` leaves out a path the bundle lacks."""
+        return {}
+
+    async def compressed_bytes_for(_reference: str) -> int:
+        """Every image is 1 GiB."""
+        return GIB
+
+    monkeypatch.setattr("ge_core.adapters.gcp_batch_runner.read_bundle_files", read)
+    h = Harness(tmp_path)
+    h.images = FakeImages("sha256:" + "a" * 64)
+    h.images.compressed_bytes_for = compressed_bytes_for
+    spec = h.spec(images={"env:1": "us-docker.pkg.dev/p/ge/env@sha256:" + "a" * 64})
+    need = await h.runner.launch_need(spec)
+    await h.launch(spec)
+    [request] = h.batch.requests
+    assert need is not None and (need.cpus, need.memory_mib) == (0, 0)
+    assert launched_on(need, h.settings.machine_type) == request.machine_type
+    assert need.boot_disk_gb == request.boot_disk_gb
 
 
 def _reading(toml: bytes):

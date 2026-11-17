@@ -202,3 +202,13 @@ def placeable(
     if needs and not any(launched_on(n, t) for n in needs for t in types):
         return None
     return needs
+
+
+def hosting(
+    needs: Mapping[LaunchNeed, int] | None, machine_types: Iterable[str]
+) -> list[str]:
+    """The *machine_types* that hold every sibling one of them can, so no sibling is
+    placed where its `submit` must refuse it; all of them when no one type does."""
+    types = list(machine_types)
+    held = [n for n in needs or () if any(launched_on(n, t) for t in types)]
+    return [t for t in types if all(launched_on(n, t) for n in held)] or types

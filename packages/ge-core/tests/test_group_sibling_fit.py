@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import replace
 
+import pytest
 from test_gcp_batch_placement import SUBNET, FakeCapacity, _quotas, _settings
 
 from ge_core.gcp_batch.machine_types import launched_on
@@ -255,3 +256,109 @@ async def test_a_re_pick_fits_a_launched_sibling_at_its_follow():
         needs=Counter([replace(BIG, submitted_on="e2-standard-4")]),
     )
     assert [(f.region, f.available_vm_count) for f in found] == [("us-east4", 1)]
+
+
+#: A 2-vCPU, 4 GiB task, which launches e2-standard-2 or n2-standard-2 alone.
+TWO = LaunchNeed(cpus=2, memory_mib=4096, declared=True)
+#: A 64-vCPU task: N2 holds it, and no E2 type is that large.
+WIDE = LaunchNeed(cpus=64, memory_mib=65536, declared=True)
+#: A 512-vCPU task, which no configured family holds.
+NONE_HOLD = LaunchNeed(cpus=512, memory_mib=4096, declared=True)
+
+
+def _two_families(n2_cpus: float):
+    """us-east1 on e2-standard-4 with 100 vCPUs free, declared first, and us-east4 on
+    n2-standard-2 with *n2_cpus* free, both offering their type."""
+    settings = _settings(
+        machine_type="n2-standard-2",
+        placements=[
+            PlacementCandidate(
+                region=region,
+                zones=[f"{region}-b"],
+                subnetwork=SUBNET,
+                machine_types=[machine_type],
+            )
+            for region, machine_type in (
+                ("us-east1", "e2-standard-4"),
+                ("us-east4", "n2-standard-2"),
+            )
+        ],
+    )
+    quotas = _quotas("us-east1", cpus=100.0) | _quotas("us-east4", cpus=0.0)
+    quotas[("us-east4", "N2_CPUS")] = (n2_cpus, 0.0)
+    offered = {"us-east1-b": {"e2-standard-4"}, "us-east4-b": {"n2-standard-2"}}
+    return settings, FakeCapacity(quotas, offered)
+
+
+@pytest.mark.parametrize("unheld", [0, 1])
+async def test_a_family_that_cannot_launch_every_sibling_is_not_picked(unheld: int):
+    """40 two-vCPU siblings and one 64-vCPU one: E2 would count 40 of 41 in 100 vCPUs,
+    but can never launch the 64, so N2 places 32 in 64; a sibling none holds is moot."""
+    assert launched_on(TWO, "e2-standard-4") == "e2-standard-2"
+    assert launched_on(WIDE, "e2-standard-4") is None
+    needs = Counter({TWO: 40, WIDE: 1, NONE_HOLD: unheld})
+    settings, capacity = _two_families(n2_cpus=64.0)
+    found = await group_eligible_candidates(
+        settings,
+        capacity,
+        requested_machine_type=None,
+        vm_count=41 + unheld,
+        needs=+needs,
+    )
+    picked = [(f.region, f.machine_type, f.available_vm_count) for f in found]
+    assert picked == [("us-east4", "n2-standard-2", 32)]
+    assert all(launched_on(n, "n2-standard-2") for n in (TWO, WIDE))
+
+
+async def test_a_group_waits_for_the_family_that_launches_every_sibling():
+    """With no N2 room, the E2 region's free vCPUs do not place the group: it waits,
+    and the verdict names the N2 row, not a stock-out."""
+    needs = Counter({TWO: 40, WIDE: 1})
+    settings, capacity = _two_families(n2_cpus=0.0)
+    found = await group_eligible_candidates(
+        settings, capacity, requested_machine_type=None, vm_count=41, needs=needs
+    )
+    verdict = await binding_metric(
+        settings, capacity, requested_machine_type=None, needs=needs
+    )
+    assert (found, verdict.metric) == ([], "N2_CPUS")
+
+
+async def test_a_group_no_one_family_launches_whole_is_still_placed():
+    """N2 holds a 2-vCPU, 900 GiB task and N2D a 150-vCPU one, but neither holds both:
+    each family stays eligible for its own, and one sibling's submit refuses it."""
+    big_memory = LaunchNeed(cpus=2, memory_mib=900 * 1024, declared=True)
+    many_cpus = LaunchNeed(cpus=150, memory_mib=4096, declared=True)
+    assert launched_on(big_memory, "n2d-standard-4") is None
+    assert launched_on(many_cpus, "n2-standard-4") is None
+    settings = _settings(
+        placements=[
+            PlacementCandidate(
+                region=region,
+                zones=[f"{region}-b"],
+                subnetwork=SUBNET,
+                machine_types=[machine_type],
+            )
+            for region, machine_type in (
+                ("us-east1", "n2-standard-4"),
+                ("us-east4", "n2d-standard-4"),
+            )
+        ],
+    )
+    quotas = _quotas("us-east1", "us-east4")
+    quotas[("us-east1", "N2_CPUS")] = (1000.0, 0.0)
+    quotas[("us-east4", "N2D_CPUS")] = (1000.0, 0.0)
+    capacity = FakeCapacity(
+        quotas, {"us-east1-b": {"n2-standard-4"}, "us-east4-b": {"n2d-standard-4"}}
+    )
+    found = await group_eligible_candidates(
+        settings,
+        capacity,
+        requested_machine_type=None,
+        vm_count=2,
+        needs=Counter([big_memory, many_cpus]),
+    )
+    assert [(f.region, f.available_vm_count) for f in found] == [
+        ("us-east1", 1),
+        ("us-east4", 1),
+    ]
