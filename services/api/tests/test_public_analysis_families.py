@@ -3,18 +3,25 @@ page lights when that term's chip is picked."""
 
 from __future__ import annotations
 
+from datetime import timedelta
+from uuid import uuid4
+
 from public_analysis_support import (
     CAPABILITIES,
     DOMAINS,
     SIZES,
     _going_run,
+    _label,
     _labelled,
     _pass,
 )
+from test_custom_benchmark_rounds_api import FINISHED, _group, _trial
 from test_public_benchmarks import _parts
 from test_public_listing_shape import _retag
 
+from ge_api.db.tables import CustomBenchmarkTask, Task
 from ge_api.services.public_benchmarks import ANALYSIS
+from ge_api.testing import drain_score_queue
 from ge_core.ports.runner import RunStatus
 
 
@@ -40,6 +47,43 @@ async def test_each_term_names_exactly_the_tasks_it_counts(session, users):
             }
             assert set(sector["task_keys"]) == expected
             assert len(sector["task_keys"]) == sector["tasks"]
+
+
+async def test_a_family_scored_on_two_versions_is_named_once_under_the_newest(
+    session, users
+):
+    """A family scored on two versions labelled apart is named once, under its newest
+    version's term, so both of its task rows light under that one term."""
+    listing, benchmark, tasks = await _labelled(session, newest=2)
+    held = tasks[0]
+    newer = Task(
+        org=held.org,
+        name=held.name,
+        version=held.version + 1,
+        digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+        archive_digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+        contributor_id=held.contributor_id,
+        title=held.title,
+    )
+    session.add(newer)
+    await session.flush()
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=benchmark.benchmark_id,
+            ordinal=len(tasks),
+            task_id=newer.task_id,
+            task_digest=newer.digest,
+        )
+    )
+    await _label(session, newer, DOMAINS[3], CAPABILITIES[1])
+    group = await _group(session, benchmark, [newer])
+    await _trial(session, group, newer, finished_at=FINISHED + timedelta(hours=2))
+    await drain_score_queue(session)
+    await _pass(session, listing, benchmark)
+    analysis = (await _parts(session, listing))[ANALYSIS]
+    name = f"{held.org}/{held.name}"
+    assert _domains_naming(analysis, name) == [DOMAINS[3]]
+    assert [s["task_keys"].count(name) for s in analysis["domains"]].count(1) == 1
 
 
 async def test_a_held_part_names_a_relabelled_task_where_it_counts_it(session, users):

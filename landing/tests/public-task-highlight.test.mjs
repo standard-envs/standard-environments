@@ -5,18 +5,18 @@ import { analysisPart, axisButton, chip, fixture, page, parts, pressedChip, sett
 
 const content = fixture("public-analysis-part.json");
 /** Each term's key once per task it counts, most tasks first, as the part lists them. */
-const spread = sectors => sectors.flatMap(sector => Array(sector.tasks).fill(sector.key));
+const spread = sectors => sectors.flatMap(/** *sector*'s key, once per task. */ sector => Array(sector.tasks).fill(sector.key));
 const domains = spread(content.domains);
 const capabilities = spread(content.capabilities);
 /** A term's label, as the writer copies it onto the task row. */
 const label = (axis, key) => content.terms[axis][key].label;
 /** Each task's keys, one task per term count; strides 7 and 13 share no factor with 330, so every key keeps its count
  *  and a term's tasks fall on every page. */
-const terms = domains.map((_, ordinal) => ({
+const terms = domains.map(/** The keys of the task at *ordinal*. */ (_, ordinal) => ({
   domain: domains[(ordinal * 7) % domains.length], capability: capabilities[(ordinal * 13) % capabilities.length],
 }));
 /** The task rows in the writer's shape, each labelled with its terms. */
-const tasks = () => terms.map(({ domain, capability }, ordinal) => ({
+const tasks = () => terms.map(/** The row of the task at *ordinal*. */ ({ domain, capability }, ordinal) => ({
   org: "dev-contributor", name: `t-${ordinal}`, title: `Task ${ordinal}`, domain: label("domain", domain), ordinal,
   version: 1, benchmark: "randombench", capability: label("capability", capability), graded_trials: 0,
 }));
@@ -24,7 +24,7 @@ const tasks = () => terms.map(({ domain, capability }, ordinal) => ({
 function counted(analysis = content) {
   const named = structuredClone(analysis);
   for (const [sectors, field] of [[named.domains, "domain"], [named.capabilities, "capability"]]) {
-    for (const sector of sectors) sector.task_keys =terms.flatMap((each, ordinal) => each[field] === sector.key ? [`dev-contributor/t-${ordinal}`] : []);
+    for (const sector of sectors) sector.task_keys = terms.flatMap(/** The task at *ordinal*'s key when its *field* term is *sector*. */ (each, ordinal) => each[field] === sector.key ? [`dev-contributor/t-${ordinal}`] : []);
   }
   return named;
 }
@@ -33,18 +33,18 @@ function counted(analysis = content) {
 function listing(rows = tasks(), analysis = counted()) {
   const stored = parts().filter(/** Every part but the fixture's two-task list and its runs. */ part => !/^(tasks|runs):/.test(part.part));
   stored.find(/** Whether *part* is the leaderboard. */ part => part.part === "leaderboard").content.task_count = rows.length;
-  const chunks = Map.groupBy(rows, row => Math.floor(row.ordinal / 50));
-  return [...stored, ...[...chunks].map(([chunk, held]) => ({ listingId: "l", part: `tasks:${chunk}`, digest: "d", content: { tasks: held } })), analysisPart(analysis)];
+  const chunks = Map.groupBy(rows, /** The `tasks` part *row* falls in. */ row =>Math.floor(row.ordinal / 50));
+  return [...stored, ...[...chunks].map(/** Part *chunk*, holding *held*. */ ([chunk, held]) =>({ listingId: "l", part: `tasks:${chunk}`, digest: "d", content: { tasks: held } })), analysisPart(analysis)];
 }
 
 /** The names of the lit rows on the page on screen. */
-const lit = root => [...root.querySelectorAll('table[aria-label="Benchmark tasks"] tbody tr.picked .taskName')].map(cell => cell.textContent);
+const lit = root => [...root.querySelectorAll('table[aria-label="Benchmark tasks"] tbody tr.picked .taskName')].map(/** *cell*'s name. */ cell =>cell.textContent);
 /** The names of the rows on the page on screen. */
-const shown = root => [...root.querySelectorAll('table[aria-label="Benchmark tasks"] tbody .taskName')].map(cell => cell.textContent);
+const shown = root => [...root.querySelectorAll('table[aria-label="Benchmark tasks"] tbody .taskName')].map(/** *cell*'s name. */ cell =>cell.textContent);
 /** The names of the tasks whose *field* term is *key*. */
-const named = (field, key) => terms.flatMap((each, ordinal) => each[field] === key ? [`t-${ordinal}`] : []);
+const named = (field, key) => terms.flatMap(/** The task at *ordinal*'s name when its *field* term is *key*. */ (each, ordinal) => each[field] === key ? [`t-${ordinal}`] : []);
 /** Click the page's button reading *text*. */
-const press = (root, text) => [...root.querySelectorAll("button")].find(node => node.textContent === text).click();
+const press = (root, text) => [...root.querySelectorAll("button")].find(/** Whether *node* reads *text*. */ node => node.textContent === text).click();
 /** Show *size* tasks a page, as the page-size menu does. */
 function perPage(root, size) {
   const sizes = root.querySelector('select[aria-label="Tasks per page"]');
@@ -60,7 +60,7 @@ async function loaded(stored = listing()) {
   return drawn;
 }
 
-test("All, picked on load, lights no task", async () => {
+test("All, picked on load, lights no task", /** Fails if a row lights before any pick. */ async () => {
   const { root } = await loaded();
   assert.match(pressedChip(root), /^All/);
   assert.equal(shown(root).length, 100);
@@ -75,7 +75,7 @@ test("a domain chip lights exactly that domain's tasks on every page", /** Fails
   const seen = [];
   for (let n = 0; n < 4; n += 1) {
     if (n) press(root, "Next page");
-    const onPage = shown(root).filter(name => finance.has(name));
+    const onPage = shown(root).filter(/** Whether *name* is a Finance task. */ name => finance.has(name));
     assert.ok(onPage.length > 0, `page ${n + 1} holds some Finance tasks`);
     assert.deepEqual(lit(root), onPage, `page ${n + 1} lights its Finance tasks and nothing else`);
     seen.push(...lit(root));
@@ -83,7 +83,7 @@ test("a domain chip lights exactly that domain's tasks on every page", /** Fails
   assert.deepEqual(new Set(seen), finance);
 });
 
-test("a bigger page lights every task of the pick at once", async () => {
+test("a bigger page lights every task of the pick at once", /** Fails if a 500-row page lights fewer than all 26. */ async () => {
   const { root } = await loaded();
   chip(root, "Finance & Accounting").click();
   perPage(root, 500);
@@ -101,7 +101,7 @@ test("both rows of a doubled family light, as the term counts the family once", 
   assert.deepEqual(lit(root), [...finance, finance[0]]);
 });
 
-test("switching to Capability unlights the domain's tasks, and a capability chip lights its own", async () => {
+test("switching to Capability unlights the domain's tasks, and a capability chip lights its own", /** Fails if a switch keeps the domain's rows lit. */ async () => {
   const { root } = await loaded();
   perPage(root, 500);
   chip(root, "Finance & Accounting").click();
@@ -114,7 +114,7 @@ test("switching to Capability unlights the domain's tasks, and a capability chip
   assert.equal(lit(root).length, 46);
 });
 
-test("picking All again unlights every task", async () => {
+test("picking All again unlights every task", /** Fails if All leaves a row lit. */ async () => {
   const { root } = await loaded();
   perPage(root, 500);
   chip(root, "Finance & Accounting").click();
@@ -129,7 +129,7 @@ test("a rebuild that drops the picked term returns to All and unlights its tasks
   chip(root, "Finance & Accounting").click();
   assert.equal(lit(root).length, 26);
   const rebuilt = counted();
-  rebuilt.domains =rebuilt.domains.filter(sector => sector.key !== "finance_accounting");
+  rebuilt.domains = rebuilt.domains.filter(/** Whether *sector* stays. */ sector => sector.key !== "finance_accounting");
   view.setParts(listing(tasks(), rebuilt), true);
   await settle();
   assert.match(pressedChip(root), /^All/);
@@ -150,12 +150,12 @@ test("a rebuild that moves a task out of the picked term unlights it and keeps t
   assert.deepEqual(lit(root), kept);
 });
 
-test("a listing whose analysis part goes away unlights its tasks", async () => {
+test("a listing whose analysis part goes away unlights its tasks", /** Fails if rows stay lit with no part. */ async () => {
   const { root, view } = await loaded();
   perPage(root, 500);
   chip(root, "Finance & Accounting").click();
   assert.equal(lit(root).length, 26);
-  view.setParts(listing().filter(part => part.part !== "analysis"), true);
+  view.setParts(listing().filter(/** Whether *part* stays. */ part => part.part !== "analysis"), true);
   assert.deepEqual(lit(root), []);
 });
 

@@ -356,8 +356,9 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
   let pageSize = DEFAULT_PAGE_SIZE;
   let showing = false;
   // The `org/name` of each task the Analysis tile's picked term counts, lit on every page; empty for All.
-  // Review (pre-push, a full redraw per pick) does not hold: `tell` calls back only when the pick changes,
-  // `renderTasks` is the one draw path every control takes, and `showRuns` asks again for no chunk it holds.
+  // Review (pre-push, the table redraws on every tile render) does not hold: `tell` calls back only when the
+  // picked tasks change, so a pick redraws the table once through `renderTasks`, the one draw path every control
+  // takes, and `showRuns` asks again for no chunk it holds.
   let lit = new Set<string>();
   const runs = new Map<number, PublicRun[]>();
   const passStarts = new Map<number, number>();
