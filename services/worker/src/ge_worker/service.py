@@ -6236,9 +6236,10 @@ class JobService:
                     )
                 ).all()
         pass_count("live", len(rows))
-        # Listing every retained job takes seconds, and no running row needs it.
+        # Listing the 8,451 jobs Batch kept took up to 14.7 s on 2026-11-17, so each
+        # look reads only the jobs its running rows name.
         with pass_lap("batch_list"):
-            views = await runner.batch_views(live_only=not settled) if rows else {}
+            views = await runner.batch_views(ref for _, ref, _ in rows)
         pass_count("listed", len(views))
         now = datetime.now(UTC)
         previous = now - timedelta(seconds=self._settings.reconcile_interval_seconds)
@@ -6760,8 +6761,8 @@ class JobService:
             await self._maybe_reconcile_remote_lanes(session)
             await session.commit()
         # Review note: Code rule 10 bans a timer per item, and both these passes are one
-        # batch across all rows. The status sweep lists live jobs every poll interval;
-        # this one also lists retained jobs, the only way to find one that ended.
+        # batch across all rows. Each reads its running rows' jobs by name, and only
+        # this one counts a job that ended or is gone; the sweep leaves those to events.
         if self._settings.reconcile_interval_seconds > 0:
             try:
                 await self.mark_batch_looks(settled=True)

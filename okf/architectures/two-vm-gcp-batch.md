@@ -937,9 +937,17 @@ worker stores it as the row's `due_at`. `RunHandle.placement_held` marks a phase
 live Batch job, waiting for capacity or a runner image, including a zone hop that still carries
 its ended job's name until the next job exists; no event can wake such a phase, so the
 `held_heads` sweep retries it. `PhaseRecord.events_seen` counts the status events `_merge_view` has
-read, and `batch_views()` with `batch_look(external_ref, views, settled)` reports a job whose
-listing shows events its handle has not seen, which the batch status sweep and the reconcile
-use to wake its row (`temporal-orchestration.md`, Schedules).
+read. `batch_views(external_refs)` reads the job each running handle names, by name and
+concurrently. `batch_look(external_ref, views, settled)` then reports a job whose view shows
+events its handle has not seen, and the batch status sweep and the reconcile wake that job's
+row (`temporal-orchestration.md`, Schedules). The lists these reads replace took seconds
+whatever they returned. On 2026-11-17, with 10 jobs live, listing the 8,451 kept jobs took up
+to 14.7 s, and the list filtered to live states took up to 9.9 s. A job Batch no longer has is
+absent from the views, and any other failed read fails the pass, as a failed list did. On the
+`gcpbatch` lane, a job in a region since dropped from the settings is now read by name. The
+list covered only the regions the settings name, so the reconcile counted that job missing.
+`BatchPluginJobs.executions`, the look for plugin runs on Batch, reads each wanted job by name
+the same way.
 
 ## Skill2Env client sharing
 

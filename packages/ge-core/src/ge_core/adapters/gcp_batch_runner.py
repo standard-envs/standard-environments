@@ -3757,15 +3757,34 @@ class GcpBatchRunner:
 
     # -- reconcile -------------------------------------------------------
 
-    async def batch_views(self, *, live_only: bool = False) -> dict[str, BatchJobView]:
-        """Managed Batch jobs by name, one list call per candidate region; *live_only*
-        leaves out the ended jobs kept for days, which only the reconcile reads."""
-        listed = f'labels.{MANAGED_LABEL}="true"'
-        if live_only:
-            states = " OR ".join(f'status.state="{s}"' for s in sorted(LIVE_STATES))
-            listed = f"{listed} AND ({states})"
-        jobs = await self._list_jobs(listed, regions=candidate_regions(self._settings))
-        return {view.name: view for view in jobs}
+    async def batch_views(
+        self, external_refs: Iterable[str]
+    ) -> dict[str, BatchJobView]:
+        """Each running handle's job, read by name, concurrently. A job Batch no
+        longer has is absent, and any other failed read raises."""
+        names = []
+        for external_ref in external_refs:
+            try:
+                typed = _parse_handle(external_ref, "external_ref")
+            except GcpBatchRefused:
+                continue  # `batch_look` reports this row's handle
+            name = typed.live().job_name
+            if name is not None and typed.terminal_status is None:
+                names.append(name)
+
+        async def read(name: str) -> BatchJobView | None:
+            """Job *name*, or None once Batch no longer has it."""
+            try:
+                return await self._get_job(name)
+            except BatchJobMissing:
+                return None
+
+        views = await asyncio.gather(*(read(name) for name in names))
+        return {
+            name: view
+            for name, view in zip(names, views, strict=True)
+            if view is not None
+        }
 
     @staticmethod
     def batch_look(

@@ -25,7 +25,7 @@ from ge_api.services import pass_timing
 from ge_core.adapters.gcp_batch_runner import ReconcileReport
 from ge_core.config import TemporalSettings
 from ge_core.gcp_batch.handle import BatchPhase
-from ge_core.gcp_batch.testing import Harness
+from ge_core.gcp_batch.testing import Harness, batch_settings
 from ge_core.ports.runner import RunHandle, RunStatus
 from ge_worker.activities import JobActivities, job_workflow_id
 from ge_worker.service import JobService
@@ -234,17 +234,78 @@ async def test_a_change_past_event_delivery_logs_as_missed_within_one_pass(
     assert any(str(batch.fresh) in line for line in missed)
 
 
-async def test_the_sweep_lists_live_jobs_and_the_reconcile_lists_every_job(
+async def test_both_looks_read_only_the_jobs_this_stacks_running_rows_name(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Measured 2026-11-17 with 10 live: listing 8,451 kept jobs took up to 14.7 s and
+    the state-filtered list up to 9.9 s, so each look reads its rows' jobs by name."""
+    h = Harness(tmp_path)
+    now = datetime.now(UTC)
+    seeded: dict[str, list[UUID]] = {}
+    for kind, count in (("finished", 3), ("live", 2), ("vanished", 1), ("foreign", 1)):
+        for _ in range(count):
+            spec = h.spec()
+            handle = await h.launch(spec)
+            row = _ungrouped(job_id=spec.job_id, external_ref=handle.external_ref)
+            name = h.job_name(spec.job_id, BatchPhase.AGENT)
+            if kind == "finished":
+                row.status = RunStatus.SUCCEEDED
+                h.batch.set_state(name, "SUCCEEDED", at=now - timedelta(hours=1))
+            elif kind == "vanished":
+                del h.batch.jobs[name]
+            else:
+                h.batch.set_state(name, "RUNNING", at=now - timedelta(minutes=1))
+            if kind == "foreign":
+                row.deployment = "another-stack"
+            session.add(row)
+            seeded.setdefault(kind, []).append(spec.job_id)
+    await session.flush()
+    named = [h.job_name(job, BatchPhase.AGENT) for job in seeded["live"]]
+    named.append(h.job_name(seeded["vanished"][0], BatchPhase.AGENT))
+    service = _service(session, {"gcpbatch": h.runner})
+    swept, reconciled = seeded["live"], seeded["live"] + seeded["vanished"]
+    for settled, marked in ((False, swept), (True, reconciled)):
+        h.batch.got.clear()
+        due = await service.mark_batch_looks(settled=settled)
+        assert h.batch.listed_filters == []
+        assert sorted(h.batch.got) == sorted(named)
+        assert sorted(due) == sorted(marked)
+
+
+async def test_a_job_in_a_region_the_settings_dropped_is_read_not_counted_missing(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Reading by name changes one mark. The list covered only the regions the
+    settings name, so the reconcile counted a job in a dropped region missing."""
+    h = Harness(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+    session.add(_ungrouped(job_id=spec.job_id, external_ref=handle.external_ref))
+    await session.flush()
+    moved = Harness(tmp_path / "moved", settings=batch_settings(region="europe-west4"))
+    moved.batch = h.batch
+    h.batch.got.clear()
+    service = _service(session, {"gcpbatch": moved.runner})
+    assert await service.mark_batch_looks(settled=True) == []
+    assert h.batch.got == [h.job_name(spec.job_id, BatchPhase.AGENT)]
+
+
+async def test_a_read_that_fails_other_than_missing_fails_the_pass(
     session: AsyncSession, batch: SimpleNamespace
 ) -> None:
-    """Ended jobs stay listed for days and the sweep ignores them, so it never pages
-    them; the reconcile still reads them, since ended jobs are what it is for."""
+    """Only a job Batch no longer has is absent; any other failed read ends the pass
+    with nothing marked, as a failed list did; the next pass retries every read."""
+    batch.h.batch.fail_get = True
     service = _service(session, {"gcpbatch": batch.runner})
-    await service.mark_batch_looks(settled=False)
-    await service.mark_batch_looks(settled=True)
-    swept, reconciled = batch.h.batch.listed_filters
-    assert 'status.state="RUNNING"' in swept
-    assert "status.state" not in reconciled
+    for settled in (False, True):
+        with pytest.raises(RuntimeError, match="api down"):
+            await service.mark_batch_looks(settled=settled)
+    looks = await session.scalars(
+        sa.select(JobSubmission.look_at).where(
+            JobSubmission.job_id.in_([batch.old, batch.fresh])
+        )
+    )
+    assert list(looks) == [None, None]
 
 
 async def test_with_no_running_row_the_sweep_lists_nothing(
@@ -336,7 +397,7 @@ async def test_a_sweep_run_logs_each_step_and_what_it_read(
 ) -> None:
     """The batch sweep's line adds its counts and each step's milliseconds, so the log
     shows which step slows the sweep while trials run."""
-    await batch.h.launch(batch.h.spec())  # listed, though no row here runs it
+    await batch.h.launch(batch.h.spec())  # not read: no row here runs it
     service = _service(session, {"gcpbatch": batch.runner})
     # No local lane, as on a stack that runs only Batch.
     service._services.runner = None
@@ -352,7 +413,7 @@ async def test_a_sweep_run_logs_each_step_and_what_it_read(
 
     steps: tuple[str, ...] = ("revoked", "exited", "deleted", "batch_rows")
     steps += ("batch_list", "batch_marks", "held", "wake")
-    counts = "live=2 listed=3 due=0 held=2 woken=1"
+    counts = "live=2 listed=2 due=0 held=2 woken=1"
     assert re.fullmatch(_timed("sweep_batch_status", "1", counts, steps), line), line
     assert client.signals == [job_workflow_id(held.first.job_id)]
 
@@ -405,11 +466,11 @@ async def test_a_reconcile_run_logs_each_step_and_what_it_read(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """The remote-lane reconcile's line adds the rows each lane is handed and the Batch
-    jobs listed, so the log shows when a growing estate is what slows the pass."""
+    jobs its look read, so the log shows which part slows the pass."""
     from ge_worker import runner_build_events
 
     for _ in range(3):
-        await batch.h.launch(batch.h.spec())  # listed, though no row here runs them
+        await batch.h.launch(batch.h.spec())  # not read: no row here runs them
     ended, elsewhere = _ungrouped(), _ungrouped()
     ended.status = RunStatus.SUCCEEDED
     elsewhere.deployment = "another-stack"
@@ -427,7 +488,7 @@ async def test_a_reconcile_run_logs_each_step_and_what_it_read(
 
     steps: tuple[str, ...] = ("publish", "lane_rows", "lane_reconcile", "batch_rows")
     steps += ("batch_list", "batch_marks", "cloud_run", "refinements")
-    counts = "lanes=1 active=3 known=4 live=2 listed=5 due=2"
+    counts = "lanes=1 active=3 known=4 live=2 listed=2 due=2"
     assert re.fullmatch(
         _timed("reconcile_remote_lanes", "None", counts, steps), line
     ), line

@@ -126,6 +126,8 @@ class FakeBatch:
         self.fail_get_error: Exception | None = None
         self.list_jobs_error: Exception | None = None
         self.listed_filters: list[str] = []
+        #: Every job name `get_job` was asked for, in call order.
+        self.got: list[str] = []
         self.cancel_error: Exception | None = None
         self.cancel_attempts = 0
         self.reservations = reservations
@@ -169,6 +171,7 @@ class FakeBatch:
         return view
 
     async def get_job(self, name: str) -> BatchJobView:
+        self.got.append(name)
         if self.fail_get_error is not None:
             raise self.fail_get_error
         if self.fail_get:

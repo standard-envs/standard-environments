@@ -149,7 +149,7 @@ async def test_the_sweep_sees_only_status_events_the_handle_has_not(
     h.batch.set_state(name, "QUEUED", at=h.now)
     handle = await h.runner.status(handle)
     assert handle.external_ref is not None
-    views = await h.runner.batch_views()
+    views = await h.runner.batch_views([handle.external_ref])
     assert GcpBatchRunner.batch_look(handle.external_ref, views, settled=False) is None
 
     h.batch.set_state(
@@ -158,7 +158,7 @@ async def test_the_sweep_sees_only_status_events_the_handle_has_not(
         at=h.now + timedelta(seconds=30),
         description="Quota checking process decided to delay scheduling for the job",
     )
-    views = await h.runner.batch_views()
+    views = await h.runner.batch_views([handle.external_ref])
     look = GcpBatchRunner.batch_look(handle.external_ref, views, settled=False)
     assert look == BatchLook(False, h.now + timedelta(seconds=30))
 
@@ -173,13 +173,13 @@ async def test_an_ended_job_is_left_to_its_event_until_the_reconcile(
     assert handle.external_ref is not None
     name = h.job_name(spec.job_id, BatchPhase.AGENT)
     h.batch.set_state(name, "SUCCEEDED", at=h.now + timedelta(minutes=5))
-    views = await h.runner.batch_views()
+    views = await h.runner.batch_views([handle.external_ref])
     assert GcpBatchRunner.batch_look(handle.external_ref, views, settled=False) is None
     assert GcpBatchRunner.batch_look(
         handle.external_ref, views, settled=True
     ) == BatchLook(False, h.now + timedelta(minutes=5))
 
     del h.batch.jobs[name]
-    views = await h.runner.batch_views()
+    views = await h.runner.batch_views([handle.external_ref])
     missing = GcpBatchRunner.batch_look(handle.external_ref, views, settled=True)
     assert missing == BatchLook(True, _typed(handle).agent.created_at)

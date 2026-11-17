@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections.abc import Collection, Mapping
@@ -163,14 +164,15 @@ class BatchPluginJobs:
             return None
 
     async def executions(self, wanted: Collection[str]) -> dict[str, ExecutionView]:
-        """The *wanted* jobs Batch still lists; one it no longer lists is absent."""
-        names = set(wanted)
-        if not names:
-            return {}
-        listed = await self._batch.list_jobs(
-            f'labels."{LABEL}"="true"', regions=[self._shape.region]
-        )
-        return {view.name: _view(view) for view in listed if view.name in names}
+        """The *wanted* jobs, each read by name, concurrently. A job Batch no longer
+        has is absent, and any other failed read raises."""
+        names = list(dict.fromkeys(wanted))
+        views = await asyncio.gather(*(self.get(name) for name in names))
+        return {
+            name: view
+            for name, view in zip(names, views, strict=True)
+            if view is not None
+        }
 
     async def cancel(self, name: str) -> None:
         """Stop job *name*; one Batch no longer has counts as stopped."""
