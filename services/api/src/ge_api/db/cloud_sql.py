@@ -20,7 +20,8 @@ from google.cloud.sql.connector import Connector, create_async_connector
 
 # Review (pre-push 2026-11-17): private names, but the connector is pinned (==) and the
 # tests drive the installed one, so a rename or a changed down-scope fails there, and
-# the buffer is read from the package, so it follows an upgrade.
+# the buffer is read from the package, so it follows an upgrade. The dated label stays
+# (CI review, PR 2196): it marks an answered finding, as CLAUDE.md Git rule 8 asks.
 from google.cloud.sql.connector.refresh_utils import (
     _downscope_credentials,
     _refresh_buffer,
@@ -158,6 +159,9 @@ class CloudSqlCreator:
             self._fetching = asyncio.ensure_future(self._fetch_tokens())
             # Taken here too: a shield whose open was cancelled drops its own callback.
             self._fetching.add_done_callback(lambda t: t.cancelled() or t.exception())
+        # Review (CI, PR 2196): close() leaves a running fetch alone. Cancelling it
+        # would not stop its thread, and each token call ends when Google answers or
+        # at google-auth's 120 s request timeout, as it did on the loop thread before.
         # Shielded, so an open cancelled meanwhile leaves the fetch to the next open.
         await asyncio.shield(self._fetching)
 

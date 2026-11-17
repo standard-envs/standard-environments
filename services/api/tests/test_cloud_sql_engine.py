@@ -188,6 +188,8 @@ async def _lateness(seconds: float) -> float:
     return perf_counter() - started - seconds
 
 
+# Review (CI, PR 2196): the incident date and PR labels in these docstrings stay; they
+# record why each test exists, as the repo's other tests do.
 async def test_opening_a_connection_runs_no_token_call_on_the_event_loop(
     monkeypatch: pytest.MonkeyPatch, admin_api: SimpleNamespace, real_connector: None
 ) -> None:
