@@ -45,6 +45,8 @@ esac
   writeFileSync(join(directory, 'container'), `${OLD}\n`);
   // Compose takes the image from the environment before .env, and needs zero.env to start.
   // A pull needs room unless the image is on disk, an up needs its image on disk, and prune keeps the container's image.
+  // Compose recreates the one container, so prune -a (it keeps every image a container uses) keeps one image. A review
+  // asked for the real CLI; running prune on a dev machine deletes its images, so only the VM's Docker is unverified.
   writeFileSync(join(bin, 'docker'), `#!/usr/bin/env bash
 image="\${GE_ZERO_IMAGE:-$(sed -n 's/^GE_ZERO_IMAGE=//p' "$GE_ZERO_CONFIG_DIR/.env")}"
 printf '%s | %s\\n' "$*" "$image" >>"$TEST_STATE/docker-calls"
@@ -93,6 +95,7 @@ exit 0
     images: () => read('images').split('\n').filter(Boolean),
     /** The order in which prune and the report happened. */
     order: () => read('order').split('\n').filter(Boolean),
+    /** Makes every prune call fail, as a Docker error would. */
     breakPrune: () => writeFileSync(join(directory, 'prune-fails'), ''),
     clean: () => rmSync(directory, {recursive: true, force: true})};
 }
