@@ -288,6 +288,53 @@ async def test_lifespan_wakes_the_workflows_whose_row_a_delete_removed(
     assert (asked, running_at_dispose) == ([app.state.sessionmaker], [[]])
 
 
+async def test_lifespan_marks_the_runs_that_lost_access_with_no_mark(
+    monkeypatch,
+) -> None:
+    """A probe revocation commits before its mark, so the API that died between them
+    leaves a live session with no look; the API's start runs the lost-access pass once,
+    on its own sessions."""
+    asked: list[object] = []
+    started = asyncio.Event()
+
+    class Listener:
+        """A LISTEN connection that never connects."""
+
+        connected = False
+
+        def __init__(self, *_args, **_kwargs) -> None:
+            """Take the real listener's arguments."""
+
+        async def start(self) -> None:
+            """Nothing to start."""
+
+        async def close(self) -> None:
+            """Nothing to close."""
+
+    async def mark_at_start(sessions) -> None:
+        """Record the sessions the pass was given."""
+        asked.append(sessions)
+        started.set()
+
+    async def no_pass(_client, _sessions) -> int:
+        """The deleted-rows pass has its own test."""
+        return 0
+
+    monkeypatch.setattr(main_module, "TaskShareAuthorizationListener", Listener)
+    monkeypatch.setattr(
+        main_module, "mark_lost_access_at_start", mark_at_start, raising=False
+    )
+    monkeypatch.setattr(
+        TemporalDatasetWorkflowClient, "wake_deleted_rows", no_pass, raising=False
+    )
+    app = create_app(ApiSettings())
+
+    async with lifespan(app):
+        await asyncio.wait_for(started.wait(), timeout=5)
+
+    assert asked == [app.state.sessionmaker]
+
+
 async def test_lifespan_disposes_engine_when_artifact_storage_close_fails(
     monkeypatch,
 ) -> None:

@@ -143,6 +143,7 @@ from ge_api.services.model_catalogs import (
     cancel_platform_catalog_warm,
     schedule_platform_catalog_warm,
 )
+from ge_api.services.run_access import LOST_ACCESS_PASS, mark_lost_access_at_start
 from ge_api.services.run_outputs import LaneOutputUnavailable
 from ge_api.services.run_wakes import DELETED_ROWS_PASS
 from ge_api.services.runner_handles import PostgresHandleStore
@@ -369,6 +370,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         run_beside_retrying(
             partial(run_client.wake_deleted_rows, app.state.sessionmaker),
             DELETED_ROWS_PASS,
+        )
+        # Look at the sessions of a credential whose revocation committed before its
+        # mark, when this process died between the two.
+        run_beside_retrying(
+            partial(mark_lost_access_at_start, app.state.sessionmaker),
+            LOST_ACCESS_PASS,
         )
         logger.info(
             "started environment=%s storage=%s identity=%s runner=%s",

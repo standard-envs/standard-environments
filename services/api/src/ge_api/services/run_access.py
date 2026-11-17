@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
 from ge_api.analysis_targets import AnalysisStatus
@@ -16,6 +16,10 @@ from ge_api.db.tables import Analysis, AnalysisRolePick, UserCredential
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.plugin_runs import extra_role_payers, parties_active
 from ge_api.services.task_qa import session_revoked
+
+#: The start pass that looks at what lost its access with no write to say so, in logs
+#: and as the key of its one retry, in the API and in the worker.
+LOST_ACCESS_PASS = "lost access start pass"
 
 
 @dataclass(frozen=True)
@@ -55,14 +59,23 @@ async def mark_lost_access(
     return runs, conversations
 
 
+async def mark_lost_access_at_start(sessions: async_sessionmaker[AsyncSession]) -> None:
+    """The start pass for a write whose mark a dead process lost: look at every run and
+    session that lost access, in every deployment."""
+    async with sessions() as session:
+        await mark_lost_access(session)
+        await session.commit()
+
+
 async def _lost_runs(
     session: AsyncSession, deployment: str | None, scope: Scope | None
 ) -> list[UUID]:
     """Launched plugin runs with an account that no longer resolves as a principal."""
+    # A row already carrying a look is marked again: the dispatcher may have read the
+    # old look and clears it only while it is unchanged.
     where: list[sa.ColumnElement[bool]] = [
         Analysis.status == AnalysisStatus.QUEUED,
         Analysis.execution.is_not(None),
-        Analysis.look_at.is_(None),
     ]
     if deployment is not None:
         where.append(Analysis.deployment == deployment)
@@ -115,7 +128,6 @@ async def _lost_sessions(
     where: list[sa.ColumnElement[bool]] = [
         TaskQaSession.status.in_(("starting", "running")),
         TaskQaSession.execution.is_not(None),
-        TaskQaSession.look_at.is_(None),
     ]
     if deployment is not None:
         where.append(TaskQaSession.deployment == deployment)

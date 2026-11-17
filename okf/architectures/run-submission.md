@@ -4027,7 +4027,7 @@ writing the login's entry, with the gateway's address on the order (`gateway_bas
 only env (`plugin_exec.PluginOrder`). It looks at the execution each time its
 workflow is woken: the execution's `/Jobs.RunJob` audit entry on the `ge-run-events` subscription, the reconcile's
 listing of the job's executions (every `reconcile_interval_seconds`), a status change on the analysis row, or the
-commit of a write that took its launcher's or payer's access away (the write sets the row's `look_at`, `run_access.mark_lost_access`, and a worker's start finds one no write marked). It cancels it
+commit of a write that took its launcher's or payer's access away (the write sets the row's `look_at`, `run_access.mark_lost_access`, and a worker's or the API's start finds one no write marked). It cancels it
 once the analysis is no longer queued (cancelled, or already filed by another execution), then publishes credential rotations and files the
 result before revoking a gateway-routed run's key and deleting the secret. Retryable finish errors retain the per-run secret;
 terminated workflows still require the labelled-secret operator cleanup.

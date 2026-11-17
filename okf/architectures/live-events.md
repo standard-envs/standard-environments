@@ -924,8 +924,8 @@ authorization and durable evidence rules.
   recovery for a lost wake (a missing dispatcher is started by the `wake_dispatcher` row).
   Campaign, orphan, status, credential and repair reads remain registry rows.
   A write that takes a run's access away sets its `look_at` in its own commit
-  (`run_access.mark_lost_access`), so the 30 s signal recovers a lost nudge; a worker start makes
-  one unscoped pass for what no write said. A benchmark delete that cascades a live Task QA
+  (`run_access.mark_lost_access`), so the 30 s signal recovers a lost nudge; a worker start and an
+  API start each make one unscoped pass for what no write said. A benchmark delete that cascades a live Task QA
   session away signals its workflow after the commit (`set_run_waker`), retried in that process;
   the API's start, and each worker's, runs `wake_open_runs_without_rows` once for a process that
   died first (`run_beside_retrying`, a doubling wait on failure).

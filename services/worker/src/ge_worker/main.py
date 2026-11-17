@@ -39,6 +39,7 @@ from ge_api.services.analyze_rebuild import ask_owed_beside, set_rebuild_starter
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.plugin_events import launch_event
 from ge_api.services.repo_sources import github_app_config
+from ge_api.services.run_access import LOST_ACCESS_PASS
 from ge_api.services.run_outputs import REMOTE_PHASE_LANES
 from ge_api.services.run_wakes import DELETED_ROWS_PASS
 from ge_api.services.runner_handles import PostgresHandleStore
@@ -105,9 +106,6 @@ from ge_worker.workflows.score_drain import ScoreDrainWorkflow
 from ge_worker.workflows.task_qa import TaskQaWorkflow
 
 logger = logging.getLogger("ge_worker")
-#: The start pass that stops what lost its access with no write to say so, in logs and
-#: as the key of its one retry.
-LOST_ACCESS_PASS = "lost access start pass"
 
 
 async def run() -> None:

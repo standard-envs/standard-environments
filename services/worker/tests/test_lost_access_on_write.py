@@ -347,3 +347,47 @@ async def test_a_mark_that_fails_leaves_the_probe_revocation_and_is_tried_again(
 
     assert len(tries) == 2
     assert await _looks(sessions, analysis_id, session_id) == (False, True)
+
+
+async def test_a_write_sets_a_newer_look_on_a_row_that_already_carries_one(
+    sessions, store, wakes
+) -> None:
+    """The dispatcher may have read and signalled a row's look before the write commits,
+    and it clears only a look still unchanged, so the write sets a newer one."""
+    analysis_id, session_id = await _pair(sessions, store, wakes)
+    old = datetime.now(UTC) - timedelta(minutes=1)
+    async with sessions() as db, db.begin():
+        await db.execute(
+            sa.update(Analysis)
+            .where(Analysis.analysis_id == analysis_id)
+            .values(look_at=old)
+        )
+        await db.execute(
+            sa.update(TaskQaSession)
+            .where(TaskQaSession.session_id == session_id)
+            .values(look_at=old)
+        )
+
+    await _delete_user(sessions, ADMIN)
+
+    async with sessions() as db:
+        run = await db.get(Analysis, analysis_id)
+        chat = await db.get(TaskQaSession, session_id)
+        assert (run.look_at > old, chat.look_at > old) == (True, True)
+
+
+async def test_the_start_pass_of_the_api_marks_a_revocation_whose_mark_was_lost(
+    sessions, store, wakes
+) -> None:
+    """A probe revocation commits before its mark, so a process that dies between them
+    leaves a live session with no look; the pass a starting API makes sets it."""
+    from ge_api.services.run_access import mark_lost_access_at_start
+
+    analysis_id, session_id = await _pair(sessions, store, wakes)
+    async with sessions() as db, db.begin():
+        await db.execute(sa.update(UserCredential).values(revoked_at=datetime.now(UTC)))
+
+    await mark_lost_access_at_start(sessions)
+
+    assert await _looks(sessions, analysis_id, session_id) == (False, True)
+    assert wakes == [True]

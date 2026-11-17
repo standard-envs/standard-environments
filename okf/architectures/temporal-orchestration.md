@@ -596,8 +596,11 @@ doubling wait, so a lock wait never undoes the revocation), `set_role` (the one 
 `save_settings`. A run or session the write marks is woken by
 the dispatcher's due-look pass; a nudge lost to Temporal or a dead API leaves the look set, and the
 `dispatcher-wake` row's 30 s nudge runs that pass. `harbor_checks` revokes a plugin that holds no
-Task QA session, so it marks nothing. A worker's start makes one unscoped pass,
-`stop_lost_access`, for an account turned off by hand, and retries it on a failure.
+Task QA session, so it marks nothing. A row that already carries a look is marked again, because
+the dispatcher clears a look only while it is unchanged. A worker's start makes one unscoped pass,
+`stop_lost_access`, for an account turned off by hand, and the API's start makes one,
+`mark_lost_access_at_start`, for a probe revocation whose mark a dying process lost; both retry on a
+failure with a doubling wait.
 
 A delete leaves no row to carry a look. A benchmark delete that cascades a live Task QA session
 away names its workflow (`run_wakes.wake_sessions_going`) and the commit signals it, in the API
