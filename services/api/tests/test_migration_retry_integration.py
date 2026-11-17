@@ -44,10 +44,12 @@ depends_on = None
 
 
 def upgrade() -> None:
+    """Run the test's upgrade statements."""
 {body(upgrade)}
 
 
 def downgrade() -> None:
+    """Run the test's downgrade statements."""
 {body(downgrade)}
 '''
     )
