@@ -590,3 +590,49 @@ async def test_a_trial_already_scored_as_a_refusal_is_not_read(
 
     assert opened == []
     assert report.repaired == []
+
+
+async def _typed_refusal(trial: Trial, _root: Path) -> None:
+    """Harbor typed the refusal at the top level, but its evidence does not count, so
+    ingest gave it no `refusal` label."""
+    trial.harbor_payload = {
+        **trial.harbor_payload,
+        "exception_info": {
+            "exception_type": "AgentSafetyRefusalError",
+            "exception_message": "The provider stopped the requested model",
+            "exception_traceback": "",
+            "occurred_at": "2026-11-15T21:41:12Z",
+        },
+        "_ge_evidence_authority": "absent",
+    }
+
+
+async def _opencode(trial: Trial, root: Path) -> None:
+    """An OpenCode run with a stop in its teed output, which mixes harness errors with
+    model text, so Harbor reads no refusal from it."""
+    trial.agent_name = "opencode"
+    agent = root / "jobs" / str(trial.job_id) / trial.trial_name / "agent"
+    (agent / "opencode.txt").write_text(f"Error: {_BIOLOGY_STOP}\n")
+
+
+@pytest.mark.parametrize("shape", [_typed_refusal, _opencode])
+async def test_a_trial_harbor_recorded_or_cannot_read_is_never_opened(
+    session, users, tmp_path, shape
+) -> None:
+    """Red on 5a6d93c3 for a top-level refusal with uncounted evidence: it was read and
+    failed every pass; an OpenCode trial is outside `refusal_readers()`."""
+    trial = await _stored_trial(session, tmp_path, refused=True)
+    await shape(trial, tmp_path)
+    await session.flush()
+    opened: list[UUID] = []
+
+    async def resolving(trial_id: UUID) -> ResolvedTrialArtifacts | None:
+        """Record each tree the pass opens."""
+        opened.append(trial_id)
+        return None
+
+    report = await backfill_soft_refusals(session, resolving)
+
+    assert opened == []
+    assert report.repaired == []
+    assert report.failed_trial_ids == []

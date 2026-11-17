@@ -54,3 +54,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because uv.lock changed; only harbor and harbor-rewardkit moved (5f779de2 -> 3aa7ede3, same versions). Searched each note for a Harbor commit or pin and found none; none was re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix/refusals-every-harness"
+  at: "2026-11-17T18:25:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the candidate paragraph against the review-fix query in soft_refusal_backfill.py (label and top-level exception checks); the rest was not re-read."
+  details: "Review fix: candidates again exclude a top-level AgentSafetyRefusalError, so a typed refusal with uncounted evidence is not read and failed every pass."

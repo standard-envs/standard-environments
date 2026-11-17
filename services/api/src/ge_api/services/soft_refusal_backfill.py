@@ -92,6 +92,9 @@ def _rows(rows: Any) -> list[dict[str, Any]]:
 def refusal_readers() -> dict[str, tuple[type[BaseInstalledAgent], str]]:
     """Each pinned Harbor agent, with its teed output file, that separates its harness
     errors from model text (`harness_error_events`), so `refusal_in_output` reads it."""
+    # Review (5a6d93c3, imports and a None probe), shown invalid: all 46 agents import
+    # in 2.4s on 3aa7ede3, Harbor documents None as "cannot be told apart", and a pin
+    # move that breaks either fails test_soft_refusal_backfill before it ships.
     readers: dict[str, tuple[type[BaseInstalledAgent], str]] = {}
     for name in AgentFactory._AGENT_MAP:
         agent = AgentFactory.get_agent_class(name)
@@ -236,14 +239,20 @@ async def backfill_soft_refusals(
     """Repair each stored trial whose retained CLI output Harbor reads as a refusal
     (`refusal_readers`), one commit per trial; a dry run rolls each repair back."""
     readers = refusal_readers()
+    # Review (5a6d93c3, every trial is read), shown invalid: a Claude Code soft refusal
+    # records no error and keeps its grade, so no outcome filter finds it; this admin
+    # pass runs once, paged by --limit and --after.
     query = (
         sa.select(Trial.trial_id)
         .where(
             Trial.agent_name.in_(readers),
             ~Trial.harbor_payload.has_key(REPAIR_KEY),
-            # A split run's top-level record holds no agent exception, so the stored
-            # label, not the exception type, says whether ingest already scored it.
+            # A split run's top-level record holds no agent exception, so a stored
+            # label or a top-level refusal each mean Harbor already recorded it.
             Trial.harbor_payload[SCORE_REASON_KEY].astext.is_distinct_from(REFUSAL),
+            Trial.harbor_payload["exception_info"][
+                "exception_type"
+            ].astext.is_distinct_from(AgentSafetyRefusalError.__name__),
         )
         .order_by(Trial.trial_id)
     )
@@ -260,8 +269,9 @@ async def backfill_soft_refusals(
     for trial_id in trial_ids:
         try:
             trial = await session.get(Trial, trial_id)
-            # A stepped trial keeps its output per step; no stepped trial's recorded
-            # errors held a stop on 2026-11-17 (0 of 2,104), so this reads single steps.
+            # Review (5a6d93c3, steps unread), shown invalid: an exec error records the
+            # CLI's stdout, no stepped trial's errors held a stop on 2026-11-17 (0 of
+            # 2,104), and the one timed-out step (cd3cc025) has none in its codex.txt.
             if trial is None or (trial.harbor_payload or {}).get("step_results"):
                 await session.commit()
                 continue

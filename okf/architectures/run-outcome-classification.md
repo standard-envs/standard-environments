@@ -310,9 +310,11 @@ harness's output mixes harness errors with model text, so its stored output is n
 `attempt-outcome-backfill --include-soft-refusals` repairs them. It runs alone and pages
 with `--job-id`, `--limit` and `--after`. Its candidates are trials of every harness in
 `refusal_readers()` (each pinned Harbor agent with an output file and a
-`harness_error_events` filter) that carry no `_ge_refusal_repair` and are not already
-labelled `refusal`. A split run's top-level record holds no agent exception, so the stored
-label, not the exception type, decides. For each candidate it reads the harness's retained
+`harness_error_events` filter) that carry no `_ge_refusal_repair`, are not labelled
+`refusal`, and hold no top-level `AgentSafetyRefusalError`. A split run's top-level record
+holds no agent exception, so the label is checked as well as the exception type. A trial
+Harbor already typed a refusal needs nothing from this pass, even when its evidence does not
+count and ingest gave it no label. For each candidate it reads the harness's retained
 output file (`agent/codex.txt`, `agent/claude-code.txt`) through the admin resolver (local
 tree or bucket) and asks that agent class's `refusal_in_output`. The refusal and its message
 are the ones Harbor records for the same output. A stepped trial is not read: its output
