@@ -622,9 +622,6 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 delivery=DeliveryMode.LITELLM_BYOK,
                 #: Peak USD/1M (cache miss, output, cache hit) from
                 #: api-docs.deepseek.com/quick_start/pricing, 2026-11-17; off-peak half.
-                #: Review: the six DeepSeek launch tests are the before and after.
-                #: The date layout predates this change. A guard test over the rows and
-                #: a shared date constant are follow-ups, outside this change.
                 static_prices=(
                     ProviderPrice(
                         "deepseek-flash",
