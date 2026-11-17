@@ -1039,7 +1039,8 @@ paused group's queued jobs in the two checks the boards use: `runs_ended` (throu
 `watched_groups._closed_runs`) and `run_going_on`, which decides whether the statistics and
 the public listing's `analysis` and `measures` parts wait. A paused run stays going while a
 job admission already claimed still runs (`status` `running`), or a failed one awaits its
-automatic retry decision, so the last such job's end asks once, as a run's end does.
+automatic retry decision. The event that settles the last of them asks once, as a run's
+end does: a running job's end or return to the queue, or a failed one's retry decision.
 Until this follow-up to PR 2149, each launched job's end counted as the run's end: it
 marked `data` every board of the run and asked past the gap, so two jobs running at a
 pause asked two whole passes (Codex review, 2026-11-17). The worker returns a claimed job

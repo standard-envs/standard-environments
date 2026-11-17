@@ -435,7 +435,8 @@ marks every board holding a family it ran, and the pass that mark asks for build
 (2026-11-17). A paused group's queued jobs wait with no deadline, so only a job it launched keeps it going. When a job
 was still open and nothing it launched is still going, its pause asks the refresh of each listed benchmark holding one of
 its families, after the listing's gap as a rename does, or at once when a score mark held a board, since that board's
-pass asks the listing too. Otherwise the last launched job's end asks once, as a run's end does. A resume holds the parts
+pass asks the listing too. Otherwise one later event asks once, as a run's end does: the last launched job's end or return
+to the queue, or the automatic retry decision on a failed one. A resume holds the parts
 again until the run ends ("A pause ends a run for its boards" in `okf/architectures/analyze-board.md`). A listing's first
 build is never held: a listing with no part yet builds once from the scores so far, then holds; nor is the `none:`
 marker, which stores no part and which the same source builds again. Existing listings
