@@ -86,9 +86,10 @@ def timed(fn: Callable[[], Any], repetitions: int) -> tuple[float, float]:
 
 
 def recorded(module: ModuleType, run: Callable[[], Any]) -> dict[str, list[tuple]]:
-    """Every call of each part during one *run*, as (args, kwargs)."""
+    """Every call of each part during one *run*, as (args, kwargs); a part the module
+    lacks (an older revision) records none."""
     seen: dict[str, list[tuple]] = {name: [] for name in PARTS}
-    original = {name: getattr(module, name) for name in PARTS}
+    original = {name: getattr(module, name) for name in PARTS if hasattr(module, name)}
 
     def wrap(name: str) -> Callable[..., Any]:
         """The part, noting each call's arguments before it runs."""
@@ -100,7 +101,7 @@ def recorded(module: ModuleType, run: Callable[[], Any]) -> dict[str, list[tuple
 
         return call
 
-    for name in PARTS:
+    for name in original:
         setattr(module, name, wrap(name))
     try:
         run()
@@ -155,7 +156,10 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--module", type=Path, default=MODULE, help="another copy")
     args = parser.parse_args(argv)
     module = load_module(args.module)
-    names = sorted(fixtures()) if args.all else args.fixture or [DEFAULT_FIXTURE]
+    known = fixtures()
+    names = sorted(known) if args.all else args.fixture or [DEFAULT_FIXTURE]
+    if unknown := sorted(set(names) - set(known)):
+        parser.error(f"unknown fixture {unknown}; choose from {sorted(known)}")
     if args.dump:
         print("\n".join(dump(module, names, args.dump)))
         return

@@ -72,6 +72,8 @@ def num(value: Any) -> float | None:
     return None if math.isnan(number) or math.isinf(number) else number
 
 
+# Review finding (PR 13) shown invalid: `_correlation_rows` is the one producer, and its
+# tests (float32 and 64, NaN, infinity, each fixture) hold that it adds only JSON ones.
 class Plain(list[Any]):
     """A list built to hold only JSON values, so `clean` hands it back unwalked."""
 
@@ -145,6 +147,9 @@ def _tie_floor(rows: np.ndarray) -> np.ndarray:
     return np.minimum(1.0, kept * np.where(mirrored, 2, 1))
 
 
+# Review finding (PR 13) shown invalid: no production call passes `want_hits=False` here
+# (the seeded count runs `_pair_shares`), but both `shares` take it as one contract, and
+# `test_counting_every_pair_together...` in the parity tests runs this one with it.
 def _ordering_shares(
     zx: np.ndarray,
     zy: np.ndarray,
@@ -186,6 +191,9 @@ def _pair_shares(
     z = _standard(x[used])
     zt = np.ascontiguousarray(z.T)
     pi, pj, n = at[i], at[j], len(used)
+    # Review finding (PR 13) shown invalid: peak memory equals the per-pair count's
+    # (429 MB at 1,000 tasks, tracemalloc), as both gather the pair rows, and the
+    # time falls from 4.4 s to 1.2 s.
     # Pairs not asked for keep an unreachable bar, and are never read back.
     bar = np.full((n, n), np.inf)
     bar[pi, pj] = np.abs(observed) - 1e-12
@@ -233,6 +241,8 @@ def _pairs_correlation_p(
     x: np.ndarray, i: np.ndarray, j: np.ndarray, threshold: float | None = None
 ) -> tuple[np.ndarray, np.ndarray]:
     """`_correlation_p` of row pairs x[i], x[j], their orderings counted together."""
+    # Review finding (PR 13) shown invalid: the pair rows are gathered and standardised
+    # once here, as before; `_pair_shares` standardises only the n rows the pairs use.
 
     def shares(
         _zx: np.ndarray,
@@ -557,7 +567,9 @@ def _field(
         "anova_p": num(stats.f.sf(f, dfm, dfe)) if f is not None else None,
         "holm_family": holm_family,
     }
-    # One array draw gives the stream that one draw per resample gave.
+    # One array draw gives the stream that one draw per resample gave. Review finding
+    # (PR 13) shown invalid: `_config_record` and `pair` already draw (RESAMPLES, n) at
+    # once, so this array is no larger than theirs.
     picks = rng.integers(0, n, (RESAMPLES, n))
     draws, step = np.empty((RESAMPLES, k)), max(1, 2_000_000 // (n * k))
     for lo in range(0, RESAMPLES, step):

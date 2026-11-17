@@ -4,6 +4,9 @@ byte, and times the module it is pointed at."""
 import hashlib
 import json
 from pathlib import Path
+from types import ModuleType
+
+import pytest
 
 from scripts import time_group_statistics as script
 
@@ -48,6 +51,27 @@ def test_the_module_flag_runs_the_file_it_names_not_the_working_tree_copy(
         dumps[label] = (tmp_path / label / "edges.json").read_bytes()
     assert dumps["plain"] == dumps["work"]
     assert dumps["seeded"] != dumps["work"]
+
+
+def test_an_unknown_fixture_name_is_refused_with_the_names_to_choose_from(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A misspelt fixture ends in a usage error that lists the real ones."""
+    with pytest.raises(SystemExit) as refused:
+        script.main(["--fixture", "nope"])
+    assert refused.value.code == 2
+    error = capsys.readouterr().err
+    assert "unknown fixture ['nope']" in error and "'edges'" in error
+
+
+def test_a_revision_without_the_timed_parts_still_times_its_whole_call() -> None:
+    """An older module that lacks `_duplicate_marks` and the rest gets its whole-call
+    line and no part lines, not an AttributeError."""
+    older = ModuleType("older")
+    real = script.load_module(script.MODULE)
+    older.group_statistics = real.group_statistics  # type: ignore[attr-defined]
+    lines = script.table(older, ["edges"], repetitions=1, parts=True)
+    assert len(lines) == 1 and "group_statistics" in lines[0]
 
 
 def test_the_timing_table_names_the_fixture_and_each_part_it_times() -> None:
