@@ -299,9 +299,11 @@ The owner's compute usage reads work the same way (migration `c7d2e5a19f43`,
 `okf/architectures/compute-usage-metering.md`): inserts on the books append to
 `compute_usage_number_asks`, `compute_usage_day_asks` and `compute_usage_month_asks`, which send
 `queue:compute-usage`, and the worker's control consumer rewrites the stored rows. The
-consumer waits on that notice alone and retries only a failed pass, on a backoff that
-doubles with no ceiling. The shared reconcile's `compute-usage-asks` row is the recovery: every
-5 minutes it sends the notice when any ask waits. Nothing on the page subscribes to it.
+consumer waits on that notice alone, drains what waits at start and after a reconnect, and
+retries only a failed pass, on a backoff that doubles with no ceiling. No reconcile row wakes it
+(the `compute-usage-asks` row went on 2026-11-17, PR 35a): the next ask's own insert sends the
+notice and ends a long wait, so after an outage the next try can be as far off as the outage was
+long. Nothing on the page subscribes to it.
 
 A stored run row works the same way (revision `577af28f5169`, 2026-11-14). Each table in
 `services/run_list_rows.py` `ASK_TABLES` appends to `run_list_asks` in the writer's commit,
@@ -597,10 +599,9 @@ that principal's active leases to end before claiming another. Claimers lock the
 principal before taking a fresh eligibility snapshot. Empty queues wait
 for a notice, reconnect or shutdown; blocked requests wait for their principal's
 latest active lease expiry, and a failed database operation backs off from one second,
-doubling with no ceiling (Code rule 12), cut short by a notice. The reconcile's
-`cli-listing-asks` row (`wake_cli_listing_asks`, every 5 minutes, only where listings
-are enabled) sends that notice while an unleased request belongs to a principal with no
-active listing lease, which is when a claim could lease it.
+doubling with no ceiling (Code rule 12), cut short by a notice. No reconcile row wakes
+it (the `cli-listing-asks` row went on 2026-11-17, PR 35a): the next request's own notice
+ends a long wait.
 The deadline session closes before waiting. Its `FOR UPDATE NOWAIT` turns a locked
 ready request into failure backoff. A plain read would repeatedly schedule
 zero delay; skipping the row would wait indefinitely after an unchanged unlock,
@@ -620,7 +621,7 @@ before the ceiling went). The reconcile's `gateway-sync-asks` row (`wake_gateway
 every 5 minutes) sends its own notice, `queue:gateway-sync-reconcile`, while any ask waits, and
 that ends it; a consumer with nothing failing wakes on either notice. There is no other timer.
 The listing, display and compute-usage consumers still end a failure wait on any notice, as
-they did before.
+they did before, which is why this is the one consumer with a row (PR 35a kept it).
 
 ## Browser: one EventSource, many queries
 
@@ -821,8 +822,8 @@ authorization and durable evidence rules.
    on startup and reconnect, then waits for committed queue changes or the earliest
    retry or lease deadline. A failed database operation backs off from one second,
    doubling with no ceiling, and a failed request's retry delay is `2**attempts`
-   seconds. The reconcile's `display-preparation-asks` row (`wake_display_preparation_asks`,
-   every 5 minutes) sends the queue's notice while a request is due.
+   seconds. No reconcile row wakes it (the `display-preparation-asks` row went on
+   2026-11-17, PR 35a): the next request's own notice ends a long wait.
 6. `services/worker/src/ge_worker/service.py` no longer returns a numeric look delay for
    pending runner-image state. A look that only a retry can end returns `HOLD_RETRY` and
    holds its row with no due time; image publication waits for its build's release

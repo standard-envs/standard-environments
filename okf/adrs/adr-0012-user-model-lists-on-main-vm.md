@@ -84,9 +84,8 @@ keeps no state on its host and Harbor already installs the picked release per tr
    `requested` changes wakes `queue:cli-model-listing` on private
    `ge_worker_queues`. Empty queues have no timer; outstanding leases wake at their
    actual earliest expiry, and failed queue operations back off from one second,
-   doubling with no ceiling; the `cli-listing-asks` reconcile row wakes the consumer
-   every 5 minutes while an unleased request belongs to a principal with no active
-   listing lease, which is when a claim could lease it. A refused NOWAIT
+   doubling with no ceiling; the next request's notice ends a long wait (the
+   `cli-listing-asks` reconcile row that woke it went with PR 35a, 2026-11-17). A refused NOWAIT
    row lock (SQLSTATE 55P03) logs at WARNING and backs off the same way; every other
    failure logs at ERROR with its traceback. The 30-second
    Schedule is removed; stored lists have no periodic TTL scan.
