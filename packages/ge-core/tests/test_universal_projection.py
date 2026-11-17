@@ -873,13 +873,16 @@ def test_a_usage_step_leaves_the_message_a_replay_is_trimmed_against() -> None:
     assert [s["metrics"]["total_tokens"] for s in steps if s.get("metrics")] == [12]
 
 
-def test_a_usage_waiting_for_its_step_is_pending_until_the_tail_flushes_it() -> None:
-    """The tail commits past a line only when nothing is pending; a usage that has no
-    step yet is pending, and a flush at the end of the file gives it its step."""
+def test_a_usage_with_no_content_stays_pending_past_the_end_of_the_file() -> None:
+    """The tail commits past a line only when nothing is pending; a usage with no step
+    yet stays pending at the end of the file until the next usage or finalize."""
     projector = shaped(HARNESS_SHAPES["cline-cli"])()
     assert projector.feed_line(_cline_usage(1)) == []
-    assert projector.has_pending
-    steps = projector.flush_idle()
-    assert [s["metrics"]["total_tokens"] for s in steps] == [4]
-    assert not projector.has_pending
     assert projector.flush_idle() == []
+    assert projector.has_pending and projector.committed_tokens == 0
+    steps = projector.feed_line(_cline_usage(2))
+    assert [s["metrics"]["total_tokens"] for s in steps] == [4]
+    assert projector.has_pending and projector.committed_tokens == 4
+    final = projector.feed([], finalize=True).steps
+    assert [s["metrics"]["total_tokens"] for s in final] == [4]
+    assert not projector.has_pending and projector.committed_tokens == 8

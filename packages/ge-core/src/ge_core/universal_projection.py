@@ -487,12 +487,11 @@ class UniversalProjector:
         return steps
 
     def flush_idle(self) -> list[dict[str, Any]]:
-        """The tail reached the end of the file: show prose waiting for a break, and a
-        turn or usage that is whole (every call answered, no delta in flight)."""
+        """At the end of the file, show prose waiting for a break and a whole turn (each
+        call answered, no delta in flight); a usage with no content stays pending."""
         steps: list[dict[str, Any]] = []
         self._flush_prose(steps)
-        waiting = self.saw_content or self.pending_usage is not None
-        if waiting and not self.pending_delta and self._calls_answered:
+        if self.saw_content and not self.pending_delta and self._calls_answered:
             self._flush(steps)
         return steps
 

@@ -1508,25 +1508,37 @@ to drop. Each one's source is a data row, so the next harness is a row:
   agent step of its own, with an empty message and `llm_call_count` 1, when no content
   (message, reasoning, call or result) is pending at flush, for every harness in
   `HARNESS_SHAPES` and the heuristic lift: antigravity-cli's first response is the one
-  in the retained fixtures. Every counter summed over the steps then equals the run's
-  `total_tokens`, and such a step counts as a turn. Every usage is a call, whatever its
-  counts equal to: two responses that report the same counts, or one whose counts are the
-  sum of the calls before it, each get a step and each count. A usage that arrives while
-  an earlier one still waits with no content (`_apply`) flushes that one first, so two
-  usage-only events before a boundary are two steps; a turn that has content keeps the
-  later of two usages on its one step, as it did before. The one summary is declared
-  in the registry: the cline-cli row reads each `usage` event as a call, drops its
-  `total…` keys (`cumulative="total"`, run totals so far), and does not read
+  in the retained fixtures. Every usage then reaches a step, and a usage-only step counts
+  as a turn. The counters summed over the steps equal the run's `total_tokens`, except in
+  a turn with content that reports two usages, whose step keeps only the later one
+  (below). Every usage is a call, whatever its counts equal to: two responses that report
+  the same counts, or one whose counts are the sum of the calls before it, each get a step
+  and each count. A usage that arrives while an earlier one still waits with no content
+  (`_apply`) flushes that one first, so two usage-only events before a boundary are two
+  steps; a turn that has content keeps the later of two usages on its one step, as it did
+  before. The one summary is declared in the registry: the cline-cli row reads each
+  `usage` event as a call, drops its `total…` keys (`cumulative="total"`, run totals so
+  far), and does not read
   `run_result.usage`, the sum of those events. Before
   2026-11-16 a usage with no content was dropped from the steps and only the run total
   kept it, and Cline's per-call events were not read. `EXTRACTOR_VERSION` stays 7,
   so a trace stored earlier keeps its sums until a re-extraction; one never saved folds
   with the rule on its first read. A usage that has no step yet counts as pending
-  (`has_pending`), so the live tail does not commit past its event, and `flush_idle` gives
-  it its step at the end of the file once nothing is outstanding. The live total follows
-  that cursor: `snapshot` publishes `committed_tokens`, the run total less the usage
-  counted since the last flush. The total saved beside a cursor held before a pending turn
-  or usage therefore leaves that usage out, and a restart that replays it counts it once.
+  (`has_pending`), so the live tail does not commit past its event. At the end of the file
+  `flush_idle` shows a whole turn but holds a usage with no content, because Cline writes
+  a call's `usage` before its reasoning and call. The held usage joins the content that
+  follows, or gets its own step at the next usage, at prose, or when a fold finalizes. The
+  live tail never finalizes, so a log that ends on such a usage shows it only in the
+  stored trace. Until 2026-11-16 `flush_idle` gave that usage its own step, so a poll
+  ending between a Cline call's usage and its call showed one more step and call than the
+  stored fold. A turn with content can still split live: when `flush_idle` shows the turn
+  before the boundary event that carries its usage (opencode's `step_finish`,
+  antigravity's `DONE`), that usage gets a step of its own. The live trace then has one
+  more step than the stored fold, which keeps the turn and its usage on one step. The live
+  total follows that cursor: `snapshot` publishes `committed_tokens`, the run total less
+  the usage counted since the last flush. The total saved beside a cursor held before a
+  pending turn or usage therefore leaves that usage out, and a restart that replays it
+  counts it once.
   A finished fold flushes everything first, so its total counts every usage. The step
   does not change the message an antigravity `result.response` replay is trimmed against.
   The web viewer

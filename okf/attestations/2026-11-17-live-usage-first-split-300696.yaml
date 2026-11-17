@@ -1,0 +1,7 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/live-usage-first-split"
+  at: "2026-11-17T03:51:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'A usage with no content' bullet against UniversalProjector.flush_idle, _flush, _flush_prose, _apply, has_pending and committed_tokens, and live/native_tail._feed_structured (commits on has_pending, calls flush_idle at the end of the file, never finalizes); checked the content-first sentence on opencode cut 3 and antigravity-cli cut 5 (the turn shows with its call and no tokens, then the boundary event's usage gets its own step) and the two-usages exception on the kimi-cli row (one step of 220 against a total of 330). Did not re-read the rest of the note against the code."
+  details: "Narrowed the 'counters sum to total_tokens' sentence to except a turn with content that reports two usages; replaced the sentence saying flush_idle gives a lone usage its step at the end of the file with: flush_idle holds a usage with no content (Cline writes a call's usage before its reasoning and call) until the content that follows, the next usage, prose or finalize, the live tail never finalizes so a log ending on such a usage shows it only in the stored trace, what the old behaviour did, and that a content turn shown before its boundary usage still gets that usage on a step of its own live."
