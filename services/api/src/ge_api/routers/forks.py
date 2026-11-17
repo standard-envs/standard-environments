@@ -199,7 +199,12 @@ async def update_fork(
     response_model=ForkRunReturnRead,
     responses={
         404: {"description": "No task has this id"},
-        422: {"description": "The task is not an unedited fork of a Library task"},
+        422: {
+            "description": (
+                "The task is not an unedited fork of a Library task, "
+                "or its images differ"
+            )
+        },
     },
     summary="Count an unedited fork's runs on its source benchmark (admins)",
 )

@@ -1488,12 +1488,15 @@ async def test_a_member_whose_line_lost_a_version_is_judged_by_its_files(
     assert await _unedited_ids(session, bundle_storage, [updated.task_id]) == expected
 
 
-@pytest.mark.parametrize("cause", ["origin hidden", "files missing"])
+@pytest.mark.parametrize(
+    "cause", ["origin hidden", "files missing", "manifest damaged"]
+)
 async def test_a_member_whose_files_cannot_be_read_counts_as_edited(
     session, users, bundle_storage, tmp_path, cause
 ) -> None:
     """A deleted version sends the member to its files; an origin the caller cannot
-    open or a stored bundle that is gone cannot prove it unedited, so it is edited."""
+    open, a stored bundle that is gone or one whose manifest is damaged cannot prove it
+    unedited, so it is edited."""
     parents = await _parents(session, bundle_storage, tmp_path, 1)
     chat = await _chat(session)
     _, members = await _built(session, bundle_storage, chat, parents)
@@ -1511,9 +1514,14 @@ async def test_a_member_whose_files_cannot_be_read_counts_as_edited(
     if cause == "origin hidden":
         newer.visibility = TaskVisibility.PRIVATE
         await session.flush()
-    else:
+    elif cause == "files missing":
         assert updated.archive_digest is not None
         assert await bundle_storage.delete(updated.archive_digest)
+    else:
+        assert updated.archive_digest is not None
+        damaged = bundle_storage._path_for(updated.archive_digest)
+        damaged.chmod(0o644)
+        damaged.write_bytes(b'{"damaged": true}')
 
     assert await _unedited_ids(session, bundle_storage, [updated.task_id]) == set()
 

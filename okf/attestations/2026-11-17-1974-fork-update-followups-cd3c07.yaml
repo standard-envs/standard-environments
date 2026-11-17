@@ -47,3 +47,66 @@
   status: pass
   method: "Re-read the changed Returning a fork's runs sentence against fork_run_returns._library_parent (parent by forked_from_digest) and fork_updates.holds_origin_files (files compared with that same version); the rest of the note was not re-read."
   details: "A line with a deleted version is judged by its files against the origin version its lineage names, the version the return is attached to."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1974-fork-update-followups"
+  at: "2026-11-17T01:04:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Returning a fork's runs paragraph against fork_run_returns._library_parent and _on_parent_images, services/image_bindings.task_image_map, fork_updates.apply_update's image binding and holds_origin_files, and the in-app guide section custom-benchmarks-return-runs; read test_an_updated_fork_is_returned_only_on_the_images_its_parent_runs and the manifest-damaged case of test_a_member_whose_files_cannot_be_read_counts_as_edited. Did not re-read the rest of the note."
+  details: "Run returns also refuse a fork whose image references resolve to other digests than its parent's (an Update keeps the fork's own binding where the newer version binds none), and a damaged manifest counts as unreadable files; the paragraph names both and the image test."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/1974-fork-update-followups"
+  at: "2026-11-17T01:04:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sentence listing what counts as edited against holds_origin_files' catch of ForkUpdateRefused, FileNotFoundError and CorruptObject and the manifest-damaged case of test_a_member_whose_files_cannot_be_read_counts_as_edited. Did not re-read the rest of the note."
+  details: "A damaged bundle now counts as edited instead of raising; the sentence says missing, damaged or unbuildable."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1974-fork-update-followups"
+  at: "2026-11-17T01:04:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because services/api/openapi.json changed (the 422 description of POST /forks/{fork_task_id}/return-runs). Searched this note for return-runs, fork_run_returns, ForkRunReturn, returnForkRuns, unedited fork, task_image_map, task_environment_images and returned fork and found none; did not read the rest."
+  details: "The 422 description of returnForkRuns now says the images may differ; this note describes neither the route nor the check."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/1974-fork-update-followups"
+  at: "2026-11-17T01:04:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because services/api/openapi.json changed (the 422 description of POST /forks/{fork_task_id}/return-runs). Searched this note for return-runs, fork_run_returns, ForkRunReturn, returnForkRuns, unedited fork, task_image_map, task_environment_images and returned fork and found none; did not read the rest."
+  details: "The 422 description of returnForkRuns now says the images may differ; this note describes neither the route nor the check."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/1974-fork-update-followups"
+  at: "2026-11-17T01:04:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because services/api/openapi.json changed (the 422 description of POST /forks/{fork_task_id}/return-runs). Searched this note for return-runs, fork_run_returns, ForkRunReturn, returnForkRuns, unedited fork, task_image_map, task_environment_images and returned fork and found none; did not read the rest."
+  details: "The 422 description of returnForkRuns now says the images may differ; this note describes neither the route nor the check."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/1974-fork-update-followups"
+  at: "2026-11-17T01:04:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because services/api/openapi.json changed (the 422 description of POST /forks/{fork_task_id}/return-runs). Searched this note for return-runs, fork_run_returns, ForkRunReturn, returnForkRuns, unedited fork, task_image_map, task_environment_images and returned fork and found none; did not read the rest."
+  details: "The 422 description of returnForkRuns now says the images may differ; this note describes neither the route nor the check."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/1974-fork-update-followups"
+  at: "2026-11-17T01:04:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because services/api/openapi.json changed (the 422 description of POST /forks/{fork_task_id}/return-runs). Searched this note for return-runs, fork_run_returns, ForkRunReturn, returnForkRuns, unedited fork, task_image_map, task_environment_images and returned fork and found none; did not read the rest."
+  details: "The 422 description of returnForkRuns now says the images may differ; this note describes neither the route nor the check."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/1974-fork-update-followups"
+  at: "2026-11-17T01:04:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because services/api/openapi.json changed (the 422 description of POST /forks/{fork_task_id}/return-runs). Searched this note for return-runs, fork_run_returns, ForkRunReturn, returnForkRuns, unedited fork, task_image_map, task_environment_images and returned fork and found none; did not read the rest."
+  details: "The 422 description of returnForkRuns now says the images may differ; this note describes neither the route nor the check."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1974-fork-update-followups"
+  at: "2026-11-17T01:04:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because docs_seed/custom-benchmarks.json changed. Searched this note for custom-benchmarks, custom benchmarks and fork; only the Tabs heading binding (line 61) matches and that block id is unchanged; did not read the rest."
+  details: "A run-returns section was added to the Custom benchmarks guide before its Tabs heading; the binding and seed mechanics this note describes did not change."

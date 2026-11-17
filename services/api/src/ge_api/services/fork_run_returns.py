@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import ScoreRefreshQueue, Task, TaskRunReturn
 from ge_api.services.fork_lineage import unedited_forks
+from ge_api.services.image_bindings import task_image_map
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
@@ -20,7 +21,20 @@ class ForkRunReturnMissing(LookupError):
 
 
 class ForkRunReturnRefused(ValueError):
-    """The task is not an unedited fork of a Library task."""
+    """The task is not an unedited fork of a Library task, or its images differ."""
+
+
+async def _on_parent_images(session: AsyncSession, fork: Task, parent: Task) -> bool:
+    """Whether *fork* and *parent* resolve every image reference to the same digest."""
+    refs = sorted(
+        {
+            *(fork.runtime_image_references or []),
+            *(parent.runtime_image_references or []),
+        }
+    )
+    mine, _ = await task_image_map(session, refs, task_id=fork.task_id)
+    theirs, _ = await task_image_map(session, refs, task_id=parent.task_id)
+    return mine == theirs
 
 
 async def _library_parent(
@@ -40,6 +54,11 @@ async def _library_parent(
     )
     if parent is None or parent.visibility != TaskVisibility.BENCHMARK:
         raise ForkRunReturnRefused("this fork's parent is not a Library task")
+    if not await _on_parent_images(session, fork, parent):
+        raise ForkRunReturnRefused(
+            "this fork resolves different images than its parent, "
+            "so its runs are of a different environment"
+        )
     return parent
 
 
