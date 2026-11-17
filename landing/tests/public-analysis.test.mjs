@@ -421,7 +421,7 @@ test("the term on screen stays through an update that makes another term biggest
 const longestOf = bars => Math.max(...bars.map(bar => Math.max(bar.model.length * 7.2, `${bar.harness} · ${bar.reasoning}`.length * 6.2)));
 
 // A test's callback has no docstring of its own: the title passed with it says what it checks, as for every test here.
-test("the row's sizing: every slot is 40 to 64px, a bar three quarters of it, and the bars frame fits the row beside the ring", () => {
+test("the row's sizing: every slot is 40 to 64px, a bar three-quarters of it, and the bars frame fits the row beside the ring", () => {
   for (const [page, width] of Object.entries(ROW)) {
     let last = null;
     for (const rows of [1, 5, 11, 13, 20, 30]) {

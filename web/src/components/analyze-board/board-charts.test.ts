@@ -1341,7 +1341,7 @@ const withTerm = (cells: { config: string; mean: number; n_tasks: number }[]) =>
     terms: [{ key: "s1", label: "s1", tasks: 6, thin: false, task_keys: [] }],
     cells: cells.map((c) => ({ ...c, term: "s1", key: "reward", sd: null })) }] } });
 /** *v*'s one term drawn as upright bars on a 1440 px row. */
-const termBars = (v: View) => termScores(v, v.m.d.sectors!.axes[0], v.m.d.sectors!.axes[0].terms[0], "all", (n, chars) => rowFit(n, 1440, true, chars));
+const termBars = (v: View) => termScores(v, v.m.d.sectors!.axes[0], v.m.d.sectors!.axes[0].terms[0], "all", (n, chars) => rowFit(n, 1440, { chars }));
 /** A term's bars: each bar's label as drawn and its hover card, by run group. */
 function barsOf(v: View) {
   const built = termBars(v);
@@ -1363,7 +1363,7 @@ it("labels a term's bar with its value alone, and gives every bar its scored-tas
 
 it("draws the All chip's bars as a term's, from each run group's overall mean reward: value alone, scored tasks of the board's on hover", () => {
   const v = withTerm([]);
-  const built = overallScores(v, "all", (n, chars) => rowFit(n, 1440, true, chars));
+  const built = overallScores(v, "all", (n, chars) => rowFit(n, 1440, { chars }));
   const series = (built.opt.series as { type: string; data: { cfg: string; value: number }[]; label: { formatter: (p: unknown) => string } }[])[0];
   const tooltip = built.opt.tooltip as { formatter: (p: unknown) => string };
   const outcome = metricRows(v, "reward", "all").sort((x, y) => y.value! - x.value!);
@@ -1394,7 +1394,7 @@ it("draws a term's bars upright as the public page does: best first from the lef
   expect([bars.type, bars.barWidth, bars.barMaxWidth, bars.label.position]).toEqual(["bar", 48, undefined, "top"]);
   expect(bars.data.map((d) => [d.cfg, d.itemStyle.color, d.itemStyle.borderRadius])).toEqual([[b, PALETTE[5], [3, 3, 0, 0]], [a, PALETTE[3], [3, 3, 0, 0]]]);
   // Two 64 px slots, the plot's 8 px sides and the first names' lean: the chart is as wide as its bars need, as tall as the row.
-  const fit = rowFit(2, 1440, true, [v.m.label[b].length, v.m.label[a].length]);
+  const fit = rowFit(2, 1440, { chars: [v.m.label[b].length, v.m.label[a].length] });
   expect([built.w, built.h, built.fit]).toEqual([2 * 64 + 16 + fit.lean, 472, fit]);
   // The plot starts past the lean, and the names are held inside the canvas rather than inside the plot.
   const grid = built.opt.grid as { left: number; containLabel?: boolean; outerBoundsMode: string };
@@ -1441,37 +1441,42 @@ it("sizes the card's row by run group count and width: the ring 28% of the row a
   expect(rowFit(11, 1376)).toMatchObject({ slot: 64, bar: 48, gap: 16, ring: 385, scrolls: false });
   // With no ring the bars measure their slots against the whole row. A notice in the bars' place keeps the ring at 28% of the
   // row beside it; with no bars and no notice the ring stands alone at its largest, as the public page's does.
-  expect(rowFit(30, 1440, false)).toMatchObject({ beside: false, slot: 47, ring: 0, scrolls: false });
-  expect(rowFit(0, 1440, true, [], true)).toMatchObject({ beside: true, bars: 0, chart: 0, ring: 403 });
+  expect(rowFit(30, 1440, { ringed: false })).toMatchObject({ beside: false, slot: 47, ring: 0, scrolls: false });
+  expect(rowFit(0, 1440, { notice: true })).toMatchObject({ beside: true, bars: 0, chart: 0, ring: 403 });
   expect(rowFit(0, 1440)).toMatchObject({ beside: false, bars: 0, chart: 0, ring: 472 });
   expect(rowFit(0, 390)).toMatchObject({ beside: false, ring: 390 });
 });
 
-it("gives the bars the widest slot whose bars and lean fit beside the ring, so they never stop a slot's worth short", () => {
+it("gives the bars the widest slot whose bars and lean fit their room in every layout, scrolling only at 40 px slots", () => {
   /** *n* names of 10 characters, but one of *long* characters at *at*, left to right. */
   const names = (n: number, at: number, long: number) => Array.from({ length: n }, (_, i) => (i === at ? long : 10));
-  let checked = 0;
-  for (const width of [700, 800, 1024, 1376, 1920]) for (const n of [1, 3, 5, 8, 10, 12, 15, 20, 30]) for (const [at, long] of [[0, 10], [0, 60], [2, 80], [4, 120]]) {
-    const fit = rowFit(n, width, true, names(n, at, long));
-    if (!fit.beside || fit.scrolls || fit.slot === 64) continue;
+  let checked = 0, stacked = 0;
+  for (const width of [390, 600, 700, 800, 1024, 1376, 1920]) for (const ringed of [true, false]) for (const n of [1, 3, 5, 8, 10, 12, 15, 20, 30]) for (const [at, long] of [[0, 10], [0, 60], [2, 80], [4, 120]]) {
+    const fit = rowFit(n, width, { ringed, chars: names(n, at, long) });
+    const where = `${width} px, ${ringed ? "ringed" : "no ring"}, ${n} groups, a ${long}-character name at ${at}`;
+    // Stacked or ringless the bars have the whole row; beside the ring, the row less the ring and the gap.
+    const room = fit.beside ? width - fit.ring - 40 : width;
+    if (fit.scrolls) expect(fit.slot, where).toBe(40);
     // A slot 1 px wider adds n px and saves at most n px of lean, so the widest slot that fits leaves under n px of the room.
-    expect(width - fit.ring - 40 - fit.chart, `${width} px, ${n} groups, a ${long}-character name at ${at}`).toBeLessThan(n);
+    else if (fit.slot < 64) expect(room - fit.chart, where).toBeLessThan(n);
     checked++;
+    if (!fit.beside) stacked++;
   }
-  expect(checked).toBeGreaterThan(20);
+  expect(checked).toBeGreaterThan(400);
+  expect(stacked).toBeGreaterThan(100);
 });
 
 it("reserves a leaning name's reach left of the bars out of the bars' room, never out of the ring", () => {
   // A 31 character name first reaches sin 20 deg of its 232 px plus cos 20 deg of half its line left of its tick: 86 px,
   // past the first half slot and the plot's 8 px side by 46 px at 64 px slots, and by 57 px at 43 px slots.
   const long = [31, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20];
-  expect(rowFit(11, 1374, true, long)).toMatchObject({ slot: 64, bar: 48, lean: 46, chart: 11 * 64 + 16 + 46, bars: 766, ring: 385, scrolls: false });
+  expect(rowFit(11, 1374, { chars: long })).toMatchObject({ slot: 64, bar: 48, lean: 46, chart: 11 * 64 + 16 + 46, bars: 766, ring: 385, scrolls: false });
   const twenty = [31, 31, ...Array(18).fill(20)];
   expect(rowFit(20, 1374)).toMatchObject({ slot: 46, ring: 385, scrolls: false });
-  expect(rowFit(20, 1374, true, twenty)).toMatchObject({ slot: 43, lean: 57, chart: 20 * 43 + 16 + 57, bars: 933, ring: 385, scrolls: false });
+  expect(rowFit(20, 1374, { chars: twenty })).toMatchObject({ slot: 43, lean: 57, chart: 20 * 43 + 16 + 57, bars: 933, ring: 385, scrolls: false });
   // Stacked on a phone the bars keep the row's width and scroll; a name that ends past the first slots adds nothing.
-  expect(rowFit(11, 390, true, long)).toMatchObject({ beside: false, slot: 40, lean: 58, bars: 390, ring: 390, scrolls: true });
-  expect(rowFit(11, 1374, true, [6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 31])).toMatchObject({ lean: 0, chart: 11 * 64 + 16 });
+  expect(rowFit(11, 390, { chars: long })).toMatchObject({ beside: false, slot: 40, lean: 58, bars: 390, ring: 390, scrolls: true });
+  expect(rowFit(11, 1374, { chars: [6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 31] })).toMatchObject({ lean: 0, chart: 11 * 64 + 16 });
   // Neighbouring names lie slot x cos 20 deg apart across their lines: past their 14 px line by 20 px or more at every fit.
   for (const [n, width] of [[11, 1374], [15, 1374], [20, 1374], [11, 390], [30, 390]])
     expect(rowFit(n, width).slot * Math.cos(Math.PI / 9) - 14).toBeGreaterThan(20);
@@ -1480,14 +1485,14 @@ it("reserves a leaning name's reach left of the bars out of the bars' room, neve
 it("keeps the ring's size beside the bars however far a long name leans, the bars scrolling instead", () => {
   /** Checks a long first name never shrinks or stacks the ring: its lean comes out of the bars' room, which then scrolls. */
   for (const n of [8, 10]) for (const width of [680, 800, 1024]) for (const first of [60, 80, 150, 200]) {
-    const f = rowFit(n, width, true, [first, ...Array(n - 1).fill(20)]);
+    const f = rowFit(n, width, { chars: [first, ...Array(n - 1).fill(20)] });
     expect([n, width, first, f.beside, f.ring, f.bars, f.scrolls]).toEqual([n, width, first, true, 320, Math.min(f.chart, width - 360), f.chart > width - 360]);
   }
   // A 150 character first name took the ring to -23 px beside eight bars in a 680 px row; the ring now keeps 320 px.
-  expect(rowFit(8, 680, true, [150, ...Array(7).fill(20)])).toMatchObject({ beside: true, ring: 320, bars: 320, scrolls: true });
+  expect(rowFit(8, 680, { chars: [150, ...Array(7).fill(20)] })).toMatchObject({ beside: true, ring: 320, bars: 320, scrolls: true });
   // At a 1374 px row the ring keeps 385 px beside 11 run groups and beside 20 with two 31 character names.
-  expect(rowFit(11, 1374, true, [31, ...Array(10).fill(20)])).toMatchObject({ beside: true, ring: 385 });
-  expect(rowFit(20, 1374, true, [31, 31, ...Array(18).fill(20)])).toMatchObject({ beside: true, ring: 385 });
+  expect(rowFit(11, 1374, { chars: [31, ...Array(10).fill(20)] })).toMatchObject({ beside: true, ring: 385 });
+  expect(rowFit(20, 1374, { chars: [31, 31, ...Array(18).fill(20)] })).toMatchObject({ beside: true, ring: 385 });
 });
 
 it("opens an upright chart's hover card whole: left of the pointer beside the ring, centred on stacked bars, confined when they scroll", () => {
@@ -1495,18 +1500,18 @@ it("opens an upright chart's hover card whole: left of the pointer beside the ri
   const rows = v.m.ids.map((config) => ({ config, value: 0.4 }));
   type Tip = { confine: boolean; extraCssText: string; position?: (pt: number[], p: unknown, d: unknown, r: unknown, size: { contentSize: number[]; viewSize: number[] }) => number[] };
   // Beside the ring the bars sit against the card's right edge, so the card opens to their left, centred on the pointer.
-  const beside = ranked(v, rows, "reward", { unit: "fraction", upright: (n, chars) => rowFit(n, 1440, true, chars) }).opt.tooltip as Tip;
+  const beside = ranked(v, rows, "reward", { unit: "fraction", upright: (n, chars) => rowFit(n, 1440, { chars }) }).opt.tooltip as Tip;
   expect(beside.confine).toBe(false);
   // The card sits inside an 80 px chart, which would squeeze it to that width; it takes its own width, up to 340 px.
   expect(beside.extraCssText).toMatch(/max-width:340px;.*width:max-content;$/);
   expect(beside.position!([40, 200], null, null, null, { contentSize: [150, 60], viewSize: [80, 472] })).toEqual([40 - 150 - 12, 170]);
   // Stacked under the ring on a phone the bars are centred in the row, so the card centres on them.
-  const stacked = ranked(v, rows, "reward", { unit: "fraction", upright: (n, chars) => rowFit(n, 390, true, chars) }).opt.tooltip as Tip;
+  const stacked = ranked(v, rows, "reward", { unit: "fraction", upright: (n, chars) => rowFit(n, 390, { chars }) }).opt.tooltip as Tip;
   expect([stacked.confine, stacked.extraCssText.endsWith("width:max-content;")]).toEqual([false, true]);
   expect(stacked.position!([40, 200], null, null, null, { contentSize: [150, 60], viewSize: [80, 472] })).toEqual([(80 - 150) / 2, 170]);
   // Scrolling bars keep the card inside the chart, as before.
   for (const width of [60, 1024]) {
-    const fit = (n: number, chars: number[]) => rowFit(width === 1024 ? 30 : n, width, true, chars);
+    const fit = (n: number, chars: number[]) => rowFit(width === 1024 ? 30 : n, width, { chars });
     const kept = ranked(v, rows, "reward", { unit: "fraction", upright: fit }).opt.tooltip as Tip;
     expect([width, kept.confine, kept.position]).toEqual([width, true, undefined]);
   }
@@ -1515,7 +1520,7 @@ it("opens an upright chart's hover card whole: left of the pointer beside the ri
 it("hangs a negative upright bar below the line with its value under it, and leaves both ends of an unbounded axis to the chart", () => {
   const v = view();
   const [first, ...rest] = v.m.ids;
-  const built = ranked(v, [{ config: first, value: -0.3 }, ...rest.map((config) => ({ config, value: 0.4 }))], "reward", { unit: "fraction", upright: (n, chars) => rowFit(n, 1440, true, chars) });
+  const built = ranked(v, [{ config: first, value: -0.3 }, ...rest.map((config) => ({ config, value: 0.4 }))], "reward", { unit: "fraction", upright: (n, chars) => rowFit(n, 1440, { chars }) });
   const [bars] = built.opt.series as { data: { cfg: string; label?: { position: string }; itemStyle: { borderRadius: number[] } }[] }[];
   const low = bars.data.find((d) => d.cfg === first)!;
   expect([low.label?.position, low.itemStyle.borderRadius]).toEqual(["bottom", [0, 0, 3, 3]]);

@@ -705,8 +705,7 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
       barBox.style.height = `${layout.height}px`;
     }
     // Review finding (markEdges and drawBar both write tabindex) does not hold: the frame is `frameWidth` wide and the bar
-    // box `barsWidth`, so the frame overflows exactly when `layout.scrolls`, and both writers agree. In Chrome on 2026-11-17
-    // the frame read tabindex 0 at 1024 and 390px, where the layout scrolls, and none at 1463px, where it does not.
+    // box `barsWidth`, so the frame overflows exactly when `layout.scrolls`, and both writers agree.
     markFrame(barFrame);
     return layout;
   }

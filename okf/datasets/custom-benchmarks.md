@@ -557,7 +557,7 @@ it outlines no slice, a row with no `mean_score` has no bar, and with none score
 A pick a rebuild drops from its axis falls back to All, a picked term left with no means keeps its pick and says "No model
 has a score yet.", and a leaderboard change alone redraws the tile. The part's `pairs` is still written but no longer read. `analysisLayout` in
 `landing/src/lib/public-benchmark/analysis.ts` sizes that row from its width and bar count: the bars frame against the right edge
-as wide as its bars need, each slot the widest from 64px down to 40px at which the bars fit (a bar three quarters of it), the ring centred left of it at 28% of the row
+as wide as its bars need, each slot the widest from 64px down to 40px at which the bars fit (a bar three-quarters of it), the ring centred left of it at 28% of the row
 (`RING_SHARE`), held to 300 to 460px, at any bar count (2026-11-17: the owner asked to keep the pie one size, thin the
 bars, then scroll). Bars past the 40px floor scroll inside their frame. `fadeFrame` puts that frame in the leaderboard's
 `tableFade` host, so its right edge fades while bars sit past it. `markEdges` marks the edges on each scroll. `markFrame` marks

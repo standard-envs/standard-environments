@@ -1561,7 +1561,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   title is its only text about its figures: the card registry's `why` is optional and the frame
   draws no empty `sub` line, so this card has neither. The chips use `chip(on, { tight, muted })`, with less
   padding than the board's other chips; `muted` keeps a thin term's chip text grey, pressed or not. One function sizes the row, `board-charts.rowFit(n,
-  width, ringed)` (2026-11-14, the owner's fourth round: bars against the right edge, a ring
+  width, { ringed, chars, notice })` (2026-11-14, the owner's fourth round: bars against the right edge, a ring
   that grows into the space they leave, room for 20 run groups). `SectorMix` measures the
   row's width with a `ResizeObserver` before paint and lays it out from the fit: ring and
   bars side by side, 40 px apart (`ROW_GAP`), when the row holds the ring's 320 px least
@@ -1571,7 +1571,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   on this card and the public page's Analysis tile). Stacked, it is the row's width or 472 px. A run group's slot is the
   room for bars (the row less the ring and the gap when side by side, the whole row
   when stacked or without a ring axis) less the plot's 16 px sides, split by `n`, held to 40
-  to 64 px; each bar is three quarters of its slot, rounded, and the gap the rest. The bars
+  to 64 px; each bar is three-quarters of its slot, rounded, and the gap the rest. The bars
   block is the row's last part, exactly `n` slots plus 16 px wide, or the room when its bars
   need more, and only then (slots at 40 px) its frame scrolls sideways. The app draws no edge
   fade on any scrolling frame, this one included. The ring is centred in the space left of the bars. At a 1440 px page (a 1374 px
@@ -1657,10 +1657,11 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   chart taller instead (`PLOT_MIN`; `nameReach` counts about 7 px a character plus 15 for the gap and swatch, a 14 px
   line and the 10 px margin). A leaning name reaches left of its bar by about sin 20 degrees of its length, so `rowFit`
   takes each name's length, left to right, and widens the bars by `lean`, what the first names reach past the plot's
-  8 px side. Beside the ring the lean comes out of the bars' room, never the ring's. `rowFit` takes the widest
-  slot, from 64 px down to 40, whose bars and lean fit that room, so the ring keeps its size however long a name is
-  and the bars scroll instead. Until 2026-11-17 the lean came out of the ring, down to a 280 px `RING_FLOOR`, and a longer
-  lean stacked the row. Stacked, the slots come from the whole row. The grid starts `lean` px in and drops `containLabel` for ECharts 6's
+  8 px side. The lean comes out of the bars' room in every layout, never the ring's: beside the ring that room is the row
+  less the ring and the gap, and stacked or with no ring it is the whole row. `rowFit` takes the widest slot, from 64 px
+  down to 40, whose bars and lean fit that room, so the ring keeps its size however long a name is and the bars scroll
+  only at 40 px slots. Until 2026-11-17 the lean came out of the ring, down to a 280 px `RING_FLOOR`, and a longer lean
+  stacked the row; stacked bars also left the lean out of their fit, so a long first name scrolled them at wider slots. The grid starts `lean` px in and drops `containLabel` for ECharts 6's
   `outerBoundsMode: "auto"`, which keeps the names inside the canvas (so never under the ring or past the card) and
   shrinks only the plot's bottom for them. The bar and slot are `rowFit`'s, so `Built.w` is its `chart`, the run
   groups times the slot plus 16 plus `lean`; `EChart` draws a chart that names its
@@ -1676,7 +1677,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   without one is named under the chart. An empty chart in place of the bars (an empty Lineup) flexes beside the ring
   and, since 2026-11-14, takes the row's width when stacked, as the ring's column does; its wrapper had been 0 px wide
   on a phone, so the notice never drew. Beside the ring in a row under about 880 px (the ring's 320 + 40 + the notice's 520 px
-  text width) that notice is still clipped. `rowFit`'s `notice` flag keeps the ring at 28% of the row beside that notice; with
+  text width) that notice is still clipped. `rowFit`'s `notice` option keeps the ring at 28% of the row beside that notice; with
   nothing built (no term has a score) the row stacks and the ring stands alone at up to 472 px, as on the public page
   (2026-11-17). A bar prints its value alone, even over fewer of the
   term's tasks than the chip's count, and every bar's hover card has a Scored tasks line, "n of N". `n_tasks` counts reward cells, which come only from scored

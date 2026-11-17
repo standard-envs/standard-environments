@@ -163,7 +163,7 @@ it("draws one card: the axis switch, then tight term chips, then a row of the ri
   expect(ringBox.contains(axisSwitch)).toBe(false);
   // A 1376 px row with the first term's two bars: the bars block is exactly as wide as its bars need and is the row's
   // last part, and the ring is 28% of the row (385 px) at any bar count, centred in the space left of the bars.
-  const fit = rowFit(2, 1376, true, barChars());
+  const fit = rowFit(2, 1376, { chars: barChars() });
   const row = ringChart.closest<HTMLElement>("[data-sector-row]")!;
   expect(row.className.split(" ")).toEqual(expect.arrayContaining(["flex", "flex-row", "items-center"]));
   expect(row.style.columnGap).toBe("40px");
@@ -185,7 +185,7 @@ it("stacks the ring over the bars on a phone, each sized by the same rule agains
   fireEvent.click(chips()[1]);
   const row = screen.getByRole("img", { name: "Bars" }).closest<HTMLElement>("[data-sector-row]")!;
   expect(row.className.split(" ")).toEqual(expect.arrayContaining(["flex", "flex-col", "items-center"]));
-  const fit = rowFit(2, 324, true, barChars());
+  const fit = rowFit(2, 324, { chars: barChars() });
   expect(fit.beside).toBe(false);
   expect(screen.getByRole("img", { name: "What the benchmark is made of, by domain" }).parentElement!.style.width).toBe("324px");
   expect(screen.getByRole("img", { name: "Bars" }).parentElement!.style.width).toBe(`${fit.bars}px`);
@@ -210,12 +210,12 @@ it("lays the row out again when its width changes: beside at a desktop width, st
     /** The card's row as drawn now. */
     const row = () => ringBox().closest<HTMLElement>("[data-sector-row]")!;
     expect(row().className.split(" ")).toContain("flex-row");
-    expect(ringBox().style.width).toBe(`${rowFit(2, 1376, true, barChars()).ring}px`);
+    expect(ringBox().style.width).toBe(`${rowFit(2, 1376, { chars: barChars() }).ring}px`);
     width = 324;
     act(() => observed());
     expect(row().className.split(" ")).toContain("flex-col");
     expect(ringBox().style.width).toBe("324px");
-    expect(screen.getByRole("img", { name: "Bars" }).parentElement!.style.width).toBe(`${rowFit(2, 324, true, barChars()).bars}px`);
+    expect(screen.getByRole("img", { name: "Bars" }).parentElement!.style.width).toBe(`${rowFit(2, 324, { chars: barChars() }).bars}px`);
   } finally {
     vi.unstubAllGlobals();
   }
@@ -226,7 +226,7 @@ it("keeps the ring's column at least as wide as the ring beside a chip with no b
   const v = view();
   // An empty chart carries its reason and no series, as `ranked` returns it.
   render(<SectorMix v={{ ...v, lineup: [] }} scope="lineup" draw={(built) => <p>{built.empty}</p>} />);
-  const fit = rowFit(0, 800, true, [], true);
+  const fit = rowFit(0, 800, { notice: true });
   expect(fit.beside).toBe(true);
   const ringBox = screen.getByRole("group", { name: "Sectors by domain" });
   expect([ringBox.style.width, ringBox.parentElement!.style.minWidth]).toEqual([`${fit.ring}px`, `${fit.ring}px`]);
@@ -246,7 +246,7 @@ it("gives a chip with no bars the row's width when the row is stacked, so its no
   /** Checks an empty chart's wrapper fills a stacked row instead of flexing to 0 px. */
   rowWidth(324);
   render(<SectorMix v={{ ...view(), lineup: [] }} scope="lineup" draw={/** Draws only the empty chart's notice. */ (built) => <p>{built.empty}</p>} />);
-  expect(rowFit(0, 324, true, [], true).beside).toBe(false);
+  expect(rowFit(0, 324, { notice: true }).beside).toBe(false);
   // The empty chart has no width of its own, so a wrapper that only flexes shrank to 0 px in the stacked column.
   // Review finding (this checks a class, not a width) does not hold as a gap: jsdom lays nothing out, as for the ring's
   // column above, and the live walk measured the wrapper at 324 x 160 px with the notice drawn.
