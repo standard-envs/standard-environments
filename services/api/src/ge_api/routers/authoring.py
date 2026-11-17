@@ -46,6 +46,7 @@ from ge_api.authoring_schemas import (
     TaskVerifierModesRead,
     TaskWorkspaceRead,
 )
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     CatalogApp,
     CatalogAppCredential,
@@ -215,9 +216,8 @@ async def _draft_detail_responses(
         submission.draft_revision_id: submission
         for submission in await session.scalars(
             sa.select(Submission).where(
-                Submission.draft_revision_id.in_(
-                    [draft.current_revision_id for draft in drafts]
-                )
+                Submission.draft_revision_id
+                == sa.any_(uuid_array(draft.current_revision_id for draft in drafts))
             )
         )
     }
@@ -249,6 +249,8 @@ async def _draft_detail_response(
     session: DbSession, draft: AuthoringDraft
 ) -> AuthoringDraftDetailRead:
     """One draft's detail, built by the list's code with a one-item list."""
+    # No missing-revision guard: authoring._snapshot is the only AuthoringDraft
+    # builder and copies the id and digest from the joined current revision.
     return (await _draft_detail_responses(session, [draft]))[0]
 
 

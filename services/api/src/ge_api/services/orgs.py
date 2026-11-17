@@ -13,6 +13,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from ge_api.db.base import text_array
 from ge_api.db.tables import (
     GithubInstallationGrant,
     Org,
@@ -275,7 +276,7 @@ async def _members_by_org(
                 User.email,
             )
             .join(User, User.user_id == OrgMember.user_id)
-            .where(OrgMember.org.in_(list(by_org)))
+            .where(OrgMember.org == sa.any_(text_array(by_org)))
             .order_by(OrgMember.org, OrgMember.role.desc(), User.user_id)
         )
     ).all()
@@ -296,7 +297,9 @@ async def _members_by_org(
                     GithubInstallationGrant,
                     GithubInstallationGrant.user_id == User.user_id,
                 )
-                .join(Org, Org.name.in_(linked_orgs))
+                # _fresh_github_grant equates the grant's installation with the
+                # org's, so that equality is the join condition Postgres plans on.
+                .join(Org, Org.name == sa.any_(text_array(linked_orgs)))
                 .where(_fresh_github_grant())
                 .distinct()
                 .order_by(Org.name, User.user_id)

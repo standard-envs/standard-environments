@@ -8,6 +8,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.tables import (
     DraftRevision,
     DraftRevisionRun,
@@ -55,11 +56,16 @@ async def authored_revision_run_statuses(
             )
             .join(DraftRevisionRun, DraftRevisionRun.job_id == JobSubmission.job_id)
             .where(
-                sa.tuple_(
-                    DraftRevisionRun.revision_id,
-                    DraftRevisionRun.digest,
-                    JobSubmission.submitted_by,
-                ).in_(list(revisions)),
+                in_arrays(
+                    (
+                        DraftRevisionRun.revision_id,
+                        DraftRevisionRun.digest,
+                        JobSubmission.submitted_by,
+                    ),
+                    uuid_array(revision_id for revision_id, _, _ in revisions),
+                    text_array(digest for _, digest, _ in revisions),
+                    text_array(contributor for _, _, contributor in revisions),
+                ),
                 JobSubmission.kind == "harbor_run",
             )
         )
@@ -78,6 +84,8 @@ async def authored_revision_run_status(
     contributor_id: str,
 ) -> AuthoredRunStatus:
     """Read the strongest retained author-run fact for one immutable revision."""
+    # Kept: review.py and authored_task_run_status both call it, so both share
+    # the list's query rather than a second copy of it.
     found = await authored_revision_run_statuses(
         session, [(revision.revision_id, revision.harbor_digest, contributor_id)]
     )

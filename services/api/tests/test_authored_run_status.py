@@ -26,7 +26,7 @@ from ge_api.services.authoring import (
     create_or_resume_new_draft,
 )
 from ge_api.services.bundles import ingest_bundle
-from ge_api.testing import as_user, statement_log, write_bundle
+from ge_api.testing import as_user, parameter_counts, statement_log, write_bundle
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import AuthoredRunStatus, ReviewState
 from ge_core.models.task import TaskProvenance
@@ -451,16 +451,17 @@ async def _new_drafts(
 async def test_the_drafts_list_reads_the_same_whatever_the_number_of_drafts(
     client, session, users
 ) -> None:
-    """One draft and five drafts cost the same statements: nothing is read per draft."""
+    """One draft and five drafts run the same statements with the same parameters."""
     await _new_drafts(client, ["a"])
-    with statement_log(session) as one:
+    with statement_log(session) as one, parameter_counts(session) as one_params:
         first = await client.get("/drafts", headers=as_user(OWNER.user_id))
     await _new_drafts(client, ["b", "c", "d", "e"])
-    with statement_log(session) as many:
+    with statement_log(session) as many, parameter_counts(session) as many_params:
         listed = await client.get("/drafts", headers=as_user(OWNER.user_id))
 
     assert [len(first.json()), len(listed.json())] == [1, 5]
     assert len(many) == len(one)
+    assert many_params == one_params
 
 
 async def test_each_listed_draft_carries_its_own_state_and_run_status(

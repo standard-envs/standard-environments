@@ -9,7 +9,7 @@ import sqlalchemy as sa
 
 from ge_api.db.tables import GithubInstallationGrant, User
 from ge_api.services.bundles import archive_dir
-from ge_api.testing import as_user, statement_log, write_bundle
+from ge_api.testing import as_user, parameter_counts, statement_log, write_bundle
 
 OWNER = "dev-contributor"
 OTHER = "dev-reviewer"
@@ -312,21 +312,22 @@ async def _link(client, session, org: str, login: str, *members: str) -> None:
 async def test_the_org_list_reads_the_same_whatever_the_number_of_orgs(
     client, session, users
 ) -> None:
-    """One linked org and five orgs, three linked, cost the same statements."""
+    """One linked org and five orgs run the same statements and parameters."""
     await _emails(session)
     await client.post("/orgs", json={"name": "acme"}, headers=as_user(OWNER))
     await _link(client, session, "acme", "acme-inc", OWNER, OTHER)
-    with statement_log(session) as one:
+    with statement_log(session) as one, parameter_counts(session) as one_params:
         first = await client.get("/orgs", headers=as_user(OWNER))
     for name in ("beta", "gamma", "delta", "plain-one"):
         await client.post("/orgs", json={"name": name}, headers=as_user(OWNER))
     for name in ("beta", "gamma"):
         await _link(client, session, name, f"{name}-inc", OWNER, OTHER)
-    with statement_log(session) as many:
+    with statement_log(session) as many, parameter_counts(session) as many_params:
         listed = await client.get("/orgs", headers=as_user(OWNER))
 
     assert [len(first.json()["orgs"]), len(listed.json()["orgs"])] == [1, 5]
     assert len(many) == len(one)
+    assert many_params == one_params
 
 
 async def test_each_listed_org_carries_only_its_own_members(
