@@ -5,3 +5,10 @@
   status: pass
   method: "Re-read the Returning a fork's runs paragraph's revalidate sentences (per-import revalidation, the abort path, the caller-owned hand-back, the CLI caller and its single transaction, the crash gap, the test list and the two ingest.py line citations) against ingest.ingest_dataset and _revalidate_repaired, cli._run_dataset, fork_run_returns.return_runs and revalidate_returns, and test_fork_run_return_race.py and test_corpus_ingest.py; the rest of the note was not re-read."
   details: "An import that commits its own batches revalidates the returns of every task it repaired once after its last commit, or after rolling back the failed batch when an error stops it, so a fork and parent that gain the same link in different batches keep their return; a single-transaction CLI run commits, revalidates, and rolls back whole on a digest mismatch."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1974-return-revalidate-fixes"
+  at: "2026-11-17T08:32:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sentence listing where a version's image bindings are written, and checked its two ingest.py citations against ingest._ingest_one_task: :794 is the _link_images call in the already-indexed branch and :833 the one for a new task, both after the comment trim moved them. The rest of the note was not re-read this time."
+  details: "The citations for the corpus re-import of an already indexed task and for a new task now point at ingest.py:794 and :833; no behavior described changed."

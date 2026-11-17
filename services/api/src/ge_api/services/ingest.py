@@ -687,9 +687,8 @@ async def ingest_dataset(
         if images is not None:
             report.images = dict(images.resolutions)
 
-        # After the loop on purpose -- see `_ingest_package_sources`. Stored here,
-        # the world's reported bytes are what it *adds* to a store that already
-        # holds the bundles, rather than a cost the bundles then dedupe against.
+        # After the loop on purpose, so the world's reported bytes are what it adds to
+        # a store already holding the bundles (see `_ingest_package_sources`).
         if not dry_run:
             await _ingest_package_sources(
                 session, storage, principal, root, dataset, report
@@ -700,10 +699,8 @@ async def ingest_dataset(
             report.dataset_id = dataset_row.dataset_id
             report.content_hash = dataset_row.content_hash
             if images is not None:
-                # Only now does the corpus have an id to attribute images to. The
-                # grader is why this matters: no task declares it, so
-                # `task_environment_images` cannot answer "what does this suite
-                # need" and this FK is the only edge that reaches it.
+                # The corpus has an id only now. No task declares the grader, so this FK
+                # is the only edge that reaches it.
                 report.images_attributed = await images.attribute_to_dataset(
                     dataset_row.dataset_id
                 )
