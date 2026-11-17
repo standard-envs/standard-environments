@@ -266,7 +266,13 @@ async def backfill_soft_refusals(
     query = (
         sa.select(Trial.trial_id)
         .where(
-            Trial.agent_name.in_(readers),
+            # A stop Harbor typed needs no reader, so every harness's is a candidate.
+            sa.or_(
+                Trial.agent_name.in_(readers),
+                Trial.harbor_payload[ATTEMPT_FAILURE_KEY]["message"].astext.startswith(
+                    f"{AgentSafetyRefusalError.__name__}:"
+                ),
+            ),
             ~Trial.harbor_payload.has_key(REPAIR_KEY),
             # A split run's top-level record holds no agent exception, so a stored
             # label or a top-level refusal each mean Harbor already recorded it.

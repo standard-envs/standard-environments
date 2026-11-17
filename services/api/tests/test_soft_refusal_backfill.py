@@ -14,7 +14,11 @@ import sqlalchemy as sa
 
 from ge_api.db.tables import Job, JobSubmission, Trial, TrialReward
 from ge_api.services.run_outputs import JobOutputReference, StoredTree
-from ge_api.services.soft_refusal_backfill import REPAIR_KEY, backfill_soft_refusals
+from ge_api.services.soft_refusal_backfill import (
+    REPAIR_KEY,
+    backfill_soft_refusals,
+    refusal_readers,
+)
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
@@ -586,6 +590,38 @@ async def test_a_stop_harbor_typed_scores_0_without_its_output(
     job = await session.get(JobSubmission, job_id)
     await session.refresh(job)
     assert (job.status, job.last_error) == (RunStatus.SUCCEEDED, None)
+
+
+async def test_a_stop_harbor_typed_scores_0_for_a_harness_without_a_reader(
+    session, users, tmp_path
+) -> None:
+    """Review (4b48e20d9, Code rule 8): only reader harnesses were candidates, so an
+    opencode stop Harbor had typed stayed failed though repairing it reads no file."""
+    trial = await _codex_trial(session, tmp_path)
+    trial.agent_name = "opencode"
+    trial.harbor_payload = {
+        **trial.harbor_payload,
+        "_ge_attempt_failure": {
+            **trial.harbor_payload["_ge_attempt_failure"],
+            "message": _TYPED_STOP,
+        },
+    }
+    job = await session.get(JobSubmission, trial.job_id)
+    job.last_error = job.terminal_error = _TYPED_STOP
+    await session.flush()
+    trial_id = trial.trial_id
+    assert "opencode" not in refusal_readers()
+
+    async def unread(_trial_id: UUID) -> None:
+        """No reader exists for opencode, so nothing may be opened."""
+        raise AssertionError("a typed stop is repaired without its files")
+
+    report = await backfill_soft_refusals(session, unread)
+
+    assert [r.trial_id for r in report.repaired] == [trial_id]
+    await session.refresh(trial)
+    assert trial.harbor_payload["_ge_score_reason"] == "refusal"
+    assert await _rewards(session, trial_id) == {"reward": (0.0, "scored")}
 
 
 async def test_a_dry_run_leaves_a_failed_job_failed(session, users, tmp_path) -> None:
