@@ -55,8 +55,7 @@ in_flight() {
 }
 # The deploy's listing tries 4 times, waiting 2 s and doubling: Deploys 43986114007 and
 # 44003231752 (2026-11-17, UTC) each lost a call to a 5 s stall (cause not found). Failure-only.
-# The retry claims no cause: the server never saw those calls, and none is found.
-listing_tries=4
+listing_tries=4 # blind on purpose: the server never saw those calls, and no cause is found
 listing_wait=2
 # What tailscale sees of the Temporal endpoint; printed once the last try fails.
 listing_evidence() {
@@ -65,7 +64,6 @@ listing_evidence() {
   host="$(env_value ENDPOINT || true)"
   { tailscale status --peers=false; tailscale ping -c 1 "${host%:*}"; } >&2 2>&1 || true
 }
-# polling-allowed: retry <shell>.in_flight_retried failure-only backoff of 2, 4 and 8 s, three retries
 # in_flight, tried again on failure with one stderr line per failed try. The apply unit's
 # release gets one try (its exit 70 is the unit's retry); a missing temporal gets one too.
 in_flight_retried() {
@@ -78,6 +76,7 @@ in_flight_retried() {
       listing_evidence
       return 1
     fi
+    # polling-allowed: retry <shell>.in_flight_retried failure-only backoff of 2, 4 and 8 s, three retries
     sleep "${pause}"
     pause=$((pause * 2))
     try=$((try + 1))
