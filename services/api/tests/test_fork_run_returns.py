@@ -5,6 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
@@ -20,6 +21,9 @@ from test_dataset_reads_api import (
     _run,
     _score,
 )
+from test_fork_origin import _fork_into_benchmark
+from test_fork_update import DOCKERFILE, FIXED_DOCKERFILE, _origin, _update
+from test_fork_update_catchup import _push
 
 from ge_api.db.tables import (
     JobSubmission,
@@ -29,8 +33,9 @@ from ge_api.db.tables import (
     Trial,
 )
 from ge_api.services import analyze_stats
+from ge_api.services.authoring import create_or_resume_fork_draft, write_draft_file
 from ge_api.services.dataset_leaderboard import community_scope, eligible_round_trials
-from ge_api.services.fork_run_returns import ForkRunReturnRefused, _library_parent
+from ge_api.services.private_versions import save_private_version
 from ge_api.services.run_visibility import (
     pinned_version_of,
     run_family,
@@ -386,15 +391,101 @@ async def test_only_an_unedited_fork_of_a_library_task_can_be_returned(
     assert (await session.scalars(sa.select(TaskRunReturn))).all() == []
 
 
-async def test_a_fork_saved_from_a_draft_is_refused(session, library) -> None:
+async def _return(client, task_id) -> httpx.Response:
+    """The admin's request to count *task_id*'s runs on its Library parent."""
+    return await client.post(f"/forks/{task_id}/return-runs", headers=as_user(CURATOR))
+
+
+async def _library_origin(session, storage, root, files=None) -> Task:
+    """A version of the Library task `acme/widget` with *files* over the corpus."""
+    task = await _origin(session, storage, root, files)
+    task.visibility = TaskVisibility.BENCHMARK
+    await session.flush()
+    return task
+
+
+async def test_a_fork_saved_from_a_draft_is_refused(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
     """A fork draft's first save is also version 1, but its files were edited."""
-    saved = SimpleNamespace(
-        forked_from_digest=library.parent.digest,
-        version=1,
-        source_draft_revision_id=uuid4(),
+    origin = await _library_origin(session, bundle_storage, tmp_path / "v1")
+    forker = Principal(user_id=READER, role=Role.CONTRIBUTOR)
+    draft = (
+        await create_or_resume_fork_draft(
+            session, bundle_storage, forker, origin.task_id, name="widget-mine"
+        )
+    ).draft
+    draft = await write_draft_file(
+        session,
+        bundle_storage,
+        forker,
+        draft.draft_id,
+        "instruction.md",
+        "Edited on the page.\n",
+        expected_revision=draft.current_revision_id,
     )
-    with pytest.raises(ForkRunReturnRefused, match="was edited"):
-        await _library_parent(session, saved)  # type: ignore[arg-type]
+    saved = await save_private_version(
+        session,
+        bundle_storage,
+        forker,
+        draft.draft_id,
+        expected_revision_id=draft.current_revision_id,
+    )
+    assert saved.version == 1
+
+    answer = await _return(client, saved.task_id)
+
+    assert answer.status_code == 422, answer.text
+    assert "was edited" in answer.json()["detail"]
+
+
+async def test_a_fork_updated_to_its_origins_files_is_returned_to_that_version(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    """An Update that kept no edit leaves a version 2 holding only the newer Library
+    version's files, so its runs count on that version."""
+    origin = await _library_origin(session, bundle_storage, tmp_path / "v1")
+    fork_id, _ = await _fork_into_benchmark(client, origin)
+    newer = await _library_origin(
+        session, bundle_storage, tmp_path / "v2", {DOCKERFILE: FIXED_DOCKERFILE}
+    )
+    updated = await _update(client, fork_id)
+    assert updated.status_code == 201, updated.text
+    assert updated.json()["version"] == 2
+
+    answer = await _return(client, updated.json()["task_id"])
+
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["parent_task_id"] == str(newer.task_id)
+
+
+async def test_a_fork_keeping_a_pushed_edit_through_an_update_is_refused(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    """A push with no draft behind it still edits the files, and an Update that keeps
+    it leaves the line with a repeated lineage."""
+    origin = await _library_origin(session, bundle_storage, tmp_path / "v1")
+    fork_id, _ = await _fork_into_benchmark(client, origin)
+    fork = await session.get(Task, UUID(fork_id))
+    assert fork is not None
+    pushed = await _push(
+        session,
+        bundle_storage,
+        tmp_path / "push",
+        fork.qualified_name,
+        {"instruction.md": "Pushed from the command line.\n"},
+    )
+    await _library_origin(
+        session, bundle_storage, tmp_path / "v2", {DOCKERFILE: FIXED_DOCKERFILE}
+    )
+    updated = await _update(client, str(pushed.task_id))
+    assert updated.status_code == 201, updated.text
+    assert updated.json()["version"] == 3
+
+    answer = await _return(client, updated.json()["task_id"])
+
+    assert answer.status_code == 422, answer.text
+    assert "was edited" in answer.json()["detail"]
 
 
 async def test_reading_a_family_stays_on_the_family_indexes(session) -> None:

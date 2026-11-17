@@ -39,6 +39,7 @@ from ge_api.services.custom_benchmarks import (
     set_member_order,
     update_custom_benchmark,
 )
+from ge_api.services.fork_lineage import unedited_forks
 from ge_api.services.fork_updates import apply_update
 from ge_api.services.private_versions import save_private_version
 from ge_api.services.task_deletion import remove_version
@@ -1273,7 +1274,7 @@ async def test_unedited_handles_more_task_ids_than_asyncpg_parameters(
     task_ids = [uuid4() for _ in range(32767)]
     task_ids.append(members[0])
 
-    unedited = await _tools(session)._unedited(task_ids)
+    unedited = await _unedited_ids(session, bundle_storage, task_ids)
 
     assert len(task_ids) > 32767
     assert len(set(task_ids)) == len(task_ids)
@@ -1417,14 +1418,29 @@ async def test_an_update_using_the_origin_files_keeps_a_draft_made_fork_edited(
     assert await _member_names(session, chat) == ["p-task-0-fork-2"]
 
 
-@pytest.mark.parametrize("draft_edited", [False, True])
-async def test_unedited_fails_closed_when_a_line_version_was_deleted(
-    session, users, bundle_storage, tmp_path, draft_edited
+async def _unedited_ids(session, storage, task_ids) -> set[UUID]:
+    """The tasks among *task_ids* the builder reuses as their origin's files."""
+    return await unedited_forks(session, OWNER, storage, task_ids)
+
+
+async def _pushed_edit(session, storage, tmp_path, fork: Task) -> Task:
+    """OWNER pushes a reworded instruction as the fork line's next version."""
+    root = write_bundle(tmp_path / "push", name=fork.qualified_name)
+    (root / "instruction.md").write_text("Pushed from the command line.\n")
+    return (await ingest_bundle(session, storage, OWNER, root, layered=True)).task
+
+
+@pytest.mark.parametrize(
+    ("edit", "reused"), [("none", True), ("draft", False), ("push", False)]
+)
+async def test_a_member_whose_line_lost_a_version_is_judged_by_its_files(
+    session, users, bundle_storage, tmp_path, edit, reused
 ) -> None:
-    """Missing history cannot prove the remaining fork was never edited."""
+    """With a version deleted the lineage cannot show an edit, so the member counts as
+    unedited only while its files are its origin's."""
     parents = await _parents(session, bundle_storage, tmp_path, 1)
     chat = await _chat(session)
-    if draft_edited:
+    if edit == "draft":
         await _built(session, bundle_storage, chat, parents)
         draft = (
             await create_or_resume_fork_draft(
@@ -1448,23 +1464,110 @@ async def test_unedited_fails_closed_when_a_line_version_was_deleted(
             expected_revision_id=draft.current_revision_id,
         )
         await _added(session, chat, first)
+        head = first
     else:
         _, members = await _built(session, bundle_storage, chat, parents)
         first = await session.get(Task, members[0])
         assert first is not None
+        head = first
+        if edit == "push":
+            head = await _pushed_edit(session, bundle_storage, tmp_path, first)
     await _republished(session, bundle_storage, tmp_path, parents[0])
     updated = await apply_update(
         session,
         bundle_storage,
         OWNER,
-        first.task_id,
+        head.task_id,
         to_version=2,
-        keep_fork=["instruction.md"] if draft_edited else [],
+        keep_fork=["instruction.md"] if edit != "none" else [],
+    )
+    await remove_version(session, head)
+
+    assert updated.version == head.version + 1
+    expected = {updated.task_id} if reused else set()
+    assert await _unedited_ids(session, bundle_storage, [updated.task_id]) == expected
+
+
+@pytest.mark.parametrize("cause", ["origin hidden", "files missing"])
+async def test_a_member_whose_files_cannot_be_read_counts_as_edited(
+    session, users, bundle_storage, tmp_path, cause
+) -> None:
+    """A deleted version sends the member to its files; an origin the caller cannot
+    open or a stored bundle that is gone cannot prove it unedited, so it is edited."""
+    parents = await _parents(session, bundle_storage, tmp_path, 1)
+    chat = await _chat(session)
+    _, members = await _built(session, bundle_storage, chat, parents)
+    first = await session.get(Task, members[0])
+    assert first is not None
+    newer = await _republished(session, bundle_storage, tmp_path, parents[0])
+    updated = await apply_update(
+        session, bundle_storage, OWNER, first.task_id, to_version=2
     )
     await remove_version(session, first)
+    assert await _unedited_ids(session, bundle_storage, [updated.task_id]) == {
+        updated.task_id
+    }
 
-    assert updated.version == 2
-    assert await _tools(session)._unedited([updated.task_id]) == set()
+    if cause == "origin hidden":
+        newer.visibility = TaskVisibility.PRIVATE
+        await session.flush()
+    else:
+        assert updated.archive_digest is not None
+        assert await bundle_storage.delete(updated.archive_digest)
+
+    assert await _unedited_ids(session, bundle_storage, [updated.task_id]) == set()
+
+
+class CountingStorage:
+    """A store that counts each call made through it and serves it from *inner*."""
+
+    def __init__(self, inner) -> None:
+        """Wrap *inner* with a count of zero."""
+        self.inner = inner
+        self.reads = 0
+
+    def __getattr__(self, name: str):
+        """The wrapped store's method, counted when called."""
+        method = getattr(self.inner, name)
+
+        def counted(*args, **kwargs):
+            """Count the call, then make it."""
+            self.reads += 1
+            return method(*args, **kwargs)
+
+        return counted
+
+
+async def test_only_a_line_missing_a_version_has_its_files_read(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A line with every version is judged from SQL alone; one with a deleted version
+    reads only that member's own files."""
+    parents = await _parents(session, bundle_storage, tmp_path, 2)
+    chat = await _chat(session)
+    _, members = await _built(session, bundle_storage, chat, parents)
+    await _republished(session, bundle_storage, tmp_path, parents[1])
+    first = await session.get(Task, members[1])
+    assert first is not None
+    updated = await apply_update(
+        session, bundle_storage, OWNER, first.task_id, to_version=2
+    )
+    counting = CountingStorage(bundle_storage)
+
+    whole = await unedited_forks(
+        session, OWNER, counting, [members[0], updated.task_id]
+    )
+
+    assert whole == {members[0], updated.task_id}
+    assert counting.reads == 0
+    await remove_version(session, first)
+
+    gapped = await unedited_forks(
+        session, OWNER, counting, [members[0], updated.task_id]
+    )
+
+    assert gapped == whole
+    assert counting.reads > 0
 
 
 async def test_a_list_repeating_an_unfinished_lists_fields_writes_them(

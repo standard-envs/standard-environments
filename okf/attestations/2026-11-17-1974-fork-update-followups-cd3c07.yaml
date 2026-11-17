@@ -1,0 +1,35 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/1974-fork-update-followups"
+  at: "2026-11-17T00:22:26Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited-fork pick paragraph (the unedited rule, the deleted-version case, the storage-read count) against fork_lineage.unedited_forks, fork_updates.holds_origin_files and BuilderTools.build_benchmark's call site, and against test_a_member_whose_line_lost_a_version_is_judged_by_its_files, test_a_member_whose_files_cannot_be_read_counts_as_edited and test_only_a_line_missing_a_version_has_its_files_read; the other sections were not re-read."
+  details: "The unedited rule moved to fork_lineage.unedited_forks and is shared with run returns; a member whose line lost a version is judged by its files against the origin it follows, and an unreadable or hidden origin, a missing bundle or any file difference counts as edited. Before, such a member was always edited."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1974-fork-update-followups"
+  at: "2026-11-17T00:22:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Returning a fork's runs paragraph and the fixed-lineage readers sentence against fork_run_returns._library_parent and return_runs, routers/forks.return_fork_runs (now passes Storage), fork_lineage.unedited_forks and test_a_fork_updated_to_its_origins_files_is_returned_to_that_version, test_a_fork_saved_from_a_draft_is_refused and test_a_fork_keeping_a_pushed_edit_through_an_update_is_refused; the rest of the note was not re-read."
+  details: "Run returns accept an unedited fork at any version (a first fork then only Updates, none from a draft), not only version 1; they refuse a fork saved from a draft or keeping a pushed edit, and the unedited check named in the fixed-lineage list is now fork_lineage.unedited_forks."
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "claude/1974-fork-update-followups"
+  at: "2026-11-17T00:22:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because okf/architectures/benchmark-builder.md changed. Searched this note for unedited, fork_lineage, return-runs, fork_run_returns, forked_from_digest, source_draft_revision_id, holds_origin_files, remove_version and deleted version; none names them. The rest of the note was not read."
+  details: "The unedited-member rule and the deleted-version case changed in the builder note; this note states neither."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/1974-fork-update-followups"
+  at: "2026-11-17T00:22:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because okf/architectures/benchmark-builder.md changed. Searched this note for unedited, fork_lineage, return-runs, fork_run_returns, forked_from_digest, source_draft_revision_id, holds_origin_files, remove_version and deleted version; none names them. The rest of the note was not read."
+  details: "The unedited-member rule and the deleted-version case changed in the builder note; this note states neither."
+- note: "okf/research/catalog-search-bakeoff-2026-11-09.md"
+  by: "claude/1974-fork-update-followups"
+  at: "2026-11-17T00:22:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because okf/architectures/benchmark-builder.md changed. Searched this note for unedited, fork_lineage, return-runs, fork_run_returns, forked_from_digest, source_draft_revision_id, holds_origin_files, remove_version and deleted version; none names them. The rest of the note was not read."
+  details: "The unedited-member rule and the deleted-version case changed in the builder note; this note states neither."

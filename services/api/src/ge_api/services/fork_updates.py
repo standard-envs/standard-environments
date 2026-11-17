@@ -396,6 +396,19 @@ async def _merge(
     )
 
 
+async def holds_origin_files(
+    session: AsyncSession, principal: Principal, storage: ObjectStorage, fork: Task
+) -> bool:
+    """Whether *fork* holds exactly the files of the origin version it follows; an
+    origin the caller cannot open or a file that cannot be read counts as no."""
+    try:
+        base = await _followed(session, principal, fork)
+        plan = await _merge(storage, fork, base, base)
+    except (ForkUpdateRefused, FileNotFoundError):
+        return False
+    return not any(m.is_file and m.source is not None for m in plan.paths.values())
+
+
 @dataclass(frozen=True, slots=True)
 class BehindFork:
     """An owned member and the origin versions an update would move between."""

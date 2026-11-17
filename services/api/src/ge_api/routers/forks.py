@@ -204,11 +204,11 @@ async def update_fork(
     summary="Count an unedited fork's runs on its source benchmark (admins)",
 )
 async def return_fork_runs(
-    fork_task_id: UUID, principal: Admin, session: DbSession
+    fork_task_id: UUID, principal: Admin, session: DbSession, storage: Storage
 ) -> ForkRunReturnRead:
     """Its runs join the source task's benchmarks, readable as any public task's are."""
     try:
-        row = await return_runs(session, principal, fork_task_id)
+        row = await return_runs(session, principal, storage, fork_task_id)
     except ForkRunReturnMissing as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ForkRunReturnRefused as exc:

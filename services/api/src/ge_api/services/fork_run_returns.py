@@ -9,8 +9,10 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import ScoreRefreshQueue, Task, TaskRunReturn
+from ge_api.services.fork_lineage import unedited_forks
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal
+from ge_core.ports.storage import ObjectStorage
 
 
 class ForkRunReturnMissing(LookupError):
@@ -21,11 +23,15 @@ class ForkRunReturnRefused(ValueError):
     """The task is not an unedited fork of a Library task."""
 
 
-async def _library_parent(session: AsyncSession, fork: Task) -> Task:
+async def _library_parent(
+    session: AsyncSession, principal: Principal, storage: ObjectStorage, fork: Task
+) -> Task:
     """*fork*'s Library parent; a task that ran other files is refused."""
     if fork.forked_from_digest is None:
         raise ForkRunReturnRefused("this task is not a fork")
-    if fork.version != 1 or fork.source_draft_revision_id is not None:
+    if fork.task_id not in await unedited_forks(
+        session, principal, storage, [fork.task_id]
+    ):
         raise ForkRunReturnRefused(
             "this fork was edited, so its runs are of different files"
         )
@@ -43,13 +49,16 @@ def _refresh_family(session: AsyncSession, org: str, name: str) -> None:
 
 
 async def return_runs(
-    session: AsyncSession, principal: Principal, fork_task_id: UUID
+    session: AsyncSession,
+    principal: Principal,
+    storage: ObjectStorage,
+    fork_task_id: UUID,
 ) -> TaskRunReturn:
     """Count the fork's runs on its parent's benchmarks; repeating changes nothing."""
     fork = await session.get(Task, fork_task_id)
     if fork is None:
         raise ForkRunReturnMissing(f"no task {fork_task_id}")
-    parent = await _library_parent(session, fork)
+    parent = await _library_parent(session, principal, storage, fork)
     inserted = await session.scalar(
         insert(TaskRunReturn)
         .values(

@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import Task, TaskDraft
 from ge_api.services.authoring import AuthoringNotFound
+from ge_api.services.fork_updates import holds_origin_files
 from ge_api.services.visibility import visible_to
 from ge_core.ports.identity import Principal
+from ge_core.ports.storage import ObjectStorage
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,3 +116,43 @@ async def read_task_forks(
             for task in tasks
         ),
     )
+
+
+async def unedited_forks(
+    session: AsyncSession,
+    principal: Principal,
+    storage: ObjectStorage,
+    task_ids: Iterable[UUID],
+) -> set[UUID]:
+    """Tasks among *task_ids* holding only their origin's files: every version has its
+    own lineage and none came from a draft; a deleted version is judged by the files."""
+    line = aliased(Task)
+    rows = await session.execute(
+        sa.select(
+            Task.task_id,
+            Task.version,
+            sa.func.count(line.task_id),
+            sa.func.count(sa.distinct(line.forked_from_digest)),
+            sa.func.count(line.source_draft_revision_id),
+        )
+        .join(
+            line,
+            sa.and_(
+                line.org == Task.org,
+                line.name == Task.name,
+                line.version <= Task.version,
+            ),
+        )
+        .where(Task.task_id == sa.any_(uuid_array(task_ids)))
+        .group_by(Task.task_id, Task.version)
+    )
+    unedited: set[UUID] = set()
+    for task_id, version, held, lineages, drafts in rows.all():
+        if drafts or lineages != held:
+            continue
+        if held < version:
+            fork = await session.get_one(Task, task_id)
+            if not await holds_origin_files(session, principal, storage, fork):
+                continue
+        unedited.add(task_id)
+    return unedited

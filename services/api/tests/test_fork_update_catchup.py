@@ -18,7 +18,7 @@ from test_fork_update import (
     _update,
 )
 
-from ge_api.db.tables import CustomBenchmarkTask, ForkCatchup, Task
+from ge_api.db.tables import CustomBenchmarkTask, ForkCatchup, Task, TaskDraft
 from ge_api.services.bundles import ingest_bundle
 from ge_api.testing import SHARED_TASK_BUNDLE_DIR, as_user, write_bundle
 from ge_core.bundle import bundle_entries
@@ -424,26 +424,42 @@ async def test_a_merge_that_differs_only_in_an_origin_mode_change_is_refused(
     assert await _line_versions(session, edited_id) == 2
 
 
+async def _member_ids(session, benchmark_id: str) -> list[UUID]:
+    """The tasks the benchmark holds, in order."""
+    return list(
+        await session.scalars(
+            sa.select(CustomBenchmarkTask.task_id)
+            .where(CustomBenchmarkTask.benchmark_id == UUID(benchmark_id))
+            .order_by(CustomBenchmarkTask.ordinal)
+        )
+    )
+
+
 async def test_a_merge_equal_to_an_older_version_of_the_line_is_still_refused(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:
     """When the origin's copy wins and the result is an earlier fork version, not the
     head, no version can hold it, so the update is refused and the fork stays behind."""
     origin = await _origin(session, bundle_storage, tmp_path / "v1")
-    fork_id, _ = await _fork_into_benchmark(client, origin)
+    fork_id, benchmark_id = await _fork_into_benchmark(client, origin)
     first_id = await _save(
         client, await _edit(client, fork_id, "instruction.md", "A\n")
     )
-    head_id = await _save(
-        client, await _edit(client, first_id, "instruction.md", "B\n")
-    )
+    draft = await _edit(client, first_id, "instruction.md", "B\n")
+    head_id = await _save(client, draft)
     await _origin(session, bundle_storage, tmp_path / "v2", {"instruction.md": "A\n"})
+    assert await _member_ids(session, benchmark_id) == [UUID(head_id)]
 
     refused = await _update(client, head_id)
 
     assert refused.status_code == 409, refused.text
     assert "already has exactly this content" in refused.json()["detail"]
     assert await _line_versions(session, head_id) == 3
+    assert await _member_ids(session, benchmark_id) == [UUID(head_id)]
+    kept = await session.get(TaskDraft, UUID(draft["draft_id"]))
+    assert kept is not None
+    await session.refresh(kept)
+    assert kept.current_revision_id == UUID(draft["current"]["revision_id"])
     read = await client.get(f"/tasks/{head_id}", headers=as_user(FORKER))
     assert read.json()["fork_origin"]["latest_version"] == 2
 
