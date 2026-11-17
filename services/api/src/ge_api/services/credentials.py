@@ -2098,10 +2098,13 @@ async def record_credential_use(
 
 
 async def claim_credential_use(
-    session: AsyncSession, credential_id: UUID, moment: datetime | None = None
+    session: AsyncSession,
+    credential_id: UUID,
+    moment: datetime | None = None,
+    prepared_ref: str | None = None,
 ) -> str:
     """A launch's claim before it reads the vault: waits out a revoke or edit in flight,
-    refuses an unusable credential, stamps its use, returns the secret_ref to read."""
+    refuses an unusable or due replaced sign-in, stamps its use, returns the ref."""
     # Before any row lock, as revoke orders its own; shared, so a launch never queues
     # on a gateway launch's row lock or on another launch.
     await lock_credential_admission_scope(
@@ -2118,6 +2121,20 @@ async def claim_credential_use(
     health = credential_health(credential, now=now)
     if health not in RUNNABLE_HEALTH:
         raise CredentialUnusable(unusable_reason(credential, health))
+    # Review finding shown invalid: None is main's behaviour for a caller with no
+    # earlier read, the narrowest default; both launches that prepare a ref pass it.
+    if (
+        prepared_ref is not None
+        and credential.secret_ref != prepared_ref
+        and (credential.provider, credential.kind) in REFRESHABLE
+        and refresh_due(credential, within=preflight_lead(credential), now=now)
+    ):
+        # Refreshing takes locks and a provider call, so the launch starts again, and
+        # its prepare refreshes the sign-in.
+        raise CredentialUnusable(
+            "the sign-in was replaced after this launch read it and needs a refresh; "
+            "start it again"
+        )
     await record_credential_use(session, credential_id, now, credential)
     return credential.secret_ref
 
