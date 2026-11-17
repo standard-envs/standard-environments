@@ -57,14 +57,22 @@ def wake_dispatcher_on_commit(session: Session) -> None:
     session.info[_WAKE_KEY] = True
 
 
-#: The jobs of runs a cancel or a pause may end in this transaction; its commit asks.
+#: The jobs of runs a cancel may end in this transaction; its commit asks.
 SETTLED_KEY = "ge_watched_settled_jobs"
+#: The runs this transaction paused; its commit builds what their boards held.
+PAUSED_KEY = "ge_watched_paused_runs"
 
 
 def ask_at_commit(session: AsyncSession, jobs: Iterable[UUID]) -> None:
     """Ask as `ask_after_retry_decisions` does for these *jobs* when this transaction
     commits, once its caller holds every row lock it takes and no board mark yet."""
     session.sync_session.info.setdefault(SETTLED_KEY, set()).update(jobs)
+
+
+def release_at_commit(session: AsyncSession, run: UUID) -> None:
+    """Build what the boards of this paused *run* held for it when this transaction
+    commits, once its caller holds every row lock it takes and no board mark yet."""
+    session.sync_session.info.setdefault(PAUSED_KEY, set()).add(run)
 
 
 @cache
@@ -173,10 +181,11 @@ def _ask_for_settled_runs(session: Session) -> None:
 
 @event.listens_for(Session, "after_rollback")
 def _forget_settled_runs(session: Session) -> None:
-    """A rolled-back transaction settled no job, so it asks for no run."""
+    """A rolled-back transaction settled and paused nothing, so it asks for no run."""
     # A rolled-back savepoint also fires after_rollback: the outer cancel still stands.
     if session.get_nested_transaction() is None:
         session.info.pop(SETTLED_KEY, None)
+        session.info.pop(PAUSED_KEY, None)
 
 
 # Registered after `_project_scores` and `_ask_for_settled_runs`, so a pass either asks

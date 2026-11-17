@@ -16,11 +16,12 @@ from sqlalchemy.util import await_only
 
 from ge_api.analysis_targets import ANALYZE_PLUGIN, PluginLaunch
 from ge_api.db.base import uuid_array
-from ge_api.db.session import SETTLED_KEY
+from ge_api.db.session import PAUSED_KEY, SETTLED_KEY
 from ge_api.db.tables import (
     JobSubmission,
     LeaderboardGroup,
     PluginSettings,
+    PublicBenchmark,
     RunGroupAttemptExecution,
     Task,
     Trial,
@@ -213,17 +214,41 @@ async def ask_after_retry_decisions(
         request_rebuilds(session, asked, run_finished=True)
 
 
+async def release_paused(session: AsyncSession, runs: Collection[UUID]) -> None:
+    """Ask at once for the boards and setups these paused *runs* may count that a score
+    mark holds, and give each listed benchmark of their tasks one pass after the gap."""
+    families = await run_families(session, runs)
+    jobs = await run_jobs(session, runs)
+    if held := await mark_family_boards(session, families, jobs=jobs, held_only=True):
+        request_rebuilds(session, held, run_finished=True)
+    # A listing holds its parts in its refresh, with no mark to read: a pause asks it
+    # one pass, which the rebuild's gap merges and which builds no unmarked board.
+    owners = await family_owners(session, families)
+    benchmarks = [owner for kind, owner in owners if kind == "benchmark"]
+    listed = await session.scalars(
+        sa.select(PublicBenchmark.benchmark_id).where(
+            PublicBenchmark.benchmark_id.in_(benchmarks)
+        )
+    )
+    if listings := [("benchmark", benchmark) for benchmark in listed]:
+        request_rebuilds(session, listings)
+
+
 def ask_settled_on_commit(sync_session: Session) -> None:
-    """`before_commit` listener: ask for the jobs `ask_at_commit` recorded; a savepoint
-    release fires it too and is skipped."""
+    """`before_commit` listener: ask for the jobs `ask_at_commit` recorded, then build
+    what the runs `release_at_commit` recorded held; a savepoint release is skipped."""
     if sync_session.in_nested_transaction():
         return
     jobs = sync_session.info.pop(SETTLED_KEY, None)
+    paused = sync_session.info.pop(PAUSED_KEY, None)
     session = async_session(sync_session)
-    if jobs and session is not None:
+    if (jobs or paused) and session is not None:
         # The commit's own flush comes after this listener: the cancel's stamps first.
         await_only(session.flush())
-        await_only(ask_after_retry_decisions(session, jobs))
+        if jobs:
+            await_only(ask_after_retry_decisions(session, jobs))
+        if paused:
+            await_only(release_paused(session, paused))
 
 
 async def _covered(

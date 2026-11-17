@@ -2495,9 +2495,10 @@ async def mark_family_boards(
     why: str = DATA,
     changes: Sequence[tuple[str, str, Iterable[str]]] = (),
     jobs: Iterable[UUID] | None = None,
+    held_only: bool = False,
 ) -> list[tuple[str, UUID]]:
-    """Mark the boards holding these families or a returned fork's parent (a score mark
-    with its *changes*), with *jobs* only those that may count them; returns owners."""
+    """Mark the boards of these families or a returned fork's parent (a score mark with
+    *changes*) that may count *jobs*, only held ones if *held_only*; returns owners."""
     changed = await _with_returned_parents(session, families)
     # A board cannot count a run its builder may not read, and a mark replicates to
     # every reader, so such a run would show another account's activity (issue 1830).
@@ -2522,6 +2523,10 @@ async def mark_family_boards(
                 # about, so the trial's change is the board's to recalculate.
                 stored = await _storing(session, kind, owner_id, counted)
                 boards = list(dict.fromkeys([*boards, *stored]))
+            if held_only and boards:
+                # A pause builds only what a score mark holds (`release_paused`).
+                marks = await marks_of(session, boards)
+                boards = [b for b in boards if b in marks and marks[b][1] == SCORE]
             # A score mark reaches only the setups that saved a changed family.
             models = await mark_model_group_settings(
                 session,
@@ -2531,6 +2536,7 @@ async def mark_family_boards(
                 changes,
                 families=changed if why == SCORE else None,
                 counted=counted,
+                held_only=held_only,
             )
             if boards:
                 await mark_boards(session, boards, why, changes)

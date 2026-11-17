@@ -23,7 +23,11 @@ from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api import custom_benchmark_limits
-from ge_api.db.session import ask_at_commit, wake_dispatcher_on_commit
+from ge_api.db.session import (
+    ask_at_commit,
+    release_at_commit,
+    wake_dispatcher_on_commit,
+)
 from ge_api.db.tables import (
     BenchmarkMembershipSnapshot,
     CampaignTask,
@@ -1760,12 +1764,12 @@ async def pause_run_group(
     # queued behind a `max_concurrency` of 1, which admission already rules out each
     # pass, so a pause adds no new growth and gets no per-user quota.
     if group.paused_at is None:
-        jobs, was_open = await _lock_for_run_end(session, group)
+        _, was_open = await _lock_for_run_end(session, group)
         group.paused_at = datetime.now(UTC)
         # A pause has no deadline, so its boards stop waiting on the run (`_unsettled`):
-        # an open run ends for them here, and the commit asks as a cancel's does.
+        # the commit builds what they held for an open run, and nothing else.
         if was_open:
-            ask_at_commit(session, [job.job_id for job in jobs])
+            release_at_commit(session, group.group_id)
     await session.commit()
     return await read_run_group(session, group_id, principal)
 

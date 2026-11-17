@@ -18,6 +18,8 @@ from ge_api.db import background
 from ge_api.db.tables import (
     AnalyzeBoardPart,
     AnalyzeGroupStats,
+    RunGroupAttemptCurrentExecution,
+    RunGroupAttemptExecution,
     RunGroupJob,
     ScoreRefreshQueue,
 )
@@ -374,6 +376,144 @@ async def test_a_pause_then_a_cancel_lock_in_one_order_and_each_ask(
         assert group[0] < jobs[0] and jobs[-1] < marks[0]
     owner = ("benchmark", benchmark.benchmark_id)
     assert started == [({owner}, {owner})] * 2
+
+
+async def _queued(session, owner, run, tasks):
+    """Nothing scored or finished yet: one queued job."""
+    await _job(session, run, tasks[-1], RunStatus.PENDING)
+
+
+async def _retrying(session, owner, run, tasks):
+    """A scored attempt failed retryably, and its queued replacement is the slot's
+    current job, as the retry scheduler writes it."""
+    failed, _ = await _trial(session, run, tasks[0], model=LATE, failed=True)
+    await _slot(session, run, tasks[0], failed)
+    _fail_retryably(failed)
+    assert await _drained(session) == (set(), set())
+    retry = await _trialless_job(session, tasks[0], RunStatus.PENDING)
+    current = await session.scalar(
+        sa.select(RunGroupAttemptCurrentExecution).where(
+            RunGroupAttemptCurrentExecution.job_id == failed.job_id
+        )
+    )
+    session.add(
+        RunGroupAttemptExecution(
+            slot_id=current.slot_id,
+            group_id=run.group_id,
+            task_id=tasks[0].task_id,
+            attempt_number=1,
+            job_id=retry.job_id,
+            predecessor_attempt_number=0,
+            predecessor_job_id=failed.job_id,
+        )
+    )
+    await session.flush()
+    current.attempt_number, current.job_id = 1, retry.job_id
+    await session.flush()
+
+
+async def _running(session, owner, run, tasks):
+    """A queued job, and one whose trial landed while it still runs: results land
+    before the status."""
+    await _job(session, run, tasks[-1], RunStatus.PENDING)
+    job, _ = await _trial(session, run, tasks[0], model=LATE, reward=0.5)
+    job.status = RunStatus.RUNNING
+    await _slot(session, run, tasks[0], job)
+    assert await _drained(session) == (set(), set())
+
+
+async def _ended(session, owner, run, tasks):
+    """Every job finished: the run's end asked, and its pass built."""
+    job, _ = await _trial(session, run, tasks[0], model=LATE, reward=0.5)
+    await _slot(session, run, tasks[0], job)
+    assert await _drained(session) == ({owner}, {owner})
+
+
+async def _paused_before(session, owner, run, tasks):
+    """Paused once over a held score, built, and resumed with nothing scored since."""
+    await _running(session, owner, run, tasks)
+    await _pause(session, run)
+    await rebuild_owner(worker_sessions(session), *owner)
+    await resume_run_group(session, run.group_id, _submitter(run))
+
+
+@pytest.mark.parametrize(
+    ("state", "held", "asked"),
+    [
+        (_queued, False, True),
+        (_retrying, True, True),
+        (_running, True, True),
+        (_ended, False, False),
+        (_paused_before, False, True),
+    ],
+    ids=[
+        "no finished job",
+        "queued retries only",
+        "a scored running job and a queued one",
+        "every job finished",
+        "nothing new since the last pause",
+    ],
+)
+async def test_a_pause_builds_only_what_its_run_held(
+    session, users, monkeypatch, state, held, asked
+):
+    """A pause names its run itself and marks data only the boards and setups a score
+    mark holds, asked at once; its listed benchmark gets one pass after the gap."""
+    _, benchmark, tasks, _ = await _listed(session)
+    owner = ("benchmark", benchmark.benchmark_id)
+    await rebuild_owner(worker_sessions(session), *owner)
+    run = await _launch(session, benchmark, tasks, tasks)
+    await state(session, owner, run, tasks)
+    # The launch's asks went with its own request's commit; only the pause's remain.
+    assert await _drained(session) == (set(), set())
+    started = _starts(monkeypatch)
+    await _pause(session, run)
+    boards = [board.board_id for board in await _boards(session, benchmark)]
+    marks = await analyze_parts.marks_of(session, boards)
+    built = [analyze_parts.DATA] * len(boards) if held else []
+    assert [why for _, why in marks.values()] == built
+    assert (owner in await marked_model_group_owners(session)) is held
+    assert started == ([({owner}, {owner} if held else set())] if asked else [])
+
+
+async def test_a_pause_after_a_resume_builds_only_what_was_scored_since(
+    session, users, monkeypatch
+):
+    """A pause with nothing scored since the last one asks nothing; after one new score
+    it marks only the boards that score holds, of every board the run reaches."""
+    benchmark, tasks, _ = await _scored(session, THREE)
+    elsewhere, others = await _benchmark(session, 2)
+    # An earlier run builds the other benchmark's board, whose first build is whole.
+    earlier = await _launch(session, elsewhere, others, others)
+    for task in others:
+        done, _ = await _trial(session, earlier, task, model="model-x")
+        await _slot(session, earlier, task, done)
+    await session.flush()
+    await drain_score_queue(session)
+    run = await _launch(session, elsewhere, [tasks[0], *others], [tasks[0], *others])
+    scored, _ = await _trial(session, run, tasks[0], model=LATE, reward=0.5)
+    await _slot(session, run, tasks[0], scored)
+    await _job(session, run, others[1], RunStatus.PENDING)
+    assert await _drained(session) == (set(), set())
+    await _pause(session, run)
+    for owner in {("benchmark", b.benchmark_id) for b in (benchmark, elsewhere)}:
+        await rebuild_owner(worker_sessions(session), *owner)
+    started = _starts(monkeypatch)
+    await resume_run_group(session, run.group_id, _submitter(run))
+    await _pause(session, run)
+    assert started == []
+    await resume_run_group(session, run.group_id, _submitter(run))
+    late, _ = await _trial(session, run, others[0], model=LATE, reward=0.25)
+    await _slot(session, run, others[0], late)
+    assert await _drained(session) == (set(), set())
+    await _pause(session, run)
+    other = ("benchmark", elsewhere.benchmark_id)
+    assert started == [({other}, {other})]
+    here = [board.board_id for board in await _boards(session, benchmark)]
+    there = [board.board_id for board in await _boards(session, elsewhere)]
+    assert not await analyze_parts.marks_of(session, here)
+    marks = await analyze_parts.marks_of(session, there)
+    assert {why for _, why in marks.values()} == {analyze_parts.DATA}
 
 
 async def test_a_paused_run_holds_no_statistics(session, users):

@@ -152,6 +152,7 @@ async def mark_model_group_settings(
     *,
     families: Collection[tuple[str, str]] | None = None,
     counted: CountedBy | None = None,
+    held_only: bool = False,
 ) -> bool:
     """Mark an owner's setups for its rebuild: with *families* those that saved one or
     read tasks live, with *counted* those whose builder counts its jobs; True if one."""
@@ -198,6 +199,17 @@ async def mark_model_group_settings(
         sees = counted if counted is None or held is None else counted.on(held)
         if sees is None or settings_id in stored or await sees(session, builder):
             ids.append(settings_id)
+    if held_only and ids:
+        # A score mark holds a setup's board, never its row (`mark_setups`).
+        boards = await session.execute(
+            sa.select(setup.table.settings_id, setup.table.board_id).where(
+                setup.table.settings_id.in_(ids)
+            )
+        )
+        pairs = boards.tuples().all()
+        marks = await marks_of(session, [board for _, board in pairs])
+        scored = {s for s, b in pairs if b in marks and marks[b][1] == SCORE}
+        ids = [settings_id for settings_id in ids if settings_id in scored]
     if ids:
         await mark_setups(session, kind, ids, why, changes)
     return bool(ids)

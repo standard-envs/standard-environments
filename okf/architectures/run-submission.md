@@ -1331,8 +1331,9 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   dispatcher. Both authorize like cancel; a cancelled group cannot be paused, and there
   is no timed resume. Since a pause has no deadline, a paused group no longer counts as going
   for Analyze boards and the public listing (2026-11-17): the pause locks the group's
-  current jobs after its row, as a cancel does, its commit asks the boards' pass when a job
-  was still open, and a resume holds them again until the run ends ("A pause ends a run for
+  current jobs after its row, as a cancel does, its commit builds what the boards held for
+  the run and asks each listed benchmark's listing pass when a job was still open, and a
+  resume holds them again until the run ends ("A pause ends a run for
   its boards" in `okf/architectures/analyze-board.md`). A held row keeps its runner-image proof while paused: the
   admission pass's invalidation (`_invalidate_runner_preparations`) skips every row
   `store.held_from_admission()` holds, the pause and a filling campaign's pledge, so a
