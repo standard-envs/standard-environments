@@ -26,10 +26,8 @@ def newest_release(releases: Sequence[CatalogRelease]) -> CatalogRelease | None:
     return max(live, key=lambda release: release.published_at, default=None)
 
 
-def _pinned_artifact(pinned: PinnedCli | None) -> dict[str, Any] | None:
-    """The image platform's digest-pinned artifact, including a package tree."""
-    if pinned is None:
-        return None
+def _pinned_listing_row(pinned: PinnedCli) -> dict[str, Any] | None:
+    """A baked row from the digest-pinned package, when this image has one."""
     artifact = pinned.artifacts.get(IMAGE_PLATFORM)
     if artifact is None or artifact.member is None:
         return None
@@ -42,7 +40,15 @@ def _pinned_artifact(pinned: PinnedCli | None) -> dict[str, Any] | None:
         baked["helpers"] = [str(helper) for helper in artifact.helpers]
     if artifact.tree:
         baked["tree"] = artifact.tree
-    return baked
+    row: dict[str, Any] = {"name": pinned.name, "version": pinned.version}
+    if pinned.env:
+        row["env"] = dict(pinned.env)
+    if pinned.signin_file:
+        row["signin_file"] = pinned.signin_file
+    if pinned.signin_refusal:
+        row["signin_refusal"] = pinned.signin_refusal
+    row["artifacts"] = {IMAGE_PLATFORM: baked}
+    return row
 
 
 async def baked_rows(http: httpx.AsyncClient) -> list[dict[str, Any]]:
@@ -55,18 +61,9 @@ async def baked_rows(http: httpx.AsyncClient) -> list[dict[str, Any]]:
         if listing.kind is not ListingKind.CLI:
             continue
         if release_row is None:
-            baked = _pinned_artifact(pinned)
-            if baked is None or pinned is None:
-                continue
-            row = {"name": pinned.name, "version": pinned.version}
-            if pinned.env:
-                row["env"] = dict(pinned.env)
-            if pinned.signin_file:
-                row["signin_file"] = pinned.signin_file
-            if pinned.signin_refusal:
-                row["signin_refusal"] = pinned.signin_refusal
-            row["artifacts"] = {IMAGE_PLATFORM: baked}
-            rows.append(row)
+            pinned_row = None if pinned is None else _pinned_listing_row(pinned)
+            if pinned_row is not None:
+                rows.append(pinned_row)
             continue
         newest = newest_release(await fetch_releases(release_row, http))
         # Reviewed (L6 #1): fail closed. A fallback would bake a CLI the catalog does
