@@ -165,6 +165,8 @@ function movesWithStatus(query: RunQuery) {
   return reorderedBy(query) === "status" || [query.status ?? []].flat().some(isActiveRunStatus);
 }
 
+// Review (#2172 round 2), shown invalid: saying the replica-answered case is unproven is what this follow-up exists to put at the code;
+// when a real regrade attests it, this clause and the sentence in `okf/architectures/live-events.md` change together.
 /** Every listed run's stage subject under a sort a regrade reorders, while REST reads the page: another viewer hears a regrade only as that job's stage event,
  *  so a run off the page, regraded into it by its new reward, is heard on no subject. A list the replica answers holds none, and showed one such run at once in one walk: observed, not proven. */
 function orderStageSubjects(query: RunQuery, rest: RunPage | null | undefined) {
