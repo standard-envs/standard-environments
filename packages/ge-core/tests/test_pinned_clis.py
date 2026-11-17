@@ -385,6 +385,7 @@ def test_a_download_names_a_generic_client_not_pythons_default(
     sent: list[object] = []
 
     def urlopen(request: object, timeout: float) -> io.BytesIO:
+        """Record the request and serve a canned artifact."""
         sent.append(request)
         return io.BytesIO(b"artifact")
 

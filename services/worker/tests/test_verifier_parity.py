@@ -662,6 +662,7 @@ def test_the_image_downloads_under_the_client_name_pinned_clis_sends(
     sent: list[object] = []
 
     def urlopen(request: object, timeout: float) -> io.BytesIO:
+        """Record the request and serve a canned artifact."""
         sent.append(request)
         return io.BytesIO(b"artifact")
 
