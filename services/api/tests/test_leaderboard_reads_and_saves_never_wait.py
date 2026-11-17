@@ -378,9 +378,7 @@ async def test_a_save_during_a_build_leaves_the_setup_dirty_for_the_next_pass(
     async with factory() as after:
         stamped = await after.get(LeaderboardModelSettings, row.id)
         assert stamped is not None and stamped.dirty
-    assert await rebuild_model_group_settings(factory, kind, owner_id) == RebuildPass(
-        again=False, failed=False
-    )
+    assert await rebuild_model_group_settings(factory, kind, owner_id) == RebuildPass()
     assert built == [before, ["Saved 0"]]
     async with factory() as after:
         rebuilt = await after.get(LeaderboardModelSettings, row.id)
