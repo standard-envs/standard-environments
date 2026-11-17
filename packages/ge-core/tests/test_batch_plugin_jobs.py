@@ -164,6 +164,16 @@ async def test_executions_read_the_wanted_jobs_at_once() -> None:
     assert batch.most_gets_in_flight == 2
 
 
+async def test_a_job_wanted_twice_costs_one_read() -> None:
+    """The plugin lane reads each wanted job once, as the trial lane does."""
+    batch = FakeBatch()
+    jobs = _jobs(batch)
+    name = await jobs.run({}, timeout_seconds=60, record=_ignore)
+    batch.got.clear()
+    assert list(await jobs.executions([name, name])) == [name]
+    assert batch.got == [name]
+
+
 async def test_a_failed_read_other_than_missing_fails_the_look() -> None:
     """Only a job Batch no longer has is absent; any other failed read raises, as a
     failed listing did."""

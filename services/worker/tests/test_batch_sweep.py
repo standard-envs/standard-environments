@@ -272,6 +272,32 @@ async def test_both_looks_read_only_the_jobs_this_stacks_running_rows_name(
         assert sorted(due) == sorted(marked)
 
 
+async def test_a_handle_that_will_not_parse_leaves_the_other_rows_looked_at(
+    session: AsyncSession, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Both looks log the row whose handle will not parse and still read and mark
+    every other running row, so one bad handle never stops a pass."""
+    h = Harness(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+    name = h.job_name(spec.job_id, BatchPhase.AGENT)
+    h.batch.set_state(name, "RUNNING", at=datetime.now(UTC) - timedelta(minutes=1))
+    broken = _ungrouped(external_ref="not a gcpbatch handle")
+    session.add_all(
+        [_ungrouped(job_id=spec.job_id, external_ref=handle.external_ref), broken]
+    )
+    await session.flush()
+    service = _service(session, {"gcpbatch": h.runner})
+    for settled in (False, True):
+        h.batch.got.clear()
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="ge_worker.service"):
+            assert await service.mark_batch_looks(settled=settled) == [spec.job_id]
+        assert h.batch.got == [name]
+        [failed] = [r.getMessage() for r in caplog.records if "batch look" in r.msg]
+        assert str(broken.job_id) in failed and "not a gcpbatch handle" in failed
+
+
 async def test_a_job_in_a_region_the_settings_dropped_is_read_not_counted_missing(
     session: AsyncSession, tmp_path: Path
 ) -> None:
