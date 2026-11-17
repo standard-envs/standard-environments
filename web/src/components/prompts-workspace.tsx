@@ -64,6 +64,8 @@ function BenchmarkPromptsWorkspace({
   canPick = true,
 }: PromptsWorkspaceProps) {
   const listing = usePromptListing(devUserId, benchmarkId);
+  // The cached listing stays beside a failure notice. A new view's `refetchOnMount: "always"` clears a cached error before
+  // the first render marks, so no test reaches a mark with a failure in the cache.
   useMarkContent(queryView(listing, { keepsData: true }) === "content");
   const conflict = listing.data?.rebaseConflict;
   const [recoveryDirty, setRecoveryDirty] = useState(false);

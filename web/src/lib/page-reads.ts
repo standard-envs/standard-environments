@@ -79,7 +79,8 @@ export function useMarkContent(ready: boolean): void {
 /** What a page shows for a query: its answer, the failure that replaced it, or the wait for either. */
 export type QueryView = "loading" | "failed" | "content";
 
-/** The view a query's page renders: a failed read replaces cached data unless *keepsData* says that error leaves it on screen. */
+/** The view a query's page renders: a failed read replaces cached data unless *keepsData* says that error leaves it on screen.
+ *  Each page names its own *keepsData*, so its call site says whether a failure leaves the data on screen. */
 export function queryView(
   query: { data: unknown; error: unknown },
   { keepsData = false }: { keepsData?: boolean | ((error: unknown) => boolean) } = {},
