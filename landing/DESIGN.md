@@ -9,6 +9,7 @@ colors:
     muted: "#bdcbd4"
     blue: "#9cd8f2"
     lime: "#bfdb86"
+    pink: "#f4a6c8"
     rule: "#284256"
     frame: "#52768b"
     draft: "#f2c46d"
@@ -22,6 +23,7 @@ colors:
     muted: "#3e5061"
     blue: "#155f84"
     lime: "#4b6512"
+    pink: "#d6457f"
     rule: "#cfd9dd"
     frame: "#6b8492"
     draft: "#8a5a00"
@@ -63,7 +65,7 @@ In light mode the landscape artwork is shown inverted and hue-rotated (`--landsc
 
 ## Colors
 
-Blue marks links, the community heading, line illustrations and connectors; lime marks keyboard focus, selected choices, Updated dates and the current table-of-contents section. `draft` is reserved for the Draft badge, the draft banner and form errors. Rules separate rows and sections; `frame` outlines panels, inputs and illustration tiles.
+Blue marks links, the community heading, line illustrations and connectors; lime marks keyboard focus, selected choices, Updated dates and the current table-of-contents section. Pink marks one choice: the pressed chip in a benchmark's Analysis term row, All included, and the task rows a picked term lights, each in a 14% pink tint edged in pink. `draft` is reserved for the Draft badge, the draft banner and form errors. Rules separate rows and sections; `frame` outlines panels, inputs and illustration tiles.
 
 ## Charts
 

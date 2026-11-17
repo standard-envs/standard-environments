@@ -7,6 +7,8 @@
   --muted: #3e5061;
   --blue: #155f84;
   --lime: #4b6512;
+  /* The term picked in a benchmark's Analysis tile and the task rows it lights; 4.19:1 on --raised, 3.48:1 on its own 14% tint. */
+  --pink: #d6457f;
   --rule: #cfd9dd;
   --frame: #6b8492;
   --draft: #8a5a00;
@@ -43,6 +45,7 @@
   --muted: #bdcbd4;
   --blue: #9cd8f2;
   --lime: #bfdb86;
+  --pink: #f4a6c8;
   --rule: #284256;
   --frame: #52768b;
   --draft: #f2c46d;

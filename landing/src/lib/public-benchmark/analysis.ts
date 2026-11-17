@@ -485,7 +485,7 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
   const switcher = el(doc, "div", "pairChips axisSwitch");
   switcher.setAttribute("role", "group");
   switcher.setAttribute("aria-label", "Tasks by");
-  const chips = el(doc, "div", "pairChips");
+  const chips = el(doc, "div", "pairChips termChips");
   chips.setAttribute("role", "group");
   const noPairs = el(doc, "div", "");
   const barBox = el(doc, "div", "barChart");

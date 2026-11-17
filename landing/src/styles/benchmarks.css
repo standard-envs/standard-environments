@@ -49,11 +49,11 @@
 .tableWrap .taskTable th:last-child { white-space: normal; }
 .taskTable td.taskCell { min-width: 16em; }
 .taskTable > tbody > tr > td:nth-child(n+3):nth-child(-n+5) { min-width: 7em; }
-/* A task of the term picked in Analysis wears the pressed chip's lime tint, edged in lime, on every page. */
+/* A task of the term picked in Analysis wears its chip's pink tint, edged in pink, on every page. */
 /* Review (pre-push, a no-op shadow on middle cells) does not hold: box-shadow does not combine across rules, so
    without `--edge` all three rules repeat the top and bottom lines; a zero inset draws nothing. */
-.taskTable > tbody > tr.picked > td { --edge: 0 0; background: color-mix(in srgb, var(--lime) 14%, var(--raised));
-  box-shadow: inset 0 1px var(--lime), inset 0 -1px var(--lime), inset var(--edge) var(--lime); }
+.taskTable > tbody > tr.picked > td { --edge: 0 0; background: color-mix(in srgb, var(--pink) 14%, var(--raised));
+  box-shadow: inset 0 1px var(--pink), inset 0 -1px var(--pink), inset var(--edge) var(--pink); }
 .taskTable > tbody > tr.picked > td:first-child { --edge: 1px 0; }
 .taskTable > tbody > tr.picked > td:last-child { --edge: -1px 0; }
 /* A task's graded runs scroll sideways in their own frame; zero width keeps them from widening the task table. */
@@ -112,6 +112,8 @@
 .domainTableWrap { margin-top: 10px; }
 .pairChip:hover { border-color: var(--frame); }
 .pairChip[aria-pressed="true"] { border-color: var(--lime); box-shadow: inset 0 0 0 1px var(--lime); background: color-mix(in srgb, var(--lime) 14%, var(--raised)); font-weight: 600; }
+/* The picked term's chip, All included, takes its lit rows' pink; the axis switch and See more keep the pressed lime. */
+.termChips .pairChip[aria-pressed="true"] { border-color: var(--pink); box-shadow: inset 0 0 0 1px var(--pink); background: color-mix(in srgb, var(--pink) 14%, var(--raised)); }
 .pairChips { display: flex; flex-wrap: wrap; gap: 6px; }
 .axisSwitch { margin-bottom: 12px; }
 .axisSwitch[hidden] { display: none; }

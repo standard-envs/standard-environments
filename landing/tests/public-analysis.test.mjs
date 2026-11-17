@@ -29,7 +29,7 @@ test("the section sits between the leaderboard and the tasks as one tile, the ax
   assert.equal(section(root).querySelectorAll(".analysisTile").length, 1);
   assert.equal(section(root).querySelectorAll("h3").length, 0);
   const tile = section(root).querySelector(".analysisTile");
-  assert.deepEqual([...tile.children].slice(0, 2).map(node => node.className), ["pairChips axisSwitch", "pairChips"]);
+  assert.deepEqual([...tile.children].slice(0, 2).map(node => node.className), ["pairChips axisSwitch", "pairChips termChips"]);
   const row = tile.querySelector(".analysisRow");
   assert.deepEqual([...row.children].map(node => node.className), ["pieFrame", "barColumn"]);
   assert.equal(section(root).querySelector(".domainCard, .domainButton, .swatch"), null);

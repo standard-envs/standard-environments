@@ -162,7 +162,7 @@ test("a part the tile cannot draw after a pick hides the section and unlights it
   assert.deepEqual(lit(root), []);
 });
 
-test("the stylesheet's lit-row rules match the lit rows' cells, tint them, and edge them in lime on all four sides", /** Fails if a rule stops matching the rows the page lights, or loses its tint or an edge. */ async () => {
+test("the stylesheet's lit-row rules match the lit rows' cells, tint them, and edge them in pink on all four sides", /** Fails if a rule stops matching the rows the page lights, or loses its tint or an edge. */ async () => {
   const { root } = await loaded();
   perPage(root, 500);
   chip(root, "Finance & Accounting").click();
@@ -171,14 +171,28 @@ test("the stylesheet's lit-row rules match the lit rows' cells, tint them, and e
   const rows = [...new Set([...root.querySelectorAll(selector)].map(/** *cell*'s row. */ cell => cell.parentElement))];
   assert.deepEqual(rows.map(/** *row*'s name. */ row => row.querySelector(".taskName").textContent), lit(root));
   assert.ok(rows.every(/** Whether every cell of *row* matches. */ row => [...row.children].every(/** Whether *cell* matches. */ cell => cell.matches(selector))));
-  assert.match(body, /background:[^;]*var\(--lime\)/);
-  assert.match(body, /box-shadow: inset 0 1px var\(--lime\), inset 0 -1px var\(--lime\), inset var\(--edge\) var\(--lime\);/);
+  assert.match(body, /background:[^;]*var\(--pink\)/);
+  assert.match(body, /box-shadow: inset 0 1px var\(--pink\), inset 0 -1px var\(--pink\), inset var\(--edge\) var\(--pink\);/);
   assert.match(body, /--edge: 0 0;/);
   for (const [end, edge, cellOf] of [["first-child", "1px 0", /** *row*'s first cell. */ row => row.firstElementChild], ["last-child", "-1px 0", /** *row*'s last cell. */ row => row.lastElementChild]]) {
     const [, side, sideBody] = css.match(new RegExp(`([^{}\\n]*tr\\.picked > td:${end}) \\{([^}]*)\\}`));
     assert.deepEqual([...root.querySelectorAll(side)], rows.map(cellOf), `${end} matches each lit row's ${end} cell and no other`);
     assert.match(sideBody, new RegExp(`--edge: ${edge};`));
   }
+});
+
+test("the picked term's chip wears its lit rows' pink, and no other chip does", /** Fails if the chip and its rows part colours, or the pink reaches the axis switch. */ async () => {
+  const { root } = await loaded();
+  chip(root, "Finance & Accounting").click();
+  const css = readFileSync(new URL("../src/styles/benchmarks.css", import.meta.url), "utf8");
+  const [, selector, body] = css.match(/([^{}\n]*\.pairChip\[aria-pressed="true"\]) \{([^}]*)\}/g)
+    .map(/** *rule*'s selector and body. */ rule => rule.match(/([^{}\n]*) \{([^}]*)\}/)).find(/** Whether *rule* names the term chips. */ rule => /termChips/.test(rule[1]));
+  assert.deepEqual([...root.querySelectorAll(selector)], [chip(root, "Finance & Accounting")]);
+  assert.equal(axisButton(root, "Domain").getAttribute("aria-pressed"), "true");
+  assert.match(body, /border-color: var\(--pink\);/);
+  assert.match(body, /box-shadow: inset 0 0 0 1px var\(--pink\);/);
+  const tint = /** The `background` declaration in *text*. */ text => text.match(/background: [^;]*;/)[0];
+  assert.equal(tint(body), tint(css.match(/tr\.picked > td \{([^}]*)\}/)[1]));
 });
 
 test("a listing whose analysis part goes away unlights its tasks",/** Fails if rows stay lit with no part. */ async () => {
