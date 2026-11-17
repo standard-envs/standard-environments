@@ -27,7 +27,10 @@ from ge_api.db.tables import JobSubmission, Trial, TrialCriterionResult, TrialRe
 # Review (#2083, lock helper owned by another pass), shown invalid: the job-before-trial
 # lock order is defined once and verifier-details backfill already imports it; moving it
 # would edit two passes this change does not touch (Code rule 3).
-from ge_api.services.attempt_outcome_backfill import _locked_submissions
+from ge_api.services.attempt_outcome_backfill import (
+    _locked_submissions,
+    _promote_graded_jobs,
+)
 from ge_api.services.cli_evidence_policy import protected_projection
 from ge_api.services.evaluation_config_backfill import backfill_evaluation_configs
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
@@ -111,7 +114,7 @@ async def _repair(
 ) -> SoftRefusal | None:
     """Rewrite one trial as Harbor records the refusal; None when another run already
     repaired it. Raises when its evidence does not count or Harbor records no 0."""
-    await _locked_submissions(session, [trial_id])
+    submissions = await _locked_submissions(session, [trial_id])
     trial = await session.scalar(
         sa.select(Trial)
         .where(Trial.trial_id == trial_id, ~Trial.harbor_payload.has_key(REPAIR_KEY))
@@ -206,9 +209,12 @@ async def _repair(
     trial.evaluation_config = None
     trial.evaluation_config_digest = None
     trial.evaluation_config_unrecorded = None
-    # Review (66810c89b, job state goes stale), shown invalid: all 56 jobs had
-    # succeeded on 2026-11-16; the score queue's triggers rebuild job outcomes.
     await session.flush()
+    if trial.job_id is not None:
+        # A job that failed only on this attempt succeeds, as boards count no other.
+        own = str((payload.get(ATTEMPT_FAILURE_KEY) or {}).get("message"))
+        await _promote_graded_jobs(session, submissions, {trial.job_id: {own}})
+        await session.flush()
     await backfill_evaluation_configs(session, trial_id=trial_id)
     filed_after = await session.scalar(
         sa.select(Trial.evaluation_config["model_name"].astext).where(

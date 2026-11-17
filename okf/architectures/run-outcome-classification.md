@@ -334,6 +334,10 @@ the new pin:
 - An empty `exception_type` column.
 - `resolved_model_name` set to the requested `model_name`, and the evaluation settings
   re-derived for that trial by `backfill_evaluation_configs`.
+- Its `harbor_run` job set `succeeded` by `_promote_graded_jobs` when that job failed only
+  on this attempt (its stored errors repeat the attempt's failure message) and every trial
+  in it now counts, because boards count only succeeded jobs. On 2026-11-17 all five
+  stored stops sat in one-trial jobs that had failed that way.
 
 The replaced exception, verdict, rows, model and settings are kept under
 `_ge_refusal_repair`, and a trial carrying that key is never picked again. The trial and

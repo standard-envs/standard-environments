@@ -94,6 +94,7 @@ async def _stored_trial(
         submitted_by="dev-admin",
         credential_source=CredentialSource.BYO_API_KEY,
         started_at=datetime(2026, 11, 15, 21, 40, tzinfo=UTC),
+        finished_at=datetime(2026, 11, 15, 21, 41, 12, tzinfo=UTC),
         evaluation_config=_CONFIG,
         evaluation_config_digest=(
             "sha256:1fcdb0284375f35d2122e8ae86a31082d30f8c00a0aba51db9e75101d10d030e"
@@ -490,6 +491,8 @@ _BIOLOGY_STOP = (
     "biological risk, and you can read more about our approach in our blog post: "
     "https://openai.com/index/preparing-for-future-ai-capabilities-in-biology"
 )
+#: The error 43f664db's failed job and attempt both stored, shortened.
+_CODEX_FAILURE = "NonZeroAgentExitCodeError: Command failed (exit 1): codex exec"
 
 
 async def _codex_trial(session, root: Path, *events: dict) -> Trial:
@@ -515,8 +518,20 @@ async def _codex_trial(session, root: Path, *events: dict) -> Trial:
             "model_info": {"name": "gpt-6.1-sol", "provider": "openai"},
         },
         "verifier_result": {"rewards": {"reward": 1.0}},
-        "_ge_attempt_failure": {"code": "agent_environment_error", "phase": "agent"},
+        "_ge_attempt_failure": {
+            "code": "agent_environment_error",
+            "phase": "agent",
+            "message": _CODEX_FAILURE,
+            "retryable": True,
+        },
     }
+    # Its one-trial job failed on that attempt and repeats its message, as a7913d2c's.
+    job = await session.get(JobSubmission, trial.job_id)
+    job.kind = "harbor_run"
+    job.status = job.terminal_status = RunStatus.FAILED
+    job.failure_stage, job.failure_reason = "agent", "agent_environment_error"
+    job.failure_retryable = True
+    job.last_error = job.terminal_error = _CODEX_FAILURE
     await session.flush()
     agent = root / "jobs" / str(trial.job_id) / trial.trial_name / "agent"
     (agent / "claude-code.txt").unlink()
@@ -566,9 +581,20 @@ async def test_a_stored_codex_biology_stop_scores_0(session, users, tmp_path) ->
     assert payload["_ge_score_reason"] == "refusal"
     assert "_ge_attempt_failure" not in payload
     assert await _rewards(session, stopped_id) == {"reward": (0.0, "scored")}
+    # Boards count only succeeded jobs, so the job that failed on the stop succeeds.
+    stopped_job = await session.get(JobSubmission, stopped.job_id)
+    await session.refresh(stopped_job)
+    assert (stopped_job.status, stopped_job.terminal_status) == (
+        RunStatus.SUCCEEDED,
+        RunStatus.SUCCEEDED,
+    )
+    assert (stopped_job.last_error, stopped_job.failure_reason) == (None, None)
     await session.refresh(quoted)
     assert REPAIR_KEY not in quoted.harbor_payload
     assert await _rewards(session, quoted_id) != {"reward": (0.0, "scored")}
+    quoted_job = await session.get(JobSubmission, quoted.job_id)
+    await session.refresh(quoted_job)
+    assert quoted_job.status == RunStatus.FAILED
 
 
 async def test_a_trial_already_scored_as_a_refusal_is_not_read(

@@ -61,3 +61,10 @@
   status: pass
   method: "Re-read the candidate paragraph against the review-fix query in soft_refusal_backfill.py (label and top-level exception checks); the rest was not re-read."
   details: "Review fix: candidates again exclude a top-level AgentSafetyRefusalError, so a typed refusal with uncounted evidence is not read and failed every pass."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix/refusals-every-harness"
+  at: "2026-11-17T18:42:04Z"
+  kind: reread
+  status: pass
+  method: "Re-read the repair list and the paragraph after it against _repair in soft_refusal_backfill.py and _promote_graded_jobs in attempt_outcome_backfill.py, and the five production jobs read on 2026-11-17; the rest was not re-read."
+  details: "Review fix (Devin, PR 2187): the repair now succeeds a harbor_run job that failed only on the repaired attempt, through _promote_graded_jobs, so its 0 reaches the boards."
