@@ -481,3 +481,112 @@ async def test_another_informational_notice_leaves_the_trial_as_stored(
     await session.refresh(trial)
     assert REPAIR_KEY not in trial.harbor_payload
     assert await _rewards(session, trial_id) == before != {}
+
+
+#: OpenAI's stop as trial 43f664db's agent record carried it (gpt-6.1-sol, 2026-11-17).
+_BIOLOGY_STOP = (
+    "This content was flagged for possible biological risk. If this seems wrong, try "
+    "rephrasing your request. We are continuously refining our work in detecting "
+    "biological risk, and you can read more about our approach in our blog post: "
+    "https://openai.com/index/preparing-for-future-ai-capabilities-in-biology"
+)
+
+
+async def _codex_trial(session, root: Path, *events: dict) -> Trial:
+    """A split Codex run in the shape ingest stored a7913d2c: no top-level exception, an
+    agent-environment failure, the verifier's 1.0, and *events* in `agent/codex.txt`."""
+    trial = await _stored_trial(session, root, refused=False)
+    trial.agent_name = "codex"
+    trial.agent_version = "0.169.0"
+    trial.model_name = "gpt-6.1-sol"
+    trial.model_provider = "openai"
+    trial.harbor_payload = {
+        **trial.harbor_payload,
+        "config": {
+            "agent": {
+                "name": "codex",
+                "model_name": "openai/gpt-6.1-sol",
+                "kwargs": {"version": "0.169.0", "reasoning_effort": "high"},
+            }
+        },
+        "agent_info": {
+            "name": "codex",
+            "version": "0.169.0",
+            "model_info": {"name": "gpt-6.1-sol", "provider": "openai"},
+        },
+        "verifier_result": {"rewards": {"reward": 1.0}},
+        "_ge_attempt_failure": {"code": "agent_environment_error", "phase": "agent"},
+    }
+    await session.flush()
+    agent = root / "jobs" / str(trial.job_id) / trial.trial_name / "agent"
+    (agent / "claude-code.txt").unlink()
+    (agent / "codex.txt").write_text(
+        "".join(json.dumps(event) + "\n" for event in events)
+    )
+    return trial
+
+
+async def test_a_stored_codex_biology_stop_scores_0(session, users, tmp_path) -> None:
+    """Red before: the pass read only Claude Code streams. OpenAI's biology stop in a
+    harness-error event scores 0; the same words in the agent's own reply do not."""
+    started = {"type": "thread.started", "thread_id": "t1"}
+    stopped = await _codex_trial(
+        session,
+        tmp_path,
+        started,
+        {"type": "turn.failed", "error": {"message": _BIOLOGY_STOP}},
+    )
+    quoted = await _codex_trial(
+        session,
+        tmp_path,
+        started,
+        {
+            "type": "item.completed",
+            "item": {"type": "agent_message", "text": _BIOLOGY_STOP},
+        },
+        {"type": "turn.failed", "error": {"message": "stream disconnected"}},
+    )
+    stopped_id, quoted_id = stopped.trial_id, quoted.trial_id
+    resolve = _resolver(
+        tmp_path,
+        {t.trial_id: (t.job_id, t.trial_name) for t in (stopped, quoted)},
+        stored=False,
+    )
+
+    report = await backfill_soft_refusals(session, resolve)
+
+    assert [(r.trial_id, r.reward_before) for r in report.repaired] == [
+        (stopped_id, 0.5555555555555555)
+    ]
+    assert report.failed_trial_ids == []
+    await session.refresh(stopped)
+    payload = stopped.harbor_payload
+    assert payload["exception_info"]["exception_type"] == "AgentSafetyRefusalError"
+    assert "biological risk" in payload["exception_info"]["exception_message"]
+    assert payload["_ge_score_reason"] == "refusal"
+    assert "_ge_attempt_failure" not in payload
+    assert await _rewards(session, stopped_id) == {"reward": (0.0, "scored")}
+    await session.refresh(quoted)
+    assert REPAIR_KEY not in quoted.harbor_payload
+    assert await _rewards(session, quoted_id) != {"reward": (0.0, "scored")}
+
+
+async def test_a_trial_already_scored_as_a_refusal_is_not_read(
+    session, users, tmp_path
+) -> None:
+    """A trial that ingest already labeled `refusal` is not a candidate, so its tree is
+    never opened; red before, the pass read every Claude Code trial's stream."""
+    trial = await _stored_trial(session, tmp_path, refused=True)
+    trial.harbor_payload = {**trial.harbor_payload, "_ge_score_reason": "refusal"}
+    await session.flush()
+    opened: list[UUID] = []
+
+    async def resolving(trial_id: UUID) -> ResolvedTrialArtifacts | None:
+        """Record each tree the pass opens."""
+        opened.append(trial_id)
+        return None
+
+    report = await backfill_soft_refusals(session, resolving)
+
+    assert opened == []
+    assert report.repaired == []

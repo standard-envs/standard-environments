@@ -1,4 +1,4 @@
-"""Record stored Claude Code safety stops as Harbor does (harbor-patches#99 and #100):
+"""Record stored safety stops as Harbor does, for every harness Harbor reads one from:
 the requested model refused, so the trial scores 0 under it, reason `refusal`."""
 
 # Review (safety-stop names), shown invalid: the pass keeps its soft-refusal names
@@ -16,12 +16,8 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from harbor.agents.installed.base import AgentSafetyRefusalError
-from harbor.agents.installed.claude_code import (
-    ClaudeCode,
-    safety_stop_error,
-    safety_stop_event,
-)
+from harbor.agents.factory import AgentFactory
+from harbor.agents.installed.base import AgentSafetyRefusalError, BaseInstalledAgent
 from harbor.models.trial.result import ExceptionInfo
 from harbor.trial.verification import ungraded_verdict
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -52,8 +48,6 @@ logger = logging.getLogger(__name__)
 
 #: What a repair replaced, kept on the trial for audit; its presence skips the trial.
 REPAIR_KEY = "_ge_refusal_repair"
-#: Where Harbor tees Claude Code's stream-json stdout (`ClaudeCode._stream_json_text`).
-STREAM_FILE = "claude-code.txt"
 #: Outcome keys an earlier ingest wrote that a scored refusal does not carry.
 _REPLACED_KEYS = (ATTEMPT_OUTCOME_KEY, ATTEMPT_FAILURE_KEY, TIMEOUT_ZERO_KEY)
 
@@ -95,8 +89,22 @@ def _rows(rows: Any) -> list[dict[str, Any]]:
     ]
 
 
+def refusal_readers() -> dict[str, tuple[type[BaseInstalledAgent], str]]:
+    """Each pinned Harbor agent, with its teed output file, that separates its harness
+    errors from model text (`harness_error_events`), so `refusal_in_output` reads it."""
+    readers: dict[str, tuple[type[BaseInstalledAgent], str]] = {}
+    for name in AgentFactory._AGENT_MAP:
+        agent = AgentFactory.get_agent_class(name)
+        if not issubclass(agent, BaseInstalledAgent):
+            continue
+        filename = agent._OUTPUT_FILENAME
+        if filename is not None and agent.harness_error_events("") is not None:
+            readers[name.value] = (agent, filename)
+    return readers
+
+
 async def _repair(
-    session: AsyncSession, trial_id: UUID, event: dict[str, Any]
+    session: AsyncSession, trial_id: UUID, error: AgentSafetyRefusalError
 ) -> SoftRefusal | None:
     """Rewrite one trial as Harbor records the refusal; None when another run already
     repaired it. Raises when its evidence does not count or Harbor records no 0."""
@@ -113,10 +121,9 @@ async def _repair(
     if not timeout_grade_evidence(payload.get("_ge_evidence_authority")):
         raise ValueError("the trial's evidence is not counted, so its 0 would not be")
     finished = payload.get("agent_execution") or {}
-    error = safety_stop_error(event)
     info = ExceptionInfo(
         exception_type=type(error).__name__,
-        # Harbor's own refusal for this stop (`ClaudeCode.run`), scrubbed as ingest
+        # Harbor's own refusal for this stop (`refusal_in_output`), scrubbed as ingest
         # scrubs a failure message.
         exception_message=shape_scrub(str(error)),
         exception_traceback="",
@@ -158,9 +165,9 @@ async def _repair(
         },
     }
     # Review (66810c89b, another failure is overwritten), shown invalid: Harbor turns
-    # any CLI error or timeout into this refusal when a stop event is present
-    # (`_classify_exec_error`, `refused_in_logs`: both read `safety_stop_event` since
-    # harbor-patches#100), and the replaced record stays in the audit.
+    # any CLI error or timeout into this refusal when a stop is present
+    # (`_classify_exec_error`, `refused_in_logs`: both read `SAFETY_STOP_PATTERN` and
+    # Claude Code's stop events), and the replaced record stays in the audit.
     rewritten = {k: v for k, v in payload.items() if k not in _REPLACED_KEYS}
     rewritten.update(
         exception_info=info.model_dump(mode="json"),
@@ -226,16 +233,17 @@ async def backfill_soft_refusals(
     after: UUID | None = None,
     dry_run: bool = False,
 ) -> SoftRefusalBackfillReport:
-    """Repair each stored Claude Code trial whose retained stream holds a safety-stop
-    event, one commit per trial; a dry run repairs in a savepoint and rolls it back."""
+    """Repair each stored trial whose retained CLI output Harbor reads as a refusal
+    (`refusal_readers`), one commit per trial; a dry run rolls each repair back."""
+    readers = refusal_readers()
     query = (
         sa.select(Trial.trial_id)
         .where(
-            Trial.agent_name == ClaudeCode.name(),
+            Trial.agent_name.in_(readers),
             ~Trial.harbor_payload.has_key(REPAIR_KEY),
-            Trial.harbor_payload["exception_info"][
-                "exception_type"
-            ].astext.is_distinct_from(AgentSafetyRefusalError.__name__),
+            # A split run's top-level record holds no agent exception, so the stored
+            # label, not the exception type, says whether ingest already scored it.
+            Trial.harbor_payload[SCORE_REASON_KEY].astext.is_distinct_from(REFUSAL),
         )
         .order_by(Trial.trial_id)
     )
@@ -252,8 +260,8 @@ async def backfill_soft_refusals(
     for trial_id in trial_ids:
         try:
             trial = await session.get(Trial, trial_id)
-            # A stepped trial keeps a stream per step, and none held the classifier
-            # notice on 2026-11-16 (0 of 344), so this pass reads single-step trials.
+            # A stepped trial keeps its output per step; no stepped trial's recorded
+            # errors held a stop on 2026-11-17 (0 of 2,104), so this reads single steps.
             if trial is None or (trial.harbor_payload or {}).get("step_results"):
                 await session.commit()
                 continue
@@ -272,23 +280,24 @@ async def backfill_soft_refusals(
                 logger.warning("soft refusal stream unread for trial %s", trial_id)
                 failed.append(trial_id)
                 continue
+            reader, filename = readers[trial.agent_name]
             try:
                 # Review (66810c89b, the whole stream is read), shown invalid: Harbor's
-                # `_stream_json_text` reads it whole too; no slow run is measured.
-                stream = await asyncio.to_thread(read_agent_file, resolved, STREAM_FILE)
+                # `refused_in_logs` reads it whole too; no slow run is measured.
+                stream = await asyncio.to_thread(read_agent_file, resolved, filename)
             finally:
                 await resolved.aclose()
             if stream is None:
                 logger.warning("soft refusal stream unread for trial %s", trial_id)
                 failed.append(trial_id)
                 continue
-            event = safety_stop_event(stream.decode("utf-8", errors="replace"))
-            if event is None:
+            error = reader.refusal_in_output(stream.decode("utf-8", errors="replace"))
+            if error is None:
                 continue
             async with (
                 session.begin_nested() if dry_run else contextlib.nullcontext()
             ) as preview:
-                found = await _repair(session, trial_id, event)
+                found = await _repair(session, trial_id, error)
                 if preview is not None:
                     await preview.rollback()
             await session.commit()

@@ -1,5 +1,5 @@
-"""Pins for harbor-patches#98 and #99, read from the installed Harbor, so a replay that
-loses one of its rules fails at the pin move."""
+"""Pins for harbor-patches#98, #99 and #101, read from the installed Harbor, so a
+replay that loses one of its rules fails at the pin move."""
 
 from __future__ import annotations
 
@@ -286,9 +286,9 @@ _STOPPED_EVENT = {
 _SAFETY_STOPS = [_FALLBACK_EVENT, _NO_FALLBACK_EVENT, _STOPPED_EVENT]
 
 
-def _single_step_trial(tmp_path: Path, error: Exception) -> Any:
-    """A single-step trial whose agent phase raises *error*, with a real Claude Code
-    agent reading `tmp_path` and a stub verifier that would award 1."""
+def _single_step_trial(tmp_path: Path, error: Exception, agent: Any = None) -> Any:
+    """A single-step trial whose agent phase raises *error*, with a real agent (Claude
+    Code unless given) reading `tmp_path` and a stub verifier that would award 1."""
     from harbor.agents.installed.claude_code import ClaudeCode
     from harbor.models.verifier.result import VerifierResult
     from harbor.trial.single_step import SingleStepTrial
@@ -322,7 +322,7 @@ def _single_step_trial(tmp_path: Path, error: Exception) -> Any:
         return_value=VerifierResult(rewards={"reward": 1})
     )
     trial._run_shared_verifier = AsyncMock()
-    trial.agent = ClaudeCode(logs_dir=tmp_path)
+    trial.agent = agent or ClaudeCode(logs_dir=tmp_path)
     return trial
 
 
@@ -407,3 +407,82 @@ async def test_the_pinned_claude_code_raises_the_refusal_when_its_run_ends_after
         await ClaudeCode(logs_dir=tmp_path).run(
             "solve the task", environment, AsyncMock()
         )
+
+
+# OpenAI's stop as trial 43f664db's agent record carried it (gpt-6.1-sol, 2026-11-17).
+_BIOLOGY_STOP = (
+    "This content was flagged for possible biological risk. If this seems wrong, try "
+    "rephrasing your request. We are continuously refining our work in detecting "
+    "biological risk, and you can read more about our approach in our blog post: "
+    "https://openai.com/index/preparing-for-future-ai-capabilities-in-biology"
+)
+_CODEX_STOPPED = "".join(
+    json.dumps(event) + "\n"
+    for event in (
+        {"type": "thread.started", "thread_id": "t1"},
+        {"type": "turn.failed", "error": {"message": _BIOLOGY_STOP}},
+    )
+)
+
+
+async def test_the_pinned_codex_raises_the_refusal_for_a_biology_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red on 5f779de2: OpenAI's biology stop matched no needle, so the run raised
+    `NonZeroAgentExitCodeError` and was graded; every category is now a refusal."""
+    from harbor.agents.installed.base import AgentSafetyRefusalError
+    from harbor.agents.installed.codex import Codex
+    from harbor.environments.base import ExecResult
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    for name in ("CODEX_AUTH_JSON_PATH", "CODEX_FORCE_AUTH_JSON", "OPENAI_BASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+
+    async def exec_(command: str, **_: Any) -> ExecResult:
+        """Answer the identity probe; `codex exec` fails with the provider's stop."""
+        if "CODEX_RUNTIME_ID" in command:
+            return ExecResult(return_code=0, stdout="CODEX_RUNTIME_ID 500 500\n")
+        if "codex exec" in command:
+            return ExecResult(return_code=1, stdout=_CODEX_STOPPED, stderr="")
+        return ExecResult(return_code=0, stdout="", stderr="")
+
+    environment = AsyncMock()
+    environment.default_user = "agent"
+    environment.exec.side_effect = exec_
+
+    with pytest.raises(AgentSafetyRefusalError, match="biological risk"):
+        await Codex(logs_dir=tmp_path, model_name="openai/gpt-6.1-sol").run(
+            "solve the task", environment, AsyncMock()
+        )
+
+
+async def test_the_pinned_harbor_scores_a_codex_timeout_after_a_stop_0(
+    tmp_path: Path,
+) -> None:
+    """Red on 5f779de2: only Claude Code read its synced logs for a refusal, so a Codex
+    timeout after a stop went to the verifier; it now scores 0 unverified."""
+    from harbor.agents.installed.codex import Codex
+    from harbor.models.task.verifier_mode import VerifierEnvironmentMode
+    from harbor.trial.errors import AgentTimeoutError
+
+    async def sync(_target: Any) -> None:
+        """The output reaches the host only when the logs sync, as on a remote VM."""
+        (tmp_path / "codex.txt").write_text(_CODEX_STOPPED)
+
+    trial = _single_step_trial(
+        tmp_path,
+        AgentTimeoutError("AgentTimeoutError"),
+        Codex(logs_dir=tmp_path, model_name="openai/gpt-6.1-sol"),
+    )
+    trial._sync_agent_output = AsyncMock(side_effect=sync)
+
+    with patch(
+        "harbor.trial.single_step.resolve_task_verifier_mode",
+        return_value=VerifierEnvironmentMode.SEPARATE,
+    ):
+        await trial._run_agent()
+        await trial._run_verifier()
+
+    assert trial.result.exception_info.exception_type == "AgentSafetyRefusalError"
+    assert trial.result.verifier_result.rewards == {"reward": 0}
+    assert trial._run_separate_verifier.await_count == 0
