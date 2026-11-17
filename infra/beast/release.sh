@@ -53,6 +53,38 @@ in_flight() {
     | select(($awaited | contains(" " + $run.runId + " ")) | not)
     | "\($run.workflowId)\t\($run.runId)"' <<<"${listing}"
 }
+# The deploy's listing tries 4 times, waiting 2 s and doubling: Deploys 43986114007 and
+# 44003231752 (2026-11-17) each lost a call to a 5 s stall (cause not found). Failure-only.
+listing_tries=4
+listing_wait=2
+# What tailscale sees of the Temporal endpoint; printed once the last try fails.
+listing_evidence() {
+  local host
+  command -v tailscale >/dev/null || return 0
+  host="$(env_value ENDPOINT || true)"
+  { tailscale status --peers=false; tailscale ping -c 1 "${host%:*}"; } >&2 2>&1 || true
+}
+# in_flight, tried again on failure with one stderr line per failed try; the apply unit's
+# release keeps one try, since its exit 70 is the unit's own retry (RestartSec).
+in_flight_retried() {
+  local try=1 pause="${listing_wait}" out err errfile
+  [[ -z "${GE_RELEASE_APPLYING:-}" ]] || { in_flight; return; }
+  errfile="$(mktemp)"
+  until out="$(in_flight 2>"${errfile}")"; do
+    err="$(<"${errfile}")"
+    echo "release.sh: listing try ${try} of ${listing_tries} failed: ${err//$'\n'/ }" >&2
+    if ((try == listing_tries)); then
+      rm -f "${errfile}"
+      listing_evidence
+      return 1
+    fi
+    sleep "${pause}"
+    pause=$((pause * 2))
+    try=$((try + 1))
+  done
+  rm -f "${errfile}"
+  printf '%s' "${out}"
+}
 
 if [[ "${1:-}" == "--apply" ]]; then
   # Each wait ends when a workflow closes; a `result` error on an open run exits 1, so
@@ -108,7 +140,7 @@ fi
 # A run opened after this listing loses seconds to the restart and Temporal retries it.
 # The listing trusts Temporal's mTLS peers, who can already start any workflow; FORCE overrides.
 if [[ -z "${GE_RELEASE_FORCE:-}" ]]; then
-  ids="$(in_flight)" || exit 70
+  ids="$(in_flight_retried)" || exit 70
   if [[ -n "${ids}" ]]; then
     [[ -z "${GE_RELEASE_APPLYING:-}" ]] || exit 75
     echo "${commit}" >"${pending}.new"

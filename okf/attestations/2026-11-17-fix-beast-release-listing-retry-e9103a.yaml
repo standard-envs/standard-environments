@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sonnet3-beast-listing"
+  at: "2026-11-17T02:43:38Z"
+  kind: reread
+  status: pass
+  method: "Read the added Beast's dataset worker sentences and the setup step 1 sentence against infra/beast/release.sh (in_flight_retried, listing_evidence, the apply gate) and test_beast_release_defer.py (3 new tests red on the old script, 39 of 39 green, one mutation: dropping the apply gate turns the unit-release test red). Ran under bash 5 with a no-op flock shim, since this Mac has neither. The rest of the runbook was not re-read."
+  details: "Beast section (2026-11-17): the listing is tried four times with 2, 4 and 8 s waits, a stderr line per failed try, tailscale evidence after the fourth, exit 70 as before; the apply unit's release keeps one try. Setup step 1 says the missing-CLI exit 70 comes after four tries."
