@@ -1659,8 +1659,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   8 px side. The lean comes out of the bars' room in every layout, never the ring's: beside the ring that room is the row
   less the ring and the gap, and stacked or with no ring it is the whole row. `rowFit` takes the widest slot, from 64 px
   down to 40, whose bars and lean fit that room, so the ring keeps its size however long a name is and the bars scroll
-  only at 40 px slots. Until 2026-11-17 the lean came out of the ring, down to a 280 px `RING_FLOOR`, and a longer lean
-  stacked the row; stacked bars also left the lean out of their fit, so a long first name scrolled them at wider slots. The grid starts `lean` px in and drops `containLabel` for ECharts 6's
+  only at 40 px slots. The grid starts `lean` px in and drops `containLabel` for ECharts 6's
   `outerBoundsMode: "auto"`, which keeps the names inside the canvas (so never under the ring or past the card) and
   shrinks only the plot's bottom for them. The bar and slot are `rowFit`'s, so `Built.w` is its `chart`, the run
   groups times the slot plus 16 plus `lean`; `EChart` draws a chart that names its
@@ -1677,8 +1676,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   and, since 2026-11-14, takes the row's width when stacked, as the ring's column does; its wrapper had been 0 px wide
   on a phone, so the notice never drew. Beside the ring in a row under about 880 px (the ring's 320 + 40 + the notice's 520 px
   text width) that notice is still clipped. `rowFit`'s `notice` option keeps the ring at 28% of the row beside that notice; with
-  nothing built (no term has a score) the row stacks and the ring stands alone at up to 472 px, as on the public page
-  (2026-11-17). A bar prints its value alone, even over fewer of the
+  nothing built (no term has a score) the row stacks and the ring stands alone at up to 472 px, as on the public page.
+  A bar prints its value alone, even over fewer of the
   term's tasks than the chip's count, and every bar's hover card has a Scored tasks line, "n of N". `n_tasks` counts reward cells, which come only from scored
   attempts, so a task the run group ran and only failed is outside it; the wording says
   scored, not ran, for that reason. A board stored before cells carried `n_tasks` draws its

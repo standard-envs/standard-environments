@@ -82,3 +82,10 @@
   status: unknown
   method: "Dependency-only: named only because okf/architectures/analyze-board.md changed again (a dated aside removed from the ring sizing paragraph). Searched it for ring, rowFit, composition, bars and analyze-board: the only hit is its resource line; its campaign paragraphs never describe the composition card's layout. Did not read the rest."
   details: "The Analyze board note lost a dated aside; campaigns are unchanged."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/analysis-bars-scale"
+  at: "2026-11-17T21:57:12Z"
+  kind: reread
+  status: pass
+  method: "Re-read the leaning-names paragraph (lines 1653-1666) and the empty-state paragraph (lines 1676-1682) against rowFit and nameReach in board-charts.ts: lean taken from the bars' room in every layout, widest slot 64 down to 40 px, notice keeps the ring at 28%, no scores stands the ring alone at up to 472 px. Did not re-read the rest of the note."
+  details: "Removed two dated asides this PR had added: the 'Until 2026-11-17' sentence on the old RING_FLOOR behavior and a bare (2026-11-17) marker; the rules stated are unchanged."
