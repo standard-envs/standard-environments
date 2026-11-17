@@ -61,3 +61,38 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because test_jobs_api.py changed (one added regrade test and one call given storage). Searched the body for regrade, retry-grading, archive and test_jobs_api: no setup step reads them. The rest of the note was not read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/2181-fork-update-mode"
+  at: "2026-11-17T18:26:25Z"
+  kind: reread
+  status: pass
+  method: "Read the Update passage against fork_updates.py: the _prepare mode rule (task.toml compared through _holding, as _merge compares it), _differs_from_fork, the re-point under _sources' lock with _refuse_published (public_benchmark, admin carve-out, benchmark_access naming, no lock), the gate pin sentence against gate.prepare_gate_run and draft_quality._quality_subject, the refusal list, and the dialog text against components/fork-update.tsx. Other sections not re-read."
+  details: "Round 3: task.toml mode, _differs_from_fork, the published-benchmark refusal, gates and quality checks keep their pinned manifest, and the dialog's neutral status text."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/2181-fork-update-mode"
+  at: "2026-11-17T18:26:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because test_migrations.py changed. Searched the body for test_migrations, draft_source, source_draft_revision, downgrade and fork; its only hit lists test_migrations.py among Skill2Env's governed files. The diff adds one downgrade test for the draft-source FK, which Skill2Env does not use. Nothing else read."
+  details: "No note text changes."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/2181-fork-update-mode"
+  at: "2026-11-17T18:26:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md changed. Searched the body for fork update, repoint, published benchmark, public_benchmark, _unsaved_paths, follows origin and task.toml; the hits (repoint_members changes no board, reads take no lock behind a fork update, the request_id rule) say nothing this round changed. Nothing else read."
+  details: "No note text changes."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/2181-fork-update-mode"
+  at: "2026-11-17T18:26:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md changed. Searched the body for fork update, repoint, published benchmark, public_benchmark, _unsaved_paths, follows origin and task.toml; the hits (repoint_members changes no board, reads take no lock behind a fork update, the request_id rule) say nothing this round changed. Nothing else read."
+  details: "No note text changes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/2181-fork-update-mode"
+  at: "2026-11-17T18:26:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because docs_seed/tasks.json changed. Searched the body for tasks.json, fork and refusal; it describes guide authoring and gateway refusals, not the Update guide text this round edits. Nothing else read."
+  details: "No note text changes."

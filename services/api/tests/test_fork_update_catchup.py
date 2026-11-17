@@ -3,11 +3,13 @@ version, taking the origin's modes onto that version where only they differ."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
+import pytest
 import sqlalchemy as sa
-from test_fork_origin import FORKER, _fork_into_benchmark
+from test_fork_origin import ADMIN, FORKER, _fork_into_benchmark
 from test_fork_update import (
     DOCKERFILE,
     FIXED_DOCKERFILE,
@@ -20,7 +22,13 @@ from test_fork_update import (
     _update,
 )
 
-from ge_api.db.tables import CustomBenchmarkTask, ForkCatchup, Task, TaskDraft
+from ge_api.db.tables import (
+    CustomBenchmark,
+    CustomBenchmarkTask,
+    ForkCatchup,
+    Task,
+    TaskDraft,
+)
 from ge_api.services.bundles import ingest_bundle
 from ge_api.testing import SHARED_TASK_BUNDLE_DIR, as_user, write_bundle
 from ge_core.bundle import bundle_entries, read_bundle_files
@@ -484,6 +492,47 @@ async def test_an_origin_change_to_a_file_the_digest_skips_reaches_the_forks_ver
     assert head.archive_digest is not None
     notes = await read_bundle_files(bundle_storage, head.archive_digest, [NOTES])
     assert notes == {NOTES: b"Revised notes.\n"}
+
+
+@pytest.mark.parametrize("owner", [FORKER, ADMIN])
+async def test_a_version_a_published_benchmark_pins_takes_new_modes_only_from_an_admin(
+    session, client, users, bundle_storage, tmp_path: Path, owner: str
+) -> None:
+    """A published benchmark keeps the version it was published with, as a save's
+    repoint_members does, so only an admin owner's update writes the origin's mode."""
+    origin = await _origin(session, bundle_storage, tmp_path / "v1")
+    fork_id, benchmark_id = await _fork_into_benchmark(client, origin, user=owner)
+    draft = await _edit(client, fork_id, "instruction.md", "Shared wording.\n", owner)
+    edited_id = await _save(client, draft, user=owner)
+    assert await _member_ids(session, benchmark_id) == [UUID(edited_id)]
+    benchmark = await session.get(CustomBenchmark, UUID(benchmark_id))
+    assert benchmark is not None
+    benchmark.visibility, benchmark.published_at = "public", datetime.now(UTC)
+    await session.commit()
+    await _origin(
+        session,
+        bundle_storage,
+        tmp_path / "v2",
+        {"instruction.md": "Shared wording.\n"},
+        executable=(TEST_SH,),
+    )
+
+    applied = await _update(client, edited_id, user=owner)
+
+    edited = await session.get(Task, UUID(edited_id))
+    assert edited is not None
+    await session.refresh(edited)
+    mode = (await _modes(bundle_storage, edited))[TEST_SH]
+    if owner == FORKER:
+        assert applied.status_code == 409, applied.text
+        assert applied.json()["detail"].startswith(
+            'the published benchmark "Tuning set" pins this version'
+        )
+        assert mode == 0o644
+    else:
+        assert applied.status_code == 200, applied.text
+        assert applied.json()["task_id"] == edited_id
+        assert mode == 0o755
 
 
 async def _pushed_at_0644(session, client, storage, root: Path) -> Task:

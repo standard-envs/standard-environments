@@ -1154,7 +1154,11 @@ from a draft included, as its link to that revision covers only the Harbor diges
 saves, above): its `archive_digest`
 moves to the merged manifest under the row lock `_sources` already holds (the column is in no unique
 index, so the update needs no stronger lock than FOR NO KEY UPDATE), and a clean draft follows it
-through `_follow_draft` as after a save. Runs already launched keep the manifest their run group
+through `_follow_draft` as after a save. While a live published benchmark (`public_benchmark()`)
+holds that version, `_refuse_published` refuses this with 409 unless the caller is an admin, the
+rule `repoint_members` applies to a save: the published benchmark keeps the version it was
+published with. The reason names the benchmark when the caller can read it (`benchmark_access`),
+else "a published benchmark pins this version"; the lookup takes no lock. Runs already launched keep the manifest their run group
 pinned, and a grading retry that named the earlier manifest still binds its grader to this
 version on Batch ingest (`okf/architectures/two-vm-gcp-batch.md`;
 `test_a_regrade_keeps_its_version_after_an_update_moves_its_manifest`). A gate queued before
@@ -1185,7 +1189,9 @@ The preview refuses it too, so the dialog shows that reason instead of a plan th
 refusals: the target moved past `to_version` since the preview; an earlier version of the fork
 already holds the merged digest exactly ("already has exactly this content"), since `tasks.digest`
 is unique (so the chip stays when the origin's copy wins and returns the fork to bytes an earlier
-version holds); the fork is superseded; the fork is current or not a fork. `test_fork_update.py` and `test_fork_updates_edge_cases.py` cover each rule. The Update
+version holds); a non-admin's in-place update of a version a published benchmark holds (above;
+`test_a_version_a_published_benchmark_pins_takes_new_modes_only_from_an_admin`); the fork is
+superseded; the fork is current or not a fork. `test_fork_update.py` and `test_fork_updates_edge_cases.py` cover each rule. The Update
 button (`components/fork-update.tsx`) sits beside the chip in the task page header and in every
 `TaskSetTable` row except where the row menu offers the update (the Tasks tab of a custom benchmark
 the caller owns and may edit, `updateInRowMenu`, the item's own condition); there the menu's item

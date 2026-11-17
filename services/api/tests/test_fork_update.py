@@ -72,9 +72,11 @@ async def _origin(
     return task
 
 
-async def _edit(client, task_id: str, path: str, content: str) -> dict:
-    """FORKER opens the task's draft and writes *content* at *path*, without saving."""
-    opened = await client.post(f"/tasks/{task_id}/drafts", headers=as_user(FORKER))
+async def _edit(
+    client, task_id: str, path: str, content: str, user: str = FORKER
+) -> dict:
+    """*user* opens the task's draft and writes *content* at *path*, without saving."""
+    opened = await client.post(f"/tasks/{task_id}/drafts", headers=as_user(user))
     assert opened.status_code == 200, opened.text
     draft = opened.json()
     written = await client.put(
@@ -83,18 +85,18 @@ async def _edit(client, task_id: str, path: str, content: str) -> dict:
             "content": content,
             "expected_revision_id": draft["current"]["revision_id"],
         },
-        headers=as_user(FORKER),
+        headers=as_user(user),
     )
     assert written.status_code == 200, written.text
     return written.json()
 
 
-async def _save(client, draft: dict) -> str:
-    """Save *draft* as the fork's next private version; returns its id."""
+async def _save(client, draft: dict, user: str = FORKER) -> str:
+    """*user* saves *draft* as the fork's next private version; returns its id."""
     saved = await client.post(
         f"/drafts/{draft['draft_id']}/versions",
         json={"expected_revision_id": draft["current"]["revision_id"]},
-        headers=as_user(FORKER),
+        headers=as_user(user),
     )
     assert saved.status_code == 201, saved.text
     return saved.json()["task_id"]

@@ -704,6 +704,34 @@ async def _differs_from_fork(
     return any(own.get(p) != merged.get(p) for p in own.keys() | merged.keys())
 
 
+async def _refuse_published(
+    session: AsyncSession, principal: Principal, fork: Task
+) -> None:
+    """Refuse writing files onto a version a published benchmark holds, which
+    repoint_members leaves there, unless an admin updates; it names a readable one."""
+    if principal.is_admin:
+        return
+    readable = benchmark_access(principal)
+    pinning = (
+        await session.execute(
+            sa.select(CustomBenchmark.name, readable)
+            .join(
+                CustomBenchmarkTask,
+                CustomBenchmarkTask.benchmark_id == CustomBenchmark.benchmark_id,
+            )
+            .where(CustomBenchmarkTask.task_id == fork.task_id, public_benchmark())
+            .order_by(readable.desc(), CustomBenchmark.benchmark_id)
+            .limit(1)
+        )
+    ).first()
+    if pinning is not None:
+        name, seen = pinning
+        named = f'the published benchmark "{name}"' if seen else "a published benchmark"
+        raise ForkUpdateRefused(
+            f"{named} pins this version, so only an admin can update its files in place"
+        )
+
+
 async def apply_update(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -740,6 +768,7 @@ async def apply_update(
         if prepared.archive_digest != fork.archive_digest and await _differs_from_fork(
             storage, plan, prepared
         ):
+            await _refuse_published(session, principal, fork)
             # Review finding shown invalid: this manifest holds only this version's
             # entries and those of the accepted origin version (_prepare). The Harbor
             # digest is equal, so no file Harbor hashes changes, and limiting this to
