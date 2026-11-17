@@ -9,6 +9,7 @@ from pathlib import Path
 from ge_api.analysis_targets import PluginLaunch
 from ge_api.routers.judges import OWNERS_JUDGE_REASON
 from ge_api.routers.runs import run_filters
+from ge_api.services.docs_content import walk_blocks
 from ge_api.services.docs_seed import load_seed_guides
 from ge_api.services.owner_key_spend import OWNER_KEYS_SPEND_REFUSAL
 from ge_api.services.plugin_runs import NO_OWN_CREDENTIAL, plugin_launch
@@ -355,19 +356,12 @@ def test_cli_guide_says_se_runs_from_a_checkout_with_the_python_it_declares():
     assert "another repository" in path and "uv run --project <checkout> se" in path
 
 
-def _in_order(blocks: list[dict]) -> list[dict]:
-    """A guide's blocks in reading order, each followed by its children."""
-    return [
-        b for block in blocks for b in (block, *_in_order(block.get("children", [])))
-    ]
-
-
 def test_every_guide_that_runs_se_links_the_cli_setup_before_its_first_command():
-    """A reader learns where `se` comes from before the first `$ se` command, and the
-    guides the issue names (push, API keys, harness push) are among those checked."""
+    """A reader learns where `se` comes from before the first `$ se` command of any
+    guide, and the push, API-key and harness guides are among those checked."""
     checked = set()
     for guide in load_seed_guides():
-        blocks = _in_order(guide["blocks"])
+        blocks = list(walk_blocks(guide["blocks"]))
         runs = [
             i
             for i, b in enumerate(blocks)
