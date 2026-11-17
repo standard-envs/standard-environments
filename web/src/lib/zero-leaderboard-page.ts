@@ -207,10 +207,12 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
     const disconnectedPriorRow = !connected && snapshot.row !== undefined;
     freshAfter = clientReplaced || disconnectedPriorRow ? Infinity : snapshot.removedAt;
   }
-  // The wait ends at the deadline, unless a row is shown or a revocation owes a read made after it (`freshAfter` above zero).
-  const slow = useZeroSlow(enabled && !!process.env.NEXT_PUBLIC_GE_ZERO_URL && !row && wait && fallbackKey !== key && freshAfter <= 0, key);
-  // REST waits while a replica will answer (`useZeroWait`) up to the deadline, and answers once Zero says there is no row.
-  const fallbackReady = Number.isFinite(freshAfter) && (!enabled || !process.env.NEXT_PUBLIC_GE_ZERO_URL || !wait || !!slow || fallbackKey === key || freshAfter > 0);
+  // REST waits while a replica will answer (`useZeroWait`), up to the deadline, and answers once Zero says there is no row.
+  const waiting = enabled && !!process.env.NEXT_PUBLIC_GE_ZERO_URL && wait && fallbackKey !== key && freshAfter <= 0;
+  // Review finding (a replaced client's silent replica waits for ever) stands as decided: `freshAfter` above zero is a
+  // revocation's owed fresh read, which the deadline never overrides, and a row already shown needs no REST.
+  const slow = useZeroSlow(waiting && !row, key);
+  const fallbackReady = Number.isFinite(freshAfter) && (!waiting || !!slow);
   // Why REST answers in this page's place, in the order `fallbackReady` tests them; a disabled read is REST by design.
   let reason: FallbackReason | undefined;
   if (!enabled || !args || row || !fallbackReady) reason = undefined;

@@ -30,3 +30,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched each note for useZeroRows, ZERO_PENDING, useZeroWait, useZeroConnectionWait, fallbackReady, useZeroAnalysisFiles, useZeroLeaderboardPage, zero-connection, useZeroSlow and ZERO_WAIT: no match in any. Did not read the notes."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/eq-09a-slow-replica"
+  at: "2026-11-17T03:47:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read the deadline row, the leaderboard fallbackReady sentence and the tests line of zero-display-sync.md, and the allowed-waits bullet of live-events.md, against zero-connection.ts, zero-reads.tsx and zero-leaderboard-page.ts after the review round. Did not read the other sections of either note."
+  details: "Review round: the deadline row also says an empty first answer awaited as a grant (Analyze board parts) takes REST at the deadline, and a replaced client that stays silent still holds the leaderboard page."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-09a-slow-replica"
+  at: "2026-11-17T03:47:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read the deadline row, the leaderboard fallbackReady sentence and the tests line of zero-display-sync.md, and the allowed-waits bullet of live-events.md, against zero-connection.ts, zero-reads.tsx and zero-leaderboard-page.ts after the review round. Did not read the other sections of either note."
+  details: "Review round: the deadline row also says an empty first answer awaited as a grant (Analyze board parts) takes REST at the deadline, and a replaced client that stays silent still holds the leaderboard page."

@@ -771,6 +771,29 @@ it.each([
   }
 });
 
+it("ends the wait for a grant still on its way at the deadline too, and the board's parts replace REST's when they come", async () => {
+  slowReplica();
+  try {
+    /** Show whether the board-parts read waits, reads REST, or has rows. */
+    function Probe() {
+      const parts = useZeroBoardParts("b1", true);
+      return <span data-testid="parts">{parts === ZERO_PENDING ? "pending" : parts === undefined ? "rest" : "rows"}</span>;
+    }
+    render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.listeners).toHaveLength(1));
+    // A replicated board always has parts, so an empty first answer is the grant not yet in.
+    act(() => sync.listeners[0]([], "complete"));
+    await elapse(ZERO_WAIT_DEADLINE_MS - MARGIN_MS);
+    expect(screen.getByTestId("parts")).toHaveTextContent("pending");
+    await elapse(2 * MARGIN_MS);
+    expect(screen.getByTestId("parts")).toHaveTextContent("rest");
+    act(() => sync.listeners[0]([{ part: "tasks", digest: "d1", content: {} }], "complete"));
+    expect(screen.getByTestId("parts")).toHaveTextContent("rows");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("keeps rows that arrive before the deadline past it", async () => {
   slowReplica();
   try {

@@ -11,12 +11,16 @@ export const ZERO_WAIT_DEADLINE_MS = 3_000;
 /** Why a read fell back to REST: its replica, connected or still starting, had delivered nothing within the deadline. */
 export const ZERO_SLOW = "slow";
 
+// Review finding (reason and waited time have no reader), shown invalid: the spec and the orchestrator's ruling have the
+// fallback carry both, for the `reportFallback` call that the page-read log (PR 02) adds at this one point.
 /** Why a read gave up waiting for its replica, and how long it waited. */
 export type ZeroSlow = { readonly reason: typeof ZERO_SLOW; readonly waitedMs: number };
 
 /** The fallback once a read waiting under *key* has waited the deadline; one timer, cleared when the wait ends. */
 export function useZeroSlow(waiting: boolean, key: string): ZeroSlow | undefined {
   const [slow, setSlow] = useState<{ key: string; fallback: ZeroSlow }>();
+  // Review findings (the cleanup's reset, a clock that ignores reconnects), shown invalid: without the reset a read that goes
+  // pending again under one key is slow at once (`zero-connection.test.tsx` fails), and the spec runs the clock from the first pending render.
   useEffect(() => {
     if (!waiting) return undefined;
     const started = Date.now();

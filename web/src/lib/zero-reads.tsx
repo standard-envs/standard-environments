@@ -134,6 +134,8 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
 
 type DisplayView = { addListener(listener: (row: unknown, resultType?: string) => void): () => void; destroy(): void };
 
+// Review finding (no in-app guide), shown invalid: the spec lists none, as no setting or screen changes; a page only stops waiting
+// on a silent replica after the deadline.
 /** A display read that REST answers once its replica has been silent past the deadline. */
 function useZeroDisplay(resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string) {
   return useZeroPendingDeadline(useZeroDisplayAnswer(resourceKey, materialize, enabled, read), resourceKey ?? "");
@@ -289,6 +291,8 @@ type ZeroRowsOptions = { readonly keepWhilePending?: boolean; readonly read?: st
 /** The replica's rows once complete, kept through a reconnect. Pending while a replica will answer (the id before's rows with `keepWhilePending`); undefined, so REST answers,
  *  when none will or it answers none (pending with `emptyIsPending`). With `emptyIsAnswer` an empty answer is `[]`; otherwise it is a revocation once shown rows go. */
 export function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, options: ZeroRowsOptions = {}): Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  // Review finding (`keepWhilePending` holds a silent replica's old window), shown invalid: held rows are rows shown, which the spec
+  // keeps through a silent replica; only a read with nothing to show reads REST at the deadline.
   return useZeroPendingDeadline(useZeroRowsAnswer(id, open, pick, enabled, options), id ?? "");
 }
 
@@ -347,7 +351,7 @@ const openBoardParts = (zero: Zero<Schema>, boardId: string) => zero.materialize
 const pickBoardPart = ({ part, digest, content }: BoardPart): BoardPart => ({ part, digest, content });
 
 /** One stored Analyze board's parts through the replica; a replicated board always has parts, so an empty
- *  first answer (measured on cold starts) waits for the grant rather than reading REST. */
+ *  first answer (measured on cold starts) waits for the grant, up to the deadline, rather than reading REST. */
 export function useZeroBoardParts(boardId: string | undefined, enabled: boolean): BoardPart[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   return useZeroRows(boardId, openBoardParts, pickBoardPart, enabled, { emptyIsPending: true, read: "analyzeBoards.parts" });
 }
