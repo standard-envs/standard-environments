@@ -485,7 +485,7 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
   const switcher = el(doc, "div", "pairChips axisSwitch");
   switcher.setAttribute("role", "group");
   switcher.setAttribute("aria-label", "Tasks by");
-  const chips = el(doc, "div", "pairChips termChips");
+  const chips = el(doc, "div", "pairChips");
   chips.setAttribute("role", "group");
   const noPairs = el(doc, "div", "");
   const barBox = el(doc, "div", "barChart");
@@ -629,7 +629,8 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
     const options = listed.length ? [all, ...listed.map(/** *each* as a chip. */ each =>
       ({ key: each.key as string | null, name: labelOf(analysis, axis, each.key), tasks: each.tasks, thin: Boolean(each.thin) }))] : [];
     redraw(chips, ...options.map(each => {
-      const chip = button(doc, each.thin ? "pairChip thin" : "pairChip", each.name, () => { picked = each.key; render(); });
+      // A term's chip, never All's, is marked `term` so its pressed state takes the pink of the rows it lights.
+      const chip = button(doc, `pairChip${each.thin ? " thin" : ""}${each.key === null ? "" : " term"}`, each.name, () => { picked = each.key; render(); });
       if (each.tasks !== undefined) chip.append(" ", el(doc, "span", "pairCount", String(each.tasks)));
       chip.setAttribute("aria-label", each.tasks === undefined ? each.name : `${each.name}, ${tasksText(each.tasks)}`);
       chip.setAttribute("aria-pressed", String(each.key === picked));

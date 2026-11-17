@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { analysisPart, axisButton, chartOf, chip, fixture, page, parts, pressedChip, section, settle } from "./analysis-page.mjs";
+import { analysisPart, axisButton, chartOf, chip, contrast, fixture, page, parts, pressedChip, section, settle } from "./analysis-page.mjs";
 
 const content = fixture("public-analysis-part.json");
 /** The key of the term in *sectors* whose `task_keys` name the task at *ordinal*. */
@@ -181,18 +181,40 @@ test("the stylesheet's lit-row rules match the lit rows' cells, tint them, and e
   }
 });
 
-test("the picked term's chip wears its lit rows' pink, and no other chip does", /** Fails if the chip's tint and its rows' tint differ, or the pink reaches the axis switch. */ async () => {
+test("a picked term's chip wears its lit rows' pink over the pressed lime, and All and the axis switch keep the lime", /** Fails if the chip's and rows' tints differ, the pink can lose the cascade, or it reaches All or the switch. */ async () => {
   const { root } = await loaded();
-  chip(root, "Finance & Accounting").click();
   const css = readFileSync(new URL("../src/styles/benchmarks.css", import.meta.url), "utf8");
-  const [, selector, body] = css.match(/([^{}\n]*\.pairChip\[aria-pressed="true"\]) \{([^}]*)\}/g)
-    .map(/** *rule*'s selector and body. */ rule => rule.match(/([^{}\n]*) \{([^}]*)\}/)).find(/** Whether *rule* names the term chips. */ rule => /termChips/.test(rule[1]));
-  assert.deepEqual([...root.querySelectorAll(selector)], [chip(root, "Finance & Accounting")]);
-  assert.equal(axisButton(root, "Domain").getAttribute("aria-pressed"), "true");
-  assert.match(body, /border-color: var\(--pink\);/);
-  assert.match(body, /box-shadow: inset 0 0 0 1px var\(--pink\);/);
+  const pressed = [...css.matchAll(/([^{}\n]*\.pairChip[^{}\n]*\[aria-pressed="true"\]) \{([^}]*)\}/g)].map(/** *rule*'s selector and body. */ rule => ({ selector: rule[1], body: rule[2] }));
+  const pink = pressed.find(/** Whether *rule* draws in pink. */ rule => /var\(--pink\)/.test(rule.body));
+  const lime = pressed.find(/** Whether *rule* is the plain pressed chip's. */ rule => rule.selector === '.pairChip[aria-pressed="true"]');
+  /** How many classes and attributes *selector* names, its specificity while it names no id or element. */
+  const weight = selector => selector.match(/\.[\w-]+|\[[^\]]+\]/g).length;
+  assert.ok(weight(pink.selector) > weight(lime.selector), `${pink.selector} outranks ${lime.selector} wherever it sits`);
+  assert.deepEqual([...root.querySelectorAll(pink.selector)], [], "All, pressed on load, keeps the lime");
+  chip(root, "Finance & Accounting").click();
+  assert.deepEqual([...root.querySelectorAll(pink.selector)], [chip(root, "Finance & Accounting")]);
+  assert.ok(axisButton(root, "Domain").matches(lime.selector));
+  chip(root, "All").click();
+  assert.deepEqual([...root.querySelectorAll(pink.selector)], [], "All, pressed again, keeps the lime");
+  assert.ok(chip(root, "All").matches(lime.selector));
+  assert.match(pink.body, /border-color: var\(--pink\);/);
+  assert.match(pink.body, /box-shadow: inset 0 0 0 1px var\(--pink\);/);
   const tint = /** The `background` declaration in *text*. */ text => text.match(/background: [^;]*;/)[0];
-  assert.equal(tint(body), tint(css.match(/tr\.picked > td \{([^}]*)\}/)[1]));
+  assert.equal(tint(pink.body), tint(css.match(/tr\.picked > td \{([^}]*)\}/)[1]));
+});
+
+test("the pink edge holds 3:1 on the tile and on its own 14% tint in both themes", /** Fails if a palette change leaves the chip's and rows' pink edge too faint to see. */ () => {
+  const tokens = readFileSync(new URL("../src/styles/tokens.css", import.meta.url), "utf8");
+  /** Token *name*'s hex in *mode*, the light block coming first in tokens.css. */
+  const token = (name, mode) => [...tokens.matchAll(new RegExp(`--${name}:\\s*(#[0-9a-f]{6})`, "gi"))][mode === "dark" ? 1 : 0][1];
+  /** *share* of hex *a* over hex *b*, as `color-mix(in srgb, a share, b)` blends them. */
+  const mix = (a, b, share) => `#${[1, 3, 5].map(/** Channel *at*, blended. */ at =>
+    Math.round(parseInt(a.slice(at, at + 2), 16) * share + parseInt(b.slice(at, at + 2), 16) * (1 - share)).toString(16).padStart(2, "0")).join("")}`;
+  for (const mode of ["light", "dark"]) {
+    const [pink, raised] = [token("pink", mode), token("raised", mode)];
+    assert.ok(contrast(pink, raised) >= 3, `${mode}: ${pink} on ${raised} is ${contrast(pink, raised).toFixed(2)}:1`);
+    assert.ok(contrast(pink, mix(pink, raised, 0.14)) >= 3, `${mode}: ${pink} on its tint is ${contrast(pink, mix(pink, raised, 0.14)).toFixed(2)}:1`);
+  }
 });
 
 test("a listing whose analysis part goes away unlights its tasks",/** Fails if rows stay lit with no part. */ async () => {

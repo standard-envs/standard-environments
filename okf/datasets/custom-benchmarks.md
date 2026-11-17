@@ -554,8 +554,8 @@ sin(20°) of the longest name on its left, taken from the ring's room and never 
 plot is cos(20°) of it. The bars column is as tall as the ring, its plot never under 240px,
 with a shorter ring centred against it. The switch and chips are the tile's only controls. A picked term, never All, lights its tasks in the task list below (2026-11-16). A row is lit when its
 `org/name` is in the term's `task_keys`, so the lit rows are the tasks the chip counts (both rows of a doubled family), and it
-wears the pressed term chip's pink tint and edge on every page and page size (pink since 2026-11-17; a pressed term chip, All
-included, is pink, while a pressed axis switch or See more chip stays lime); the order and paging do not change. The keys
+wears the pressed term chip's pink tint and edge on every page and page size (pink since 2026-11-16; a term chip, marked
+`term`, presses in pink, while All, the axis switch and See more press in lime); the order and paging do not change. The keys
 come from the same part as the ring, so a held part lights what it counts. A part stored before `task_keys` lights no row.
 The light goes when the pick returns to All (a click, a switch of axis, or a rebuild that drops the term) or the part goes,
 and a rebuild that moves a task in or out of the picked term moves its light. The heading's (i) card gives
