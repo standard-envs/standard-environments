@@ -7,6 +7,7 @@ import { modelGroupKey } from "@/data/leaderboard-model-groups";
 import { qaEvidenceChoicesKey } from "@/data/task-qa-client";
 import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
+import { openWithRetainedFailure } from "@/test/retained-failure";
 import { LeaderboardGrouping } from "./leaderboard-model-groups";
 
 /** Open the management panel when it is closed, then find a control inside it. */
@@ -965,6 +966,18 @@ const MARK_STATES: Record<string, () => Promise<void>> = {
     modelUrl();
     mount((url) => (url.includes("/settings") ? settings() : page({ building: true })));
     await screen.findByText(BUILDING_PAGE);
+  },
+  "page cached with a retained access failure": async () => {
+    modelUrl(); let denied = false;
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      const answer = String(url).endsWith("/default") ? opening : String(url).replace("/summary", "/settings").includes("/settings") ? settings()
+        : denied ? new Response(JSON.stringify({ detail: "saved model-group tasks are unavailable; choose visible tasks" }), { status: 409 }) : page();
+      return answer instanceof Response ? answer : new Response(JSON.stringify(answer));
+    }));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 60_000 } } });
+    const ui = <QueryClientProvider client={client}><LeaderboardGrouping benchmarkId={ID} devUserId="owner" ownerKind="custom" isAdmin={false} canEdit standard={<p>Original Standard leaderboard</p>} /></QueryClientProvider>;
+    await openWithRetainedFailure({ ui, client, key: [...modelGroupKey("custom", "owner", ID, "custom"), "page"], url: `/benchmarks/custom/${ID}?view=leaderboard`,
+      loaded: async () => { await screen.findAllByText("0.4200"); denied = true; }, failed: () => screen.findByText(/Could not load model group leaderboard/) });
   },
 };
 

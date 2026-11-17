@@ -169,8 +169,8 @@ it("reports nothing while a replica is on its way, or for a read that REST only 
 function Revoked({ useRead }: { useRead: () => unknown }) {
   const invalidate = useInvalidateZeroReadClient();
   const client = useZeroReadClient();
-  useRead();
-  return <button type="button" onClick={() => client && invalidate(client)}>revoke</button>;
+  const answer = useRead();
+  return <><button type="button" onClick={() => client && invalidate(client)}>revoke</button><span data-testid="answer">{JSON.stringify(answer ?? null)}</span></>;
 }
 
 it.each([
@@ -184,6 +184,7 @@ it.each([
   act(() => screen.getByRole("button").click());
   await act(async () => { await Promise.resolve(); });
   expect(fallbacks()).toEqual(reported);
+  expect(screen.getByTestId("answer").textContent).toContain("zeroReadRevokedAt");
 });
 
 /** A benchmark's run groups, read as a list. */

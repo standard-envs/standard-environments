@@ -61,6 +61,7 @@ export const MARK_CASES: MarkCase[] = [
   { page: "leaderboard-model-groups", state: "summary confirms a setup with no groups", marks: 1 },
   { page: "leaderboard-model-groups", state: "page data read", marks: 1 },
   { page: "leaderboard-model-groups", state: "page data read, still building", marks: 0 },
+  { page: "leaderboard-model-groups", state: "page cached with a retained access failure", marks: 0 },
 ];
 
 /** The rows for *page*, which its test file runs with an arrangement of its own for each `state`. */
