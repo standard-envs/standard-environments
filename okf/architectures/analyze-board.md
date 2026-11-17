@@ -955,10 +955,13 @@ once. A pass that runs anyway hands each board its changes (`analyze_parts.SCORE
 since 2026-11-17 its stored leaderboard page too.** No pass runs for the run's scores, so
 the stored page, the row's page columns and the public listing's parts wait for the run's
 end, or its pause once nothing it launched is still going, and a board not yet built shows as building until then (`_build_pending` counts a held
-mark). A pass another event starts during the run (another run's end, a removal, a save)
-still computes a held board's leaderboard page and selection and stores the page;
-`_document` returns no document for a built board and `_store_board` leaves its parts,
-trial ids and `computed_at` alone. The run's last job sets a data mark (above), and that
+mark). A pass that an event elsewhere starts during the run (another run's end or a
+removal on tasks the board does not hold, or a save of another group) still computes a
+held board's leaderboard page and selection and stores the page; `_document` returns no
+document for a built board and `_store_board` leaves its parts, trial ids and
+`computed_at` alone. The same events on the board itself build it whole: a run's end or a
+removal on one of its families marks it `data`, and a save of its own group marks it
+`definition`, either of which outranks the held `score` mark. The run's last job sets a data mark (above), and that
 pass builds the statistics once. The Analyze page says so while the mark is a score mark:
 "A run is in progress. These statistics are calculated once, when the run finishes." This
 holds on every execution lane, since it reads only stored trials and the run's job states.
