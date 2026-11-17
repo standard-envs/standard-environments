@@ -54,8 +54,10 @@ from ge_api.db.tables import (
     Listing,
     Model,
     RegistryComponent,
+    ScoreRefreshQueue,
     Task,
     TaskEnvironmentImage,
+    TaskRunReturn,
     Trial,
     TrialReward,
 )
@@ -1396,6 +1398,50 @@ async def test_images_are_linked_on_a_re_run_for_already_indexed_tasks(
         )
         == 1
     )
+
+
+@pytest.mark.parametrize(
+    ("record_first", "rerun", "voided"),
+    [
+        pytest.param(False, ["alpha"], True, id="parent gains a link"),
+        pytest.param(False, ["beta"], True, id="fork gains a link"),
+        pytest.param(True, ["alpha", "beta"], False, id="no link added"),
+    ],
+)
+async def test_a_re_run_that_adds_an_image_link_voids_the_return_naming_that_task(
+    session, users, bundle_storage, tmp_path, monkeypatch, record_first, rerun, voided
+) -> None:
+    """A run return holds only while both tasks keep the bindings it was made on."""
+    monkeypatch.setattr("ge_api.services.ingest.resolve_image", fake_resolver())
+    first = write_dataset(tmp_path / "ds", ["alpha", "beta"])
+    await ingest_dataset(
+        session, bundle_storage, ADMIN, first, record_images=record_first
+    )
+    parent, fork = [
+        await session.scalar(sa.select(Task).where(Task.name == name))
+        for name in ("alpha", "beta")
+    ]
+    assert parent is not None and fork is not None
+    session.add(
+        TaskRunReturn(
+            fork_task_id=fork.task_id,
+            fork_digest=fork.digest,
+            parent_task_id=parent.task_id,
+            parent_org=parent.org,
+            parent_name=parent.name,
+            parent_version=parent.version,
+        )
+    )
+    await session.execute(sa.delete(ScoreRefreshQueue))
+
+    await ingest_dataset(
+        session, bundle_storage, ADMIN, write_dataset(tmp_path / "again", rerun)
+    )
+
+    returns = (await session.scalars(sa.select(TaskRunReturn))).all()
+    queued = (await session.scalars(sa.select(ScoreRefreshQueue.task_name))).all()
+    assert (returns == []) is voided
+    assert (parent.name in queued) is voided
 
 
 async def test_the_same_tag_resolving_to_new_bytes_is_a_new_row(

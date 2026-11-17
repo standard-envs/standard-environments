@@ -1494,9 +1494,8 @@ async def test_a_member_whose_line_lost_a_version_is_judged_by_its_files(
 async def test_a_member_whose_files_cannot_be_read_counts_as_edited(
     session, users, bundle_storage, tmp_path, cause
 ) -> None:
-    """A deleted version sends the member to its files; an origin the caller cannot
-    open, a stored bundle that is gone or one whose manifest is damaged cannot prove it
-    unedited, so it is edited."""
+    """A hidden origin, a missing bundle or a damaged manifest cannot prove a member
+    unedited, so a deleted version leaves it counted as edited."""
     parents = await _parents(session, bundle_storage, tmp_path, 1)
     chat = await _chat(session)
     _, members = await _built(session, bundle_storage, chat, parents)
@@ -1595,12 +1594,16 @@ async def test_only_a_line_missing_a_version_has_its_files_read(
     assert counting.reads == 0
     await remove_version(session, first)
 
+    alone = await unedited_forks(session, OWNER, counting, [updated.task_id])
+    alone_reads, counting.reads = counting.reads, 0
     gapped = await unedited_forks(
         session, OWNER, counting, [members[0], updated.task_id]
     )
 
+    assert alone == {updated.task_id}
     assert gapped == whole
-    assert counting.reads > 0
+    assert alone_reads > 0
+    assert counting.reads == alone_reads
 
 
 async def test_a_list_repeating_an_unfinished_lists_fields_writes_them(

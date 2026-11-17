@@ -182,6 +182,7 @@ from ge_api.services.bundles import (
     ingest_bundle,
     parse_bundle,
 )
+from ge_api.services.fork_run_returns import bound_images, void_returns
 from ge_api.services.images import ResolvedImage, record_image, resolve_image
 from ge_api.services.results import _read_trial_results, ingest_job_result
 from ge_core.adapters.model_catalogs import ModelCatalogService
@@ -758,7 +759,11 @@ async def _ingest_one_task(
         if existing is not None:
             # Review (CodeRabbit, PR 1256): repair retains sampled manifest identity
             # (SPEC 5.3d); --verify-all corroborates every source before image repair.
+            bound = await bound_images(session, existing)
             await _link_images(session, existing, task_dir, images, outcome)
+            # A run return holds only while its tasks keep the bindings it was made on.
+            if await bound_images(session, existing) != bound:
+                await void_returns(session, existing)
             outcome.status = "already_indexed"
             return outcome
 

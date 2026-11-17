@@ -8,9 +8,13 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import ScoreRefreshQueue, Task, TaskRunReturn
+from ge_api.db.tables import (
+    ScoreRefreshQueue,
+    Task,
+    TaskEnvironmentImage,
+    TaskRunReturn,
+)
 from ge_api.services.fork_lineage import unedited_forks
-from ge_api.services.image_bindings import task_image_map
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
@@ -24,17 +28,15 @@ class ForkRunReturnRefused(ValueError):
     """The task is not an unedited fork of a Library task, or its images differ."""
 
 
-async def _on_parent_images(session: AsyncSession, fork: Task, parent: Task) -> bool:
-    """Whether *fork* and *parent* resolve every image reference to the same digest."""
-    refs = sorted(
-        {
-            *(fork.runtime_image_references or []),
-            *(parent.runtime_image_references or []),
-        }
+async def bound_images(session: AsyncSession, task_id: UUID) -> set[UUID]:
+    """The image rows one task version is bound to, resolved or not."""
+    return set(
+        await session.scalars(
+            sa.select(TaskEnvironmentImage.image_id).where(
+                TaskEnvironmentImage.task_id == task_id
+            )
+        )
     )
-    mine, _ = await task_image_map(session, refs, task_id=fork.task_id)
-    theirs, _ = await task_image_map(session, refs, task_id=parent.task_id)
-    return mine == theirs
 
 
 async def _library_parent(
@@ -54,10 +56,16 @@ async def _library_parent(
     )
     if parent is None or parent.visibility != TaskVisibility.BENCHMARK:
         raise ForkRunReturnRefused("this fork's parent is not a Library task")
-    if not await _on_parent_images(session, fork, parent):
+    # Review finding shown invalid: GCP Batch maps images globally, but a return also
+    # counts later runs on any allowed lane, so only identical bindings keep them in
+    # one environment, and a Batch-only fork with pins of its own stays refused. Runs
+    # from before a republish count: no board groups by the image a run used.
+    if await bound_images(session, fork.task_id) != await bound_images(
+        session, parent.task_id
+    ):
         raise ForkRunReturnRefused(
-            "this fork resolves different images than its parent, "
-            "so its runs are of a different environment"
+            "this fork binds its images differently from its parent, "
+            "so a later run could use another environment"
         )
     return parent
 
@@ -104,3 +112,20 @@ async def undo_return(session: AsyncSession, fork_task_id: UUID) -> None:
         return
     await session.delete(found)
     _refresh_family(session, found.parent_org, found.parent_name)
+
+
+async def void_returns(session: AsyncSession, task_id: UUID) -> None:
+    """Stop counting every return naming the task as fork or parent; a repeat does
+    nothing."""
+    gone = await session.execute(
+        sa.delete(TaskRunReturn)
+        .where(
+            sa.or_(
+                TaskRunReturn.fork_task_id == task_id,
+                TaskRunReturn.parent_task_id == task_id,
+            )
+        )
+        .returning(TaskRunReturn.parent_org, TaskRunReturn.parent_name)
+    )
+    for org, name in set(gone.all()):
+        _refresh_family(session, org, name)

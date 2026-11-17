@@ -516,12 +516,35 @@ async def test_a_fork_caught_up_to_a_newer_version_is_not_returned_onto_its_line
     assert (await session.scalars(sa.select(TaskRunReturn))).all() == []
 
 
-@pytest.mark.parametrize(("parent_binds", "status"), [(True, 200), (False, 422)])
-async def test_an_updated_fork_is_returned_only_on_the_images_its_parent_runs(
-    client, session, users, bundle_storage, tmp_path, parent_binds, status
+@pytest.mark.parametrize(
+    ("fork_binds", "parent_binds", "lanes", "status"),
+    [
+        pytest.param(("old",), ("old",), (), 200, id="both pin the same digest"),
+        pytest.param((), (), (), 200, id="both follow the newest"),
+        pytest.param(("newest",), (), (), 422, id="fork pins what the parent follows"),
+        pytest.param(("old",), (), (), 422, id="fork pins another digest"),
+        pytest.param(("old", "newest"), (), (), 422, id="fork ref bound twice"),
+        pytest.param(
+            ("newest",), (), ("gcpbatch",), 422, id="pinned fork with only a Batch run"
+        ),
+        pytest.param(
+            (), (), ("gcpbatch", "docker", "gke"), 200, id="no pins, runs on every lane"
+        ),
+    ],
+)
+async def test_an_updated_fork_is_returned_only_when_it_binds_images_as_its_parent(
+    client,
+    session,
+    users,
+    bundle_storage,
+    tmp_path,
+    fork_binds,
+    parent_binds,
+    lanes,
+    status,
 ) -> None:
-    """An Update keeps the fork's own binding for an image the newer Library version
-    leaves unbound, and that version resolves the newest digest instead."""
+    """An Update keeps the fork's own image binding where the newer version binds none;
+    equal digests today are not enough, since a later publication moves only one."""
     origin = await _library_origin(session, bundle_storage, tmp_path / "v1")
     fork_id, _ = await _fork_into_benchmark(client, origin)
     python = await _image(session, "python:3.12-slim", "1")
@@ -535,21 +558,23 @@ async def test_an_updated_fork_is_returned_only_on_the_images_its_parent_runs(
         tmp_path / "v2",
         {DOCKERFILE: "FROM python:3.12-slim\nFROM debian:12-slim\n"},
     )
+    pins = {"old": old, "newest": newest}
     session.add_all(
-        [
-            *(
-                TaskEnvironmentImage(task_id=UUID(fork_id), image_id=image.image_id)
-                for image in (python, old)
-            ),
-            *(
-                TaskEnvironmentImage(task_id=newer.task_id, image_id=image.image_id)
-                for image in ([python, old] if parent_binds else [python])
-            ),
-        ]
+        TaskEnvironmentImage(task_id=task_id, image_id=image.image_id)
+        for task_id, binds in (
+            (UUID(fork_id), fork_binds),
+            (newer.task_id, parent_binds),
+        )
+        for image in [python, *(pins[pin] for pin in binds)]
     )
     await session.flush()
     updated = await _update(client, fork_id)
     assert updated.status_code == 201, updated.text
+    fork = await session.get(Task, UUID(updated.json()["task_id"]))
+    assert fork is not None
+    for lane in lanes:
+        (await _run(session, fork, status=RunStatus.SUCCEEDED)).environment = lane
+    await session.flush()
 
     answer = await _return(client, updated.json()["task_id"])
 

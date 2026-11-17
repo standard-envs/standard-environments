@@ -110,3 +110,17 @@
   status: unknown
   method: "Dependency-only: named only because docs_seed/custom-benchmarks.json changed. Searched this note for custom-benchmarks, custom benchmarks and fork; only the Tabs heading binding (line 61) matches and that block id is unchanged; did not read the rest."
   details: "A run-returns section was added to the Custom benchmarks guide before its Tabs heading; the binding and seed mechanics this note describes did not change."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1974-fork-update-followups"
+  at: "2026-11-17T01:57:43Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Returning a fork's runs paragraph's image sentences against fork_run_returns._bound_images and _library_parent, test_an_updated_fork_is_returned_only_when_it_binds_images_as_its_parent (its seven cases and the lanes they set), sandbox.py lines 537, 908-945 and 1198 for which lanes read bindings, services/image_bindings and task_images.inherit_image_bindings for shared image rows, and dataset_leaderboard.py for what boards group on."
+  details: "The image check now compares the image rows each task version is bound to, not the digests they resolve; it reads no lane and refuses on docker, gke and gcpbatch alike, and runs from before a republish still count because boards key on task and evaluation-config digests."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1974-fork-update-followups"
+  at: "2026-11-17T02:10:55Z"
+  kind: reread
+  status: pass
+  method: "Re-read the added sentences on when a version's bindings are written against every inherit_image_bindings and _link_images caller (forks.py 302-309, private_versions.py 55 and 216, fork_updates.py 636-649, review.py 539-542, ingest.py 763 and 796-803, repo_imports.py 847, bundles and upload_sessions created guards), fork_run_returns.bound_images and void_returns, and test_a_re_run_that_adds_an_image_link_voids_the_return_naming_that_task (three cases)."
+  details: "A version's image bindings are written only as the version is created, except by the corpus re-import of an already indexed task, which can add a link to a fork or its parent; that re-import now voids the returns naming the task and queues their family, so a return never outlives the bindings it was made on."
