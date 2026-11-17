@@ -550,10 +550,9 @@ def _matches(path: Path, digest: str) -> bool:
     return path.is_file() and _hexdigest(path, algo) == expected
 
 
-# Review 2026-11-17, "state it once": the installer is copied alone and run with
-# `python -I` before ge_core is copied (images/verifier/Dockerfile), so it keeps its own
-# copy and test_pinned_clis holds the two equal; a build ARG would mean a Dockerfile,
-# build-script and ARG-test change for one string.
+# test_pinned_clis holds the installer's copy equal; a build ARG would mean a
+# Dockerfile, build-script and ARG-test change for one string.
+
 #: The client name every artifact download sends; downloads.cursor.com refuses Python's.
 #: `images/verifier/install_judge_clis.py` repeats it, as it cannot import this module.
 USER_AGENT = "pinned-cli-fetch/1.0"
