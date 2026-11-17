@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import fcntl
 import importlib.util
 import os
 import signal
@@ -712,6 +713,41 @@ def test_a_second_start_is_refused_at_once_while_the_first_runs(
     assert f"start pid {os.getpid()}" in capsys.readouterr().out
 
 
+def test_a_start_that_opened_the_lock_before_a_drop_still_keeps_out_a_later_start(
+    tmp_path: Path,
+) -> None:
+    """Review finding (2026-11-17): drop removed the folder holding the lock file, so a
+    start that had opened it locked a deleted file and a later start made a new one."""
+    dev_zero = _load_dev_zero()
+    assert _start(dev_zero, _Calls(dev_zero), tmp_path) == 0
+    [lock_path] = (tmp_path / ".ge-data" / "zero").rglob("*.lock")
+
+    with lock_path.open("a") as early:
+        assert (
+            dev_zero.drop(tmp_path, database_url=LOCAL, drop_slots=_dropping([], []))
+            == 0
+        )
+        fcntl.flock(early, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        assert _start(dev_zero, _Calls(dev_zero), tmp_path) == 1
+
+
+def test_a_drop_where_zero_never_ran_makes_no_folder_and_says_so(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review finding (2026-11-17): drop made the replica folder to lock it, removed it,
+    and reported a removal where nothing existed."""
+    dev_zero = _load_dev_zero()
+    folder = dev_zero.replica_folder(tmp_path)
+
+    assert (
+        dev_zero.drop(tmp_path, database_url=LOCAL, drop_slots=_dropping([], [])) == 0
+    )
+
+    assert not folder.exists()
+    assert f"no replica at {folder}" in capsys.readouterr().out
+
+
 class _Child:
     """Stands in for `subprocess.Popen`: records each command and its environment, and
     exits 0 at once."""
@@ -750,6 +786,7 @@ def test_the_install_never_sees_the_zero_database_url_or_admin_password(
     monkeypatch.setattr(dev_zero, "pinned_node", lambda: node)
     monkeypatch.setattr(_Child, "started", [])
     monkeypatch.setattr(dev_zero.subprocess, "Popen", _Child)
+    monkeypatch.setenv("ZERO_ADMIN_PASSWORD", "exported-by-the-shell")
     zero_env = {"ZERO_UPSTREAM_DB": UPSTREAM, "ZERO_ADMIN_PASSWORD": "f" * 64}
 
     assert dev_zero.launch_zero(zero_env) == 0

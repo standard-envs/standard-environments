@@ -93,14 +93,17 @@ def replica_folder(checkout: Path) -> Path:
 @contextmanager
 def holding(checkout: Path, action: str) -> Iterator[None]:
     """Hold this checkout's Zero lock for *action*, refusing at once while a start or
-    drop holds it; the lock ends with its holder's process."""
+    drop holds it; its file sits beside the replica folder, which a drop removes."""
     folder = replica_folder(checkout)
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / "dev-zero.lock"
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    path = folder.with_name(f"{folder.name}.lock")
     with path.open("a+") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            # Review note (2026-11-17): a refusal in the instant between the holder's
+            # flock and its write reads an empty file and names only the path; a renamed
+            # file would break the lock and a re-read would wait, so the instant stays.
             lock.seek(0)
             holder = lock.read().strip() or "run"
             raise Refused(f"another dev:zero {holder} holds {path}") from None
@@ -275,7 +278,7 @@ def launch_zero(zero_env: dict[str, str]) -> int:
     directly; `npm ci` and its install scripts never get the Zero values."""
     node = pinned_node()
     env = {
-        **os.environ,
+        **{name: value for name, value in os.environ.items() if name not in zero_env},
         "PATH": f"{node.parent}{os.pathsep}{os.environ.get('PATH', '')}",
     }
     start = json.loads((ZERO / "package.json").read_text())["scripts"]["start"]
@@ -355,14 +358,17 @@ def drop(
         upstream = upstream_url(database_url)
         with holding(checkout, "drop"):
             dropped = drop_slots(upstream)
-            shutil.rmtree(folder)
+            removed = folder.exists()
+            # Review note (2026-11-17): slots go first because a slot left behind blocks
+            # `DROP DATABASE` and a leftover folder blocks nothing; an rmtree error was
+            # a traceback naming its path before this lock too, and a rerun finishes it.
+            if removed:
+                shutil.rmtree(folder)
     except Refused as refusal:
         print(f"dev zero: {refusal}", flush=True)
         return 1
-    print(
-        f"dev zero: dropped {', '.join(dropped) or 'no slot'}; removed {folder}",
-        flush=True,
-    )
+    replica = f"removed {folder}" if removed else f"no replica at {folder}"
+    print(f"dev zero: dropped {', '.join(dropped) or 'no slot'}; {replica}", flush=True)
     return 0
 
 

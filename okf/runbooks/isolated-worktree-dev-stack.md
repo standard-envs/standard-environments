@@ -273,9 +273,11 @@ the database's logical replication slots, refusing while one is in use, and dele
 the checkout's own folder under `.ge-data/zero/`. A slot left behind makes the local Postgres keep WAL for it, and
 Postgres refuses `DROP DATABASE` while it exists.
 
-A start holds `dev-zero.lock` in that folder for as long as it runs, and a drop takes the
-same lock. Neither waits for it: a drop during a start, or a second start in the same
-checkout, stops at once and prints the holder's action and pid. Without the lock, a drop
+A start holds a lock file beside that folder, `.ge-data/zero/<folder>.lock`, for as long
+as it runs, and a drop takes the same lock. The file stays when a drop removes the folder,
+so a start that opened it just before the drop still keeps a later start out. Neither
+waits for the lock: a drop during a start, or a second start in the same checkout, stops
+at once and prints the lock's path with the holder's action and pid. Without the lock, a drop
 between a start's publication bootstrap and zero-cache's slot found no slot, removed the
 replica and reported success, and zero-cache then made both again. The lock ends with
 the process that holds it, so nothing cleans it up.
