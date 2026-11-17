@@ -115,6 +115,8 @@ def holding(checkout: Path, action: str) -> Iterator[None]:
         try:
             yield
         finally:
+            # Review note (2026-11-17): `truncate(0)` sets the size to 0 whatever the
+            # stream offset; test_a_refusal_never_names_a_holder_that_already_let_go.
             lock.truncate(0)
 
 
