@@ -93,7 +93,14 @@ def test_a_tiny_mean_reward_keeps_its_digits_in_the_analysis_part():
         "axes": [
             {
                 "axis": TaxonomyAxis.DOMAIN,
-                "terms": [{"key": "d", "tasks": 6, "thin": False}],
+                "terms": [
+                    {
+                        "key": "d",
+                        "tasks": 6,
+                        "thin": False,
+                        "task_keys": [f"o/t{n}" for n in range(6)],
+                    }
+                ],
                 "cells": [
                     {"key": "reward", "term": "d", "config": "c", "mean": 3e-05}
                     | {"n_tasks": 6}
