@@ -31,8 +31,7 @@ from ge_api.services import (
     leaderboard_model_refresh,
     pass_timing,
 )
-from ge_api.services.analyze_parts import RebuildPass
-from ge_api.services.analyze_rebuild import rebuild_all_marked
+from ge_api.services.analyze_rebuild import RebuildPass, rebuild_all_marked
 from ge_api.testing import drain_score_queue, worker_sessions
 
 #: The pass's one line, every field present.

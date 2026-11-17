@@ -22,8 +22,8 @@ from ge_api.services import (
     leaderboard_model_groups,
     leaderboard_model_refresh,
 )
-from ge_api.services.analyze_parts import DEFINITION, RebuildPass, marks_of
-from ge_api.services.analyze_rebuild import REBUILD_KEY
+from ge_api.services.analyze_parts import DEFINITION, marks_of
+from ge_api.services.analyze_rebuild import REBUILD_KEY, RebuildPass
 from ge_api.testing import (
     build_setup,
     drain_score_queue,
