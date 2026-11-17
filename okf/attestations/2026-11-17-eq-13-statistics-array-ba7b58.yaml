@@ -19,3 +19,10 @@
   status: pass
   method: "Re-read the parity-test sentence in the timing-script paragraph against test_analyze_statistics_parity.py (IRT_FIELDS, irt_gap, record, gap) and the Rasch fit's optimizer call in analyze_statistics.py. The rest of the note was not re-read."
   details: "Adds the Rasch fit's tolerance comparison after the Linux run moved irt_difficulty on one fixture; no statistic's value changes."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-13-statistics-array"
+  at: "2026-11-17T06:23:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the parity-test sentence in the timing-script paragraph against IRT_RTOL, irt_gap and gap in test_analyze_statistics_parity.py and the gap table beast reported. The rest of the note was not re-read."
+  details: "Records the measured Mac-to-Linux gap (1.6e-11) and the tolerance set from it (1e-9); no statistic's value changes."

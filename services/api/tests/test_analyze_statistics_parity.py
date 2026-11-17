@@ -32,8 +32,9 @@ EXACT = ("task_corr_marks",)
 #: The Rasch fit stops L-BFGS-B at its default tolerance, so its logits move with the
 #: platform's libm and BLAS; these two fields are compared by `irt_gap`, not by digest.
 IRT_FIELDS = ("irt_ability", "irt_difficulty")
-#: Largest accepted `irt_gap`; provisional until set from the gap measured on Linux.
-IRT_RTOL = 1e-3
+#: Largest accepted `irt_gap`: 60 times the largest Mac-to-Linux gap, 1.6e-11 (arm64
+#: macOS and x86_64 Linux, numpy 2.5.3, scipy 1.18.1, measured 2026-11-17).
+IRT_RTOL = 1e-9
 
 
 def _rounded(value: Any) -> Any:

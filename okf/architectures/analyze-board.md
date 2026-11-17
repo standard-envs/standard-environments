@@ -1228,8 +1228,9 @@ writes each output as JSON with repr floats, and `--module PATH` loads another r
 holds eleven fixtures to digests recorded before the 2026-11-17 rewrites (floats to nine digits, the
 marks and `chance` exactly). The Rasch fit's `irt_ability` and `irt_difficulty` are compared by a
 relative tolerance instead, since L-BFGS-B stops at its default tolerance and lands on different
-digits per platform (a Linux run moved `irt_difficulty` on one fixture); `gap` prints the largest
-difference on the machine that runs it. `test_analyze_statistics_plain.py` holds the `Plain` list, and
+digits per platform (a Linux run moved `irt_difficulty` on one fixture). `IRT_RTOL` is 1e-9, about
+60 times the largest Mac-to-Linux gap measured on 2026-11-17 (1.6e-11), and `gap` prints the
+largest difference on the machine that runs it. `test_analyze_statistics_plain.py` holds the `Plain` list, and
 `cli/tests/test_time_group_statistics.py` holds the script.
 
 ## Delivery through Zero
