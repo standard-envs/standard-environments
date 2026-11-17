@@ -69,6 +69,29 @@ async def test_a_process_starting_asks_once_while_a_change_waits(world, monkeypa
     assert tried == [1]
 
 
+async def test_a_failed_start_up_projection_still_runs_the_start_pass(
+    world,  # noqa: F811
+    monkeypatch,
+):
+    """The score worker's start-up projection fails and leaves a change queued; its
+    start pass still runs once the projection ends, and starts the drain."""
+    factory, tasks, group = world
+    tried: list[int] = []
+    monkeypatch.setattr(score_drain, "_starter", _starter_down_for(tried, 0))
+    monkeypatch.setattr(score_drain, "_sessions", None, raising=False)
+    await _write_both(factory, tasks, group)
+    await background.drain_beside()
+    tried.clear()
+
+    async def projection() -> None:
+        """Fail as the start-up projection does when the database drops mid-pass."""
+        raise ConnectionError("database restarting")
+
+    score_drain.ask_waiting_beside(factory, asyncio.ensure_future(projection()))
+    await background.drain_beside()
+    assert tried == [1]
+
+
 async def test_a_process_starting_with_nothing_queued_asks_for_nothing(
     world,  # noqa: F811
     monkeypatch,

@@ -33,7 +33,8 @@ ALLOWED = {
     "workflows/retry.py:wait_after_failure": (
         "one rebuild owner's or the score drain's failure-only backoff after a failed "
         "pass, doubling, ended by an ask (Code rule 11); since 2026-11-16 (#2109) no "
-        "read asks for the rerun, and since PR 04a no clock asks for the drain"
+        "read asks for the rerun, and since 2026-11-17 (#2145) no clock asks for the "
+        "drain: each process's start pass starts one a dead process lost"
     ),
     "workflows/catalog_search.py:CatalogSearchIndexWorkflow.run": (
         "one builder's gap after a catalog change, so a burst shares one snapshot"

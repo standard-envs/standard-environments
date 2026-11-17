@@ -1,6 +1,5 @@
 """The score drain workflow: one run per deployment however many commits ask, one more
-pass when a change or an ask arrives during a pass, a failed pass run again after a
-doubling wait, and a history that stays short."""
+pass per change or ask in a pass, a failed pass rerun after a wait, a short history."""
 
 from __future__ import annotations
 
