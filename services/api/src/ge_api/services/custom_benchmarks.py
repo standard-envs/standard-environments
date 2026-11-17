@@ -747,6 +747,19 @@ async def _mark_member_boards(
     await mark_member_boards(session, benchmark, families)
 
 
+def moves_on_save(principal: Principal, owner_id: str) -> sa.ColumnElement[bool]:
+    """The benchmarks a save by *principal* of an *owner_id* version moves to the new
+    one: the owner's editable live ones, and published ones only for an admin."""
+    return sa.and_(
+        CustomBenchmark.owner_id == owner_id,
+        benchmark_access(principal, edit=True),
+        CustomBenchmark.archived_at.is_(None),
+        CustomBenchmark.deletion_started_at.is_(None),
+        # A published benchmark keeps the version it was published with.
+        sa.true() if principal.is_admin else ~public_benchmark(),
+    )
+
+
 async def repoint_members(
     session: AsyncSession,
     principal: Principal,
@@ -768,12 +781,7 @@ async def repoint_members(
                 CustomBenchmarkTask.benchmark_id == CustomBenchmark.benchmark_id,
             )
             .where(
-                CustomBenchmark.owner_id == old.contributor_id,
-                benchmark_access(principal, edit=True),
-                CustomBenchmark.archived_at.is_(None),
-                CustomBenchmark.deletion_started_at.is_(None),
-                # A published benchmark keeps the version it was published with.
-                sa.true() if principal.is_admin else ~public_benchmark(),
+                moves_on_save(principal, old.contributor_id),
                 CustomBenchmarkTask.task_id == old.task_id,
                 CustomBenchmark.benchmark_id.not_in(list(keep)),
             )

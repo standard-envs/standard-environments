@@ -38,13 +38,13 @@ from ge_api.services.controlled_taxonomy import inherit_task_taxonomy
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkNotFound,
     member_rows_query,
+    moves_on_save,
     repoint_members,
 )
 from ge_api.services.forks import ForkRefused, fork_state, renamed_task_toml
 from ge_api.services.task_access import (
     benchmark_grant,
     public_benchmark,
-    published_benchmark,
     runnable_to,
     visible_to,
 )
@@ -702,14 +702,11 @@ async def _differs_from_fork(
     return any(own.get(p) != merged.get(p) for p in own.keys() | merged.keys())
 
 
-async def _refuse_published(
-    session: AsyncSession, principal: Principal, fork: Task
-) -> None:
-    """Refuse writing files onto a version a published benchmark holds, archived or not,
-    unless an admin updates; the reason names it only to a caller who can read it."""
-    if principal.is_admin:
-        return
-    readable = benchmark_access(principal)
+async def _refuse_kept(session: AsyncSession, principal: Principal, fork: Task) -> None:
+    """Refuse writing files onto a version a benchmark holds that a save would leave on
+    it (repoint_members); the reason names it only to a caller who can open it."""
+    # An admin reads every benchmark: ordered by label, as ORDER BY takes no bare true.
+    readable = benchmark_access(principal).label("readable")
     pinning = (
         await session.execute(
             sa.select(CustomBenchmark.name, readable)
@@ -717,16 +714,20 @@ async def _refuse_published(
                 CustomBenchmarkTask,
                 CustomBenchmarkTask.benchmark_id == CustomBenchmark.benchmark_id,
             )
-            .where(CustomBenchmarkTask.task_id == fork.task_id, published_benchmark())
+            .where(
+                CustomBenchmarkTask.task_id == fork.task_id,
+                ~moves_on_save(principal, fork.contributor_id),
+            )
             .order_by(readable.desc(), CustomBenchmark.benchmark_id)
             .limit(1)
         )
     ).first()
     if pinning is not None:
         name, seen = pinning
-        named = f'the published benchmark "{name}"' if seen else "a published benchmark"
+        named = f'the benchmark "{name}"' if seen else "a benchmark"
         raise ForkUpdateRefused(
-            f"{named} pins this version, so only an admin can update its files in place"
+            f"{named} keeps this version, so this update cannot change its files "
+            "in place"
         )
 
 
@@ -766,7 +767,7 @@ async def apply_update(
         if prepared.archive_digest != fork.archive_digest and await _differs_from_fork(
             storage, plan, prepared
         ):
-            await _refuse_published(session, principal, fork)
+            await _refuse_kept(session, principal, fork)
             # Review finding shown invalid: this manifest holds only this version's
             # entries and those of the accepted origin version (_prepare). The Harbor
             # digest is equal, so no file Harbor hashes changes, and limiting this to
