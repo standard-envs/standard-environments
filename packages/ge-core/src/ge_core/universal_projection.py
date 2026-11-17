@@ -449,6 +449,9 @@ class UniversalProjector:
     @property
     def has_pending(self) -> bool:
         """True while a turn, prose or a usage has no step yet."""
+        # Review finding shown invalid: a held usage keeps the cursor and the live total
+        # behind it on purpose, as a pending turn does, until its call or the hand-off
+        # fold gives it a step; committed_tokens then counts it once after a restart.
         return self.saw_content or bool(self.prose) or self.pending_usage is not None
 
     @property
