@@ -10,7 +10,7 @@ from uuid import UUID
 
 import pytest
 from harbor.models.trial.paths import TrialPaths
-from live_stop_support import STOPS, stopped_log, stored_fold, unstamped
+from live_stop_support import FIXTURES, STOPS, stopped_log, stored_fold, unstamped
 
 import ge_core.live.native_tail as native_tail_module
 import ge_core.live.watcher as watcher_module
@@ -300,6 +300,66 @@ def test_a_cancelled_trial_seals_the_steps_and_total_the_stored_fold_has(
     ]
     assert meta.state is LiveStreamState.CANCELLED
     assert meta.total_tokens == fold.total_tokens
+
+
+def _poll_cline(output: Path, *writes: bytes) -> tuple[list[dict], LiveStreamState]:
+    """Write each chunk to a Cline log in turn, polling live after each; return the
+    published steps and the stream state after the last poll."""
+    trial = _trial(output, "cline-trial", agent="cline-cli", model=None)
+    (trial / "agent").mkdir()
+    watcher = TrialWatcher()
+    for chunk in writes:
+        with (trial / "agent" / "cline.txt").open("ab") as log:
+            log.write(chunk)
+        watcher.watch_job(output, job_id=JOB_ID, drain=True)
+    meta = read_meta(trial)
+    assert meta is not None
+    return [unstamped(s) for s in read_steps(trial)], meta.state
+
+
+_CLINE_HEAD = (
+    b"\n".join((FIXTURES / "cline-cli-stream.jsonl").read_bytes().splitlines()[:100])
+    + b"\n"
+)
+
+
+@pytest.mark.parametrize("character", ["\u2014", "\U0001f600"])
+def test_a_poll_ending_inside_a_character_of_a_prose_line_holds_that_line(
+    tmp_path: Path, character: str
+) -> None:
+    """A prose line the agent stopped writing inside a character waits for the rest:
+    the poll publishes what it would without that line, and the stream stays running."""
+    before, state = _poll_cline(tmp_path / "before", _CLINE_HEAD)
+    assert before and state is LiveStreamState.RUNNING
+    encoded = character.encode()
+    cut = _CLINE_HEAD + b"Warning " + encoded[:-1]
+
+    assert _poll_cline(tmp_path / "cut", cut) == (before, LiveStreamState.RUNNING)
+
+    finished = _poll_cline(tmp_path / "finished", cut, encoded[-1:] + b" done\n")
+    whole = _poll_cline(tmp_path / "whole", cut + encoded[-1:] + b" done\n")
+    assert finished == whole and len(whole[0]) > len(before)
+
+
+def test_a_poll_ending_on_a_whole_character_of_a_prose_line_shows_it(
+    tmp_path: Path,
+) -> None:
+    """A prose line that ends on a whole character is shown at once, as before, even
+    when its last 4 bytes start inside an earlier character."""
+    steps, state = _poll_cline(
+        tmp_path / "whole", _CLINE_HEAD + "Warning \u2014ok".encode()
+    )
+    assert state is LiveStreamState.RUNNING
+    assert "Warning \u2014ok" in steps[-1]["message"]
+
+
+def test_a_poll_ending_on_an_invalid_byte_of_a_prose_line_still_degrades(
+    tmp_path: Path,
+) -> None:
+    """Only an unfinished character is held: a byte that can never be UTF-8 still fails
+    the strict decode, so the poll marks the stream DEGRADED and publishes nothing."""
+    steps, state = _poll_cline(tmp_path / "bad", _CLINE_HEAD + b"Warning \xff")
+    assert (steps, state) == ([], LiveStreamState.DEGRADED)
 
 
 def test_reconcile_job_drains_more_than_two_verifier_stdout_chunks(

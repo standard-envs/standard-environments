@@ -1,0 +1,14 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2154-live-cut-prose-line"
+  at: "2026-11-17T09:28:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'A usage with no content' bullet's end-of-file sentences against RawTextNativeTailer._feed_structured (a partial line is taken at the end of the file when final or _final_record_complete), _final_record_complete (a tail that does not start with '{' counts as complete unless _ends_mid_character) and _ends_mid_character (an incremental UTF-8 decoder with errors='replace' over the last 4 bytes; it reports bytes it still buffers), and LiveTrialPublisher.publish (TailLimitError evicts the tail and writes a DEGRADED meta). Checked by the three new test_live_watcher.py cases: a cut 3-byte and 4-byte character, a whole last character whose 4-byte window starts mid-character, and a lone 0xff. Did not re-read the rest of the note against the code."
+  details: "Added that a non-final poll shows an unfinished prose or banner line only when it does not end inside a character; a cut line waits for the agent's next write while the poll publishes what it would without it and stays RUNNING, any other invalid byte still degrades the stream, and the earlier behavior."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/2154-live-cut-prose-line"
+  at: "2026-11-17T09:29:49Z"
+  kind: reread
+  status: pass
+  method: "Re-read the VM live publication paragraph's end-of-file sentences against VmLivePublication.tick (watch_job with final only from finish), RawTextNativeTailer._feed_structured, _final_record_complete and _ends_mid_character. The hold is in the shared tail, so the VM tick gets it with the worker loop; checked by the new test_live_watcher.py cases, which drive the same tail. Did not re-read the rest of the note."
+  details: "Added that a tick before phase exit holds an unfinished prose line ending inside a character until the agent's next write, publishing what it would without that line."

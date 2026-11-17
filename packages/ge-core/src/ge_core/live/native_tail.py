@@ -1182,10 +1182,19 @@ def _final_record_complete(tail: bytes) -> bool:
     # here, and incremental string state would add a lexer to the tail for it.
     first = _edge_byte(tail, range(len(tail)))
     if first != ord("{"):
-        return True
+        # A line the agent stopped writing inside a character waits for the rest.
+        return not _ends_mid_character(tail)
     return _edge_byte(tail, range(len(tail) - 1, -1, -1)) == ord("}") and (
         _is_complete_json(tail)
     )
+
+
+def _ends_mid_character(data: bytes | bytearray) -> bool:
+    """Whether the last 4 bytes of *data* end inside an unfinished UTF-8 character.
+    An invalid byte does not count, so its line still fails the strict decode."""
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    decoder.decode(bytes(data[-4:]), final=False)
+    return bool(decoder.getstate()[0])
 
 
 def _edge_byte(data: bytes | bytearray, positions: range) -> int | None:
