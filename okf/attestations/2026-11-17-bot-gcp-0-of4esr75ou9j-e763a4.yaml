@@ -1,0 +1,14 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/bot-gcp-0.of4esr75ou9j"
+  at: "2026-11-17T12:39:09Z"
+  kind: reread
+  status: pass
+  method: "Re-read the GE bill line jumped bullet (main-vm.md Alerts) and the jump-report paragraph (compute-usage-metering.md, The bill) against services/worker/src/ge_worker/cost_jumps.py (_jumped: day >= floor and total*7 >= multiple*prior sum; a pass reports a line only if not already jumped before its watermark) and infra/control-plane/dev/alerting.tf (policy matches 'cost lines jumped n='). The new sentences state the 2026-11-17 KMS line ($1.03 vs $0.19 avg, usage day 2026-11-16) and mark #1899 as a candidate cause. The KMS operation count was not read (no GCP access). The rest of both notes was not read."
+  details: "Added the 2026-11-17 KMS software-key jump to the GE bill line jumped bullet and to the jump-report paragraph, as a candidate cause (#1899), with no infra, threshold or code change."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/bot-gcp-0.of4esr75ou9j"
+  at: "2026-11-17T12:39:09Z"
+  kind: reread
+  status: pass
+  method: "Re-read the GE bill line jumped bullet (main-vm.md Alerts) and the jump-report paragraph (compute-usage-metering.md, The bill) against services/worker/src/ge_worker/cost_jumps.py (_jumped: day >= floor and total*7 >= multiple*prior sum; a pass reports a line only if not already jumped before its watermark) and infra/control-plane/dev/alerting.tf (policy matches 'cost lines jumped n='). The new sentences state the 2026-11-17 KMS line ($1.03 vs $0.19 avg, usage day 2026-11-16) and mark #1899 as a candidate cause. The KMS operation count was not read (no GCP access). The rest of both notes was not read."
+  details: "Added the 2026-11-17 KMS software-key jump to the GE bill line jumped bullet and to the jump-report paragraph, as a candidate cause (#1899), with no infra, threshold or code change."
