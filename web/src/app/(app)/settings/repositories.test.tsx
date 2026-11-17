@@ -1168,7 +1168,7 @@ describe("Repositories", () => {
   });
 });
 
-/** Answer the sources read as *mode* says; the page shows no failure of its own for it. */
+/** Answer the sources read as *mode* says; the page draws an alert for a failure only when nothing is cached (#2176). */
 function serveRead(mode: ReadMode) {
   if (mode === "pending") {
     vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => undefined)));
