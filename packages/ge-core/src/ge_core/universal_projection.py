@@ -560,6 +560,8 @@ class UniversalProjector:
         if event.version:
             self.agent_version = event.version
         if event.usage is not None:
+            if self.pending_usage is not None and not self.saw_content:
+                self._flush(steps)  # a usage still waiting with no content is a call
             self._add_usage(event.usage)
         if event.role == "ignore":
             return

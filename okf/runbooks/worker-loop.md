@@ -1511,7 +1511,10 @@ to drop. Each one's source is a data row, so the next harness is a row:
   in the retained fixtures. Every counter summed over the steps then equals the run's
   `total_tokens`, and such a step counts as a turn. Every usage is a call, whatever its
   counts equal to: two responses that report the same counts, or one whose counts are the
-  sum of the calls before it, each get a step and each count. The one summary is declared
+  sum of the calls before it, each get a step and each count. A usage that arrives while
+  an earlier one still waits with no content (`_apply`) flushes that one first, so two
+  usage-only events before a boundary are two steps; a turn that has content keeps the
+  later of two usages on its one step, as it did before. The one summary is declared
   in the registry: the cline-cli row reads each `usage` event as a call, drops its
   `total…` keys (`cumulative="total"`, run totals so far), and does not read
   `run_result.usage`, the sum of those events. Nothing depends on earlier per-field totals,

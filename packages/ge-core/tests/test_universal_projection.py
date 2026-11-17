@@ -733,13 +733,55 @@ def test_a_usage_with_no_content_is_a_step_beside_the_turn_that_has_content() ->
         json.dumps({"type": "tool_result", "tool_call_id": "c1", "result": "ok"}),
     ]
     steps = UniversalProjector().feed(lines, finalize=True).steps
+    call = {"tool_call_id": "c1", "function_name": "sh", "arguments": {"c": 1}}
     assert [(s["step_id"], s["message"], s.get("tool_calls")) for s in steps] == [
         (1, "", None),
-        (2, "", steps[1]["tool_calls"]),
+        (2, "", [call]),
     ]
-    assert steps[1]["tool_calls"] and steps[1]["observation"]["results"]
+    assert steps[1]["observation"] == {
+        "results": [{"source_call_id": "c1", "content": "ok"}]
+    }
     assert [s["metrics"]["prompt_tokens"] for s in steps] == [3, 5]
     assert [s["llm_call_count"] for s in steps] == [1, 1]
+
+
+def _kimi_event(kind: str, payload: dict[str, object]) -> str:
+    """One kimi-cli JSON-RPC event line of the given `params.type`."""
+    params = {"type": kind, "payload": payload}
+    return json.dumps({"jsonrpc": "2.0", "method": "event", "params": params})
+
+
+@pytest.mark.parametrize("shape", [None, "kimi-cli"])
+def test_each_usage_with_no_content_is_its_own_metered_call(shape: str | None) -> None:
+    """Two responses that report usage and nothing else before a boundary are two
+    calls: each gets its step, and the run total is the sum of both."""
+    if shape is None:
+        projector = UniversalProjector()
+        lines = [
+            json.dumps(
+                {"type": "usage", "usage": {"input_tokens": 3, "output_tokens": 1}}
+            ),
+            json.dumps(
+                {"type": "usage", "usage": {"input_tokens": 5, "output_tokens": 2}}
+            ),
+            json.dumps({"type": "turn_end"}),
+        ]
+    else:
+        projector = shaped(HARNESS_SHAPES[shape])()
+        lines = [
+            _kimi_event(
+                "StatusUpdate", {"token_usage": {"input_other": 3, "output": 1}}
+            ),
+            _kimi_event(
+                "StatusUpdate", {"token_usage": {"input_other": 5, "output": 2}}
+            ),
+            _kimi_event("StepBegin", {"n": 2}),
+        ]
+    projection = projector.feed(lines, finalize=True)
+    metered = [s for s in projection.steps if s.get("metrics")]
+    assert [s["metrics"]["total_tokens"] for s in metered] == [4, 7]
+    assert [s["llm_call_count"] for s in metered] == [1, 1]
+    assert projection.total_tokens == 11
 
 
 def test_a_usage_step_leaves_the_message_a_replay_is_trimmed_against() -> None:
