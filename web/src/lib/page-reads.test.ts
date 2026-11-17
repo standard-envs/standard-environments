@@ -169,3 +169,23 @@ describe("a page that stays mounted", () => {
     expect(beacons().map((body) => [body.view, body.nav])).toEqual([["prompts", "hard"], ["prompts", "soft"]]);
   });
 });
+
+describe("queryView", () => {
+  const refused = Object.assign(new Error("Not allowed"), { status: 403 });
+  const blip = Object.assign(new Error("Server error"), { status: 500 });
+  const refusal = (error: unknown) => (error as { status?: number }).status !== 403;
+
+  it.each([
+    ["a read still pending", undefined, null, undefined, "loading"],
+    ["a failed first read", undefined, blip, undefined, "failed"],
+    ["a failed first read when failures keep cached data", undefined, blip, { keepsData: true }, "failed"],
+    ["an empty answer", [], null, undefined, "content"],
+    ["cached data and a failed reread", [], blip, undefined, "failed"],
+    ["cached data and a failed reread that keeps it", [], blip, { keepsData: true }, "content"],
+    ["cached data and a refusal that drops it", [], refused, { keepsData: refusal }, "failed"],
+    ["cached data and an ordinary failure that keeps it", [], blip, { keepsData: refusal }, "content"],
+  ] as const)("reads %s as the row names", async (_state, data, error, options, view) => {
+    const { queryView } = await freshModule();
+    expect(queryView({ data, error }, options)).toBe(view);
+  });
+});

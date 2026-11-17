@@ -1,6 +1,6 @@
 "use client";
 
-import { useMarkContent } from "@/lib/page-reads";
+import { queryView, useMarkContent } from "@/lib/page-reads";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 
@@ -122,7 +122,7 @@ export function DatasetImports() {
     { limit: RUN_PAGE_SIZE, offset: runOffset },
     true,
   );
-  useMarkContent(definitions.data !== undefined && runs.data !== undefined);
+  useMarkContent(queryView(definitions) === "content" && queryView(runs) === "content");
   // Who requested each run, by name; an account id is never printed.
   const requesters = usePersonNames((runs.data?.items ?? []).map((run) => run.requestedBy));
   const sync = useSyncDatasetCatalog(identity.userId);

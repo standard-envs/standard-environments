@@ -4,6 +4,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
 import { modelGroupKey } from "@/data/leaderboard-model-groups";
 import { qaEvidenceChoicesKey } from "@/data/task-qa-client";
+import { loads, visitFresh } from "@/test/beacons";
+import { markCases } from "@/test/mark-cases";
 import { LeaderboardGrouping } from "./leaderboard-model-groups";
 
 /** Open the management panel when it is closed, then find a control inside it. */
@@ -932,4 +934,41 @@ it.each(["offline", 500] as const)("keeps cached evidence after an ordinary %s r
   expect(screen.getAllByRole("table", { name: "Ranked configurations" })).toHaveLength(2);
   screen.getAllByRole("link", { name: "Trial" }).forEach(/** Retain each original evidence destination. */ (link) => expect(link).toHaveAttribute("href", `/trials/${ID}`));
   expect(screen.getAllByText("0.4200")).toHaveLength(4);
+});
+
+/** How each row of the mark table is arranged: the opening answer, the summary and the page answer as the row names. */
+const MARK_STATES: Record<string, () => Promise<void>> = {
+  "opening names no setup, summary pending": async () => {
+    opening = { audience: "custom", settings_ids: {} };
+    modelUrl();
+    const { fetch } = mount((url) => (url.includes("/settings") ? new Promise<object>(() => undefined) : page()));
+    await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).endsWith("/default"))).toBe(true));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  },
+  "summary confirms no setup": async () => {
+    modelUrl();
+    mount((url) => (url.includes("/settings") ? settings({ settings_id: null, groups: [], task_ids: [] }) : page({ items: [], total: 0 })));
+    await screen.findByText(/No model groups yet/);
+  },
+  "summary confirms a setup with no groups": async () => {
+    modelUrl();
+    mount((url) => (url.includes("/settings") ? settings({ groups: [] }) : page({ items: [], total: 0 })));
+    await screen.findByText(/No model groups yet/);
+  },
+  "page data read": async () => {
+    modelUrl();
+    mount();
+    await screen.findAllByText("0.4200");
+  },
+};
+
+it("has an arrangement for every leaderboard-model-groups row of the mark table", () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("leaderboard-model-groups").map((row) => row.state).sort());
+});
+
+it.each(markCases("leaderboard-model-groups"))("sends $marks page_load with $state", async ({ state, marks }) => {
+  visitFresh(`/benchmarks/custom/${ID}?view=leaderboard`);
+  await MARK_STATES[state]!();
+  if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
+  else expect(loads()).toEqual([]);
 });

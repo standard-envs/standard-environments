@@ -1,9 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { roundWire, roundsPageWire } from "@/data/custom-benchmark-rounds.test-support";
 import { emitChange, installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
+import { loads, visitFresh } from "@/test/beacons";
+import { markCases } from "@/test/mark-cases";
+import { openWithRetainedFailure } from "@/test/retained-failure";
 
 import { CustomBenchmarkRounds } from "./custom-benchmark-rounds";
 
@@ -161,4 +164,65 @@ it("uses retained token coverage when legacy task totals are incomplete", async 
   expect(table).toHaveTextContent("250 · partial");
   expect(table).toHaveTextContent("25 · partial");
   expect(table).not.toHaveTextContent(/trajectories/);
+});
+
+/** The rounds table in a fresh query client, as each mark row opens it. */
+function roundsPage() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const ui = (
+    <QueryClientProvider client={client}>
+      <CustomBenchmarkRounds benchmarkId={BENCHMARK_ID} devUserId="dev-contributor" />
+    </QueryClientProvider>
+  );
+  return { client, ui };
+}
+
+/** A rounds answer carrying these wire rounds. */
+const answered = (items: readonly Record<string, unknown>[]) => new Response(JSON.stringify(roundsPageWire(items)));
+
+/** How each row of the mark table is arranged: the rounds read answers as the row names. */
+const MARK_STATES: Record<string, () => Promise<void>> = {
+  "rounds pending": async () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => undefined)));
+    render(roundsPage().ui);
+    await screen.findByText("loading…");
+  },
+  "rounds read failed": async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));
+    render(roundsPage().ui);
+    await screen.findByRole("alert");
+  },
+  "rounds cached with a retained failure": async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(answered([roundWire()])).mockImplementation(async () => new Response("{}", { status: 500 })));
+    const { client, ui } = roundsPage();
+    await openWithRetainedFailure({
+      ui,
+      client,
+      key: ["custom-benchmarks", "dev-contributor", BENCHMARK_ID, "rounds"],
+      url: `/benchmarks/custom/${BENCHMARK_ID}?view=scores`,
+      loaded: () => screen.findByRole("table", { name: "Run scores" }),
+      failed: () => screen.findByRole("alert"),
+    });
+  },
+  "rounds read": async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => answered([roundWire()])));
+    render(roundsPage().ui);
+    await screen.findByRole("table", { name: "Run scores" });
+  },
+  "no scored rounds": async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => answered([])));
+    render(roundsPage().ui);
+    await screen.findByText(/No scored runs yet/);
+  },
+};
+
+it("has an arrangement for every custom-benchmark-rounds row of the mark table", () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("custom-benchmark-rounds").map((row) => row.state).sort());
+});
+
+it.each(markCases("custom-benchmark-rounds"))("sends $marks page_load with $state", async ({ state, marks }) => {
+  visitFresh(`/benchmarks/custom/${BENCHMARK_ID}?view=scores`);
+  await MARK_STATES[state]();
+  if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
+  else expect(loads()).toEqual([]);
 });

@@ -76,6 +76,21 @@ export function useMarkContent(ready: boolean): void {
   useEffect(() => { if (ready && shown) markContent(); });
 }
 
+/** What a page shows for a query: its answer, the failure that replaced it, or the wait for either. */
+export type QueryView = "loading" | "failed" | "content";
+
+/** The view a query's page renders: a failed read replaces cached data unless *keepsData* says that error leaves it on screen. */
+export function queryView(
+  query: { data: unknown; error: unknown },
+  { keepsData = false }: { keepsData?: boolean | ((error: unknown) => boolean) } = {},
+): QueryView {
+  if (query.error) {
+    const kept = query.data !== undefined && (typeof keepsData === "function" ? keepsData(query.error) : keepsData);
+    return kept ? "content" : "failed";
+  }
+  return query.data === undefined ? "loading" : "content";
+}
+
 /** Say a read answered from REST, once for each page view, read and reason. */
 export function reportFallback(read: string, reason: FallbackReason): void {
   const nav = current();

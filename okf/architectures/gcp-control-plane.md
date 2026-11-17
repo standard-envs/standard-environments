@@ -428,10 +428,19 @@ line tags, the page and view shapes, and every fallback reason.
   reports 0, and `null` means the event never came. A mark runs on every render of its page, so a page
   kept mounted across a page view marks the next one; a view kept mounted behind `hidden` (Prompts and
   Task QA on a custom benchmark) sits inside `ViewShown`, so only the view on screen can time a page view.
-  The Analyze view marks when its rows page is read (its run list on the Analysis workspace), once the
-  Model groups choice has settled, and a model group leaderboard whose setup holds no groups marks when
-  that answer arrives. A restored Task QA conversation marks when its history loads, and Compute usage
-  when the selected month's books arrive.
+  A page marks when the view rendered for this viewer is on screen: its main branch's data is present and no
+  loading or failure branch is showing. `queryView` (`page-reads.ts`) reads a query as `loading`, `failed` or
+  `content`, and a failed read replaces the cached data unless the page keeps it beside its notice (a 401, 403
+  or 404 alone replaces it on the Benchmarks library, the custom benchmark's Tasks and the Standard leaderboard).
+  The Benchmarks library, Campaigns list, campaign board, runs table, catalog Tasks view, the custom benchmark's
+  Tasks, Run scores and Standard leaderboard, Dataset imports, the Settings Plugins list, a restored Task QA
+  conversation and the Model groups leaderboard mark by it, so a failed reread over cached rows, a board whose
+  tiles are pending, a runs endpoint that is not deployed, a `building` leaderboard and a benchmark detail that is
+  pending or refused send nothing. The Harbor checks view of Settings Plugins times its saved pick, not the plugin
+  list. A model group leaderboard whose setup holds no groups marks once the summary confirms it, not on the
+  opening answer. The Analyze view marks when its rows page is read (its run list on the Analysis workspace),
+  once the Model groups choice has settled, and Compute usage when the selected month's books arrive; the other
+  Settings sections and Prompts hold the rule by their own conditions.
 - `read_fallback {path, view, read, reason, user}` is sent once per page view, read and reason
   when a Zero-gated read answers from REST. Reasons are the registry's keys: `no-url`,
   `mint-failed`, `connect-failed`, `skew`, `revoked`, `not-answering`, `no-row`, `withdrawn`,

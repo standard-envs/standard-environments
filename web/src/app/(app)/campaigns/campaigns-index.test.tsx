@@ -8,6 +8,8 @@ import * as campaignsApi from "@/data/campaigns-client";
 import type { Campaign } from "@/data/campaigns-client";
 import * as identityStore from "@/lib/identity-store";
 import { loads, visitFresh } from "@/test/beacons";
+import { markCases } from "@/test/mark-cases";
+import { openWithRetainedFailure } from "@/test/retained-failure";
 import { visibleNav } from "@/lib/nav";
 import { formatViewerTimestamp } from "@/lib/utils";
 
@@ -251,4 +253,64 @@ it("sends its page_load once the campaigns are on screen, and not before", async
   expect(loads()).toEqual([]);
   await screen.findByRole("region", { name: "Running" });
   await waitFor(() => expect(loads()).toMatchObject([{ path: "/campaigns", view: null }]));
+});
+
+/** The Campaigns tab in a fresh query client, as each mark row opens it. */
+function tabPage() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const ui = (
+    <QueryClientProvider client={client}>
+      <CampaignsPage />
+    </QueryClientProvider>
+  );
+  return { client, ui };
+}
+
+/** How each row of the mark table is arranged: the list read answers as the row names. */
+const MARK_STATES: Record<string, () => Promise<void>> = {
+  "campaigns pending": async () => {
+    vi.spyOn(campaignsApi, "fetchCampaigns").mockReturnValue(new Promise(() => undefined));
+    render(tabPage().ui);
+    await screen.findByText("loading…");
+  },
+  "campaigns read failed": async () => {
+    vi.spyOn(campaignsApi, "fetchCampaigns").mockRejectedValue(new Error("campaigns unavailable"));
+    render(tabPage().ui);
+    await screen.findByRole("alert");
+  },
+  "campaigns cached with a retained failure": async () => {
+    vi.spyOn(campaignsApi, "fetchCampaigns")
+      .mockResolvedValueOnce({ items: [campaign()], total: 1 })
+      .mockRejectedValue(new Error("campaigns unavailable"));
+    const { client, ui } = tabPage();
+    await openWithRetainedFailure({
+      ui,
+      client,
+      key: ["campaigns"],
+      url: "/campaigns",
+      loaded: () => screen.findByRole("region", { name: "Running" }),
+      failed: () => screen.findByRole("alert"),
+    });
+  },
+  "no campaigns": async () => {
+    vi.spyOn(campaignsApi, "fetchCampaigns").mockResolvedValue({ items: [], total: 0 });
+    render(tabPage().ui);
+    await screen.findByText(/No campaigns yet/);
+  },
+  "campaigns read": async () => {
+    vi.spyOn(campaignsApi, "fetchCampaigns").mockResolvedValue({ items: [campaign()], total: 1 });
+    render(tabPage().ui);
+    await screen.findByRole("region", { name: "Running" });
+  },
+};
+
+it("has an arrangement for every campaigns-index row of the mark table", () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("campaigns-index").map((row) => row.state).sort());
+});
+
+it.each(markCases("campaigns-index"))("sends $marks page_load with $state", async ({ state, marks }) => {
+  visitFresh("/campaigns");
+  await MARK_STATES[state]();
+  if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
+  else expect(loads()).toEqual([]);
 });

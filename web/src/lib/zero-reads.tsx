@@ -175,7 +175,7 @@ function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, mate
   }, [zero, enabled, resourceKey, materialize, key, providerRevokedAt]);
   /** The answer, and why REST is to give it when it is. */
   const settle = (): { answer: unknown; reason?: FallbackReason } => {
-    if (enabled && providerRevokedAt !== undefined && (!zero || snapshot?.zero !== zero || snapshot.key !== key || !snapshot.row || snapshot.providerRevokedAt !== providerRevokedAt)) return { answer: { zeroReadRevokedAt: providerRevokedAt }, reason: "revoked" };
+    if (enabled && providerRevokedAt !== undefined && (!zero || snapshot?.zero !== zero || snapshot.key !== key || !snapshot.row || snapshot.providerRevokedAt !== providerRevokedAt)) return { answer: { zeroReadRevokedAt: providerRevokedAt }, reason: resourceKey ? "revoked" : undefined };
     if (enabled && snapshot?.key === key && snapshot.revokedAt !== undefined) return { answer: { zeroReadRevokedAt: snapshot.revokedAt }, reason: "withdrawn" };
     if (!enabled || !resourceKey) return { answer: undefined };
     if (!zero) return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: noClient };
@@ -264,7 +264,7 @@ function useZeroAnalysisFilesAnswer(analysisId: string | undefined, enabled: boo
     // Review (#1141), shown invalid: the provider sets revokedAt only while dropping the
     // rejected client (invalidate, failed refresh), so `!zero` answers with the marker, and
     // a completed walk under a set revokedAt comes from the reauthorized client.
-    if (providerRevokedAt !== undefined && (!zero || walk?.zero !== zero || !walk.files)) return { answer: { zeroReadRevokedAt: providerRevokedAt }, reason: "revoked" };
+    if (providerRevokedAt !== undefined && (!zero || walk?.zero !== zero || !walk.files)) return { answer: { zeroReadRevokedAt: providerRevokedAt }, reason: analysisId ? "revoked" : undefined };
     if (!analysisId) return { answer: undefined };
     if (!zero) return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: noClient };
     if (walk?.zero === zero && walk.analysisId === analysisId && walk.revokedAt !== undefined) return { answer: { zeroReadRevokedAt: walk.revokedAt }, reason: "withdrawn" };
