@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import fcntl
 import hashlib
 import importlib.util
 import json
@@ -15,7 +16,8 @@ import shutil
 import signal
 import subprocess
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -43,6 +45,8 @@ ZERO = ROOT / "services" / "zero"
 ZERO_PORT = 4848
 #: The API the web's `/api/ge` bridge reads when GE_API_INTERNAL_URL is unset.
 DEFAULT_API_URL = "http://localhost:8001"
+#: Where the settings read the stack's database URL, in any letter case.
+DATABASE_URL_NAME = "GE_API_DATABASE_URL"
 
 
 @dataclass(frozen=True)
@@ -81,8 +85,39 @@ def replica_folder(checkout: Path) -> Path:
     # Review note (2026-11-16): nothing cleans a `.ge-data/zero/replica.db` from before
     # these folders; that layout never shipped (dev:zero lands with #2089), and the
     # two checkouts that ran it were dropped.
+    # Review note (2026-11-16): 12 hex characters are the length of a name and limit no
+    # work, so Rule 12 does not apply (orchestrator's ruling); two same-named checkouts
+    # collide only by sharing all 48 bits, 2^-48 for a pair.
     path_id = hashlib.sha256(str(checkout.resolve()).encode()).hexdigest()[:12]
     return checkout / ".ge-data" / "zero" / f"{checkout.name}-{path_id}"
+
+
+@contextmanager
+def holding(checkout: Path, action: str) -> Iterator[None]:
+    """Hold this checkout's Zero lock for *action*, refusing at once while a start or
+    drop holds it, and empty its file before letting go; it sits beside the replica."""
+    folder = replica_folder(checkout)
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    path = folder.with_name(f"{folder.name}.lock")
+    with path.open("a+") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            # Review note (2026-11-17): a refusal between a holder's flock and its write
+            # reads the file a holder emptied as it let go and names only the path (one
+            # killed by -9 left its line); renaming breaks the lock and a re-read waits.
+            lock.seek(0)
+            holder = lock.read().strip() or "run"
+            raise Refused(f"another dev:zero {holder} holds {path}") from None
+        lock.truncate(0)
+        lock.write(f"{action} pid {os.getpid()}\n")
+        lock.flush()
+        try:
+            yield
+        finally:
+            # Review note (2026-11-17): `truncate(0)` sets the size to 0 whatever the
+            # stream offset; test_a_refusal_never_names_a_holder_that_already_let_go.
+            lock.truncate(0)
 
 
 def setup_statements(facts: ServerFacts) -> list[str]:
@@ -220,9 +255,9 @@ def pinned_node() -> Path:
     )
 
 
-def run_until_stopped(commands: Sequence[list[str]], env: dict[str, str]) -> int:
-    """Run *commands* in turn in the service folder until one fails or a TERM comes,
-    passing it on; a group kill would end `tee` first and miss zero-cache's workers."""
+def run_until_stopped(commands: Sequence[tuple[list[str], dict[str, str]]]) -> int:
+    """Run each command with its environment in the service folder until one fails or a
+    TERM comes, passing it on; a group kill ends `tee` first, missing Zero's workers."""
     running: list[subprocess.Popen[bytes]] = []
     stopping: list[bool] = []
 
@@ -234,7 +269,7 @@ def run_until_stopped(commands: Sequence[list[str]], env: dict[str, str]) -> int
 
     signal.signal(signal.SIGTERM, forward)
     code = 0
-    for command in commands:
+    for command, env in commands:
         if code or stopping:
             break
         with subprocess.Popen(command, cwd=ZERO, env=env or None) as child:
@@ -247,18 +282,25 @@ def run_until_stopped(commands: Sequence[list[str]], env: dict[str, str]) -> int
 
 def launch_zero(zero_env: dict[str, str]) -> int:
     """Run `npm ci` where it never ran, then the start script under `.nvmrc`'s Node
-    directly, as production does; a TERM reaches whichever of the two is running."""
+    directly; `npm ci` never gets the Zero values or the database URL they came from."""
     node = pinned_node()
-    env = {**os.environ, **zero_env}
-    env["PATH"] = f"{node.parent}{os.pathsep}{env.get('PATH', '')}"
+    hidden = {name.upper() for name in (*zero_env, DATABASE_URL_NAME)}
+    env = {
+        **{
+            name: value
+            for name, value in os.environ.items()
+            if name.upper() not in hidden
+        },
+        "PATH": f"{node.parent}{os.pathsep}{os.environ.get('PATH', '')}",
+    }
     start = json.loads((ZERO / "package.json").read_text())["scripts"]["start"]
-    commands = [[str(node), *shlex.split(start)[1:]]]
+    commands = [([str(node), *shlex.split(start)[1:]], {**env, **zero_env})]
     # Review note (2026-11-16): web's make target only adds missing links and never
     # removes `.package-lock.json`, so `npm ci` runs once per checkout, as the
     # runbook says.
     if not (ZERO / "node_modules" / ".package-lock.json").exists():
-        commands.insert(0, [str(node.parent / "npm"), "ci"])
-    return run_until_stopped(commands, env)
+        commands.insert(0, ([str(node.parent / "npm"), "ci"], env))
+    return run_until_stopped(commands)
 
 
 def start(
@@ -276,15 +318,13 @@ def start(
     try:
         upstream = upstream_url(database_url)
         zero_env = zero_environment(checkout, upstream, web_port, api_url)
-        facts = read_server(upstream)
-        if statements := setup_statements(facts):
-            print(setup_message(statements, facts), flush=True)
-            return 1
-        bootstrap(upstream)
-        # Review note (2026-11-16): a second start in the same checkout fails within
-        # seconds on its query port (EADDRINUSE); a live run left the first Zero's slot,
-        # replica files and ports untouched, so starts take no lock.
-        return launch(zero_env)
+        with holding(checkout, "start"):
+            facts = read_server(upstream)
+            if statements := setup_statements(facts):
+                print(setup_message(statements, facts), flush=True)
+                return 1
+            bootstrap(upstream)
+            return launch(zero_env)
     except Refused as refusal:
         print(f"dev zero: {refusal}", flush=True)
         return 1
@@ -323,20 +363,24 @@ def drop(
     database_url: str,
     drop_slots: Callable[[str], list[str]] = drop_replication_slots,
 ) -> int:
-    """Drop the stack's slots, then its replica; a slot left behind makes the local
-    Postgres keep WAL and refuses `DROP DATABASE`."""
+    """Drop the stack's slots, then its replica, refusing while a start runs; a slot
+    left behind makes the local Postgres keep WAL and refuse `DROP DATABASE`."""
+    folder = replica_folder(checkout)
     try:
-        dropped = drop_slots(upstream_url(database_url))
+        upstream = upstream_url(database_url)
+        with holding(checkout, "drop"):
+            dropped = drop_slots(upstream)
+            removed = folder.exists()
+            # Review note (2026-11-17): slots go first because a slot left behind blocks
+            # `DROP DATABASE` and a leftover folder blocks nothing; an rmtree error was
+            # a traceback naming its path before this lock too, and a rerun finishes it.
+            if removed:
+                shutil.rmtree(folder)
     except Refused as refusal:
         print(f"dev zero: {refusal}", flush=True)
         return 1
-    folder = replica_folder(checkout)
-    if folder.exists():
-        shutil.rmtree(folder)
-    print(
-        f"dev zero: dropped {', '.join(dropped) or 'no slot'}; removed {folder}",
-        flush=True,
-    )
+    replica = f"removed {folder}" if removed else f"no replica at {folder}"
+    print(f"dev zero: dropped {', '.join(dropped) or 'no slot'}; {replica}", flush=True)
     return 0
 
 
