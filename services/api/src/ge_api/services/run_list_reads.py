@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from ge_api.db.base import text_array, uuid_array
+from ge_api.db.plan_mode import plan_as
 from ge_api.db.tables import (
     JobSubmission,
     RunListAsk,
@@ -545,9 +546,11 @@ async def graded_runs_by_tasks(
             task_id: ([run_read(row, principal) for row in rows], more)
             for task_id, (rows, more) in live.items()
         }
-    fetched = (
-        await session.execute(_graded_page(viewer, requested, limit, offset))
-    ).all()
+    # Its custom plan scans every stored run once per asked task (production 2026-11-17:
+    # 3,411 ms against 130 ms generic), and `auto` plans the first five runs that way.
+    async with plan_as(session, "force_generic_plan"):
+        page = await session.execute(_graded_page(viewer, requested, limit, offset))
+    fetched = page.all()
     listed = graded_run_conditions(viewer.principal)
     reads = {
         read.job_id: read for read in await _read(session, viewer, fetched, listed)

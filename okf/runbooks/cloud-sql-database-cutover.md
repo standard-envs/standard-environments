@@ -362,16 +362,21 @@ server default, `auto`; `connect_one` still passes any caller-supplied server se
 through unchanged. API, worker, orchestrator, lease and LISTEN connections can reuse
 generic prepared plans. A rollback or pool checkout does not force custom planning.
 
-Only the campaign comparison's aggregate `means` SELECT uses
-`plan_cache_mode=force_custom_plan`, for both dataset and custom-benchmark campaigns
-(`services/campaign_comparison.py`). It reads the prior mode and changes it with
-transaction-local `set_config` inside a savepoint, then restores that exact mode
-before `observed_efforts` or any later query. A failed SELECT rolls back the savepoint,
-restoring the mode without ending the caller's transaction. This keeps custom
-planning on the known slow comparison query while removing the global override;
-it does not implement the pending join rewrite or establish a production latency
-or CPU improvement. `SHOW plan_cache_mode` outside that SELECT reads the prior mode.
-To revert, execute `means` directly without the temporary mode change and deploy.
+Three statements pin their plan, each through `plan_as` (`ge_api/db/plan_mode.py`, 2026-11-17),
+which reads the prior mode, changes it with transaction-local `set_config` and restores
+that exact mode before the next statement: the campaign comparison's aggregate `means`
+SELECT (`force_custom_plan`, both campaign kinds, `services/campaign_comparison.py`);
+the graded-count statement of `task_graded_counts` (`force_custom_plan`; production
+1,687 ms generic against 1,035 ms custom, read by the benchmark members list, dataset
+reads and catalog search); and the by-tasks page statement `_graded_page`
+(`force_generic_plan`; production 3,411 ms custom against 130 ms generic). Each pin
+costs two statements; only the comparison also holds a savepoint, so a failed SELECT
+rolls it back and restores the mode without ending the caller's transaction. The pins
+keep each query's cheaper plan while removing the global override; the comparison's pin
+does not implement the pending join rewrite, and none of them establishes a production
+latency improvement beyond the figures above. `SHOW plan_cache_mode` outside a pinned
+statement reads the prior mode. To revert, execute the statement directly without
+`plan_as` and deploy.
 
 The protected `runtime.env` listed above names the retired 2026-09-05 socket; use
 the three `.env` values instead, then `mise run dev` starts main on `8001`.

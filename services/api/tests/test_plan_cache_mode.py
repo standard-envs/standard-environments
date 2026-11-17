@@ -9,10 +9,11 @@ import asyncpg
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.engine import URL, make_url
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 from test_cloud_sql_engine import _GoogleCredentials, _TokenService
 
 from ge_api.db import cloud_sql, session
+from ge_api.db.plan_mode import PlanMode, plan_as
 from ge_api.settings import ApiSettings
 
 INSTANCE = "general-envs-poc-20260824:us-east1:ge-dev-pg"
@@ -131,3 +132,48 @@ async def test_a_statement_run_seven_times_reuses_the_generic_plan(
             )
         ).all()
     assert [tuple(row) for row in plans] == [(2, 5)]
+
+
+async def _local_mode(held: AsyncSession, mode: str) -> None:
+    """Set the transaction's mode the way a caller that had already pinned one would."""
+    await held.execute(sa.select(sa.func.set_config("plan_cache_mode", mode, True)))
+
+
+@pytest.mark.parametrize("previous", ["auto", "force_generic_plan"])
+@pytest.mark.parametrize("mode", ["force_custom_plan", "force_generic_plan"])
+async def test_a_pinned_block_runs_under_its_mode_and_restores_the_one_it_found(
+    engine: AsyncEngine, previous: str, mode: PlanMode
+) -> None:
+    """The block sees the pinned mode; the statement after it sees the old one."""
+    async with AsyncSession(engine) as held:
+        await _local_mode(held, previous)
+        async with plan_as(held, mode):
+            inside = await held.scalar(sa.text("SHOW plan_cache_mode"))
+        after = await held.scalar(sa.text("SHOW plan_cache_mode"))
+    assert (inside, after) == (mode, previous)
+
+
+async def test_a_failed_pinned_read_in_a_savepoint_leaves_the_session_usable(
+    engine: AsyncEngine,
+) -> None:
+    """A savepoint around the pin rolls the mode back with the failed statement."""
+    async with AsyncSession(engine) as held:
+        await _local_mode(held, "force_generic_plan")
+        with pytest.raises(sa.exc.DBAPIError):
+            async with held.begin_nested(), plan_as(held, "force_custom_plan"):
+                await held.execute(sa.text("SELECT 1 / 0"))
+        assert (
+            await held.scalar(sa.text("SHOW plan_cache_mode")) == "force_generic_plan"
+        )
+        assert await held.scalar(sa.text("SELECT 42")) == 42
+
+
+async def test_a_pinned_read_returns_to_auto_in_the_next_transaction(
+    engine: AsyncEngine,
+) -> None:
+    """The setting lasts one transaction, so a connection's next lease is on auto."""
+    async with AsyncSession(engine) as held:
+        async with plan_as(held, "force_generic_plan"):
+            await held.execute(sa.text("SELECT 1"))
+        await held.commit()
+        assert await held.scalar(sa.text("SHOW plan_cache_mode")) == DEFAULT
