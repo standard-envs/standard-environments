@@ -173,7 +173,7 @@ const UPRIGHT_HEIGHT = 472;
 /** The ring's least size beside the bars: a layout size that limits no data. */
 const RING_MIN = 320;
 /** The ring's share of the row beside the bars at any run group count, as the public page's `RING_SHARE`. Measured live
-    there on 2026-11-17, 13 models drew a 352 px ring in a 1254 px row, and this share keeps that size as bars join. */
+    there on 2026-11-17, 13 models drew a 352 px ring in a 1254 px row; this share gives that row a 351 px ring as bars join. */
 const RING_SHARE = 0.28;
 /** The gap between the ring and the bars beside it, in pixels. */
 export const ROW_GAP = 40;
