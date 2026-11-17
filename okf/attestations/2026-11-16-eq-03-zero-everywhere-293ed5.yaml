@@ -1,0 +1,105 @@
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "claude/eq-03-zero-everywhere"
+  at: "2026-11-16T20:46:09Z"
+  kind: reread
+  status: pass
+  method: "Read the mode list, the port table, section 2a (setup, start, stop, retire) and the Isolated bullet against scripts/dev_zero.py, scripts/dev_db.py and mise.toml (dev:db, dev:zero, dev:zero:drop), and ran start, the one-TERM stop and dev:zero:drop on ge_test_eq_03 on 2026-11-16; sections 1, 2 and 3 onwards not re-read beyond those lines."
+  details: "Zero for Isolated and worktree stacks: one-time superuser setup, ports 4848+offset, per-start admin password, one slot, every-interface bind, one-TERM stop, drop; dev:db seeds the dev identities; Shared and Developer read REST."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/eq-03-zero-everywhere"
+  at: "2026-11-16T20:46:10Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Which stacks run Zero' paragraph and the stacks table row against scripts/dev_zero.py, scripts/dev_db.py, sync_reads.authorize and DatabasePrincipalRepository.read_principal, and the 2026-11-16 walk (401 before the seed, 200 after); the rest of the note not re-read."
+  details: "Which stacks run Zero and why Shared and Developer read REST; dev:db seeds the identities authorize reads."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/eq-03-zero-everywhere"
+  at: "2026-11-16T20:47:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because .env.local.example, mise.toml or zero-display-sync.md changed. Searched each with rg for dev:db, dev:zero, dev_db, dev_zero, ge_test_dev, dev-admin, dev identities, users row, 4848, 4870, wal_level, Isolated mode, process group, Developer and Shared mode, .env.local.example; read the hits: main-vm.md:92, :686 and :752-760 (its switch-row tests on .env.local.example were run: 209 passed), live-events.md:575 and :865 (other process groups), local-workos-setup.md:203. No hit in harbor-update.md, nightly-database-dumps.md, campaigns.md or the research note. The rest of each note not read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-03-zero-everywhere"
+  at: "2026-11-16T20:47:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because .env.local.example, mise.toml or zero-display-sync.md changed. Searched each with rg for dev:db, dev:zero, dev_db, dev_zero, ge_test_dev, dev-admin, dev identities, users row, 4848, 4870, wal_level, Isolated mode, process group, Developer and Shared mode, .env.local.example; read the hits: main-vm.md:92, :686 and :752-760 (its switch-row tests on .env.local.example were run: 209 passed), live-events.md:575 and :865 (other process groups), local-workos-setup.md:203. No hit in harbor-update.md, nightly-database-dumps.md, campaigns.md or the research note. The rest of each note not read."
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/eq-03-zero-everywhere"
+  at: "2026-11-16T20:47:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because .env.local.example, mise.toml or zero-display-sync.md changed. Searched each with rg for dev:db, dev:zero, dev_db, dev_zero, ge_test_dev, dev-admin, dev identities, users row, 4848, 4870, wal_level, Isolated mode, process group, Developer and Shared mode, .env.local.example; read the hits: main-vm.md:92, :686 and :752-760 (its switch-row tests on .env.local.example were run: 209 passed), live-events.md:575 and :865 (other process groups), local-workos-setup.md:203. No hit in harbor-update.md, nightly-database-dumps.md, campaigns.md or the research note. The rest of each note not read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/eq-03-zero-everywhere"
+  at: "2026-11-16T20:47:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because .env.local.example, mise.toml or zero-display-sync.md changed. Searched each with rg for dev:db, dev:zero, dev_db, dev_zero, ge_test_dev, dev-admin, dev identities, users row, 4848, 4870, wal_level, Isolated mode, process group, Developer and Shared mode, .env.local.example; read the hits: main-vm.md:92, :686 and :752-760 (its switch-row tests on .env.local.example were run: 209 passed), live-events.md:575 and :865 (other process groups), local-workos-setup.md:203. No hit in harbor-update.md, nightly-database-dumps.md, campaigns.md or the research note. The rest of each note not read."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "claude/eq-03-zero-everywhere"
+  at: "2026-11-16T20:47:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because .env.local.example, mise.toml or zero-display-sync.md changed. Searched each with rg for dev:db, dev:zero, dev_db, dev_zero, ge_test_dev, dev-admin, dev identities, users row, 4848, 4870, wal_level, Isolated mode, process group, Developer and Shared mode, .env.local.example; read the hits: main-vm.md:92, :686 and :752-760 (its switch-row tests on .env.local.example were run: 209 passed), live-events.md:575 and :865 (other process groups), local-workos-setup.md:203. No hit in harbor-update.md, nightly-database-dumps.md, campaigns.md or the research note. The rest of each note not read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-03-zero-everywhere"
+  at: "2026-11-16T20:47:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because .env.local.example, mise.toml or zero-display-sync.md changed. Searched each with rg for dev:db, dev:zero, dev_db, dev_zero, ge_test_dev, dev-admin, dev identities, users row, 4848, 4870, wal_level, Isolated mode, process group, Developer and Shared mode, .env.local.example; read the hits: main-vm.md:92, :686 and :752-760 (its switch-row tests on .env.local.example were run: 209 passed), live-events.md:575 and :865 (other process groups), local-workos-setup.md:203. No hit in harbor-update.md, nightly-database-dumps.md, campaigns.md or the research note. The rest of each note not read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/eq-03-zero-everywhere"
+  at: "2026-11-16T20:47:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because .env.local.example, mise.toml or zero-display-sync.md changed. Searched each with rg for dev:db, dev:zero, dev_db, dev_zero, ge_test_dev, dev-admin, dev identities, users row, 4848, 4870, wal_level, Isolated mode, process group, Developer and Shared mode, .env.local.example; read the hits: main-vm.md:92, :686 and :752-760 (its switch-row tests on .env.local.example were run: 209 passed), live-events.md:575 and :865 (other process groups), local-workos-setup.md:203. No hit in harbor-update.md, nightly-database-dumps.md, campaigns.md or the research note. The rest of each note not read."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "opus4"
+  at: "2026-11-16T21:16:43Z"
+  kind: reread
+  status: pass
+  method: "Reread the Zero section's two edited lines against scripts/dev_zero.py after the review fixes"
+  details: "Review fixes (2026-11-16): setup_statements skips ALTER ROLE for a superuser stack user (rolsuper read in _read_server); zero_environment refuses a GE_API_INTERNAL_URL with no port before any database read; both now stated in the Zero section."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "opus4"
+  at: "2026-11-16T21:24:59Z"
+  kind: reread
+  status: pass
+  method: "Reread the Zero section's edited lines against scripts/dev_zero.py and services/zero/src/launcher.ts after the PR #2089 bot review"
+  details: "PR #2089 review round 1 (2026-11-16): replica path is now .ge-data/zero/<checkout folder name>/ (replica_folder), drop deletes only that folder, and a publication change stops Zero (launcher.ts publication watcher) so the developer runs dev:zero again; both now stated."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "opus4"
+  at: "2026-11-16T21:29:05Z"
+  kind: reread
+  status: pass
+  method: "Reread the Zero section's replica and retire lines against replica_folder in scripts/dev_zero.py"
+  details: "PR #2089 review round 2 (2026-11-16): the replica folder is named <checkout folder name>-<12 hex of its path> under .ge-data/zero, so same-named linked checkouts keep separate replicas; retire deletes only that folder."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "opus4"
+  at: "2026-11-16T21:35:46Z"
+  kind: reread
+  status: pass
+  method: "Reread the Zero stop paragraph against launch_zero in scripts/dev_zero.py and services/zero/Dockerfile's ENTRYPOINT, then started and stopped Zero once on web 3093"
+  details: "PR #2089 review round 2 (2026-11-16): dev_zero.py runs services/zero's start script under .nvmrc's Node directly (no npm or /bin/sh); live start had the launcher as the script's direct child, and one TERM left no Zero process or listener within 3 s."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "opus4"
+  at: "2026-11-16T21:55:06Z"
+  kind: reread
+  status: pass
+  method: "Reread the Zero stop paragraph against run_until_stopped and launch_zero in scripts/dev_zero.py, then started and stopped Zero once on web 3093"
+  details: "PR #2089 review round 3 (2026-11-16): npm ci and the start script run in turn under one TERM handler, so a TERM during the first start's install stops it and Zero never starts, and a failed install ends the start with its code; both now stated."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "claude/eq-03-zero-everywhere"
+  at: "2026-11-16T23:15:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read after rebasing onto main 398015455, which carries #2107 (Zero 1.11.5): the network paragraph against 1.11.5's out/zero-cache/src/services/http-service.js (line 48 still binds host '::') and its zero-config.js (no bind-host setting), scripts/dev_zero.py (sets ZERO_CHANGE_STREAMER_PORT and no ZERO_CHANGE_STREAMER_SECRET, so 1.11.5 generates one) and #2107's refused unauthenticated change-streamer probe. The Zero port itself was not probed from another host."
+  details: "Names Zero 1.11.5 for the bind; the change-streamer now refuses a connection without its secret (GHSA-5mv3-647j-j599); only the Zero port stays untested from the network."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/eq-03-zero-everywhere"
+  at: "2026-11-16T23:15:55Z"
+  kind: reread
+  status: pass
+  method: "Re-read the rebase's conflict resolution: this PR's 'Which stacks run Zero' paragraph is unchanged and now sits before main's pin line, which names Zero 1.11.5 (#2107); this PR never edited the pin line (identical to the old base's)."
+  details: "Rebased onto main 398015455; no text change from this PR beyond its own paragraph."
