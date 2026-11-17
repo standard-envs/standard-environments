@@ -568,6 +568,10 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
             ),
             ModelProvider(
                 id="cursor",
+                # Review (2026-11-17), shown invalid: a trial still installs
+                # through Harbor, which ignores a version for cursor-cli as it
+                # does for aider. The listing binary is the digest-pinned
+                # package. Pinning the trial installer is a Harbor change.
                 label="cursor — Cursor CLI",
                 access_mode=AccessMode.SUBSCRIPTION_CLI,
                 credential_provider=CredentialProvider.CURSOR,

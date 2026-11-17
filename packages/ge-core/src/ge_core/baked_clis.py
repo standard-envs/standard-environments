@@ -12,7 +12,7 @@ import httpx
 from ge_core.adapters.release_sources import fetch_releases
 from ge_core.cli_listing import LISTING_ROWS, ListingKind
 from ge_core.harbor.harness_releases import CatalogRelease, harness_release
-from ge_core.pinned_clis import pinned_cli
+from ge_core.pinned_clis import PinnedCli, pinned_cli
 
 __all__ = ["IMAGE_PLATFORM", "baked_rows", "newest_release", "render_rows"]
 
@@ -26,13 +26,47 @@ def newest_release(releases: Sequence[CatalogRelease]) -> CatalogRelease | None:
     return max(live, key=lambda release: release.published_at, default=None)
 
 
+def _pinned_artifact(pinned: PinnedCli | None) -> dict[str, Any] | None:
+    """The image platform's digest-pinned artifact, including a package tree."""
+    if pinned is None:
+        return None
+    artifact = pinned.artifacts.get(IMAGE_PLATFORM)
+    if artifact is None or artifact.member is None:
+        return None
+    baked: dict[str, Any] = {
+        "url": artifact.url,
+        "digest": artifact.digest,
+        "member": artifact.member,
+    }
+    if artifact.helpers:
+        baked["helpers"] = [str(helper) for helper in artifact.helpers]
+    if artifact.tree:
+        baked["tree"] = artifact.tree
+    return baked
+
+
 async def baked_rows(http: httpx.AsyncClient) -> list[dict[str, Any]]:
-    """One `pinned_clis` row per CLI listing row, at its newest release; the run fields
-    (env, sign-in) come from that CLI's `pinned_clis.toml` row when it has one."""
+    """One `pinned_clis` row per CLI listing row, at its newest release; a CLI with
+    no release catalog bakes its digest-pinned package instead of being skipped."""
     rows: list[dict[str, Any]] = []
     for listing in LISTING_ROWS.values():
         release_row = harness_release(listing.harness)
-        if listing.kind is not ListingKind.CLI or release_row is None:
+        pinned = pinned_cli(listing.name)
+        if listing.kind is not ListingKind.CLI:
+            continue
+        if release_row is None:
+            baked = _pinned_artifact(pinned)
+            if baked is None or pinned is None:
+                continue
+            row = {"name": pinned.name, "version": pinned.version}
+            if pinned.env:
+                row["env"] = dict(pinned.env)
+            if pinned.signin_file:
+                row["signin_file"] = pinned.signin_file
+            if pinned.signin_refusal:
+                row["signin_refusal"] = pinned.signin_refusal
+            row["artifacts"] = {IMAGE_PLATFORM: baked}
+            rows.append(row)
             continue
         newest = newest_release(await fetch_releases(release_row, http))
         # Reviewed (L6 #1): fail closed. A fallback would bake a CLI the catalog does
@@ -40,7 +74,6 @@ async def baked_rows(http: httpx.AsyncClient) -> list[dict[str, Any]]:
         # fallback is a structural choice for the principal (ADR-0012 consequences).
         if newest is None or newest.artifact is None:
             raise LookupError(f"{listing.harness} has no release with a linux build")
-        pinned = pinned_cli(listing.name)
         row: dict[str, Any] = {"name": listing.name, "version": newest.version}
         if pinned is not None and pinned.env:
             row["env"] = dict(pinned.env)

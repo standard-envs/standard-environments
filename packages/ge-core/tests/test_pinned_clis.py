@@ -157,6 +157,53 @@ def test_a_tree_installs_the_package_and_links_the_command(tmp_path: Path) -> No
     assert pinned_clis.pinned_cli("cursor-cli") is pinned_clis.pinned_cli("cursor")
 
 
+def test_a_tree_refuses_a_member_or_link_that_leaves_the_package(
+    tmp_path: Path,
+) -> None:
+    """An archive member or symlink outside the package is not extracted."""
+    script = b"#!/bin/sh\necho ok\n"
+    outside = tmp_path / "outside"
+    for name, linkname in (
+        ("dist-package/../outside", None),
+        ("dist-package/escape", "../outside"),
+    ):
+        blob = io.BytesIO()
+        with tarfile.open(fileobj=blob, mode="w:gz") as tar:
+            info = tarfile.TarInfo("dist-package/cursor-agent")
+            info.size = len(script)
+            info.mode = 0o755
+            tar.addfile(info, io.BytesIO(script))
+            escaped = tarfile.TarInfo(name)
+            if linkname is None:
+                escaped.size = 4
+                tar.addfile(escaped, io.BytesIO(b"pwn\n"))
+            else:
+                escaped.type = tarfile.SYMTYPE
+                escaped.linkname = linkname
+                tar.addfile(escaped)
+        archive = blob.getvalue()
+        digest = hashlib.sha256(archive).hexdigest()
+        rows = tmp_path / "rows.toml"
+        rows.write_text(
+            '[[cli]]\nname = "cursor"\nversion = "2026.11.13-eacade1"\n'
+            f"[cli.artifacts.{TARGET}]\n"
+            'url = "https://example.invalid/agent.tar.gz"\n'
+            f'digest = "sha256:{digest}"\nmember = "cursor-agent"\n'
+            'tree = "dist-package"\n'
+        )
+
+        with pytest.raises(DigestMismatch):
+            install(
+                load_rows(rows),
+                tmp_path / "bin",
+                cache=tmp_path / "cache",
+                target=TARGET,
+                fetch=lambda _url, path: path.write_bytes(archive),
+            )
+
+    assert not outside.exists()
+
+
 def test_a_gateway_files_path_must_stay_inside_home(tmp_path: Path) -> None:
     """A row's gateway file is written under HOME, so a path out of it never loads."""
     path = tmp_path / "rows.toml"

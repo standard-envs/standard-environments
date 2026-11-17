@@ -103,7 +103,10 @@ keeps no state on its host and Harbor already installs the picked release per tr
    Harbor installs the picked release in the trial container. A `models_api` row
    lists per sign-in through its provider's HTTP catalog instead of a CLI: claude-code
    through Anthropic's models API and, since 2026-10-19, grok-build through the Grok
-   chat proxy's `/v1/models`. A version outside the catalog is refused, never listed.
+   chat proxy's `/v1/models`. cursor-cli has no release row, because its installer
+   ignores a version, so its listing binary is the digest-pinned package in
+   `pinned_clis.toml` and its list is stored under `*`. A version outside the
+   catalog is refused, never listed.
 5. **With the user's own sign-in only.** Each run gets a fresh 0700 home holding
    only that credential. A due subscription token is refreshed first under the
    credential's refresh lock (ADR-0008), and a rotated sign-in is written back to

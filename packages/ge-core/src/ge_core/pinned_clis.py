@@ -651,7 +651,17 @@ def _extract_tree(
             path = package / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             if item.issym():
-                # This package has no links; a later archive must not drop one.
+                # A link stays inside the package, so a later member cannot be
+                # written through it. This archive's own links are relative.
+                link = PurePosixPath(item.linkname)
+                joined = PurePosixPath(*relative.parts[:-1]) / link
+                if (
+                    not item.linkname
+                    or link.is_absolute()
+                    or ".." in link.parts
+                    or ".." in joined.parts
+                ):
+                    raise DigestMismatch(f"{item.name} links outside {tree}")
                 path.symlink_to(item.linkname)
                 continue
             if not item.isfile():

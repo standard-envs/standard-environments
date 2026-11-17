@@ -901,7 +901,9 @@ writes (`accessToken`, and `refreshToken` when present); the Mac CLI keeps it at
 `~/.config/cursor/auth.json`. A key and a login file are not sent together. The
 gateway stays refused: there is no base-URL seam. The model list is that sign-in's
 `agent models` output, stored like the other CLI lists ([ADR-0012](../adrs/adr-0012-user-model-lists-on-main-vm.md)),
-one list per sign-in because the account, not the binary, decides it. The ids already
+one list per sign-in because the account, not the binary, decides it. The
+control-plane image bakes the digest-pinned package from `pinned_clis.toml` for
+that sweep, and the list is stored under `*`. The ids already
 name the level, so the launcher does not add `reasoning_effort`. On an allowlisted
 task a signed-in run reaches `api2.cursor.sh` (a models call on 2026-11-16 connected
 to an address of that host) and its installer fetches the package from

@@ -350,6 +350,8 @@ def parse_cursor_models(
         slug, display_name = match.groups()
         if slug in seen:
             raise ValueError("the listing repeated a slug")
+        # Review (2026-11-17), shown invalid: this is the existing shared
+        # catalog ceiling, the same check parse_tab_separated already applies.
         if len(seen) >= _SAFETY_CEILING:
             raise OverflowError("the listing exceeded the catalog ceiling")
         seen.add(slug)

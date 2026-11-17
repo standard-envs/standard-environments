@@ -169,6 +169,7 @@ async def _seed(
     secret: str,
     user_id: str = "lister",
     request: bool = True,
+    kind: CredentialKind = CredentialKind.OAUTH_SUBSCRIPTION,
 ) -> UUID:
     """Register a sign-in and, with `request`, queue its listing."""
     async with sessions() as session, session.begin():
@@ -180,7 +181,7 @@ async def _seed(
             store,
             user_id=user_id,
             provider=provider,
-            kind=CredentialKind.OAUTH_SUBSCRIPTION,
+            kind=kind,
             secret=secret,
             salt=SALT,
             label=f"{harness} sign-in",
@@ -233,6 +234,41 @@ async def test_one_sweep_lists_a_requested_agy_pair_and_clears_it(
     assert entry["models"][0]["id"] == "gemini-3.8-flash"
     assert entry["models"][0]["efforts"] == ["high", "medium", "low"]
     assert row.requested == []
+
+
+async def test_a_cursor_list_is_stored_under_the_unversioned_key(
+    isolated_engine, sessions, store, tmp_path, http
+) -> None:
+    """Cursor's binary reports a version, and the list is still stored at `*`."""
+    credential_id = await _seed(
+        sessions,
+        store,
+        harness="cursor-cli",
+        version="*",
+        provider=CredentialProvider.CURSOR,
+        secret="crsr_" + "Q4mZ7pL" * 7,
+        kind=CredentialKind.API_KEY,
+    )
+    listing = (
+        'test -n "$CURSOR_API_KEY" || exit 9\n'
+        "printf '%s\\n' 'Available models' "
+        "'grok-4.7-high-fast - Grok 4.7 High Fast'\n"
+    )
+    cli = FakeCli(tmp_path, listing, "2026.11.13-eacade1")
+
+    listed = await run_listing_sweep(
+        _deps(isolated_engine, store, tmp_path, cli, http), limit=2
+    )
+
+    assert listed == 1
+    assert cli.calls == ["cursor-cli"]
+    async with sessions() as session:
+        row = await read_listing(session, user_id="lister", harness="cursor-cli")
+    assert list(row.versions) == ["*"]
+    entry = row.versions["*"][str(credential_id)]
+    assert entry["reason"] is None
+    assert entry["reported_version"] == "2026.11.13-eacade1"
+    assert entry["models"][0]["id"] == "grok-4.7-high-fast"
 
 
 async def test_a_sweep_removes_homes_a_crashed_listing_left(
