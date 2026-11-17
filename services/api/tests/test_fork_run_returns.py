@@ -488,6 +488,32 @@ async def test_a_fork_keeping_a_pushed_edit_through_an_update_is_refused(
     assert "was edited" in answer.json()["detail"]
 
 
+async def test_a_fork_caught_up_to_a_newer_version_is_not_returned_onto_its_lineage(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    """A pushed edit equal to the origin's v2 is caught up to it with no new version;
+    with v1 deleted its files are v2's but its lineage names v1, so it is refused."""
+    origin = await _library_origin(session, bundle_storage, tmp_path / "v1")
+    fork_id, _ = await _fork_into_benchmark(client, origin)
+    first = await session.get(Task, UUID(fork_id))
+    assert first is not None
+    same = {DOCKERFILE: FIXED_DOCKERFILE}
+    pushed = await _push(
+        session, bundle_storage, tmp_path / "push", first.qualified_name, same
+    )
+    await _library_origin(session, bundle_storage, tmp_path / "v2", same)
+    caught = await _update(client, str(pushed.task_id))
+    assert caught.status_code == 200, caught.text
+    assert caught.json()["task_id"] == str(pushed.task_id)
+    await remove_version(session, first)
+
+    answer = await _return(client, str(pushed.task_id))
+
+    assert answer.status_code == 422, answer.text
+    assert "was edited" in answer.json()["detail"]
+    assert (await session.scalars(sa.select(TaskRunReturn))).all() == []
+
+
 async def test_reading_a_family_stays_on_the_family_indexes(session) -> None:
     """Both arms reach a pinned family by index, so no read scans all of `tasks`."""
     for planner_method in ("seqscan", "hashjoin", "mergejoin"):
