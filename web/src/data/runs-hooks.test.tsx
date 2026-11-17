@@ -774,3 +774,64 @@ describe("a search the replica keeps live", () => {
     expect(streamSubjects()).toEqual(["job_stage:00000000-0000-4000-8000-000000000001", "job_stage:00000000-0000-4000-8000-000000000002", RUNS]);
   });
 });
+
+// A regrade rewrites a finished run's reward, which REST orders by, and emits only that job's stage event; `user_runs:` reaches only the run's owner.
+describe("a reward-sorted page REST answers keeps every listed run on its stage subject", () => {
+  const finished = (n: number) => ({ jobId: rowId(n), status: "succeeded" });
+  const stageOf = (n: number) => `job_stage:${rowId(n)}`;
+
+  it.each([
+    ["a search, the replica connected but silent past the deadline", { q: "gpt", sort: "reward" }, () => { replica.connected = true; }],
+    ["a search, the replica not connected", { q: "gpt", sort: "reward" }, () => {}],
+    ["a search, the replica's grant revoked", { q: "gpt", sort: "reward" }, () => { replica.byIds = { zeroReadRevokedAt: 1 }; }],
+    ["a list with Only mine cleared", { sort: "reward" }, () => {}],
+    ["a list with Only mine cleared, the replica connected but silent", { sort: "reward" }, () => { replica.connected = true; }],
+    ["a list with Only mine checked", { sort: "reward", submittedBy: VIEWER }, () => {}],
+  ] as const)("holds a finished run's stage subject on %s, so a regrade re-reads the page", async (_name, query, setReplica) => {
+    const read = vi.spyOn(api, "fetchRuns").mockResolvedValue(page([finished(1)]));
+    setReplica();
+    const { Wrapper } = liveWrapper();
+    renderHook(() => useRuns(VIEWER, query), { wrapper: Wrapper });
+    await settle();
+    expect(streamSubjects()).toEqual([stageOf(1), RUNS]);
+    await act(async () => { emitChange([stageOf(1)]); await vi.advanceTimersByTimeAsync(1); });
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["a list", { sort: "reward" }],
+    ["a search", { q: "gpt", sort: "reward" }],
+  ] as const)("holds one stage subject for each run of a full page on %s, and no more", async (_name, query) => {
+    const items = Array.from({ length: api.RUN_PAGE_SIZE }, (_, i) => finished(i + 1));
+    vi.spyOn(api, "fetchRuns").mockResolvedValue(page(items));
+    const { Wrapper } = liveWrapper();
+    renderHook(() => useRuns(VIEWER, query), { wrapper: Wrapper });
+    await settle();
+    expect(streamSubjects()).toEqual([...items.map((_, i) => stageOf(i + 1)), RUNS]);
+    expect(streamSubjects()).toHaveLength(api.RUN_PAGE_SIZE + 1);
+  });
+
+  it("holds the same stage subjects when the replica's rows arrive after the fallback, so the stream is not reopened", async () => {
+    vi.spyOn(api, "fetchRuns").mockResolvedValue(page([finished(1)]));
+    replica.connected = true;
+    const { Wrapper } = liveWrapper();
+    const view = renderHook(() => useRuns(VIEWER, { q: "gpt", sort: "reward" }), { wrapper: Wrapper });
+    await settle();
+    expect(streamSubjects()).toEqual([stageOf(1), RUNS]);
+    replica.byIds = [stored(1, "succeeded")];
+    view.rerender();
+    await settle();
+    expect(streamSubjects()).toEqual([stageOf(1), RUNS]);
+  });
+
+  it.each([
+    ["submitted_at", [RUNS]],
+    ["status", [`user:${VIEWER}`, RUNS]],
+  ] as const)("holds no stage subject for a finished run on a list sorted by %s, which a regrade does not reorder", async (sort, subjects) => {
+    vi.spyOn(api, "fetchRuns").mockResolvedValue(page([finished(1)]));
+    const { Wrapper } = liveWrapper();
+    renderHook(() => useRuns(VIEWER, { sort }), { wrapper: Wrapper });
+    await settle();
+    expect(streamSubjects()).toEqual(subjects);
+  });
+});
