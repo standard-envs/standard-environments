@@ -1,0 +1,20 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-followup-b-2147-text"
+  at: "2026-11-17T12:54:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the replica-answers-a-list paragraph (lines 381-386) against useRuns and orderStageSubjects in web/src/data/runs-hooks.ts (the stage subjects are held only when viaRest), the runs.list order in services/zero/src/queries.ts (hasReward, then bestReward) and the rows run_list_rows.py reads (best_display_reward, trial_rewards), and against the 2147 walk record .notes/plans/sonnet4-walk-2147.md state B. Did not run a regrade through the real route, ran no test, and did not re-read the rest of the note."
+  details: "The paragraph gains two sentences: a list the replica answers holds none of the stage subjects, and one run regraded into its top 50 showed there at once in one walk on one local stack with a hand-written regrade and no test, so it is observed once, not proven."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/eq-followup-b-2147-text"
+  at: "2026-11-17T12:54:45Z"
+  kind: reread
+  status: pass
+  method: "Read the live-listening passage (lines 1422-1436) against useRuns in web/src/data/runs-hooks.ts, where the stage subjects are held only when REST reads the page; searched the body for orderStageSubjects, job_stage, off the page, off-page, regrade into, replica answers, runs-hooks and stage of each finished run and read each hit. The rest of the 2,260-line note was not re-read."
+  details: "The reward-sort sentence now says a page REST reads, as live-events.md does, because a list the replica answers holds no stage subject."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/eq-followup-b-2147-text"
+  at: "2026-11-17T12:54:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because it lists okf/architectures/live-events.md as a resource (line 9), which this PR edits. Searched the body for live-events, runs-hooks, job_stage, off the page, off-page, regrade and replica: the only hit is the resource line. The rest of the note was not read."

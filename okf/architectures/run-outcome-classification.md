@@ -1428,7 +1428,7 @@ also pauses older-page refresh and continuation reads. Taxonomy, corpus and othe
 benchmark queries do not listen. The shared Runs hook listens to the viewer's runs and to
 each listed run still moving, for every caller; since 2026-11-06, while Zero carries the
 listed runs' status, a moving run is heard only when its stage moves (`job_stage:`,
-`okf/architectures/live-events.md`). A page sorted by reward, a search or a list, also hears the
+`okf/architectures/live-events.md`). A page REST reads sorted by reward, a search or a list, also hears the
 stage of each finished run it lists (2026-11-17), since a regrade rewrites a finished run's reward.
 
 Dates on these views are shown in the viewer's own time zone with the zone named
