@@ -495,13 +495,29 @@ async def test_an_origin_change_to_a_file_the_digest_skips_reaches_the_forks_ver
 
 
 @pytest.mark.parametrize(
-    ("owner", "archived"), [(FORKER, False), (FORKER, True), (ADMIN, False)]
+    ("owner", "state", "refused"),
+    [
+        (FORKER, ("published",), True),
+        (FORKER, ("published", "archived"), True),
+        (FORKER, ("archived",), True),
+        (FORKER, ("deleting",), True),
+        (ADMIN, ("published",), False),
+        (ADMIN, ("published", "archived"), True),
+        (ADMIN, ("deleting",), True),
+    ],
 )
-async def test_a_version_a_published_benchmark_pins_takes_new_modes_only_from_an_admin(
-    session, client, users, bundle_storage, tmp_path: Path, owner: str, archived: bool
+async def test_a_benchmark_a_save_leaves_on_a_version_keeps_it_through_an_update(
+    session,
+    client,
+    users,
+    bundle_storage,
+    tmp_path: Path,
+    owner: str,
+    state: tuple[str, ...],
+    refused: bool,
 ) -> None:
-    """A published benchmark, archived or not, keeps the version it was published with,
-    so only an admin owner's update writes the origin's mode onto that version."""
+    """A benchmark a save leaves on the version (repoint_members) keeps its files, so
+    the update is refused; members are their owner's versions, so it is the caller's."""
     origin = await _origin(session, bundle_storage, tmp_path / "v1")
     fork_id, benchmark_id = await _fork_into_benchmark(client, origin, user=owner)
     draft = await _edit(client, fork_id, "instruction.md", "Shared wording.\n", owner)
@@ -509,8 +525,13 @@ async def test_a_version_a_published_benchmark_pins_takes_new_modes_only_from_an
     assert await _member_ids(session, benchmark_id) == [UUID(edited_id)]
     benchmark = await session.get(CustomBenchmark, UUID(benchmark_id))
     assert benchmark is not None
-    benchmark.visibility, benchmark.published_at = "public", datetime.now(UTC)
-    benchmark.archived_at = datetime.now(UTC) if archived else None
+    now = datetime.now(UTC)
+    if "published" in state:
+        benchmark.visibility, benchmark.published_at = "public", now
+    if "archived" in state:
+        benchmark.archived_at = now
+    if "deleting" in state:
+        benchmark.deletion_started_at = now
     await session.commit()
     await _origin(
         session,
@@ -526,10 +547,11 @@ async def test_a_version_a_published_benchmark_pins_takes_new_modes_only_from_an
     assert edited is not None
     await session.refresh(edited)
     mode = (await _modes(bundle_storage, edited))[TEST_SH]
-    if owner == FORKER:
+    if refused:
         assert applied.status_code == 409, applied.text
-        assert applied.json()["detail"].startswith(
-            'the published benchmark "Tuning set" pins this version'
+        assert applied.json()["detail"] == (
+            'the benchmark "Tuning set" keeps this version, so this update cannot '
+            "change its files in place"
         )
         assert mode == 0o644
     else:

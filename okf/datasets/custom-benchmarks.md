@@ -804,9 +804,10 @@ validation resumes. The mint resolves the bundle's declared domain and category
 through the taxonomy registry, as ingest does, so the version stores labels. The mint then copies the controlled taxonomy of its base over them, or of the parent on a fork draft's first save, so a saved or approved edit keeps its row's labels even though its bytes changed. It inherits the base's image bindings for the references
 it still uses; a fork draft's save inherits its parent's the same way, as a one-step fork does. The draft's base moves to the new version, so the
 same draft saves again as the one after. A fork draft's lineage cannot change, so its next
-save answers 409 and the next version is edited from the saved task's own draft. Each live benchmark holding the old version that the saver owns or may edit
-moves to the new one and gets a fresh `updated_at`; an archived one keeps
-the version it held.
+save answers 409 and the next version is edited from the saved task's own draft. Each benchmark holding the old version that `moves_on_save` selects
+moves to the new one and gets a fresh `updated_at`: the old version's owner's live benchmarks the
+saver may edit, published ones only when an admin saves. Archived ones, ones being deleted, ones the
+saver may not edit and (for a non-admin) published ones keep the version they held.
 A push of the owner's next version (`se push`: an upload session's
 `POST /uploads/{id}/finalize`, or `POST /bundles` for a packed bundle) is followed
 the same way (`private_versions.follow_pushed_version`, which the save shares): after
@@ -1157,11 +1158,14 @@ from a draft included, as its link to that revision covers only the Harbor diges
 saves, above): its `archive_digest`
 moves to the merged manifest under the row lock `_sources` already holds (the column is in no unique
 index, so the update needs no stronger lock than FOR NO KEY UPDATE), and a clean draft follows it
-through `_follow_draft` as after a save. While a published benchmark, archived or not
-(`published_benchmark()`, the SQL form of `is_published`, which its lock follows) holds that version, `_refuse_published` refuses this with 409 unless the caller is an admin, the
-rule `repoint_members` applies to a save: the published benchmark keeps the version it was
-published with. The reason names the benchmark when the caller can read it (`benchmark_access`),
-else "a published benchmark pins this version"; the lookup takes no lock. Runs already launched keep the manifest their run group
+through `_follow_draft` as after a save. While a benchmark that a save would leave on that version holds it (not `moves_on_save`,
+the predicate `repoint_members` uses: an archived one, one being deleted, or a published one unless
+the caller is an admin), `_refuse_kept` refuses this with 409, admins included where a save would
+leave the benchmark too. Members are versions their benchmark's owner contributed (`_owned_versions`,
+`append_forks`, and a save keeps the draft's contributor) and Update is owner-only, so each holder is
+the caller's own and the reason names it. The `benchmark_access` check, ordered by its label since an
+admin's is a bare `true` that ORDER BY refuses, still keeps a name from a caller who could not open it
+("a benchmark keeps this version"). The lookup takes no lock. Runs already launched keep the manifest their run group
 pinned, and a grading retry that named the earlier manifest still binds its grader to this
 version on Batch ingest (`okf/architectures/two-vm-gcp-batch.md`;
 `test_a_regrade_keeps_its_version_after_an_update_moves_its_manifest`). A gate queued before
@@ -1192,8 +1196,8 @@ The preview refuses it too, so the dialog shows that reason instead of a plan th
 refusals: the target moved past `to_version` since the preview; an earlier version of the fork
 already holds the merged digest exactly ("already has exactly this content"), since `tasks.digest`
 is unique (so the chip stays when the origin's copy wins and returns the fork to bytes an earlier
-version holds); a non-admin's in-place update of a version a published benchmark holds (above;
-`test_a_version_a_published_benchmark_pins_takes_new_modes_only_from_an_admin`); the fork is
+version holds); an in-place update of a version a benchmark keeps through a save (above;
+`test_a_benchmark_a_save_leaves_on_a_version_keeps_it_through_an_update`); the fork is
 superseded; the fork is current or not a fork. `test_fork_update.py` and `test_fork_updates_edge_cases.py` cover each rule. The Update
 button (`components/fork-update.tsx`) sits beside the chip in the task page header and in every
 `TaskSetTable` row except where the row menu offers the update (the Tasks tab of a custom benchmark

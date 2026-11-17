@@ -48,12 +48,6 @@ def is_published(benchmark: CustomBenchmark) -> bool:
     return benchmark.visibility == "public"
 
 
-def published_benchmark() -> sa.ColumnElement[bool]:
-    """`is_published` in SQL: the selected benchmark is published, live or not, so what
-    it holds changes only as its lock allows."""
-    return CustomBenchmark.visibility == "public"
-
-
 def unapproved_origin(task_id: Any) -> sa.ColumnElement[bool]:
     """Whether the task is a generated task whose security review has not passed."""
     return (
