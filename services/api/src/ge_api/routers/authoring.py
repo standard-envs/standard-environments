@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -49,7 +49,6 @@ from ge_api.authoring_schemas import (
 from ge_api.db.tables import (
     CatalogApp,
     CatalogAppCredential,
-    DraftRevision,
     EnvironmentImage,
     EnvironmentImageContractCheck,
     ImageBuildSpec,
@@ -75,7 +74,7 @@ from ge_api.services.app_selection import (
     restore_app_selection_base,
 )
 from ge_api.services.authored_runs import (
-    authored_revision_run_status,
+    authored_revision_run_statuses,
     authored_task_run_status,
 )
 from ge_api.services.authoring import (
@@ -206,27 +205,51 @@ def _draft_response(draft: AuthoringDraft) -> AuthoringDraftRead:
     )
 
 
+async def _draft_detail_responses(
+    session: DbSession, drafts: Sequence[AuthoringDraft]
+) -> list[AuthoringDraftDetailRead]:
+    """Each draft's detail, from one query for submissions and one for run statuses."""
+    if not drafts:
+        return []
+    submissions = {
+        submission.draft_revision_id: submission
+        for submission in await session.scalars(
+            sa.select(Submission).where(
+                Submission.draft_revision_id.in_(
+                    [draft.current_revision_id for draft in drafts]
+                )
+            )
+        )
+    }
+    statuses = await authored_revision_run_statuses(
+        session,
+        [(d.current_revision_id, d.harbor_digest, d.contributor_id) for d in drafts],
+    )
+    details = []
+    for draft in drafts:
+        submission = submissions.get(draft.current_revision_id)
+        details.append(
+            AuthoringDraftDetailRead(
+                **_draft_response(draft).model_dump(),
+                contributor_id=draft.contributor_id,
+                updated_at=draft.updated_at,
+                state=(
+                    submission.state if submission is not None else ReviewState.DRAFT
+                ),
+                submission_id=(
+                    submission.submission_id if submission is not None else None
+                ),
+                author_run_status=statuses[draft.current_revision_id],
+            )
+        )
+    return details
+
+
 async def _draft_detail_response(
     session: DbSession, draft: AuthoringDraft
 ) -> AuthoringDraftDetailRead:
-    submission = await session.scalar(
-        sa.select(Submission).where(
-            Submission.draft_revision_id == draft.current_revision_id
-        )
-    )
-    revision = await session.get(DraftRevision, draft.current_revision_id)
-    if revision is None:
-        raise RuntimeError(f"draft {draft.draft_id} has no current revision")
-    return AuthoringDraftDetailRead(
-        **_draft_response(draft).model_dump(),
-        contributor_id=draft.contributor_id,
-        updated_at=draft.updated_at,
-        state=submission.state if submission is not None else ReviewState.DRAFT,
-        submission_id=(submission.submission_id if submission is not None else None),
-        author_run_status=await authored_revision_run_status(
-            session, revision, draft.contributor_id
-        ),
-    )
+    """One draft's detail, built by the list's code with a one-item list."""
+    return (await _draft_detail_responses(session, [draft]))[0]
 
 
 def _draft_gate_response(
@@ -411,8 +434,7 @@ async def list_authoring_drafts(
 ) -> list[AuthoringDraftDetailRead]:
     """My Tasks' drafts strip: drafts are private authoring state, never
     Task rows, so the task listing cannot surface them — this can."""
-    drafts = await list_drafts(session, principal)
-    return [await _draft_detail_response(session, draft) for draft in drafts]
+    return await _draft_detail_responses(session, await list_drafts(session, principal))
 
 
 @router.post(
