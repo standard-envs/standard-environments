@@ -40,7 +40,7 @@ from ge_api.leaderboard_model_schemas import (
     LeaderboardModelGroupDefinition,
     LeaderboardModelSettingsWrite,
 )
-from ge_api.services import analyze_parts
+from ge_api.services import analyze_parts, score_projection
 from ge_api.services import leaderboard_model_groups as groups
 from ge_api.services import leaderboard_model_refresh as refresh
 from ge_api.services.analyze_rebuild import rebuild_owner
@@ -1136,3 +1136,34 @@ async def test_a_failed_backfill_tries_again_on_its_own(session, users, monkeypa
     await background.drain_beside()
     await session.refresh(context.row)
     assert (len(opened), context.row.dirty) == (2, True)
+
+
+async def test_a_start_up_projection_failing_early_still_backfills_setups(
+    session, users, monkeypatch
+):
+    """A start-up step before the setup backfill fails, as on a database restart; the
+    whole projection runs again after its wait and marks the never-built setup."""
+    _, context = await _setup(session, "benchmark")
+    await session.execute(
+        sa.delete(AnalyzeModelStats).where(
+            AnalyzeModelStats.settings_id == context.row.id
+        )
+    )
+    context.row.computed_at = None
+    await session.flush()
+    real, calls = score_projection.backfill_stored_inputs, []
+
+    async def restarting(sessions):
+        """The first backfill fails, as while the database restarts."""
+        calls.append(1)
+        if len(calls) == 1:
+            raise ConnectionError("database restarting")
+        return await real(sessions)
+
+    monkeypatch.setattr(score_projection, "backfill_stored_inputs", restarting)
+    monkeypatch.setattr(background, "FIRST_RETRY_WAIT", 0.0)
+    with pytest.raises(ConnectionError):
+        await score_projection.project_queued(worker_sessions(session))
+    await background.drain_beside()
+    await session.refresh(context.row)
+    assert (len(calls), context.row.dirty) == (2, True)

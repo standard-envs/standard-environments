@@ -104,7 +104,8 @@ whose saved tasks are unavailable, keeps no row. The score worker's start runs
 (`computed_at` null, as the migration leaves every setup) and with no row; a setup whose
 build stored nothing is left for a change to mark. No read marks such a setup since
 2026-11-16, so a backfill that fails tries again on a failure-only doubling wait
-(`retry_beside`) until it commits.
+(`retry_beside`) until it commits. A start-up step before it that fails (`project_queued`) arms
+the same retry of the whole start-up projection, so the backfill still runs.
 
 A REST read serves the stored page when the reader may read everything it covers
 (`leaderboard_model_groups.reads_stored_setup`): on a benchmark by Standard's rule
