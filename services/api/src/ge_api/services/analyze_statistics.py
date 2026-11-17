@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from collections.abc import Collection, Container, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Container, Iterable, Mapping, Sequence
 from decimal import Decimal
 from itertools import combinations, permutations
 from typing import Any, NamedTuple
@@ -146,24 +146,60 @@ def _ordering_shares(
     observed: np.ndarray,
     order: np.ndarray,
     threshold: float | None,
+    want_hits: bool = True,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Per row, the share of *order*'s orderings of `zy` whose |r| reaches the observed
-    |r|, and the share whose r reaches `threshold`."""
+    |r| (when wanted), and the share whose r reaches `threshold`."""
     k = zx.shape[1]
     hits, reach = np.zeros(len(zx)), np.zeros(len(zx))
     step = max(1, 2_000_000 // (len(order) * k))
     for lo in range(0, len(zx), step):
         r = np.einsum("pk,pok->po", zx[lo : lo + step], zy[lo : lo + step][:, order])
-        hits[lo : lo + step] = (
-            np.abs(r) >= np.abs(observed[lo : lo + step, None]) - 1e-12
-        ).sum(1)
+        if want_hits:
+            hits[lo : lo + step] = (
+                np.abs(r) >= np.abs(observed[lo : lo + step, None]) - 1e-12
+            ).sum(1)
         if threshold is not None:
             reach[lo : lo + step] = (r >= threshold - 1e-12).sum(1)
     return hits / len(order), reach / len(order)
 
 
+def _pair_shares(
+    x: np.ndarray,
+    i: np.ndarray,
+    j: np.ndarray,
+    observed: np.ndarray,
+    order: np.ndarray,
+    threshold: float | None,
+    want_hits: bool = True,
+) -> tuple[np.ndarray, np.ndarray]:
+    """`_ordering_shares` for the pairs of rows x[i] and x[j]: a matrix product per slab
+    of orderings gives every pair's r at once, where no row is gathered per ordering."""
+    used = np.unique(np.concatenate([i, j]))
+    at = np.full(len(x), -1)
+    at[used] = np.arange(len(used))
+    z = _standard(x[used])
+    zt = np.ascontiguousarray(z.T)
+    pi, pj, n = at[i], at[j], len(used)
+    # Pairs not asked for keep an unreachable bar, and are never read back.
+    bar = np.full((n, n), np.inf)
+    bar[pi, pj] = np.abs(observed) - 1e-12
+    hits, reach = np.zeros((n, n), dtype=np.int32), np.zeros((n, n), dtype=np.int32)
+    step = max(1, 600_000 // max(1, n * n))
+    for lo in range(0, len(order), step):
+        r = np.matmul(z, zt[order[lo : lo + step]])
+        if want_hits:
+            hits += (np.abs(r) >= bar).sum(0, dtype=np.int32)
+        if threshold is not None:
+            reach += (r >= threshold - 1e-12).sum(0, dtype=np.int32)
+    return hits[pi, pj] / len(order), reach[pi, pj] / len(order)
+
+
 def _correlation_p(
-    x: np.ndarray, y: np.ndarray, threshold: float | None = None
+    x: np.ndarray,
+    y: np.ndarray,
+    threshold: float | None = None,
+    shares: Callable[..., tuple[np.ndarray, np.ndarray]] = _ordering_shares,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Two-sided p of Pearson r between matched rows of `x` and `y` (rows by groups),
     and each row's chance of reaching `threshold` when group order means nothing."""
@@ -174,7 +210,7 @@ def _correlation_p(
         # Every ordering, counted exactly: a t test reads two five-group rows scored
         # 1, 1, 0, 0, 0 alike as p = 0, where 12 of the 120 orderings give them.
         order = np.array(list(permutations(range(k))))
-        return _ordering_shares(zx, zy, observed, order, threshold)
+        return shares(zx, zy, observed, order, threshold)
     # The t test gives p = 0 for two 14-group rows only one group solved (r = 1);
     # the orderings give 1/14, so t is held to that tie floor. Review finding (PR 1437):
     # on the 8-to-17-group stored boards, t sits within 26% of a 100,000-ordering tail,
@@ -184,8 +220,27 @@ def _correlation_p(
         return p, np.zeros(len(x))
     # The chance count is an expectation, so seeded orderings estimate it with ties.
     draws = np.random.default_rng(0).random((SAMPLED_ORDERINGS, k))
-    _, reach = _ordering_shares(zx, zy, observed, np.argsort(draws, axis=1), threshold)
-    return p, reach
+    order = np.argsort(draws, axis=1)
+    return p, shares(zx, zy, observed, order, threshold, want_hits=False)[1]
+
+
+def _pairs_correlation_p(
+    x: np.ndarray, i: np.ndarray, j: np.ndarray, threshold: float | None = None
+) -> tuple[np.ndarray, np.ndarray]:
+    """`_correlation_p` of row pairs x[i], x[j], their orderings counted together."""
+
+    def shares(
+        _zx: np.ndarray,
+        _zy: np.ndarray,
+        observed: np.ndarray,
+        order: np.ndarray,
+        threshold: float | None,
+        want_hits: bool = True,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """`_ordering_shares` over the same pairs, by `_pair_shares`."""
+        return _pair_shares(x, i, j, observed, order, threshold, want_hits)
+
+    return _correlation_p(x[i], x[j], threshold, shares)
 
 
 def family_p(row: Mapping[str, Any]) -> float:
@@ -590,7 +645,7 @@ def _duplicate_marks(
     # Review finding shown invalid (PR 1437, unbounded work): 254 tasks of seven groups,
     # the most the exact path takes, cost 1.07 s on a worker thread; the largest stored
     # board (254 tasks, five groups) costs 0.03 s, so no cap is set (2026-11-03).
-    p, reach = _correlation_p(x[i], x[j], DUPLICATE_R)
+    p, reach = _pairs_correlation_p(x, i, j, DUPLICATE_R)
     q = np.asarray(benjamini_hochberg(p.tolist()))
     high = r >= DUPLICATE_R
     return {
