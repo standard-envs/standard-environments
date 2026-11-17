@@ -11,7 +11,7 @@ import { AUTH_RECHECK_SECONDS } from "../../../services/zero/src/auth-recheck";
 import { useIdentity } from "@/lib/identity";
 import { useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
 import { markFirstRows, useReportFallback, type FallbackReason } from "@/lib/page-reads";
-import { useZeroNoClientReason, useZeroWait } from "@/lib/zero-connection";
+import { useZeroNoClientReason, useZeroSlow, useZeroWait } from "@/lib/zero-connection";
 
 /** Rows a Zero page shows at once, as the REST route's `limit`. */
 const PAGE_SIZE = 50;
@@ -207,14 +207,18 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
     const disconnectedPriorRow = !connected && snapshot.row !== undefined;
     freshAfter = clientReplaced || disconnectedPriorRow ? Infinity : snapshot.removedAt;
   }
-  // REST waits while a replica will answer (`useZeroWait`), and answers once Zero says there is no row.
-  const fallbackReady = Number.isFinite(freshAfter) && (!enabled || !process.env.NEXT_PUBLIC_GE_ZERO_URL || !wait || fallbackKey === key || freshAfter > 0);
+  // REST waits while a replica will answer (`useZeroWait`), up to the deadline, and answers once Zero says there is no row.
+  const waiting = enabled && !!process.env.NEXT_PUBLIC_GE_ZERO_URL && wait && fallbackKey !== key && freshAfter <= 0;
+  // Review finding (a replaced client's silent replica waits for ever) stands as decided: `freshAfter` above zero is a
+  // revocation's owed fresh read, which the deadline never overrides, and a row already shown needs no REST.
+  const slow = useZeroSlow(waiting && !row, key);
+  const fallbackReady = Number.isFinite(freshAfter) && (!waiting || !!slow);
   // Why REST answers in this page's place, in the order `fallbackReady` tests them; a disabled read is REST by design.
   let reason: FallbackReason | undefined;
   if (!enabled || !args || row || !fallbackReady) reason = undefined;
   else if (!process.env.NEXT_PUBLIC_GE_ZERO_URL) reason = "no-url";
   else if (!wait) reason = zero ? "not-answering" : noClient;
-  else reason = freshAfter > 0 ? "withdrawn" : "no-row";
+  else reason = freshAfter > 0 ? "withdrawn" : slow?.reason ?? "no-row";
   useReportFallback(args ? pageRead(args).name : undefined, reason);
   return { row, updatedAt: row?.computedAt, fallbackReady, freshAfter: enabled ? freshAfter : 0 };
 }

@@ -4,29 +4,14 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { ZERO_PENDING } from "./zero-connection";
 import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroAnalysisFiles, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts,useZeroCampaignCards, useZeroImprovementIssues, useZeroCampaignTasks, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay } from "./zero-reads";
+import { connectTo, openRows, pickRow, resetSync, runRow, sync } from "./zero-reads.test-support";
 
-const sync = vi.hoisted(() => ({ userId: "alice", options: [] as Record<string, unknown>[], close: vi.fn(), connect: vi.fn(), listeners: [] as ((...args: unknown[]) => void)[], queries: [] as unknown[], unsubscribe: vi.fn(), destroy: vi.fn(), connection: "connected", reason: undefined as string | undefined, connectionListeners: new Set<(state: { name: string; reason?: string }) => void>() }));
-vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: sync.userId } }) }));
-vi.mock("../../../services/zero/src/schema", () => ({ schema: {} }));
-vi.mock("../../../services/zero/src/queries", () => ({ ANALYSIS_FILE_PAGE: 2, queries: { improvementIssues: { viewport: vi.fn((args) => args) }, campaigns: { tasks: vi.fn((args) => args), viewport: vi.fn((args) => args) }, analyses: { files: vi.fn((args) => args) }, analyzeBoards: { parts: vi.fn((args) => args) }, tasks: { display: vi.fn((args) => args) }, trials: { display: vi.fn((args) => args) }, runs: { list: vi.fn((args) => args), active: vi.fn((args) => args), byIds: vi.fn((args) => args) } } }));
-vi.mock("@rocicorp/zero", () => ({
-  Zero: class {
-    connection = { connect: sync.connect, state: { get current() { return { name: sync.connection, reason: sync.reason }; },
-      /** Report each connection-state change until unsubscribed. */
-      subscribe: (listener: (state: { name: string }) => void) => { sync.connectionListeners.add(listener); return () => { sync.connectionListeners.delete(listener); }; } } };
-    /** Record credentials and storage selected by the actual provider. */
-    constructor(options: Record<string, unknown>) { sync.options.push(options); }
-    /** Register real hook listeners without a network cache. */
-    materialize(query: unknown) { sync.queries.push(query); return { addListener: (listener: (...args: unknown[]) => void) => { sync.listeners.push(listener); return sync.unsubscribe; }, destroy: sync.destroy }; }
-    /** Release the old user's in-memory replica. */
-    close() { sync.close(); return Promise.resolve(); }
-  },
-}));
+vi.mock("@/lib/identity", async () => (await import("./zero-reads.test-support")).identityModule);
+vi.mock("../../../services/zero/src/schema", async () => (await import("./zero-reads.test-support")).schemaModule);
+vi.mock("../../../services/zero/src/queries", async () => (await import("./zero-reads.test-support")).queriesModule);
+vi.mock("@rocicorp/zero", async () => (await import("./zero-reads.test-support")).zeroModule);
 
-afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); sync.options.length = 0; sync.listeners.length = 0; sync.queries.length = 0; sync.close.mockClear(); sync.unsubscribe.mockClear(); sync.destroy.mockClear(); sync.userId = "alice"; sync.connection = "connected"; sync.connectionListeners.clear(); });
-/** Move the fake replica to a connection state and tell every subscriber. */
-const connectTo = (name: string, reason?: string) => { sync.connection = name; sync.reason = reason; for (const listener of [...sync.connectionListeners]) listener({ name, reason }); };
-afterEach(() => { sync.connection = "connected"; sync.reason = undefined; });
+afterEach(resetSync);
 
 it("leaves sync disabled without the explicit URL flag", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "");
@@ -280,12 +265,6 @@ it("keeps a list's rows through a disconnect and the reconnect's re-sync, until 
   expect(screen.getByTestId("cards")).toHaveTextContent("c1,c3");
 });
 
-/** The opener the hook takes, so a module-level one keeps the hook's effect from restarting. */
-type OpenRows = Parameters<typeof useZeroRows<{ jobId: string }>>[1];
-/** Open one id's view on the fake replica. */
-const openRows: OpenRows = (zero, id) => zero.materialize({ id } as never, { ttl: 60 }) as ReturnType<OpenRows>;
-/** A row as it is. */
-const pickRow = <Row,>(row: Row): Row => row;
 
 it.each([[true, "a1"], [false, "pending"]])("with keepWhilePending %s, a new id reads %s until its own first complete answer", async (keep, between) => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
@@ -335,8 +314,6 @@ it("refuses to name both empty-answer policies", () => {
   expect(both.keepWhilePending).toBeUndefined();
 });
 
-/** A stored run row with only the columns a cursor reads. */
-const runRow = (jobId: string) => ({ jobId, row: {}, submittedAt: 1, statusRank: 0, hasReward: false, bestReward: undefined });
 /** Show a hook's answer as the ids it holds or the word for what it returned instead. */
 const shownRuns = (rows: unknown) => (rows === ZERO_PENDING ? "pending" : rows === undefined ? "rest" : Array.isArray(rows) ? rows.map((row) => row.jobId).join(",") || "empty" : "revoked");
 
@@ -683,30 +660,6 @@ it("caps a long skew backoff at the longest delay a timer takes, so it never fir
     act(() => skew(17));
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
     expect(sync.options).toHaveLength(18);
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
-it("reads REST once a token mint hangs past Zero's own connect deadline", async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
-  try {
-    vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-    // A mint that never answers, as fetch behaves: only its signal ends it.
-    vi.stubGlobal("fetch", vi.fn((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
-      init.signal?.addEventListener("abort", () => reject(new DOMException("The operation was aborted.", "AbortError")));
-    })));
-    /** Show whether the board-parts read waits, reads REST, or has rows. */
-    function Probe() {
-      const parts = useZeroBoardParts("b1", true);
-      return <span data-testid="parts">{parts === ZERO_PENDING ? "pending" : parts === undefined ? "rest" : "rows"}</span>;
-    }
-    render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
-    expect(screen.getByTestId("parts")).toHaveTextContent("pending");
-    await act(async () => { await vi.advanceTimersByTimeAsync(9_000); });
-    expect(screen.getByTestId("parts")).toHaveTextContent("pending");
-    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
-    expect(screen.getByTestId("parts")).toHaveTextContent("rest");
   } finally {
     vi.useRealTimers();
   }

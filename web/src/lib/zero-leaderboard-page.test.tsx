@@ -5,7 +5,7 @@ import { pageKey } from "../../../services/zero/src/queries";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { groupChangedAt, pageForRead, ROW_HOLD_MS, useRestFollowsStoredRow, useZeroLeaderboardPage, type ZeroPageInput } from "./zero-leaderboard-page";
 import { PAGE_BENCHMARK, pageReplica, pageRow } from "./zero-leaderboard-page.test-support";
-import { ZeroNoClientContext, ZeroReadStartingContext } from "./zero-connection";
+import { ZERO_WAIT_DEADLINE_MS, ZeroNoClientContext, ZeroReadStartingContext } from "./zero-connection";
 import { markContent, startNavigation } from "./page-reads";
 import { fallbacks, loads, visitFresh } from "@/test/beacons";
 import type { LeaderboardReason } from "./zero-fallback.test-support";
@@ -547,37 +547,77 @@ it("keeps the page it was showing through a reconnect and reads no REST meanwhil
   expect(out().computed).toBe(new Date(2000).toISOString());
 });
 
-it("waits for a connected replica's answer with no fixed delay, then reads REST once it answers none", () => {
+it("waits for a connected replica's answer within the deadline, then reads REST once it answers none", () => {
   vi.useFakeTimers();
   const replica = pageReplica(() => undefined);
   replica.publish(() => undefined, "unknown");
   synced.zero = replica;
   render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
-  act(() => { vi.advanceTimersByTime(10_000); });
+  act(() => { vi.advanceTimersByTime(ZERO_WAIT_DEADLINE_MS - 1); });
   expect(out().fallback).toBe(false);
   act(() => replica.publish(() => undefined, "complete"));
   expect(out().ids).toBeUndefined();
   expect(out().fallback).toBe(true);
 });
 
-it("waits through the replica's first connect attempt and reads REST once an attempt fails", () => {
+it("reads REST once a connected replica has delivered nothing for the deadline, and shows its row when it comes", () => {
+  vi.useFakeTimers();
+  const replica = pageReplica(() => undefined);
+  replica.publish(() => undefined, "unknown");
+  synced.zero = replica;
+  render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
+  act(() => { vi.advanceTimersByTime(ZERO_WAIT_DEADLINE_MS); });
+  expect(out().fallback).toBe(true);
+  act(() => replica.publish((args) => pageRow(args), "complete"));
+  expect(out().ids).toBeDefined();
+});
+
+it("keeps the fresh-read boundary a replaced client leaves past the deadline", () => {
+  vi.useFakeTimers();
+  synced.zero = pageReplica();
+  const view = render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
+  expect(out().ids).toBeDefined();
+  const second = pageReplica(() => undefined);
+  second.publish(() => undefined, "unknown");
+  synced.zero = second;
+  view.rerender(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
+  act(() => { vi.advanceTimersByTime(ZERO_WAIT_DEADLINE_MS + 1); });
+  expect(out().ids).toBeUndefined();
+  expect(out().fallback).toBe(false);
+});
+
+it("waits through the replica's first connect attempt within the deadline and reads REST once an attempt fails", () => {
   vi.useFakeTimers();
   const replica = pageReplica(() => undefined);
   replica.connecting();
   synced.zero = replica;
   render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
-  act(() => { vi.advanceTimersByTime(10_000); });
+  act(() => { vi.advanceTimersByTime(ZERO_WAIT_DEADLINE_MS - 1); });
   expect(out().fallback).toBe(false);
   act(() => replica.connecting("ConnectTimeout"));
   expect(out().fallback).toBe(true);
 });
 
-it("waits while the provider is still starting the replica, and reads REST when none is coming", () => {
+it("waits while the provider is still starting the replica within the deadline, and reads REST when none is coming", () => {
   vi.useFakeTimers();
   const view = render(<ZeroReadStartingContext.Provider value><Probe input={{ benchmarkId: PAGE_BENCHMARK }} /></ZeroReadStartingContext.Provider>);
-  act(() => { vi.advanceTimersByTime(10_000); });
+  act(() => { vi.advanceTimersByTime(ZERO_WAIT_DEADLINE_MS - 1); });
   expect(out().fallback).toBe(false);
   view.rerender(<ZeroReadStartingContext.Provider value={false}><Probe input={{ benchmarkId: PAGE_BENCHMARK }} /></ZeroReadStartingContext.Provider>);
+  expect(out().fallback).toBe(true);
+});
+
+it("keeps REST answering when the viewer's first replica mounts after the deadline and stays silent", () => {
+  vi.useFakeTimers();
+  const view = render(<ZeroReadStartingContext.Provider value><Probe input={{ benchmarkId: PAGE_BENCHMARK }} /></ZeroReadStartingContext.Provider>);
+  act(() => { vi.advanceTimersByTime(ZERO_WAIT_DEADLINE_MS + 1); });
+  expect(out().fallback).toBe(true);
+  const replica = pageReplica(() => undefined);
+  replica.publish(() => undefined, "unknown");
+  synced.zero = replica;
+  view.rerender(<ZeroReadStartingContext.Provider value={false}><Probe input={{ benchmarkId: PAGE_BENCHMARK }} /></ZeroReadStartingContext.Provider>);
+  expect(out().fallback).toBe(true);
+  act(() => { vi.advanceTimersByTime(ZERO_WAIT_DEADLINE_MS + 1); });
   expect(out().fallback).toBe(true);
 });
 
@@ -700,6 +740,20 @@ describe("fallback reasons", () => {
     expect(fallbacks()).toEqual([]);
     act(() => { vi.advanceTimersByTime(ROW_HOLD_MS); });
     expect(fallbacks()).toEqual(["leaderboards.page: withdrawn"]);
+  });
+
+  it("reports a connected replica silent for the deadline as slow, once, and not as no-row", () => {
+    vi.useFakeTimers();
+    const replica = pageReplica(() => undefined);
+    replica.publish(() => undefined, "unknown");
+    synced.zero = replica;
+    render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
+    act(() => { vi.advanceTimersByTime(ZERO_WAIT_DEADLINE_MS - 1); });
+    expect(fallbacks()).toEqual([]);
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(fallbacks()).toEqual(["leaderboards.page: slow"]);
+    act(() => { vi.advanceTimersByTime(ZERO_WAIT_DEADLINE_MS); });
+    expect(fallbacks()).toEqual(["leaderboards.page: slow"]);
   });
 
   it("reports a replica that cannot connect as not-answering", () => {

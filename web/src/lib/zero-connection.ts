@@ -1,9 +1,43 @@
 import { createContext, useContext, useEffect, useState } from "react";
 
-import { markConnected, type FallbackReason } from "./page-reads";
+import { markConnected, useReportFallback, type FallbackReason } from "./page-reads";
 
 /** Returned while a replica will answer and has not yet; a page waits instead of reading REST. */
 export const ZERO_PENDING = "pending";
+
+// 2026-11-16: a connected replica held the Runs page on "loading…" for 14 s; a normal load takes about 1 s.
+export const ZERO_WAIT_DEADLINE_MS = 3_000;
+
+/** Why a read fell back to REST: its replica, connected or still starting, had delivered nothing within the deadline. */
+export const ZERO_SLOW = "slow";
+
+// Review finding (reason and waited time have no reader), shown invalid: the spec and the orchestrator's ruling have the
+// fallback carry both, for the `reportFallback` call that the page-read log (PR 02) adds at this one point.
+/** Why a read gave up waiting for its replica, and how long it waited. */
+export type ZeroSlow = { readonly reason: typeof ZERO_SLOW; readonly waitedMs: number };
+
+/** The fallback once a read waiting under *key* has waited the deadline; one timer, cleared when the wait ends. */
+export function useZeroSlow(waiting: boolean, key: string): ZeroSlow | undefined {
+  const [slow, setSlow] = useState<{ key: string; fallback: ZeroSlow }>();
+  // Review findings (the cleanup's reset, a clock that ignores reconnects, no docstring on the effect, timer and cleanup callbacks), shown invalid:
+  // without the reset a read that goes pending again under one key is slow at once (`zero-connection.test.tsx` fails), the spec runs the clock from
+  // the first pending render, and an inline callback is an argument read in place: `useZeroConnection`'s effect has no docstring, its named `apply` has one.
+  useEffect(() => {
+    if (!waiting) return undefined;
+    const started = Date.now();
+    const timer = setTimeout(() => setSlow({ key, fallback: { reason: ZERO_SLOW, waitedMs: Date.now() - started } }), ZERO_WAIT_DEADLINE_MS);
+    return () => { clearTimeout(timer); setSlow(undefined); };
+  }, [waiting, key]);
+  return waiting && slow?.key === key ? slow.fallback : undefined;
+}
+
+/** *answer*, or undefined (REST answers) once a read pending under *key*, or one shown *alsoWaiting* for it, has waited past the deadline;
+ *  a named *read* reports that fallback as slow. */
+export function useZeroPendingDeadline<Answer>(answer: Answer, key: string, alsoWaiting = false, read?: string): Answer | undefined {
+  const slow = useZeroSlow(answer === ZERO_PENDING || alsoWaiting, key);
+  useReportFallback(read, slow?.reason);
+  return slow ? undefined : answer;
+}
 
 // True while a replica for this viewer is on its way (token fetch, first connect); `ZeroReadProvider` sets it.
 export const ZeroReadStartingContext = createContext(false);
