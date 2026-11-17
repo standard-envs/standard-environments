@@ -436,6 +436,34 @@ async def test_failed_database_operation_retries_without_a_new_notification(
     assert delays == [1, 2, 4, 8, 16, 32, 64]
 
 
+async def test_a_new_request_ends_a_failure_wait_before_it_expires(queue, monkeypatch):
+    """No reconcile row remains, so a committed request's notice is what ends a long
+    failure wait and starts the next pass."""
+    original = preparation.prepare_one_display
+    original_wait = preparation._wait_for_display_change
+    failed = False
+
+    async def fail_once(*args):
+        """Fail the first pass, then serve requests as production does."""
+        nonlocal failed
+        if not failed:
+            failed = True
+            raise OSError("connection refused")
+        return await original(*args)
+
+    async def long_wait(event, stop, delay):
+        """Stretch a failure wait to 60 s so only a notice can end it in time."""
+        await original_wait(event, stop, None if delay is None else 60.0)
+
+    monkeypatch.setattr(preparation, "prepare_one_display", fail_once)
+    monkeypatch.setattr(preparation, "_wait_for_display_change", long_wait)
+    start(queue)
+    delay, _ = await asyncio.wait_for(queue.waits.get(), 5)
+    assert delay == 60.0
+    await enqueue(queue)
+    await asyncio.wait_for(queue.worked.wait(), 5)
+
+
 async def test_a_failed_retry_delay_doubles_with_no_ceiling(queue, monkeypatch):
     """A request on its tenth attempt waits 2**10 s, not a capped 300 (Code rule 12)."""
     monkeypatch.setattr(preparation, "MAX_ATTEMPTS", 12)
