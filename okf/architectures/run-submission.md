@@ -3438,7 +3438,7 @@ the row's columns, the order `list_runs` uses.
 holds the submit time and job id of the last run the page fetched, taken before the live rule
 drops any run it re-reads. So a short page can still name a next page, and a null `next_cursor`
 ends the walk. `read_runs_page` returns that key; `read_runs` keeps its `(items, total)` return
-for `GET /runs` and the other callers. The route used to take `job_id` and `submitted_at`.
+for `GET /runs` and the other callers.
 
 Until a build is recorded (next section) these routes answer from `list_runs` and
 `list_graded_runs_by_tasks`, as before, and log `run_list_live_read reason=building`. Once it
