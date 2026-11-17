@@ -48307,6 +48307,13 @@
         },
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRead"
+                }
+              }
+            },
             "description": "The fork already held the update and now follows it"
           },
           "201": {

@@ -266,6 +266,21 @@ def _update_benchmarks(
     return sa.or_(mine, sources), sa.or_(mine, edit)
 
 
+async def _followed(session: AsyncSession, principal: Principal, fork: Task) -> Task:
+    """The origin version *fork* follows, as the task pages read it."""
+    followed = await session.scalar(
+        sa.select(followed_origin()).where(Task.task_id == fork.task_id)
+    )
+    base = await session.scalar(
+        sa.select(Task).where(Task.digest == followed, visible_to(principal))
+    )
+    if base is None:
+        raise ForkUpdateRefused(
+            "this fork's origin version is not one you can open, so it has no update"
+        )
+    return base
+
+
 async def _sources(
     session: AsyncSession, principal: Principal, fork_task_id: UUID, *, lock: bool
 ) -> tuple[Task, Task, Task]:
@@ -282,16 +297,7 @@ async def _sources(
         raise ForkUpdateRefused(
             f"{fork.qualified_name} is no fork, so it has no origin to update from"
         )
-    followed = await session.scalar(
-        sa.select(followed_origin()).where(Task.task_id == fork.task_id)
-    )
-    base = await session.scalar(
-        sa.select(Task).where(Task.digest == followed, visible_to(principal))
-    )
-    if base is None:
-        raise ForkUpdateRefused(
-            "this fork's origin version is not one you can open, so it has no update"
-        )
+    base = await _followed(session, principal, fork)
     if lock:
         for org, name in sorted({(fork.org, fork.name), (base.org, base.name)}):
             await lock_task_identity(session, org, name)
@@ -303,6 +309,9 @@ async def _sources(
         )
         if fork is None:
             raise ForkUpdateMissing(f"no task {fork_task_id}")
+        # A catch-up committed during the wait moves the followed origin, not the fork
+        # row, so this read stays; it adds only a newer version of the same line.
+        base = await _followed(session, principal, fork)
     if fork.superseded_by_task_id is not None:
         raise ForkUpdateRefused("a newer version of this fork exists; update that one")
     newest = (
@@ -626,7 +635,7 @@ async def _bind_images(
 
 async def _catch_up(session: AsyncSession, fork: Task, target: Task) -> Task:
     """Record that *fork* follows *target* from its own version on, and return it
-    unchanged; a concurrent identical Update leaves the one row as it is."""
+    unchanged; the same origin again leaves the row as it is."""
     assert fork.forked_from_digest is not None, "_sources refuses a fork with no origin"
     row = pg_insert(ForkCatchup).values(
         org=fork.org,
