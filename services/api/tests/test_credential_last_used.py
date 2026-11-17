@@ -543,9 +543,8 @@ async def test_a_refused_refresh_fails_the_claim_and_stamps_nothing(
 async def test_a_later_refresh_failing_keeps_the_rotation_an_earlier_one_spent(
     isolated_engine, store, monkeypatch
 ) -> None:
-    """The first sign-in's refresh spends its single-use token and the second's gets a
-    503: the claim still fails and stamps nothing, but the first's new token is
-    stored, since the provider will not issue it twice."""
+    """The second sign-in's 503 fails the claim and stamps nothing, but the first's new
+    token is stored: its refresh spent the single-use one."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     now = int(datetime.now(UTC).timestamp())
     (first, first_ref), (second, second_ref) = await _sign_in_pair(factory, store, now)
