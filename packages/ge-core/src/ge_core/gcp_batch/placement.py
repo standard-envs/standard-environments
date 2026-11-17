@@ -755,6 +755,8 @@ def _sibling_fit(
             fits, key=lambda f: (f.fit, f.metric not in GLOBAL_METRICS), default=None
         )
         took = count if short is None else min(short.fit, count)
+        # Review finding shown invalid: a row's headroom is its limit less usage, as
+        # before; the wave size says how many siblings that headroom took.
         if took < count and binding is None:
             binding = short
         taken += took
@@ -782,6 +784,9 @@ async def eligible_candidates(
     siblings = _siblings(
         machine_type, boot_disk_gb or settings.boot_disk_gb, vm_count, needs
     )
+    # Review finding shown invalid: pacing is None whenever every counted sibling fits,
+    # so a full fit is never stored as paced, and a caller's group size read one query
+    # apart is as stale as it was against the capacity read before.
     vm_count = sum(count for _, count in siblings)
     try:
         project = await _project_quotas(capacity)

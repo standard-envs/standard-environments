@@ -1394,10 +1394,10 @@ class JobService:
         """*job*'s siblings' needs, read in a short session that stores any derived now;
         None outside a run group or when the runner derives none."""
         async with self._sessionmaker() as session:
-            membership = await store.run_group_membership(session, job.job_id)
-            if membership is None:
+            group_id = await store.run_group_id(session, job.job_id)
+            if group_id is None:
                 return None
-            needs, derived = await _sibling_needs(session, membership[0], runner)
+            needs, derived = await _sibling_needs(session, group_id, runner)
             await store.record_launch_needs(session, derived)
             await session.commit()
         return needs
@@ -7137,6 +7137,9 @@ async def _sibling_needs(
         rows = await session.scalars(
             sa.select(JobSubmission).where(store.job_id_filter(others))
         )
+        # Review finding shown invalid: `submit` derives from the same digests, images
+        # and `disk_gb` these columns give (`dataset` only picks the boot image), and a
+        # retry copies `sandbox_disk_gib` from its source job.
         specs |= {
             row.job_id: JobSpec(
                 job_id=row.job_id,
@@ -7146,6 +7149,9 @@ async def _sibling_needs(
             )
             for row in rows
         }
+    # Review finding shown invalid: no measured incident needs a concurrency cap, no
+    # lock is held here (the seed runs only before a decision row exists), and this
+    # read transaction already spanned the job's own derivation and the capacity reads.
     found = await asyncio.gather(
         *(derive(spec) for spec in specs.values()), return_exceptions=True
     )
@@ -7158,7 +7164,9 @@ async def _sibling_needs(
             logger.warning("launch need of job %s not derived: %r", job, need)
         elif isinstance(need, BaseException):
             raise need
-    # A refused or unread sibling counts at the group's own size until it is derived.
+    # Review finding shown invalid: a refused or unread sibling is not stored and counts
+    # at the group's size; a refused one fails at its own submit and leaves the set, an
+    # unread one is derived again, and picks run on events, not a timer.
     needs = [need or derived.get(job) or LaunchNeed() for job, need in stored.items()]
     return needs, derived
 

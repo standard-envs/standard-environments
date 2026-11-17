@@ -22,6 +22,7 @@ from ge_core.config import GcpBatchSettings
 from ge_core.gcp_batch.placement import BOOT_DISK_METRIC, PlacementCandidate
 from ge_core.gcp_batch.shape import LaunchNeed
 from ge_core.ports.runner import JobSpec
+from ge_worker import store
 
 
 def _two_regions(machine_type: str) -> GcpBatchSettings:
@@ -179,3 +180,33 @@ async def test_a_re_pick_counts_each_siblings_need_derived_once(session, users) 
     again, *_ = await pick(0, 3)
     assert again is not None and again.index == 1
     assert len(runner.derived) == 3
+
+
+async def test_a_re_pick_reads_its_siblings_once(session, users, monkeypatch) -> None:
+    """The re-pick reads its siblings once, with their stored needs; it never runs the
+    separate sibling count, whose number it would throw away."""
+    _, jobs = await _seed_group(session, count=2)
+    await session.commit()
+    await session.refresh(jobs[0], ["sandbox_gpus", "sandbox_images"])
+    counted: list[UUID] = []
+    real = store.run_group_vm_count
+
+    async def count(session, group_id: UUID) -> int:
+        """The real count, noting each call."""
+        counted.append(group_id)
+        return await real(session, group_id)
+
+    monkeypatch.setattr(store, "run_group_vm_count", count)
+    runner = NeedsRunner(
+        capacity=FakeCapacity(
+            {
+                "us-east1": {BOOT_DISK_METRIC: 1000.0},
+                "us-east4": {BOOT_DISK_METRIC: 1000.0},
+            }
+        ),
+        needs={j.job_id: {"boot_disk_gb": 50} for j in jobs},
+    )
+    service = _service(session, runner, gcp=_two_regions("e2-standard-4"))
+    fitted, *_ = await service._group_eligible_from(jobs[0], runner)(0, 2)
+    assert fitted is not None and fitted.available_vm_count == 2
+    assert counted == []

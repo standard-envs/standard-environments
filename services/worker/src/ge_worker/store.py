@@ -717,14 +717,19 @@ async def run_group_membership(
     """`(group_id, distinct current sibling jobs)` for a run-group child, else None.
 
     Distinct jobs, not slots: headroom sizes VMs, and one job can own several."""
-    group_id = await session.scalar(
+    group_id = await run_group_id(session, job_id)
+    if group_id is None:
+        return None
+    return group_id, await run_group_vm_count(session, group_id)
+
+
+async def run_group_id(session: AsyncSession, job_id: UUID) -> UUID | None:
+    """The run group *job_id* is a child of, or None for a solo job."""
+    return await session.scalar(
         sa.select(RunGroupAttemptExecution.group_id)
         .where(RunGroupAttemptExecution.job_id == job_id)
         .distinct()
     )
-    if group_id is None:
-        return None
-    return group_id, await run_group_vm_count(session, group_id)
 
 
 class PlacementDecision(NamedTuple):
