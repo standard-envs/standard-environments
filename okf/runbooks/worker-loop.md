@@ -515,14 +515,86 @@ since 2026-11-01 one running a single trial that needs less gets a smaller one
 measured peak (`grader_peak`, from `ge_worker.metering.measured_grader_peak`) for
 the runner to size the grader from.
 
-The `SSD_TOTAL_GB` part of that fit counts each VM at the disk its launch gets
-(2026-11-14, #1890). The seeding sibling asks the runner's
-`launch_boot_disk(spec)` for the disk `submit` derives from the task's images and
-declared storage. When the runner has no such method or refuses the shape, the seed
-counts the job's own `disk_gb`, else the 50 GB default. The observer's
-re-pick reads the deciding job's stored handle through `handle_boot_disk`. Both
-count every sibling at that one job's disk; siblings whose launches derive bigger
-disks are not counted at their own size (#1898).
+Since 2026-11-16 (#1898) that fit prices each sibling at its own launch. The
+runner's `launch_need(spec)` runs `submit`'s own shape rule and returns a
+`LaunchNeed`: the agent phase's vCPUs and MiB, its sizing flags, and the boot disk
+`submit` derives from the task's images and declared storage. Each run-group child
+derives its own need once, in its own ADMIT step (`mark_waiting`, through
+`_keep_launch_need`), after its images bind: one short read of its row (its
+`environment_kwargs` and `harbor_job_config`) is committed before the runner reads
+its task files and image sizes, so no transaction is open during those reads, and the
+need is then kept with a plain `INSERT ... ON CONFLICT (job_id) DO NOTHING` into
+`job_launch_needs` (one row per child job). The row keeps the need per trial and the
+job's trial count (`trials`, tasks x agents x attempts, which no stamp changes), not
+the trials per VM (`at_once`): a claim's lane reservation (`reserve_lanes`) can still
+lower the job's `n_concurrent_trials` stamp after ADMIT, so each pick reads that stamp
+in the same query and applies the runner's `at_once(trials, stamp)` to it. A pick
+reads only the kept needs, in one query (`store.run_group_launch_needs`) that groups
+the siblings by kept need and current stamp (`GROUP BY`, `count(DISTINCT job_id)` a
+row) and returns the siblings with no need kept as one more row, whatever their
+stamps. It returns one row per distinct shape however many siblings share it, and the
+fit walks each shape with its sibling count (`needs` is a `Mapping[LaunchNeed, int]`),
+so a pick's work grows with the shapes, not the siblings; nothing is cached between
+picks. The seed runs it in the claim's session, the observer's re-pick in a short
+session of its own. Neither derives a need, so a pick over any number of siblings
+reads no task files. Once a child launches, its launch
+records the group's type it launched on (`placement_machine_type`) in the row's
+`submitted_on` column, in a short session of its own, with a conditional `UPDATE` that
+writes only a changed value. When that note is missing (its write failed, or a worker
+without the note launched the child), the pick reads the launch from the child's
+handle instead. A second plain query (`store.run_group_unnoted_launches`) lists the
+launched siblings (`external_ref` set) whose kept need names no floor and no
+`submitted_on`, usually none, and the runner's `handle_launch_type` reads each one's
+`runner_handles` row. A child its task did not resize counts as launched on the
+handle's type (its `submitted_on`); a resized one counts with the handle's type as its
+floor. That fits it as its follow does, except on a family holding nothing as large
+as that type, where it counts as unplaceable there rather than at the candidate type.
+An unreadable handle leaves the sibling on its kept need. At each candidate type a sibling
+counts as `machine_types.launched_on(need, type)`, the one rule the runner's own
+`submit` and group follow use, on its own disk. A sibling naming no CPU type is sized
+on the candidate type (`launch_type`, the type its task sizes up to in that family).
+A sibling naming one keeps that type as `LaunchNeed.floor` (stored in the `floor`
+column): its need is sized on the named type and the result fitted to the candidate
+type (`fit_to`), as its group follow fits it. A sibling that launched on a type and
+resized there follows the group by fitting its own derived type (the runner's
+`_SizedSiblingObserver`), so it counts as `fit_to(candidate, derived)` rather than its
+need sized anew; one that launched on the group's type unresized follows each type the
+group settles on unchanged, so it counts as the candidate type. A GPU shape keeps its
+size. Before any count, both the pick (`group_eligible_candidates`) and the waiting
+verdict (`binding_metric`) keep each candidate's try list to the types that hold every
+sibling some configured type holds (`machine_types.hosting`, through `_group_shapes`):
+a family that can never launch one of them is not eligible, even with more room, since
+that sibling's `submit` would refuse it for good. The group then waits for a family
+that launches all of them, and the verdict names that family's row. A sibling no
+configured type holds does not count against any family. When no one type holds every
+sibling that some type holds, every type stays in and a sibling no type of the
+candidate's family holds is left out of that type's count, so a family that holds no
+sibling is not eligible there and binds no metric; when no candidate type holds any
+sibling, every sibling counts at the candidate type instead (`placeable`), so the group
+is placed and each `submit` refuses its task with the reason rather than the group
+waiting. Siblings are grouped by type and disk and walked
+smallest first: each group takes as many VMs as every row's remaining headroom holds,
+a group that fits none is passed over, and the wave is the total taken. The first row
+to refuse a VM is the binding metric, and a candidate is at zero only when no sibling
+fits on its own. A sibling with no kept need counts at the group's type and the
+deciding job's disk: on a re-pick the disk the deciding job's handle names
+(`handle_boot_disk`, its `runner_handles` row), on the seed the seeding job's kept
+`boot_disk_gb`, else that job's `disk_gb` or the 50 GB default. A seeding job whose own
+need was not read therefore folds them at the requested disk; measuring that and the
+pick's cost on large groups of distinct needs is a follow-up (#2153). That covers one
+not admitted yet (still waiting on image publication, `wait_reason` `image_publish`,
+or admitted before needs were kept), one whose shape the runner refuses (its `submit`
+then fails it), one whose derivation raised (logged; its admission still goes on to
+wait for capacity), and one whose derivation fell back to a default. A task file
+missing from its bundle or not parsing, an image size the registry did not answer
+(the read raised, or `compressed_bytes_for` returned None after a timeout or a
+non-200), or no task store to read from gives `launch_need` no need to keep, though
+`submit` still launches the default.
+Before, the seed counted every sibling at the seeding job's derived disk
+(`launch_boot_disk`, 2026-11-14, #1890) and the re-pick every sibling at the deciding
+job's handle disk (`handle_boot_disk`), both on the group's machine type. The sibling set is still
+`run_group_vm_count`'s, pending and running, so a running sibling is counted in both
+quota usage and the fit (#2099).
 
 Candidates are ranked by that live `available_vm_count`, descending, with
 declared order only as the tie-break (ticket 183, reversing 164's KD1 "eligibility

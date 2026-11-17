@@ -177,6 +177,39 @@ class JobSandboxImage(Base):
     job: Mapped[JobSubmission] = relationship(back_populates="sandbox_images")
 
 
+class JobLaunchNeed(Base):
+    """What a gcpbatch run-group child's VM needs per trial, derived once from its tasks
+    so its group's placement sums every sibling; no row: not derived yet."""
+
+    __tablename__ = "job_launch_needs"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "cpus >= 0 AND memory_mib >= 0 AND boot_disk_gb >= 0",
+            name="sizes_non_negative",
+        ),
+    )
+
+    job_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("job_submissions.job_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    #: The agent phase's vCPU and MiB need; zero for a GPU agent or none declared.
+    cpus: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    memory_mib: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    #: All the trials the job runs, fixed once admitted; a pick applies the row's
+    #: current stamp to them for the trials sharing one VM.
+    trials: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    declared: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
+    reserve: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
+    #: The CPU type the job named, which its need never sizes below; null sizes the
+    #: need on each type its group places on.
+    floor: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    boot_disk_gb: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    #: The group's type the job launched on, set by its launch; null before then.
+    submitted_on: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+
+
 class JobSandboxGpu(Base):
     """The GPUs one phase of a gcpbatch job's task declares; no row: none."""
 

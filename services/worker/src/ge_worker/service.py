@@ -31,6 +31,7 @@ import logging
 import math
 import shutil
 import time
+from collections import Counter
 from collections.abc import (
     AsyncIterator,
     Awaitable,
@@ -63,12 +64,14 @@ from ge_api.db.tables import (
     Job,
     JobCredential,
     JobGatewayRoute,
+    JobLaunchNeed,
     JobProviderPhase,
     JobSandboxImage,
     JobSubmission,
     PluginRunGatewayRoute,
     PreparationBuild,
     RunGroupAttemptCurrentExecution,
+    RunGroupAttemptExecution,
     RunGroupAttemptSlot,
     RunnerPreparationPolicy,
     Task,
@@ -213,6 +216,7 @@ from ge_core.gcp_batch.placement import (
     quota_paced_payload,
     try_list,
 )
+from ge_core.gcp_batch.shape import LaunchNeed
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     SOURCE_EVIDENCE_INVALID,
@@ -1346,7 +1350,9 @@ class JobService:
                     0.0,
                     0.0,
                 )
-            # The deciding job's own handle names the disk its VMs get.
+            needs = await self._group_needs(job, runner)
+            # A sibling with no kept need counts at the disk the deciding job's handle
+            # names, or its own `disk_gb` before it has one.
             disk = await _handle_boot_disk(runner, job.job_id, kwargs)
             eligible = await group_eligible_candidates(
                 settings,
@@ -1356,6 +1362,7 @@ class JobService:
                 provisioning_model=provisioning,
                 boot_disk_gb=disk,
                 stockouts=stockouts,
+                needs=needs,
             )
             current = next((e for e in eligible if e.index == prefer_index), None)
             if current is not None and current.stocked_out_at is None:
@@ -1371,10 +1378,22 @@ class JobService:
                 requested_machine_type=requested,
                 provisioning_model=provisioning,
                 boot_disk_gb=disk,
+                needs=needs,
             )
             return None, binding.metric, binding.headroom, binding.limit
 
         return pick
+
+    async def _group_needs(
+        self, job: JobSubmission, runner: JobRunner
+    ) -> Mapping[LaunchNeed, int] | None:
+        """*job*'s siblings' kept needs, read in a short session of its own; None
+        outside a run group."""
+        async with self._sessionmaker() as session:
+            group_id = await store.run_group_id(session, job.job_id)
+            if group_id is None:
+                return None
+            return await _sibling_needs(session, group_id, runner)
 
     async def _with_observer(
         self,
@@ -1490,6 +1509,7 @@ class JobService:
                 gcp, requested = phase_placement(
                     self._services.settings.gcpbatch, spec.environment_kwargs
                 )
+                needs = await _sibling_needs(session, group_id, runner)
                 first = await self._first_eligible_placement(
                     runner,
                     settings=gcp,
@@ -1500,7 +1520,10 @@ class JobService:
                     provisioning_model=_provisioning_model(
                         spec.environment_kwargs, gcp
                     ),
-                    boot_disk_gb=await _launch_boot_disk(runner, spec),
+                    boot_disk_gb=await _kept_boot_disk(
+                        session, job.job_id, spec.environment_kwargs
+                    ),
+                    needs=needs,
                 )
                 seeded = await store.seed_placement_decision(
                     session,
@@ -1580,6 +1603,7 @@ class JobService:
         provisioning_model: str = "STANDARD",
         boot_disk_gb: int | None = None,
         stockouts: Mapping[tuple[str, str], datetime] | None = None,
+        needs: Mapping[LaunchNeed, int] | None = None,
     ) -> EligibleCandidate:
         """Headroom must cover every sibling (KTD3) on the machine type the runner
         will try at each candidate (Devin r10); no client means declared order."""
@@ -1597,6 +1621,7 @@ class JobService:
                 provisioning_model=provisioning_model,
                 boot_disk_gb=boot_disk_gb,
                 stockouts=stockouts,
+                needs=needs,
             )
         )
         if eligible:
@@ -2305,6 +2330,8 @@ class JobService:
             await session.flush()
         if job.cancel_requested_at is not None:
             await self._finish_cancellation(session, job)
+        if placed := spec.environment_kwargs.get("placement_machine_type"):
+            await self._keep_submitted_on(job.job_id, str(placed))
         logger.info(
             "launched job %s ref=%s output=%s",
             job.job_id,
@@ -5798,7 +5825,9 @@ class JobService:
             )
 
     async def mark_waiting(self, job_id: UUID, run_id: str) -> None:
-        """A PENDING row with nothing left to prepare now waits for capacity."""
+        """A PENDING row with nothing left to prepare keeps its launch need, then waits
+        for capacity."""
+        await self._keep_launch_need(job_id, run_id)
         async with self._owned_session(job_id, run_id) as session:
             row = await self._relock_owned(session, job_id, run_id)
             if (
@@ -5814,6 +5843,66 @@ class JobService:
                 # Nothing is due while it queues: only a claim, or a change, moves it.
                 row.due_at = None
             await session.commit()
+
+    async def _keep_submitted_on(self, job_id: UUID, machine_type: str) -> None:
+        """Note the group's type a launched run-group child sized itself on, in a short
+        session of its own, so its group's later picks price its follow."""
+        try:
+            async with self._sessionmaker() as session:
+                await store.record_submitted_on(session, job_id, machine_type)
+                await session.commit()
+        except Exception as exc:  # noqa: BLE001 -- a missed note never fails a launch
+            logger.warning("launched type of job %s not kept: %r", job_id, exc)
+
+    async def _keep_launch_need(self, job_id: UUID, run_id: str) -> None:
+        """Keep a run-group child's launch need once its images bind, derived with no
+        transaction open, so a pick reads each sibling's need and derives none."""
+        async with self._sessionmaker() as session:
+            row = await session.scalar(
+                sa.select(JobSubmission).where(
+                    JobSubmission.job_id == job_id,
+                    JobSubmission.workflow_run_id == run_id,
+                    JobSubmission.status == RunStatus.PENDING,
+                    sa.or_(
+                        JobSubmission.wait_reason.is_(None),
+                        JobSubmission.wait_reason.in_(store.ADMISSIBLE_WAIT_REASONS),
+                    ),
+                    sa.exists().where(RunGroupAttemptExecution.job_id == job_id),
+                    ~sa.exists().where(JobLaunchNeed.job_id == job_id),
+                )
+            )
+            runner = (
+                None
+                if row is None
+                else self._services.runner_for(row.environment, row.kind)
+            )
+            derive = getattr(runner, "launch_need", None)
+            # Review finding shown invalid: `submit` adds only `dataset` (the boot
+            # image) and, for a job naming no type, the group's type marked placement,
+            # so these columns give the same need and `floor`; a retry copies its shape.
+            spec = (
+                None
+                if row is None
+                else JobSpec(
+                    job_id=job_id,
+                    harbor_job_config=row.harbor_job_config,
+                    environment=row.environment,
+                    environment_kwargs=row.environment_kwargs,
+                )
+            )
+            await session.commit()
+        if spec is None or derive is None:
+            return
+        try:
+            need = await derive(spec)
+        except Exception as exc:  # noqa: BLE001 -- a failed read never fails admission
+            logger.warning("launch need of job %s not derived: %r", job_id, exc)
+            return
+        # A refused shape or a read that fell back to a default is not kept.
+        if need is not None:
+            async with self._sessionmaker() as session:
+                await store.record_launch_needs(session, {job_id: need})
+                await session.commit()
 
     async def look_later(self, look: JobLook) -> None:
         """Write the owner's next due time before a timerless wait: the row's
@@ -7058,11 +7147,15 @@ def _requested_boot_disk(kwargs: Mapping[str, Any]) -> int | None:
     return int(requested) if requested else None
 
 
-async def _launch_boot_disk(runner: JobRunner, spec: JobSpec) -> int | None:
-    """The disk the runner's launch derives for *spec*, else the job's own (415)."""
-    derive = getattr(runner, "launch_boot_disk", None)
-    disk = await derive(spec) if derive is not None else None
-    return disk or _requested_boot_disk(spec.environment_kwargs)
+async def _kept_boot_disk(
+    session: AsyncSession, job_id: UUID, kwargs: Mapping[str, Any]
+) -> int | None:
+    """The disk *job_id*'s kept need names, else the job's own (415); a seed counts
+    its siblings with no kept need at it."""
+    disk = await session.scalar(
+        sa.select(JobLaunchNeed.boot_disk_gb).where(JobLaunchNeed.job_id == job_id)
+    )
+    return disk or _requested_boot_disk(kwargs)
 
 
 async def _handle_boot_disk(
@@ -7072,6 +7165,51 @@ async def _handle_boot_disk(
     read = getattr(runner, "handle_boot_disk", None)
     disk = await read(job_id) if read is not None else None
     return disk or _requested_boot_disk(kwargs)
+
+
+async def _sibling_needs(
+    session: AsyncSession, group_id: UUID, runner: JobRunner
+) -> Counter[LaunchNeed]:
+    """How many siblings hold each kept need at the trials per VM its row allows now;
+    one with none kept counts at the group's own type and disk, as before."""
+    at_once = getattr(runner, "at_once", None)
+    unkept, shapes = await store.run_group_launch_needs(session, group_id)
+
+    def sized(need: LaunchNeed, stamp: Any) -> LaunchNeed:
+        """*need* at the trials per VM its row's lane *stamp* allows now."""
+        if at_once is None:
+            return need
+        return replace(need, at_once=at_once(need.trials, stamp))
+
+    needs: Counter[LaunchNeed] = Counter()
+    if unkept:
+        needs[LaunchNeed()] += unkept
+    for need, stamp, siblings in shapes:
+        needs[sized(need, stamp)] += siblings
+    read = getattr(runner, "handle_launch_type", None)
+    if read is None:
+        return +needs
+    for job_id, need, stamp in await store.run_group_unnoted_launches(
+        session, group_id
+    ):
+        try:
+            launched = await read(job_id)
+        except Exception as exc:  # noqa: BLE001 -- an unread handle keeps the kept need
+            logger.warning("launch type of job %s unread: %r", job_id, exc)
+            continue
+        if launched is None:
+            continue
+        machine_type, resized = launched
+        # A launch whose type note was lost follows as its handle says: a resized one
+        # fits its own type, as a named floor does, one that was not takes each type.
+        noted = (
+            replace(need, floor=machine_type)
+            if resized
+            else replace(need, submitted_on=machine_type)
+        )
+        needs[sized(need, stamp)] -= 1
+        needs[sized(noted, stamp)] += 1
+    return +needs
 
 
 def _provisioning_model(kwargs: Mapping[str, Any], settings: GcpBatchSettings) -> str:

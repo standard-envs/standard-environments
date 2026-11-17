@@ -63,6 +63,7 @@ from ge_core.gcp_batch.handle import (
     secret_id_for,
     tree_location,
 )
+from ge_core.gcp_batch.machine_types import fit_to, launch_type
 from ge_core.gcp_batch.manifest import (
     BUILT_AT_LABEL,
     GRADED_IN_PLACE,
@@ -110,14 +111,14 @@ from ge_core.gcp_batch.registry import (
 )
 from ge_core.gcp_batch.shape import (
     DeclaredTask,
+    LaunchNeed,
+    at_once_of,
     declared_task,
     run_seconds,
-    sized_for,
     sized_from_peak,
-    sized_like,
     sizes,
+    trial_count,
     trial_waves,
-    trials_at_once,
     type_memory_mib,
 )
 from ge_core.gcp_batch.shape import (
@@ -129,6 +130,7 @@ from ge_core.harbor.compose_networks import resolved_bounded_compose
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR, EvidenceCleanupResult
 from ge_core.harbor.guarded_environment import CONTAINER_CPUS_ENV, CONTAINER_MEMORY_ENV
 from ge_core.harbor.image_sources import EXECUTED_COMPOSE_FILE
+from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
 from ge_core.metering.shapes import machine_shape
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import (
@@ -1501,7 +1503,7 @@ class GcpBatchRunner:
         shapes = try_list(candidate, requested if override else None)
         if not (override and derived):
             return shapes
-        return [m for m in (_fit_to(shape, requested) for shape in shapes) if m]
+        return [m for m in (fit_to(shape, requested) for shape in shapes) if m]
 
     async def _eligible(
         self,
@@ -2769,9 +2771,14 @@ class GcpBatchRunner:
             )
         return {**platform_images, **images}
 
-    async def launch_boot_disk(self, spec: JobSpec) -> int | None:
-        """The boot disk `submit` gives *spec*, for a group's quota check; None when
-        its shape is refused here, as `submit` then refuses it with the reason."""
+    def at_once(self, trials: int, stated: Any) -> int:
+        """How many of a job's *trials* share one VM: the *stated* stamp its row holds,
+        else the runner's own concurrency; a group's fit applies it at each pick."""
+        return at_once_of(trials, stated, self._n_concurrent_trials)
+
+    async def launch_need(self, spec: JobSpec) -> LaunchNeed | None:
+        """The VM need and disk `submit` gives *spec*, for a group's quota check; None
+        when its shape is refused or a read fell back to a default, so none is kept."""
         kwargs = dict(spec.environment_kwargs)
         regrade = _foreign_regrade_reference(spec.harbor_job_config) is not None
         try:
@@ -2784,12 +2791,23 @@ class GcpBatchRunner:
             )
         except GcpBatchRefused:
             return None
-        return shape.boot_disk_gb
+        # An unread need is not kept, so its sibling counts at the group's disk as on
+        # main; a partial lower bound would persist under ON CONFLICT DO NOTHING.
+        return shape.need if shape.need_read else None
 
     async def handle_boot_disk(self, job_id: UUID) -> int | None:
         """The boot disk *job_id*'s handle launches with; None before it has one."""
         typed = await self.read_typed_handle(job_id)
         return None if typed is None else self._boot_disk_of(typed)
+
+    async def handle_launch_type(self, job_id: UUID) -> tuple[str, bool] | None:
+        """The type *job_id*'s handle launches its agent on, and whether its task sized
+        that type; None before it has one."""
+        typed = await self.read_typed_handle(job_id)
+        if typed is None:
+            return None
+        agent = self._machine_type_of(typed, BatchPhase.AGENT)
+        return agent, typed.machine_type_derived
 
     async def _submit_shape(
         self,
@@ -2836,6 +2854,8 @@ class GcpBatchRunner:
             provisioning_model=provisioning_model,
             gpu_shapes=gpu_shapes,
             run_seconds=derived.run_seconds,
+            need=replace(derived.agent_need, boot_disk_gb=boot_disk_gb),
+            need_read=derived.read,
         )
 
     async def _derived_shape(
@@ -2854,9 +2874,10 @@ class GcpBatchRunner:
         A task needing more than Batch or the estate allows is refused here."""
         clients = await self._c()
         if clients.tree_cas is None:
-            return _DerivedShape()
+            return _DerivedShape(read=False)
         s = self._settings
         declared = DeclaredTask()
+        read = True
         # Review note (PR 1374): max over several tasks could drop an unsized or unread
         # task's declaration, but all 6,591 gcpbatch jobs of the 60 days to 2026-11-01
         # carried one task, as launches create one child job per task; a one-task job
@@ -2874,6 +2895,7 @@ class GcpBatchRunner:
                     task = await asyncio.to_thread(_with_compose, task, files)
             except (FileNotFoundError, ValueError):
                 logger.warning("task %s unreadable; default VM shape kept", digest)
+                read = False
                 continue
             if task is not None:
                 declared = DeclaredTask(
@@ -2903,60 +2925,58 @@ class GcpBatchRunner:
         # A CPU type the launch names is also the floor: tasks raise it, never lower it.
         floor = _cpu_machine_type(kwargs) if _job_named_machine_type(kwargs) else None
         in_place = bool(kwargs.get(GRADED_IN_PLACE))
-        at_once = trials_at_once(spec.harbor_job_config, self._n_concurrent_trials)
+        trials = trial_count(spec.harbor_job_config)
+        at_once = self.at_once(trials, spec.harbor_job_config.get(LANE_RESERVATION_KEY))
 
-        def phase_type(
+        def phase_need(
             phase: str, cpus: int, memory_mib: int, compose: tuple[int, int] = (0, 0)
-        ) -> str:
-            """*base*'s family type for one phase's need; *base* when none declared."""
+        ) -> LaunchNeed:
+            """What one phase sizes *base*'s family to; an empty need on a GPU phase."""
+            # A GPU phase runs on its GPU shape, never on the family sized here.
+            if phase in gpu_phases:
+                return LaunchNeed()
             # Compose only raises the need: task.toml alone says whether both sizes are
             # declared, so a sidecar cannot turn an unsized `main` into a smaller VM.
-            need_cpus, need_mib = max(cpus, compose[0]), max(memory_mib, compose[1])
-            # A GPU phase runs on its GPU shape, never on the family sized here.
-            # Finding shown invalid (headless review, 2026-11-14): a named CPU type
-            # is a resource floor, never an override (#1785); a regrade re-reads the
-            # same digest, and a family that cannot hold it could not run the
-            # task's declared limits either.
-            if phase in gpu_phases or not (need_cpus or need_mib):
-                return base
-            sized = sized_for(
-                base,
-                need_cpus,
-                need_mib,
+            return LaunchNeed(
+                cpus=max(cpus, compose[0]),
+                memory_mib=max(memory_mib, compose[1]),
                 at_once=at_once,
+                trials=trials,
                 declared=bool(cpus and memory_mib),
                 reserve=compose[1] > memory_mib,
-                floor=bool(floor),
+                floor=floor,
             )
-            # A family with no sizing row keeps the configured default.
-            if sized is None and sizes(base):
+
+        def phase_type(need: LaunchNeed) -> str:
+            """*base*'s family type for one phase's need; *base* when none declared."""
+            # Review finding shown invalid: a named CPU type is a resource floor, never
+            # an override; a regrade re-reads the same digest, and a family that cannot
+            # hold it could not run the task's declared limits either.
+            typed = launch_type(need, base)
+            if typed is not None:
+                return typed
+            asked = f"the task needs {need.cpus} vCPUs, {need.memory_mib} MiB"
+            if sizes(base):
                 named = f" (the launch named {floor})" if floor else ""
                 raise GcpBatchRefused(
-                    f"the task needs {need_cpus} vCPUs, {need_mib} MiB; "
-                    f"no {base.split('-')[0]} machine type holds that{named}"
+                    f"{asked}; no {base.split('-')[0]} machine type holds that{named}"
                 )
-            # A named type no family row sizes runs only when it holds the need itself.
-            if floor and sized is None:
-                shape = machine_shape(floor)
-                if shape is None or (
-                    shape.vcpus < need_cpus or shape.memory_mib < need_mib
-                ):
-                    raise GcpBatchRefused(
-                        f"the task needs {need_cpus} vCPUs, {need_mib} MiB; the named "
-                        f"{floor} {'is smaller' if shape else 'has no known size'}"
-                    )
-            return sized or base
+            known = "is smaller" if machine_shape(base) else "has no known size"
+            raise GcpBatchRefused(f"{asked}; the named {floor} {known}")
 
         compose = (declared.compose_cpus, declared.compose_memory_mib)
         # Graded in place, one VM holds the task and each verifier environment in turn.
-        agent = (
-            phase_type("agent", declared.cpus, declared.memory_mib, compose)
+        agent_need = (
+            phase_need("agent", declared.cpus, declared.memory_mib, compose)
             if in_place
-            else phase_type(
+            else phase_need(
                 "agent", declared.task_cpus, declared.task_memory_mib, compose
             )
         )
-        grader = phase_type("grader", declared.grader_cpus, declared.grader_memory_mib)
+        agent = phase_type(agent_need)
+        grader = phase_type(
+            phase_need("grader", declared.grader_cpus, declared.grader_memory_mib)
+        )
         limits = None
         # Only the grader drops to what it measured: an agent's run is what scores
         # compare, so it keeps its declared size and limits.
@@ -2987,9 +3007,14 @@ class GcpBatchRunner:
         for reference in sorted(set(images.values())):
             counter = getattr(clients.images, "compressed_bytes_for", None)
             try:
-                image_bytes += (await counter(reference) or 0) if counter else 0
+                size = await counter(reference) if counter else 0
             except Exception:  # noqa: BLE001 -- an unreadable size keeps the default disk
                 logger.warning("image size of %s unreadable", reference)
+                read = False
+                continue
+            # A registry that cannot say (a timeout, a non-200) leaves the disk a guess.
+            read = read and size is not None
+            image_bytes += size or 0
         # The configured type, not a named GPU one, sets the ceiling: no job names an A3
         # type (0 of 8,168) and the longest task declares 24 h (checked 2026-10-29).
         short = provisioning_model == "FLEX_START" or (
@@ -3032,6 +3057,8 @@ class GcpBatchRunner:
             grader_limits=limits,
             boot_disk_gb=disk,
             run_seconds=run,
+            agent_need=agent_need,
+            read=read,
         )
 
     def _shapes(self, kwargs: dict[str, Any]) -> tuple[str, bool, dict[str, list[str]]]:
@@ -3889,20 +3916,6 @@ def _from_settled(
     ]
 
 
-def _fit_to(shape: str, derived: str) -> str | None:
-    """The smallest type of *shape*'s family holding the *derived* type, up or down;
-    a family with no sizing row keeps *shape* only when it holds vCPUs and memory."""
-    # `machine_shape` reads custom and c2 memory; `type_memory_mib` reads it as 0.
-    need = machine_shape(derived)
-    cpus, mib = (need.vcpus, need.memory_mib) if need else (machine_vcpus(derived), 0)
-    # Highcpu types are not sizing steps, so a shape equal to the sized type is kept.
-    if sizes(shape) and shape != derived:
-        return sized_like(shape, cpus, mib)
-    held = machine_shape(shape)
-    holds = held is not None and held.vcpus >= cpus and held.memory_mib >= mib
-    return shape if holds else None
-
-
 class _SizedSiblingObserver:
     """A resized run-group sibling's view of its group's observer: each shape the group
     settles on is fitted to the sibling's own type, as its fallbacks already are."""
@@ -3920,7 +3933,7 @@ class _SizedSiblingObserver:
         if gpu_of(settled.machine_type) != gpu_of(self._derived):
             # Another kind of shape (GPU and CPU) never fits: follow the candidate only.
             return settled._replace(machine_type=None)
-        fitted = _fit_to(settled.machine_type, self._derived)
+        fitted = fit_to(settled.machine_type, self._derived)
         return settled._replace(machine_type=fitted or settled.machine_type)
 
     async def cancel_requested(self) -> bool:
@@ -4117,6 +4130,10 @@ class _SubmitShape:
     provisioning_model: str
     gpu_shapes: dict[str, list[str]]
     run_seconds: dict[str, int]
+    #: The agent's need and this disk, which a run group's quota check prices.
+    need: LaunchNeed
+    #: Whether `need` read every task file and image size, so it can be kept.
+    need_read: bool = True
 
 
 @dataclass(frozen=True)
@@ -4130,6 +4147,9 @@ class _DerivedShape:
     grader_limits: ContainerLimits | None = None
     boot_disk_gb: int | None = None
     run_seconds: dict[str, int] = field(default_factory=dict)
+    agent_need: LaunchNeed = LaunchNeed()
+    #: False when a task file or image size went unread and its default was kept.
+    read: bool = True
 
 
 def _gpu_types(shapes: list[str]) -> str:

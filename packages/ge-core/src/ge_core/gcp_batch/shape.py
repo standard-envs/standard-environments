@@ -275,14 +275,19 @@ def _trials(job_config: Mapping[str, Any], concurrency: int | None) -> tuple[int
         * count("agents")
         * (attempts if isinstance(attempts, int) and attempts > 0 else 1)
     )
+    return trials, _run_at_once(stated, concurrency)
+
+
+def _run_at_once(stated: Any, concurrency: int | None) -> int:
+    """The trials Harbor runs at once: a job's *stated* stamp as Harbor reads it, else
+    *concurrency*, else Harbor's default."""
     # `LocalHarborRunner._config` sets the runner's value with `setdefault`, so the
     # stamp admission wrote wins (92 Batch jobs ran 5 attempts on 4, 2026-10-29).
-    at_once = (
+    return (
         (stated if isinstance(stated, int) and stated > 0 else None)
         or concurrency
         or HARBOR_CONCURRENT_TRIALS
     )
-    return trials, at_once
 
 
 def trial_waves(job_config: Mapping[str, Any], concurrency: int | None = None) -> int:
@@ -292,12 +297,24 @@ def trial_waves(job_config: Mapping[str, Any], concurrency: int | None = None) -
     return max(1, math.ceil(trials / at_once))
 
 
+def trial_count(job_config: Mapping[str, Any]) -> int:
+    """All the trials one phase runs: tasks x agents x attempts, which no stamp
+    changes."""
+    return _trials(job_config, None)[0]
+
+
 def trials_at_once(
     job_config: Mapping[str, Any], concurrency: int | None = None
 ) -> int:
     """How many trials share one phase's VM at a time."""
-    trials, at_once = _trials(job_config, concurrency)
-    return max(1, min(trials, at_once))
+    return at_once_of(
+        trial_count(job_config), job_config.get("n_concurrent_trials"), concurrency
+    )
+
+
+def at_once_of(trials: int, stated: Any, concurrency: int | None = None) -> int:
+    """`trials_at_once` for a job of *trials* trials whose row stamps *stated*."""
+    return max(1, min(trials, _run_at_once(stated, concurrency)))
 
 
 def run_seconds(
@@ -420,6 +437,44 @@ def sized_for(
             machine_type, cpus, memory_mib + HOST_RESERVE_MIB, floor=floor
         ) or sized_like(machine_type, cpus, memory_mib, floor=floor)
     return sized_like(machine_type, cpus, memory_mib, floor=floor)
+
+
+@dataclass(frozen=True)
+class LaunchNeed:
+    """One job's VM need: what its agent phase sizes a type to, and its boot disk. A
+    need with no CPUs or memory keeps the placed type, as a GPU agent's does."""
+
+    cpus: int = 0
+    memory_mib: int = 0
+    at_once: int = 1
+    #: All the trials the job runs; a group's fit sets `at_once` from them and the
+    #: row's stamp at each pick, since a claim can lower that stamp.
+    trials: int = 1
+    declared: bool = False
+    reserve: bool = False
+    #: The CPU type the job named, which its need never sizes below; None sizes it on
+    #: each type its group places on.
+    floor: str | None = None
+    #: None until derived: a fit then counts the placement's own disk.
+    boot_disk_gb: int | None = None
+    #: The group's type this job launched on, once it has; its follow then fits the
+    #: type it derived there to each new one.
+    submitted_on: str | None = None
+
+    def sized(self, machine_type: str) -> str | None:
+        """The type in *machine_type*'s family holding this need; None when nothing is
+        needed or no type of the family holds it."""
+        if not (self.cpus or self.memory_mib):
+            return None
+        return sized_for(
+            machine_type,
+            self.cpus,
+            self.memory_mib,
+            at_once=self.at_once,
+            declared=self.declared,
+            reserve=self.reserve,
+            floor=self.floor is not None,
+        )
 
 
 def sized_from_peak(
