@@ -36,7 +36,6 @@ from ge_api.db.tables import JobSubmission
 from ge_api.settings import ApiSettings
 from ge_core.config import IdentitySettings, TemporalSettings
 from ge_core.ports.runner import RunStatus
-from ge_worker import service as worker_service
 from ge_worker.activities import JobActivities, job_workflow_id
 from ge_worker.schedules import (
     Kind,
@@ -568,9 +567,6 @@ OWN_EVENT_ROWS = frozenset(
         "automatic-retry-sweep",
         "batch-status-sweep",
         "campaign-reconcile",
-        "cli-listing-asks",
-        "compute-usage-asks",
-        "display-preparation-asks",
         "gateway-route-sweep",
         "gateway-sync-asks",
         "human-review-repair",
@@ -964,55 +960,31 @@ def test_a_trigger_project_schedules_the_daily_trigger_renewal() -> None:
     }
 
 
-async def test_lost_compute_usage_asks_are_woken_by_one_reconcile_row(
-    monkeypatch,
-) -> None:
-    """The compute usage consumer's backoff has no ceiling, so asks a failing pass
-    left are woken by the shared reconcile every 5 minutes, never a timer of its own."""
-    rows = {row.schedule_id: row for row in housekeeping(WorkerSettings())}
-    assert rows["compute-usage-asks"].every == timedelta(minutes=5)
-    assert rows["compute-usage-asks"].method == "wake_compute_usage_asks"
+def test_no_row_wakes_the_usage_display_or_listing_consumer_on_a_clock() -> None:
+    """Each ask's own insert sends its consumer's notice, and the consumer drains at
+    start and retries a failed pass, so no row wakes it."""
+    rows = {row.schedule_id: row for row in _every_row()}
+    methods = {
+        "wake_compute_usage_asks",
+        "wake_display_preparation_asks",
+        "wake_cli_listing_asks",
+    }
 
-    wake = AsyncMock(side_effect=[False, True])
-    monkeypatch.setattr(worker_service, "wake_for_waiting_asks", wake)
-    service = SimpleNamespace(_sessionmaker=object())
-
-    assert await JobService.wake_compute_usage_asks(service) == 0  # type: ignore[arg-type]
-    assert await JobService.wake_compute_usage_asks(service) == 1  # type: ignore[arg-type]
-    wake.assert_awaited_with(service._sessionmaker)
-
-
-def test_each_queue_with_no_backoff_ceiling_has_one_reconcile_row() -> None:
-    """The display, CLI listing and gateway-sync consumers back off with no ceiling, so
-    each has a 5-minute reconcile row naming a `JobService` method that exists."""
-    rows = {row.schedule_id: row for row in housekeeping(WorkerSettings())}
-    for schedule_id, method in (
-        ("display-preparation-asks", "wake_display_preparation_asks"),
-        ("cli-listing-asks", "wake_cli_listing_asks"),
-        ("gateway-sync-asks", "wake_gateway_sync_asks"),
-    ):
-        assert rows[schedule_id].every == timedelta(minutes=5)
-        assert rows[schedule_id].method == method
-        assert inspect.iscoroutinefunction(getattr(JobService, method))
-
-
-@pytest.mark.parametrize("lists", [False, True])
-async def test_the_listing_wake_runs_only_where_this_deployment_lists(
-    monkeypatch, lists: bool
-) -> None:
-    """Only the main VM runs the listing consumer, so elsewhere no wake is sent."""
-    wake = AsyncMock(return_value=True)
-    monkeypatch.setattr(worker_service, "wake_for_waiting_listings", wake)
-    settings = SimpleNamespace(cli_model_listing_enabled=lists)
-    service = SimpleNamespace(
-        _sessionmaker=object(), _services=SimpleNamespace(settings=settings)
+    assert rows.keys().isdisjoint(
+        {"compute-usage-asks", "display-preparation-asks", "cli-listing-asks"}
     )
+    assert methods.isdisjoint({row.method for row in rows.values()})
+    assert not any(hasattr(JobService, method) for method in methods)
 
-    assert await JobService.wake_cli_listing_asks(service) == int(lists)  # type: ignore[arg-type]
-    if lists:
-        wake.assert_awaited_once_with(service._sessionmaker)
-    else:
-        wake.assert_not_awaited()
+
+def test_the_gateway_sync_consumer_keeps_its_one_reconcile_row() -> None:
+    """Its failure wait ignores ask notices on purpose, so only the reconcile's own
+    notice ends it: a 5-minute row naming a `JobService` method that exists."""
+    rows = {row.schedule_id: row for row in housekeeping(WorkerSettings())}
+
+    assert rows["gateway-sync-asks"].every == timedelta(minutes=5)
+    assert rows["gateway-sync-asks"].method == "wake_gateway_sync_asks"
+    assert inspect.iscoroutinefunction(JobService.wake_gateway_sync_asks)
 
 
 def test_no_row_re_asks_analyze_rebuilds_on_a_timer() -> None:

@@ -28,11 +28,10 @@ from ge_api.services.user_cli_models import (
     ListingClaim,
     claim_listings,
     drop_credential_listings,
-    listings_waiting,
     next_listing_delay,
     record_listing,
 )
-from ge_api.services.worker_wakes import QUEUE_CHANNEL, worker_wakes
+from ge_api.services.worker_wakes import worker_wakes
 from ge_core.cli_listing import (
     ListingKind,
     ListingResult,
@@ -60,7 +59,6 @@ __all__ = [
     "ListingDeps",
     "run_listing_consumer",
     "run_listing_sweep",
-    "wake_for_waiting_listings",
 ]
 
 LISTING_QUEUE_SUBJECT = "queue:cli-model-listing"
@@ -117,18 +115,6 @@ async def _wait_for_listing_change(
         for wait in waits:
             wait.cancel()
         await asyncio.gather(*waits, return_exceptions=True)
-
-
-async def wake_for_waiting_listings(sessions: async_sessionmaker[AsyncSession]) -> bool:
-    """The reconcile's `cli-listing-asks` pass: wake the consumer when a claim could
-    lease a request, so a request delayed by a long backoff is picked up in a period."""
-    async with sessions() as session, session.begin():
-        if not await listings_waiting(session):
-            return False
-        await session.execute(
-            sa.select(sa.func.pg_notify(QUEUE_CHANNEL, LISTING_QUEUE_SUBJECT))
-        )
-    return True
 
 
 async def run_listing_consumer(

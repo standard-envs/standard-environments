@@ -112,30 +112,6 @@ def housekeeping(
             Kind.OWN_EVENT,
             "A score that completes a round registers it; this registers a missed one.",
         ),
-        # The one timer over compute usage asks: its consumer's backoff has no ceiling.
-        Sweep(
-            "compute-usage-asks",
-            timedelta(minutes=5),
-            "wake_compute_usage_asks",
-            Kind.OWN_EVENT,
-            "An ask's own insert already sends the consumer's notice.",
-        ),
-        # Review: "three more timers" was shown invalid: the display, CLI listing and
-        # gateway-sync rows join the one reconcile loop, as `compute-usage-asks` did.
-        Sweep(
-            "display-preparation-asks",
-            timedelta(minutes=5),
-            "wake_display_preparation_asks",
-            Kind.OWN_EVENT,
-            "A request's own insert already sends the consumer's notice.",
-        ),
-        Sweep(
-            "cli-listing-asks",
-            timedelta(minutes=5),
-            "wake_cli_listing_asks",
-            Kind.OWN_EVENT,
-            "A request's own write already sends the consumer's notice.",
-        ),
         Sweep(
             "gateway-sync-asks",
             timedelta(minutes=5),

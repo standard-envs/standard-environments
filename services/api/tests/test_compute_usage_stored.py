@@ -931,8 +931,8 @@ def wakes(monkeypatch) -> WorkerWakes:
 async def test_a_failing_pass_keeps_doubling_its_wait_with_no_ceiling(
     monkeypatch, wakes
 ) -> None:
-    """A pass that keeps failing waits 1, 2, 4 ... s with no ceiling (Code rule 12);
-    asks a long wait leaves are the reconcile's `compute-usage-asks` row's to wake."""
+    """A pass that keeps failing waits 1, 2, 4 ... s with no ceiling (Code rule 12); the
+    next ask's own notice ends a long wait."""
     monkeypatch.setattr(stored, "FIRST_BACKOFF_SECONDS", 1.0)
     monkeypatch.setattr(stored, "drain_asks", AsyncMock(return_value=True))
     stop = asyncio.Event()
@@ -948,34 +948,6 @@ async def test_a_failing_pass_keeps_doubling_its_wait_with_no_ceiling(
     await asyncio.wait_for(stored.compute_usage_stored(object(), stop), 2)
 
     assert waited == [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0]
-
-
-@pytest.mark.parametrize(
-    "ask",
-    [
-        lambda: ComputeUsageNumberAsk(attempt_id=uuid4()),
-        lambda: ComputeUsageDayAsk(
-            allocation_service="Compute Engine", allocation_date=DAY
-        ),
-        lambda: ComputeUsageMonthAsk(month=NOV),
-    ],
-    ids=["numbers", "day", "month"],
-)
-async def test_the_reconcile_wakes_the_consumer_only_while_an_ask_waits(
-    session, ask
-) -> None:
-    """The `compute-usage-asks` pass sends the consumer's notice for any waiting ask,
-    so asks a failing pass left are drained within one reconcile period."""
-    sessions = worker_sessions(session)
-    with _statements(session) as sent:
-        assert await stored.wake_for_waiting_asks(sessions) is False
-    assert not any("pg_notify" in statement for statement in sent)
-
-    session.add(ask())
-    await session.flush()
-    with _statements(session) as sent:
-        assert await stored.wake_for_waiting_asks(sessions) is True
-    assert any("pg_notify" in statement for statement in sent)
 
 
 async def test_the_consumer_passes_on_a_notice_and_retries_only_a_failure(
