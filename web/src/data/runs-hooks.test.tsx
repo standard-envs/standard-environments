@@ -777,7 +777,9 @@ describe("a search the replica keeps live", () => {
 
 // A regrade rewrites a finished run's reward, which REST orders by, and emits only that job's stage event; `user_runs:` reaches only the run's owner.
 describe("a reward-sorted page REST answers keeps every listed run on its stage subject", () => {
+  /** A finished run on the page, by its number. */
   const finished = (n: number) => ({ jobId: rowId(n), status: "succeeded" });
+  /** The stage subject a run's regrade is heard on. */
   const stageOf = (n: number) => `job_stage:${rowId(n)}`;
 
   it.each([
@@ -811,6 +813,8 @@ describe("a reward-sorted page REST answers keeps every listed run on its stage 
     expect(streamSubjects()).toHaveLength(api.RUN_PAGE_SIZE + 1);
   });
 
+  // Review note: no stream-instance check. `LiveEvents.open()` skips a reopen while the subject union is unchanged, so only a changed set reopens
+  // and these reads catch it; a mutation churning the query key with the same subjects reopened nothing (2026-11-17).
   it("holds the same stage subjects when the replica's rows arrive after the fallback, so the stream is not reopened", async () => {
     vi.spyOn(api, "fetchRuns").mockResolvedValue(page([finished(1)]));
     replica.connected = true;
