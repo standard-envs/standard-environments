@@ -434,10 +434,13 @@ line tags, the page and view shapes, and every fallback reason.
   or 404 alone replaces it on the Benchmarks library, the custom benchmark's Tasks and the Standard leaderboard).
   The Benchmarks library, Campaigns list, campaign board, runs table, catalog Tasks view, the custom benchmark's
   Tasks, Run scores and Standard leaderboard, Dataset imports, the Settings Plugins list, a restored Task QA
-  conversation and the Model groups leaderboard mark by it, so a failed reread over cached rows, a board whose
-  tiles are pending, a runs endpoint that is not deployed, a `building` leaderboard and a benchmark detail that is
-  pending or refused send nothing. The Harbor checks view of Settings Plugins times its saved pick, not the plugin
-  list. A model group leaderboard whose setup holds no groups marks once the summary confirms it, not on the
+  conversation and the Model groups leaderboard mark by it. A page whose failed read replaced its cached rows, a
+  board whose tiles are pending, a runs endpoint that is not deployed, a `building` leaderboard (Standard and Model
+  groups) and a benchmark detail that is pending or refused send nothing; the Plugins list and the custom
+  benchmark's Tasks keep their cached rows beside the failure notice, so they mark. The campaign board, Model
+  groups, the custom benchmark's Tasks, the runs table and the Standard leaderboard hold the rule by an explicit
+  condition, since one query cannot decide their view. The Harbor checks view of Settings Plugins times its saved
+  pick, not the plugin list. A model group leaderboard whose setup holds no groups marks once the summary confirms it, not on the
   opening answer. The Analyze view marks when its rows page is read (its run list on the Analysis workspace),
   once the Model groups choice has settled, and Compute usage when the selected month's books arrive; the other
   Settings sections and Prompts hold the rule by their own conditions.

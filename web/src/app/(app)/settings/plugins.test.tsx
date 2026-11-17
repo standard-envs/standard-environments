@@ -14,6 +14,7 @@ import * as identityStore from "@/lib/identity-store";
 import { paletteForEntity } from "@/components/ui/entity-chip";
 import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
+import { openWithRetainedFailure } from "@/test/retained-failure";
 
 /** The page's URL as Next's router would hold it: push changes it and re-renders readers. */
 const nav = vi.hoisted(() => {
@@ -1127,6 +1128,20 @@ const MARK_STATES: Record<string, () => Promise<void>> = {
   "plugin list read": async () => {
     vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([UNSET]);
     await listCached(pluginsAt(LIST));
+  },
+  "plugin list cached with a retained failure": async () => {
+    vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValueOnce([UNSET]).mockRejectedValue(new Error("plugins unavailable"));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    nav.go(`/settings?${LIST}`);
+    visitFresh(`/settings?${LIST}`);
+    await openWithRetainedFailure({
+      ui: <QueryClientProvider client={client}><Plugins /></QueryClientProvider>,
+      client,
+      key: ["settings", "plugins"],
+      url: `/settings?${LIST}`,
+      loaded: () => listCached(client),
+      failed: () => screen.findByText("Could not read the plugins."),
+    });
   },
   "Harbor view: plugin list read, saved pick pending": async () => {
     vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([UNSET]);

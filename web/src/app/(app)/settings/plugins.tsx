@@ -103,6 +103,7 @@ export function Plugins() {
   });
   const harborView = params.get("plugin") === HARBOR_CHECKS.plugin;
   // The Harbor checks view shows only its saved pick, which times it; the plugin list does not.
+  // Review, shown invalid: a failed reread keeps the tiles beside its alert, so they are on screen and the page marks.
   useMarkContent(!harborView && queryView(plugins, { keepsData: true }) === "content");
   // A name the viewer's list lacks, or one not loaded yet, shows the tiles by design
   // ("shows the tiles when the URL names a plugin the viewer cannot see").

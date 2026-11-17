@@ -50,6 +50,7 @@ export const MARK_CASES: MarkCase[] = [
   { page: "settings-plugins", state: "plugin list pending", marks: 0 },
   { page: "settings-plugins", state: "plugin list failed", marks: 0 },
   { page: "settings-plugins", state: "plugin list read", marks: 1 },
+  { page: "settings-plugins", state: "plugin list cached with a retained failure", marks: 1 },
   { page: "settings-plugins", state: "Harbor view: plugin list read, saved pick pending", marks: 0 },
   { page: "settings-plugins", state: "Harbor view: saved pick read failed", marks: 0 },
   { page: "settings-plugins", state: "Harbor view: saved pick read", marks: 1 },
@@ -58,6 +59,7 @@ export const MARK_CASES: MarkCase[] = [
   { page: "leaderboard-model-groups", state: "summary confirms no setup", marks: 1 },
   { page: "leaderboard-model-groups", state: "summary confirms a setup with no groups", marks: 1 },
   { page: "leaderboard-model-groups", state: "page data read", marks: 1 },
+  { page: "leaderboard-model-groups", state: "page data read, still building", marks: 0 },
 ];
 
 /** The rows for *page*, which its test file runs with an arrangement of its own for each `state`. */

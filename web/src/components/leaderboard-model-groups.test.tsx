@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
 import { modelGroupKey } from "@/data/leaderboard-model-groups";
 import { qaEvidenceChoicesKey } from "@/data/task-qa-client";
@@ -959,6 +960,11 @@ const MARK_STATES: Record<string, () => Promise<void>> = {
     modelUrl();
     mount();
     await screen.findAllByText("0.4200");
+  },
+  "page data read, still building": async () => {
+    modelUrl();
+    mount((url) => (url.includes("/settings") ? settings() : page({ building: true })));
+    await screen.findByText(BUILDING_PAGE);
   },
 };
 

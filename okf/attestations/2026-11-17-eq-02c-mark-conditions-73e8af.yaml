@@ -70,3 +70,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because gcp-control-plane.md, zero-display-sync.md or a page source this PR touches maps to it. Searched each note for page_load, useMarkContent, markContent, queryView, read_fallback, time to content and revoked-reason wording and found no statement about when a page marks its load or which reason a no-resource Zero read reports; the PR changes only those two facts. Not read in full."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/eq-02c-mark-conditions"
+  at: "2026-11-17T11:37:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Page read budget mark paragraph (lines 431-446) again after the first review round against the changed code: leaderboard-model-groups.tsx (a building page sends nothing), plugins.tsx and custom-benchmark-detail.tsx (cached rows kept beside the failure notice, so they mark), and the explicit-condition pages named in the paragraph. Not re-read: the rest of the note."
+  details: "The mark paragraph now says which pages hold the rule by an explicit condition, that Model groups send nothing while building, and that the Plugins list and the custom benchmark's Tasks mark beside a failure notice."

@@ -22,6 +22,8 @@ export const HIDDEN_TAB_DISCONNECT_MS = MAX_TIMEOUT_MS;
 const TOKEN_DEADLINE_MS = 10_000;
 /** An overlay read beside REST: a pending replica changes nothing REST already shows. */
 const settled = <T,>(read: T | typeof ZERO_PENDING): T | undefined => (read === ZERO_PENDING ? undefined : read);
+/** The reason a revoked client sends a read to REST: only a read that names a resource has one to report. */
+const revokedReason = (resource: string | undefined): FallbackReason | undefined => (resource ? "revoked" : undefined);
 const ZeroReadContext = createContext<Zero<Schema> | undefined>(undefined);
 const ZeroReadRevocationContext = createContext<number | undefined>(undefined);
 const ZeroReadInvalidationContext = createContext<(client: Zero<Schema>) => void>(() => {});
@@ -175,7 +177,7 @@ function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, mate
   }, [zero, enabled, resourceKey, materialize, key, providerRevokedAt]);
   /** The answer, and why REST is to give it when it is. */
   const settle = (): { answer: unknown; reason?: FallbackReason } => {
-    if (enabled && providerRevokedAt !== undefined && (!zero || snapshot?.zero !== zero || snapshot.key !== key || !snapshot.row || snapshot.providerRevokedAt !== providerRevokedAt)) return { answer: { zeroReadRevokedAt: providerRevokedAt }, reason: resourceKey ? "revoked" : undefined };
+    if (enabled && providerRevokedAt !== undefined && (!zero || snapshot?.zero !== zero || snapshot.key !== key || !snapshot.row || snapshot.providerRevokedAt !== providerRevokedAt)) return { answer: { zeroReadRevokedAt: providerRevokedAt }, reason: revokedReason(resourceKey) };
     if (enabled && snapshot?.key === key && snapshot.revokedAt !== undefined) return { answer: { zeroReadRevokedAt: snapshot.revokedAt }, reason: "withdrawn" };
     if (!enabled || !resourceKey) return { answer: undefined };
     if (!zero) return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: noClient };
@@ -264,7 +266,7 @@ function useZeroAnalysisFilesAnswer(analysisId: string | undefined, enabled: boo
     // Review (#1141), shown invalid: the provider sets revokedAt only while dropping the
     // rejected client (invalidate, failed refresh), so `!zero` answers with the marker, and
     // a completed walk under a set revokedAt comes from the reauthorized client.
-    if (providerRevokedAt !== undefined && (!zero || walk?.zero !== zero || !walk.files)) return { answer: { zeroReadRevokedAt: providerRevokedAt }, reason: analysisId ? "revoked" : undefined };
+    if (providerRevokedAt !== undefined && (!zero || walk?.zero !== zero || !walk.files)) return { answer: { zeroReadRevokedAt: providerRevokedAt }, reason: revokedReason(analysisId) };
     if (!analysisId) return { answer: undefined };
     if (!zero) return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: noClient };
     if (walk?.zero === zero && walk.analysisId === analysisId && walk.revokedAt !== undefined) return { answer: { zeroReadRevokedAt: walk.revokedAt }, reason: "withdrawn" };
