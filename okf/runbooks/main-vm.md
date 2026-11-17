@@ -479,7 +479,7 @@ next image build ([ADR-0012](../adrs/adr-0012-user-model-lists-on-main-vm.md)). 
 artifact download sends the client name `pinned-cli-fetch/1.0` (`pinned_clis.USER_AGENT`),
 because `downloads.cursor.com` answers HTTP 403 to Python's default client name (measured
 2026-11-17). The verifier image's `install_judge_clis.py` repeats the name, and
-`test_verifier_parity.py` keeps the two equal. The
+`test_pinned_clis.py` keeps the two equal. The
 worker's `cli-model-listing` sweep, on while `GE_CLI_MODEL_LISTING_ENABLED=true`
 (a production-only switch), lists users' models with these baked CLIs in a fresh
 home per call under `/run/ge`, removed when the call returns; it installs nothing.

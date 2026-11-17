@@ -11,3 +11,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Dependency-only (pinned_clis.py): _https_fetch now sends a client name on every artifact download. Searched the body for pinned_clis, download, fetch, User-Agent and client name; the one match (the image installs every pinned row with a download into /opt/ge/conversation-clis) names rows and versions, which do not change. The note was not read in full."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/fix-cursor-cli-build"
+  at: "2026-11-17T15:33:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read the client-name sentence in the image paragraph after the review fix: it now names test_pinned_clis.py as the test that keeps the installer's copy equal, checked against test_the_verifier_installer_repeats_the_client_name, which loads install_judge_clis.py by path and passes. The rest of the runbook was not re-read."
+  details: "Review fix (2026-11-17): the equality test moved from test_verifier_parity.py to test_pinned_clis.py so an edit to pinned_clis.py selects it."

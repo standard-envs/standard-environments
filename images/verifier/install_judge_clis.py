@@ -17,7 +17,7 @@ from pathlib import Path, PurePosixPath
 ARCHES = {"amd64": "AMD64", "arm64": "ARM64"}
 
 #: Sent in place of Python's default client name, which some hosts refuse; the value
-#: of `ge_core.pinned_clis.USER_AGENT`, held equal by test_verifier_parity.
+#: of `ge_core.pinned_clis.USER_AGENT`, held equal by test_pinned_clis.
 USER_AGENT = "pinned-cli-fetch/1.0"
 
 
