@@ -21,6 +21,7 @@ from ge_core.live_trajectory import (
     LiveStepBatch,
     LiveTailCursor,
     append_step_batch,
+    read_latest_step_batch,
     write_tail_cursor,
 )
 from ge_core.native_projection_registry import agent_log_name
@@ -1449,6 +1450,98 @@ def test_a_restart_counts_a_usage_its_cursor_replays_once(
         s["metrics"]["total_tokens"] for s in resumed.projection.steps if "metrics" in s
     ]
     assert metered == steps
+
+
+_HeldCase = tuple[str, str, str, str, str, tuple[int, int, int]]
+
+
+def _held_behind_a_saved_total_cases() -> dict[str, _HeldCase]:
+    """Logs of three usages, two flushed and one held: agent, the lines of each part,
+    the line that flushes the third, and the three token counts."""
+    kimi = (FIXTURES / "kimi-cli-stream.jsonl").read_text().splitlines(keepends=True)
+    cline = (FIXTURES / "cline-cli-stream.jsonl").read_text().splitlines(keepends=True)
+    return {
+        "kimi-cli": (
+            "kimi-cli",
+            kimi[1] + kimi[2] + kimi[73] + kimi[75],
+            kimi[94] + kimi[96],
+            kimi[188],
+            kimi[189],
+            (11_944, 12_017, 12_203),
+        ),
+        "cline-cli": (
+            "cline-cli",
+            cline[0] + cline[76] + cline[95],
+            cline[116] + cline[138],
+            cline[253],
+            cline[270],
+            (3_300, 6_578, 7_274),
+        ),
+    }
+
+
+_HELD_BEHIND_A_SAVED_TOTAL = _held_behind_a_saved_total_cases()
+
+
+def _save_poll(trial: Path, polled: NativeTailResult, last_step_id: int) -> None:
+    """Persist a poll as the publisher does: its cursor, steps and committed total."""
+    assert polled.cursor is not None
+    append_step_batch(
+        trial,
+        LiveStepBatch(
+            cursor=polled.cursor,
+            steps=polled.projection.steps,
+            last_step_id=last_step_id,
+            total_tokens=polled.projection.total_tokens,
+        ),
+    )
+
+
+def _metered(polled: NativeTailResult) -> list[int]:
+    """The token totals the poll's steps carry."""
+    return [
+        s["metrics"]["total_tokens"] for s in polled.projection.steps if "metrics" in s
+    ]
+
+
+@pytest.mark.parametrize(
+    "case",
+    _HELD_BEHIND_A_SAVED_TOTAL.values(),
+    ids=list(_HELD_BEHIND_A_SAVED_TOTAL),
+)
+def test_a_saved_total_survives_a_poll_that_holds_the_next_usage(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    case: _HeldCase,
+) -> None:
+    """A poll that restores a saved total, flushes a usage and holds the next one saves
+    only the flushed total; the restart counts the held usage once."""
+    agent, first_lines, second_lines, held, after, (u1, u2, u3) = case
+    trial, log = _raw_trial(tmp_path, agent=agent_log_name(agent).removesuffix(".txt"))
+    log.write_text(first_lines + second_lines + held + after)
+
+    def poll(upto: str, last_step_id: int, start: int = 0) -> NativeTailResult:
+        """Poll through the end of *upto*, the saved cursor being at byte *start*."""
+        limit = len(upto.encode()) - start
+        monkeypatch.setattr(native_tail_module, "MAX_RAW_BYTES_PER_POLL", limit)
+        return RawTextNativeTailer().tail(
+            trial, last_step_id=last_step_id, agent_name=agent
+        )
+
+    first = poll(first_lines, 0)
+    assert first.cursor is not None and _metered(first) == [u1]
+    _save_poll(trial, first, last_step_id=1)
+
+    second = poll(first_lines + second_lines + held, 1, start=first.cursor.offset)
+    assert second.has_unread_input and _metered(second) == [u2]
+    _save_poll(trial, second, last_step_id=2)
+    saved = read_latest_step_batch(trial)
+    assert saved is not None and saved.total_tokens == u1 + u2  # not the held u3
+
+    resumed = poll(first_lines + second_lines + held + after, 2)
+
+    assert resumed.projection.total_tokens == u1 + u2 + u3
+    assert _metered(resumed) == [u3]
 
 
 def test_structured_tail_forwards_blank_lines_as_paragraph_breaks(
