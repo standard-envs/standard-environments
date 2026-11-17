@@ -429,6 +429,7 @@ class UniversalProjector:
         self.agent_extra: dict[str, Any] = {}
         self.total_usage: dict[str, Any] | None = None
         self.total_tokens: int | None = None
+        self.unemitted_tokens = 0  # counted since the last flush, no step out yet
         self.pending_text: list[str] = []
         self.pending_thinking: list[str] = []
         # A short or whitespace-ended text piece: the text pieces join with no breaks.
@@ -449,6 +450,14 @@ class UniversalProjector:
     def has_pending(self) -> bool:
         """True while a turn, prose or a usage has no step yet."""
         return self.saw_content or bool(self.prose) or self.pending_usage is not None
+
+    @property
+    def committed_tokens(self) -> int | None:
+        """The run total less the usage whose step is not out, the total a saved cursor
+        holds so a restart that replays that usage counts it once."""
+        if self.total_tokens is None:
+            return None
+        return self.total_tokens - self.unemitted_tokens
 
     def feed(self, lines: list[str], *, finalize: bool = False) -> Projection:
         steps: list[dict[str, Any]] = []
@@ -508,7 +517,7 @@ class UniversalProjector:
                 "extra": self.agent_extra,
             },
             steps=steps,
-            total_tokens=self.total_tokens,
+            total_tokens=self.committed_tokens,
             estimated_cost_usd=cost,
         )
 
@@ -562,6 +571,8 @@ class UniversalProjector:
         if event.usage is not None:
             if self.pending_usage is not None and not self.saw_content:
                 self._flush(steps)  # a usage still waiting with no content is a call
+            # A usage on an event that opens a turn counts before that flush, so a saved
+            # total would hold it past the cursor; no row has one, and a test says so.
             self._add_usage(event.usage)
         if event.role == "ignore":
             return
@@ -638,6 +649,7 @@ class UniversalProjector:
         counted = _usage_total(usage)
         if counted is not None:
             self.total_tokens = (self.total_tokens or 0) + counted
+            self.unemitted_tokens += counted
 
     def _flush(self, steps: list[dict[str, Any]]) -> None:
         """Emit the pending turn as one agent step with its calls, results and usage; a
@@ -689,6 +701,7 @@ class UniversalProjector:
         self.pending_call_keys = set()
         self.pending_results = {}
         self.pending_usage = None
+        self.unemitted_tokens = 0
         self.pending_delta = False
         self.saw_content = False
 

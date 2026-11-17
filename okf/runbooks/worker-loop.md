@@ -1517,15 +1517,19 @@ to drop. Each one's source is a data row, so the next harness is a row:
   later of two usages on its one step, as it did before. The one summary is declared
   in the registry: the cline-cli row reads each `usage` event as a call, drops its
   `total…` keys (`cumulative="total"`, run totals so far), and does not read
-  `run_result.usage`, the sum of those events. Nothing depends on earlier per-field totals,
-  so a live-tail restart that restores only `total_tokens` cannot count a run twice. Before
+  `run_result.usage`, the sum of those events. Before
   2026-11-16 a usage with no content was dropped from the steps and only the run total
   kept it, and Cline's per-call events were not read. `EXTRACTOR_VERSION` stays 7,
   so a trace stored earlier keeps its sums until a re-extraction; one never saved folds
   with the rule on its first read. A usage that has no step yet counts as pending
   (`has_pending`), so the live tail does not commit past its event, and `flush_idle` gives
-  it its step at the end of the file once nothing is outstanding. The step does not change
-  the message an antigravity `result.response` replay is trimmed against. The web viewer
+  it its step at the end of the file once nothing is outstanding. The live total follows
+  that cursor: `snapshot` publishes `committed_tokens`, the run total less the usage
+  counted since the last flush. The total saved beside a cursor held before a pending turn
+  or usage therefore leaves that usage out, and a restart that replays it counts it once.
+  A finished fold flushes everything first, so its total counts every usage. The step
+  does not change the message an antigravity `result.response` replay is trimmed against.
+  The web viewer
   (`transcriptFromAtifView`) builds rows from message, reasoning, calls and results, and
   skips a step with none when it picks the last agent step, so a closing usage step does
   not turn the answer before it into a `think` row.
