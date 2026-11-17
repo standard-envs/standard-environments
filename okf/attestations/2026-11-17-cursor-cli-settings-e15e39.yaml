@@ -1,0 +1,21 @@
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "grok/cursor-cli-settings"
+  at: "2026-11-17T05:10:32Z"
+  kind: reread
+  status: pass
+  method: "Read the new Cursor section and the 2026-11-16 pin section against credential.py, cli_listing.py, harness_hosts.py and cursor_cli.run. Did not re-read the rest of each note."
+  details: "Cursor is a Settings sign-in (API key and login file) and the Harbor pin is 01f41f181 so a login file is seeded."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "grok/cursor-cli-settings"
+  at: "2026-11-17T05:10:32Z"
+  kind: reread
+  status: pass
+  method: "Read the new Cursor section and the 2026-11-16 pin section against credential.py, cli_listing.py, harness_hosts.py and cursor_cli.run. Did not re-read the rest of each note."
+  details: "Cursor is a Settings sign-in (API key and login file) and the Harbor pin is 01f41f181 so a login file is seeded."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "grok/cursor-cli-settings"
+  at: "2026-11-17T05:10:32Z"
+  kind: reread
+  status: pass
+  method: "Read the new Cursor section and the 2026-11-16 pin section against credential.py, cli_listing.py, harness_hosts.py and cursor_cli.run. Did not re-read the rest of each note."
+  details: "Cursor is a Settings sign-in (API key and login file) and the Harbor pin is 01f41f181 so a login file is seeded."

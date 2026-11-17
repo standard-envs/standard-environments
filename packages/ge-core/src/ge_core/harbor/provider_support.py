@@ -1086,7 +1086,15 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.cursor_cli",
             GateKind.UNDETERMINED,
             frozenset(),
-            _UNDETERMINED_NOTE,
+            (
+                "A Cursor sign-in is CURSOR_API_KEY or a login file. The slug "
+                "after the first slash is --model. There is no gateway base URL."
+            ),
+            evidence=('if api_key := self._get_env("CURSOR_API_KEY"):',),
+            key_symbol="run",
+            key_resolution=KeyResolution.HARBOR_ENV,
+            routing_class=HarnessRoutingClass.SUBSCRIPTION_CLI,
+            routing_mechanism=HarnessRoutingMechanism.EXTERNAL_CLI,
             gateway_evidence=('if api_key := self._get_env("CURSOR_API_KEY"):',),
             gateway_blocker=(
                 "cursor-cli requires CURSOR_API_KEY from the scoped agent environment "

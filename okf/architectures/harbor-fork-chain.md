@@ -785,3 +785,11 @@ Upstream's base did not move, and `packages/rewardkit` is identical at both comm
   cases for the two new events fail: a timeout after either one is recorded as
   `AgentTimeoutError` and graded 1, and a run that exits 0 after either one does not raise. The
   fallback cases and the controls pass.
+
+## 2026-11-16 pin move for a Cursor login file
+
+The pin moved from `d81a1977` to `01f41f181` (`cursor-auth-file` on the fork, not yet the
+tip of `patched/v0.25.0`). Upstream's base did not move. The diff is
+`cursor_cli.py` and `test_cursor_cli_auth.py`: a trial with `CURSOR_AUTH_JSON_PATH` and
+no `CURSOR_API_KEY` seeds `~/.config/cursor/auth.json`; a key still wins when both are
+set. `packages/rewardkit` is unchanged at the two commits.

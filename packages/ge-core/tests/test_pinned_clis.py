@@ -111,6 +111,46 @@ def test_a_row_that_could_fetch_anything_is_refused(tmp_path: Path) -> None:
         load_rows(path)
 
 
+def test_a_tree_installs_the_package_and_links_the_command(tmp_path: Path) -> None:
+    """A directory package links its command at the package, not a lone file."""
+    script = b"#!/bin/sh\necho 2026.11.13-eacade1\n"
+    blob = io.BytesIO()
+    with tarfile.open(fileobj=blob, mode="w:gz") as tar:
+        for name, data in (
+            ("dist-package/cursor-agent", script),
+            ("dist-package/node", b"node"),
+        ):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            info.mode = 0o755
+            tar.addfile(info, io.BytesIO(data))
+    archive = blob.getvalue()
+    digest = hashlib.sha256(archive).hexdigest()
+    rows = tmp_path / "rows.toml"
+    rows.write_text(
+        '[[cli]]\nname = "cursor"\nversion = "2026.11.13-eacade1"\n'
+        'harbor_agent = "cursor-cli"\n'
+        f"[cli.artifacts.{TARGET}]\n"
+        'url = "https://example.invalid/agent.tar.gz"\n'
+        f'digest = "sha256:{digest}"\nmember = "cursor-agent"\ntree = "dist-package"\n'
+    )
+    dest, cache = tmp_path / "bin", tmp_path / "cache"
+
+    install(
+        load_rows(rows),
+        dest,
+        cache=cache,
+        target=TARGET,
+        fetch=lambda _url, path: path.write_bytes(archive),
+    )
+
+    link = dest / "cursor"
+    assert link.is_symlink()
+    assert link.resolve() == (dest / ".cursor.pkg" / "cursor-agent").resolve()
+    assert (dest / ".cursor.pkg" / "node").read_bytes() == b"node"
+    assert pinned_clis.pinned_cli("cursor-cli") is pinned_clis.pinned_cli("cursor")
+
+
 def test_a_gateway_files_path_must_stay_inside_home(tmp_path: Path) -> None:
     """A row's gateway file is written under HOME, so a path out of it never loads."""
     path = tmp_path / "rows.toml"

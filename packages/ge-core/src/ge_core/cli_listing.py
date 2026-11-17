@@ -49,6 +49,7 @@ __all__ = [
     "model_from_json",
     "model_to_json",
     "parse_codex_models_json",
+    "parse_cursor_models",
     "parse_tab_separated",
     "pinned_signin",
 ]
@@ -73,6 +74,7 @@ class ListingFormat(StrEnum):
 
     CODEX_MODELS_JSON = "codex_models_json"
     TAB_SEPARATED = "tab_separated"
+    CURSOR_MODELS = "cursor_models"
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,6 +94,8 @@ class ListingRow:
     signin_file: str | None = None
     #: An API key is seeded as `{api_key_field: key}` in the sign-in file.
     api_key_field: str | None = None
+    #: An API key is this environment variable, not a field of the sign-in file.
+    api_key_env: str | None = None
     env: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     #: Text on stderr meaning the CLI refused the seeded sign-in.
     signin_refusal: str | None = None
@@ -167,6 +171,17 @@ LISTING_ROWS: Mapping[str, ListingRow] = MappingProxyType(
                 provider_id="grok",
                 kind=ListingKind.MODELS_API,
                 per_version=False,
+            ),
+            ListingRow(
+                harness="cursor-cli",
+                provider_id="cursor",
+                kind=ListingKind.CLI,
+                argv=("models",),
+                output=ListingFormat.CURSOR_MODELS,
+                api_key_env="CURSOR_API_KEY",
+                # The account's list, not the binary's: one stored list per sign-in.
+                per_version=False,
+                **pinned_signin(pinned_cli("cursor")),
             ),
         )
     }
@@ -313,12 +328,47 @@ def parse_tab_separated(
     )
 
 
+_CURSOR_LINE = re.compile(r"^(\S+) - (.+)$")
+
+
+def parse_cursor_models(
+    stdout: bytes, provider: ModelProvider
+) -> tuple[CatalogModel, ...]:
+    """`agent models`: `id - display` lines, header and tip skipped, order kept."""
+    models: list[CatalogModel] = []
+    seen: set[str] = set()
+    for raw in stdout.decode().splitlines():
+        line = raw.strip()
+        if not line or line == "Available models" or line.startswith("Tip:"):
+            continue
+        match = _CURSOR_LINE.match(line)
+        if match is None:
+            raise ValueError("the listing returned an unparseable line")
+        slug, display_name = match.groups()
+        if slug in seen:
+            raise ValueError("the listing repeated a slug")
+        if len(seen) >= _SAFETY_CEILING:
+            raise OverflowError("the listing exceeded the catalog ceiling")
+        seen.add(slug)
+        if not provider.admits_model(slug):
+            continue
+        models.append(
+            CatalogModel(
+                provider_model_id=slug,
+                harbor_model_name=provider.harbor_model_name(slug),
+                display_name=display_name.strip(),
+            )
+        )
+    return tuple(models)
+
+
 _PARSERS: Mapping[
     ListingFormat, Callable[[bytes, ModelProvider], tuple[CatalogModel, ...]]
 ] = MappingProxyType(
     {
         ListingFormat.CODEX_MODELS_JSON: parse_codex_models_json,
         ListingFormat.TAB_SEPARATED: parse_tab_separated,
+        ListingFormat.CURSOR_MODELS: parse_cursor_models,
     }
 )
 
@@ -428,6 +478,8 @@ def _seeded(row: ListingRow, secret: str | None, kind: CredentialKind) -> str | 
     """The sign-in file's contents for `secret` under `kind`."""
     if secret is None:
         return None
+    if kind is CredentialKind.API_KEY and row.api_key_env:
+        return None
     if kind is CredentialKind.API_KEY and row.api_key_field is not None:
         # Reviewed (PR 625): with a key codex prints its bundled list, unchecked; the
         # principal keeps keys listing through the CLI beside subscriptions
@@ -509,6 +561,8 @@ async def list_with_cli(
     except OSError:
         return ListingResult(reason=CatalogUnavailableReason.PROVIDER_UNAVAILABLE)
     env = child_env(row, home)
+    if secret and kind is CredentialKind.API_KEY and row.api_key_env:
+        env[row.api_key_env] = secret
 
     def rotation() -> str | None:
         """The sign-in the CLI rotated during this run, whatever the run's outcome."""

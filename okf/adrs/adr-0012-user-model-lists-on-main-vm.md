@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0012: Users' CLI Model Lists Are Listed on the Main VM and Stored"
-description: "codex, claude-code and agy model lists come from each user's own sign-in, listed only on the main VM by the CLI its image bakes at the newest release, and stored per user in Cloud SQL; no API process or laptop runs a vendor CLI for a list."
+description: "codex, claude-code, agy and cursor model lists come from each user's own sign-in, listed only on the main VM by the CLI its image bakes at the newest release, and stored per user in Cloud SQL; no API process or laptop runs a vendor CLI for a list."
 resource: "packages/ge-core/src/ge_core/cli_listing.py"
 tags:
   - adr
@@ -70,6 +70,8 @@ keeps no state on its host and Harbor already installs the picked release per tr
    `GE_CLI_MODEL_LISTING_ENABLED` (production only), is the one place a vendor CLI
    or a provider's models API is called for a list. The API builds no catalog source
    for the listed rows, and no laptop or `mise` task installs a vendor CLI.
+   cursor-cli lists the same way (2026-11-16): `agent models` for that sign-in,
+   stored once under `*` because the account decides the list, not the binary.
 3. **A reader asks; the consumer answers.** A read with no entry enqueues a request in
    its own transaction and returns `listing`. A read of a good list older than six
    hours (`RELIST_AFTER`) returns it and enqueues a fresh listing too, so a model a

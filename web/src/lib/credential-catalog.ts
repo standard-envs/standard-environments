@@ -141,6 +141,18 @@ export const PROVIDER_DESCRIPTORS: Record<
     // A compute credential: it starts a run's machines on your own account.
     secrets: { api_key: { hint: "Access token (hf_…) that can start Jobs", entry: "paste" } },
   },
+  cursor: {
+    label: "Cursor",
+    glyph: "CU",
+    secrets: {
+      oauth_subscription: {
+        hint: "Upload ~/.cursor/auth.json from agent login",
+        entry: "file",
+        accept: "application/json,.json",
+      },
+      api_key: { hint: "Cursor dashboard API key", entry: "paste" },
+    },
+  },
 };
 
 export const KIND_LABEL: Record<CredentialKind, string> = {

@@ -4794,3 +4794,9 @@ def test_an_annotated_provider_outranks_the_default_harbor_declares() -> None:
     assert agy.model_connection.default_provider == "gemini"
     assert agy.credential_provider is CredentialProvider.ANTIGRAVITY
     assert by_name["grok-build"].credential_provider is CredentialProvider.XAI
+    cursor = by_name["cursor-cli"]
+    assert cursor.credential_provider is CredentialProvider.CURSOR
+    assert cursor.credential_kinds == (
+        CredentialKind.OAUTH_SUBSCRIPTION,
+        CredentialKind.API_KEY,
+    )

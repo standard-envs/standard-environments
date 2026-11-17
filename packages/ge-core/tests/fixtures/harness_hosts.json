@@ -414,7 +414,9 @@
     ]
   },
   "cursor-cli": {
-    "inference": [],
+    "inference": [
+      "api2.cursor.sh"
+    ],
     "setup": [
       "deb.debian.org",
       "debian.map.fastlydns.net",
@@ -434,6 +436,7 @@
       "files.pythonhosted.org",
       "astral.sh",
       "releases.astral.sh",
+      "downloads.cursor.com",
       "cursor.com"
     ]
   },

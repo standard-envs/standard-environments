@@ -890,3 +890,22 @@ had the same empty Model area in every picker, with or without a native sign-in 
 (`agent-selector.test.tsx`: "lists an own-key route's models on a row with no catalog of its own"
 and "... on a row that also has a native credential"). A row that already had a platform catalog
 is unchanged.
+
+## Cursor sign-in (2026-11-16)
+
+cursor-cli runs on a Cursor account through the `cursor` provider row (`cursor/` model
+prefix, credential provider `cursor`, kinds `oauth_subscription` and `api_key`, run
+surface only). An API key is `CURSOR_API_KEY`. A login file is the JSON `agent login`
+writes (`accessToken`, and `refreshToken` when present); the Mac CLI keeps it at
+`~/.cursor/auth.json` when it writes a file, and a trial seeds it at
+`~/.config/cursor/auth.json`. A key and a login file are not sent together. The
+gateway stays refused: there is no base-URL seam. The model list is that sign-in's
+`agent models` output, stored like the other CLI lists ([ADR-0012](../adrs/adr-0012-user-model-lists-on-main-vm.md)),
+one list per sign-in because the account, not the binary, decides it. The ids already
+name the level, so the launcher does not add `reasoning_effort`. On an allowlisted
+task a signed-in run reaches `api2.cursor.sh` (a models call on 2026-11-16 connected
+to an address of that host) and its installer fetches the package from
+`downloads.cursor.com`. Harbor still installs the latest CLI inside a trial and
+ignores a version pin; the baked binary is for listing. Copilot and Rovo Dev still
+need their own account and catalog. Not covered: a judge, a platform refresh of the
+login, and a switch that stops the CLI replacing its binary.

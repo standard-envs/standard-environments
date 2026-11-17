@@ -38,6 +38,7 @@ __all__ = [
     "is_agy_model_id",
     "is_claude_judge_model",
     "is_codex_judge_model",
+    "is_cursor_model_id",
     "is_google_model_id",
     "is_grok_model_id",
     "is_cheaperinference_model_id",
@@ -111,6 +112,8 @@ DEEPSEEK_MODEL_ID_PATTERN = r"^[a-z0-9][a-z0-9.-]{0,64}$"
 
 #: A grok slug as the chat proxy's `/v1/models` lists them (grok-4.7, 2026-10-18).
 GROK_MODEL_ID_PATTERN = r"^grok-[a-z0-9][a-z0-9.-]{0,60}$"
+#: A Cursor `agent models` id (2026-11-16): lowercase, dots, hyphens; effort is in it.
+CURSOR_MODEL_ID_PATTERN = r"^[a-z0-9][a-z0-9.-]{0,63}$"
 #: What grok-build's `--reasoning-effort` accepts (harbor-patches grok_build.py).
 GROK_EFFORT_VALUES = frozenset(
     {"none", "minimal", "low", "medium", "high", "xhigh", "max"}
@@ -157,6 +160,7 @@ _CHEAPERINFERENCE_JUDGE_ROUTE = re.compile(CHEAPERINFERENCE_JUDGE_ROUTE_PATTERN)
 _OWN_KEY_JUDGE_ROUTE = re.compile(OWN_KEY_JUDGE_ROUTE_PATTERN)
 _DEEPSEEK_MODEL_ID = re.compile(DEEPSEEK_MODEL_ID_PATTERN)
 _GROK_MODEL_ID = re.compile(GROK_MODEL_ID_PATTERN)
+_CURSOR_MODEL_ID = re.compile(CURSOR_MODEL_ID_PATTERN)
 
 
 def is_agy_model_id(value: str) -> bool:
@@ -263,6 +267,11 @@ def is_deepseek_model_id(value: str) -> bool:
 def is_grok_model_id(value: str) -> bool:
     """Admissible grok model id from the sign-in's live `/v1/models` catalog."""
     return bool(_GROK_MODEL_ID.fullmatch(value)) and "sk-" not in value
+
+
+def is_cursor_model_id(value: str) -> bool:
+    """Admissible id from a sign-in's `agent models` list."""
+    return bool(_CURSOR_MODEL_ID.fullmatch(value)) and "sk-" not in value
 
 
 def gateway_selection_id(model: str) -> str:

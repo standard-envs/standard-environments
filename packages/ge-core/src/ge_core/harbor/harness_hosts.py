@@ -134,6 +134,13 @@ REVIEWED_HOSTS: Mapping[str, HarnessHosts] = MappingProxyType(
                 "generativelanguage.googleapis.com",
             ),
         ),
+        "cursor-cli": HarnessHosts(
+            # `curl https://cursor.com/install` then downloads the package here
+            # (installer 2026.11.13-eacade1).
+            setup=("downloads.cursor.com",),
+            # `agent models` on 2026-11-16 connected to an address of this host.
+            inference=("api2.cursor.sh",),
+        ),
         "grok-build": HarnessHosts(
             # x.ai/cli serves the pinned `grok` binary; install.sh falls back to this
             # bucket when x.ai is unreachable.
