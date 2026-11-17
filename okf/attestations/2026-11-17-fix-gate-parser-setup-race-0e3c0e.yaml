@@ -73,3 +73,30 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check because okf/architectures/live-events.md, its source, changed again. Searched the note for live-events, parser and polling and found no mention of the polling parser's setup. Its other sections were not read."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/fix-gate-parser-setup-race"
+  at: "2026-11-17T03:35:34Z"
+  kind: reread
+  status: pass
+  method: "Read the parser-install paragraph again against _complete and ensure_parser_installed in scripts/polling_parser_install.py, and ran cli/tests/test_polling_parser_setup.py (14 passed) and the six reader files (533 passed). The new clause names node_modules/.pnpm/lock.yaml, which I confirmed is byte-identical to pnpm-lock.yaml after a real install. The rest of the note was not re-read."
+  details: "The paragraph now says the installer also runs when pnpm-lock.yaml differs from the lockfile pnpm last installed."
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix-gate-parser-setup-race"
+  at: "2026-11-17T03:35:35Z"
+  kind: reread
+  status: pass
+  method: "Read the JavaScript parser paragraph again against scripts/polling_parser_install.py (_complete). The rest of the note was not re-read."
+  details: "The note now says setup also runs when pnpm-lock.yaml differs from the lockfile pnpm last installed."
+- note: "okf/architectures/polling-config-guard.md"
+  by: "claude/fix-gate-parser-setup-race"
+  at: "2026-11-17T03:35:36Z"
+  kind: reread
+  status: pass
+  method: "Read the new sentence again against scripts/polling_parser_install.py (_complete). The config scanners' behaviour claims were not re-checked."
+  details: "The note now says the fixture's install also runs when pnpm-lock.yaml differs from the lockfile pnpm last installed."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/fix-gate-parser-setup-race"
+  at: "2026-11-17T03:35:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because okf/architectures/live-events.md, its source, changed again. Searched the note for live-events, parser and polling and found no mention of the polling parser's setup. Its other sections were not read."

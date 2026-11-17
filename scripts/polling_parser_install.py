@@ -9,7 +9,15 @@ from pathlib import Path
 
 
 def _complete(package: Path, declared: dict[str, str]) -> bool:
-    """Whether every declared dependency is installed at its pinned version."""
+    """Whether the installed packages match the pinned versions and the lockfile."""
+    installed, wanted = (
+        package / "node_modules/.pnpm/lock.yaml",
+        package / "pnpm-lock.yaml",
+    )
+    if not installed.is_file() or not wanted.is_file():
+        return False
+    if installed.read_bytes() != wanted.read_bytes():
+        return False
     for name, version in declared.items():
         manifest = package / "node_modules" / name / "package.json"
         if (

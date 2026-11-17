@@ -39,8 +39,9 @@ OTHER = "cli/tests/test_other.py"
 FAKE_SETUP = """#!/bin/sh
 here=$(dirname "$0")
 echo run >> "$here/installs.log"
-mkdir -p "$here/node_modules/dep"
+mkdir -p "$here/node_modules/dep" "$here/node_modules/.pnpm"
 echo '{"version": "1.0.0"}' > "$here/node_modules/dep/package.json"
+cp "$here/pnpm-lock.yaml" "$here/node_modules/.pnpm/lock.yaml"
 """
 
 
@@ -56,6 +57,7 @@ def _tracked_tree(root: Path) -> None:
         "scripts/polling_guard/parser/package.json": json.dumps(
             {"dependencies": {"dep": "1.0.0"}}
         ),
+        "scripts/polling_guard/parser/pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
         SETUP: FAKE_SETUP,
         READER: "from scripts.polling_guard import config\n\n\ndef test_it(): ...\n",
         OTHER: "def test_it(): ...\n",
@@ -118,11 +120,13 @@ def _declared(package: Path) -> dict[str, str]:
 
 
 def _install_dependencies(package: Path, versions: dict[str, str]) -> None:
-    """Leave each name in node_modules at its version the way an install does."""
+    """Leave the pinned versions and pnpm's recorded lockfile, as an install does."""
     for name, version in versions.items():
         (package / "node_modules" / name).mkdir(parents=True)
         manifest = package / "node_modules" / name / "package.json"
         manifest.write_text(json.dumps({"version": version}))
+    (package / "node_modules/.pnpm").mkdir(parents=True, exist_ok=True)
+    shutil.copy(package / "pnpm-lock.yaml", package / "node_modules/.pnpm/lock.yaml")
 
 
 def test_an_installed_package_starts_no_install(
@@ -165,6 +169,24 @@ def test_a_stale_version_starts_one_install(
     declared = _declared(package)
     first = next(iter(declared))
     _install_dependencies(package, {**declared, first: "0.0.1"})
+    started: list[list[str]] = []
+    monkeypatch.setattr(
+        polling_parser_install.subprocess,
+        "run",
+        lambda command, **_: started.append(command),
+    )
+    assert ensure_parser_installed(package) is True
+    assert started == [["sh", str(package / "setup.sh")]]
+
+
+def test_a_lockfile_only_change_starts_one_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A lockfile that moved while the direct pins did not is set up again."""
+    package = _package_copy(tmp_path)
+    _install_dependencies(package, _declared(package))
+    lock = package / "pnpm-lock.yaml"
+    lock.write_text(lock.read_text() + "# an indirect dependency moved\n")
     started: list[list[str]] = []
     monkeypatch.setattr(
         polling_parser_install.subprocess,
