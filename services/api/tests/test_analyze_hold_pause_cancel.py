@@ -28,6 +28,7 @@ from ge_api.db.tables import (
 from ge_api.services import (
     analyze_parts,
     analyze_rebuild,
+    run_group_retries,
     score_projection,
 )
 from ge_api.services.analyze_rebuild import (
@@ -320,6 +321,32 @@ async def _queued(session, owner, run, tasks):
     await _job(session, run, tasks[-1], RunStatus.PENDING)
 
 
+async def _replace(session, run, task, failed):
+    """Queue *failed*'s replacement on *task* as the retry scheduler writes it: a queued
+    job that becomes the slot's current execution, with *failed* as its predecessor."""
+    current = await session.scalar(
+        sa.select(RunGroupAttemptCurrentExecution).where(
+            RunGroupAttemptCurrentExecution.job_id == failed.job_id
+        )
+    )
+    attempt = current.attempt_number
+    retry = await _trialless_job(session, task, RunStatus.PENDING)
+    session.add(
+        RunGroupAttemptExecution(
+            slot_id=current.slot_id,
+            group_id=run.group_id,
+            task_id=task.task_id,
+            attempt_number=attempt + 1,
+            job_id=retry.job_id,
+            predecessor_attempt_number=attempt,
+            predecessor_job_id=failed.job_id,
+        )
+    )
+    await session.flush()
+    current.attempt_number, current.job_id = attempt + 1, retry.job_id
+    await session.flush()
+
+
 async def _retrying(session, owner, run, tasks):
     """A scored attempt failed retryably, and its queued replacement is the slot's
     current job, as the retry scheduler writes it."""
@@ -327,26 +354,7 @@ async def _retrying(session, owner, run, tasks):
     await _slot(session, run, tasks[0], failed)
     _fail_retryably(failed)
     assert await _drained(session) == (set(), set())
-    retry = await _trialless_job(session, tasks[0], RunStatus.PENDING)
-    current = await session.scalar(
-        sa.select(RunGroupAttemptCurrentExecution).where(
-            RunGroupAttemptCurrentExecution.job_id == failed.job_id
-        )
-    )
-    session.add(
-        RunGroupAttemptExecution(
-            slot_id=current.slot_id,
-            group_id=run.group_id,
-            task_id=tasks[0].task_id,
-            attempt_number=1,
-            job_id=retry.job_id,
-            predecessor_attempt_number=0,
-            predecessor_job_id=failed.job_id,
-        )
-    )
-    await session.flush()
-    current.attempt_number, current.job_id = 1, retry.job_id
-    await session.flush()
+    await _replace(session, run, tasks[0], failed)
 
 
 async def _running(session, owner, run, tasks):
@@ -414,6 +422,48 @@ async def test_a_pause_builds_only_what_its_run_held(
     assert (owner in await marked_model_group_owners(session)) is held
     ask = ({owner, listing}, {owner, listing}) if held else ({listing}, set())
     assert started == ([ask] if asked else [])
+
+
+@pytest.mark.parametrize("kept_trial", [True, False], ids=["refused", "replaced"])
+async def test_a_pause_while_a_failure_awaits_its_retry_asks_once_at_the_decision(
+    session, users, monkeypatch, kept_trial
+):
+    """A failed job awaiting its automatic retry keeps a paused run going, so the pause
+    asks nothing; the decision asks once, whether a refusal or a queued replacement."""
+    benchmark, tasks, _ = await _scored(session, THREE)
+    await drain_score_queue(session)
+    run = await _launch(session, benchmark, tasks, tasks)
+    scored, _ = await _trial(session, run, tasks[0], model=LATE, reward=0.5)
+    await _slot(session, run, tasks[0], scored)
+    if kept_trial:
+        # The scheduler refuses to replace a rate-limited attempt that kept its trial.
+        failed, _ = await _trial(session, run, tasks[1], model=LATE, failed=True)
+        await _slot(session, run, tasks[1], failed)
+    else:
+        failed = await _job(session, run, tasks[1], RunStatus.FAILED)
+    _fail_retryably(failed)
+    assert await _drained(session) == (set(), set())
+    [held] = await _boards(session, benchmark)
+    started = _starts(monkeypatch)
+    await _pause(session, run)
+    assert started == []
+    marks = await analyze_parts.marks_of(session, [held.board_id])
+    assert [why for _, why in marks.values()] == [analyze_parts.SCORE]
+
+    async def queue(session, *_, **__):
+        """Write the replacement the real creator writes once its checks pass."""
+        await _replace(session, run, tasks[1], failed)
+
+    monkeypatch.setattr(
+        run_group_retries, "create_run_group_attempt_replacement", queue
+    )
+    result = await run_group_retries.schedule_automatic_run_group_retries(
+        session, now=FINISHED, limit=1, source_job_ids=[failed.job_id]
+    )
+    assert (result.refused, result.created) == ((1, 0) if kept_trial else (0, 1))
+    await session.commit()
+    owner = ("benchmark", benchmark.benchmark_id)
+    assert started == [({owner}, {owner})]
 
 
 async def test_a_pause_after_a_resume_builds_only_what_was_scored_since(

@@ -19,9 +19,9 @@ from ge_api.db.tables import (
 from ge_core.ports.runner import RunStatus
 from ge_core.retry_policy import RETRY_POLICY_REGISTRY, SystemErrorKind
 
-# Review finding shown invalid (private names imported by other modules): these moved
-# unchanged from run_group_reruns and run_group_retries, so the diff shows a pure move,
-# and this package already imports private names (`bundles._write_gate`).
+# Review (other modules import this module's private names) does not hold: only
+# `run_group_reruns` and `run_group_retries` import them, and this package already
+# imports private names across its modules (`bundles._write_gate`).
 _FINAL = {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}
 
 #: 182: derived from the single shared registry (ge_core.retry_policy), never
