@@ -23,7 +23,6 @@ from test_plugin_run_activities import (
     _route,
     _route_row,
     _seed,
-    answer_refreshes,
     edited_auth,
     launch_after_edit,
     launch_during_revoke,
@@ -350,25 +349,11 @@ async def test_a_conversation_launch_reads_the_secret_an_edit_replaced(
     assert json.loads(private["credential"])["tokens"]["account_id"] == "acct-2"
 
 
-async def test_a_conversation_launch_refreshes_the_sign_in_an_edit_replaced(
+async def test_a_conversation_launch_refuses_a_due_sign_in_an_edit_replaced(
     sessions, store, tmp_path, monkeypatch
 ):
     """As a plugin run: an edit committed between the launch's transactions swaps in a
-    sign-in with minutes left, and the generation is handed it refreshed."""
-    import httpx
-
-    now = int(datetime.now(UTC).timestamp())
-    fresh = _jwt(now + 10 * 86_400)
-    calls: list[str] = []
-
-    def respond(request: httpx.Request) -> httpx.Response:
-        """OpenAI's token endpoint, counting the refreshes it is asked for."""
-        calls.append(str(request.url))
-        return httpx.Response(
-            200, json={"access_token": fresh, "refresh_token": "rt-rotated"}
-        )
-
-    answer_refreshes(monkeypatch, respond)
+    sign-in with minutes left; the launch is refused and starts nothing."""
     session_id = await seed_conversation(
         sessions,
         store,
@@ -379,7 +364,9 @@ async def test_a_conversation_launch_refreshes_the_sign_in_an_edit_replaced(
         row = await db.get_one(TaskQaSession, session_id)
         credential_id = row.credential_id
     expiring = json.loads(edited_auth("rt-edited"))
-    expiring["tokens"]["access_token"] = _jwt(now + 1_800)
+    expiring["tokens"]["access_token"] = _jwt(
+        int(datetime.now(UTC).timestamp()) + 1_800
+    )
     jobs, secrets = FakeJobs(), FakeSecrets()
     activities = TaskQaActivities(
         _deps(sessions, store, tmp_path, jobs, secrets),
@@ -390,23 +377,18 @@ async def test_a_conversation_launch_refreshes_the_sign_in_an_edit_replaced(
         sessions,
     )
 
-    await launch_after_edit(
-        task_qa_module,
-        monkeypatch,
-        sessions,
-        store,
-        credential_id,
-        json.dumps(expiring),
-        lambda: activities.launch(str(session_id), 1),
-    )
+    with pytest.raises(CredentialUnusable, match="start it again"):
+        await launch_after_edit(
+            task_qa_module,
+            monkeypatch,
+            sessions,
+            store,
+            credential_id,
+            json.dumps(expiring),
+            lambda: activities.launch(str(session_id), 1),
+        )
 
-    assert calls == ["https://auth.openai.com/oauth/token"]
-    async with sessions() as db:
-        new_ref = (await db.get_one(UserCredential, credential_id)).secret_ref
-    private = json.loads(secrets.versions[f"ge-task-qa-{session_id}-1"][0])
-    tokens = json.loads(private["credential"])["tokens"]
-    assert private["source_ref"] == new_ref
-    assert (tokens["access_token"], tokens["account_id"]) == (fresh, "acct-2")
+    assert (jobs.runs, secrets.versions) == ([], {})
 
 
 async def test_launch_names_only_a_second_plugin_and_meters_it(

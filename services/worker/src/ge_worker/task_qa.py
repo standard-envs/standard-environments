@@ -19,7 +19,7 @@ from ge_api.db.tables import PluginRunGatewayRoute, UserCredential
 from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
 from ge_api.services.credentials import (
     REFRESHABLE,
-    claim_credentials_use,
+    claim_credential_use,
     preflight_lead,
     refresh_subscription_credential_if_due,
 )
@@ -206,10 +206,9 @@ class TaskQaActivities:
             )
         async with deps.sessions() as db, db.begin():
             # The ref the claim saw: an edit it waited for may have replaced the blob.
-            claim = await claim_credentials_use(
-                db, {credential_id: secret_ref}, store=deps.store
+            secret_ref = await claim_credential_use(
+                db, credential_id, prepared_ref=secret_ref
             )
-        secret_ref = claim.refs()[credential_id]
         if runtime is not None:
             # The CLI holds the generation's gateway key; the stored key stays there.
             secret = runtime.key

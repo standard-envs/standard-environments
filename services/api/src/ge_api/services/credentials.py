@@ -1640,8 +1640,9 @@ async def replace_credential_secret(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
         {"k": refresh_lock_key(credential_id)},
     )
-    # No launch waits for the registry holding a row: a claim that refreshes locks it
-    # before any row, and every launch commits before its capture takes this lock.
+    # Registry before row cannot deadlock a launch: the worker commits its
+    # last_used_at row lock after building the spec, before its redaction capture
+    # takes this registry lock, so no launch waits here while holding the row.
     await lock_secret_registry(session)
     credential = await _read_credential_for_update(
         session, credential_id=credential_id, user_id=user_id
@@ -2096,100 +2097,44 @@ async def record_credential_use(
         set_committed_value(row, "last_used_at", now)
 
 
-@dataclass(frozen=True, slots=True)
-class CredentialClaim:
-    """A launch's claimed refs, or the refresh failure to raise once the rotations that
-    succeeded before it have committed."""
-
-    by_id: dict[UUID, str]
-    refusal: Exception | None = None
-
-    def refs(self) -> dict[UUID, str]:
-        """The claimed refs; the refusal is raised, so call it after the commit."""
-        if self.refusal is not None:
-            raise self.refusal
-        return self.by_id
-
-
-async def claim_credentials_use(
+async def claim_credential_use(
     session: AsyncSession,
-    prepared: Mapping[UUID, str],
-    *,
-    store: SecretStore,
+    credential_id: UUID,
     moment: datetime | None = None,
-) -> CredentialClaim:
-    """Claim a launch's credentials (id to prepared ref) in id order: refuse unusable
-    ones, refresh replaced sign-ins, stamp; a failed refresh comes back unraised."""
-    now = moment or datetime.now(UTC)
-    rows: dict[UUID, UserCredential] = {}
-    for credential_id in sorted(prepared):
-        # Before any row lock, as revoke orders its own; shared, so a launch never
-        # queues on a gateway launch's row lock or on another launch.
-        await lock_credential_admission_scope(
-            session, credential_id=credential_id, shared=True
-        )
-        credential = await session.scalar(
-            sa.select(UserCredential)
-            .where(UserCredential.credential_id == credential_id)
-            .execution_options(populate_existing=True)
-        )
-        if credential is None:
-            raise CredentialUnusable("the credential is gone")
-        health = credential_health(credential, now=now)
-        if health not in RUNNABLE_HEALTH:
-            raise CredentialUnusable(unusable_reason(credential, health))
-        rows[credential_id] = credential
-    staged: list[_StagedCredentialRefresh] = []
-    refusal: Exception | None = None
-    for credential_id, credential in rows.items():
-        if (
-            credential.secret_ref == prepared[credential_id]
-            or (credential.provider, credential.kind) not in REFRESHABLE
-        ):
-            continue
-        try:
-            # Review finding shown invalid: only a changed ref is checked, and the
-            # provider is asked only if that token is due. The transactions are seconds
-            # apart and a lead is an hour or more, so checking every claim would only
-            # queue launches.
-            refresh = await _stage_credential_refresh(
-                session,
-                store,
-                credential_id=credential_id,
-                user_id=credential.user_id,
-                http=None,
-                now=now,
-                within=preflight_lead(credential),
-            )
-        except (
-            OAuthRefreshRefused,
-            OAuthRefreshUnavailable,
-            CredentialUnusable,
-        ) as exc:
-            # The staged ones spent their single-use tokens: they publish below.
-            refusal = exc
-            break
-        if refresh is not None:
-            staged.append(refresh)
-    if staged:
-        # The registry before any row, then rows in id order, as an edit and a sweep do.
-        await lock_secret_registry(session)
-    refreshes = {refresh.credential_id: refresh for refresh in staged}
-    for credential_id in sorted(rows):
-        if credential_id in refreshes:
-            try:
-                rows[credential_id] = await _publish_credential_refresh(
-                    session, store, refreshes[credential_id]
-                )
-            except CredentialUnusable as exc:
-                refusal = refusal or exc
-        if refusal is None:
-            await record_credential_use(
-                session, credential_id, now, rows[credential_id]
-            )
-    return CredentialClaim(
-        {credential_id: row.secret_ref for credential_id, row in rows.items()}, refusal
+    prepared_ref: str | None = None,
+) -> str:
+    """A launch's claim before it reads the vault: waits out a revoke or edit in flight,
+    refuses an unusable credential, stamps its use, returns the secret_ref to read."""
+    # Before any row lock, as revoke orders its own; shared, so a launch never queues
+    # on a gateway launch's row lock or on another launch.
+    await lock_credential_admission_scope(
+        session, credential_id=credential_id, shared=True
     )
+    credential = await session.scalar(
+        sa.select(UserCredential)
+        .where(UserCredential.credential_id == credential_id)
+        .execution_options(populate_existing=True)
+    )
+    if credential is None:
+        raise CredentialUnusable("the credential is gone")
+    now = moment or datetime.now(UTC)
+    health = credential_health(credential, now=now)
+    if health not in RUNNABLE_HEALTH:
+        raise CredentialUnusable(unusable_reason(credential, health))
+    if (
+        prepared_ref is not None
+        and credential.secret_ref != prepared_ref
+        and (credential.provider, credential.kind) in REFRESHABLE
+        and refresh_due(credential, within=preflight_lead(credential), now=now)
+    ):
+        # Refreshing takes locks and a provider call, so the launch starts again, and
+        # its prepare refreshes the sign-in.
+        raise CredentialUnusable(
+            "the sign-in was replaced after this launch read it and needs a refresh; "
+            "start it again"
+        )
+    await record_credential_use(session, credential_id, now, credential)
+    return credential.secret_ref
 
 
 async def resolve_for_run(

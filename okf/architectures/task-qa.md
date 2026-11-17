@@ -843,14 +843,12 @@ plugin run's launch each set the credential's `last_used_at`, so Settings shows 
 the stored time is missing or over five minutes old (`LAST_USED_WINDOW`), in a transaction holding
 nothing else, since a revoke locks the credential and then its runs. Before it stamps, the launch
 takes the credential's admission scope shared, refuses a credential that is no longer
-usable and reads back its current `secret_ref` (`claim_credentials_use`), so a revoke or
+usable and reads back its current `secret_ref` (`claim_credential_use`), so a revoke or
 edit in flight commits before the sign-in is read, and the launch reads the replaced
-blob rather than the ref it captured earlier. When that ref differs from the one the
-launch prepared and the pair is in `credentials.REFRESHABLE`, the claim refreshes the
-replacement before it stamps, with the same `preflight_lead` the first transaction uses,
-so a sign-in with minutes left is not handed over unrefreshed. An unchanged ref is not
-refreshed a second time. A refresh that fails is raised by `CredentialClaim.refs()` after the
-claim's transaction commits, so a rotation the provider already spent is stored first.
+blob rather than the ref it captured earlier. When that ref differs from the one the launch
+prepared and the pair is in `credentials.REFRESHABLE` and due inside `preflight_lead`, the claim
+refuses the launch (`CredentialUnusable`, "start it again") instead of refreshing, so it takes no
+lock beyond the shared scope and calls no provider; the next launch's first transaction refreshes it.
 Antigravity 1.4.2 uses native stream input, incremental step text and SIGINT to stop
 a turn. Its custom primary agent has no built-in tools and enables only the GE MCP
 server. A PreToolUse hook denies every other native tool, server or tool name; the

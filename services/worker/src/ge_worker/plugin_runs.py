@@ -43,7 +43,7 @@ from ge_api.services.analysis_usage import retain_final_usage
 from ge_api.services.credentials import (
     REFRESHABLE,
     CredentialUnusable,
-    claim_credentials_use,
+    claim_credential_use,
     credential_health,
     preflight_lead,
     publish_rotated_sign_in,
@@ -466,19 +466,16 @@ class PluginRunActivities:
                 "secret_project": deps.secret_project if found.manifest.step else None,
             }
             timeout = execution_timeout(found)
-        # No transaction is held across the Secret Manager and Cloud Run calls, except
-        # the claim's refresh of a sign-in an edit replaced.
+        # No transaction is held across the Secret Manager and Cloud Run calls.
         async with deps.sessions() as session, session.begin():
-            # Review finding shown invalid: roles on one credential keep the last
-            # role's ref. Its refresh re-read the row after the earlier roles' did, so
-            # it is the newest ref the first transaction refreshed; the claim checks it.
-            claim = await claim_credentials_use(
-                session,
-                {item.credential_id: item.secret_ref for item in launches},
-                store=deps.store,
-            )
-        # Raised only now, so the rotations before a failed refresh have committed.
-        refs = claim.refs()
+            # In id order, as a submission locks the credentials it names.
+            prepared = {item.credential_id: item.secret_ref for item in launches}
+            refs = {
+                credential_id: await claim_credential_use(
+                    session, credential_id, prepared_ref=prepared[credential_id]
+                )
+                for credential_id in sorted(prepared)
+            }
         # Each role reads the ref its claim saw, not the one captured before an edit.
         launches = [
             replace(item, secret_ref=refs[item.credential_id]) for item in launches

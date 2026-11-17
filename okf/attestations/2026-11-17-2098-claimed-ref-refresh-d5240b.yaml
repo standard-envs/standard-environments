@@ -1,0 +1,42 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2098-claimed-ref-refresh"
+  at: "2026-11-17T00:18:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraph on the shared admission lock and the claim against claim_credential_use (the prepared_ref check, refresh_due, preflight_lead), plugin_runs.launch (prepared refs per credential) and the service and worker tests that fail without the check. The rest of the note was not re-read."
+  details: "Added that the claim refuses a replaced refreshable sign-in that is due inside preflight_lead, with no lock beyond the shared scope and no provider call, and hands over everything else as before."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/2098-claimed-ref-refresh"
+  at: "2026-11-17T00:18:34Z"
+  kind: reread
+  status: pass
+  method: "Re-read the conversation launch's claim paragraph against task_qa.launch (secret_ref prepared after its refresh, passed to the claim as prepared_ref) and claim_credential_use. The rest of the note was not re-read."
+  details: "Added that a replaced refreshable sign-in due inside preflight_lead is refused by the claim instead of refreshed there."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/2098-claimed-ref-refresh"
+  at: "2026-11-17T00:18:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraph on the plugin-run and conversation launches' claim against claim_credential_use and the first transactions' refresh. The rest of the note was not re-read."
+  details: "Added the refusal of a due replaced sign-in and that the claim takes no lock beyond the shared admission scope and calls no provider."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/2098-claimed-ref-refresh"
+  at: "2026-11-17T00:18:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because task-qa.md changed. Searched the body for claim_credential_use, prepared_ref, REFRESHABLE, preflight_lead, refresh_subscription and refresh; no hits. Not read otherwise."
+  details: "The depended-on note's launch paragraph changed; this note's own text did not."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/2098-claimed-ref-refresh"
+  at: "2026-11-17T00:18:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because task-qa.md changed. Searched the body for claim_credential_use, prepared_ref, REFRESHABLE, preflight_lead, refresh_subscription and refresh; no hits. Not read otherwise."
+  details: "The depended-on note's launch paragraph changed; this note's own text did not."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/2098-claimed-ref-refresh"
+  at: "2026-11-17T00:18:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because the credentials guide seed changed. Searched the body for settings-credentials, sign-in and launch; the guide is described only as a seeded page. Not read otherwise."
+  details: "One sentence was added to the credentials guide; the authoring rules are unchanged."

@@ -360,34 +360,17 @@ async def test_a_launch_stamping_its_key_holds_no_lock_a_revoke_waits_on(
 def park_claim(module, monkeypatch):  # noqa: ANN001, ANN201
     """Stop `module`'s launch just before it claims the credential's use: the first
     event is set when it gets there, and setting the second lets it go on."""
-    real = module.claim_credentials_use
+    real = module.claim_credential_use
     reached, release = asyncio.Event(), asyncio.Event()
 
-    async def parked(session, prepared, **kwargs):  # noqa: ANN001, ANN003, ANN202
+    async def parked(session, credential_id, *rest, **kwargs) -> str:  # noqa: ANN001, ANN002, ANN003
         """Hold the launch between its transactions, then claim as it would."""
         reached.set()
         await release.wait()
-        return await real(session, prepared, **kwargs)
+        return await real(session, credential_id, *rest, **kwargs)
 
-    monkeypatch.setattr(module, "claim_credentials_use", parked)
+    monkeypatch.setattr(module, "claim_credential_use", parked)
     return reached, release
-
-
-def answer_refreshes(monkeypatch, respond) -> None:  # noqa: ANN001
-    """Answer a launch claim's refreshes with *respond*, a MockTransport handler."""
-    import httpx
-
-    from ge_api.services import credentials
-
-    real = credentials._stage_credential_refresh
-
-    async def stage(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
-        """The claim's refresh staging, answered by the recorded endpoint."""
-        transport = httpx.MockTransport(respond)
-        async with httpx.AsyncClient(transport=transport) as http:
-            return await real(*args, **{**kwargs, "http": http})
-
-    monkeypatch.setattr(credentials, "_stage_credential_refresh", stage)
 
 
 async def launch_after_edit(  # noqa: ANN001, ANN201
@@ -1999,32 +1982,14 @@ async def test_a_grok_launch_refreshes_a_session_under_five_hours_left(
     assert "refresh_token" not in entry
 
 
-async def test_a_grok_launch_refreshes_the_session_an_edit_replaced_before_its_claim(
-    sessions, store, tmp_path, monkeypatch
+@pytest.mark.parametrize("hours_left", [1, 20])
+async def test_a_grok_launch_refuses_a_due_session_an_edit_replaced_before_its_claim(
+    sessions, store, tmp_path, monkeypatch, hours_left
 ) -> None:
-    """A session an edit commits between the launch's transactions, with hours left that
-    the first transaction never saw, is refreshed before the run is handed it."""
-    import httpx
-
+    """A session an edit commits between the launch's transactions that is due for
+    refresh (under five hours) is refused and starts nothing; one with more is run."""
     from ge_worker import plugin_runs
 
-    calls: list[str] = []
-
-    def respond(request: httpx.Request) -> httpx.Response:
-        """xAI's token endpoint, counting the refreshes it is asked for."""
-        calls.append(str(request.url))
-        return httpx.Response(
-            200,
-            json={
-                "access_token": "eyJhbGciOiJSUzI1NiJ9.eyJuZXcifQ.sig",
-                "token_type": "Bearer",
-                "expires_in": 21600,
-                "refresh_token": "rt-new",
-                "scope": "openid offline_access grok-cli:access",
-            },
-        )
-
-    answer_refreshes(monkeypatch, respond)
     analysis_id = await _seed_grok(
         sessions, store, datetime.now(UTC) + timedelta(hours=10)
     )
@@ -2033,21 +1998,28 @@ async def test_a_grok_launch_refreshes_the_session_an_edit_replaced_before_its_c
     jobs, secrets = FakeJobs(), FakeSecrets()
     activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
 
-    await launch_after_edit(
-        plugin_runs,
-        monkeypatch,
-        sessions,
-        store,
-        credential_id,
-        _grok_session(datetime.now(UTC) + timedelta(hours=1)),
-        lambda: activities.launch(str(analysis_id), "cas:x/y"),
-    )
+    def launch():  # noqa: ANN202
+        """The launch, parked before its claim by `launch_after_edit`."""
+        return launch_after_edit(
+            plugin_runs,
+            monkeypatch,
+            sessions,
+            store,
+            credential_id,
+            _grok_session(datetime.now(UTC) + timedelta(hours=hours_left)),
+            lambda: activities.launch(str(analysis_id), "cas:x/y"),
+        )
 
-    assert calls == ["https://auth.x.ai/oauth2/token"]
-    (handed,) = secrets.versions[f"ge-plugin-{analysis_id}"]
-    (entry,) = json.loads(handed).values()
-    assert entry["key"] == "eyJhbGciOiJSUzI1NiJ9.eyJuZXcifQ.sig"
-    assert "refresh_token" not in entry
+    if hours_left == 1:
+        with pytest.raises(CredentialUnusable, match="start it again"):
+            await launch()
+        assert (jobs.runs, secrets.versions) == ([], {})
+        return
+    launched = await launch()
+    async with sessions() as db:
+        current = await db.get_one(UserCredential, credential_id)
+    assert launched.secret_ref == current.secret_ref
+    assert len(jobs.runs) == 1
 
 
 async def test_private_override_owner_is_checked_before_secret_materialization(
