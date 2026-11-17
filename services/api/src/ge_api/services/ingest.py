@@ -708,10 +708,10 @@ async def ingest_dataset(
         if commit_every and ids:
             await _revalidate_repaired(session, ids, failed=False)
     except Exception:
-        # A run that stops partway still revalidates what its committed batches linked.
-        ids = report.repaired_task_ids
-        if commit_every and ids:
-            await _revalidate_repaired(session, ids, failed=True)
+        # A run that commits its own batches drops the one it was building, then
+        # revalidates what its committed batches linked.
+        if commit_every:
+            await _revalidate_repaired(session, report.repaired_task_ids, failed=True)
         raise
 
     report.elapsed_seconds = time.monotonic() - started
@@ -722,10 +722,11 @@ async def _revalidate_repaired(
     session: AsyncSession, repaired: list[UUID], *, failed: bool
 ) -> None:
     """Settle the transaction (roll back when *failed*), then revalidate the run returns
-    of the *repaired* tasks, so no committed link leaves a stale return behind."""
+    of any *repaired* tasks, so no committed link leaves a stale return behind."""
     await (session.rollback() if failed else session.commit())
-    await revalidate_returns(session, repaired)
-    await session.commit()
+    if repaired:
+        await revalidate_returns(session, repaired)
+        await session.commit()
 
 
 async def _ingest_one_task(
