@@ -222,8 +222,8 @@ async def _startup(session, monkeypatch, step=None) -> set:
 
 
 async def _pass(session, listing, benchmark) -> None:
-    """The asked passes as the worker runs them: rebuild the marked boards, then the
-    listing's refresh, after the scores' own commit has projected them."""
+    """A test's settled state: project the scores as their commit would, rebuild the
+    benchmark's marked boards, then refresh its listing."""
     # The test never commits, so the pass's first commit would project its scores, and
     # that commit builds the setups, which then miss the marks those scores make.
     await project_pending(session)

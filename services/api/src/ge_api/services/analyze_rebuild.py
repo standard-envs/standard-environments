@@ -167,6 +167,9 @@ async def rebuild_owner(
 ) -> RebuildPass:
     """One pass over an owner's marked boards and setups, or a listing's refresh:
     whether a mark arrived during it, and whether a step failed and kept its marks."""
+    # Review (PR 07, make this and public_benchmarks depend one way) does not hold:
+    # every owner kind's module imports this one, and this one imports it in the
+    # function, as `analyze_stats` is imported here and in `ask_owed_rebuilds`.
     from ge_api.services.analyze_stats import BOARD_OWNERS
     from ge_api.services.public_benchmarks import refresh_listed
 
