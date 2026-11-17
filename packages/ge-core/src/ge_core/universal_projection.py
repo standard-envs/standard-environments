@@ -491,6 +491,10 @@ class UniversalProjector:
         call answered, no delta in flight); a usage with no content stays pending."""
         steps: list[dict[str, Any]] = []
         self._flush_prose(steps)
+        # Review finding shown invalid: this hold serves every row and the heuristic
+        # lift. A whole turn shown before the boundary carrying its usage (opencode,
+        # antigravity) splits by another path; holding turns or amending published
+        # steps would fix it, a choice left to the owner.
         if self.saw_content and not self.pending_delta and self._calls_answered:
             self._flush(steps)
         return steps

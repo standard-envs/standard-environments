@@ -1,7 +1,14 @@
 - note: "okf/runbooks/worker-loop.md"
   by: "claude/live-usage-first-split"
-  at: "2026-11-17T03:51:03Z"
+  at: "2026-11-17T05:18:55Z"
   kind: reread
   status: pass
-  method: "Re-read the 'A usage with no content' bullet against UniversalProjector.flush_idle, _flush, _flush_prose, _apply, has_pending and committed_tokens, and live/native_tail._feed_structured (commits on has_pending, calls flush_idle at the end of the file, never finalizes); checked the content-first sentence on opencode cut 3 and antigravity-cli cut 5 (the turn shows with its call and no tokens, then the boundary event's usage gets its own step) and the two-usages exception on the kimi-cli row (one step of 220 against a total of 330). Did not re-read the rest of the note against the code."
-  details: "Narrowed the 'counters sum to total_tokens' sentence to except a turn with content that reports two usages; replaced the sentence saying flush_idle gives a lone usage its step at the end of the file with: flush_idle holds a usage with no content (Cline writes a call's usage before its reasoning and call) until the content that follows, the next usage, prose or finalize, the live tail never finalizes so a log ending on such a usage shows it only in the stored trace, what the old behaviour did, and that a content turn shown before its boundary usage still gets that usage on a step of its own live."
+  method: "Re-read the 'A usage with no content' bullet against UniversalProjector.flush_idle, _flush, _flush_prose, feed(finalize=True), has_pending and committed_tokens; live/native_tail RawTextNativeTailer._feed_structured (commits on has_pending, flush_idle at the end of the file, final=True folds through feed(finalize=True)), NativeTailResult.holds_pending and source_exhausted; and LiveTrialPublisher._tail and drain (the final agent poll runs only when verifier output exists and the tail holds read lines). Checked by a drain probe over the Cline fixture's first four usage cuts (22 steps, no usage-only step) and by test_a_cline_log_ending_on_a_usage_shows_it_before_the_verifier. Did not re-read the rest of the note against the code."
+  details: "Narrowed the counters-sum sentence to except a turn with content that reports two usages; flush_idle now holds a usage with no content until the content that follows, the next usage, prose or finalize, and a poll with no new line keeps holding it; once verifier output exists the publisher makes one final agent poll that folds what the tail holds before handing off; recorded the old behaviour and that a content turn shown before its boundary usage still splits live."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/live-usage-first-split"
+  at: "2026-11-17T05:18:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraph on VM live publication (wakes, drain, empty exhausted agent source, verifier follow-up) against VmLivePublication.run and tick, TrialWatcher.watch_job, LiveTrialPublisher.drain and _tail, and RawTextNativeTailer's source_exhausted and holds_pending; test_one_drain_reaches_verifier_output_after_an_empty_agent still passes with its two agent tails. Did not re-read the rest of the note."
+  details: "Added that when verifier output exists but the agent-txt tail still holds read lines, the follow-up first folds them into steps as the stored fold does, and the poll after it selects verifier output."

@@ -1527,18 +1527,22 @@ to drop. Each one's source is a data row, so the next harness is a row:
   (`has_pending`), so the live tail does not commit past its event. At the end of the file
   `flush_idle` shows a whole turn but holds a usage with no content, because Cline writes
   a call's `usage` before its reasoning and call. The held usage joins the content that
-  follows, or gets its own step at the next usage, at prose, or when a fold finalizes. The
-  live tail never finalizes, so a log that ends on such a usage shows it only in the
-  stored trace. Until 2026-11-16 `flush_idle` gave that usage its own step, so a poll
-  ending between a Cline call's usage and its call showed one more step and call than the
-  stored fold. A turn with content can still split live: when `flush_idle` shows the turn
-  before the boundary event that carries its usage (opencode's `step_finish`,
-  antigravity's `DONE`), that usage gets a step of its own. The live trace then has one
-  more step than the stored fold, which keeps the turn and its usage on one step. The live
-  total follows that cursor: `snapshot` publishes `committed_tokens`, the run total less
-  the usage counted since the last flush. The total saved beside a cursor held before a
-  pending turn or usage therefore leaves that usage out, and a restart that replays it
-  counts it once.
+  follows, or gets its own step at the next usage, at prose, or when a fold finalizes. A
+  poll that reads no new line keeps holding it, since a drain polls again after any
+  progress. Once verifier output exists the agent phase is over: when the agent tail still
+  holds read lines (`holds_pending`), the publisher makes one final agent poll
+  (`final=True`) that folds them as the stored fold does (a held usage, or a turn with an
+  unanswered call or a delta in flight), and the next poll hands off to the verifier.
+  Until 2026-11-17 `flush_idle` gave that usage its own step at once, so a poll ending
+  between a Cline call's usage and its call showed one more step and call than the stored
+  fold, and the hand-off dropped whatever the tail still held. A turn with content can
+  still split live: when `flush_idle` shows the turn before the boundary event that
+  carries its usage (opencode's `step_finish`, antigravity's `DONE`), that usage gets a
+  step of its own. The live trace then has one more step than the stored fold, which keeps
+  the turn and its usage on one step. The live total follows that cursor: `snapshot`
+  publishes `committed_tokens`, the run total less the usage counted since the last flush.
+  The total saved beside a cursor held before a pending turn or usage therefore leaves
+  that usage out, and a restart that replays it counts it once.
   A finished fold flushes everything first, so its total counts every usage. The step
   does not change the message an antigravity `result.response` replay is trimmed against.
   The web viewer

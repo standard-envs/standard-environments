@@ -59,6 +59,7 @@ class NativeTailResult:
     cursor: LiveTailCursor | None
     source_exhausted: bool = False
     has_unread_input: bool = False
+    holds_pending: bool = False  # read lines the projector holds with no step yet
 
 
 @dataclass(slots=True)
@@ -282,14 +283,16 @@ class RawTextNativeTailer:
         last_step_id: int,
         agent_name: str,
         model_name: str | None = None,
+        final: bool = False,
     ) -> NativeTailResult:
-        """Tail `agent/<agent_name>.txt`, structured when a projector is registered for
-        *agent_name* (181); *model_name* names the model until the log does."""
+        """Tail `agent/<agent_name>.txt`, structured when *agent_name* has a projector
+        (181); *model_name* holds until the log names one; *final* folds held lines."""
         return self._tail_source(
             trial,
             last_step_id=last_step_id,
             agent_name=agent_name,
             model_name=model_name,
+            final=final,
             opened=_open_agent_transcript(trial, agent_name),
             step_source="agent",
             step_extra=None,
@@ -328,6 +331,7 @@ class RawTextNativeTailer:
         announce_phase: bool,
         structured: bool,
         model_name: str | None = None,
+        final: bool = False,
     ) -> NativeTailResult:
         """Tail *opened* from the cursor, restoring or starting the tail as needed."""
         if last_step_id < 0:
@@ -353,6 +357,7 @@ class RawTextNativeTailer:
                 announce_phase=announce_phase,
                 structured=structured,
                 model_name=model_name,
+                final=final,
             )
         except TailLimitError:
             self.evict(trial)
@@ -380,6 +385,7 @@ class RawTextNativeTailer:
         announce_phase: bool,
         structured: bool,
         model_name: str | None = None,
+        final: bool = False,
     ) -> NativeTailResult:
         """Project the lines past this trial's offset in the open log, raw or
         structured."""
@@ -453,7 +459,7 @@ class RawTextNativeTailer:
         if state.projector is not None:
             at_eof = state.offset >= file_stat.st_size
             steps = self._feed_structured(
-                state, descriptor, buffer_start, chunk, at_eof=at_eof
+                state, descriptor, buffer_start, chunk, at_eof=at_eof, final=final
             )
             consumed_offset = state.offset - len(state.partial)
         else:
@@ -485,6 +491,7 @@ class RawTextNativeTailer:
             cursor=_cursor_for(trial, state),
             source_exhausted=consumed_offset == verified.st_size,
             has_unread_input=state.offset < verified.st_size,
+            holds_pending=state.projector is not None and state.projector.has_pending,
         )
 
     @staticmethod
@@ -495,6 +502,7 @@ class RawTextNativeTailer:
         chunk: bytes,
         *,
         at_eof: bool = False,
+        final: bool = False,
     ) -> list[dict]:
         """Fold complete lines through the registered projector (181); a flush
         commits before its line, which may also have opened the next turn."""
@@ -539,10 +547,16 @@ class RawTextNativeTailer:
                 committed = True
             line_start = line_end
         flush_idle = getattr(state.projector, "flush_idle", None)
-        if at_eof and flush_idle is not None:
+        idle: list[dict] | None = None
+        if at_eof and final:
+            # The agent phase has ended: what is still held is folded, as the stored
+            # fold does, and the file is committed through it.
+            idle = state.projector.feed([], finalize=True).steps
+        elif at_eof and flush_idle is not None:
             # Nothing more is coming this poll: prose waiting for a paragraph
             # break is shown now, and the file is committed through it.
             idle = flush_idle()
+        if idle is not None:
             _stamp_arrival(idle)
             steps.extend(idle)
             if not state.projector.has_pending:

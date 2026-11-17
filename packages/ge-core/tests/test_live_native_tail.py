@@ -1568,14 +1568,36 @@ def test_a_poll_ending_after_a_cline_usage_keeps_it_with_the_call_that_follows(
         if s.get("metrics")
         and not (s["message"] or s.get("reasoning_content") or s.get("tool_calls"))
     ]
-    (editor,) = [
-        s
-        for s in steps
-        for call in s.get("tool_calls") or []
-        if call["tool_call_id"] == "NGqsf2IBQtFbHztex4dkjAdQhVn9Dfxn"
-    ]
+    usage = json.loads(lines[cut - 1])["event"]
+    first_call = next(s for s in steps if s.get("tool_calls"))
     assert usage_only == []
-    assert editor["metrics"]["total_tokens"] == 3_138 + 162  # line 77's usage
+    assert first_call["metrics"]["total_tokens"] == (
+        usage["inputTokens"] + usage["outputTokens"]
+    )
+
+
+def test_a_held_cline_usage_waits_for_its_call_until_a_final_poll(
+    tmp_path: Path,
+) -> None:
+    """A poll that reads no new line keeps holding a usage for the call that follows;
+    only a final poll, made once the agent phase is over, gives the usage its step."""
+    lines = (FIXTURES / "cline-cli-stream.jsonl").read_text().splitlines()
+    cut = next(i for i, line in enumerate(lines) if '"type":"usage"' in line) + 1
+    usage = json.loads(lines[cut - 1])["event"]
+    tokens = usage["inputTokens"] + usage["outputTokens"]
+    trial, log = _raw_trial(tmp_path, agent="cline")
+    log.write_text("\n".join(lines[:cut]) + "\n")
+    tailer = RawTextNativeTailer()
+
+    first = tailer.tail(trial, last_step_id=0, agent_name="cline-cli")
+    quiet = tailer.tail(trial, last_step_id=0, agent_name="cline-cli")
+    final = tailer.tail(trial, last_step_id=0, agent_name="cline-cli", final=True)
+
+    assert first.projection.steps == quiet.projection.steps == []
+    assert quiet.projection.total_tokens == 0
+    assert [s["metrics"]["total_tokens"] for s in final.projection.steps] == [tokens]
+    assert final.projection.total_tokens == tokens
+    assert final.cursor is not None and final.cursor.offset == log.stat().st_size
 
 
 def test_structured_tail_forwards_blank_lines_as_paragraph_breaks(
