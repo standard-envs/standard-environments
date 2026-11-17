@@ -59,6 +59,7 @@ const DEADLINE_CASES = {
   "19": "the runs refusals and the replica flag: they do not change at the deadline",
   "20": "the fallback: reported once as slow under the read's own name, and only when the deadline passes",
   "21": "rows shown before the deadline: nothing is reported",
+  "22": "a read that reported slow and then loses its connection: it also reports not-answering, once, and REST keeps answering",
 } as const;
 /** The table rows that have a test, filled as the tests below register. */
 const covered = new Set<string>();
@@ -514,6 +515,25 @@ deadlineCaseEach("21", async ({ useRead, rows }) => {
     act(() => sync.listeners[0](rows, "complete"));
     await elapse(ZERO_WAIT_DEADLINE_MS + MARGIN_MS);
     expect(fallbacks()).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+deadlineCaseEach("22", async ({ useRead, reported }) => {
+  visitFresh("/deadline-pair");
+  slowReplica();
+  try {
+    /** Show what one read returns. */
+    function Probe() { return <span data-testid="read">{shownRead(useRead())}</span>; }
+    render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.listeners).toHaveLength(1));
+    await elapse(ZERO_WAIT_DEADLINE_MS + MARGIN_MS);
+    expect(fallbacks()).toEqual([`${reported}: slow`]);
+    act(() => connectTo("disconnected", "offline"));
+    await elapse(ZERO_WAIT_DEADLINE_MS);
+    expect(screen.getByTestId("read")).toHaveTextContent("rest");
+    expect(fallbacks()).toEqual([`${reported}: slow`, `${reported}: not-answering`]);
   } finally {
     vi.useRealTimers();
   }

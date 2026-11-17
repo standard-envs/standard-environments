@@ -3,10 +3,11 @@ import { vi } from "vitest";
 import type { useZeroRows } from "./zero-reads";
 
 /** What the fake replica and the fake identity report, and what a test reads back from them. */
-export const sync = { userId: "alice", options: [] as Record<string, unknown>[], close: vi.fn(), connect: vi.fn(), listeners: [] as ((...args: unknown[]) => void)[], queries: [] as unknown[], unsubscribe: vi.fn(), destroy: vi.fn(), connection: "connected", reason: undefined as string | undefined, connectionListeners: new Set<(state: { name: string; reason?: string }) => void>() };
+export const sync = { userId: "alice", identityReads: 0, options: [] as Record<string, unknown>[], close: vi.fn(), connect: vi.fn(), listeners: [] as ((...args: unknown[]) => void)[], queries: [] as unknown[], unsubscribe: vi.fn(), destroy: vi.fn(), connection: "connected", reason: undefined as string | undefined, connectionListeners: new Set<(state: { name: string; reason?: string }) => void>() };
 
-/** The mocked `@/lib/identity`: the viewer is whoever `sync.userId` names. */
-export const identityModule = { useIdentity: () => ({ identity: { userId: sync.userId } }) };
+// Review (viewer-key follow-up), shown invalid: both test files that import this reset the counter in `afterEach(resetSync)`, and the one test that reads it takes deltas inside one render.
+/** The mocked `@/lib/identity`: the viewer is whoever `sync.userId` names, and each call adds to `sync.identityReads`. */
+export const identityModule = { useIdentity: () => { sync.identityReads += 1; return { identity: { userId: sync.userId } }; } };
 /** The mocked Zero schema module. */
 export const schemaModule = { schema: {} };
 /** The mocked Zero queries module: each query builder returns its arguments. */
@@ -37,6 +38,7 @@ export function resetSync() {
   sync.unsubscribe.mockClear();
   sync.destroy.mockClear();
   sync.userId = "alice";
+  sync.identityReads = 0;
   sync.connection = "connected";
   sync.reason = undefined;
   sync.connectionListeners.clear();
