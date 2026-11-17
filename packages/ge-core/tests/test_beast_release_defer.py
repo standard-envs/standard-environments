@@ -68,6 +68,9 @@ case "$1 $2" in
     [[ ! -e "$HOME/fake/list-fails" ]] || exit 1
     n=$(( $(cat "$HOME/fake/n" 2>/dev/null || echo 0) + 1 )); echo "$n" >"$HOME/fake/n"
     [[ "$n" != "$(cat "$HOME/fake/list-fails-at" 2>/dev/null)" ]] || exit 1
+    [[ "$n" -gt "$(cat "$HOME/fake/list-fails-until" 2>/dev/null || echo 0)" ]] || {
+      echo "Error: failed reaching server: context deadline exceeded" >&2; exit 1; }
+    [[ ! -e "$HOME/fake/list-warns" ]] || echo "Warning: a deprecated flag" >&2
     f="$HOME/fake/running.$n"; [[ -e "$f" ]] || f="$HOME/fake/running"
     jq -nR '[inputs | select(length > 0)
       | {execution: {workflowId: ., runId: (. + "-run")}}]' <"$f" ;;
@@ -85,6 +88,13 @@ echo "git $*" >>"$HOME/fake/calls"
 """,
     "uv": """#!/usr/bin/env bash
 echo "uv $*" >>"$HOME/fake/calls"
+""",
+    "sleep": """#!/usr/bin/env bash
+echo "sleep $*" >>"$HOME/fake/calls"
+""",
+    "tailscale": """#!/usr/bin/env bash
+echo "tailscale $*" >>"$HOME/fake/calls"
+echo "TAILSCALE-OUT $1"
 """,
     "systemd-run": """#!/usr/bin/env bash
 echo "systemd-run $*" >>"$HOME/fake/calls"
@@ -260,6 +270,111 @@ def test_a_failed_listing_neither_releases_nor_defers(box: Box) -> None:
     assert result.returncode == 70
     assert not box.calls("systemctl --user restart")
     assert box.pending is None
+
+
+STALL = "Error: failed reaching server: context deadline exceeded"
+
+
+def _tries(result: subprocess.CompletedProcess[str]) -> list[str]:
+    """The stderr line each failed listing try left, in order."""
+    return [line for line in result.stderr.splitlines() if "listing try" in line]
+
+
+def test_a_listing_that_stalls_twice_is_tried_again_and_the_release_goes_on(
+    box: Box,
+) -> None:
+    """A stalled listing waits 2 s, then 4 s, and the third call lets the release on."""
+    (box.fake / "list-fails-until").write_text("2")
+
+    result = box.run(NEW)
+
+    assert result.returncode == 0, result.stderr
+    assert len(box.calls("temporal workflow list")) == 3
+    assert _tries(result) == [
+        f"release.sh: listing try 1 of 4 failed: {STALL}",
+        f"release.sh: listing try 2 of 4 failed: {STALL}",
+    ]
+    assert box.calls("sleep")[:2] == ["sleep 2", "sleep 4"]
+    assert not box.calls("tailscale")
+    assert box.calls("systemctl --user restart ge-dataset-orchestrator")
+    assert box.pending is None
+
+
+def test_an_open_run_in_a_retried_listing_still_defers_the_release(box: Box) -> None:
+    """IDs from a successful retry reach the caller: the release defers, no restart."""
+    box.running(["dataset-publish-1"])
+    (box.fake / "list-fails-until").write_text("1")
+
+    result = box.run(NEW)
+
+    assert result.returncode == 0, result.stderr
+    assert len(box.calls("temporal workflow list")) == 2
+    assert len(_tries(result)) == 1
+    assert "::notice title=Worker restart deferred::dataset-publish-1" in result.stdout
+    assert box.pending == NEW
+    assert not box.calls("git")
+    assert not box.calls("systemctl --user restart")
+
+
+def test_a_listing_that_always_stalls_gives_up_after_four_tries_with_evidence(
+    box: Box,
+) -> None:
+    """The fourth failure exits 70 as before and prints what tailscale sees."""
+    env = box.home / ".config" / "ge" / "orchestrator.env"
+    env.write_text(
+        "GE_TEMPORAL__ENDPOINT=temporal.example:7233\nGE_TEMPORAL__NAMESPACE=x\n"
+    )
+    (box.fake / "list-fails-until").write_text("99")
+
+    result = box.run(NEW)
+
+    assert result.returncode == 70
+    assert len(box.calls("temporal workflow list")) == 4
+    assert box.calls("sleep") == ["sleep 2", "sleep 4", "sleep 8"]
+    assert _tries(result)[-1] == f"release.sh: listing try 4 of 4 failed: {STALL}"
+    assert len(_tries(result)) == 4
+    assert box.calls("tailscale") == [
+        "tailscale status --peers=false",
+        "tailscale ping -c 1 temporal.example",
+    ]
+    assert "TAILSCALE-OUT status" in result.stderr
+    assert not box.calls("systemctl --user restart")
+    assert box.pending is None
+
+
+def test_a_listing_that_answers_first_time_makes_one_call(box: Box) -> None:
+    """The good path makes no second call, waits for nothing and prints no failure."""
+    result = box.run(NEW)
+
+    assert result.returncode == 0, result.stderr
+    assert len(box.calls("temporal workflow list")) == 1
+    assert not _tries(result)
+    assert "sleep 2" not in box.calls("sleep")
+    assert not box.calls("tailscale")
+
+
+def test_a_warning_the_cli_prints_on_a_good_listing_reaches_the_log(box: Box) -> None:
+    """Capturing a try's stderr must not swallow what a successful listing prints."""
+    (box.fake / "list-warns").write_text("")
+
+    result = box.run(NEW)
+
+    assert result.returncode == 0, result.stderr
+    assert "Warning: a deprecated flag" in result.stderr
+    assert not _tries(result)
+
+
+def test_the_final_failure_without_tailscale_still_exits_70(box: Box) -> None:
+    """A host with no tailscale on its PATH still gets four tries and exit 70."""
+    (box.home / ".local" / "bin" / "tailscale").unlink()
+    (box.fake / "list-fails-until").write_text("99")
+
+    result = box.run(NEW)
+
+    assert result.returncode == 70
+    assert len(box.calls("temporal workflow list")) == 4
+    assert len(_tries(result)) == 4
+    assert "not found" not in result.stderr
 
 
 def test_a_stranded_pending_commit_is_warned_about_and_replaced(box: Box) -> None:
@@ -515,7 +630,8 @@ def test_a_missing_temporal_cli_is_named_and_fails_before_any_change(box: Box) -
     result = box.run(NEW)
 
     assert result.returncode == 70
-    assert "temporal is not on PATH" in result.stderr
+    assert result.stderr.count("temporal is not on PATH") == 1
+    assert not box.calls("sleep")
     assert not box.calls("git")
     assert not box.calls("systemctl --user restart")
 
