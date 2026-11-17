@@ -37,6 +37,7 @@ HOOK_TOOLING_FILES = (
     "import_cache.py",
     "review_receipt.py",
     "suite_lock.py",
+    "polling_parser_install.py",
 )
 
 

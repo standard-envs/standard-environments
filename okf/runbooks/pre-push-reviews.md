@@ -10,6 +10,9 @@ sources:
   - "Makefile"
   - "cli/tests/test_ci_gate.py"
   - "cli/tests/test_gate_check_reuse.py"
+  - "cli/tests/parser_install.py"
+  - "cli/tests/test_polling_parser_setup.py"
+  - "scripts/polling_parser_install.py"
   - "scripts/review_receipt.py"
   - "scripts/run_touched_tests.py"
   - "scripts/run_zero_tests.py"
@@ -298,6 +301,8 @@ Pushes in one clone queue on a kernel lock through `scripts/suite_lock.py` on Ma
 
 An optional positive `GE_TEST_MAX_LANES` lowers a run's lanes and cannot raise them above what its test files ask for or the pool above ten.
 `GE_TEST_MAX_LANES=1` holds a gate to one lane, 1.5 GB and one core.
+
+Before its lanes start, the hook installs the parser once when a selected test file reaches `scripts/polling_guard/javascript.py` through the import graph (`install_polling_parser` in `scripts/run_touched_tests.py`). It calls `ensure_parser_installed` in `scripts/polling_parser_install.py`, which runs the pushed tree's `scripts/polling_guard/parser/setup.sh` only when a declared dependency is missing or not at its pinned version, or `pnpm-lock.yaml` differs from the lockfile pnpm last installed (`node_modules/.pnpm/lock.yaml`), and holds a lock on `setup.sh` while it checks and installs. A pushed tree that is not the clean checked-out HEAD is a temporary worktree with no parser `node_modules`, and on 2026-11-16 a lane that parsed JavaScript while another lane's test was installing the package failed with "Missing @typescript-eslint/parser". The test files that read the parser take one session fixture, `parser_setup` in `cli/tests/parser_install.py`, which calls the same function, so a run outside the gate still sets the package up, and a standalone run and a gate in the same checkout do not install over each other. Measured 2026-11-16: 15 reinstalls of a complete package beside a parse loop broke no parse, and the first install into a bare tree failed 19 of 20 parses.
 Invalid caps fail before execution.
 The bounded runner takes its slots after resource setup and target expansion, including `make test-py`, `test-api`, `test-worker`, `test-orchestrator`, `test-cli` and the current Makefile's `contracts-temp` guard. A run holds its slot until the run ends, rather than handing it over between chunks.
 `clone_gate` leaves its queue and lock descriptors open and puts their numbers in `GE_PRE_PUSH_CLONE_FDS`. The classifier passes them to its one `bounded_suite.py gate --suite-lock --clone-lock PATH` child, which checks that they still name the files at PATH. A push queued behind the clone lock, during contracts or static checks, holds `ge-prepush.lock.turn` while it waits. The pytest child releases that clone lock before it waits for a slot. It stops with "push again" if the lock file was replaced or a legacy gate now owns it when pytest takes the lock back.

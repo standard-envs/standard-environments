@@ -1,10 +1,10 @@
 """Retain direct recognition controls from the staged JavaScript guard."""
 
-import subprocess
 from collections import Counter
 from pathlib import Path
 
 import pytest
+from parser_install import parser_setup  # noqa: F401 -- the one shared fixture
 
 from scripts.polling_guard.common import Site
 from scripts.polling_guard.config import JS_MODES
@@ -16,15 +16,7 @@ from scripts.polling_guard.javascript import (
 )
 from scripts.polling_guard.javascript_recognition import javascript_sites
 
-ROOT = Path(__file__).resolve().parents[2]
-
-
-@pytest.fixture(scope="module", autouse=True)
-def parser_setup():
-    """Install the pinned parser required by these direct controls."""
-    subprocess.run(
-        ["sh", str(ROOT / "scripts/polling_guard/parser/setup.sh")], check=True
-    )
+pytestmark = pytest.mark.usefixtures("parser_setup")
 
 
 def scan(path, source):

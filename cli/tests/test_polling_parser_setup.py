@@ -1,0 +1,317 @@
+"""The polling parser is installed once before the gate's lanes, never by a lane."""
+
+from __future__ import annotations
+
+import ast
+import fcntl
+import json
+import re
+import shutil
+import subprocess
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+from parser_install import parser_setup  # noqa: F401
+
+from scripts import polling_parser_install
+from scripts import run_touched_tests as gate
+from scripts.polling_guard import javascript
+from scripts.polling_parser_install import ensure_parser_installed
+
+pytestmark = pytest.mark.usefixtures("parser_setup")
+
+ROOT = Path(__file__).resolve().parents[2]
+PACKAGE = ROOT / "scripts/polling_guard/parser"
+NODE_VERSION = (ROOT / ".nvmrc").read_text().strip()
+PROBE = json.dumps(
+    {
+        "version": 1,
+        "nodeVersion": NODE_VERSION,
+        "configNames": [],
+        "documents": [{"path": "a.ts", "source": "run();", "mode": "ts"}],
+    }
+).encode()
+SETUP = "scripts/polling_guard/parser/setup.sh"
+READER = "cli/tests/test_reads_parser.py"
+OTHER = "cli/tests/test_other.py"
+FAKE_SETUP = """#!/bin/sh
+here=$(dirname "$0")
+echo run >> "$here/installs.log"
+mkdir -p "$here/node_modules/dep" "$here/node_modules/.pnpm"
+echo '{"version": "1.0.0"}' > "$here/node_modules/dep/package.json"
+cp "$here/pnpm-lock.yaml" "$here/node_modules/.pnpm/lock.yaml"
+"""
+
+
+def _tracked_tree(root: Path) -> None:
+    """A git tree whose one test reaches a parser package that setup.sh installs."""
+    files = {
+        "scripts/__init__.py": "",
+        "scripts/polling_guard/__init__.py": "",
+        "scripts/polling_guard/javascript.py": "def analyze_batch(): ...\n",
+        "scripts/polling_guard/config.py": (
+            "from scripts.polling_guard.javascript import analyze_batch\n"
+        ),
+        "scripts/polling_guard/parser/package.json": json.dumps(
+            {"dependencies": {"dep": "1.0.0"}}
+        ),
+        "scripts/polling_guard/parser/pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
+        SETUP: FAKE_SETUP,
+        READER: "from scripts.polling_guard import config\n\n\ndef test_it(): ...\n",
+        OTHER: "def test_it(): ...\n",
+    }
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+
+
+def _installs(root: Path) -> int:
+    """How many times the tree's setup.sh has run."""
+    log = root / "scripts/polling_guard/parser/installs.log"
+    return len(log.read_text().splitlines()) if log.is_file() else 0
+
+
+@pytest.mark.parametrize(
+    ("paths", "roots", "installs"),
+    [
+        ([READER], [], 1),
+        ([OTHER], ["cli/tests"], 1),
+        ([OTHER], [], 0),
+    ],
+)
+def test_gate_installs_the_parser_once_before_the_lanes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    paths: list[str],
+    roots: list[str],
+    installs: int,
+) -> None:
+    """A selected file that reaches the parser makes one install, ahead of the lanes."""
+    monkeypatch.chdir(tmp_path)
+    _tracked_tree(tmp_path)
+    before_lanes: list[int] = []
+
+    def record(command: list[str], **_: object) -> None:
+        """Note how many installs had run when a lane command was started."""
+        if "gate" in command:
+            before_lanes.append(_installs(tmp_path))
+
+    monkeypatch.setattr(gate, "run", record)
+    gate.execute(paths, python_roots=roots, lint_python=False)
+    assert before_lanes == [installs]
+    assert _installs(tmp_path) == installs
+
+
+def _package_copy(tmp_path: Path) -> Path:
+    """The real parser package without its node_modules, beside the pinned Node file."""
+    package = tmp_path / "tree/scripts/polling_guard/parser"
+    shutil.copytree(PACKAGE, package, ignore=shutil.ignore_patterns("node_modules"))
+    shutil.copy(ROOT / ".nvmrc", tmp_path / "tree/.nvmrc")
+    return package
+
+
+def _declared(package: Path) -> dict[str, str]:
+    """The dependencies the package pins, which the worker imports."""
+    return json.loads((package / "package.json").read_text())["dependencies"]
+
+
+def _install_dependencies(package: Path, versions: dict[str, str]) -> None:
+    """Leave the pinned versions and pnpm's recorded lockfile, as an install does."""
+    for name, version in versions.items():
+        (package / "node_modules" / name).mkdir(parents=True)
+        manifest = package / "node_modules" / name / "package.json"
+        manifest.write_text(json.dumps({"version": version}))
+    (package / "node_modules/.pnpm").mkdir(parents=True, exist_ok=True)
+    shutil.copy(package / "pnpm-lock.yaml", package / "node_modules/.pnpm/lock.yaml")
+
+
+def test_an_installed_package_starts_no_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With every declared dependency at its pinned version, no install is started."""
+    package = _package_copy(tmp_path)
+    _install_dependencies(package, _declared(package))
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        """Fail if anything starts a process."""
+        raise AssertionError("an installed package was installed again")
+
+    monkeypatch.setattr(polling_parser_install.subprocess, "run", refuse)
+    assert ensure_parser_installed(package) is False
+
+
+def test_one_missing_dependency_starts_one_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A half-built package is set up again, by its own setup script."""
+    package = _package_copy(tmp_path)
+    declared = _declared(package)
+    _install_dependencies(package, dict(list(declared.items())[:-1]))
+    started: list[list[str]] = []
+    monkeypatch.setattr(
+        polling_parser_install.subprocess,
+        "run",
+        lambda command, **_: started.append(command),
+    )
+    assert ensure_parser_installed(package) is True
+    assert started == [["sh", str(package / "setup.sh")]]
+
+
+def test_a_stale_version_starts_one_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A package left from an older pin is set up again, as the old fixtures did."""
+    package = _package_copy(tmp_path)
+    declared = _declared(package)
+    first = next(iter(declared))
+    _install_dependencies(package, {**declared, first: "0.0.1"})
+    started: list[list[str]] = []
+    monkeypatch.setattr(
+        polling_parser_install.subprocess,
+        "run",
+        lambda command, **_: started.append(command),
+    )
+    assert ensure_parser_installed(package) is True
+    assert started == [["sh", str(package / "setup.sh")]]
+
+
+def test_a_lockfile_only_change_starts_one_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A lockfile that moved while the direct pins did not is set up again."""
+    package = _package_copy(tmp_path)
+    _install_dependencies(package, _declared(package))
+    lock = package / "pnpm-lock.yaml"
+    lock.write_text(lock.read_text() + "# an indirect dependency moved\n")
+    started: list[list[str]] = []
+    monkeypatch.setattr(
+        polling_parser_install.subprocess,
+        "run",
+        lambda command, **_: started.append(command),
+    )
+    assert ensure_parser_installed(package) is True
+    assert started == [["sh", str(package / "setup.sh")]]
+
+
+def test_the_gate_waits_for_an_install_in_progress_and_does_not_repeat_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A gate starting mid-install waits for the lock, then finds a whole package."""
+    monkeypatch.chdir(tmp_path)
+    _tracked_tree(tmp_path)
+    package = tmp_path / "scripts/polling_guard/parser"
+    failures: list[BaseException] = []
+
+    def gate_step() -> None:
+        """The gate's install step, run beside the standalone install."""
+        try:
+            gate.install_polling_parser([READER])
+        except BaseException as error:
+            failures.append(error)
+
+    starter = threading.Thread(target=gate_step)
+    with (package / "setup.sh").open("rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        starter.start()
+        starter.join(timeout=0.5)
+        assert starter.is_alive()
+        _install_dependencies(package, _declared(package))
+    starter.join(timeout=30)
+    assert not starter.is_alive()
+    assert failures == []
+    assert _installs(tmp_path) == 0
+
+
+def test_two_starters_on_a_bare_tree_install_once_and_neither_reads_half_a_package(
+    tmp_path: Path,
+) -> None:
+    """The second starter waits for the first install, then parses a whole package."""
+    # Review (pre-push), shown invalid: every reader test needs pnpm and its store too
+    # and fails the same way, so a skip here would hide a missing toolchain.
+    package = _package_copy(tmp_path)
+    node = javascript._pinned_node(NODE_VERSION)
+    if node is None:
+        pytest.skip(f"Node {NODE_VERSION} is not installed")
+    barrier = threading.Barrier(2)
+
+    def start() -> tuple[bool, int]:
+        """What one pytest process does: provision, then parse."""
+        barrier.wait()
+        installed = ensure_parser_installed(package)
+        parsed = subprocess.run(
+            [node, str(package / "src/worker.mjs")], input=PROBE, capture_output=True
+        )
+        return installed, parsed.returncode
+
+    with ThreadPoolExecutor(2) as pool:
+        starters = [pool.submit(start), pool.submit(start)]
+        results = [starter.result() for starter in starters]
+    assert sorted(installed for installed, _ in results) == [False, True]
+    assert [code for _, code in results] == [0, 0]
+
+
+def _requests_parser_setup(source: str) -> bool:
+    """Whether a module imports the shared fixture and marks every test to use it."""
+    tree = ast.parse(source)
+    imported = any(
+        isinstance(node, ast.ImportFrom)
+        and node.module == "parser_install"
+        and any(alias.name == "parser_setup" for alias in node.names)
+        for node in ast.walk(tree)
+    )
+    marked = any(
+        isinstance(node, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in node.targets)
+        and "usefixtures" in ast.unparse(node.value)
+        and "parser_setup" in ast.unparse(node.value)
+        for node in tree.body
+    )
+    return imported and marked
+
+
+IMPORT = "from parser_install import parser_setup\n"
+MARK = 'pytestmark = pytest.mark.usefixtures("parser_setup")\n'
+
+
+@pytest.mark.parametrize(
+    ("source", "requested"),
+    [
+        (IMPORT + MARK, True),
+        (IMPORT, False),
+        (MARK, False),
+        (IMPORT + 'pytestmark = pytest.mark.usefixtures("other")\n', False),
+    ],
+)
+def test_a_module_requests_the_fixture_only_when_it_imports_and_marks_it(
+    source: str, requested: bool
+) -> None:
+    """Importing a fixture that is not autouse starts nothing; the mark is what asks."""
+    assert _requests_parser_setup(source) is requested
+
+
+def test_every_test_that_reads_the_parser_uses_the_one_shared_fixture(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The gate's own reader list, so a new reader gets the fixture or fails here."""
+    monkeypatch.chdir(ROOT)
+    readers = gate.import_readers(gate.PARSER_MODULE)
+    assert readers
+    for path in readers:
+        assert _requests_parser_setup((ROOT / path).read_text()), (
+            f"{path} does not request the shared fixture"
+        )
+    for path in (ROOT / "cli/tests").glob("*.py"):
+        source = path.read_text()
+        for node in ast.walk(ast.parse(source)):
+            if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            fixture = any(
+                re.search(r"\bfixture\b", ast.unparse(d)) for d in node.decorator_list
+            )
+            body = ast.get_source_segment(source, node) or ""
+            if path.name != "parser_install.py" and fixture and "setup.sh" in body:
+                pytest.fail(f"{path.name}::{node.name} installs on its own")

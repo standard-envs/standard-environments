@@ -1,11 +1,11 @@
 """Verify bounded JavaScript timer and query recognizers."""
 
-import subprocess
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from parser_install import parser_setup  # noqa: F401 -- the one shared fixture
 
 from scripts.polling_guard.common import Site
 from scripts.polling_guard.javascript import ParserError, SourceDocument, analyze_batch
@@ -13,14 +13,7 @@ from scripts.polling_guard.javascript_recognition import javascript_sites
 
 PATH = "web/example.ts"
 ROOT = Path(__file__).resolve().parents[2]
-
-
-@pytest.fixture(scope="module", autouse=True)
-def parser_setup():
-    """Install the pinned parser required by recognition fixtures."""
-    subprocess.run(
-        ["sh", str(ROOT / "scripts/polling_guard/parser/setup.sh")], check=True
-    )
+pytestmark = pytest.mark.usefixtures("parser_setup")
 
 
 @pytest.fixture(scope="module")
