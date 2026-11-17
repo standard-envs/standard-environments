@@ -443,6 +443,9 @@ async def serve(settings: WorkerSettings) -> None:
             )
             # Once the projection above ends, start each owner whose rebuild
             # start a dead process lost.
+            # Review (PR 04, no serve() start-pass test): Tests rule 8 rules it out, as
+            # serve() builds ~20 services first and a test would check stubs; the score
+            # worker's wiring test and the API and orchestrator shutdown tests hold it.
             ask_owed_beside(sessionmaker, score_leftovers)
             # A local supervisor's exit wakes its job's workflow (KTD7).
             service.watch_supervisors(asyncio.get_running_loop(), activities.wake)
