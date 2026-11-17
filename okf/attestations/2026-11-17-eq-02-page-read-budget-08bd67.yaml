@@ -138,3 +138,10 @@
   status: pass
   method: "Re-read the fallback-reasons paragraph against zero-reads.tsx settle() in useZeroAnalysisFiles, which now reports a complete empty file list as no-row; zero-fallback.test.tsx drives it. The rest of the note was not re-read."
   details: "An analysis's complete empty file list reports no-row, since REST answers in its place."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/eq-02-page-read-budget"
+  at: "2026-11-17T05:02:06Z"
+  kind: reread
+  status: pass
+  method: "Read the Page read budget marks paragraph against workspace.tsx (the mark unless a conversation shows), conversation.tsx (query.isPending), compute-usage.tsx (month books and empty list) and benchmark-analyze.tsx (modelDeciding); page-load.test.tsx, compute-usage.test.tsx and benchmark-analyze-model-groups.test.tsx drive each, red before the fix. The rest of the note was not re-read."
+  details: "Review round 3 (2026-11-17): Analyze marks after the Model groups choice settles, a restored Task QA conversation after its history loads, Compute usage after the selected month's books arrive."

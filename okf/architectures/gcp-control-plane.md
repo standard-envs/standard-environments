@@ -428,8 +428,10 @@ line tags, the page and view shapes, and every fallback reason.
   reports 0, and `null` means the event never came. A mark runs on every render of its page, so a page
   kept mounted across a page view marks the next one; a view kept mounted behind `hidden` (Prompts and
   Task QA on a custom benchmark) sits inside `ViewShown`, so only the view on screen can time a page view.
-  The Analyze view marks when its rows page is read (its run list on the Analysis workspace), and a model
-  group leaderboard whose setup holds no groups marks when that answer arrives.
+  The Analyze view marks when its rows page is read (its run list on the Analysis workspace), once the
+  Model groups choice has settled, and a model group leaderboard whose setup holds no groups marks when
+  that answer arrives. A restored Task QA conversation marks when its history loads, and Compute usage
+  when the selected month's books arrive.
 - `read_fallback {path, view, read, reason, user}` is sent once per page view, read and reason
   when a Zero-gated read answers from REST. Reasons are the registry's keys: `no-url`,
   `mint-failed`, `connect-failed`, `skew`, `revoked`, `not-answering`, `no-row`, `withdrawn`,

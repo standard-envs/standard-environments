@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { apiUrl } from "@/data/test-support";
+import { loads, visitFresh } from "@/test/beacons";
 
 const url = { search: new URLSearchParams("section=compute-usage") };
 const replace = vi.fn((href: string) => {
@@ -188,6 +189,25 @@ describe("ComputeUsage", () => {
     expect(screen.getByText("Markup 2.0× (from 2026-08-01)")).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "2026-09 · Open" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "2026-08 · Closed" })).toBeInTheDocument();
+  });
+
+  it("times the page when the selected month's books arrive, not when the month list does", async () => {
+    visitFresh("/settings?section=compute-usage");
+    let finish!: () => void;
+    serve({ ...base(), "GET /months/2026-09": () => new Promise<Response>((resolve) => { finish = () => resolve(response(month("2026-09"))); }) as unknown as Response });
+    mount();
+    await screen.findByRole("option", { name: "2026-09 · Open" });
+    expect(loads()).toEqual([]);
+    await act(async () => { finish(); });
+    await waitFor(() => expect(loads()).toHaveLength(1));
+  });
+
+  it("times an empty month list at once", async () => {
+    visitFresh("/settings?section=compute-usage");
+    serve({ ...base(), "GET /months": () => response({ months: [], markup: MARKUP }) });
+    mount();
+    expect(await screen.findByText("No compute is recorded yet.")).toBeInTheDocument();
+    await waitFor(() => expect(loads()).toHaveLength(1));
   });
 
   it("counts a person's unmatched bills beside the sum, so a $0.00 is never read as known", async () => {

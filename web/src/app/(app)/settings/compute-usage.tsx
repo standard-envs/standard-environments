@@ -65,9 +65,10 @@ function useDrill() {
 export function ComputeUsage() {
   const drill = useDrill();
   const months = useUsageMonths();
-  useMarkContent(months.data !== undefined);
   const listed = months.data?.months ?? [];
   const month = drill.month ?? listed[0]?.month ?? null;
+  // The selected month's books are the content; with no month to show, the empty list is.
+  useMarkContent(months.data !== undefined && month === null);
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4">
@@ -187,6 +188,7 @@ function MonthBooks({ month, summary }: { month: string; summary: UsageMonthSumm
   const closed = summary?.closed ?? false;
   const drill = useDrill();
   const books = useUsageMonth(month);
+  useMarkContent(books.data !== undefined);
   return (
     <>
       {books.data ? <Lines books={books.data} closed={closed} ended={summary?.ended ?? false} /> : null}

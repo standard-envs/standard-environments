@@ -23,6 +23,7 @@ import {
   type QaTurn,
 } from "@/data/task-qa-client";
 import { useIdentity } from "@/lib/identity";
+import { useMarkContent } from "@/lib/page-reads";
 import { promptWorkspaceKeys } from "@/data/prompt-workspaces-hooks";
 import { API_BASE_URL } from "@/lib/api-base";
 import { BenchmarkPicksCard } from "./benchmark-picks-card";
@@ -172,6 +173,7 @@ export function Conversation({
     },
   });
   const row = query.data;
+  useMarkContent(!query.isPending);
   // The session says what its plugin shows; until it loads, the workspace's plugin does.
   const evidence = row?.evidence ?? !plugin;
   const title = row?.plugin_title ?? plugin?.title ?? "Task QA";
