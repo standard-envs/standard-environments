@@ -1439,9 +1439,26 @@ it("sizes the card's row by run group count and width: the ring 28% of the row a
   // A 1440 px page's row is 1376 px wide: 20 run groups fit unscrolled at 46 px a slot beside its 385 px ring.
   expect(rowFit(20, 1376)).toMatchObject({ slot: 46, bar: 35, gap: 11, ring: 385, scrolls: false });
   expect(rowFit(11, 1376)).toMatchObject({ slot: 64, bar: 48, gap: 16, ring: 385, scrolls: false });
-  // With no ring the bars measure their slots against the whole row; with no bars the ring keeps its size.
+  // With no ring the bars measure their slots against the whole row. A notice in the bars' place keeps the ring at 28% of the
+  // row beside it; with no bars and no notice the ring stands alone at its largest, as the public page's does.
   expect(rowFit(30, 1440, false)).toMatchObject({ beside: false, slot: 47, ring: 0, scrolls: false });
-  expect(rowFit(0, 1440)).toMatchObject({ beside: true, bars: 0, chart: 0, ring: 403 });
+  expect(rowFit(0, 1440, true, [], true)).toMatchObject({ beside: true, bars: 0, chart: 0, ring: 403 });
+  expect(rowFit(0, 1440)).toMatchObject({ beside: false, bars: 0, chart: 0, ring: 472 });
+  expect(rowFit(0, 390)).toMatchObject({ beside: false, ring: 390 });
+});
+
+it("gives the bars the widest slot whose bars and lean fit beside the ring, so they never stop a slot's worth short", () => {
+  /** *n* names of 10 characters, but one of *long* characters at *at*, left to right. */
+  const names = (n: number, at: number, long: number) => Array.from({ length: n }, (_, i) => (i === at ? long : 10));
+  let checked = 0;
+  for (const width of [700, 800, 1024, 1376, 1920]) for (const n of [1, 3, 5, 8, 10, 12, 15, 20, 30]) for (const [at, long] of [[0, 10], [0, 60], [2, 80], [4, 120]]) {
+    const fit = rowFit(n, width, true, names(n, at, long));
+    if (!fit.beside || fit.scrolls || fit.slot === 64) continue;
+    // A slot 1 px wider adds n px and saves at most n px of lean, so the widest slot that fits leaves under n px of the room.
+    expect(width - fit.ring - 40 - fit.chart, `${width} px, ${n} groups, a ${long}-character name at ${at}`).toBeLessThan(n);
+    checked++;
+  }
+  expect(checked).toBeGreaterThan(20);
 });
 
 it("reserves a leaning name's reach left of the bars out of the bars' room, never out of the ring", () => {

@@ -1,8 +1,8 @@
 // The charts See more opens under the Analysis tile, loaded on its first opening: four tiles of the tile's bars, one bar per
 // model group, each tile with a switch when it has more than one measure. Every value goes in as text or escaped markup.
-import { markEdges, watchFrame } from "../data-table.ts";
+import { watchFrame } from "../data-table.ts";
 import {
-  analysisLayout, barOption, fadeFrame, longestName, modelTable, NAME_CHAR, namePen, ROW_UNMEASURED, slotsBeside, stillMotion, tokens,
+  analysisLayout, barOption, fadeFrame, longestName, markFrame, modelTable, NAME_CHAR, namePen, ROW_UNMEASURED, slotsBeside, stillMotion, tokens,
   type BarRow, type ByTask, type ChartModule, type MoreView, type PublicAnalysis, type Tokens,
 } from "./analysis.ts";
 import { aboutInfo } from "./about.ts";
@@ -204,7 +204,7 @@ function barTile(doc: Document, title: string, measures: Measure[], pen: CanvasR
     const layout = analysisLayout(column.clientWidth || ROW_UNMEASURED, bars.length, { longest: longestName(bars, t.font, pen), alone: true });
     barBox.style.width = `${layout.barsWidth}px`;
     barBox.style.height = `${layout.height}px`;
-    markEdges(barFrame);
+    markFrame(barFrame);
     // A frame that scrolls takes keyboard focus so its arrows scroll it, and a focus stop needs a name.
     if (layout.scrolls) {
       barFrame.tabIndex = 0;

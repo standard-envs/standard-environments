@@ -203,17 +203,21 @@ function nameReach(chars: number) {
 /** How the composition card's row is laid out: ring beside the bars or over them, each slot's bar and gap, the px the names
     lean past the bars' left side, the bars' chart and frame widths, the ring's size, and whether the bars scroll. */
 export interface RowFit { beside: boolean; slot: number; bar: number; gap: number; lean: number; chart: number; bars: number; ring: number; scrolls: boolean }
-/** The row for *n* bars named *chars* long in *width* px. A ring (when *ringed*) sized by the width alone sits left of the bars once
-    the row holds twice its least size and the gap, else over them, and the bars thin to fit the rest of the row, then scroll. */
-export function rowFit(n: number, width: number, ringed = true, chars: number[] = []): RowFit {
-  const beside = ringed && width >= 2 * RING_MIN + ROW_GAP;
+/** The row for *n* bars named *chars* long, or a *notice* in their place, in *width* px. A ring (when *ringed*) sized by the width
+    alone sits left of them once the row holds twice its least size and the gap, else over them; the bars thin to fit, then scroll. */
+export function rowFit(n: number, width: number, ringed = true, chars: number[] = [], notice = false): RowFit {
+  // With neither bars nor a notice the ring stands alone, as wide as the row allows, as on the public page.
+  const beside = ringed && (n > 0 || notice) && width >= 2 * RING_MIN + ROW_GAP;
   const sized = Math.min(UPRIGHT_HEIGHT, Math.max(RING_MIN, Math.round(width * RING_SHARE)));
   const room = beside ? width - sized - ROW_GAP : width;
   /** How far the first names, a *slot* px slot apart, lean past the plot's left side. */
   const reach = (slot: number) => Math.max(0, Math.ceil(Math.max(0, ...chars.map((c, i) => nameReach(c).left - slot * (i + 0.5))) - BARS_PAD / 2));
-  // Beside the ring the lean comes out of the bars' room. Slots are sized against the 40 px slot's lean, the largest any
-  // slot has, so a wider slot's smaller lean still fits.
-  const slot = n ? Math.min(SLOT_MAX, Math.max(SLOT_MIN, Math.floor((room - BARS_PAD - (beside ? reach(SLOT_MIN) : 0)) / n))) : SLOT_MAX;
+  /** The bars' width in *slot* px slots, counting the names' lean only beside the ring, where it comes out of the bars' room. */
+  const chartOf = (slot: number) => n * slot + BARS_PAD + (beside ? reach(slot) : 0);
+  // The widest slot whose bars fit the room, never under 40 px. A slot 1 px wider adds *n* px and saves at most *n* px of
+  // lean, so the bars never narrow as slots widen, and the first fit, searching down, is the widest.
+  let slot = SLOT_MAX;
+  while (n && slot > SLOT_MIN && chartOf(slot) > room) slot--;
   const lean = reach(slot);
   const bar = Math.round(slot * 0.75), chart = n ? n * slot + BARS_PAD + lean : 0, bars = Math.min(chart, room);
   const ring = !ringed ? 0 : beside ? sized : Math.min(UPRIGHT_HEIGHT, width);

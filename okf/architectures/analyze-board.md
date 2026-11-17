@@ -1657,8 +1657,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   chart taller instead (`PLOT_MIN`; `nameReach` counts about 7 px a character plus 15 for the gap and swatch, a 14 px
   line and the 10 px margin). A leaning name reaches left of its bar by about sin 20 degrees of its length, so `rowFit`
   takes each name's length, left to right, and widens the bars by `lean`, what the first names reach past the plot's
-  8 px side. Beside the ring the lean comes out of the bars' room, never the ring's. `rowFit` splits the slots from that
-  room less the lean at a 40 px slot, the largest lean any slot has, so the ring keeps its size however long a name is
+  8 px side. Beside the ring the lean comes out of the bars' room, never the ring's. `rowFit` takes the widest
+  slot, from 64 px down to 40, whose bars and lean fit that room, so the ring keeps its size however long a name is
   and the bars scroll instead. Until 2026-11-17 the lean came out of the ring, down to a 280 px `RING_FLOOR`, and a longer
   lean stacked the row. Stacked, the slots come from the whole row. The grid starts `lean` px in and drops `containLabel` for ECharts 6's
   `outerBoundsMode: "auto"`, which keeps the names inside the canvas (so never under the ring or past the card) and
@@ -1676,7 +1676,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   without one is named under the chart. An empty chart in place of the bars (an empty Lineup) flexes beside the ring
   and, since 2026-11-14, takes the row's width when stacked, as the ring's column does; its wrapper had been 0 px wide
   on a phone, so the notice never drew. Beside the ring in a row under about 880 px (the ring's 320 + 40 + the notice's 520 px
-  text width) that notice is still clipped. A bar prints its value alone, even over fewer of the
+  text width) that notice is still clipped. `rowFit`'s `notice` flag keeps the ring at 28% of the row beside that notice; with
+  nothing built (no term has a score) the row stacks and the ring stands alone at up to 472 px, as on the public page
+  (2026-11-17). A bar prints its value alone, even over fewer of the
   term's tasks than the chip's count, and every bar's hover card has a Scored tasks line, "n of N". `n_tasks` counts reward cells, which come only from scored
   attempts, so a task the run group ran and only failed is outside it; the wording says
   scored, not ran, for that reason. A board stored before cells carried `n_tasks` draws its

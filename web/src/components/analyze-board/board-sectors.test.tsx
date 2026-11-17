@@ -34,7 +34,7 @@ afterEach(() => { cleanup(); handed.length = 0; echartProps.length = 0; vi.resto
 
 /** The stored fixture with a sector section shaped as `analyze_sectors` writes it; *axes* false is a board past the
     gate where under half its tasks carry a domain or capability, so the build offers no axis but still writes pairs. */
-function view({ axes = true } = {}): View {
+function view({ axes = true, scores = true } = {}): View {
   const base = stored as unknown as Board;
   const [a, b] = base.configurations.map((c) => c.key);
   /** One stored term of *tasks* tasks, thin under five, with the fields the build writes. */
@@ -42,8 +42,8 @@ function view({ axes = true } = {}): View {
   const axis = (name: string) => ({
     axis: name, primaries: true, unlabelled: 2, overall_order: [a, b],
     terms: [term("s1", "First sector", 20), term("s2", "Second sector", 8), term("s3", "Third sector", 3)],
-    cells: [{ config: a, term: "s1", key: "reward", mean: 0.8, n_tasks: 20, sd: 0.1, lo: 0.75, hi: 0.85 }, { config: b, term: "s1", key: "reward", mean: 0.6, n_tasks: 20, sd: 0.1 },
-      { config: a, term: "s2", key: "reward", mean: 0.3, n_tasks: 8, sd: 0.1 }, { config: b, term: "s2", key: "reward", mean: 0.7, n_tasks: 8, sd: 0.1 }],
+    cells: scores ? [{ config: a, term: "s1", key: "reward", mean: 0.8, n_tasks: 20, sd: 0.1, lo: 0.75, hi: 0.85 }, { config: b, term: "s1", key: "reward", mean: 0.6, n_tasks: 20, sd: 0.1 },
+      { config: a, term: "s2", key: "reward", mean: 0.3, n_tasks: 8, sd: 0.1 }, { config: b, term: "s2", key: "reward", mean: 0.7, n_tasks: 8, sd: 0.1 }] : [],
     marks: [{ config: a, term: "s2", diff: -0.4, p: 0.001, q: 0.002, mark: "weak" as const, contrasts: 2 }, { config: a, term: "s1", diff: 0.1, p: 0.4, q: 0.4, mark: null, contrasts: 2 }],
     ranks: [{ term: "s1", order: [a, b], shared: 20, tau: 1, reversal: false }, { term: "s2", order: [b, a], shared: 8, tau: -1, reversal: true }],
     balanced: [{ config: a, micro: 0.67, macro: 0.55, sectors: 2 }, { config: b, micro: 0.63, macro: 0.65, sectors: 2 }],
@@ -226,17 +226,27 @@ it("keeps the ring's column at least as wide as the ring beside a chip with no b
   const v = view();
   // An empty chart carries its reason and no series, as `ranked` returns it.
   render(<SectorMix v={{ ...v, lineup: [] }} scope="lineup" draw={(built) => <p>{built.empty}</p>} />);
-  const fit = rowFit(0, 800);
+  const fit = rowFit(0, 800, true, [], true);
   expect(fit.beside).toBe(true);
   const ringBox = screen.getByRole("group", { name: "Sectors by domain" });
   expect([ringBox.style.width, ringBox.parentElement!.style.minWidth]).toEqual([`${fit.ring}px`, `${fit.ring}px`]);
+});
+
+it("stands the ring alone at its largest when no term has a score to draw beside it, as the public page does", () => {
+  rowWidth(1376);
+  render(<SectorMix v={view({ scores: false })} scope="all" draw={draw} />);
+  const ringChart = screen.getByRole("img", { name: "What the benchmark is made of, by domain" });
+  // With no bars and no notice the row stacks, and the ring draws at its 472 px most, not at 28% of the row (385 px).
+  expect(ringChart.closest<HTMLElement>("[data-sector-row]")!.className.split(" ")).toContain("flex-col");
+  expect([ringChart.parentElement!.style.width, ringBuilt().h]).toEqual(["472px", 472]);
+  expect(screen.queryByRole("img", { name: "Bars" })).toBeNull();
 });
 
 it("gives a chip with no bars the row's width when the row is stacked, so its notice draws on a phone", () => {
   /** Checks an empty chart's wrapper fills a stacked row instead of flexing to 0 px. */
   rowWidth(324);
   render(<SectorMix v={{ ...view(), lineup: [] }} scope="lineup" draw={/** Draws only the empty chart's notice. */ (built) => <p>{built.empty}</p>} />);
-  expect(rowFit(0, 324).beside).toBe(false);
+  expect(rowFit(0, 324, true, [], true).beside).toBe(false);
   // The empty chart has no width of its own, so a wrapper that only flexes shrank to 0 px in the stacked column.
   // Review finding (this checks a class, not a width) does not hold as a gap: jsdom lays nothing out, as for the ring's
   // column above, and the live walk measured the wrapper at 324 x 160 px with the notice drawn.

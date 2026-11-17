@@ -469,6 +469,19 @@ test("the row's sizing at the page's widths: 20 rows fit a 1440px page with no s
   assert.deepEqual(seen(ROW[390], 11), { stacked: true, ring: 316, slot: 40, bar: 30, barsWidth: 456, frameWidth: 316 });
 });
 
+test("the bars take the widest slot whose bars and first name's lean fit their room, so they never stop a slot's worth short", /** Fails if a slot 1px wider would still fit. */ () => {
+  let checked = 0;
+  for (const width of [ROW[390], 700, 800, ROW[1024], ROW[1440], 1700]) for (const rows of [1, 3, 5, 8, 10, 12, 15, 20, 30]) for (const longest of [0, 150, 300, 450, 600]) for (const alone of [false, true]) {
+    const { stacked, ring, slot, barsWidth, scrolls } = analysisLayout(width, rows, { longest, alone });
+    if (scrolls || slot === (alone ? 96 : 64)) continue;
+    // A slot 1px wider adds 1px per bar and saves at most 1px of lean, so the widest slot that fits leaves under 1px per bar.
+    const room = stacked ? width : width - ring - 40;
+    assert.ok(room - barsWidth < rows, `${width}px, ${rows} bars, ${longest}px names${alone ? ", alone" : ""}: ${room - barsWidth}px of ${room}px left`);
+    checked++;
+  }
+  assert.ok(checked > 40, `${checked} layouts checked`);
+});
+
 test("the row's sizing with no bars: a notice takes the room the bars would have had, and with no notice the ring stands alone", () => {
   /** The parts of a layout the empty states change. */
   const seen = (width, notice) => { const { stacked, ring, frameWidth } = analysisLayout(width, 0, { notice }); return { stacked, ring, frameWidth }; };
@@ -537,8 +550,16 @@ test("bars past the frame's right edge fade it there, as the leaderboard's colum
   };
   assert.deepEqual(scrolled(0), [true, false], "more bars sit past the right edge, so it fades");
   assert.deepEqual(scrolled(600), [true, true], "the last bar is in view, so the fade goes");
+  // The frame gets a classic horizontal scrollbar 12px tall. The next layout hands that height to the fade host.
+  Object.defineProperty(frame, "offsetHeight", { value: 437, configurable: true });
+  Object.defineProperty(frame, "clientHeight", { value: 425, configurable: true });
+  chip(root, termChips(root)[1].textContent).click();
+  await settle();
+  assert.equal(frame.parentElement.style.getPropertyValue("--bar"), "12px");
   const css = readFileSync(new URL("../src/styles/blog.css", import.meta.url), "utf8");
   assert.ok(css.includes(", > .barFrame.scrollsX:not(.atRight, [hidden]))::before {"), "the right-edge fade takes a shown bars frame");
+  // The bars frame has no border or rounded corner, so its fade runs to the host's edges and stops at the scrollbar.
+  assert.ok(css.includes(".tableFade:has(> .barFrame.scrollsX:not(.atRight, [hidden]))::before { inset: 0 0 var(--bar, 0px) auto; border-radius: 0; }"));
   assert.match(readFileSync(new URL("../src/styles/benchmarks.css", import.meta.url), "utf8"), /\.barFade \{ --fade-to: var\(--raised\); \}/);
 });
 
