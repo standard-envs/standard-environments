@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import fcntl
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -281,12 +282,15 @@ def test_two_starters_on_a_bare_tree_install_once_and_neither_reads_half_a_packa
 def _requests_parser_setup(source: str) -> bool:
     """Whether a module imports the shared fixture and asks for it by mark or arg."""
     tree = ast.parse(source)
-    imported = any(
-        isinstance(node, ast.ImportFrom)
-        and node.module == "parser_install"
-        and any(alias.name == "parser_setup" for alias in node.names)
-        for node in ast.walk(tree)
-    )
+
+    def imports(name: str) -> bool:
+        """Whether the module imports a name from parser_install."""
+        return any(
+            isinstance(node, ast.ImportFrom)
+            and node.module == "parser_install"
+            and any(alias.name == name for alias in node.names)
+            for node in ast.walk(tree)
+        )
 
     def marks(node: ast.AST) -> bool:
         """Whether an expression is a usefixtures mark naming the shared fixture."""
@@ -307,12 +311,14 @@ def _requests_parser_setup(source: str) -> bool:
         )
         for node in ast.walk(tree)
     )
-    # Which tests start Node is not visible statically, so any mark counts; the gate
-    # installs before its lanes, and an unmarked parsing test alone fails loudly.
-    return imported and (module_marked or test_marked)
+    # Which tests start Node is not visible statically, so per-test marks count only
+    # beside parser_launch_guard, which fails a test that starts Node without one.
+    guarded = test_marked and imports("parser_launch_guard")
+    return imports("parser_setup") and (module_marked or guarded)
 
 
 IMPORT = "from parser_install import parser_setup\n"
+GUARDED = "from parser_install import parser_launch_guard, parser_setup\n"
 MARK = 'pytestmark = pytest.mark.usefixtures("parser_setup")\n'
 MARKED_TEST = '@pytest.mark.usefixtures("parser_setup")\ndef test_x():\n    pass\n'
 ARGUMENT_TEST = "def test_x(parser_setup):\n    pass\n"
@@ -326,16 +332,52 @@ OTHER_MARKED_TEST = '@pytest.mark.usefixtures("other")\ndef test_x():\n    pass\
         (IMPORT, False),
         (MARK, False),
         (IMPORT + 'pytestmark = pytest.mark.usefixtures("other")\n', False),
-        (IMPORT + MARKED_TEST, True),
-        (IMPORT + ARGUMENT_TEST, True),
-        (IMPORT + OTHER_MARKED_TEST, False),
+        (IMPORT + MARKED_TEST, False),
+        (IMPORT + ARGUMENT_TEST, False),
+        (GUARDED + MARKED_TEST, True),
+        (GUARDED + ARGUMENT_TEST, True),
+        (GUARDED + OTHER_MARKED_TEST, False),
     ],
 )
 def test_a_module_requests_the_fixture_only_when_it_imports_and_asks_for_it(
     source: str, requested: bool
 ) -> None:
-    """Importing a fixture that is not autouse starts nothing; a mark or arg asks."""
+    """A module mark asks for the fixture; a test mark counts only beside the guard."""
     assert _requests_parser_setup(source) is requested
+
+
+GUARD_PROBE = """
+import pytest
+from parser_install import parser_launch_guard, parser_setup  # noqa: F401
+from scripts.polling_guard import javascript
+
+DOCUMENTS = [javascript.SourceDocument("a.js", "let a = 1;\\n", "js")]
+
+
+@pytest.mark.usefixtures("parser_setup")
+def test_marked():
+    javascript.analyze_batch(DOCUMENTS)
+
+
+def test_unmarked():
+    javascript.analyze_batch(DOCUMENTS)
+"""
+
+
+def test_a_test_that_starts_node_without_the_fixture_fails(tmp_path: Path) -> None:
+    """The launch guard fails the unmarked test and leaves the marked one alone."""
+    probe = tmp_path / "test_probe.py"
+    probe.write_text(GUARD_PROBE)
+    env = {**os.environ, "PYTHONPATH": f"{ROOT}{os.pathsep}{ROOT / 'cli/tests'}"}
+    run = subprocess.run(
+        [sys.executable, "-m", "pytest", str(probe), "-q", "-p", "no:cacheprovider"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert "1 failed, 1 passed" in run.stdout, run.stdout
+    assert "test_unmarked starts the parser without parser_setup" in run.stdout
 
 
 @pytest.mark.parametrize(

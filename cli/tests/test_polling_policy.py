@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from parser_install import parser_setup  # noqa: F401 -- the one shared fixture
+from parser_install import parser_launch_guard, parser_setup  # noqa: F401
 
 from scripts import polling_policy
 from scripts.polling_guard import inventory
