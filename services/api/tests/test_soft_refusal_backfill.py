@@ -588,6 +588,31 @@ async def test_a_stop_harbor_typed_scores_0_without_its_output(
     assert (job.status, job.last_error) == (RunStatus.SUCCEEDED, None)
 
 
+async def test_a_dry_run_leaves_a_failed_job_failed(session, users, tmp_path) -> None:
+    """Review (71938848f): a preview of a stop in a failed job keeps the job's status
+    and errors, while the applied repair promotes it, so the preview proves nothing."""
+    trial = await _codex_trial(
+        session, tmp_path, {"type": "turn.failed", "error": {"message": _BIOLOGY_STOP}}
+    )
+    trial_id, job_id = trial.trial_id, trial.job_id
+    resolve = _resolver(tmp_path, {trial_id: (job_id, trial.trial_name)}, stored=False)
+
+    def job_state(job: JobSubmission) -> tuple:
+        """The fields a promotion rewrites."""
+        return (job.status, job.terminal_status, job.failure_reason, job.last_error)
+
+    failed = (RunStatus.FAILED, RunStatus.FAILED, "agent_environment_error")
+    preview = await backfill_soft_refusals(session, resolve, dry_run=True)
+    assert [r.trial_id for r in preview.repaired] == [trial_id]
+    job = await session.get(JobSubmission, job_id)
+    await session.refresh(job)
+    assert job_state(job) == (*failed, _CODEX_FAILURE)
+
+    await backfill_soft_refusals(session, resolve)
+    await session.refresh(job)
+    assert job_state(job) == (RunStatus.SUCCEEDED, RunStatus.SUCCEEDED, None, None)
+
+
 async def test_a_stored_codex_biology_stop_scores_0(session, users, tmp_path) -> None:
     """Red before: the pass read only Claude Code streams. OpenAI's biology stop in a
     harness-error event scores 0; the same words in the agent's own reply do not."""
