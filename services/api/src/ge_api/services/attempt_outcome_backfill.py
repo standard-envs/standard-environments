@@ -418,7 +418,7 @@ def _stored_reward_errors(rows: list[TrialReward]) -> dict[str, dict]:
 
 def stored_failure(payload: dict) -> tuple[str, str]:
     """The exception type and message of a stored attempt failure, or empty strings;
-    `classify_agent_record` writes `<type>: <message>` and `bounded_message` keeps."""
+    `classify_agent_record` writes `<type>: <message>`, or `<type>` with no message."""
     failure = payload.get(ATTEMPT_FAILURE_KEY)
     message = str(failure.get("message") or "") if isinstance(failure, dict) else ""
     kind, _, rest = message.partition(":")

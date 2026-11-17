@@ -621,12 +621,18 @@ async def _opencode_trial(session, root: Path, failure: str) -> Trial:
     return trial
 
 
+@pytest.mark.parametrize(
+    "failure",
+    # `exception_detail` writes the type alone when Harbor recorded no message.
+    [_TYPED_STOP, "AgentSafetyRefusalError"],
+    ids=["with-message", "type-only"],
+)
 async def test_a_stop_harbor_typed_scores_0_for_a_harness_without_a_reader(
-    session, users, tmp_path
+    session, users, tmp_path, failure
 ) -> None:
     """Review (4b48e20d9, Code rule 8): only reader harnesses were candidates, so an
     opencode stop Harbor had typed stayed failed though repairing it reads no file."""
-    trial = await _opencode_trial(session, tmp_path, _TYPED_STOP)
+    trial = await _opencode_trial(session, tmp_path, failure)
     trial_id = trial.trial_id
     assert "opencode" not in refusal_readers()
 

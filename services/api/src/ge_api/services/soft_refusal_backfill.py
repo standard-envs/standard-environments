@@ -263,6 +263,8 @@ async def backfill_soft_refusals(
     # Review (5a6d93c3, every trial is read), shown invalid: a Claude Code soft refusal
     # records no error and keeps its grade, so no outcome filter finds it; this admin
     # pass runs once, paged by --limit and --after.
+    # `exception_detail` stores `<type>: <message>`, or the type alone with no message.
+    failure = Trial.harbor_payload[ATTEMPT_FAILURE_KEY]["message"].astext
     query = (
         sa.select(Trial.trial_id)
         .where(
@@ -272,9 +274,8 @@ async def backfill_soft_refusals(
             # typed candidate never reaches `readers[...]`.
             sa.or_(
                 Trial.agent_name.in_(readers),
-                Trial.harbor_payload[ATTEMPT_FAILURE_KEY]["message"].astext.startswith(
-                    f"{AgentSafetyRefusalError.__name__}:"
-                ),
+                failure == AgentSafetyRefusalError.__name__,
+                failure.startswith(f"{AgentSafetyRefusalError.__name__}:"),
             ),
             ~Trial.harbor_payload.has_key(REPAIR_KEY),
             # A split run's top-level record holds no agent exception, so a stored
