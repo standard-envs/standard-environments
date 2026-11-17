@@ -580,3 +580,45 @@ def test_one_image_whose_index_cannot_be_read_does_not_stop_the_rest(
     assert module.main(["--delete"]) == 1
     assert len(seen) == len(module.IMAGES)
     assert "not pruned: OSError" in capsys.readouterr().err
+
+
+def test_a_failed_tags_list_deletes_nothing(monkeypatch, capsys) -> None:
+    """PR 2081 review: `tags list` is the only full record of a build's release tags,
+    so when it fails the image is reported unpruned and nothing is deleted."""
+    import json
+    import subprocess
+
+    module = _load()
+    deleted: list[str] = []
+
+    def gcloud(*args: str) -> str:
+        """Answer the token and four Zero builds, tagged only under `--include-tags`
+        as in gcloud 590; refuse `tags list`."""
+        if args[0] == "auth":
+            return "token\n"
+        if args[2] == "tags":
+            raise subprocess.CalledProcessError(1, ["gcloud", *args], "", "DENIED")
+        return json.dumps(
+            [
+                {
+                    "version": f"sha256:{d * 64}",
+                    "createTime": f"2026-11-16T21:0{n}:00.000000Z",
+                    "tags": [f"sha-{d * 40}"] if "--include-tags" in args else "",
+                    "package": args[4],
+                }
+                for n, d in enumerate("abcd")
+            ]
+        )
+
+    # Review note (pre-push review: "the asserts mostly check the stub's own error"):
+    # the index, git and delete stubs keep the network and git out, so a prune that
+    # read past the failed listing reaches `delete`; with a fallback to
+    # `images list --include-tags`, `main` returned 0 here (checked 2026-11-16).
+    monkeypatch.setattr(module, "_gcloud", gcloud)
+    monkeypatch.setattr(module, "index_children", lambda _p, _t: lambda _d: [])
+    monkeypatch.setattr(module, "later_than", lambda _release: lambda _tag: False)
+    monkeypatch.setattr(module, "delete", lambda _p, digest: deleted.append(digest))
+
+    assert module.main(["zero", "--delete", "--release", "sha-" + "e" * 40]) == 1
+    assert deleted == []
+    assert "zero: not pruned: CalledProcessError" in capsys.readouterr().err

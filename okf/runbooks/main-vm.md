@@ -98,12 +98,21 @@ the Zero image (Deploy's `zero.json`); until both land, the browser reads over R
 
 Zero's image is tagged `content-<sha256>` (2026-11-16), a hash of what its build reads (the
 files its stage ships at the commit, its Dockerfile and ignore file as checked out) and of the
-`ca-certificates-bundle` version Alpine's index offers when the build runs. A merge that leaves
-those alone finds that tag with `--reuse` and only adds its own `sha-<commit>` to the digest, so
-the Zero VM, already running it, keeps its container. Deploy then finds that `sha-` tag and reuses it
-as it does a commit-named image, reading no Alpine index. On 2026-11-15 all 46 releases recreated it,
-each about 30 seconds from `Recreate` to `Healthy` (`journalctl -t ge-zero-release` on the VM).
-A new Alpine bundle changes the hash, so the next release builds and swaps Zero even when no Zero file changed.
+`ca-certificates-bundle` file Alpine's index serves when the build runs, read with the base image's
+own `apk fetch --stdout`. A merge that leaves those alone finds that tag with `--reuse` and only
+adds its own `sha-<commit>` to the digest, so the Zero VM, already running it, keeps its container.
+Deploy then finds that `sha-` tag and reuses it as it does a commit-named image, reading no Alpine
+index. On 2026-11-15 all 46 releases recreated it, each about 30 seconds from `Recreate` to
+`Healthy` (`journalctl -t ge-zero-release` on the VM). A new Alpine bundle changes the hash, even
+one republished under the same version, so the next release builds and swaps Zero even when no
+Zero file changed. The build installs only that file: the Dockerfile fetches it again and checks
+its SHA-256 against the one the tag hashed (the `GE_APK_SHA256_CA_CERTIFICATES_BUNDLE` build arg)
+before `apk add`, so the image holds the bundle its tag names. If Alpine replaces the file between
+the script's read and the build's, the check fails the build; the script reads the file again and
+builds once more under the new tag, and a second failure fails the Zero build. Build images only
+warns about a failed Zero build, and Deploy builds Zero again; if that build fails too while Zero
+is on, Deploy stops at its Zero step without releasing the web, and the next merge's release tries
+again.
 
 The tag is trusted because only the project's owners and editors can write the `ge` registry, and each
 of them can already write `zero.json`, which picks Zero's image. A record of built digests in the
@@ -517,7 +526,7 @@ Three workflows run in turn for every merge:
 |---|---|---|
 | Build images | CI's `merged` marker on every push to `main` | on `beast`, builds the control-plane, web and plugin-run images tagged `sha-<commit>` when the images' paths changed since the last production release, then the Zero image under its content tag and the commit's `sha-` tag, reusing an unchanged one (a warning, not a failure, if it fails) |
 | Migrate database | after Build images succeeds, or `gh workflow run migrate-database.yml` | a merge's run is skipped while `DEPLOY_PAUSED` is `true`; applies `main`'s migrations if any landed since the last applied run, or if the newest run failed |
-| Deploy | after Migrate database, or dispatched with `-f release=<sha>` | on `beast`, names the images by digest (reusing the merge's build), releases Zero first and waits for the Zero VM's report (a rollback releases Zero after the main VM), writes the release to the bucket, points the `ge-plugin-run` job at its image, moves beast's orchestrator and checks it stays up for 30 s, records a GitHub Deployment; as the last step of a release that landed (a skipped older merge prunes nothing, and Zero's image is skipped when a rollback could not point the Zero VM), inside the release's turn, it runs `scripts/prune_hosted_images.py --delete`, which keeps each hosted image's two newest `sha-` builds and deletes every older version, by exact package name (2026-11-10). It also keeps the release's own build and every build whose commit descends from the release's (`git merge-base --is-ancestor`), because a queued release reuses its merge's push, and a release that rebuilt an older commit's image gives that build a newer creation time: on 2026-11-14 the 05:46 prune deleted `sha-71061008`, and its release failed at the Zero step with `not found`. A Zero build that later releases reused carries each one's `sha-` tag, and both holds read every tag on it (2026-11-16). The prune reads those tags from the paged `gcloud artifacts docker tags list`, since `images list --include-tags` names at most 100 tags a version and one such build would have collected 154 in the 30 days to 2026-11-16. A tag whose commit the checkout cannot place is judged by age alone; a checkout that cannot place the release itself, or a shallow one, prunes nothing, and the step warns; a dry pass (no `--delete`) reports such an image as not pruned and goes on to the next. A delete counts as refused only when its version is still listed afterwards, since beast's login may start a delete it cannot read back |
+| Deploy | after Migrate database, or dispatched with `-f release=<sha>` | on `beast`, names the images by digest (reusing the merge's build), releases Zero first and waits for the Zero VM's report (a rollback releases Zero after the main VM), writes the release to the bucket, points the `ge-plugin-run` job at its image, moves beast's orchestrator and checks it stays up for 30 s, records a GitHub Deployment; as the last step of a release that landed (a skipped older merge prunes nothing, and Zero's image is skipped when a rollback could not point the Zero VM), inside the release's turn, it runs `scripts/prune_hosted_images.py --delete`, which keeps each hosted image's two newest `sha-` builds and deletes every older version, by exact package name (2026-11-10). It also keeps the release's own build and every build whose commit descends from the release's (`git merge-base --is-ancestor`), because a queued release reuses its merge's push, and a release that rebuilt an older commit's image gives that build a newer creation time: on 2026-11-14 the 05:46 prune deleted `sha-71061008`, and its release failed at the Zero step with `not found`. A Zero build that later releases reused carries each one's `sha-` tag, and both holds read every tag on it (2026-11-16). The prune reads those tags from the paged `gcloud artifacts docker tags list`, since `images list --include-tags` names at most 100 tags a version and one such build would have collected 154 in the 30 days to 2026-11-16. The descent hold forks one `git merge-base` per tag, which took 6.5 ms on 2026-11-16, so those 154 tags add 1-2 s to a pass. A tag whose commit the checkout cannot place is judged by age alone; a checkout that cannot place the release itself, or a shallow one, prunes nothing, and the step warns; a dry pass (no `--delete`) reports such an image as not pruned and goes on to the next. A delete counts as refused only when its version is still listed afterwards, since beast's login may start a delete it cannot read back |
 
 Each merge moves production's code and schema together: Migrate runs before Deploy,
 because the worker's schema gate needs the exact Alembic head. CI → Build images →
