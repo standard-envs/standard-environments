@@ -4,6 +4,7 @@ A leaf module: callers raise their own identity error from `org_refusal`'s reaso
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import timedelta
 
@@ -12,6 +13,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from ge_api.db.base import text_array
 from ge_api.db.tables import (
     GithubInstallationGrant,
     Org,
@@ -256,51 +258,82 @@ async def fork_org(session: AsyncSession, user_id: str, parent_org: str) -> str:
     return user_id
 
 
-async def _members(session: AsyncSession, org: Org) -> list[OrgMemberView]:
-    """Named members first, then users who belong through the linked GitHub org."""
+async def _members_by_org(
+    session: AsyncSession, orgs: Sequence[Org]
+) -> dict[str, list[OrgMemberView]]:
+    """Each org's members, named ones first and GitHub-linked ones after, in one query
+    per kind however many orgs are asked."""
+    # Keyed by name, the orgs primary key, so no two listed orgs share a key.
+    by_org: dict[str, list[OrgMemberView]] = {org.name: [] for org in orgs}
+    if not by_org:
+        return by_org
     named = (
         await session.execute(
-            sa.select(OrgMember.role, User.user_id, User.display_name, User.email)
+            sa.select(
+                OrgMember.org,
+                OrgMember.role,
+                User.user_id,
+                User.display_name,
+                User.email,
+            )
             .join(User, User.user_id == OrgMember.user_id)
-            .where(OrgMember.org == org.name)
-            .order_by(OrgMember.role.desc(), User.user_id)
+            .where(OrgMember.org == sa.any_(text_array(by_org)))
+            .order_by(OrgMember.org, OrgMember.role.desc(), User.user_id)
         )
     ).all()
-    members = [
-        OrgMemberView(row.user_id, row.display_name, row.email, row.role, False)
-        for row in named
-    ]
-    if org.github_installation_id is not None:
-        seen = {member.user_id for member in members}
+    for row in named:
+        by_org[row.org].append(
+            OrgMemberView(row.user_id, row.display_name, row.email, row.role, False)
+        )
+    linked_orgs = [org.name for org in orgs if org.github_installation_id is not None]
+    if linked_orgs:
+        seen = {
+            name: {member.user_id for member in by_org[name]} for name in linked_orgs
+        }
         linked = (
             await session.execute(
-                sa.select(User.user_id, User.display_name, User.email)
+                sa.select(Org.name, User.user_id, User.display_name, User.email)
+                .select_from(User)
                 .join(
                     GithubInstallationGrant,
                     GithubInstallationGrant.user_id == User.user_id,
                 )
-                .join(Org, Org.name == org.name)
+                # _fresh_github_grant equates the grant's installation with the
+                # org's, so that equality is the join condition Postgres plans on.
+                .join(Org, Org.name == sa.any_(text_array(linked_orgs)))
                 .where(_fresh_github_grant())
                 .distinct()
-                .order_by(User.user_id)
+                .order_by(Org.name, User.user_id)
             )
         ).all()
-        members += [
-            OrgMemberView(row.user_id, row.display_name, row.email, "member", True)
-            for row in linked
-            if row.user_id not in seen
-        ]
-    return members
+        for grant in linked:
+            if grant.user_id not in seen[grant.name]:
+                by_org[grant.name].append(
+                    OrgMemberView(
+                        grant.user_id, grant.display_name, grant.email, "member", True
+                    )
+                )
+    return by_org
 
 
-async def _view(session: AsyncSession, org: Org, user_id: str) -> OrgView:
+async def _members(session: AsyncSession, org: Org) -> list[OrgMemberView]:
+    """One org's members, through the list's queries."""
+    return (await _members_by_org(session, [org]))[org.name]
+
+
+def _present(org: Org, members: list[OrgMemberView], user_id: str) -> OrgView:
     """The org as its member *user_id* sees it; each email reaches only its account."""
     members = [
         member if member.user_id == user_id else replace(member, email=None)
-        for member in await _members(session, org)
+        for member in members
     ]
     role = next((m.role for m in members if m.user_id == user_id), "member")
     return OrgView(org.name, org.display_name, org.github_login, role, members)
+
+
+async def _view(session: AsyncSession, org: Org, user_id: str) -> OrgView:
+    """One org as *user_id* sees it."""
+    return _present(org, await _members(session, org), user_id)
 
 
 async def list_orgs(session: AsyncSession, user_id: str) -> list[OrgView]:
@@ -319,7 +352,8 @@ async def list_orgs(session: AsyncSession, user_id: str) -> list[OrgView]:
             .order_by(Org.name)
         )
     ).all()
-    return [await _view(session, org, user_id) for org in rows]
+    members = await _members_by_org(session, rows)
+    return [_present(org, members[org.name], user_id) for org in rows]
 
 
 async def github_organizations(session: AsyncSession, user_id: str) -> list[str]:

@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from uuid import UUID
+
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.tables import (
     DraftRevision,
     DraftRevisionRun,
@@ -28,19 +32,22 @@ def _run_status(rows: list[tuple[RunStatus, bool]]) -> AuthoredRunStatus:
     return AuthoredRunStatus.NOT_RUN
 
 
-async def authored_revision_run_status(
+async def authored_revision_run_statuses(
     session: AsyncSession,
-    revision: DraftRevision,
-    contributor_id: str,
-) -> AuthoredRunStatus:
-    """Read the strongest retained author-run fact for one immutable revision."""
+    revisions: Sequence[tuple[UUID, str, str]],
+) -> dict[UUID, AuthoredRunStatus]:
+    """The author-run status of each (revision id, Harbor digest, contributor id),
+    read in one query however many are asked."""
+    if not revisions:
+        return {}
     rows = (
         await session.execute(
             sa.select(
+                DraftRevisionRun.revision_id,
                 JobSubmission.status,
                 sa.exists().where(
                     Trial.job_id == JobSubmission.job_id,
-                    Trial.task_digest == revision.harbor_digest,
+                    Trial.task_digest == DraftRevisionRun.digest,
                     Trial.finished_at.is_not(None),
                     Trial.exception_type.is_(None),
                     Trial.model_name.is_not(None),
@@ -49,14 +56,40 @@ async def authored_revision_run_status(
             )
             .join(DraftRevisionRun, DraftRevisionRun.job_id == JobSubmission.job_id)
             .where(
-                DraftRevisionRun.revision_id == revision.revision_id,
-                DraftRevisionRun.digest == revision.harbor_digest,
+                in_arrays(
+                    (
+                        DraftRevisionRun.revision_id,
+                        DraftRevisionRun.digest,
+                        JobSubmission.submitted_by,
+                    ),
+                    uuid_array(revision_id for revision_id, _, _ in revisions),
+                    text_array(digest for _, digest, _ in revisions),
+                    text_array(contributor for _, _, contributor in revisions),
+                ),
                 JobSubmission.kind == "harbor_run",
-                JobSubmission.submitted_by == contributor_id,
             )
         )
     ).all()
-    return _run_status([(status, has_trial) for status, has_trial in rows])
+    found: dict[UUID, list[tuple[RunStatus, bool]]] = {
+        revision_id: [] for revision_id, _, _ in revisions
+    }
+    for revision_id, status, has_trial in rows:
+        found[revision_id].append((status, has_trial))
+    return {revision_id: _run_status(runs) for revision_id, runs in found.items()}
+
+
+async def authored_revision_run_status(
+    session: AsyncSession,
+    revision: DraftRevision,
+    contributor_id: str,
+) -> AuthoredRunStatus:
+    """Read the strongest retained author-run fact for one immutable revision."""
+    # Kept: review.py and authored_task_run_status both call it, so both share
+    # the list's query rather than a second copy of it.
+    found = await authored_revision_run_statuses(
+        session, [(revision.revision_id, revision.harbor_digest, contributor_id)]
+    )
+    return found[revision.revision_id]
 
 
 async def authored_task_run_status(
