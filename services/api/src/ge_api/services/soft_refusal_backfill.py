@@ -30,6 +30,7 @@ from ge_api.db.tables import JobSubmission, Trial, TrialCriterionResult, TrialRe
 from ge_api.services.attempt_outcome_backfill import (
     _locked_submissions,
     _promote_graded_jobs,
+    stored_failure,
 )
 from ge_api.services.cli_evidence_policy import protected_projection
 from ge_api.services.evaluation_config_backfill import backfill_evaluation_configs
@@ -301,29 +302,39 @@ async def backfill_soft_refusals(
             ):
                 await session.commit()
                 continue  # its stored tree is the private original: no public repair
+            kind, message = stored_failure(trial.harbor_payload or {})
             # The resolve opens its own session; release this one's snapshot first.
             await session.commit()
-            resolved = await resolve(trial_id)
-            if resolved is None:
-                # Review (66810c89b, unread trials return every run): by design, as in
-                # the grader-refusal pass; an unread stream may hold the event.
-                logger.warning("soft refusal stream unread for trial %s", trial_id)
-                failed.append(trial_id)
-                continue
-            reader, filename = readers[trial.agent_name]
-            try:
-                # Review (66810c89b, the whole stream is read), shown invalid: Harbor's
-                # `refused_in_logs` reads it whole too; no slow run is measured.
-                stream = await asyncio.to_thread(read_agent_file, resolved, filename)
-            finally:
-                await resolved.aclose()
-            if stream is None:
-                logger.warning("soft refusal stream unread for trial %s", trial_id)
-                failed.append(trial_id)
-                continue
-            error = reader.refusal_in_output(stream.decode("utf-8", errors="replace"))
-            if error is None:
-                continue
+            error: AgentSafetyRefusalError | None
+            if kind == AgentSafetyRefusalError.__name__:
+                # Harbor typed this stop when it ran, so no retained output is needed.
+                error = AgentSafetyRefusalError(message)
+            else:
+                resolved = await resolve(trial_id)
+                if resolved is None:
+                    # Review (66810c89b, unread trials return every run): by design, as
+                    # in the grader-refusal pass; an unread stream may hold the event.
+                    logger.warning("soft refusal stream unread for trial %s", trial_id)
+                    failed.append(trial_id)
+                    continue
+                reader, filename = readers[trial.agent_name]
+                try:
+                    # Review (66810c89b, the whole stream is read), shown invalid:
+                    # Harbor's `refused_in_logs` reads it whole too; no slow run seen.
+                    stream = await asyncio.to_thread(
+                        read_agent_file, resolved, filename
+                    )
+                finally:
+                    await resolved.aclose()
+                if stream is None:
+                    logger.warning("soft refusal stream unread for trial %s", trial_id)
+                    failed.append(trial_id)
+                    continue
+                error = reader.refusal_in_output(
+                    stream.decode("utf-8", errors="replace")
+                )
+                if error is None:
+                    continue
             async with (
                 session.begin_nested() if dry_run else contextlib.nullcontext()
             ) as preview:

@@ -543,6 +543,51 @@ async def _codex_trial(session, root: Path, *events: dict) -> Trial:
     return trial
 
 
+#: 0bbc2018's stored failure (2026-11-11), shortened: Harbor typed the stop itself.
+_TYPED_STOP = (
+    "AgentSafetyRefusalError: Command failed (exit 1): codex exec stdout: "
+    '{"type":"error","message":"This content was flagged for possible cybersecurity '
+    'risk."} stderr: None'
+)
+
+
+async def test_a_stop_harbor_typed_scores_0_without_its_output(
+    session, users, tmp_path
+) -> None:
+    """Red before: the pass read only retained output, and 0bbc2018 kept none, so the
+    stop Harbor had already typed `AgentSafetyRefusalError` stayed a failed attempt."""
+    trial = await _codex_trial(session, tmp_path)
+    trial.harbor_payload = {
+        **trial.harbor_payload,
+        "_ge_attempt_failure": {
+            **trial.harbor_payload["_ge_attempt_failure"],
+            "message": _TYPED_STOP,
+            "retryable": False,
+        },
+    }
+    job = await session.get(JobSubmission, trial.job_id)
+    job.last_error = job.terminal_error = _TYPED_STOP
+    await session.flush()
+    trial_id, job_id = trial.trial_id, trial.job_id
+
+    async def gone(_trial_id: UUID) -> None:
+        """Its retained tree is empty, as 0bbc2018's was on 2026-11-17."""
+
+    report = await backfill_soft_refusals(session, gone)
+
+    assert [r.trial_id for r in report.repaired] == [trial_id]
+    assert report.failed_trial_ids == []
+    await session.refresh(trial)
+    payload = trial.harbor_payload
+    assert payload["exception_info"]["exception_type"] == "AgentSafetyRefusalError"
+    assert "cybersecurity risk" in payload["exception_info"]["exception_message"]
+    assert payload["_ge_score_reason"] == "refusal"
+    assert await _rewards(session, trial_id) == {"reward": (0.0, "scored")}
+    job = await session.get(JobSubmission, job_id)
+    await session.refresh(job)
+    assert (job.status, job.last_error) == (RunStatus.SUCCEEDED, None)
+
+
 async def test_a_stored_codex_biology_stop_scores_0(session, users, tmp_path) -> None:
     """Red before: the pass read only Claude Code streams. OpenAI's biology stop in a
     harness-error event scores 0; the same words in the agent's own reply do not."""

@@ -75,3 +75,10 @@
   status: pass
   method: "Re-read the job-promotion bullet against _repair in soft_refusal_backfill.py (the audit query) and _promote_graded_jobs; the rest was not re-read."
   details: "Review fix (Devin and Codex, PR 2187): job promotion now passes the failure message of every repaired attempt in the job, so a multi-trial job with distinct messages succeeds once all are repaired."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix/refusals-every-harness"
+  at: "2026-11-17T19:38:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the candidate paragraph against backfill_soft_refusals and stored_failure in soft_refusal_backfill.py and attempt_outcome_backfill.py, and 0bbc2018's stored failure and empty retained tree read on 2026-11-17; the rest was not re-read."
+  details: "A stored AgentSafetyRefusalError failure is now repaired from its message without opening the trial's files, which 0bbc2018 no longer has."

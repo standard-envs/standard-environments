@@ -314,9 +314,14 @@ with `--job-id`, `--limit` and `--after`. Its candidates are trials of every har
 `refusal`, and hold no top-level `AgentSafetyRefusalError`. A split run's top-level record
 holds no agent exception, so the label is checked as well as the exception type. A trial
 Harbor already typed a refusal needs nothing from this pass, even when its evidence does not
-count and ingest gave it no label. For each candidate it reads the harness's retained
-output file (`agent/codex.txt`, `agent/claude-code.txt`) through the admin resolver (local
-tree or bucket) and asks that agent class's `refusal_in_output`. The refusal and its message
+count and ingest gave it no label. A candidate whose stored attempt failure already names
+`AgentSafetyRefusalError` (read by `stored_failure`, the `<type>: <message>` that
+`_graded_failure_record` also reads) is repaired with that message, and its files are not
+opened. This is a stop Harbor typed itself before GE recorded refusals: 0bbc2018
+(2026-11-11) kept no retained files, so its stop could only be read this way. For every
+other candidate it reads the harness's retained output file (`agent/codex.txt`,
+`agent/claude-code.txt`) through the admin resolver (local tree or bucket) and asks that
+agent class's `refusal_in_output`. The refusal and its message
 are the ones Harbor records for the same output. A stepped trial is not read: its output
 sits under each step, and on 2026-11-17 none of the 2,104 stored trials with steps had a
 stop in its recorded errors.
