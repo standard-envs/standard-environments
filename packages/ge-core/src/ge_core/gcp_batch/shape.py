@@ -432,7 +432,9 @@ class LaunchNeed:
     at_once: int = 1
     declared: bool = False
     reserve: bool = False
-    floor: bool = False
+    #: The CPU type the job named, which its need never sizes below; None sizes it on
+    #: each type its group places on.
+    floor: str | None = None
     #: None until derived: a fit then counts the placement's own disk.
     boot_disk_gb: int | None = None
 
@@ -448,7 +450,7 @@ class LaunchNeed:
             at_once=self.at_once,
             declared=self.declared,
             reserve=self.reserve,
-            floor=self.floor,
+            floor=self.floor is not None,
         )
 
 

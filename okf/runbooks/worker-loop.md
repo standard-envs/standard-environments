@@ -518,22 +518,40 @@ the runner to size the grader from.
 Since 2026-11-16 (#1898) that fit prices each sibling at its own launch. The
 runner's `launch_need(spec)` runs `submit`'s own shape rule and returns a
 `LaunchNeed`: the agent phase's vCPUs and MiB, its sizing flags, and the boot disk
-`submit` derives from the task's images and declared storage. Each sibling's need is
-derived once and kept in `job_launch_needs` (one row per child job, inserted in
-`job_id` order and never rewritten). The seed derives every missing need at once with
-`asyncio.gather`, from each sibling row's `environment_kwargs` and
-`harbor_job_config`, and stores them in the claim's transaction. The observer's
-re-pick does the same in a short session of its own. At each candidate a sibling
-counts as `LaunchNeed.sized(candidate type)`, the type its task sizes up to in that
-family, on its own disk; a GPU shape keeps its size. Siblings are grouped by type and
-disk and walked smallest first: each group takes as many VMs as every row's remaining
-headroom holds, a group that fits none is passed over, and the wave is the total
-taken. The first row to refuse a VM is the binding metric, and a candidate is at zero
-only when no sibling fits on its own. A sibling whose shape the runner refuses is not
-stored and counts at the group's type and the deciding job's `disk_gb` (else the
-50 GB default) until `submit` fails it. A sibling whose derivation raises, such as a
-failed task read, is logged, counted the same way and derived again by the next pick,
-so it never fails another job's launch. Before, the seed counted every sibling at the seeding job's disk
+`submit` derives from the task's images and declared storage. Each run-group child
+derives its own need once, in its own ADMIT step (`mark_waiting`, through
+`_keep_launch_need`), after its images bind: one short read of its row (its
+`environment_kwargs` and `harbor_job_config`) is committed before the runner reads
+its task files and image sizes, so no transaction is open during those reads, and the
+need is then kept with a plain `INSERT ... ON CONFLICT (job_id) DO NOTHING` into
+`job_launch_needs` (one row per child job, never rewritten). A pick reads only the
+kept needs, in one query: the seed in the claim's session, the observer's re-pick in a
+short session of its own. Neither derives a need, so a pick over any number of
+siblings reads no task files. At each candidate type a sibling
+counts as `machine_types.launched_on(need, type)`, the one rule the runner's own
+`submit` and group follow use, on its own disk. A sibling naming no CPU type is sized
+on the candidate type (`launch_type`, the type its task sizes up to in that family).
+A sibling naming one keeps that type as `LaunchNeed.floor` (stored in the `floor`
+column): its need is sized on the named type and the result fitted to the candidate
+type (`fit_to`), as its group follow fits it. A GPU shape keeps its size. A sibling
+no type of the candidate's family holds is left out of that type's count, so a family
+that holds no sibling is not eligible there and binds no metric; when no candidate
+type holds any sibling, every sibling counts at the candidate type instead
+(`placeable`), so the group is placed and each `submit` refuses its task with the
+reason rather than the group waiting. Siblings are grouped by type and disk and walked
+smallest first: each group takes as many VMs as every row's remaining headroom holds,
+a group that fits none is passed over, and the wave is the total taken. The first row
+to refuse a VM is the binding metric, and a candidate is at zero only when no sibling
+fits on its own. A sibling with no kept need counts at the group's type and the
+deciding job's `disk_gb` (else the 50 GB default), as every sibling did before: one
+not admitted yet (still waiting on image publication, `wait_reason` `image_publish`,
+or admitted before needs were kept), one whose shape the runner refuses (its `submit`
+then fails it), one whose derivation raised (logged; its admission still goes on to
+wait for capacity), and one whose derivation fell back to a default. A task file
+missing from its bundle or not parsing, an image size the registry did not answer, or
+no task store to read from gives `launch_need` no need to keep, though `submit` still
+launches the default.
+Before, the seed counted every sibling at the seeding job's disk
 (`launch_boot_disk`, 2026-11-14, #1890) and the re-pick at the deciding job's handle
 disk (`handle_boot_disk`), both on the group's machine type. The sibling set is still
 `run_group_vm_count`'s, pending and running, so a running sibling is counted in both

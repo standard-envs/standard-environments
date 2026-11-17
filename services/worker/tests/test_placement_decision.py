@@ -343,6 +343,15 @@ def _quota_paced(decision: RunGroupPlacementDecision) -> dict[str, Any] | None:
     }
 
 
+async def _admit(service, session, *jobs: JobSubmission) -> None:
+    """Run each job's ADMIT step as its own workflow run does, once its images bind."""
+    for job in jobs:
+        job.workflow_run_id = f"run-{job.job_id}"
+    await session.commit()
+    for job in jobs:
+        await service.mark_waiting(job.job_id, f"run-{job.job_id}")
+
+
 async def _launch(service, session, job: JobSubmission) -> None:
     """Lease exactly this sibling the way `store.claim` does, then launch it."""
     if job.environment == "gcpbatch":
@@ -1599,12 +1608,13 @@ def _ssd(gb: float) -> FakeCapacity:
 
 
 async def test_a_groups_seed_fits_the_disk_its_launch_derives(session, users) -> None:
-    """The seed counts the 100 GB disk the launch derives, not the 50 GB default, so
+    """The seed counts the 100 GB disk each admission kept, not the 50 GB default, so
     500 GB of SSD holds five of six VMs and the group is wave-paced."""
     group_id, jobs = await _seed_group(session, count=6)
     await session.commit()
     runner = _DerivedDiskRunner(capacity=_ssd(500.0))
     service = _service(session, runner)
+    await _admit(service, session, *jobs)
     await _launch(service, session, jobs[0])
     decision = await _decision(session, group_id)
     assert decision is not None
@@ -1616,7 +1626,7 @@ async def test_a_groups_seed_fits_the_disk_its_launch_derives(session, users) ->
 async def test_a_groups_re_pick_holds_on_the_disk_its_launch_derives(
     session, users
 ) -> None:
-    """A sibling whose launch derives 125 GB fits in no 100 GB of SSD, so the re-pick
+    """A sibling whose admission kept 125 GB fits in no 100 GB of SSD, so the re-pick
     finds no candidate and names SSD, though the 50 GB default would fit."""
     _, [job] = await _seed_group(session, count=1)
     await session.commit()
@@ -1624,6 +1634,7 @@ async def test_a_groups_re_pick_holds_on_the_disk_its_launch_derives(
     runner = _DerivedDiskRunner(capacity=_ssd(100.0))
     runner.disk_gb = 125
     service = _service(session, runner)
+    await _admit(service, session, job)
     pick = service._group_eligible_from(job, runner)
     unfit, metric, _headroom, _limit = await pick(0, 1)
     assert (unfit, metric) == (None, BOOT_DISK_METRIC)

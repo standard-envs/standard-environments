@@ -11,6 +11,7 @@ from ge_core.gcp_batch.placement import (
     QuotaPacing,
     binding_metric,
     eligible_candidates,
+    group_eligible_candidates,
 )
 from ge_core.gcp_batch.shape import LaunchNeed
 
@@ -112,3 +113,68 @@ async def test_the_binding_metric_prices_the_smallest_sibling():
         needs=[EIGHT, LaunchNeed()],
     )
     assert open_.metric is None and open_.eligible_now
+
+
+def _n2_then_e2():
+    """us-east1 on n2-standard-4, then us-east4 on e2-standard-4."""
+    return _settings(
+        placements=[
+            PlacementCandidate(
+                region=region,
+                zones=[zone],
+                subnetwork=SUBNET,
+                machine_types=[machine_type],
+            )
+            for region, zone, machine_type in (
+                ("us-east1", "us-east1-b", "n2-standard-4"),
+                ("us-east4", "us-east4-a", "e2-standard-4"),
+            )
+        ]
+    )
+
+
+def _n2_and_e2_capacity(cpus: float) -> FakeCapacity:
+    """*cpus* of N2 quota in us-east1 and of E2 quota in us-east4, both offered."""
+    quotas = _quotas("us-east1", "us-east4", cpus=cpus)
+    quotas[("us-east1", "N2_CPUS")] = (cpus, 0.0)
+    return FakeCapacity(
+        quotas,
+        {"us-east1-b": {"n2-standard-4"}, "us-east4-a": {"e2-standard-4"}},
+    )
+
+
+async def test_a_family_too_small_for_every_sibling_is_not_eligible():
+    """Two 64-vCPU siblings, 64 vCPUs per region: n2 holds one and no e2 type holds
+    either, so us-east1 is the only candidate though e2-standard-4 is smaller."""
+    sixty_four = LaunchNeed(cpus=64, memory_mib=65536, declared=True)
+    found = await group_eligible_candidates(
+        _n2_then_e2(),
+        _n2_and_e2_capacity(64.0),
+        requested_machine_type=None,
+        vm_count=2,
+        needs=[sixty_four, sixty_four],
+    )
+    assert [(e.index, e.available_vm_count) for e in found] == [(0, 1)]
+
+
+async def test_a_group_no_family_can_launch_is_still_placed_for_its_refusals():
+    """Two 512-vCPU siblings no n2 or e2 type holds are counted at each candidate's
+    type, so the group is placed and each `submit` refuses its task with the reason."""
+    huge = LaunchNeed(cpus=512, memory_mib=524288, declared=True)
+    found = await group_eligible_candidates(
+        _n2_then_e2(),
+        _n2_and_e2_capacity(64.0),
+        requested_machine_type=None,
+        vm_count=2,
+        needs=[huge, huge],
+    )
+    assert [e.available_vm_count for e in found] == [2, 2]
+
+
+async def test_a_sibling_naming_its_type_counts_that_type_fitted_to_the_candidate():
+    """A 2-vCPU task naming n2-highmem-16 launches e2-highmem-16 when its group
+    follows e2-standard-4, so 20 vCPUs hold one such sibling, not two."""
+    named = LaunchNeed(cpus=2, memory_mib=4096, declared=True, floor="n2-highmem-16")
+    fitted = await _fit(_capacity(cpus=20.0), [named, named])
+    assert fitted is not None
+    assert fitted.available_vm_count == 1

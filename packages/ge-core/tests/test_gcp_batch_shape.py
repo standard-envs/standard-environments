@@ -633,6 +633,27 @@ async def test_a_quota_check_prices_the_type_the_launch_sizes_to(tmp_path, monke
     assert need.sized("n2-standard-4") == request.machine_type == "n2-standard-8"
 
 
+async def test_a_named_type_is_the_floor_the_quota_check_fits_to_each_candidate(
+    tmp_path, monkeypatch
+):
+    """A job naming n2-highmem-16 launches it and keeps it as its need's floor, so a
+    group following e2-standard-4 counts the e2-highmem-16 its follow fits it to."""
+    from ge_core.gcp_batch.machine_types import launched_on
+    from ge_core.gcp_batch.testing import Harness
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files", _reading(PAYMENTS)
+    )
+    h = Harness(tmp_path)
+    spec = h.spec(machine_type="n2-highmem-16")
+    need = await h.runner.launch_need(spec)
+    await h.launch(spec)
+    [request] = h.batch.requests
+    assert need is not None and need.floor == "n2-highmem-16"
+    assert launched_on(need, "n2-standard-4") == request.machine_type == "n2-highmem-16"
+    assert launched_on(need, "e2-standard-4") == "e2-highmem-16"
+
+
 async def test_a_refused_shape_leaves_the_quota_check_its_own_disk(
     tmp_path, monkeypatch
 ):
@@ -649,6 +670,39 @@ async def test_a_refused_shape_leaves_the_quota_check_its_own_disk(
     assert await h.runner.launch_need(spec) is None
     with pytest.raises(GcpBatchRefused):
         await h.runner.submit(spec)
+
+
+@pytest.mark.parametrize("unread", ["missing", "corrupt", "image size", "no store"])
+async def test_a_launch_read_that_falls_back_leaves_no_need_to_keep(
+    tmp_path, monkeypatch, unread
+):
+    """A task file missing or unparsable, an image size unread, or no store to read
+    from gives no need to keep, so the group derives it again; `submit` still runs."""
+    from ge_core.gcp_batch.testing import FakeImages, Harness
+
+    async def read(_storage, digest, _patterns):
+        """PAYMENTS, or a read of a bundle the store lacks or that does not parse."""
+        if unread in ("missing", "corrupt"):
+            raise (FileNotFoundError if unread == "missing" else ValueError)(digest)
+        return {"task.toml": PAYMENTS}
+
+    async def compressed_bytes_for(reference: str) -> int:
+        """1 GiB, or a registry that cannot answer."""
+        if unread == "image size":
+            raise ConnectionError(reference)
+        return GIB
+
+    monkeypatch.setattr("ge_core.adapters.gcp_batch_runner.read_bundle_files", read)
+    h, quota = Harness(tmp_path), Harness(tmp_path / "quota")
+    for harness in (h, quota):
+        harness.images = FakeImages("sha256:" + "a" * 64)
+        harness.images.compressed_bytes_for = compressed_bytes_for
+    if unread == "no store":
+        quota.tree_cas = None  # `submit` needs the store for the runner's own code
+    spec = h.spec(images={"env:1": "us-docker.pkg.dev/p/ge/env@sha256:" + "a" * 64})
+    assert await quota.runner.launch_need(spec) is None
+    await h.launch(spec)
+    assert len(h.batch.requests) == 1
 
 
 def _reading(toml: bytes):
@@ -1090,21 +1144,21 @@ def test_a_smaller_derived_type_resizes_its_fallbacks_down_too():
 def test_a_named_highcpu_type_is_its_own_fit():
     """Fallbacks and group shapes fit a named type; e2-highcpu-16 fitted to itself
     became e2-standard-16, as highcpu types are not sizing steps."""
-    from ge_core.adapters.gcp_batch_runner import _fit_to
+    from ge_core.gcp_batch.machine_types import fit_to
 
-    assert _fit_to("e2-highcpu-16", "e2-highcpu-16") == "e2-highcpu-16"
-    assert _fit_to("e2-standard-4", "e2-highcpu-16") == "e2-standard-16"
+    assert fit_to("e2-highcpu-16", "e2-highcpu-16") == "e2-highcpu-16"
+    assert fit_to("e2-standard-4", "e2-highcpu-16") == "e2-standard-16"
 
 
 def test_a_fallback_fits_a_named_custom_types_memory():
     """Fallbacks hold a named custom type's memory, so e2-standard-32 fits
     n2-custom-8-65536 as e2-highmem-8 and n1-standard-8 (30 GiB) is dropped."""
-    from ge_core.adapters.gcp_batch_runner import _fit_to
+    from ge_core.gcp_batch.machine_types import fit_to
 
     named = "n2-custom-8-65536"
-    assert _fit_to("e2-standard-32", named) == "e2-highmem-8"
-    assert _fit_to("n1-standard-8", named) is None
-    assert _fit_to(named, named) == named
+    assert fit_to("e2-standard-32", named) == "e2-highmem-8"
+    assert fit_to("n1-standard-8", named) is None
+    assert fit_to(named, named) == named
 
 
 async def _one_trial(tmp_path, monkeypatch, toml: bytes, observer=None, **kwargs):

@@ -200,7 +200,9 @@ class JobLaunchNeed(Base):
     at_once: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     declared: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
     reserve: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
-    floor: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
+    #: The CPU type the job named, which its need never sizes below; null sizes the
+    #: need on each type its group places on.
+    floor: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
     boot_disk_gb: Mapped[int] = mapped_column(sa.Integer, nullable=False)
 
 

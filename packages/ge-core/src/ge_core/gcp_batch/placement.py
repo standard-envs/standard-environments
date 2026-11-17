@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from functools import partial
@@ -26,6 +25,19 @@ from ge_core.gcp_batch.gpus import (
     gpu_requests,
     gpu_shapes,
     machine_of,
+)
+from ge_core.gcp_batch.machine_types import (
+    PREEMPTIBLE_METRIC,
+    QUOTA_METRIC_BY_FAMILY,
+    SHARED_CORE_VCPUS,
+    Launches,
+    PlacementConfigError,
+    launches,
+    machine_family,
+    machine_memory_mb,
+    machine_vcpus,
+    placeable,
+    quota_metric_for,
 )
 from ge_core.gcp_batch.shape import LaunchNeed
 from ge_core.gcp_batch.transport import compute_rest_transport
@@ -78,25 +90,6 @@ class QuotaRowAbsent(LookupError):
     """A quota read lacked a row (b2e40fbe, N2_CPUS): skipped this pass, not fatal."""
 
 
-class PlacementConfigError(ValueError):
-    """An unmapped machine family or a denied capacity read: a configuration fault,
-    never zero headroom (KTD10); a missing quota row is `QuotaRowAbsent`."""
-
-
-#: Family prefix -> regional CPU quota metric (KTD10). Add a row, never a branch.
-#: None: the family draws on no CPU row; its GPU rows bind it (G2, per GCP).
-QUOTA_METRIC_BY_FAMILY: dict[str, str | None] = {
-    "e2": "CPUS",
-    "n1": "CPUS",
-    "f1": "CPUS",
-    "g1": "CPUS",
-    "n2": "N2_CPUS",
-    "n2d": "N2D_CPUS",
-    "c2": "C2_CPUS",
-    "c2d": "C2D_CPUS",
-    "c3": "C3_CPUS",
-    "g2": None,
-}
 INSTANCES_METRIC = "INSTANCES"
 #: Bound concurrent Compute reads within each eligibility pass.
 CAPACITY_READ_CONCURRENCY = 8
@@ -108,8 +101,6 @@ BOOT_DISK_METRIC = "SSD_TOTAL_GB"
 ADDRESS_METRIC = "IN_USE_ADDRESSES"
 #: The project-wide cap every region draws on; short here means short everywhere.
 GLOBAL_CPUS_METRIC = "CPUS_ALL_REGIONS"
-#: Spot capacity is one regional pool regardless of family.
-PREEMPTIBLE_METRIC = "PREEMPTIBLE_CPUS"
 #: Project-wide caps: short here means short in every region at once.
 GLOBAL_METRICS = frozenset({GLOBAL_CPUS_METRIC, GLOBAL_GPUS_METRIC})
 #: `binding_metric`'s answer when a transient read left the sweep unconfirmed
@@ -117,15 +108,6 @@ GLOBAL_METRICS = frozenset({GLOBAL_CPUS_METRIC, GLOBAL_GPUS_METRIC})
 UNKNOWN_METRIC = "UNKNOWN"
 #: How long a zone's stock-out mark demotes it: one placement budget (2026-09-28).
 STOCKOUT_TTL_SECONDS = 1800
-#: Shared-core shapes expose no numeric suffix; vCPU count per GCP's machine docs.
-SHARED_CORE_VCPUS: dict[str, int] = {
-    "e2-micro": 2,
-    "e2-small": 2,
-    "e2-medium": 2,
-    "f1-micro": 1,
-    "g1-small": 1,
-}
-
 #: Matches both the full resource path and the relative form we ourselves emit.
 _SUBNET_REGION = re.compile(r"(?:^|/)regions/([^/]+)/")
 
@@ -253,60 +235,6 @@ def _gpu_of(shape: str) -> ShapeGpu | None:
         return gpu_of(shape)
     except GpuUnavailable as exc:
         raise PlacementConfigError(str(exc)) from None
-
-
-def machine_family(machine_type: str) -> str:
-    """`n2-standard-4` -> `n2`; a GPU shape's family is its machine's."""
-    return machine_of(machine_type).split("-", 1)[0]
-
-
-def quota_metric_for(
-    machine_type: str, provisioning_model: str = "STANDARD"
-) -> str | None:
-    """The regional CPU row `machine_type` draws on; None for a GPU-only family."""
-    family = machine_family(machine_type)
-    spot = provisioning_model.upper() == "SPOT"
-    if spot and QUOTA_METRIC_BY_FAMILY.get(family, "") is not None:
-        return PREEMPTIBLE_METRIC
-    try:
-        return QUOTA_METRIC_BY_FAMILY[family]
-    except KeyError:
-        raise PlacementConfigError(
-            f"machine family {family!r} of {machine_type!r} has no quota metric row"
-        ) from None
-
-
-def machine_vcpus(machine_type: str) -> int:
-    """`e2-standard-4` -> 4; a custom shape counts the segment right after `custom`."""
-    machine_type = machine_of(machine_type)
-    if machine_type in SHARED_CORE_VCPUS:
-        return SHARED_CORE_VCPUS[machine_type]
-    parts = machine_type.split("-")
-    if "custom" in parts:
-        index = parts.index("custom") + 1
-        suffix = parts[index] if index < len(parts) else ""
-    else:
-        # `c3-standard-8-lssd` / `-metal`: the vCPU count is the last numeric part.
-        numeric = [p for p in parts[1:] if p.isascii() and p.isdigit()]
-        suffix = numeric[-1] if numeric else ""
-    if not (suffix.isascii() and suffix.isdigit()) or int(suffix) < 1:
-        raise PlacementConfigError(
-            f"machine type {machine_type!r} has no numeric vCPU suffix"
-        )
-    return int(suffix)
-
-
-def machine_memory_mb(machine_type: str) -> int:
-    """Read explicit RAM from a custom shape, including its optional `-ext` suffix."""
-    machine_type = machine_of(machine_type)
-    match = re.fullmatch(
-        r"(?:[a-z][a-z0-9]*-)?custom-[0-9]+-([0-9]+)(?:-ext)?", machine_type
-    )
-    if match is None or int(match[1]) < 1:
-        raise PlacementConfigError(
-            f"machine type {machine_type!r} has no explicit custom memory"
-        )
-    return int(match[1])
 
 
 class CapacityClient(Protocol):
@@ -606,6 +534,7 @@ async def group_eligible_candidates(
     """Ranked by available_vm_count descending (183) among unmarked candidates;
     stocked-out ones stay eligible behind them, oldest mark first (2026-09-28)."""
     lists = [try_list(c, requested_machine_type) for c in settings.placements]
+    needs = placeable(needs, (m for tl in lists for m in tl))
     by_type: dict[str, dict[int, EligibleCandidate]] = {}
     for machine_type in dict.fromkeys(m for tl in lists for m in tl):
         found = await eligible_candidates(
@@ -684,10 +613,6 @@ def _regional_fits(
     return fits if gpu is None else [*fits, gpu]
 
 
-#: One launch a group's siblings make: its sized type and boot disk, and how many.
-_Siblings = list[tuple[tuple[str, int], int]]
-
-
 def _launch_rows(
     project: dict[str, tuple[float, float]],
     launched: str,
@@ -710,32 +635,8 @@ def _launch_rows(
     return [*regional, *_global_rows(project, launched)]
 
 
-def _siblings(
-    machine_type: str,
-    disk_gb: int,
-    vm_count: int,
-    needs: Sequence[LaunchNeed] | None,
-) -> _Siblings:
-    """Each distinct launch on *machine_type*, smallest first; without *needs*, every
-    one of *vm_count* siblings launches *machine_type* on *disk_gb*."""
-    # A GPU shape keeps its own size, as the runner never sizes one.
-    gpu = _gpu_of(machine_type) is not None
-    counts = (
-        Counter(
-            (
-                (None if gpu else need.sized(machine_type)) or machine_type,
-                need.boot_disk_gb or disk_gb,
-            )
-            for need in needs
-        )
-        if needs
-        else Counter({(machine_type, disk_gb): vm_count})
-    )
-    return sorted(counts.items(), key=lambda s: (machine_vcpus(s[0][0]), s[0][1]))
-
-
 def _sibling_fit(
-    siblings: _Siblings, rows: Callable[[str, int], list[_MetricFit]]
+    siblings: Launches, rows: Callable[[str, int], list[_MetricFit]]
 ) -> tuple[int, _MetricFit | None]:
     """How many siblings fit, smallest first and past any that do not, and the row
     that refused the first sibling left out, or None when every sibling fits."""
@@ -781,13 +682,11 @@ async def eligible_candidates(
     quota_metric_for(machine_type, provisioning_model)
     machine_vcpus(machine_type)
     _gpu_of(machine_type)
-    siblings = _siblings(
+    siblings = launches(
         machine_type, boot_disk_gb or settings.boot_disk_gb, vm_count, needs
     )
-    # Review finding shown invalid: pacing is None whenever every counted sibling fits,
-    # so a full fit is never stored as paced, and a caller's group size read one query
-    # apart is as stale as it was against the capacity read before.
-    vm_count = sum(count for _, count in siblings)
+    if not siblings:
+        return []  # no type of this family holds any sibling's need
     try:
         project = await _project_quotas(capacity)
     except _CapacityReadFailed:
@@ -829,6 +728,9 @@ async def eligible_candidates(
         available, binding = _sibling_fit(siblings, rows)
         if available <= 0:
             return None
+        # Review finding shown invalid: pacing is None whenever every counted sibling
+        # fits, so a full fit is never stored as paced, and a caller's group size read
+        # one query apart is as stale as it was against the capacity read before.
         pacing = (
             None
             if binding is None
@@ -974,17 +876,21 @@ async def binding_metric(
     headroom_confirmed = False
     eligible_now = False
     reads = asyncio.Semaphore(CAPACITY_READ_CONCURRENCY)
+    tried = [try_list(c, requested_machine_type) for c in settings.placements]
+    needs = placeable(needs, (m for shapes in tried for m in shapes))
 
     async def offered_in(zone: str, machine_type: str) -> bool:
         async with reads:
             return await capacity.machine_type_offered(zone, machine_type)
 
-    for candidate in settings.placements:
-        for machine_type in try_list(candidate, requested_machine_type):
+    for candidate, shapes in zip(settings.placements, tried, strict=True):
+        for machine_type in shapes:
             # Zero means no sibling fits alone: the row refusing the smallest binds.
-            siblings = _siblings(
+            siblings = launches(
                 machine_type, boot_disk_gb or settings.boot_disk_gb, 1, needs
             )
+            if not siblings:
+                continue  # no type of this family holds a sibling: no row binds it
             try:
                 project = await _project_quotas(capacity)
             except _CapacityReadFailed:

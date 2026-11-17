@@ -54,3 +54,31 @@
   status: pass
   method: "Read the rewritten paragraphs against GcpBatchRunner.launch_need and _submit_shape, placement._siblings, _sibling_fit and binding_metric, ge_worker.service._sibling_needs and _group_needs, store.run_group_launch_needs and record_launch_needs; the rest of each note was not re-read."
   details: "Per-sibling launch needs (#1898): the group placement paragraph (worker-loop) and the phase 1 disk paragraph (two-vm-gcp-batch) now describe launch_need, job_launch_needs and the smallest-first per-row fit, replacing launch_boot_disk and handle_boot_disk."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/1898-group-launch-shape"
+  at: "2026-11-17T02:01:42Z"
+  kind: reread
+  status: pass
+  method: "Searched the body for machine type, machine_type, shapes, MachineShape, vCPU and memory, and read the hits (the covers entry and the Recording launches paragraph on pricing a gcpbatch plugin job's cores and RAM from its machine type) against metering/shapes.py and gcp_batch/machine_types.py; the rest of the note was not re-read."
+  details: "Review round 1: MachineShape and machine_shape moved to ge_core.gcp_batch.machine_types, which the runner's sizing reads too; metering/shapes.py re-exports them, so pricing reads a machine type's cores and RAM as before. No note text was changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/1898-group-launch-shape"
+  at: "2026-11-17T02:22:01Z"
+  kind: reread
+  status: pass
+  method: "Read the rewritten run-group paragraph against ge_worker.service.mark_waiting, _keep_launch_need, _sibling_needs, _group_needs and _with_placement_candidate, store.run_group_launch_needs and record_launch_needs, machine_types.launched_on, launch_type, fit_to, launches and placeable, placement.eligible_candidates, group_eligible_candidates and binding_metric, and GcpBatchRunner.launch_need's read flag; the rest of the note was not re-read."
+  details: "Review round 1: each run-group child derives its own need at its ADMIT step with no transaction open and keeps it with an idempotent insert, and a pick only reads kept needs; a sibling counts at the type its own submit and group follow launch on each candidate type, a named CPU type is kept as LaunchNeed.floor, a family holding no sibling is not eligible unless no candidate type holds any, and a sibling with no kept need counts at the group's size."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/1898-group-launch-shape"
+  at: "2026-11-17T02:25:59Z"
+  kind: reread
+  status: pass
+  method: "Added packages/ge-core/src/ge_core/gcp_batch/machine_types.py beside placement.py in each note's frontmatter list (capacity-model sources, skill2env-authoring covers), since the machine-type parsers and quota-row map moved there and placement.py re-exports them; searched each body for placement, quota metric, family, machine type and vCPU and read the hits, none of which names where the parsers live. The rest of each note was not re-read."
+  details: "Review round 1: the machine-type parsers, QUOTA_METRIC_BY_FAMILY, machine_shape and the per-sibling sizing rule moved from placement.py into gcp_batch/machine_types.py; only the frontmatter lists changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/1898-group-launch-shape"
+  at: "2026-11-17T02:25:59Z"
+  kind: reread
+  status: pass
+  method: "Added packages/ge-core/src/ge_core/gcp_batch/machine_types.py beside placement.py in each note's frontmatter list (capacity-model sources, skill2env-authoring covers), since the machine-type parsers and quota-row map moved there and placement.py re-exports them; searched each body for placement, quota metric, family, machine type and vCPU and read the hits, none of which names where the parsers live. The rest of each note was not re-read."
+  details: "Review round 1: the machine-type parsers, QUOTA_METRIC_BY_FAMILY, machine_shape and the per-sibling sizing rule moved from placement.py into gcp_batch/machine_types.py; only the frontmatter lists changed."

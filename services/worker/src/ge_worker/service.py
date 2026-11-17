@@ -63,12 +63,14 @@ from ge_api.db.tables import (
     Job,
     JobCredential,
     JobGatewayRoute,
+    JobLaunchNeed,
     JobProviderPhase,
     JobSandboxImage,
     JobSubmission,
     PluginRunGatewayRoute,
     PreparationBuild,
     RunGroupAttemptCurrentExecution,
+    RunGroupAttemptExecution,
     RunGroupAttemptSlot,
     RunnerPreparationPolicy,
     Task,
@@ -1356,7 +1358,7 @@ class JobService:
                     0.0,
                     0.0,
                 )
-            needs = await self._group_needs(job, runner)
+            needs = await self._group_needs(job)
             disk = _requested_boot_disk(kwargs)
             eligible = await group_eligible_candidates(
                 settings,
@@ -1388,19 +1390,12 @@ class JobService:
 
         return pick
 
-    async def _group_needs(
-        self, job: JobSubmission, runner: JobRunner
-    ) -> list[LaunchNeed] | None:
-        """*job*'s siblings' needs, read in a short session that stores any derived now;
-        None outside a run group or when the runner derives none."""
+    async def _group_needs(self, job: JobSubmission) -> list[LaunchNeed] | None:
+        """*job*'s siblings' kept needs, read in a short session of its own; None
+        outside a run group."""
         async with self._sessionmaker() as session:
             group_id = await store.run_group_id(session, job.job_id)
-            if group_id is None:
-                return None
-            needs, derived = await _sibling_needs(session, group_id, runner)
-            await store.record_launch_needs(session, derived)
-            await session.commit()
-        return needs
+            return None if group_id is None else await _sibling_needs(session, group_id)
 
     async def _with_observer(
         self,
@@ -1516,7 +1511,7 @@ class JobService:
                 gcp, requested = phase_placement(
                     self._services.settings.gcpbatch, spec.environment_kwargs
                 )
-                needs, derived = await _sibling_needs(session, group_id, runner, spec)
+                needs = await _sibling_needs(session, group_id)
                 first = await self._first_eligible_placement(
                     runner,
                     settings=gcp,
@@ -1530,7 +1525,6 @@ class JobService:
                     boot_disk_gb=_requested_boot_disk(spec.environment_kwargs),
                     needs=needs,
                 )
-                await store.record_launch_needs(session, derived)
                 seeded = await store.seed_placement_decision(
                     session,
                     group_id=group_id,
@@ -5829,7 +5823,9 @@ class JobService:
             )
 
     async def mark_waiting(self, job_id: UUID, run_id: str) -> None:
-        """A PENDING row with nothing left to prepare now waits for capacity."""
+        """A PENDING row with nothing left to prepare keeps its launch need, then waits
+        for capacity."""
+        await self._keep_launch_need(job_id, run_id)
         async with self._owned_session(job_id, run_id) as session:
             row = await self._relock_owned(session, job_id, run_id)
             if (
@@ -5845,6 +5841,56 @@ class JobService:
                 # Nothing is due while it queues: only a claim, or a change, moves it.
                 row.due_at = None
             await session.commit()
+
+    async def _keep_launch_need(self, job_id: UUID, run_id: str) -> None:
+        """Keep a run-group child's launch need once its images bind, derived with no
+        transaction open, so a pick reads each sibling's need and derives none."""
+        async with self._sessionmaker() as session:
+            row = await session.scalar(
+                sa.select(JobSubmission).where(
+                    JobSubmission.job_id == job_id,
+                    JobSubmission.workflow_run_id == run_id,
+                    JobSubmission.status == RunStatus.PENDING,
+                    sa.or_(
+                        JobSubmission.wait_reason.is_(None),
+                        JobSubmission.wait_reason.in_(store.ADMISSIBLE_WAIT_REASONS),
+                    ),
+                    sa.exists().where(RunGroupAttemptExecution.job_id == job_id),
+                    ~sa.exists().where(JobLaunchNeed.job_id == job_id),
+                )
+            )
+            runner = (
+                None
+                if row is None
+                else self._services.runner_for(row.environment, row.kind)
+            )
+            derive = getattr(runner, "launch_need", None)
+            # Review finding shown invalid: `submit` adds only `dataset` (the boot
+            # image) and, for a job naming no type, the group's type marked placement,
+            # so these columns give the same need and `floor`; a retry copies its shape.
+            spec = (
+                None
+                if row is None
+                else JobSpec(
+                    job_id=job_id,
+                    harbor_job_config=row.harbor_job_config,
+                    environment=row.environment,
+                    environment_kwargs=row.environment_kwargs,
+                )
+            )
+            await session.commit()
+        if spec is None or derive is None:
+            return
+        try:
+            need = await derive(spec)
+        except Exception as exc:  # noqa: BLE001 -- a failed read never fails admission
+            logger.warning("launch need of job %s not derived: %r", job_id, exc)
+            return
+        # A refused shape or a read that fell back to a default is not kept.
+        if need is not None:
+            async with self._sessionmaker() as session:
+                await store.record_launch_needs(session, {job_id: need})
+                await session.commit()
 
     async def look_later(self, look: JobLook) -> None:
         """Write the owner's next due time before a timerless wait: the row's
@@ -7119,56 +7165,11 @@ def _requested_boot_disk(kwargs: Mapping[str, Any]) -> int | None:
     return int(requested) if requested else None
 
 
-async def _sibling_needs(
-    session: AsyncSession,
-    group_id: UUID,
-    runner: JobRunner,
-    own: JobSpec | None = None,
-) -> tuple[list[LaunchNeed] | None, dict[UUID, LaunchNeed]]:
-    """Every sibling's launch need, stored or derived now at once (*own* is the launch's
-    own spec), and the new ones to store; None when the runner derives none."""
-    derive = getattr(runner, "launch_need", None)
-    if derive is None:
-        return None, {}
+async def _sibling_needs(session: AsyncSession, group_id: UUID) -> list[LaunchNeed]:
+    """Every sibling's kept launch need; one with none kept yet counts at the group's
+    own type and disk, as every sibling did before needs were kept."""
     stored = await store.run_group_launch_needs(session, group_id)
-    missing = {job for job, need in stored.items() if need is None}
-    specs = {own.job_id: own} if own is not None and own.job_id in missing else {}
-    if others := missing - specs.keys():
-        rows = await session.scalars(
-            sa.select(JobSubmission).where(store.job_id_filter(others))
-        )
-        # Review finding shown invalid: `submit` derives from the same digests, images
-        # and `disk_gb` these columns give (`dataset` only picks the boot image), and a
-        # retry copies `sandbox_disk_gib` from its source job.
-        specs |= {
-            row.job_id: JobSpec(
-                job_id=row.job_id,
-                harbor_job_config=row.harbor_job_config,
-                environment=row.environment,
-                environment_kwargs=row.environment_kwargs,
-            )
-            for row in rows
-        }
-    # Review finding shown invalid: no measured incident needs a concurrency cap, no
-    # lock is held here (the seed runs only before a decision row exists), and this
-    # read transaction already spanned the job's own derivation and the capacity reads.
-    found = await asyncio.gather(
-        *(derive(spec) for spec in specs.values()), return_exceptions=True
-    )
-    derived: dict[UUID, LaunchNeed] = {}
-    for job, need in zip(specs, found, strict=True):
-        if isinstance(need, LaunchNeed):
-            derived[job] = need
-        elif isinstance(need, Exception):
-            # A failed sibling read never fails this launch; it is derived again later.
-            logger.warning("launch need of job %s not derived: %r", job, need)
-        elif isinstance(need, BaseException):
-            raise need
-    # Review finding shown invalid: a refused or unread sibling is not stored and counts
-    # at the group's size; a refused one fails at its own submit and leaves the set, an
-    # unread one is derived again, and picks run on events, not a timer.
-    needs = [need or derived.get(job) or LaunchNeed() for job, need in stored.items()]
-    return needs, derived
+    return [need or LaunchNeed() for need in stored.values()]
 
 
 def _provisioning_model(kwargs: Mapping[str, Any], settings: GcpBatchSettings) -> str:

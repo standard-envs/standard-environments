@@ -25,7 +25,7 @@ def upgrade() -> None:
         sa.Column("at_once", sa.Integer(), nullable=False),
         sa.Column("declared", sa.Boolean(), nullable=False),
         sa.Column("reserve", sa.Boolean(), nullable=False),
-        sa.Column("floor", sa.Boolean(), nullable=False),
+        sa.Column("floor", sa.Text(), nullable=True),
         sa.Column("boot_disk_gb", sa.Integer(), nullable=False),
         sa.CheckConstraint(
             "cpus >= 0 AND memory_mib >= 0 AND boot_disk_gb >= 0",
