@@ -181,7 +181,7 @@ test("the stylesheet's lit-row rules match the lit rows' cells, tint them, and e
   }
 });
 
-test("the picked term's chip wears its lit rows' pink, and no other chip does", /** Fails if the chip and its rows part colours, or the pink reaches the axis switch. */ async () => {
+test("the picked term's chip wears its lit rows' pink, and no other chip does", /** Fails if the chip's tint and its rows' tint differ, or the pink reaches the axis switch. */ async () => {
   const { root } = await loaded();
   chip(root, "Finance & Accounting").click();
   const css = readFileSync(new URL("../src/styles/benchmarks.css", import.meta.url), "utf8");

@@ -65,7 +65,7 @@ In light mode the landscape artwork is shown inverted and hue-rotated (`--landsc
 
 ## Colors
 
-Blue marks links, the community heading, line illustrations and connectors; lime marks keyboard focus, selected choices, Updated dates and the current table-of-contents section. Pink marks one choice: the pressed chip in a benchmark's Analysis term row, All included, and the task rows a picked term lights, each in a 14% pink tint edged in pink. `draft` is reserved for the Draft badge, the draft banner and form errors. Rules separate rows and sections; `frame` outlines panels, inputs and illustration tiles.
+Blue marks links, the community heading, line illustrations and connectors; lime marks keyboard focus, selected choices, Updated dates and the current table-of-contents section. Pink marks the pressed chip in a benchmark's Analysis term row, All included, and the task rows a picked term lights, each in a 14% pink tint edged in pink. `draft` is reserved for the Draft badge, the draft banner and form errors. Rules separate rows and sections; `frame` outlines panels, inputs and illustration tiles.
 
 ## Charts
 
