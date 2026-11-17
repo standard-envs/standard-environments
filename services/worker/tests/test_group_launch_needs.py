@@ -30,6 +30,7 @@ from ge_api.db.tables import (
     RunGroup,
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
+    RunGroupAttemptInitialJob,
     RunGroupAttemptSlot,
     RunGroupTarget,
 )
@@ -680,6 +681,14 @@ async def _add_target(session, group_id: UUID, jobs: list[JobSubmission]) -> Non
         )
         session.add(slot)
         await session.flush()
+        session.add(
+            RunGroupAttemptInitialJob(
+                slot_id=slot.slot_id,
+                group_id=group_id,
+                task_id=job.task_id,
+                job_id=job.job_id,
+            )
+        )
         session.add(
             RunGroupAttemptExecution(
                 slot_id=slot.slot_id,

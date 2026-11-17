@@ -24,7 +24,7 @@ from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
 from ge_core.ports.runner import RunStatus
 
 
-def _siblings_needing_vms(group_id: UUID, *columns: Any) -> sa.Select[Any]:
+def siblings_needing_vms(group_id: UUID, *columns: Any) -> sa.Select[Any]:
     """*columns* over a group's current sibling jobs still needing a VM: pending or
     running, and not cancelled."""
     return (
@@ -67,7 +67,7 @@ async def run_group_launch_needs(
         JSONB,
     ).label("lane_stamp")
     rows = await session.execute(
-        _siblings_needing_vms(
+        siblings_needing_vms(
             group_id,
             *kept,
             stamp,
@@ -99,7 +99,7 @@ async def run_group_unnoted_launches(
     kept = [getattr(JobLaunchNeed, name) for name in KEPT_NEED_FIELDS]
     stamp = sa.type_coerce(JobSubmission.harbor_job_config[LANE_RESERVATION_KEY], JSONB)
     rows = await session.execute(
-        _siblings_needing_vms(
+        siblings_needing_vms(
             group_id, JobLaunchNeed.job_id, *kept, stamp.label("lane_stamp")
         )
         .join(

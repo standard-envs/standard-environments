@@ -24,6 +24,7 @@ from ge_api.db.tables import (
     RunGroup,
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
+    RunGroupAttemptInitialJob,
     RunGroupAttemptSlot,
     RunGroupJob,
     RunGroupPlacementDecision,
@@ -280,6 +281,14 @@ async def _seed_group(
             )
         )
         await session.flush()
+        session.add(
+            RunGroupAttemptInitialJob(
+                slot_id=slot.slot_id,
+                group_id=group.group_id,
+                task_id=task.task_id,
+                job_id=job.job_id,
+            )
+        )
         session.add(
             RunGroupAttemptExecution(
                 slot_id=slot.slot_id,

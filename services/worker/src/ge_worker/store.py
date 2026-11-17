@@ -53,9 +53,6 @@ from ge_worker.launch_needs import (
     KEPT_NEED_FIELDS as KEPT_NEED_FIELDS,
 )
 from ge_worker.launch_needs import (
-    _siblings_needing_vms,
-)
-from ge_worker.launch_needs import (
     record_launch_needs as record_launch_needs,
 )
 from ge_worker.launch_needs import (
@@ -66,6 +63,9 @@ from ge_worker.launch_needs import (
 )
 from ge_worker.launch_needs import (
     run_group_unnoted_launches as run_group_unnoted_launches,
+)
+from ge_worker.launch_needs import (
+    siblings_needing_vms,
 )
 from ge_worker.runner_policy import RUNNER_IMAGE_POLICY_KEY
 
@@ -655,7 +655,7 @@ async def run_group_vm_count(session: AsyncSession, group_id: UUID) -> int:
     """Distinct current sibling jobs still needing a VM (pending or running); finished
     siblings no longer count against headroom (Devin r11). Never below one."""
     count = await session.scalar(
-        _siblings_needing_vms(
+        siblings_needing_vms(
             group_id,
             sa.func.count(sa.distinct(RunGroupAttemptCurrentExecution.job_id)),
         )
