@@ -1,0 +1,119 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1974-return-revalidate-fixes"
+  at: "2026-11-17T07:34:02Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Returning a fork's runs paragraph's revalidate sentences (per-import revalidation, the abort path, the caller-owned hand-back, the CLI caller and its single transaction, the crash gap, the test list and the two ingest.py line citations) against ingest.ingest_dataset and _revalidate_repaired, cli._run_dataset, fork_run_returns.return_runs and revalidate_returns, and test_fork_run_return_race.py and test_corpus_ingest.py; the rest of the note was not re-read."
+  details: "An import that commits its own batches revalidates the returns of every task it repaired once after its last commit, or after rolling back the failed batch when an error stops it, so a fork and parent that gain the same link in different batches keep their return; a single-transaction CLI run commits, revalidates, and rolls back whole on a digest mismatch."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1974-return-revalidate-fixes"
+  at: "2026-11-17T08:32:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sentence listing where a version's image bindings are written, and checked its two ingest.py citations against ingest._ingest_one_task: :794 is the _link_images call in the already-indexed branch and :833 the one for a new task, both after the comment trim moved them. The rest of the note was not re-read this time."
+  details: "The citations for the corpus re-import of an already indexed task and for a new task now point at ingest.py:794 and :833; no behavior described changed."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/1974-return-revalidate-fixes"
+  at: "2026-11-17T08:41:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because services/api/src/ge_api/cli.py changed (_run_dataset runs revalidate_returns after a --commit-every 0 commit and rolls back a stopped single-transaction run). Searched this note for commit_every, commit-every, _run_dataset, revalidate_returns, repaired_task_ids, ingest_dataset, single transaction, digest mismatch, return-runs, run returns and task_run_returns; no hit describes the dataset import command, its commit mode or run returns (the hits are links to okf/datasets/custom-benchmarks.md sections and older attestation text). Did not read the rest."
+  details: "The dataset import CLI now revalidates run returns after its own single-transaction commit and saves nothing when a digest mismatch stops that run; this note describes none of it."
+- note: "okf/architectures/live-events.md"
+  by: "claude/1974-return-revalidate-fixes"
+  at: "2026-11-17T08:41:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because services/api/src/ge_api/cli.py changed (_run_dataset runs revalidate_returns after a --commit-every 0 commit and rolls back a stopped single-transaction run). Searched this note for commit_every, commit-every, _run_dataset, revalidate_returns, repaired_task_ids, ingest_dataset, single transaction, digest mismatch, return-runs, run returns and task_run_returns; no hit describes the dataset import command, its commit mode or run returns (the hits are links to okf/datasets/custom-benchmarks.md sections and older attestation text). Did not read the rest."
+  details: "The dataset import CLI now revalidates run returns after its own single-transaction commit and saves nothing when a digest mismatch stops that run; this note describes none of it."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/1974-return-revalidate-fixes"
+  at: "2026-11-17T08:41:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because services/api/src/ge_api/cli.py changed (_run_dataset runs revalidate_returns after a --commit-every 0 commit and rolls back a stopped single-transaction run). Searched this note for commit_every, commit-every, _run_dataset, revalidate_returns, repaired_task_ids, ingest_dataset, single transaction, digest mismatch, return-runs, run returns and task_run_returns; no hit describes the dataset import command, its commit mode or run returns (the hits are links to okf/datasets/custom-benchmarks.md sections and older attestation text). Did not read the rest."
+  details: "The dataset import CLI now revalidates run returns after its own single-transaction commit and saves nothing when a digest mismatch stops that run; this note describes none of it."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/1974-return-revalidate-fixes"
+  at: "2026-11-17T08:41:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because services/api/src/ge_api/cli.py changed (_run_dataset runs revalidate_returns after a --commit-every 0 commit and rolls back a stopped single-transaction run). Searched this note for commit_every, commit-every, _run_dataset, revalidate_returns, repaired_task_ids, ingest_dataset, single transaction, digest mismatch, return-runs, run returns and task_run_returns; no hit describes the dataset import command, its commit mode or run returns (the hits are links to okf/datasets/custom-benchmarks.md sections and older attestation text). Did not read the rest."
+  details: "The dataset import CLI now revalidates run returns after its own single-transaction commit and saves nothing when a digest mismatch stops that run; this note describes none of it."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/1974-return-revalidate-fixes"
+  at: "2026-11-17T08:41:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because services/api/src/ge_api/cli.py changed (_run_dataset runs revalidate_returns after a --commit-every 0 commit and rolls back a stopped single-transaction run). Searched this note for commit_every, commit-every, _run_dataset, revalidate_returns, repaired_task_ids, ingest_dataset, single transaction, digest mismatch, return-runs, run returns and task_run_returns; no hit describes the dataset import command, its commit mode or run returns (the hits are links to okf/datasets/custom-benchmarks.md sections and older attestation text). Did not read the rest."
+  details: "The dataset import CLI now revalidates run returns after its own single-transaction commit and saves nothing when a digest mismatch stops that run; this note describes none of it."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/1974-return-revalidate-fixes"
+  at: "2026-11-17T08:41:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because services/api/src/ge_api/cli.py changed (_run_dataset runs revalidate_returns after a --commit-every 0 commit and rolls back a stopped single-transaction run). Searched this note for commit_every, commit-every, _run_dataset, revalidate_returns, repaired_task_ids, ingest_dataset, single transaction, digest mismatch, return-runs, run returns and task_run_returns; no hit describes the dataset import command, its commit mode or run returns (the hits are links to okf/datasets/custom-benchmarks.md sections and older attestation text). Did not read the rest."
+  details: "The dataset import CLI now revalidates run returns after its own single-transaction commit and saves nothing when a digest mismatch stops that run; this note describes none of it."
+- note: "okf/architectures/task-metadata-documents.md"
+  by: "claude/1974-return-revalidate-fixes"
+  at: "2026-11-17T08:41:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because services/api/src/ge_api/cli.py changed (_run_dataset runs revalidate_returns after a --commit-every 0 commit and rolls back a stopped single-transaction run). Searched this note for commit_every, commit-every, _run_dataset, revalidate_returns, repaired_task_ids, ingest_dataset, single transaction, digest mismatch, return-runs, run returns and task_run_returns; no hit describes the dataset import command, its commit mode or run returns (the hits are links to okf/datasets/custom-benchmarks.md sections and older attestation text). Did not read the rest."
+  details: "The dataset import CLI now revalidates run returns after its own single-transaction commit and saves nothing when a digest mismatch stops that run; this note describes none of it."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/1974-return-revalidate-fixes"
+  at: "2026-11-17T08:41:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because services/api/src/ge_api/cli.py changed (_run_dataset runs revalidate_returns after a --commit-every 0 commit and rolls back a stopped single-transaction run). Searched this note for commit_every, commit-every, _run_dataset, revalidate_returns, repaired_task_ids, ingest_dataset, single transaction, digest mismatch, return-runs, run returns and task_run_returns; no hit describes the dataset import command, its commit mode or run returns (the hits are links to okf/datasets/custom-benchmarks.md sections and older attestation text). Did not read the rest."
+  details: "The dataset import CLI now revalidates run returns after its own single-transaction commit and saves nothing when a digest mismatch stops that run; this note describes none of it."
+- note: "okf/runbooks/controlled-taxonomy-rollout.md"
+  by: "claude/1974-return-revalidate-fixes"
+  at: "2026-11-17T08:41:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because services/api/src/ge_api/cli.py changed (_run_dataset runs revalidate_returns after a --commit-every 0 commit and rolls back a stopped single-transaction run). Searched this note for commit_every, commit-every, _run_dataset, revalidate_returns, repaired_task_ids, ingest_dataset, single transaction, digest mismatch, return-runs, run returns and task_run_returns; no hit describes the dataset import command, its commit mode or run returns (the hits are links to okf/datasets/custom-benchmarks.md sections and older attestation text). Did not read the rest."
+  details: "The dataset import CLI now revalidates run returns after its own single-transaction commit and saves nothing when a digest mismatch stops that run; this note describes none of it."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/1974-return-revalidate-fixes"
+  at: "2026-11-17T08:41:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because services/api/src/ge_api/cli.py changed (_run_dataset runs revalidate_returns after a --commit-every 0 commit and rolls back a stopped single-transaction run). Searched this note for commit_every, commit-every, _run_dataset, revalidate_returns, repaired_task_ids, ingest_dataset, single transaction, digest mismatch, return-runs, run returns and task_run_returns; no hit describes the dataset import command, its commit mode or run returns (the hits are links to okf/datasets/custom-benchmarks.md sections and older attestation text). Did not read the rest."
+  details: "The dataset import CLI now revalidates run returns after its own single-transaction commit and saves nothing when a digest mismatch stops that run; this note describes none of it."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/1974-return-revalidate-fixes"
+  at: "2026-11-17T08:41:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because services/api/src/ge_api/cli.py changed (_run_dataset runs revalidate_returns after a --commit-every 0 commit and rolls back a stopped single-transaction run). Searched this note for commit_every, commit-every, _run_dataset, revalidate_returns, repaired_task_ids, ingest_dataset, single transaction, digest mismatch, return-runs, run returns and task_run_returns; no hit describes the dataset import command, its commit mode or run returns (the hits are links to okf/datasets/custom-benchmarks.md sections and older attestation text). Did not read the rest."
+  details: "The dataset import CLI now revalidates run returns after its own single-transaction commit and saves nothing when a digest mismatch stops that run; this note describes none of it."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/1974-return-revalidate-fixes"
+  at: "2026-11-17T08:41:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because okf/datasets/custom-benchmarks.md changed (the Returning a fork's runs paragraph: per-import revalidation, the abort path, the CLI single transaction). Searched this note for revalidate_returns, return-runs, run returns, task_run_returns, repaired_task_ids, commit_every, ingest_dataset and corpus re-import; its hits are references to other custom-benchmarks.md sections, and none describes run returns or the corpus import. Did not read the rest."
+  details: "The run-returns revalidation and the corpus import commit rules changed in the custom-benchmarks note; this note states neither."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/1974-return-revalidate-fixes"
+  at: "2026-11-17T08:41:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because okf/datasets/custom-benchmarks.md changed (the Returning a fork's runs paragraph: per-import revalidation, the abort path, the CLI single transaction). Searched this note for revalidate_returns, return-runs, run returns, task_run_returns, repaired_task_ids, commit_every, ingest_dataset and corpus re-import; its hits are references to other custom-benchmarks.md sections, and none describes run returns or the corpus import. Did not read the rest."
+  details: "The run-returns revalidation and the corpus import commit rules changed in the custom-benchmarks note; this note states neither."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1974-return-revalidate-fixes"
+  at: "2026-11-17T08:42:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because docs_seed/custom-benchmarks.json changed. Searched this note for custom-benchmarks and custom benchmarks; only the Tabs heading binding (line 61) matches and that block id is unchanged; did not read the rest."
+  details: "One bullet of the run-returns guide section changed wording (per-import check, an import that stops partway); the binding and seed mechanics this note describes did not change."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/1974-return-revalidate-fixes"
+  at: "2026-11-17T09:25:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sentence listing where a version's image bindings are written and the revalidate sentence, and checked the two ingest.py citations against ingest._ingest_one_task: :793 is the _link_images call in the already-indexed branch and :832 the one for a new task, after the accumulator was replaced by report.repaired_task_ids and moved them one line. The rest of the note was not re-read this time."
+  details: "The citations now read ingest.py:793 and :832; ingest_dataset revalidates the tasks named by report.repaired_task_ids, the same ids as before, so no behavior described changed."

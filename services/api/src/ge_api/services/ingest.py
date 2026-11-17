@@ -309,8 +309,8 @@ class TaskOutcome:
     #: would report every trusted task as verified -- a report claiming 480
     #: checks when 24 ran is worse than no report at all.
     digest_trusted: bool = False
-    #: The already-indexed task whose image links this run repaired, so its run returns
-    #: are revalidated once the repair is committed.
+    #: The already-indexed task this run linked images to (never in a dry run), whose
+    #: run returns are revalidated once those links are committed.
     repaired_task_id: UUID | None = None
 
     @property
@@ -383,6 +383,12 @@ class DatasetIngestReport:
 
     def _count(self, status: str) -> int:
         return sum(1 for o in self.outcomes if o.status == status)
+
+    @property
+    def repaired_task_ids(self) -> list[UUID]:
+        """Tasks this run linked images to: a caller that owns the commit runs
+        `revalidate_returns` on them after it."""
+        return [o.repaired_task_id for o in self.outcomes if o.repaired_task_id]
 
     @property
     def unportable_images(self) -> list[ResolvedImage]:
@@ -561,6 +567,8 @@ async def ingest_dataset(
     commits someone else's transaction by surprise is worse than a slow restart.
     The CLI passes a value; a request handler would not.
     """
+    # A dry run writes nothing, so it commits nothing whatever commit_every says.
+    commit_every = None if dry_run else commit_every
     root = Path(root)
     started = time.monotonic()
     dataset, entries = read_dataset_manifest(root)
@@ -631,81 +639,93 @@ async def ingest_dataset(
         " (dry run)" if dry_run else "",
     )
 
-    for index, entry in enumerate(selected, start=1):
-        outcome = await _ingest_one_task(
-            session,
-            storage,
-            principal,
-            root,
-            entry,
-            dry_run=dry_run,
-            provenance=provenance,
-            images=images,
-            allow_digest_drift=allow_digest_drift,
-            verify_digest=(index - 1) in sample,
-            layered=layered,
-        )
-        report.outcomes.append(outcome)
-        report.bytes_stored += outcome.size_bytes
-        # Checked before the commit, so a batch containing a mismatch is never
-        # made durable -- the abort must leave the index short, not wrong.
-        _abort_on_systematic_mismatch(report)
-
-        if commit_every and index % commit_every == 0:
-            await session.commit()
-
-        if index % PROGRESS_EVERY == 0 or index == len(selected):
-            report.elapsed_seconds = time.monotonic() - started
-            logger.info(
-                "  %d/%d  ingested=%d existing=%d failed=%d "
-                "digests %d/%d  %.1f GB  %.0fs",
-                index,
-                len(selected),
-                report.ingested,
-                report.already_indexed,
-                report.failed,
-                report.digest_matched,
-                report.digest_checked,
-                report.bytes_stored / 1e9,
-                report.elapsed_seconds,
+    try:
+        for index, entry in enumerate(selected, start=1):
+            outcome = await _ingest_one_task(
+                session,
+                storage,
+                principal,
+                root,
+                entry,
+                dry_run=dry_run,
+                provenance=provenance,
+                images=images,
+                allow_digest_drift=allow_digest_drift,
+                verify_digest=(index - 1) in sample,
+                layered=layered,
             )
-            if on_progress is not None:
-                on_progress(report)
+            report.outcomes.append(outcome)
+            report.bytes_stored += outcome.size_bytes
+            # Checked before the commit, so a batch containing a mismatch is never
+            # made durable -- the abort must leave the index short, not wrong.
+            _abort_on_systematic_mismatch(report)
 
-    if images is not None:
-        report.images = dict(images.resolutions)
+            if commit_every and index % commit_every == 0:
+                await session.commit()
 
-    # After the loop on purpose -- see `_ingest_package_sources`. Stored here,
-    # the world's reported bytes are what it *adds* to a store that already
-    # holds the bundles, rather than a cost the bundles then dedupe against.
-    if not dry_run:
-        await _ingest_package_sources(
-            session, storage, principal, root, dataset, report
-        )
+            if index % PROGRESS_EVERY == 0 or index == len(selected):
+                report.elapsed_seconds = time.monotonic() - started
+                logger.info(
+                    "  %d/%d  ingested=%d existing=%d failed=%d "
+                    "digests %d/%d  %.1f GB  %.0fs",
+                    index,
+                    len(selected),
+                    report.ingested,
+                    report.already_indexed,
+                    report.failed,
+                    report.digest_matched,
+                    report.digest_checked,
+                    report.bytes_stored / 1e9,
+                    report.elapsed_seconds,
+                )
+                if on_progress is not None:
+                    on_progress(report)
 
-    if not dry_run and report.attempted:
-        dataset_row = await _upsert_dataset(session, dataset, entries, report)
-        report.dataset_id = dataset_row.dataset_id
-        report.content_hash = dataset_row.content_hash
         if images is not None:
-            # Only now does the corpus have an id to attribute images to. The
-            # grader is why this matters: no task declares it, so
-            # `task_environment_images` cannot answer "what does this suite
-            # need" and this FK is the only edge that reaches it.
-            report.images_attributed = await images.attribute_to_dataset(
-                dataset_row.dataset_id
+            report.images = dict(images.resolutions)
+
+        # After the loop on purpose, so the world's reported bytes are what it adds to
+        # a store already holding the bundles (see `_ingest_package_sources`).
+        if not dry_run:
+            await _ingest_package_sources(
+                session, storage, principal, root, dataset, report
             )
 
-    # Commit the repairs, then revalidate: a return committed meanwhile is read here,
-    # and a crash in between leaves it for the next re-import (no timer, no lock).
-    repaired = [o.repaired_task_id for o in report.outcomes if o.repaired_task_id]
-    if repaired:
-        await session.commit()
-        await revalidate_returns(session, repaired)
-        await session.commit()
+        if not dry_run and report.attempted:
+            dataset_row = await _upsert_dataset(session, dataset, entries, report)
+            report.dataset_id = dataset_row.dataset_id
+            report.content_hash = dataset_row.content_hash
+            if images is not None:
+                # The corpus has an id only now. No task declares the grader, so this FK
+                # is the only edge that reaches it.
+                report.images_attributed = await images.attribute_to_dataset(
+                    dataset_row.dataset_id
+                )
+
+        # Only a run that commits its own batches revalidates, once after its last
+        # commit; a caller that owns the commit gets `report.repaired_task_ids`.
+        ids = report.repaired_task_ids
+        if commit_every and ids:
+            await _revalidate_repaired(session, ids, failed=False)
+    except Exception:
+        # A run that stops partway still revalidates what its committed batches linked.
+        ids = report.repaired_task_ids
+        if commit_every and ids:
+            await _revalidate_repaired(session, ids, failed=True)
+        raise
 
     report.elapsed_seconds = time.monotonic() - started
     return report
+
+
+async def _revalidate_repaired(
+    session: AsyncSession, repaired: list[UUID], *, failed: bool
+) -> None:
+    """Settle the transaction (roll back when *failed*), then revalidate the run returns
+    of the *repaired* tasks, so no committed link leaves a stale return behind."""
+    await (session.rollback() if failed else session.commit())
+    await revalidate_returns(session, repaired)
+    await session.commit()
 
 
 async def _ingest_one_task(
@@ -771,7 +791,8 @@ async def _ingest_one_task(
             # Review (CodeRabbit, PR 1256): repair retains sampled manifest identity
             # (SPEC 5.3d); --verify-all corroborates every source before image repair.
             await _link_images(session, existing, task_dir, images, outcome)
-            outcome.repaired_task_id = existing
+            if images is not None and images.enabled:
+                outcome.repaired_task_id = existing
             outcome.status = "already_indexed"
             return outcome
 

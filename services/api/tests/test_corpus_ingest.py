@@ -1400,18 +1400,32 @@ async def test_images_are_linked_on_a_re_run_for_already_indexed_tasks(
 
 
 @pytest.mark.parametrize(
-    ("record_first", "rerun", "voided"),
+    ("record_first", "rerun", "batch", "voided"),
     [
-        pytest.param(False, ["alpha"], True, id="parent gains a link"),
-        pytest.param(False, ["beta"], True, id="fork gains a link"),
-        pytest.param(False, ["alpha", "beta"], False, id="both gain the same link"),
-        pytest.param(True, ["alpha", "beta"], False, id="no link added"),
+        pytest.param(False, ["alpha"], 2, True, id="parent gains a link"),
+        pytest.param(False, ["beta"], 2, True, id="fork gains a link"),
+        pytest.param(
+            False, ["alpha", "beta"], 2, False, id="both gain it in one batch"
+        ),
+        pytest.param(
+            False, ["alpha", "beta"], 1, False, id="both gain it in two batches"
+        ),
+        pytest.param(True, ["alpha", "beta"], 2, False, id="no link added"),
     ],
 )
 async def test_a_re_run_leaving_fork_and_parent_bound_differently_drops_their_return(
-    session, users, bundle_storage, tmp_path, monkeypatch, record_first, rerun, voided
+    session,
+    users,
+    bundle_storage,
+    tmp_path,
+    monkeypatch,
+    record_first,
+    rerun,
+    batch,
+    voided,
 ) -> None:
-    """A run return holds only while its fork and parent bind the same images."""
+    """A run return drops only when its fork and parent end the import bound to
+    different images, however many batches the links landed in."""
     monkeypatch.setattr("ge_api.services.ingest.resolve_image", fake_resolver())
     first = write_dataset(tmp_path / "ds", ["alpha", "beta"])
     await ingest_dataset(
@@ -1434,7 +1448,11 @@ async def test_a_re_run_leaving_fork_and_parent_bound_differently_drops_their_re
     )
 
     await ingest_dataset(
-        session, bundle_storage, ADMIN, write_dataset(tmp_path / "again", rerun)
+        session,
+        bundle_storage,
+        ADMIN,
+        write_dataset(tmp_path / "again", rerun),
+        commit_every=batch,
     )
 
     returns = (await session.scalars(sa.select(TaskRunReturn))).all()
