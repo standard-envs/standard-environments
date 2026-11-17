@@ -847,6 +847,28 @@ it("an expiry on one read does not skip the wait of the next", async () => {
   }
 });
 
+it("a viewer switch after the deadline gives the new viewer's replica a wait of its own", async () => {
+  slowReplica();
+  try {
+    /** Show what the list returns for one id. */
+    function Probe() { return <span data-testid="rows">{shownRuns(useZeroRows<{ jobId: string }>("a", openRows, pickRow, true))}</span>; }
+    const view = render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.listeners).toHaveLength(1));
+    await elapse(ZERO_WAIT_DEADLINE_MS + MARGIN_MS);
+    expect(screen.getByTestId("rows")).toHaveTextContent("rest");
+    sync.userId = "bob";
+    view.rerender(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.options).toHaveLength(2));
+    expect(screen.getByTestId("rows")).toHaveTextContent("pending");
+    await elapse(ZERO_WAIT_DEADLINE_MS - MARGIN_MS);
+    expect(screen.getByTestId("rows")).toHaveTextContent("pending");
+    await elapse(2 * MARGIN_MS);
+    expect(screen.getByTestId("rows")).toHaveTextContent("rest");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 /** A stored run as the replica delivers it: the public run json in `row`, with its sort columns. */
 const storedRun = (n: number) => ({ jobId: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`, submittedAt: 1_000_000 - n, statusRank: 4, hasReward: true, bestReward: 1, row: {
   job_id: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`, task_id: `00000000-0000-4000-8000-${String(1000 + n).padStart(12, "0")}`, task_name: `task-${n}`, task_org: "example",

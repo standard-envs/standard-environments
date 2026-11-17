@@ -52,6 +52,22 @@ it("gives each read its own deadline: a new key starts the wait again, with no r
   expect(result.current).toMatchObject({ reason: "slow" });
 });
 
+it("gives each replica its own deadline: a new client under the same key waits again, with no render that says slow", () => {
+  const first = {};
+  const rendered: unknown[] = [];
+  const { result, rerender } = renderHook(({ client }) => { const slow = useZeroSlow(true, "runs", client); rendered.push(slow); return slow; }, { initialProps: { client: first } });
+  elapse(ZERO_WAIT_DEADLINE_MS);
+  expect(result.current).toBeDefined();
+  rendered.length = 0;
+  rerender({ client: {} });
+  expect(rendered.length).toBeGreaterThan(0);
+  expect(rendered.every((slow) => slow === undefined)).toBe(true);
+  elapse(ZERO_WAIT_DEADLINE_MS - 1);
+  expect(result.current).toBeUndefined();
+  elapse(1);
+  expect(result.current).toMatchObject({ reason: "slow" });
+});
+
 it("starts a fresh wait each time the same read goes pending again", () => {
   const { result, rerender } = renderHook(({ waiting }) => useZeroSlow(waiting, "runs"), { initialProps: { waiting: true } });
   elapse(ZERO_WAIT_DEADLINE_MS);
