@@ -388,6 +388,11 @@ def build_command(
     # so the layers after the ARG rerun when a new Alpine bundle changes the version.
     if image.inputs:
         version = f"GE_CONTENT_VERSION={tag.rsplit(':', 1)[1]}"
+        # Each `apk fetch` step refuses a build without its file's SHA-256, so a command
+        # lacking one is refused here rather than inside buildx.
+        missing = set(final_stage(image.dockerfile)[1]) - set(offered or {})
+        if missing:
+            raise ValueError(f"no SHA-256 for {', '.join(sorted(missing))}")
     else:
         version = f"GE_SOURCE_COMMIT={source_commit}"
     command = [
@@ -594,6 +599,9 @@ def main(argv: list[str] | None = None) -> int:
         status = build(tag, offered)
         # The Dockerfile refuses a file Alpine replaced after the tag was named, so one
         # more build installs the new file under its own tag; any other failure stands.
+        # Review note (PR 2111): this is one rebuild for one observed change, not a cap
+        # on a retry loop (Code rule 12); a loop would re-read Alpine's index until it
+        # settled, which is the polling Code rule 10 forbids.
         if status != 0 and offered and (again := offered_files(image)) != offered:
             tag = f"{repository}:{content_version(image, again)}"
             print(

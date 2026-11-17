@@ -1080,7 +1080,10 @@ def test_the_zero_image_stages_the_files_its_dockerfile_copies(
     )
     assert "COPY services/zero/src ./src" in dockerfile
     tag = "r.example/p/ge/zero:sha-abc"
-    command = mod.build_command(mod.IMAGES["zero"], tag, "abc", tmp_path, push=True)
+    offered = {"ca-certificates-bundle": "a" * 64}
+    command = mod.build_command(
+        mod.IMAGES["zero"], tag, "abc", tmp_path, push=True, offered=offered
+    )
     assert command[-1] == str(tmp_path) and tag in command
 
 
@@ -1327,6 +1330,16 @@ def test_an_uncommitted_dockerfile_or_ignore_edit_names_a_new_image(
     assert _printed_tag(mod, capsys) == clean
 
 
+def test_a_zero_command_without_its_bundle_digest_is_refused(tmp_path: Path) -> None:
+    """PR 2111 review: the bundle step refuses a build without its file's SHA-256, so
+    build_command refuses to write a Zero command that lacks one."""
+    mod = _load()
+    tag = "r.example/p/ge/zero:content-abc"
+
+    with pytest.raises(ValueError, match="ca-certificates-bundle"):
+        mod.build_command(mod.IMAGES["zero"], tag, "abc", tmp_path, push=True)
+
+
 def test_zero_builds_with_its_version_in_place_of_the_commit(tmp_path: Path) -> None:
     """Zero's build arg is the content version instead of the commit, so a new Alpine
     bundle, which changes that version, reruns the Dockerfile's CA refresh."""
@@ -1340,9 +1353,11 @@ def test_zero_builds_with_its_version_in_place_of_the_commit(tmp_path: Path) -> 
         tmp_path,
         push=True,
         release="r/ge/zero:sha-f00d",
+        offered={"ca-certificates-bundle": "b" * 64},
     )
 
     assert "GE_CONTENT_VERSION=content-abc" in command
+    assert f"GE_APK_SHA256_CA_CERTIFICATES_BUNDLE={'b' * 64}" in command
     assert not [arg for arg in command if "GE_SOURCE_COMMIT" in arg]
     assert command[command.index("--tag") : command.index("--tag") + 4] == [
         "--tag",
