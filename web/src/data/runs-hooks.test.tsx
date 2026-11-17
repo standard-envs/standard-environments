@@ -782,18 +782,25 @@ describe("a reward-sorted page REST answers keeps every listed run on its stage 
   /** The stage subject a run's regrade is heard on. */
   const stageOf = (n: number) => `job_stage:${rowId(n)}`;
 
-  // Review note: the table's setters and the callbacks carry no docstrings, as no `it` or `it.each` callback in this file does; each title says what it does.
+  /** Put the replica in the named state before the hook renders: silent past the deadline, rows still pending, not connected, or its grant revoked. */
+  const setReplica = (state: "silent" | "pending" | "offline" | "revoked") => {
+    replica.connected = state === "silent" || state === "pending";
+    if (state === "pending") replica.byIds = ZERO_PENDING;
+    if (state === "revoked") replica.byIds = { zeroReadRevokedAt: 1 };
+  };
+
+  // Review note: the `it.each` callbacks carry no docstring, as no `it` or `it.each` callback in this file does; each title says what it does.
   it.each([
-    ["a search, the replica connected but silent past the deadline", { q: "gpt", sort: "reward" }, () => { replica.connected = true; }],
-    ["a search, the replica's rows still pending", { q: "gpt", sort: "reward" }, () => { replica.connected = true; replica.byIds = ZERO_PENDING; }],
-    ["a search, the replica not connected", { q: "gpt", sort: "reward" }, () => {}],
-    ["a search, the replica's grant revoked", { q: "gpt", sort: "reward" }, () => { replica.byIds = { zeroReadRevokedAt: 1 }; }],
-    ["a list with Only mine cleared", { sort: "reward" }, () => {}],
-    ["a list with Only mine cleared, the replica connected but silent", { sort: "reward" }, () => { replica.connected = true; }],
-    ["a list with Only mine checked", { sort: "reward", submittedBy: VIEWER }, () => {}],
-  ] as const)("holds a finished run's stage subject on %s, so a regrade re-reads the page", async (_name, query, setReplica) => {
+    ["a search, the replica connected but silent past the deadline", { q: "gpt", sort: "reward" }, "silent"],
+    ["a search, the replica's rows still pending", { q: "gpt", sort: "reward" }, "pending"],
+    ["a search, the replica not connected", { q: "gpt", sort: "reward" }, "offline"],
+    ["a search, the replica's grant revoked", { q: "gpt", sort: "reward" }, "revoked"],
+    ["a list with Only mine cleared", { sort: "reward" }, "offline"],
+    ["a list with Only mine cleared, the replica connected but silent", { sort: "reward" }, "silent"],
+    ["a list with Only mine checked", { sort: "reward", submittedBy: VIEWER }, "offline"],
+  ] as const)("holds a finished run's stage subject on %s, so a regrade re-reads the page", async (_name, query, state) => {
     const read = vi.spyOn(api, "fetchRuns").mockResolvedValue(page([finished(1)]));
-    setReplica();
+    setReplica(state);
     const { Wrapper } = liveWrapper();
     renderHook(() => useRuns(VIEWER, query), { wrapper: Wrapper });
     await settle();
