@@ -2170,6 +2170,9 @@ async def rebuild_benchmark(
     # a failed read in the group step skipped the setups before; items fail alone.
     # Review (PR 07, the listing reads boards built after the stamp) does not hold: it
     # reads only the setup's board (`_stored_measures`) and live rows.
+    # Review (PR 07, a score landing in a hung group step waits for its setup) does not
+    # hold as a defect: the hung attempt ends at its 30-minute limit and the next one
+    # builds setups first; the private pass's own speed is outside PR 07's spec.
     with pass_lap("setups"):
         setups = await rebuild_model_group_settings(sessions, "benchmark", benchmark_id)
     remarked = await _rebuild_marked(
