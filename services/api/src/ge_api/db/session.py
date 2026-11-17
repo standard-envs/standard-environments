@@ -188,8 +188,8 @@ def _forget_settled_runs(session: Session) -> None:
         session.info.pop(PAUSED_KEY, None)
 
 
-# Registered after `_project_scores` and `_ask_for_settled_runs`, so a pass either asks
-# has its listing asked too.
+# Registered after `_project_scores` and `_ask_for_settled_runs`, so a pass that either
+# of them asks has its listing asked in the same commit.
 @event.listens_for(Session, "before_commit")
 def _ask_listings(session: Session) -> None:
     """Ask the refresh of each listed benchmark this transaction asks a pass for."""

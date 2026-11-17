@@ -1044,11 +1044,16 @@ because a pause can come before any job has finished: when every current job is 
 retry, or when a trial landed in a job that still runs. A pause with nothing scored since
 the run's last build marks nothing, so pausing and resuming in a loop rebuilds no board
 (Codex security review, 2026-11-17). A public listing holds its parts in its own refresh
-and keeps no mark, so the commit also asks each listed benchmark (`PublicBenchmark`)
-holding one of the run's families for one pass after the rebuild's 30-second gap, which
-builds no unmarked board and refreshes the listing. Each pause asks that pass once per
-listed benchmark, and the rebuild workflow (`AnalyzeBoardRebuildWorkflow`) merges every ask
-that lands during a pass or its gap into one more pass: the asks bound it, not a cap. A job the run launched before the pause
+and keeps no mark, so the commit also asks the refresh of each listed benchmark holding one
+of the run's families (`custom_benchmarks.refresh_listings`, owner kind `listing`). As
+with a rename, that refresh comes after the listing's 30-second gap, and no board's pass
+runs for it. When the pause also asks a held board's pass at once, the `_ask_listings`
+listener asks that benchmark's listing at once too. That listener is registered after
+`_ask_for_settled_runs`, which makes the pause's asks, so it reads them ("Marks and the
+rebuild"). Each pause asks the refresh once per listed benchmark, and the listing's
+workflow (`AnalyzeBoardRebuildWorkflow`) merges every ask that lands during a refresh or
+its gap into one more refresh, so pausing and resuming in a loop refreshes the listing at
+most once per pause, with no cap. A job the run launched before the pause
 still finishes, and its end asks as a run's end does, so the boards are built at most once
 more per job running at the pause. A resume asks nothing and makes the run going again:
 its next score is held, and its end or the next pause builds it. A cancel of a paused run
@@ -1206,7 +1211,9 @@ kinds of event ask for it:
 
 - a commit that asks a listed benchmark's pass: a `before_commit` listener
   (`ask_listings_on_commit`) reads which of the commit's benchmarks are listed and asks
-  their refreshes, with the run's end passed on;
+  their refreshes, with the run's end passed on. It is registered after the listeners that
+  ask passes in the same commit, `_project_scores` and `_ask_for_settled_runs` (a cancel or
+  a pause that ends a run), so it reads their asks too;
 - the start of each benchmark pass (`ask_pass_listing`, from the worker's activity), so a
   pass no commit asked, such as one the start pass starts, a rerun or an activity retry,
   still refreshes the page as each pass did before. That refresh reads the boards as they
@@ -1217,7 +1224,9 @@ kinds of event ask for it:
   run's last job does, so the refresh follows the stored board at once; a stamp that
   leaves a mark asks with the gap, since another build follows;
 - a change only the listing shows, such as a rename, labels or a publication. These ask for
-  the listing alone and run no board's pass (`refresh_listings`, `set_listed`).
+  the listing alone and run no board's pass (`refresh_listings`, `set_listed`). A pause asks
+  the same way, so the refresh builds the parts its run held ("A pause ends a run for its
+  boards").
 
 The start pass also starts each listing whose setup's stamp (`LeaderboardModelSettings.computed_at`)
 is after its `refreshed_at` (`behind_listings`), so a lost start is recovered as a lost rebuild

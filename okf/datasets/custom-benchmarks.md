@@ -432,10 +432,10 @@ failed one awaiting its automatic retry, in a group that is not paused), the pas
 with a trial the stranger counts (`counted_trials(STRANGER)`), as each board counts only its builder's (#1830), so an
 owner-only run, which moves no public figure, holds nothing. The run's end
 marks every board holding a family it ran, and the pass that mark asks for builds the part once. A pause does the same
-(2026-11-17). A paused group's queued jobs wait with no deadline, so it no longer counts as going: when a job was still
-open, its pause asks a listed benchmark holding one of its families for one pass after the rebuild's gap (at once where a
-score mark held a board), each job it had launched asks again as it ends, and a resume holds the parts again
-until the run ends ("A pause ends a run for its boards" in `okf/architectures/analyze-board.md`). A listing's first
+(2026-11-17). A paused group's queued jobs wait with no deadline, so it no longer counts as going. When a job was still
+open, its pause asks the refresh of each listed benchmark holding one of its families, after the listing's gap as a
+rename does, or at once when a score mark held a board, since that board's pass asks the listing too. Each job it had
+launched asks again as it ends, and a resume holds the parts again until the run ends ("A pause ends a run for its boards" in `okf/architectures/analyze-board.md`). A listing's first
 build is never held: a listing with no part yet builds once from the scores so far, then holds; nor is the `none:`
 marker, which stores no part and which the same source builds again. Existing listings
 get a new part on the first deployment that writes it, without waiting for a run: the control worker's start asks one

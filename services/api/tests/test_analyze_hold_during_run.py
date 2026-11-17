@@ -6,10 +6,17 @@ from datetime import timedelta
 import pytest
 import sqlalchemy as sa
 from leaderboard_groups_support import seed_board_evidence
+from public_analysis_support import _labelled
 from test_analyze_board import THREE, _boards, _scored
 from test_analyze_board_marks import _trialless_job
 from test_custom_benchmark_leaderboard import _launch
-from test_custom_benchmark_rounds_api import FINISHED, STRANGER, _benchmark, _trial
+from test_custom_benchmark_rounds_api import (
+    FINISHED,
+    STRANGER,
+    _benchmark,
+    _group,
+    _trial,
+)
 from test_model_setup_boards import _error_on_a_version_only_the_other_group_sampled
 from test_public_benchmarks import _listed, _parts, _refresh, _second_run
 from test_watched_groups import _fail_retryably, _slot
@@ -33,7 +40,7 @@ from ge_api.services.analyze_rebuild import (
     start_rebuilds,
 )
 from ge_api.services.leaderboard_model_refresh import marked_model_group_owners
-from ge_api.services.public_benchmarks import refresh_listed
+from ge_api.services.public_benchmarks import ANALYSIS, MEASURES
 from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
 from ge_api.services.run_groups import (
     cancel_run_group,
@@ -257,6 +264,27 @@ async def test_cancelling_a_run_whose_last_job_awaits_its_retry_ends_it(
     assert started == [({owner}, {owner})]
 
 
+async def test_a_cancel_that_ends_a_run_reaches_its_listing(
+    session, users, monkeypatch
+):
+    """A cancel's commit asks for the run it ended in a listener registered before
+    `_ask_listings`, so the benchmark's listing is asked with it, past the gap."""
+    _, benchmark, tasks, _ = await _listed(session)
+    run = await _launch(session, benchmark, tasks, tasks)
+    done, _ = await _trial(session, run, tasks[0], model=LATE, reward=0.5)
+    await _slot(session, run, tasks[0], done)
+    going, _ = await _trial(session, run, tasks[-1], model=LATE, failed=True)
+    _fail_retryably(going)
+    await _slot(session, run, tasks[-1], going)
+    assert await _drained(session) == (set(), set())
+    started = _starts(monkeypatch)
+    await request_group_cancel(session, run)
+    await session.commit()
+    owner = ("benchmark", benchmark.benchmark_id)
+    listing = (analyze_rebuild.LISTING, benchmark.benchmark_id)
+    assert started == [({owner, listing}, {owner, listing})]
+
+
 async def _job(session, run, task, status):
     """A job of *run* on *task* in *status*, with no trial yet."""
     job = await _trialless_job(session, task, status)
@@ -458,9 +486,10 @@ async def test_a_pause_builds_only_what_its_run_held(
     session, users, monkeypatch, state, held, asked
 ):
     """A pause names its run itself and marks data only the boards and setups a score
-    mark holds, asked at once; its listed benchmark gets one pass after the gap."""
+    mark holds, asked at once; it asks its listing with them, or alone after its gap."""
     _, benchmark, tasks, _ = await _listed(session)
     owner = ("benchmark", benchmark.benchmark_id)
+    listing = (analyze_rebuild.LISTING, benchmark.benchmark_id)
     await rebuild_owner(worker_sessions(session), *owner)
     run = await _launch(session, benchmark, tasks, tasks)
     await state(session, owner, run, tasks)
@@ -473,7 +502,8 @@ async def test_a_pause_builds_only_what_its_run_held(
     built = [analyze_parts.DATA] * len(boards) if held else []
     assert [why for _, why in marks.values()] == built
     assert (owner in await marked_model_group_owners(session)) is held
-    assert started == ([({owner}, {owner} if held else set())] if asked else [])
+    ask = ({owner, listing}, {owner, listing}) if held else ({listing}, set())
+    assert started == ([ask] if asked else [])
 
 
 async def test_a_pause_after_a_resume_builds_only_what_was_scored_since(
@@ -796,8 +826,8 @@ async def test_a_147_task_run_starts_one_pass(session, users, monkeypatch):
 
 
 async def _passes(session):
-    """Drain as a commit does, then run what it asked for as the worker does: each
-    owner's pass, then a benchmark's listing; returns the owners asked for."""
+    """Drain as a commit does and run what it asks as the worker does, a benchmark's
+    listing after its pass (`_ask_listings`); returns the owners asked for."""
     asked, _ = await _drained(session, rebuild=False)
     for kind, owner_id in sorted(asked):
         await rebuild_owner(worker_sessions(session), kind, owner_id)
@@ -806,7 +836,9 @@ async def _passes(session):
             # reaches (`_settle` in test_public_benchmarks).
             await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
             await session.execute(sa.text("SET CONSTRAINTS ALL DEFERRED"))
-            await refresh_listed(worker_sessions(session), owner_id)
+            await rebuild_owner(
+                worker_sessions(session), analyze_rebuild.LISTING, owner_id
+            )
     return asked
 
 
@@ -826,6 +858,42 @@ async def test_a_going_runs_scores_reach_the_listing_at_its_end(session, users):
     last.status = RunStatus.SUCCEEDED
     assert await _passes(session) == {("benchmark", benchmark.benchmark_id)}
     assert (await _parts(session, listing))["leaderboard"]["rows"][0]["rounds"] == 2
+
+
+async def _held_parts(session, listing):
+    """The listing's analysis and measures parts after a pass over it."""
+    await _refresh(session, listing)
+    parts = await _parts(session, listing)
+    return {part: parts[part] for part in (ANALYSIS, MEASURES)}
+
+
+async def test_a_pause_refreshes_the_listings_held_parts_and_a_resume_holds_them(
+    session, users, monkeypatch
+):
+    """A going run holds the listing's analysis and measures parts; its pause asks the
+    listing to refresh with the scores so far, and after a resume they hold again."""
+    listing, benchmark, tasks = await _labelled(session)
+    before = await _held_parts(session, listing)
+    run = await _group(session, benchmark, [tasks[0]])
+    going, _ = await _trial(session, run, tasks[0], model="model-g", reward=None)
+    going.status = RunStatus.RUNNING
+    await _slot(session, run, tasks[0], going)
+    await _second_run(session, benchmark, tasks, by=STRANGER, reward=0.9)
+    assert await _held_parts(session, listing) == before
+    started = _starts(monkeypatch)
+    await _pause(session, run)
+    [(asked, _)] = started
+    assert (analyze_rebuild.LISTING, benchmark.benchmark_id) in asked
+    paused = await _held_parts(session, listing)
+    assert all(paused[part] != before[part] for part in paused)
+    await resume_run_group(session, run.group_id, _submitter(run))
+    await _second_run(session, benchmark, tasks, by=STRANGER, reward=0.1, at=2)
+    assert await _held_parts(session, listing) == paused
+    # The run's end builds the parts, so the scores since the resume were held back.
+    going.status = RunStatus.SUCCEEDED
+    await session.flush()
+    ended = await _held_parts(session, listing)
+    assert all(ended[part] != paused[part] for part in ended)
 
 
 async def test_a_score_mark_is_held_from_its_write(session, users):

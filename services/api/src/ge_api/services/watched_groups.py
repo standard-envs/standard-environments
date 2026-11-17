@@ -18,10 +18,10 @@ from ge_api.analysis_targets import ANALYZE_PLUGIN, PluginLaunch
 from ge_api.db.base import uuid_array
 from ge_api.db.session import PAUSED_KEY, SETTLED_KEY
 from ge_api.db.tables import (
+    CustomBenchmark,
     JobSubmission,
     LeaderboardGroup,
     PluginSettings,
-    PublicBenchmark,
     RunGroupAttemptExecution,
     Task,
     Trial,
@@ -42,6 +42,7 @@ from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     CustomBenchmarkNotFound,
     load_owned,
+    refresh_listings,
     require_live,
 )
 from ge_api.services.dataset_groups import (
@@ -216,22 +217,16 @@ async def ask_after_retry_decisions(
 
 async def release_paused(session: AsyncSession, runs: Collection[UUID]) -> None:
     """Ask at once for the boards and setups these paused *runs* may count that a score
-    mark holds, and give each listed benchmark of their tasks one pass after the gap."""
+    mark holds, and ask each listing of their benchmarks to refresh after its gap."""
     families = await run_families(session, runs)
     jobs = await run_jobs(session, runs)
     if held := await mark_family_boards(session, families, jobs=jobs, held_only=True):
         request_rebuilds(session, held, run_finished=True)
-    # A listing holds its parts in its refresh, with no mark to read: a pause asks it
-    # one pass, which the rebuild's gap merges and which builds no unmarked board.
+    # A listing holds its parts in its refresh, with no mark to read, so a pause asks
+    # it alone, as a rename does; `_ask_listings` asks it with a held board's pass.
     owners = await family_owners(session, families)
     benchmarks = [owner for kind, owner in owners if kind == "benchmark"]
-    listed = await session.scalars(
-        sa.select(PublicBenchmark.benchmark_id).where(
-            PublicBenchmark.benchmark_id.in_(benchmarks)
-        )
-    )
-    if listings := [("benchmark", benchmark) for benchmark in listed]:
-        request_rebuilds(session, listings)
+    await refresh_listings(session, CustomBenchmark.benchmark_id.in_(benchmarks))
 
 
 def ask_settled_on_commit(sync_session: Session) -> None:
