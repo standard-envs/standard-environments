@@ -608,10 +608,7 @@ async def list_with_cli(
     env = child_env(row, home)
     if secret and kind is CredentialKind.API_KEY and row.api_key_env:
         env[row.api_key_env] = secret
-    # Review (2026-11-17), shown invalid: an expired access token is not
-    # refreshed here. No Cursor refresh call was measured, and the CLI's
-    # "Authentication required" is credential_unusable, so the user signs in
-    # again. A platform refresh would be a new credential flow.
+    # The platform does not refresh a Cursor access token; the user signs in again.
     if carried := _access_token(row, secret, kind):
         env[carried[0]] = carried[1]
 

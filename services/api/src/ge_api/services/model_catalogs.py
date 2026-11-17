@@ -92,10 +92,8 @@ UNVERSIONED = "*"
 #: A stored list older than this is still read, and the main VM is asked for a fresh
 #: one, so a model a provider ships appears without a manual refresh (2026-10-07).
 RELIST_AFTER = timedelta(hours=6)
-#: 2026-11-17: the launcher showed a stored invalid_response and refused the
-#: harness before a card existed. A page read of that one reason, older than
-#: this, asks again. Not a timer: the read is the page load, as RELIST_AFTER is.
-#: Review (2026-11-17): credential_unusable is not retried; the user signs in.
+#: 2026-11-17: a stored invalid_response stayed on the launcher, which refuses
+#: the harness before a card exists. An older one is asked again on the next read.
 FAILED_LIST_RETRY = timedelta(seconds=30)
 
 

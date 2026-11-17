@@ -807,13 +807,14 @@ async def test_a_row_timeout_stops_a_slow_list(tmp_path) -> None:
 
 
 async def test_a_cursor_login_lists_with_its_access_token(tmp_path) -> None:
-    """A login's access token is CURSOR_AUTH_TOKEN, not the file alone."""
+    """A login's access token is CURSOR_AUTH_TOKEN, not another field of the file."""
     row = listing_row("cursor-cli")
     assert row is not None
+    seen = tmp_path / "token"
     binary = _fake_cli(
         tmp_path,
         "cursor",
-        'test -n "$CURSOR_AUTH_TOKEN" || exit 1\n'
+        f'printf %s "$CURSOR_AUTH_TOKEN" > {shlex.quote(str(seen))}\n'
         'test -z "$CURSOR_API_KEY" || exit 1\n'
         "printf '%s\\n' 'Available models' 'auto - Auto'\n",
         "2026.11.13-eacade1",
@@ -823,11 +824,34 @@ async def test_a_cursor_login_lists_with_its_access_token(tmp_path) -> None:
         row,
         binary,
         tmp_path,
-        secret='{"accessToken":"header.payload.sig"}',
+        secret='{"accessToken":"header.payload.sig","refreshToken":"other"}',
     )
 
     assert result.reason is None
+    assert seen.read_text() == "header.payload.sig"
     assert result.models[0].provider_model_id == "auto"
+
+
+async def test_a_rejected_cursor_api_key_is_an_unusable_credential(tmp_path) -> None:
+    """A refused API key is an unusable credential, with no sign-in file seeded."""
+    row = listing_row("cursor-cli")
+    assert row is not None
+    binary = _fake_cli(
+        tmp_path,
+        "cursor",
+        "echo 'The provided API key is invalid.' >&2; exit 1\n",
+        "2026.11.13-eacade1",
+    )
+
+    result = await _list(
+        row,
+        binary,
+        tmp_path,
+        secret="not-a-real-cursor-key",
+        kind=CredentialKind.API_KEY,
+    )
+
+    assert result.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
 
 
 async def test_cursor_auth_refusal_is_an_unusable_credential(tmp_path) -> None:
