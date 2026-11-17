@@ -189,6 +189,15 @@ def test_an_unreviewed_free_string_effort_stays_off(monkeypatch) -> None:
     )
 
 
+def test_cursor_lists_no_second_effort_control() -> None:
+    """`agent models` puts the level in the id, so reasoning_effort stays off."""
+    assert provider_row_for_harness("cursor-cli") is not None
+    assert any(o.name == "reasoning_effort" for o in launch_options_for("cursor-cli"))
+    assert all(
+        o.name != "reasoning_effort" for o in user_facing_launch_options("cursor-cli")
+    )
+
+
 def test_other_unbound_free_strings_stay_off_until_probed() -> None:
     """Only the effort name binds to the catalog; opencode's `variant` stays hidden."""
     assert any(o.name == "variant" for o in launch_options_for("opencode"))

@@ -1307,6 +1307,7 @@ _ROW_MODELS = {
     "claude-code": "claude-haiku-5-5",
     "agy": "gemini-4-carbon",
     "grok": "grok-4.7",
+    "cursor": "grok-4.7-high-fast",
 }
 
 

@@ -205,14 +205,17 @@ async def sync_harness_releases(
 async def newest_releases(
     session: AsyncSession, harness: str, limit: int = 10
 ) -> list[HarnessReleaseRow]:
-    """*harness*'s live (non-withdrawn) releases, newest `published_at` first."""
+    """*harness*'s live releases, newest `published_at` first, then later first seen."""
     result = await session.scalars(
         sa.select(HarnessReleaseRow)
         .where(
             HarnessReleaseRow.harness == harness,
             HarnessReleaseRow.withdrawn_at.is_(None),
         )
-        .order_by(HarnessReleaseRow.published_at.desc())
+        .order_by(
+            HarnessReleaseRow.published_at.desc(),
+            HarnessReleaseRow.first_seen_at.desc(),
+        )
         .limit(limit)
     )
     return list(result)

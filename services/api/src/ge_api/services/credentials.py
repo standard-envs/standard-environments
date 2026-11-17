@@ -89,6 +89,7 @@ from ge_core.models.credential import (
     provider_display_name,
     reject_kind_without_a_path,
     reject_wrong_antigravity_token,
+    reject_wrong_cursor_login,
     reject_wrong_grok_session,
 )
 from ge_core.models.model_providers import (
@@ -1398,6 +1399,11 @@ def _reject_inadmissible_secret(
         reject_wrong_antigravity_token(secret)
     if provider is CredentialProvider.XAI:
         reject_wrong_grok_session(secret)
+    if (
+        provider is CredentialProvider.CURSOR
+        and kind is CredentialKind.OAUTH_SUBSCRIPTION
+    ):
+        reject_wrong_cursor_login(secret)
 
 
 async def _live_names(

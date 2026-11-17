@@ -106,7 +106,7 @@ def test_no_agents_model_host_is_a_setup_host(tmp_path):
     assert "openrouter.ai" not in setup
 
 
-@pytest.mark.parametrize("harness", ["cursor-cli", "devin", "rovodev-cli"])
+@pytest.mark.parametrize("harness", ["devin", "rovodev-cli"])
 def test_an_opaque_vendor_cli_is_refused(tmp_path, harness):
     """A CLI whose model calls go to an unreviewed vendor service cannot build."""
     with pytest.raises(UnsafeModelRoute, match="no host coverage"):
@@ -344,7 +344,7 @@ def test_a_prebuilt_image_task_gets_install_and_model_hosts(tmp_path, harness, m
     assert "github.com" not in plan.agent_phase.allowed_hosts
 
 
-@pytest.mark.parametrize("harness", ["cursor-cli", "not-an-offered-harness"])
+@pytest.mark.parametrize("harness", ["devin", "not-an-offered-harness"])
 def test_a_prebuilt_image_task_still_runs_an_agent_without_derived_hosts(
     tmp_path, harness
 ):

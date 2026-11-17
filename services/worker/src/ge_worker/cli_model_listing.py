@@ -342,6 +342,14 @@ async def _publish(
     raise AssertionError("unreachable")
 
 
+def _stored_version(claim: ListingClaim, result: ListingResult) -> str:
+    """The versions key for `result`: `*` for an unversioned list, else the binary's."""
+    listed = listing_row(claim.harness)
+    if listed is not None and not listed.per_version:
+        return claim.version
+    return result.reported_version or claim.version
+
+
 def _failed(reason: CatalogUnavailableReason) -> ListingResult:
     """A listing that never ran, recorded with why."""
     return ListingResult(reason=reason)
@@ -371,9 +379,9 @@ async def _write(
             user_id=claim.user_id,
             harness=claim.harness,
             credential_id=claim.credential_id,
-            # The baked CLI's own version names the list; a card on another
-            # version reads it as the sign-in's newest list.
-            version=result.reported_version or claim.version,
+            # A per-release list is named by the binary's version. An
+            # unversioned list stays at the requested key, which is `*`.
+            version=_stored_version(claim, result),
             models=[model_to_json(model) for model in result.models],
             reason=None if result.reason is None else result.reason.value,
             reported_version=result.reported_version,

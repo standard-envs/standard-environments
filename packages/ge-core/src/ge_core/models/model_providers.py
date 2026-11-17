@@ -33,6 +33,7 @@ from ge_core.models.model_shapes import (
     is_cheaperinference_model_id,
     is_claude_judge_model,
     is_codex_judge_model,
+    is_cursor_model_id,
     is_deepseek_model_id,
     is_google_model_id,
     is_grok_model_id,
@@ -564,6 +565,27 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 #: Seen on an explicit run; no default-effort trial kept its logs.
                 effort_log_fields=("assistant:reasoning_effort",),
                 catalog_option_bindings=(("reasoning_effort", "efforts"),),
+            ),
+            ModelProvider(
+                id="cursor",
+                label="cursor — Cursor CLI",
+                access_mode=AccessMode.SUBSCRIPTION_CLI,
+                credential_provider=CredentialProvider.CURSOR,
+                credential_kinds=(
+                    CredentialKind.OAUTH_SUBSCRIPTION,
+                    CredentialKind.API_KEY,
+                ),
+                catalog_credential_kinds=(
+                    CredentialKind.OAUTH_SUBSCRIPTION,
+                    CredentialKind.API_KEY,
+                ),
+                catalog_source=CatalogSource.USER_LISTED,
+                #: Run only: no RewardKit judge drives cursor-cli yet.
+                surfaces=_RUN_ONLY,
+                judge_selector=JudgeSelector.CLI_NAME,
+                harbor_model_prefix="cursor",
+                harness="cursor-cli",
+                admits=is_cursor_model_id,
             ),
             ModelProvider(
                 id="self-hosted",

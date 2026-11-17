@@ -7532,6 +7532,55 @@ async def test_submission_persists_allowed_model_with_exact_credential(
     assert str(binding.credential_id) == credential_id
 
 
+async def test_a_cursor_api_key_launches_its_listed_model(
+    client, api_app, session, task, tmp_path, fake_catalogs
+) -> None:
+    """A direct cursor/<slug> launch uses the key; the gateway route stays closed."""
+    from ge_api.testing import seed_cli_listing
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    del fake_catalogs
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "cursor",
+            "kind": "api_key",
+            "label": "cursor_api",
+            "secret": "crsr_" + "Q4mZ7pL" * 7,
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+    credential = await session.get(
+        UserCredential, UUID(created.json()["credential_id"])
+    )
+    await seed_cli_listing(
+        session,
+        credential,
+        harness="cursor-cli",
+        version="*",
+        slugs=["grok-4.7-high-fast"],
+    )
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["cursor-cli"],
+            "credential_id": created.json()["credential_id"],
+            "models": ["cursor/grok-4.7-high-fast"],
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, response.json()["job_id"])
+    assert job is not None
+    assert job.harbor_job_config["agents"] == [
+        {"name": "cursor-cli", "model_name": "cursor/grok-4.7-high-fast"}
+    ]
+
+
 def test_launch_option_kwargs_admit_generic_options_and_the_effort_alias() -> None:
     """Launch options (layer 2): kwargs are admitted against the pinned agent's
     declared options; `model_effort` is an alias for the row's effort kwarg."""

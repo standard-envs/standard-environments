@@ -43,7 +43,18 @@ async def test_each_listing_cli_bakes_its_newest_release() -> None:
     """codex from npm and agy from GitHub, each at its newest live release."""
     rows = {row["name"]: row for row in await _rows()}
 
-    assert set(rows) == {"codex", "agy"}  # claude-code lists over HTTP, not a CLI
+    # claude-code and grok list over HTTP. cursor's channel names no linux
+    # digest, so the image bakes the digest-pinned package.
+    assert set(rows) == {"codex", "agy", "cursor"}
+    pinned = pinned_cli("cursor")
+    assert pinned is not None
+    assert rows["cursor"]["version"] == pinned.version
+    assert rows["cursor"]["artifacts"][IMAGE_PLATFORM] == {
+        "url": pinned.artifacts[IMAGE_PLATFORM].url,
+        "digest": pinned.artifacts[IMAGE_PLATFORM].digest,
+        "member": "cursor-agent",
+        "tree": "dist-package",
+    }
     assert rows["codex"]["version"] == "0.156.1"
     assert rows["codex"]["artifacts"][IMAGE_PLATFORM] == {
         "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.156.1-linux-x64.tgz",
@@ -87,6 +98,8 @@ async def test_the_rendered_rows_load_as_the_installers_rows() -> None:
     assert codex.artifacts[IMAGE_PLATFORM].helpers == (
         "package/vendor/x86_64-unknown-linux-musl/bin/codex-code-mode-host",
     )
+    cursor = next(cli for cli in parsed if cli.name == "cursor")
+    assert cursor.artifacts[IMAGE_PLATFORM].tree == "dist-package"
 
 
 def _release(version: str, day: int, *, deprecated=False, artifact=True):
@@ -114,6 +127,21 @@ def test_newest_skips_deprecated_and_buildless_releases() -> None:
 
     assert newest is not None and newest.version == "1.0.1"
     assert newest_release([]) is None
+
+
+async def test_a_channel_cli_without_a_pinned_package_fails_the_build(
+    monkeypatch,
+) -> None:
+    """A catalog CLI with no linux build and no pin stops the image, not the listing."""
+    real = pinned_cli
+
+    def missing_cursor(name: str):
+        """Every pin but Cursor's."""
+        return None if name == "cursor" else real(name)
+
+    monkeypatch.setattr("ge_core.baked_clis.pinned_cli", missing_cursor)
+    with pytest.raises(LookupError, match="cursor-cli"):
+        await _rows()
 
 
 async def test_a_cli_with_no_linux_build_fails_the_build() -> None:

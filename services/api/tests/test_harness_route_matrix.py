@@ -69,11 +69,11 @@ _ROUTING_CLASS_CASES = [
         None,
     ),
     (
-        "cursor-cli",
+        "cortex-code",
         HarnessRoutingClass.UNPROVEN,
         HarnessRoutingMechanism.UNDETERMINED,
         False,
-        "no base-URL seam",
+        "no LLM endpoint seam",
     ),
     (
         "hermes",

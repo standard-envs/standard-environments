@@ -134,6 +134,15 @@ REVIEWED_HOSTS: Mapping[str, HarnessHosts] = MappingProxyType(
                 "generativelanguage.googleapis.com",
             ),
         ),
+        "cursor-cli": HarnessHosts(
+            # `curl https://cursor.com/install` then downloads the package here
+            # (installer 2026.11.13-eacade1).
+            setup=("downloads.cursor.com",),
+            # Review (2026-11-17), shown invalid: only this host was
+            # measured. `agent models` that day reached api2.cursor.sh. A host
+            # that call did not open is not added here.
+            inference=("api2.cursor.sh",),
+        ),
         "grok-build": HarnessHosts(
             # x.ai/cli serves the pinned `grok` binary; install.sh falls back to this
             # bucket when x.ai is unreachable.

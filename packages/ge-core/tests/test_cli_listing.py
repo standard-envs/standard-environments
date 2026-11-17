@@ -746,3 +746,53 @@ def test_a_stored_listing_keeps_each_model_s_context_length() -> None:
         context_length=256_000,
     )
     assert model_from_json(model_to_json(model)).context_length == 256_000
+
+
+# Captured from `agent models` on 2026-11-16 (header, two ids, the closing tip).
+_CURSOR_MODELS = """Available models
+
+auto - Auto (default)
+grok-4.7-high-fast - Grok 4.7  High Fast
+composer-2.5-fast - Composer 2.5 Fast
+
+Tip: use --model <id> (or /model <id> in interactive mode) to switch.
+"""
+
+
+def test_cursor_models_keep_the_printed_id_and_skip_the_header() -> None:
+    """Effort is already in the id, so the harbor name is cursor/<id>."""
+    from ge_core.cli_listing import parse_cursor_models
+
+    models = parse_cursor_models(_CURSOR_MODELS.encode(), MODEL_PROVIDERS["cursor"])
+
+    assert [model.provider_model_id for model in models] == [
+        "auto",
+        "grok-4.7-high-fast",
+        "composer-2.5-fast",
+    ]
+    long_id = "a" + "b" * 80
+    assert MODEL_PROVIDERS["cursor"].admits_model(long_id)
+    assert models[1].harbor_model_name == "cursor/grok-4.7-high-fast"
+    assert models[1].display_name == "Grok 4.7  High Fast"
+    assert models[0].efforts == ()
+
+
+def test_a_repeated_cursor_slug_is_refused() -> None:
+    """A repeated id is the whole list being wrong, not a model to skip."""
+    from ge_core.cli_listing import parse_cursor_models
+
+    with pytest.raises(ValueError, match="repeated"):
+        parse_cursor_models(
+            b"Available models\nauto - Auto\nauto - Auto again\n",
+            MODEL_PROVIDERS["cursor"],
+        )
+
+
+def test_an_unparseable_cursor_line_is_refused() -> None:
+    """A line that is not an id is not a model and not a header."""
+    from ge_core.cli_listing import parse_cursor_models
+
+    with pytest.raises(ValueError, match="unparseable"):
+        parse_cursor_models(
+            b"Available models\nnot a model line\n", MODEL_PROVIDERS["cursor"]
+        )

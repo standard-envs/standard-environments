@@ -27,7 +27,6 @@ _GATE_AGENTS = {"nop", "oracle"}
 OPAQUE = {
     "acp",
     "cortex-code",
-    "cursor-cli",
     "devin",
     "eve",
     "fabric",

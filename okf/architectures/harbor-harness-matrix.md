@@ -766,7 +766,7 @@ Plugin picks (2026-11-12): Settings → Plugins passes `ownRoutesOnly` for every
 
 ## Harness versions — 2026-09-23
 
-Harbor's installed agents take a `version` constructor kwarg reached through `agents[].kwargs`; it is not a documented job-config field. Of the npm-installed harnesses GE runs, `claude-code`, `codex` and `gemini-cli` install exactly the requested release, while `antigravity-cli` takes it with a per-platform digest (a GitHub release build, from Harbor `b881e89d`) and `aider` and `cursor-cli` ignore it. [Harness release catalog](harness-release-catalog.md) owns which harnesses accept a pick and the synced release table. Routing and admission on this page are unchanged.
+Harbor's installed agents take a `version` constructor kwarg reached through `agents[].kwargs`; it is not a documented job-config field. Of the npm-installed harnesses GE runs, `claude-code`, `codex` and `gemini-cli` install exactly the requested release, while `antigravity-cli` takes it with a per-platform digest (a GitHub release build, from Harbor `b881e89d`), `cursor-cli` downloads that lab package, and `aider` ignores it. [Harness release catalog](harness-release-catalog.md) owns which harnesses accept a pick and the synced release table. Routing and admission on this page are unchanged.
 
 Each card reads its own full row at its picked release (`GET /agents?agent=&version=`, keyed `harness@version` by `cardRowKey`), so two cards on two releases each show the list their own read returned; a card on the default reads the newest. Since 2026-11-13 (#1784) that read also names the native sign-in or own API key of each card on the row (`credential=`, from `rowCredentials`, part of the query key), because a full read loads only the preferred choice's list, each provider's default (else newest) own key and the ones it names ([agent roster](../schemas/agent-roster.md), Lazy Picker Reads). When the user moves a card to another sign-in or another own key's route, the selector reads the card's row naming it before it changes the card (`useCredentialSwitch` in `credential-switch.ts`, moved out of `agent-selector.tsx` on 2026-11-14). If that read offers the own key no model, the card stays as it was and the selector shows "no model available". A stored list (`user_listed`) taken at another release than the card's says so under the card (`models listed at codex 0.159.3`, from the catalog's `listed_release`), because the main VM lists only the CLI its image bakes. While a card's list reads `listing` it re-reads when the sign-in's listing is stored (a `listings:` live event), and after 120 s it says the main VM has not listed this credential's models yet (it said sign-in until 2026-11-12; an API key is listed the same way); a stalled or failed stored list offers "refresh models", which calls `POST /settings/credentials/{id}/models/refresh`. A first-time sign-in's pick waits the same way before its card exists: the picker re-reads the row on each `listings:` live event and adds the card once a list lands, or says the main VM has not listed it after 120 s; a newer pick or leaving the page ends that wait. When a release's list lacks the card's model, the card takes that list's default. In the benchmark launcher, `agent-selector.tsx` shows `HarnessVersionPicker` on each card whose roster entry carries `harness_versions`; the prop `pickHarnessVersions` is off elsewhere, because the task and draft run path does not forward a pick. Untouched, it shows the newest release it loaded and the launch sends that release as a pin (`harnessVersionsFor`), so a catalog sync between render and launch cannot run a release the picker never showed; any version picked from the list is sent the same way; the list shows the roster window and the last sync time, and an empty window says the run installs the newest release. Such a harness may be added a second time through the existing add-harness control, which copies the card without its pick, but only while it has fewer cards than listed releases; otherwise it keeps the "already selected" refusal. Route and model changes rebuild the targets, and `carryHarnessVersions` keeps each card's pick across a rebuild that keeps the card count; an add or remove shifts the cards, so nothing is carried. A sign-in or own-key switch carries the picks of the cards as they are when its reads land, so a release picked while it reads is kept.
 
@@ -890,3 +890,26 @@ had the same empty Model area in every picker, with or without a native sign-in 
 (`agent-selector.test.tsx`: "lists an own-key route's models on a row with no catalog of its own"
 and "... on a row that also has a native credential"). A row that already had a platform catalog
 is unchanged.
+
+## Cursor sign-in (2026-11-16)
+
+cursor-cli runs on a Cursor account through the `cursor` provider row (`cursor/` model
+prefix, credential provider `cursor`, kinds `oauth_subscription` and `api_key`, run
+surface only). An API key is `CURSOR_API_KEY`. A login file is the JSON `agent login`
+writes (`accessToken`, and `refreshToken` when present); the Mac CLI keeps it at
+`~/.cursor/auth.json` when it writes a file, and a trial seeds it at
+`~/.config/cursor/auth.json`. A key and a login file are not sent together. The
+gateway stays refused: there is no base-URL seam. The model list is that sign-in's
+`agent models` output, stored like the other CLI lists ([ADR-0012](../adrs/adr-0012-user-model-lists-on-main-vm.md)),
+one list per sign-in because the account, not the binary, decides it. The
+control-plane image bakes the digest-pinned package from `pinned_clis.toml` for
+that sweep, and the list is stored under `*`. The ids already
+name the level, so the launcher does not add `reasoning_effort`. On an allowlisted
+task a signed-in run reaches `api2.cursor.sh` (a models call on 2026-11-16 connected
+to an address of that host) and its installer fetches the package from
+`downloads.cursor.com`. A trial with a cataloged version downloads that lab
+package from `downloads.cursor.com`; with no catalog yet it still runs
+`https://cursor.com/install`. The listing binary stays the digest-pinned package,
+because the install script names a version and no digest. Copilot and Rovo Dev still
+need their own account and catalog. Not covered: a judge, a platform refresh of the
+login, and a switch that stops the CLI replacing its binary.

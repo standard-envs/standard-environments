@@ -42,6 +42,12 @@ AGY_RELEASES = (
     "https://api.github.com/repos/google-antigravity/antigravity-cli/releases"
 )
 GROK_STABLE = "https://x.ai/cli/stable"
+CURSOR_INSTALL = "https://cursor.com/install"
+#: `cursor.com/install` on 2026-11-17 embeds one lab version and no Last-Modified.
+CURSOR_SCRIPT = (
+    'DOWNLOAD_URL="https://downloads.cursor.com/lab/2026.11.13-eacade1/'
+    '${OS}/${ARCH}/agent-cli-package.tar.gz"\n'
+)
 #: `x.ai/cli/stable` on 2026-10-19: the bare version, dated by `Last-Modified`.
 GROK_LAST_MODIFIED = "Fri, 16 Oct 2026 19:18:08 GMT"
 #: The releases body GitHub returned on 2026-10-01 (57 releases, one page).
@@ -78,6 +84,8 @@ def _router(
     payloads = {CODEX_URL: codex, GEMINI_URL: gemini, CLAUDE_CODE_URL: claude_code}
 
     def respond(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == CURSOR_INSTALL:
+            return httpx.Response(200, text=CURSOR_SCRIPT)
         if str(request.url) == GROK_STABLE:
             if isinstance(grok, int):
                 return httpx.Response(grok)
@@ -125,6 +133,7 @@ async def test_sync_upserts_stable_releases_for_every_harness(isolated_engine):
         "gemini-cli": 1,
         "antigravity-cli": 57,
         "grok-build": 1,
+        "cursor-cli": 1,
     }
 
     async with sessions() as session:
@@ -863,3 +872,36 @@ async def test_a_grok_release_stays_pickable_after_the_stable_pointer_moves_on(
     async with sessions() as session:
         live = [row.version for row in await newest_releases(session, "grok-build")]
     assert live == ["1.0.63", "1.0.62"]
+
+
+async def test_a_same_day_release_seen_later_is_the_newest(isolated_engine):
+    """Two builds dated the same day sort by when the channel first named each."""
+    sessions = _sessions(isolated_engine)
+    day = datetime(2026, 11, 13, tzinfo=UTC)
+    later = day + timedelta(hours=4)
+    async with sessions() as session, session.begin():
+        session.add_all(
+            [
+                HarnessReleaseRow(
+                    harness="cursor-cli",
+                    version="2026.11.13-aaaaaaa",
+                    published_at=day,
+                    source="channel",
+                    first_seen_at=day,
+                    last_seen_at=day,
+                ),
+                HarnessReleaseRow(
+                    harness="cursor-cli",
+                    version="2026.11.13-bbbbbbb",
+                    published_at=day,
+                    source="channel",
+                    first_seen_at=later,
+                    last_seen_at=later,
+                ),
+            ]
+        )
+
+    async with sessions() as session:
+        live = [row.version for row in await newest_releases(session, "cursor-cli")]
+
+    assert live == ["2026.11.13-bbbbbbb", "2026.11.13-aaaaaaa"]
