@@ -12,3 +12,17 @@
   status: pass
   method: "Re-read the paragraph on VM live publication (wakes, drain, empty exhausted agent source, verifier follow-up) against VmLivePublication.run and tick, TrialWatcher.watch_job, LiveTrialPublisher.drain and _tail, and RawTextNativeTailer's source_exhausted and holds_pending; test_one_drain_reaches_verifier_output_after_an_empty_agent still passes with its two agent tails. Did not re-read the rest of the note."
   details: "Added that when verifier output exists but the agent-txt tail still holds read lines, the follow-up first folds them into steps as the stored fold does, and the poll after it selects verifier output."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/live-usage-first-split"
+  at: "2026-11-17T06:19:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'A usage with no content' bullet against UniversalProjector.flush_idle, _flush, feed(finalize=True), has_pending and committed_tokens; RawTextNativeTailer._feed_structured and NativeTailResult.holds_pending; LiveTrialPublisher._tail, drain and publish (final folds the held agent lines with or without verifier output); TrialWatcher.watch_job and reconcile_job (drain with final=True before publish_terminal) and VmLivePublication.tick and finish (final=True). Checked by test_a_cancelled_trial_ending_on_a_usage_keeps_its_step_and_tokens, test_finish_folds_a_usage_the_agent_tail_still_holds and a probe of both paths with no earlier tick. Did not re-read the rest of the note against the code."
+  details: "Added that the agent phase also ends with no verifier output: reconcile_job drains with final=True before publish_terminal seals, and VmLivePublication.finish ticks with final=True before its last push, so a usage held when a run is cancelled, fails or Harbor exits keeps its step and its tokens."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/live-usage-first-split"
+  at: "2026-11-17T06:19:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraph on VM live publication against VmLivePublication.tick and finish, TrialWatcher.watch_job (final passed to drain) and LiveTrialPublisher._tail; test_finish_folds_a_usage_the_agent_tail_still_holds and the 27 tests in test_live_vm.py pass. Did not re-read the rest of the note."
+  details: "Added that phase exit folds held agent lines with no verifier output: finish ticks once more with final=True, so they reach steps before the last push the API builds the final document from."

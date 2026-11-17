@@ -1533,6 +1533,11 @@ to drop. Each one's source is a data row, so the next harness is a row:
   holds read lines (`holds_pending`), the publisher makes one final agent poll
   (`final=True`) that folds them as the stored fold does (a held usage, or a turn with an
   unanswered call or a delta in flight), and the next poll hands off to the verifier.
+  The phase also ends with no verifier output, when a trial is cancelled or fails or
+  Harbor exits: `TrialWatcher.reconcile_job` drains with `final=True` before
+  `publish_terminal` seals (worker and image-build runs), and `VmLivePublication.finish`
+  ticks with `final=True` before its last push (GCP Batch), so a usage held when the run
+  stopped keeps its step and its tokens in the total.
   Until 2026-11-17 `flush_idle` gave that usage its own step at once, so a poll ending
   between a Cline call's usage and its call showed one more step and call than the stored
   fold, and the hand-off dropped whatever the tail still held. A turn with content can

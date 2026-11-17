@@ -69,10 +69,10 @@ async def test_a_trial_append_failure_retries_without_another_source_write(
     class Observed(VmLivePublication):
         """Record relay visibility after failed and successful publication attempts."""
 
-        async def tick(self) -> int:
+        async def tick(self, *, final: bool = False) -> int:
             """Observe the real watcher and relay even when local publication fails."""
             try:
-                return await super().tick()
+                return await super().tick(final=final)
             finally:
                 snapshot = []
                 for name in ("a__trial", "b__trial"):
@@ -220,9 +220,9 @@ async def test_a_single_event_drains_the_current_transcript_burst(
     class Observed(VmLivePublication):
         """Record the actual relay data after the startup publication completes."""
 
-        async def tick(self) -> int:
+        async def tick(self, *, final: bool = False) -> int:
             """Use the real bounded tailers and store, with no later filesystem wake."""
-            written = await super().tick()
+            written = await super().tick(final=final)
             steps, _ = await reader.steps(trial.name, after_sequence=0, after_step=0)
             snapshots.put_nowait(steps)
             return written
@@ -381,7 +381,8 @@ class _FlakyPublication(VmLivePublication):
         self.calls = 0
         self._stop = stop
 
-    async def tick(self) -> int:
+    async def tick(self, *, final: bool = False) -> int:
+        """Fail the first attempt, then stop the loop."""
         self.calls += 1
         if self.calls == 1:
             raise RuntimeError("object store hiccup")
@@ -460,7 +461,7 @@ class _ObservedPublication(VmLivePublication):
         super().__init__(*args, **kwargs)
         self.snapshots: asyncio.Queue[tuple[str, str]] = asyncio.Queue()
 
-    async def tick(self) -> int:
+    async def tick(self, *, final: bool = False) -> int:
         """Record the source content visible to each publication attempt."""
         source = self._output_dir / "trial" / "agent" / "stream"
         await self.snapshots.put(
@@ -639,10 +640,10 @@ async def test_transient_read_failure_retries_without_a_new_event(
     class Observed(VmLivePublication):
         """Record whether each actual watcher and relay tick succeeded."""
 
-        async def tick(self) -> int:
+        async def tick(self, *, final: bool = False) -> int:
             """Notify the test after each completed attempt."""
             try:
-                result = await super().tick()
+                result = await super().tick(final=final)
             except Exception:
                 results.put_nowait(False)
                 raise
@@ -670,6 +671,41 @@ async def test_transient_read_failure_retries_without_a_new_event(
     finally:
         stop.set()
         await asyncio.wait_for(task, 2)
+
+
+async def test_finish_folds_a_usage_the_agent_tail_still_holds(tmp_path: Path) -> None:
+    """Harbor has exited when finish runs, so a usage held for a call that never came
+    gets its step and tokens before the last push, with or without verifier output."""
+    from ge_core.live_trajectory import read_latest_step_batch, read_steps
+
+    fixture = Path(__file__).parent / "fixtures" / "cline-cli-stream.jsonl"
+    lines = fixture.read_text().splitlines()
+    cut = next(i for i, line in enumerate(lines) if '"type":"usage"' in line) + 1
+    usage = json.loads(lines[cut - 1])["event"]
+    tokens = usage["inputTokens"] + usage["outputTokens"]
+    output = tmp_path / "out"
+    trial = output / "task__trial"
+    (trial / "agent").mkdir(parents=True)
+    (trial / "config.json").write_text(json.dumps({"agent": {"name": "cline-cli"}}))
+    (trial / "agent" / "cline.txt").write_text("\n".join(lines[:cut]) + "\n")
+    publication = VmLivePublication(
+        LocalNamedObjectStore(tmp_path / "bucket"),
+        job_id=uuid4(),
+        phase="agent",
+        output_dir=output,
+        harbor_log=tmp_path / "harbor.log",
+        scrub=lambda text: text,
+        poll_seconds=0.01,
+    )
+    await publication.tick()
+    assert not [step for step in read_steps(trial) if step.get("metrics")]
+
+    await publication.finish()
+
+    steps = read_steps(trial)
+    assert [s["metrics"]["total_tokens"] for s in steps if s.get("metrics")] == [tokens]
+    batch = read_latest_step_batch(trial)
+    assert batch is not None and batch.total_tokens == tokens
 
 
 async def test_cancelled_tick_joins_watcher_before_relay(tmp_path: Path) -> None:

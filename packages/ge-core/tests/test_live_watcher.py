@@ -272,6 +272,34 @@ def test_reconcile_job_drains_final_verifier_evidence_before_sealing(
     ]
 
 
+def test_a_cancelled_trial_ending_on_a_usage_keeps_its_step_and_tokens(
+    tmp_path: Path,
+) -> None:
+    """A run cancelled right after a usage, before any verifier output, still seals with
+    that usage on a step and in the total, as the stored fold has it."""
+    fixture = Path(__file__).parent / "fixtures" / "cline-cli-stream.jsonl"
+    lines = fixture.read_text().splitlines()
+    cut = next(i for i, line in enumerate(lines) if '"type":"usage"' in line) + 1
+    usage = json.loads(lines[cut - 1])["event"]
+    tokens = usage["inputTokens"] + usage["outputTokens"]
+    output = tmp_path / "job"
+    trial = _trial(output, "cline-trial", agent="cline-cli", model=None)
+    (trial / "agent").mkdir()
+    (trial / "agent" / "cline.txt").write_text("\n".join(lines[:cut]) + "\n")
+    watcher = TrialWatcher()
+    watcher.watch_job(output, job_id=JOB_ID, drain=True)
+    assert not [step for step in read_steps(trial) if step.get("metrics")]
+
+    (meta,) = watcher.reconcile_job(
+        output, job_id=JOB_ID, trial_ids={}, state=LiveStreamState.CANCELLED
+    )
+
+    steps = read_steps(trial)
+    assert [s["metrics"]["total_tokens"] for s in steps if s.get("metrics")] == [tokens]
+    assert meta.state is LiveStreamState.CANCELLED
+    assert meta.total_tokens == tokens
+
+
 def test_reconcile_job_drains_more_than_two_verifier_stdout_chunks(
     tmp_path: Path,
 ) -> None:
