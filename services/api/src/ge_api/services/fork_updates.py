@@ -736,6 +736,10 @@ async def apply_update(
         if prepared.archive_digest != fork.archive_digest and await _unsaved_paths(
             storage, plan, prepared
         ):
+            # Review finding shown invalid: this manifest holds only this version's
+            # entries and those of the accepted origin version (_prepare). The Harbor
+            # digest is equal, so no file Harbor hashes changes, and limiting this to
+            # drafts would leave accepted forks without the origin's modes.
             fork.archive_digest = prepared.stored.digest
             if draft is not None:
                 await _follow_draft(
