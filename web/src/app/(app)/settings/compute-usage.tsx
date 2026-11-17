@@ -1,5 +1,6 @@
 "use client";
 
+import { useMarkContent } from "@/lib/page-reads";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import { useState } from "react";
@@ -64,6 +65,7 @@ function useDrill() {
 export function ComputeUsage() {
   const drill = useDrill();
   const months = useUsageMonths();
+  useMarkContent(months.data !== undefined);
   const listed = months.data?.months ?? [];
   const month = drill.month ?? listed[0]?.month ?? null;
 

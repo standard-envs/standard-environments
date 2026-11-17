@@ -35,6 +35,7 @@ import { WorthAnalyzing } from "@/components/analyze-board/worth-analyzing";
 import { AnalyzeIssues } from "@/components/analyze-issues";
 import { ComparisonVerdicts } from "@/components/measured-verdicts";
 import { useIdentity } from "@/lib/identity";
+import { useMarkContent } from "@/lib/page-reads";
 import { AnalysisDeleteMenu } from "./analysis-delete";
 import { displayModelName } from "@/lib/self-hosted";
 import { replaceUrl } from "@/lib/url-view";
@@ -564,6 +565,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const groupRows = useMemo(() => modelRows ? modelPage.data && rowCandidates({ grouping: "models", page: modelPage.data })
     : group.query.data && rowCandidates({ grouping: "standard", page: group.query.data }), [modelRows, modelPage.data, group.query.data]);
   const list = custom ? { data: groupRows, isPending: rowsRead.isPending, error: rowsRead.error, refetch: rowsRead.refetch } : runList;
+  useMarkContent(list.data !== undefined || modelPage.data !== undefined);
   const shown = useMemo(() => (list.data ?? []).flatMap((c) => [c, ...(c.children ?? [])]), [list.data]);
   // Rows from pages already read stay selectable after paging away; each fetch replaces its own page,
   // and a source change, edited group or Refresh starts over so dropped rows are not kept.

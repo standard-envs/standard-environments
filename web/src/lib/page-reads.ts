@@ -1,0 +1,83 @@
+import { useEffect } from "react";
+
+import { pageLabel } from "./page-label";
+import registry from "./page-reads.json";
+
+/** Why a read answered from REST: one key of the registry, which holds every reason once. */
+export type FallbackReason = keyof typeof registry.reasons;
+
+/** One page view's clock: where the page is, when it began, and what it has already reported. */
+type Navigation = { key: string; path: string; view: string | null; nav: "hard" | "soft"; origin: number; firstRowsAt?: number; marked: boolean; reported: Set<string> };
+
+let navigation: Navigation | undefined;
+// Zero's own milestones belong to the client, not to a page, so a soft navigation finds them already passed.
+let tokenAt: number | undefined;
+let connectedAt: number | undefined;
+
+/** Tell the usage route something with a beacon, which the browser sends even as the page leaves and drops when it cannot. */
+function send(body: object): void {
+  try { navigator.sendBeacon("/api/usage/page-reads", JSON.stringify(body)); } catch { /* telemetry never throws into a page */ }
+}
+
+/** Begin a page view when the document's path or view differs from the one timed; a sort or an offset is not one. */
+export function startNavigation(): void {
+  if (typeof window === "undefined") return;
+  const label = pageLabel(window.location.href);
+  if (!label) return;
+  const key = `${label.page}?${label.view ?? ""}`;
+  if (navigation?.key === key) return;
+  // A hard load counts from the browser's own start (`performance.now()` is zero there).
+  navigation = { key, path: label.page, view: label.view, nav: navigation ? "soft" : "hard", origin: navigation ? performance.now() : 0, marked: false, reported: new Set() };
+}
+
+/** The page view in progress, begun now if the address has moved on, as a view switch moves it before the shell notices. */
+function current(): Navigation | undefined {
+  startNavigation();
+  return navigation;
+}
+
+/** Milliseconds from the page view's start to *at*, zero for a milestone it found already passed; null if it never came. */
+const since = (nav: Navigation, at: number | undefined): number | null => (at === undefined ? null : Math.round(Math.max(0, at - nav.origin)));
+
+/** The sync token came back. */
+export function markToken(): void {
+  tokenAt ??= performance.now();
+}
+
+/** The Zero client reported connected. */
+export function markConnected(): void {
+  connectedAt ??= performance.now();
+}
+
+/** A Zero read delivered rows to this page view. */
+export function markFirstRows(): void {
+  const nav = current();
+  if (nav) nav.firstRowsAt ??= performance.now();
+}
+
+/** The page's primary data is on screen: send its `page_load` once, and ignore later calls until the next page view. */
+export function markContent(): void {
+  const nav = current();
+  if (!nav || nav.marked) return;
+  nav.marked = true;
+  send({ kind: "load", path: nav.path, view: nav.view, nav: nav.nav, contentMs: since(nav, performance.now()), tokenMs: since(nav, tokenAt), connectedMs: since(nav, connectedAt), firstRowsMs: since(nav, nav.firstRowsAt) });
+}
+
+/** Mark content once *ready* is true, from an effect. */
+export function useMarkContent(ready: boolean): void {
+  useEffect(() => { if (ready) markContent(); }, [ready]);
+}
+
+/** Say a read answered from REST, once for each page view, read and reason. */
+export function reportFallback(read: string, reason: FallbackReason): void {
+  const nav = current();
+  const key = `${read}|${reason}`;
+  if (!nav || nav.reported.has(key)) return;
+  nav.reported.add(key);
+  send({ kind: "fallback", path: nav.path, view: nav.view, read, reason });
+}
+
+/** Report a named read's REST fallback from an effect; a read with no name overlays REST and reports nothing. */
+export function useReportFallback(read: string | undefined, reason: FallbackReason | undefined): void {
+  useEffect(() => { if (read && reason) reportFallback(read, reason); }, [read, reason]);
+}

@@ -1,0 +1,17 @@
+{
+  "tags": { "load": "page_load", "fallback": "read_fallback" },
+  "page": "^/[^?#]*$",
+  "view": "^[a-z0-9-]+$",
+  "reasons": {
+    "no-url": "the app was built without NEXT_PUBLIC_GE_ZERO_URL",
+    "mint-failed": "the sync token was refused, or took more than 10 s",
+    "connect-failed": "the token came back and the library import, the first connect or a refresh failed",
+    "skew": "Zero says this tab's schema or protocol is out of date",
+    "revoked": "the provider dropped the client after a revocation",
+    "not-answering": "the connection is offline, refused, errored or closed",
+    "no-row": "Zero answered completely and holds no row",
+    "withdrawn": "a read had shown rows and Zero then answered complete with none",
+    "slow": "a read did not deliver before its per-read deadline, so REST answered (reported by lane 09a, which adds the deadline)",
+    "uncut": "the page asks for a sort or column the stored row cannot give"
+  }
+}

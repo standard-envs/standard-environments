@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as campaignsApi from "@/data/campaigns-client";
 import type { Campaign } from "@/data/campaigns-client";
 import * as identityStore from "@/lib/identity-store";
+import { loads, visitFresh } from "@/test/beacons";
 import { visibleNav } from "@/lib/nav";
 import { formatViewerTimestamp } from "@/lib/utils";
 
@@ -242,4 +243,12 @@ describe("Campaigns tab", () => {
     expect(screen.getByText(/Live updates are paused/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
   });
+});
+
+it("sends its page_load once the campaigns are on screen, and not before", async () => {
+  visitFresh("/campaigns");
+  renderPage([campaign()]);
+  expect(loads()).toEqual([]);
+  await screen.findByRole("region", { name: "Running" });
+  await waitFor(() => expect(loads()).toMatchObject([{ path: "/campaigns", view: null }]));
 });

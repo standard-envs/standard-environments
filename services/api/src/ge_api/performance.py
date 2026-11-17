@@ -1,9 +1,10 @@
-"""Per-request timings and the caller's user id, without SQL, parameters or URLs."""
+"""Per-request timings, the caller and the asking page; never SQL or a query string."""
 
 from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -18,6 +19,11 @@ from sqlalchemy.orm import Session
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 logger = logging.getLogger("uvicorn.error.ge_api.performance")
+
+# The bridge's page and view shapes; `web/src/lib/page-reads.json` states them and
+# a test holds these equal.
+PAGE_SHAPE = re.compile(r"^/[^?#]*$")
+VIEW_SHAPE = re.compile(r"^[a-z0-9-]+$")
 
 
 @dataclass
@@ -109,6 +115,15 @@ def _finish_connection(session: Session, transaction: Any, connection: Any) -> N
         timings.db_connect_ms += (perf_counter() - started) * 1000
 
 
+def _label(scope: Scope, name: bytes, shape: re.Pattern[str]) -> str | None:
+    """The header *name* when it fits *shape*, else None; a label, never a decision."""
+    for key, value in scope.get("headers", ()):
+        if key == name:
+            text = value.decode("latin-1")
+            return text if shape.search(text) else None
+    return None
+
+
 class RequestTimingMiddleware:
     """Expose header latency and log full request timings without buffering streams."""
 
@@ -167,6 +182,8 @@ class RequestTimingMiddleware:
                         "auth_ms": round(timings.auth_ms, 2),
                         "queue_ms": round(timings.queue_ms, 2),
                         "user": timings.user_id,
+                        "page": _label(scope, b"x-ge-page", PAGE_SHAPE),
+                        "view": _label(scope, b"x-ge-view", VIEW_SHAPE),
                     }
                 ),
             )

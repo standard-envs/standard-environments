@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Identity } from "@/contracts";
 import { IdentityProvider } from "@/lib/identity";
 import * as identityStore from "@/lib/identity-store";
+import { useMarkContent } from "@/lib/page-reads";
+import { beacons } from "@/test/beacons";
 
 import { AppShell } from "./app-shell";
 
@@ -45,6 +47,32 @@ describe("AppShell page views", () => {
     navigation.pathname = "/runs/0b8e";
     rerender(<AppShell><p>workspace</p></AppShell>);
     expect(pageViews.sendPageView.mock.calls).toEqual([["/tasks"], ["/runs/0b8e"]]);
+  });
+});
+
+describe("AppShell page clock", () => {
+  /** A page that has its content on screen the moment it mounts, as a cached one does. */
+  function Cached() {
+    useMarkContent(true);
+    return <p>cached</p>;
+  }
+
+  it("starts a page view's clock before the page's own effects, so content already cached is timed on the new page", () => {
+    const loads = () => beacons().filter((body) => body.kind === "load");
+    window.history.pushState({}, "", "/clock/first?view=runs");
+    navigation.pathname = "/clock/first";
+    const { rerender } = render(<AppShell><Cached key="first" /></AppShell>);
+    expect(loads()).toMatchObject([{ path: "/clock/first", view: "runs" }]);
+
+    // A route change is a page view; so is a view change on the same path; a sort or offset is neither.
+    window.history.pushState({}, "", "/clock/second");
+    navigation.pathname = "/clock/second";
+    rerender(<AppShell><Cached key="second" /></AppShell>);
+    window.history.pushState({}, "", "/clock/second?view=leaderboard");
+    rerender(<AppShell><Cached key="third" /></AppShell>);
+    window.history.pushState({}, "", "/clock/second?view=leaderboard&sort=reward");
+    rerender(<AppShell><Cached key="fourth" /></AppShell>);
+    expect(loads().map((body) => [body.path, body.view, body.nav])).toEqual([["/clock/first", "runs", expect.any(String)], ["/clock/second", null, "soft"], ["/clock/second", "leaderboard", "soft"]]);
   });
 });
 

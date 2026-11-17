@@ -57,6 +57,7 @@ import { customBenchmarkSource } from "@/data/run-groups-client";
 import { useChatAccess } from "@/data/chat-access";
 import { accessFailure } from "@/lib/benchmark-cache/provider";
 import { useIdentity } from "@/lib/identity";
+import { useMarkContent } from "@/lib/page-reads";
 import { CUSTOM_BENCHMARK_VIEWS } from "@/lib/benchmark-views";
 import { type BenchmarkView as View, replaceUrl, useUrlParam, useUrlView } from "@/lib/url-view";
 import { ViewTab } from "@/components/view-tab";
@@ -149,6 +150,7 @@ function CustomBenchmarkDetailView({
   if (view === "qa" && !qaOpened) setQaOpened(true);
   // Member pages are needed only when Tasks or the Task QA evidence picker opens.
   const members = useCustomBenchmarkMembers(identity.userId, benchmarkId, view === "tasks" || qaOpened);
+  useMarkContent(view === "tasks" && members.data !== undefined);
   // Run counts move only when a run group over this benchmark settles; members are reread
   // then, never on a timer, since a reread walks every member page.
   useMembersRefreshOnSettle(identity.userId, source, benchmarkId);

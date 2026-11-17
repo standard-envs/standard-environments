@@ -6,6 +6,7 @@ import logging
 import subprocess
 import sys
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -104,6 +105,58 @@ async def test_the_request_line_names_its_caller(client, users, caplog, headers,
         if record.name == "uvicorn.error.ge_api.performance"
     ]
     assert json.loads(record.message.removeprefix("api_request "))["user"] == user
+
+
+def _request_line(caplog) -> dict:
+    """The one `api_request` line a request logged."""
+    [record] = [
+        record
+        for record in caplog.records
+        if record.name == "uvicorn.error.ge_api.performance"
+    ]
+    return json.loads(record.message.removeprefix("api_request "))
+
+
+@pytest.mark.parametrize(
+    ("headers", "page", "view"),
+    [
+        (
+            {"x-ge-page": "/benchmarks/custom/abc", "x-ge-view": "leaderboard"},
+            "/benchmarks/custom/abc",
+            "leaderboard",
+        ),
+        ({}, None, None),
+        ({"x-ge-page": "/runs?view=runs", "x-ge-view": "runs"}, None, "runs"),
+        ({"x-ge-page": "/runs#top", "x-ge-view": "runs"}, None, "runs"),
+        ({"x-ge-page": "runs", "x-ge-view": "runs"}, None, "runs"),
+        ({"x-ge-page": "/runs", "x-ge-view": "Leaderboard"}, "/runs", None),
+        ({"x-ge-page": "/runs", "x-ge-view": "two words"}, "/runs", None),
+    ],
+)
+async def test_the_request_line_names_the_page_that_asked(
+    client, users, caplog, headers, page, view
+):
+    """Well-formed bridge labels reach the line; any other value logs null."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    await client.get(
+        "/datasets/00000000-0000-0000-0000-000000000001/leaderboard",
+        headers={**as_user("dev-admin"), **headers},
+    )
+    line = _request_line(caplog)
+    assert (line["page"], line["view"]) == (page, view)
+
+
+def test_the_page_labels_use_the_shapes_the_web_registry_names():
+    """The API's two shapes are the registry's, so bridge and API cannot drift."""
+    from ge_api.performance import PAGE_SHAPE, VIEW_SHAPE
+
+    registry = json.loads(
+        (Path(__file__).parents[3] / "web/src/lib/page-reads.json").read_text()
+    )
+    assert (PAGE_SHAPE.pattern, VIEW_SHAPE.pattern) == (
+        registry["page"],
+        registry["view"],
+    )
 
 
 async def test_concurrent_requests_keep_separate_sql_timings(engine, caplog):

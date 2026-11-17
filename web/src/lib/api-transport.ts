@@ -1,3 +1,4 @@
+import { pageLabel } from "@/lib/page-label";
 import { SITE_SHORT_NAME } from "@/lib/site";
 
 /** Mirrors MAX_BUNDLE_BYTES in services/api/src/ge_api/routers/bundles.py. */
@@ -50,6 +51,12 @@ async function forwardIdentifiedRequest(
   for (const name of requestHeaders) {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
+  }
+  // The page that asked, from the browser's own Referer; the API logs it and decides nothing by it.
+  const asking = pageLabel(request.headers.get("referer"));
+  if (asking) {
+    headers.set("x-ge-page", asking.page);
+    if (asking.view) headers.set("x-ge-view", asking.view);
   }
   if (Number(request.headers.get("content-length")) > maxBodyBytes) return error(413, "Request body is too large");
   let exceeded = false;

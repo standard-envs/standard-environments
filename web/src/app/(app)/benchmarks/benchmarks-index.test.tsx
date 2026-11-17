@@ -17,6 +17,7 @@ import * as runGroupsApi from "@/data/run-groups-client";
 import * as runsApi from "@/data/runs-client";
 import * as trialStreamApi from "@/data/trial-stream";
 import * as identityStore from "@/lib/identity-store";
+import { loads, visitFresh } from "@/test/beacons";
 
 import { publishedLine } from "./benchmarks-index";
 import BenchmarksPage from "./page";
@@ -1539,4 +1540,13 @@ describe("BenchmarksPage", () => {
       await screen.findByText("No published benchmarks are visible."),
     ).toBeInTheDocument();
   });
+});
+
+it("sends its page_load once the library is on screen, and not before", async () => {
+  vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+  visitFresh("/benchmarks");
+  renderPage();
+  expect(loads()).toEqual([]);
+  await screen.findByRole("heading", { level: 2, name: "Apex Agents" });
+  await waitFor(() => expect(loads()).toMatchObject([{ path: "/benchmarks", view: null }]));
 });

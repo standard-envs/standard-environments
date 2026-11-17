@@ -1,5 +1,6 @@
 "use client";
 
+import { useMarkContent } from "@/lib/page-reads";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -109,6 +110,8 @@ export function FailedRuns() {
   const [confirming, setConfirming] = useState(false);
   const preview = usePreviewRunPurge();
   const purge = useExecuteRunPurge();
+  // The form is the content: it shows at once.
+  useMarkContent(true);
 
   const days = Number(olderThanDays);
   // `Number("")` is 0, the widest cutoff, so a cleared box is not a number here.

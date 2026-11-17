@@ -10,7 +10,8 @@ import { modelGroupPageSchema, type ModelGroupPage } from "@/data/leaderboard-mo
 import { AUTH_RECHECK_SECONDS } from "../../../services/zero/src/auth-recheck";
 import { useIdentity } from "@/lib/identity";
 import { useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
-import { useZeroWait } from "@/lib/zero-connection";
+import { markFirstRows, useReportFallback, type FallbackReason } from "@/lib/page-reads";
+import { useZeroNoClientReason, useZeroWait } from "@/lib/zero-connection";
 
 /** Rows a Zero page shows at once, as the REST route's `limit`. */
 const PAGE_SIZE = 50;
@@ -57,6 +58,13 @@ function materializePage(zero: NonNullable<ReturnType<typeof useZeroReadClient>>
   if (!("settingsId" in args)) return zero.materialize(zeroReadQueries.leaderboards.page(args), { ttl: 60 });
   const query = args.owner === "benchmark" ? zeroReadQueries.leaderboards.modelPage : zeroReadQueries.leaderboards.datasetModelPage;
   return zero.materialize(query({ settingsId: args.settingsId }), { ttl: 60 });
+}
+
+/** The name a fallback reports this page's read by: the named query `materializePage` opens for it. */
+function readOf(args: Selection): string {
+  if ("datasetId" in args) return "leaderboards.datasetPage";
+  if (!("settingsId" in args)) return "leaderboards.page";
+  return args.owner === "benchmark" ? "leaderboards.modelPage" : "leaderboards.datasetModelPage";
 }
 
 /** The replicated row when it is the page this read names, else undefined. */
@@ -120,13 +128,18 @@ function usePage(input: ZeroPageInput, enabled: boolean) {
   const { revision, offset } = input;
   const sortKey = input.sort?.join(",") ?? "";
   const page = useMemo(() => read.row ? pageForRead<BenchmarkLeaderboardPage | ModelGroupPage>(read.row, { revision, offset, sort: sortKey ? sortKey.split(",") : [] }) : undefined, [read.row, revision, offset, sortKey]);
-  return { ...read, page, fallbackReady: read.fallbackReady || (enabled && !!read.row && !page) };
+  // A row Zero holds but cannot cut for this sort or revision is REST's to answer.
+  const uncut = enabled && !!read.row && !page;
+  const selection = useMemo(() => selectionOf(input), [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  useReportFallback(selection && uncut ? readOf(selection) : undefined, uncut ? "uncut" : undefined);
+  return { ...read, page, fallbackReady: read.fallbackReady || uncut };
 }
 
 /** Render only the current viewer's stored page; a cold, revoked or unconnected replica requires fresh REST. */
 function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
   const zero = useZeroReadClient();
   const wait = useZeroWait(zero);
+  const noClient = useZeroNoClientReason();
   const { identity } = useIdentity();
   const key = pageScope(input, identity.userId) ?? "";
   const args = useMemo(() => selectionOf(input), [key]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -164,6 +177,7 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
     const unsubscribe = (view.addListener as (listener: (value: unknown, resultType?: string) => void) => () => void)((value, resultType) => {
       if (!active) return;
       const row = rowFor(args, value);
+      if (row) markFirstRows();
       // Zero answered that no stored row exists: REST answers (Building or a live read), with no fixed delay.
       // Review (PR 1597), shown invalid: this also fires while a removed row is held, but every REST
       // page read also needs `!live.page`, so none starts while that row's page is shown.
@@ -198,12 +212,15 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
     const disconnectedPriorRow = !connected && snapshot.row !== undefined;
     freshAfter = clientReplaced || disconnectedPriorRow ? Infinity : snapshot.removedAt;
   }
-  return {
-    row, updatedAt: row?.computedAt,
-    // REST waits while a replica will answer (`useZeroWait`), and answers once Zero says there is no row.
-    fallbackReady: Number.isFinite(freshAfter) && (!enabled || !process.env.NEXT_PUBLIC_GE_ZERO_URL || !wait || fallbackKey === key || freshAfter > 0),
-    freshAfter: enabled ? freshAfter : 0,
-  };
+  // REST waits while a replica will answer (`useZeroWait`), and answers once Zero says there is no row.
+  const fallbackReady = Number.isFinite(freshAfter) && (!enabled || !process.env.NEXT_PUBLIC_GE_ZERO_URL || !wait || fallbackKey === key || freshAfter > 0);
+  // Why REST answers in this page's place, in the order `fallbackReady` tests them; a disabled read is REST by design.
+  const reason: FallbackReason | undefined = !enabled || !args || row || !fallbackReady ? undefined
+    : !process.env.NEXT_PUBLIC_GE_ZERO_URL ? "no-url"
+      : !wait ? (zero ? "not-answering" : noClient)
+        : freshAfter > 0 ? "withdrawn" : "no-row";
+  useReportFallback(args ? readOf(args) : undefined, reason);
+  return { row, updatedAt: row?.computedAt, fallbackReady, freshAfter: enabled ? freshAfter : 0 };
 }
 
 /** Re-read a REST page each time the stored row it stands in for changes: a page Zero cannot cut

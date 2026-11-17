@@ -1,0 +1,126 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/eq-02-page-read-budget"
+  at: "2026-11-17T04:07:09Z"
+  kind: reread
+  status: pass
+  method: "Read the new Page read budget section against performance.py (_label, PAGE_SHAPE, VIEW_SHAPE), api-transport.ts, page-label.ts, page-reads.ts, the page-reads route and usage-viewer.ts. The rest of the note was not re-read."
+  details: "Page read budget (2026-11-16): api_request gains page and view; page_load and read_fallback beacons through POST /api/usage/page-reads."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/eq-02-page-read-budget"
+  at: "2026-11-17T04:07:10Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against zero-reads.tsx (settle() in useZeroRows, useZeroDisplay, useZeroAnalysisFiles and the provider's noClient), zero-connection.ts (ZeroNoClientContext), zero-leaderboard-page.ts (uncut, withdrawn, no-row, not-answering) and page-reads.json; zero-fallback.test.tsx and zero-leaderboard-page.test.tsx drive each reason, with a mutation check on three reason sites. The rest of the note was not re-read."
+  details: "Fallback reasons (2026-11-16): each REST fallback is reported once per page view, read and reason; no read changes which source answers."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/eq-02-page-read-budget"
+  at: "2026-11-17T04:07:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for page_load, useMarkContent, read_fallback, page-reads, x-ge-page, sendBeacon, beacon, referer, telemetry, analytics and fallback; the matches describe existing REST or model fallbacks this change leaves alone. The notes were not otherwise re-read."
+  details: "Named only because a governed source it covers gained a useMarkContent call or a beacon, or because a note it depends on changed; no behavior they describe changed."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-02-page-read-budget"
+  at: "2026-11-17T04:07:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for page_load, useMarkContent, read_fallback, page-reads, x-ge-page, sendBeacon, beacon, referer, telemetry, analytics and fallback; the matches describe existing REST or model fallbacks this change leaves alone. The notes were not otherwise re-read."
+  details: "Named only because a governed source it covers gained a useMarkContent call or a beacon, or because a note it depends on changed; no behavior they describe changed."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/eq-02-page-read-budget"
+  at: "2026-11-17T04:07:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for page_load, useMarkContent, read_fallback, page-reads, x-ge-page, sendBeacon, beacon, referer, telemetry, analytics and fallback; the matches describe existing REST or model fallbacks this change leaves alone. The notes were not otherwise re-read."
+  details: "Named only because a governed source it covers gained a useMarkContent call or a beacon, or because a note it depends on changed; no behavior they describe changed."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/eq-02-page-read-budget"
+  at: "2026-11-17T04:07:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for page_load, useMarkContent, read_fallback, page-reads, x-ge-page, sendBeacon, beacon, referer, telemetry, analytics and fallback; the matches describe existing REST or model fallbacks this change leaves alone. The notes were not otherwise re-read."
+  details: "Named only because a governed source it covers gained a useMarkContent call or a beacon, or because a note it depends on changed; no behavior they describe changed."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-02-page-read-budget"
+  at: "2026-11-17T04:07:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for page_load, useMarkContent, read_fallback, page-reads, x-ge-page, sendBeacon, beacon, referer, telemetry, analytics and fallback; the matches describe existing REST or model fallbacks this change leaves alone. The notes were not otherwise re-read."
+  details: "Named only because a governed source it covers gained a useMarkContent call or a beacon, or because a note it depends on changed; no behavior they describe changed."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/eq-02-page-read-budget"
+  at: "2026-11-17T04:07:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for page_load, useMarkContent, read_fallback, page-reads, x-ge-page, sendBeacon, beacon, referer, telemetry, analytics and fallback; the matches describe existing REST or model fallbacks this change leaves alone. The notes were not otherwise re-read."
+  details: "Named only because a governed source it covers gained a useMarkContent call or a beacon, or because a note it depends on changed; no behavior they describe changed."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/eq-02-page-read-budget"
+  at: "2026-11-17T04:07:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for page_load, useMarkContent, read_fallback, page-reads, x-ge-page, sendBeacon, beacon, referer, telemetry, analytics and fallback; the matches describe existing REST or model fallbacks this change leaves alone. The notes were not otherwise re-read."
+  details: "Named only because a governed source it covers gained a useMarkContent call or a beacon, or because a note it depends on changed; no behavior they describe changed."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/eq-02-page-read-budget"
+  at: "2026-11-17T04:07:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for page_load, useMarkContent, read_fallback, page-reads, x-ge-page, sendBeacon, beacon, referer, telemetry, analytics and fallback; the matches describe existing REST or model fallbacks this change leaves alone. The notes were not otherwise re-read."
+  details: "Named only because a governed source it covers gained a useMarkContent call or a beacon, or because a note it depends on changed; no behavior they describe changed."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/eq-02-page-read-budget"
+  at: "2026-11-17T04:07:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for page_load, useMarkContent, read_fallback, page-reads, x-ge-page, sendBeacon, beacon, referer, telemetry, analytics and fallback; the matches describe existing REST or model fallbacks this change leaves alone. The notes were not otherwise re-read."
+  details: "Named only because a governed source it covers gained a useMarkContent call or a beacon, or because a note it depends on changed; no behavior they describe changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/eq-02-page-read-budget"
+  at: "2026-11-17T04:07:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for page_load, useMarkContent, read_fallback, page-reads, x-ge-page, sendBeacon, beacon, referer, telemetry, analytics and fallback; the matches describe existing REST or model fallbacks this change leaves alone. The notes were not otherwise re-read."
+  details: "Named only because a governed source it covers gained a useMarkContent call or a beacon, or because a note it depends on changed; no behavior they describe changed."
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/eq-02-page-read-budget"
+  at: "2026-11-17T04:07:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for page_load, useMarkContent, read_fallback, page-reads, x-ge-page, sendBeacon, beacon, referer, telemetry, analytics and fallback; the matches describe existing REST or model fallbacks this change leaves alone. The notes were not otherwise re-read."
+  details: "Named only because a governed source it covers gained a useMarkContent call or a beacon, or because a note it depends on changed; no behavior they describe changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-02-page-read-budget"
+  at: "2026-11-17T04:07:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for page_load, useMarkContent, read_fallback, page-reads, x-ge-page, sendBeacon, beacon, referer, telemetry, analytics and fallback; the matches describe existing REST or model fallbacks this change leaves alone. The notes were not otherwise re-read."
+  details: "Named only because a governed source it covers gained a useMarkContent call or a beacon, or because a note it depends on changed; no behavior they describe changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-02-page-read-budget"
+  at: "2026-11-17T04:07:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for page_load, useMarkContent, read_fallback, page-reads, x-ge-page, sendBeacon, beacon, referer, telemetry, analytics and fallback; the matches describe existing REST or model fallbacks this change leaves alone. The notes were not otherwise re-read."
+  details: "Named only because a governed source it covers gained a useMarkContent call or a beacon, or because a note it depends on changed; no behavior they describe changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/eq-02-page-read-budget"
+  at: "2026-11-17T04:07:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for page_load, useMarkContent, read_fallback, page-reads, x-ge-page, sendBeacon, beacon, referer, telemetry, analytics and fallback; the matches describe existing REST or model fallbacks this change leaves alone. The notes were not otherwise re-read."
+  details: "Named only because a governed source it covers gained a useMarkContent call or a beacon, or because a note it depends on changed; no behavior they describe changed."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/eq-02-page-read-budget"
+  at: "2026-11-17T04:07:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for page_load, useMarkContent, read_fallback, page-reads, x-ge-page, sendBeacon, beacon, referer, telemetry, analytics and fallback; the matches describe existing REST or model fallbacks this change leaves alone. The notes were not otherwise re-read."
+  details: "Named only because a governed source it covers gained a useMarkContent call or a beacon, or because a note it depends on changed; no behavior they describe changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/eq-02-page-read-budget"
+  at: "2026-11-17T04:07:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for page_load, useMarkContent, read_fallback, page-reads, x-ge-page, sendBeacon, beacon, referer, telemetry, analytics and fallback; the matches describe existing REST or model fallbacks this change leaves alone. The notes were not otherwise re-read."
+  details: "Named only because a governed source it covers gained a useMarkContent call or a beacon, or because a note it depends on changed; no behavior they describe changed."

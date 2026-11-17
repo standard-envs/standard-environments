@@ -34,6 +34,11 @@ covers:
   - "services/api/src/ge_api/services/activity.py"
   - "web/src/data/page-views-client.ts"
   - "web/src/app/api/usage/page-views/route.ts"
+  - "web/src/app/api/usage/page-reads/route.ts"
+  - "web/src/lib/page-reads.json"
+  - "web/src/lib/page-reads.ts"
+  - "web/src/lib/page-label.ts"
+  - "web/src/lib/usage-viewer.ts"
   - "web/src/data/activity-client.ts"
   - "web/src/data/activity-hooks.ts"
   - "web/src/app/(app)/settings/activity.tsx"
@@ -401,6 +406,36 @@ nothing. No log-based metric is added, because those bill per data point.
 Rules this sets for users: every API request is logged with the account's internal id and
 every signed-in page view with its WorkOS user id (no name or email), for 30 days. Anyone with
 log read on the project can query them, and no third party receives them.
+
+## Page read budget (2026-11-16)
+
+Three more log facts say how many REST reads a page view costs and why a read left Zero. They
+change no page's behavior, and `web/src/lib/page-reads.json` is their one registry: the two
+line tags, the page and view shapes, and every fallback reason.
+
+- `api_request` lines carry `page` and `view`. The web bridge (`api-transport.ts`, all four
+  forwards) reads the request's `Referer`, keeps its pathname and `?view=` (or `?section=`),
+  and sends `x-ge-page` and `x-ge-view`. `performance.py` logs each when it fits the registry's
+  shape and `null` otherwise, so a request with no page (CLI, API key, server side) is `null`,
+  never an error. The API holds equal copies of the two shapes, and a test holds them equal.
+- `page_load {path, view, nav, content_ms, token_ms, connected_ms, first_rows_ms, user}` is a
+  beacon the shell's clock and each page's primary-data component send once per page view
+  (`useMarkContent`). A page view is a path plus a view; a sort or offset is not one. `nav` is
+  `hard` or `soft`; a hard load counts from the browser's own zero. The sync-token and
+  connected times belong to the client, so a soft navigation that finds them already passed
+  reports 0, and `null` means the event never came.
+- `read_fallback {path, view, read, reason, user}` is sent once per page view, read and reason
+  when a Zero-gated read answers from REST. Reasons are the registry's keys: `no-url`,
+  `mint-failed`, `connect-failed`, `skew`, `revoked`, `not-answering`, `no-row`, `withdrawn`,
+  `uncut` and `slow`. The provider's state gives `no-url`, `mint-failed`, `connect-failed`,
+  `skew` and `revoked`; the read primitives add `not-answering`, `no-row` and `withdrawn`, and
+  the leaderboard hook adds `uncut`. Overlay reads (REST answers beside them anyway) report nothing.
+  `slow` is registered for the per-read deadline (lane 09a); nothing reports it until that lands.
+- Both beacons go with `navigator.sendBeacon` to the web server's own `POST /api/usage/page-reads`
+  (`usage-viewer.ts` reads the session), which logs the line and calls no API and no database.
+  A malformed beacon is refused (400) and an unsigned one is refused (401). They carry a path, a
+  view and the WorkOS user id, never a query string, name or email, for the same 30 days.
+- Raw paths are logged, ids included. No chart or script reads the two new tags in this change.
 
 Work in flight and plugin launches are not log facts. Settings > Activity (owner only) reads
 them from the rows that already exist; `okf/architectures/live-events.md` describes its

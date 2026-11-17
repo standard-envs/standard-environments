@@ -1,5 +1,7 @@
 import { createContext, useContext, useEffect, useState } from "react";
 
+import { markConnected, type FallbackReason } from "./page-reads";
+
 /** Returned while a replica will answer and has not yet; a page waits instead of reading REST. */
 export const ZERO_PENDING = "pending";
 
@@ -9,6 +11,14 @@ export const ZeroReadStartingContext = createContext(false);
 /** Whether a replica for this viewer is on its way, so a page waits for it instead of reading REST. */
 export function useZeroReadStarting(): boolean {
   return useContext(ZeroReadStartingContext);
+}
+
+// Why the provider has no client once none is coming (a registry reason); undefined while one starts or is mounted.
+export const ZeroNoClientContext = createContext<FallbackReason | undefined>(undefined);
+
+/** Why no replica is mounted for this viewer, read beside `useZeroWait`; undefined while one is on its way. */
+export function useZeroNoClientReason(): FallbackReason | undefined {
+  return useContext(ZeroNoClientContext);
 }
 
 /** A replica connection state as Zero publishes it; `reason` is set once a connect attempt has failed. */
@@ -31,12 +41,15 @@ export function useZeroConnection(zero: ConnectionSource | undefined): { connect
   useEffect(() => {
     if (!zero) return undefined;
     /** Record a state, counting each move into "connected" as a new connection. */
-    const apply = (state: ZeroConnectionState) => setSeen((previous) => {
-      const same = previous?.zero === zero;
-      const connected = state.name === "connected";
-      const epoch = same ? previous.epoch : 0;
-      return { zero, connected, answering: zeroWillAnswer(state), epoch: connected && !(same && previous.connected) ? epoch + 1 : epoch };
-    });
+    const apply = (state: ZeroConnectionState) => {
+      if (state.name === "connected") markConnected();
+      setSeen((previous) => {
+        const same = previous?.zero === zero;
+        const connected = state.name === "connected";
+        const epoch = same ? previous.epoch : 0;
+        return { zero, connected, answering: zeroWillAnswer(state), epoch: connected && !(same && previous.connected) ? epoch + 1 : epoch };
+      });
+    };
     apply(zero.connection.state.current);
     return zero.connection.state.subscribe(apply);
   }, [zero]);

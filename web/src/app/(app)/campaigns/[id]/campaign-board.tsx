@@ -21,6 +21,7 @@ import { FIRST_RANGE, nextOpenRange, type CampaignRange } from "@/lib/campaign-r
 import { campaignStanding, type CampaignStanding } from "@/lib/campaign-standing";
 import { campaignBenchmarkName, campaignSource } from "@/lib/campaign-target";
 import { useIdentity } from "@/lib/identity";
+import { useMarkContent } from "@/lib/page-reads";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { useZeroCampaign, useZeroCampaignTasks, useZeroReadClient } from "@/lib/zero-reads";
 
@@ -170,15 +171,16 @@ export function CampaignBoard({
   const [started, setStarted] = useState<CampaignRange | null>(null);
   const joining = moving || started !== null;
 
+  // Review finding shown invalid: a read landing in a revocation's millisecond ran while the
+  // viewer still had access, and the reread follows at once. Every replica read compares with
+  // `<`, and `<=` could hold this page on loading after a reread in that same millisecond.
+  const reauthorizing = revoked !== undefined && stored.dataUpdatedAt < revoked;
+  useMarkContent(!!stored.data && !reauthorizing && tilesLoaded);
   // A board with no tiles has nothing true to say, so a failed read replaces it whole.
   const failure = stored.error ?? (tilesLoaded ? null : storedTiles.error);
   if (failure) {
     return <p role="alert" className="p-5 font-mono text-[11.5px] text-err">{failure.message}</p>;
   }
-  // Review finding shown invalid: a read landing in a revocation's millisecond ran while the
-  // viewer still had access, and the reread follows at once. Every replica read compares with
-  // `<`, and `<=` could hold this page on loading after a reread in that same millisecond.
-  const reauthorizing = revoked !== undefined && stored.dataUpdatedAt < revoked;
   if (!stored.data || reauthorizing || !tilesLoaded) {
     return <p className="p-5 font-mono text-[11.5px] text-faint">loading…</p>;
   }

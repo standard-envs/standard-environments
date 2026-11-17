@@ -13,6 +13,7 @@ import {
   customBenchmark,
 } from "@/data/custom-benchmarks.test-support";
 import * as identityStore from "@/lib/identity-store";
+import { loads, visitFresh } from "@/test/beacons";
 
 import CommunityBenchmarksPage from "./page";
 
@@ -163,4 +164,13 @@ it("offers no campaign on a card the viewer cannot run", async () => {
   await screen.findByText("RandomBench");
 
   expect(screen.getAllByRole("button", { name: "Start A Campaign" })).toHaveLength(1);
+});
+
+it("sends its page_load once the list is on screen, and not before", async () => {
+  vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([customBenchmark({ name: "RandomBench", visibility: "public" })]);
+  visitFresh("/benchmarks/custom");
+  renderPage();
+  expect(loads()).toEqual([]);
+  await screen.findByText("RandomBench");
+  await waitFor(() => expect(loads()).toMatchObject([{ path: "/benchmarks/custom", view: null }]));
 });
