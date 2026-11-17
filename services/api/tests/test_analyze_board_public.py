@@ -836,9 +836,8 @@ async def test_a_viewer_who_cannot_read_a_covered_trial_reads_live_and_is_logged
 async def test_a_new_data_mark_keeps_the_page_and_a_definition_mark_reads_live(
     client, session, users, monkeypatch
 ):
-    """A data mark serves the kept page as updating and the read asks for nothing, as
-    the commit that set the mark asked; a changed definition makes the kept page the
-    wrong selection, so it reads live."""
+    """A data mark serves the kept page as updating and the read asks for nothing (its
+    commit did); a changed definition makes it the wrong page, so it reads live."""
     asked = _recorded_starts(monkeypatch)
     dataset, members, _ = await _dataset(session)
     group = await _group(session, dataset, members)

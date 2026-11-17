@@ -24,7 +24,8 @@ LONGEST_TIMER = timedelta(seconds=315_576_000_000)
 GAPPED_PASSES = "analyze-rebuild-gap"
 #: Patch id prefix; each pass appends its number (see `_handed_over`).
 SUGGESTED_HAND_OVER = "analyze-rebuild-suggested-hand-over"
-#: Gates the wait after a failed pass, so a run begun before it replays its old path.
+#: Gates the wait after a failed pass, so a run begun before it replays its old path;
+#: with `/<pass>` appended, such a run adopts the wait at its first live failure.
 FAILED_PASS_WAIT = "analyze-rebuild-failed-pass-wait"
 
 
@@ -114,8 +115,6 @@ class AnalyzeBoardRebuildWorkflow:
                 # Review (PR 04, a permanent error now loops) does not hold: point 9
                 # reruns every failed pass, each logs a WARNING, and the doubling wait
                 # makes a lasting failure rarer each time, until an ask or a write.
-                # A run begun before the wait adopts it at its first live failure;
-                # a patch id per pass keeps an older history's failure replaying.
                 retried = retried or workflow.patched(f"{FAILED_PASS_WAIT}/{passes}")
                 if retried:
                     failed += 1
