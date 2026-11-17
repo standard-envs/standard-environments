@@ -1,0 +1,7 @@
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/bot-gcp-0.of3fw8clewat"
+  at: "2026-11-17T00:02:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only: it lists temporal-orchestration.md as a source. Read lines 220-230 (Refreshing the numbers, JobWorkflow continue-as-new). Not read: the rest of the note. Its figures concern JobWorkflow and the job queue, not ReconcileWorkflow or iterations_per_run, so the change to temporal-orchestration.md leaves them unchanged."
+  details: "No figure in capacity-model.md changes: the change lowers ReconcileWorkflow's iterations_per_run default, which the note does not cite."
